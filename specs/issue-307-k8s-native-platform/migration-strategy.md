@@ -194,7 +194,7 @@ What stays in the existing projects: `pulumi/` (platform: logging, backup, cost,
 | Property | Test | Prod |
 | --- | --- | --- |
 | Instances | 1 | 1 (no replica), pinned to the data node. Non-HA accepted (R37). |
-| PostgreSQL | 18, `io_method = worker`, data checksums on, `shared_buffers` about 25 % of the pod memory limit | The same |
+| PostgreSQL | 19 (18 only if a gate above is not met, R40), `io_method = worker`, data checksums on, `shared_buffers` about 25 % of the pod memory limit | The same |
 | Pooler | One PgBouncer pod (CNPG `Pooler`, type `rw`, transaction mode) for the two PHP services | The same |
 | Backups | Continuous WAL archiving and a daily base backup to S3 | The same |
 | PITR retention | 3 days | 14 days |

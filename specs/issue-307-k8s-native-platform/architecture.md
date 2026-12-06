@@ -1,0 +1,812 @@
+# Architecture: Kubernetes-native VilnaCRM platform (issue 307)
+
+| Field | Value |
+| --- | --- |
+| Status | Draft for readiness review |
+| Date | 2026-12-06 |
+| Source | `migration-strategy.md` v1.0 (approved by the product owner on 2026-12-06); derived from §3, §4, §6, §7, §8 |
+| BMAD phase | 3. Solutioning (create-architecture) |
+| Inputs | `research.md`, `product-brief.md`, `prd.md` in this directory |
+| Requirement coverage | FR-1 to FR-80 and NFR-1 to NFR-32 of `prd.md` |
+
+## Overview and Architectural Drivers
+
+The platform is one set of Helm charts that runs on any conformant Kubernetes. Test and prod are both k3s on plain EC2. AWS supplies only EC2, EBS, Elastic IPs, S3, IAM, Route53 and the existing security baseline. Every cloud-specific piece is an optional values switch, so the same charts install on a client's on-prem cluster.
+
+| Driver | Consequence for the design |
+| --- | --- |
+| Hard budget of $300 per month for test and prod (NFR-23) | k3s instead of EKS; no load balancer, NAT or managed database; fixed capacity; one cluster per environment. |
+| Fully open source and Rust or Go (NFR-31, NFR-32) | OSI components only; four documented language exceptions (PostgreSQL with PgBouncer, Valkey, Apache Kafka, pgBackRest). |
+| Runs on any on-prem cluster (NFR-24) | Umbrella chart, switches for cloud pieces, kind and k3d CI installs. Pulumi is not shipped. |
+| Git is the only write path | Pull-based Argo CD, release PRs by an org GitHub App, `deploy/prod` ref for promotion, flags by pull request. |
+| Prod is greenfield for the backend | Prod is built in P1 and rehearsed with no users. |
+| Zero-downtime releases (NFR-5) | Canary Rollouts, expand and contract migrations, N and N-1 compatibility, drain budgets. |
+| Humans decide destruction (NFR-17) | Teardown and ownership changes are human-only and ordered. |
+| Single AZ and non-HA prod accepted (NFR-1 to NFR-4, R16 to R19, R37) | RTO measured and drilled; EC2 recovery; backups in S3; rebuild runbooks. |
+
+## System Context
+
+```mermaid
+flowchart TB
+  subgraph People["People and agents"]
+    PO["Product owner"]
+    MT["Maintainers and team lead"]
+    AG["AI agents"]
+    CL["On-prem clients"]
+  end
+  subgraph GH["GitHub (VilnaCRM-Org)"]
+    SR["Service repos: code, deploy/chart, flags, release.yaml"]
+    BI["bootstrap-infrastructure: pulumi, platform, charts, local, workflows"]
+    GHA["GitHub Actions: build, test, SBOM, provenance, cosign"]
+    APP["Org GitHub App: merges release PRs, moves deploy/prod"]
+  end
+  GHCR["GHCR (public): images and OCI charts by digest"]
+  subgraph AWS["AWS: test account and prod account"]
+    R53["Route53 zones, records, health checks"]
+    EC2["EC2 k3s nodes with Elastic IPs"]
+    S3["S3: database backups, etcd snapshots"]
+    SM["Secrets Manager: sealing key, join token, CI config"]
+    BASE["Security baseline: CloudTrail, GuardDuty, Config, Security Hub, Budgets, KMS, Backup"]
+  end
+  USERS["End users and browsers"]
+  PO --> GH
+  MT --> GH
+  AG --> GH
+  SR --> GHA --> GHCR
+  GHA -- "release PR" --> SR
+  APP --> SR
+  BI -- "pulumi plan and up through the controller" --> AWS
+  EC2 -- "Argo CD pulls" --> SR
+  EC2 -- "Argo CD pulls" --> BI
+  EC2 -- "pulls images and charts" --> GHCR
+  USERS --> R53 --> EC2
+  EC2 -- "WAL and base backups, etcd snapshots" --> S3
+  SM -. "first boot" .-> EC2
+  CL -. "installs vilna-platform chart" .-> GHCR
+```
+
+External actors and interfaces:
+
+| Actor or system | Interface | Notes |
+| --- | --- | --- |
+| End users and browsers | `https://api.<domain>`, `app.<domain>`, apex and `www`, `flags.<domain>` (restricted) | Only ports 80 and 443 are open. |
+| Maintainers and agents | GitHub pull requests; SSM port-forward to the kube API for inspection | CI never needs the kube API. |
+| Argo CD (in cluster) | Reads GitHub through a read-only GitHub App; pulls from GHCR | Pull model, no cross-cluster credentials. |
+| Org GitHub App | Merges release PRs, writes `deploy/prod`, sets commit statuses, opens `flag-kill` PRs | Narrow scopes; extended in P0. |
+| Let's Encrypt | HTTP-01 through the edge | No cloud credentials. |
+| S3 and an optional S3-compatible store (clients) | Backups and etcd snapshots | Keys in SealedSecrets. |
+
+## Components and Containers
+
+| Component | Namespace | Responsibility | Language and licence | Requirements |
+| --- | --- | --- | --- | --- |
+| Argo CD core, ApplicationSet, Notifications | `argocd` | GitOps sync, service discovery, commit statuses | Go, Apache-2.0 | FR-44 to FR-47 |
+| Argo Rollouts and Gateway API plugin | `argo-rollouts` | Canary, analysis, abort | Go, Apache-2.0 | FR-48 |
+| policy-controller and ValidatingAdmissionPolicy | `cosign-system`, cluster scope | Signature verification and pod rules | Go, Apache-2.0 | FR-36, FR-37 |
+| cert-manager | `cert-manager` | HTTP-01 certificates, private CA for Kafka | Go, Apache-2.0 | FR-24, FR-31 |
+| Sealed Secrets | `sealed-secrets` | Secrets in git, fixed key | Go, Apache-2.0 | FR-38 |
+| kubernetes-replicator | `replicator` | Copies role Secrets and the Kafka CA ConfigMap | Go, Apache-2.0 | FR-13 |
+| Edge (agentgateway or Traefik) | `edge` | Routing for every host, passthrough for the API | Rust or Go | FR-19 to FR-22 |
+| CloudNativePG operator, plugin, cluster `pg`, Pooler | `databases` | PostgreSQL 19 for every service | Go (operator), C (PostgreSQL, PgBouncer, pgBackRest) | FR-12 to FR-18 |
+| Apache Kafka (StatefulSet) | `kafka` | Event bus | Java, Apache-2.0 | FR-30 to FR-33 |
+| Valkey `valkey` and `valkey-history` | `valkey` | Cache, counters, history | C, BSD-3-Clause | FR-34 |
+| VictoriaMetrics stack, VictoriaLogs, Vector | `observability` | Metrics, logs, alerts | Go and Rust | FR-50 |
+| alert-bridge | `observability` | Alertmanager to GitHub issue; `flag-kill` PRs | Rust, ours | FR-51, FR-53 |
+| GO Feature Flag relay proxy | `flags` | OFREP evaluation, definitions from git | Go, MIT | FR-52 |
+| system-upgrade-controller, metrics-server | `system-upgrade`, `kube-system` | k3s upgrades, HPA inputs | Go, Apache-2.0 | FR-9 |
+| k6 Jobs | `observability` | Synthetic load in test; probes in prod | Go, AGPL-3.0 (internal tool only) | FR-46, FR-54 |
+| Service workloads | one namespace per service | Application Rollouts, workers, migration and route Jobs | Rust, PHP, TypeScript | FR-56 to FR-64 |
+
+## AWS Layer (E1, E29, E30)
+
+One Pulumi project, `pulumi/clusters`, with a `test` stack and a `prod` stack in the existing accounts (test 891377212104, prod 933245420672, region eu-central-1). Existing projects stay: `pulumi/` (platform), `pulumi/github-ci-bootstrap`, `pulumi/governance` (which shrinks to the bootstrap repository only) and the seed registry (re-baselined once for the new identities).
+
+| Resource group | Test | Prod |
+| --- | --- | --- |
+| Network | VPC /24, one public subnet in one AZ, internet gateway, S3 gateway endpoint, no NAT | Same; CIDR chosen in P0 |
+| Compute | One t4g.xlarge as a persistent Spot request, interruption behaviour `stop`, 60 GB gp3 root (a t4g.large if measured to fit) | Two m7g.large on-demand: `server` (20 GB root) and `agent` (20 GB root plus 80 GB gp3 data volume) |
+| Recovery | EBS and Elastic IP survive; persistent Spot restarts the instance | EC2 automatic recovery alarm on each instance; DLM daily snapshots of the data volume, 7 days |
+| Addressing | One Elastic IP | Two Elastic IPs |
+| Security group | 80 and 443 inbound only; no SSH; 6443 closed | Same, plus a self-referencing node rule (6443, 8472/udp, 10250) |
+| Admin access | SSM Session Manager and SSM port-forward to 6443 | Same |
+| Metadata | IMDSv2 required, hop limit 1 | Same |
+| k3s | Pinned; secrets encryption; ServiceLB; kube-router NetworkPolicy | Same plus `--etcd-s3` every 6 h, 14 d kept, and system-upgrade-controller |
+| S3 | `backups` bucket (3 days lifecycle), versioning, SSE-KMS, `protect`, `retainOnDelete` | Same with 14 days lifecycle plus `etcd-snapshots` prefix |
+| IAM | Node instance profile; `cnpg-backup-test` user | Same plus a read-only restore-drill user |
+| Route53 | Test zone (imported), static A records | Prod zone (imported), multivalue A records, two health checks |
+
+Bootstrap sequence (no kube API access from outside):
+
+```text
+Pulumi creates instances  ->  user data installs pinned k3s
+   -> first-boot script on the server (idempotent, local kubectl):
+        1. Argo CD in core mode
+        2. AppProjects
+        3. root Application (app-of-apps on platform/)
+        4. Argo CD GitHub App repository credential
+        5. sealing key (from Secrets Manager)
+   -> agent joins with a token read from Secrets Manager
+   -> everything afterwards is applied by Argo CD
+```
+
+Workload identity: no IRSA or Pod Identity; no pod reads the instance profile. Pods that need AWS get a scoped S3 key in a Secret (`cloud.aws.credentials` switch). The IMDS deny rule applies only when `cloud.aws.enabled`.
+
+Allowed AWS services beyond compute (decision D1, recommendation (a)): the security baseline, Secrets Manager, EventBridge, SNS only as an email channel, Cost Explorer, Resource Explorer, CloudWatch alarms for EC2 recovery and billing, SES only if a service sends email, ACM only if CloudFront is added. SQS, WAF, NLB, ALB, RDS, the MongoDB-compatible AWS service, ECR, EKS and CloudWatch Logs are not used.
+
+AWS changes and drift continue through the existing `/pulumi test` and `/pulumi prod` controller with its destructive-diff gate. CrossGuard (policy pack merged from infrastructure-template) fails any `delete` or `replace` of protected types.
+
+## Cluster Topology
+
+```mermaid
+flowchart LR
+  subgraph TEST["Test account: one AZ"]
+    subgraph TN["EC2 t4g.xlarge Spot: k3s server and workloads"]
+      TP["platform pods"]
+      TD["data: pg, Kafka, Valkey x2"]
+      TA["apps: 1 replica each"]
+      TK["k6 synthetic jobs"]
+    end
+  end
+  subgraph PROD["Prod account: one AZ"]
+    subgraph PS["EC2 m7g.large: server (etcd + control plane)"]
+      PSP["platform pods, edge replica, apps"]
+    end
+    subgraph PAG["EC2 m7g.large: agent (+ 80 GB data volume)"]
+      PAD["data pods pinned by vilna.io/data=true: pg, Kafka, Valkey x2"]
+      PAP["edge replica, apps"]
+    end
+  end
+  R53T["Route53 test zone"] --> TN
+  R53P["Route53 prod zone, multivalue A + health checks"] --> PS
+  R53P --> PAG
+  PS <-- "k3s agent link, 8472/udp" --> PAG
+```
+
+| Aspect | Test | Prod |
+| --- | --- | --- |
+| Nodes | One instance runs server and workloads | Two instances; both run workloads |
+| Control plane | One k3s server, local etcd, no S3 snapshots in the strategy for test | One k3s server with embedded etcd and S3 snapshots every 6 h |
+| Data placement | Same node | Agent node (the data volume is attached there) |
+| Edge replicas | 1 | 2, one per node |
+| Replicas per service | 1 (canary runs as a surge pod) | 2 |
+| Failure of a node | Spot stop and start, or rebuild from git and restore from S3 (3 days PITR) | EC2 recovery returns the same instance; out-of-service taint runbook; RTO 5 to 15 minutes |
+| Capacity | Fixed; about 5.8 GB of 16 GB (estimate) | Fixed; about 7.85 GB of 16 GB; each node under about 6.5 GB of requests |
+| Extra capacity | n/a | Extra Spot agent by runbook; stateless pods only |
+
+Memory budget (prod, estimates to be measured in P0):
+
+| Group | Approx. memory |
+| --- | --- |
+| Platform (Argo CD 0.45, policy-controller 0.10, cert-manager 0.12, edge 0.20, VictoriaMetrics stack 0.60, VictoriaLogs and Vector 0.40, others) | about 2.3 GB |
+| Data (Kafka 0.80, PostgreSQL 0.60, PgBouncer 0.05, Valkey 0.30, pgBackRest 0.10) | about 1.85 GB |
+| Apps at 2 replicas (gateway 0.50, notification 0.20, user 0.75, core 0.50, crm and website 0.12) | about 2.1 GB |
+| k3s and node overhead (server 0.70, agent 0.25, OS 0.65) | about 1.6 GB |
+| Total | about 7.85 GB of 16 GB (8.35 GB with a 1 GB Kafka heap) |
+
+## Namespaces and Tenancy (FR-29)
+
+| Namespace | Contents |
+| --- | --- |
+| `argocd`, `argo-rollouts`, `cosign-system`, `cert-manager`, `sealed-secrets`, `replicator`, `system-upgrade`, `kube-system` | Platform controllers |
+| `edge` | Edge gateway, ACME routes |
+| `databases` | CloudNativePG operator, cluster `pg`, Pooler, sealed role passwords and S3 keys, restore-drill CronJob |
+| `kafka` | Kafka StatefulSet, `kafka-admin` SealedSecret, provision Jobs (one per service) |
+| `valkey` | `valkey` and `valkey-history` |
+| `observability` | VictoriaMetrics, VictoriaLogs, Vector, Alertmanager, alert-bridge, k6 Jobs |
+| `flags` | GO Feature Flag relay proxy and its GitHub token |
+| `user-service`, `core-service`, `api-gateway`, `notification-service`, `crm`, `website` | One namespace per service, label `vilna.io/tier=service`, `policy.sigstore.dev/include=true` |
+
+Tenancy rules:
+
+- Each service namespace has a default-deny NetworkPolicy, an egress template by destination class (DNS, in-cluster selectors by port, external providers on 443 and 587 by pod label, no instance metadata), admission only from `edge` or `api-gateway` plus `observability`, a ResourceQuota and LimitRange, and Pod Security `restricted`.
+- Each service has an Argo CD AppProject that may write only to its namespace and, in `kafka`, to exactly three kinds: the Job `provision-<service>`, its ConfigMap, and the SealedSecret `kafka-user-<service>`. A ValidatingAdmissionPolicy admits only Jobs in `kafka` that use the pinned Kafka tools image and carry the owning-service label.
+- Database role passwords live in `databases` and are replicated by annotation only into the owning namespace. The public Kafka CA ConfigMap is replicated to namespaces labelled `vilna.io/tier=service`.
+- Service-to-service traffic is ClusterIP plus NetworkPolicy, with no mesh.
+
+Egress classes (the controller supports CIDR, selector and port rules only):
+
+| Class | Destinations | Granted |
+| --- | --- | --- |
+| 1 | CoreDNS (53 UDP and TCP) | Default |
+| 2 | In-cluster namespaces on explicit ports: `observability`, `flags` (1031), `kafka` (9093), `valkey` (6379, 16379 for history), `databases` (5432), `api-gateway` (management API for pods with the route-register Job) | Per need |
+| 3 | External providers on 443 and 587, excluding RFC1918, link-local and the VPC CIDR | By label `vilna.io/egress=external` |
+| 4 | Instance metadata `169.254.169.254` | Denied everywhere |
+
+## Data Architecture (E2, E21, E22, E25, E31, E32, E33, E34)
+
+### Cluster `pg`
+
+One CloudNativePG cluster per environment holds every database. It has one instance in test and in prod (non-HA accepted, R37). PostgreSQL 19 runs with `io_method = worker`, data checksums on, gp3 through `local-path`, and `shared_buffers` about 25 % of the pod memory limit. In prod the instance is pinned to the data node.
+
+| Consumer | Database and login | Connection | Pooler mode | Persistence layer |
+| --- | --- | --- | --- | --- |
+| core-service | `core` | CNPG Pooler (PgBouncer) | Transaction | Doctrine ORM (E32) |
+| user-service | `users` | CNPG Pooler (PgBouncer) | Transaction | Doctrine ORM (E33) |
+| api-gateway-service | `gateway` | Direct to the instance | Session (no pooler) | sqlx |
+| notification-service | none | n/a | n/a | Kafka and Valkey only |
+| New services | one database and login by pull request | per service | per service | per service |
+
+`CONNECT` is revoked from `PUBLIC`, so no service reads another service's database. Roles are managed in the cluster spec (`platform/addons/databases/`). The role password SealedSecrets are applied in `databases` and replicated to the owning namespace.
+
+### Backups, PITR and drills
+
+| Item | Design |
+| --- | --- |
+| Engine | pgBackRest through Dalibo's CNPG-I plugin; fallback the Barman Cloud plugin (spike E31); in-tree `barmanObjectStore` is not used; WAL-G is not planned |
+| Streams | Continuous WAL archiving plus a daily base backup to S3, or an S3-compatible store on-prem |
+| Retention | PITR 14 days in prod, 3 days in test; bucket lifecycle 14 and 3 days |
+| Credentials | IAM user `cnpg-backup-<env>`; key created outside Pulumi state and sealed |
+| Alerts | WAL archive lag and failed backup |
+| Drills | Manual in P1 (restore into a scratch cluster, row counts, checksums, smoke query per database); monthly CronJob from P3 reporting to alert-bridge with a `restore-drill` issue |
+| Scratch memory | About 1 GB in prod for a few minutes |
+
+### PostgreSQL 19 gate and the `pg_upgrade` path
+
+```mermaid
+flowchart TD
+  A["P0 to P3: local, CI and test on PostgreSQL 19 with CNPG 1.31"] --> B{"At prod data move (P3): 19.1 or later released AND CNPG 1.31 stable?"}
+  B -- yes --> C["Prod cluster pg on PostgreSQL 19"]
+  B -- no --> D["Prod starts on PostgreSQL 18"]
+  D --> E["Later: CNPG in-place pg_upgrade to 19, restore drill before and after"]
+  C --> F["pgBackRest 2.59.2 or later and the Dalibo plugin proven on 19 in E31"]
+```
+
+Major upgrades of PostgreSQL and Valkey need a separate reviewed plan with a restore drill before and after. No extension ties the PostgreSQL major to another release schedule (Citus is not in the default bundle).
+
+### Shard-ready rules and scale-out path
+
+Rules (apply from the first migration, mainly core-service, FR-18): `tenant_id` in every tenant-owned table and in every primary key, unique constraint and foreign key; one tenant filter (Doctrine filter plus API Platform extension); ULID ids; no cross-tenant joins on request paths; user-service keys by user or organisation id; a Citus CI guard in core-service.
+
+| Step | What | Effort | Trigger |
+| --- | --- | --- | --- |
+| 1 | CNPG replicas, `instances: 2` to `3`, automatic failover in about 10 to 30 s, `-ro` service | Hours | Measured load or outage cost |
+| 2 | Read routing: Doctrine `PrimaryReadReplicaConnection`; two sqlx pools in the gateway | 1 to 3 days per service | After step 1 |
+| 3 | Bigger instance | Minutes of downtime | CPU or memory bound |
+| 4 | A service gets its own CNPG cluster (logical replication or dump and restore); only the connection string changes | Per service | A service outgrows the shared cluster |
+| 5 | Citus write sharding by `tenant_id` (Citus image or StackGres) | 1 to 2 weeks if rules held, 1 to 2 months if not | core-service only, when single-node writes saturate |
+
+### Data model of the core-service roadmap (E35, outside P0 to P5)
+
+Tables `customers(id, tenant_id, email, ..., attributes JSONB)`, `field_definitions(tenant_id, path, type, filterable, sortable)` and `customer_sort_keys(customer_id, path, num, text, ts)`; GIN index on `attributes` with `jsonb_path_ops`; btree indexes on `(path, num)`, `(path, text)`, `(path, ts)`; writes validated against a JSON Schema compiled from `field_definitions` with sort keys written in the same transaction; custom `AttributeFilter` and `AttributeOrderFilter`; optional later ParadeDB `pg_search`.
+
+## Eventing (E5, E27)
+
+| Item | Design |
+| --- | --- |
+| Kafka | One KRaft broker in combined mode, RF 1, min ISR 1, 20 GB, official JVM image by digest, heap 512 MB to 1 GB, read-only rootfs, internal listeners only, pinned to the data node in prod |
+| Security | SASL SCRAM-SHA-512 over TLS (certificates from the cert-manager CA `kafka-ca`), `StandardAuthorizer` with default deny, one admin superuser |
+| Provisioning | `kafka-provision` Job per service, Argo CD hook before workloads, idempotent, never deletes, enforces the service prefix |
+| Conventions | Topic `<producer-context>.<stream>.v<major>`; key = aggregate id; retry and DLQ `<topic>.retry` and `.dlq`; one envelope JSON schema in `contracts/event-envelope/`; UUID v7 event ids; additive changes (N and N-1) |
+| Outbox | Required for topics with stateful or authoritative consumers (`user.events.v1`, `iam.*`); lives in the shared PHP transport (E13) and the Rust template (E12); the gateway already has a fenced outbox |
+| Shared clients | PHP: one Messenger Kafka transport (`ext-rdkafka`) in php-service-template. Rust: krafka |
+| DR | Outbox replay plus DLM snapshots; Connect S3 sink off by default (about 0.6 GB if enabled); RPO 24 h without outbox; RTO 5 to 15 minutes for node loss and 4 hours for a lost volume |
+| Valkey | `valkey` standalone (prefixes `us:`, `cs:`, `rl:`, one ACL user per service) and `valkey-history` (1-shard cluster mode, prefix `nh:`), `maxmemory` about 100 MB each |
+
+## Ingress, DNS and TLS (E3, E26)
+
+```mermaid
+flowchart LR
+  C["Client"] --> D["Route53: multivalue A records, TTL 60 s, prod health checks"]
+  D --> E1["Elastic IP node 1 :443"]
+  D --> E2["Elastic IP node 2 :443"]
+  E1 --> SLB["k3s ServiceLB, externalTrafficPolicy Local"]
+  E2 --> SLB
+  SLB --> EDGE["Edge: agentgateway or Traefik"]
+  EDGE -- "api.domain: TLSRoute passthrough + PROXY protocol v2" --> GW["api-gateway-service (terminates TLS, reloads cert)"]
+  EDGE -- "app, apex, www: HTTPRoute, TLS ends at the edge" --> SWS["static-web-server pods"]
+  EDGE -- "flags.domain: POST /ofrep/v1/evaluate only" --> FF["GO Feature Flag relay"]
+  GW --> SVC["user, core, notification services over ClusterIP"]
+```
+
+| Host | Path | TLS | Notes |
+| --- | --- | --- | --- |
+| `api.<domain>` | Edge passthrough to the gateway ClusterIP | Ends in the gateway; cert-manager certificate in the gateway namespace by HTTP-01 | Keeps ADR 0028; PROXY v2 gives the client address |
+| `app.<domain>`, `<domain>`, `www` | `HTTPRoute` to static-web-server | Edge terminates | Parallel host `app-k8s.<domain>` during cutover |
+| `flags.<domain>` | `HTTPRoute` to the relay, only `POST /ofrep/v1/evaluate/*` | Edge | Local rate limit; CORS for app and site origins |
+| Platform UIs, kube API | Not exposed | n/a | SSM port-forward |
+
+Edge decision procedure (spike E26): agentgateway first; Traefik if it fails; Envoy Gateway only if both fail. Criteria: HTTPRoute weights drivable by the Rollouts plugin, TLSRoute passthrough, PROXY v2 upstream, SSE idle timeouts, local rate limit, arm64 images, conformance level. The result is recorded as an ADR.
+
+DNS failure behaviour: health checks detect in about 30 s (10 s interval, 3 failures); the 60 s TTL bounds the rest; up to about 2 minutes of partial impact for clients that cached the dead address; browsers retry the other address. CloudFront, if added, is a new Pulumi resource for static hosts only and does not front `api.<domain>`.
+
+## Secrets (E4, E1)
+
+| Kind | Location | Created by |
+| --- | --- | --- |
+| Application secrets | SealedSecret in `deploy/chart/sealed/<env>/`, packaged in the OCI chart | Maintainer with `kubeseal`; agents never see plaintext |
+| Database role passwords | SealedSecret in `platform/addons/databases/sealed/<env>/`; replicated to the owning namespace | Maintainer |
+| Kafka credentials | `kafka-admin` in `kafka`; per-service password sealed twice by one helper (service namespace and `kafka`); CA from cert-manager | Maintainer |
+| Database superuser | CloudNativePG-generated Secrets in `databases`, never copied | CloudNativePG |
+| S3 keys (backup, restore drill) | SealedSecret in `databases`; created outside Pulumi state | Maintainer |
+| Flag relay GitHub token | SealedSecret in `flags` (read-only) | Maintainer |
+| CI configuration | AWS Secrets Manager `/bootstrap-infrastructure/ci/` | bootstrap |
+| Sealing key | One fixed key per environment; offline with two custodians and in Secrets Manager `/bootstrap-infrastructure/sealing-key/<env>`; installed at first boot; `--key-renew-period=0` | Maintainer, once per environment |
+
+Local development uses plain Secrets labelled `vilna.io/dev-secret: "true"`. A ValidatingAdmissionPolicy rejects Secrets with data created by the Argo CD application controller from a service repository in test and prod; Secrets created by Sealed Secrets, CloudNativePG, cert-manager, kubernetes-replicator and the Argo CD repository credentials are excluded by service-account match. Rotation of the sealing key is a manual runbook (add a new key, re-seal every SealedSecret, remove the old key).
+
+## Observability and Feature Flags (E9, E28)
+
+| Signal or function | Design |
+| --- | --- |
+| Metrics | VictoriaMetrics single node and vmagent; services expose `/metrics` or push OTLP; standard recording rules `service:http_error_ratio:rate5m`, `service:http_server_request_duration_seconds:p95_5m`, `service:container_restarts:increase15m` evaluated by vmalert; retention 7 d prod and 3 d test; 10 GB prod volume |
+| Logs | JSON on stdout, Vector DaemonSet to VictoriaLogs; retention 3 d prod and 2 d test; k3s and system logs included; the gateway's Loki push is accepted by VictoriaLogs |
+| Traces | Deferred; W3C trace context propagated and trace id in log lines |
+| Alerts | `PrometheusRule` in service charts converted by the VictoriaMetrics operator; Alertmanager groups; alert-bridge opens a GitHub issue with the query result and a log excerpt |
+| AWS events | Email or EventBridge API destination to `repository_dispatch` until the deferred SNS ingest |
+| Analysis | AnalysisTemplates `error-rate`, `latency-p95`, `restarts` via the Rollouts Prometheus provider against VictoriaMetrics; minimum traffic required; no data is Inconclusive |
+| Probes | Route53 health checks (prod), k6 CronJob probes (prod), synthetic k6 load Jobs (test), website uptime check kept out of cluster |
+| Humans | `vmui` and the VictoriaLogs UI over the SSM port-forward; optional Perses (off by default) |
+| Flags | GO Feature Flag relay proxy (1 replica); OpenFeature SDKs with the OFREP provider; definitions `deploy/flags/{test,prod}.yaml` per service repository read by the `github` retriever (poll about 60 s); changes only by PR; `flags-lint` required; code default off; air-gapped clients use the `kubernetesConfigMap` or file retriever |
+| Flag ladder and guardrails | One PR per flag commits scheduled rollout or progressive steps QA, 1, 5, 25, 50, 100; vmalert evaluates the exposed cohort; alert-bridge opens a `flag-kill` PR that the App merges after `flags-lint`; A/B tests use experimentation rollouts and the data exporter to `flags.evaluations.v1` (analysis job deferred) |
+
+## Supply Chain (E6, E24)
+
+```mermaid
+flowchart LR
+  PR["PR merged to main"] --> B["service-publish.yml (reusable, in bootstrap)"]
+  B --> I["Multi-arch image, SBOM (syft), SLSA provenance"]
+  I --> P["Push ghcr.io/vilnacrm-org/svc@sha256"]
+  P --> S["cosign sign: keyless (OIDC, Fulcio, Rekor) and with a cosign key; attest SBOM and provenance"]
+  S --> C["helm package, push OCI chart, sign chart digest"]
+  C --> R["Release PR writes deploy/chart/release.yaml"]
+  R --> K["ClusterImagePolicy: SAN, issuer, source repo on the deployable list, ref main, trigger push"]
+```
+
+| Control | Design |
+| --- | --- |
+| Identity | `ClusterImagePolicy` verifies the SAN of `service-publish.yml@refs/heads/main` (one pinning scheme; Renovate does not rewrite it) and issuer; a CUE policy over the signed provenance checks source repository, ref and trigger; fallback is a check in the release-PR required workflow |
+| Negatives tested in P1 | Branch build, unlisted repository, `workflow_dispatch`, unsigned image |
+| Key signature | Every release artifact is also cosign-key signed for air-gapped clients with a custom trust root |
+| Pod rules | ValidatingAdmissionPolicies in labelled namespaces: digest pins, no `:latest`, requests, non-root, read-only rootfs; PDB rule at render time |
+| Add-ons | Narrower policy: digest pins in `versions.yaml`, upstream signatures where published, documented exemptions; CloudNativePG pods matched by owner reference |
+| Scanning | Trivy blocks critical findings; bases pinned by digest; Renovate or Dependabot for actions, Docker, Helm, cargo, composer, bun, pip |
+| Registry | Public GHCR; a token-refresher job only if a client keeps it private; ECR nowhere |
+| Policy tests | Fixture tests in a k3d cluster: apply policies, expect admit or deny; no policy CLI |
+
+## Repository Layout (§4.1, §4.2)
+
+### bootstrap-infrastructure
+
+```text
+bootstrap-infrastructure/
+  pulumi/
+    __main__.py, infra/            existing platform project
+    github-ci-bootstrap/           existing operator IAM
+    governance/                    existing; shrinks to the bootstrap repo only
+    seed/                          existing seed registry, re-baselined once
+    clusters/                      NEW: test and prod stacks; imports/{test,prod}.json
+    components/                    shared ComponentResources and tag contract
+  policy/                          CrossGuard (merged from infrastructure-template)
+  platform/
+    versions.yaml                  the one pin file
+    root/{test,prod}.yaml          app-of-apps per cluster
+    projects/                      AppProjects (platform and one per service)
+    applicationsets/               addons.yaml, services.yaml
+    addons/<addon>/                Chart.yaml, values.yaml, values-{local,test,prod}.yaml
+      databases/                   cluster pg, Pooler, plugin, per-service entries, sealed secrets
+    policies/                      ValidatingAdmissionPolicy, ClusterImagePolicy, fixtures
+    observability/                 recording rules, AnalysisTemplates, alert routes
+  charts/
+    vilna-service/                 library chart (helm-unittest), public OCI
+    vilna-platform/                umbrella chart for any cluster
+  contracts/event-envelope/        Kafka envelope JSON schema
+  local/
+    k3d/cluster.yaml
+    Tiltfile
+    services.yaml
+  .github/workflows/
+    service-publish.yml  service-ci.yml  service-promote.yml  service-rollback.yml
+    library-chart.yml  platform-ci.yml  pulumi-*.yml
+  docs/{adr,runbooks}/
+```
+
+### Deployable service repository
+
+```text
+<service>/
+  Dockerfile                        non-root, read-only rootfs, digest-pinned bases
+  deploy/
+    chart/
+      Chart.yaml                    dependency on vilna-service (pinned, Chart.lock)
+      values.yaml  values.schema.json
+      values-local.yaml  values-test.yaml  values-prod.yaml
+      release.yaml                  written only by the org GitHub App
+      templates/                    thin: include "vilna-service.all" plus extras
+      sealed/{test,prod}/           SealedSecrets
+      tests/                        helm-unittest
+    routes/<service>.json           gateway route set
+    flags/{test,prod}.yaml          GO Feature Flag definitions
+    Tiltfile                        fragment
+  .github/workflows/
+    ci.yml  publish.yml  promote.yml
+```
+
+ui-toolkit and the two templates are never discovered (no topic, no chart path). `.templatesyncignore` covers `deploy/chart/values-*.yaml`, `release.yaml` and `sealed/` (R11).
+
+## Argo CD Discovery and Promotion (E8, §4.3, §4.4)
+
+Discovery: each cluster runs its own Argo CD in core mode. `platform/applicationsets/services.yaml` is a matrix of an SCM Provider generator (read-only GitHub App) and a git files generator reading `deploy/chart/release.yaml` at `main` in test and `deploy/prod` in prod. For each match it creates Application `<service>-<env>` with one source, the OCI chart at the version and digest in `release.yaml`, and annotates it with `vilna.io/source-sha`. The allow-list is `platform/projects`; the repository topic `vilnacrm-deployable` is a convenience only.
+
+Packaging model: the signed OCI chart carries templates, values files, schema and sealed secrets; git carries only `release.yaml`. A required workflow run from bootstrap ensures that only the org GitHub App changes `release.yaml` and that nothing else under `deploy/chart/**` changes between the source commit and the release PR.
+
+```mermaid
+sequenceDiagram
+  participant Dev as Developer or agent
+  participant Main as Service repo main
+  participant CI as GitHub Actions
+  participant App as Org GitHub App
+  participant T as Argo CD test
+  participant P as Argo CD prod
+  Dev->>Main: PR with code and values, merge by the App after required checks
+  CI->>CI: build, SBOM, provenance, cosign sign image and chart
+  CI->>Main: release PR writes deploy/chart/release.yaml
+  App->>Main: merge release PR after cosign verify, render test and prod, fixtures
+  T->>T: sync main, canary and AnalysisRuns
+  T-->>Main: commit status deploy/test on the SHA in vilna.io/source-sha
+  CI->>CI: promote.yml: newest commit with deploy/test success, soak elapsed, e2e green, no hold, no failure status
+  App->>Main: fast-forward deploy/prod, tag prod/YYYYMMDD.n
+  P->>P: sync deploy/prod, canary and AnalysisRuns
+  P-->>Main: commit status deploy/prod
+  alt prod analysis fails
+    P->>P: Rollouts aborts to the stable ReplicaSet
+    App->>Main: service-rollback.yml resets deploy/prod to the previous prod tag
+    App->>Main: set deploy/prod failure on the bad commit, open hold-prod issue
+  end
+```
+
+| Element | Rule |
+| --- | --- |
+| Test traffic | Continuous synthetic k6 per service, at least 2 times the minimum-traffic thresholds, within the memory budget |
+| Soak | Wall-clock time that the rendered revision has been stable in test; default 2 h; never below 1 h; manifest-neutral commits inherit soak; promotion picks the newest commit already soaked |
+| Platform add-ons | Same model; test tracks `main`, prod tracks `deploy/prod`; soak 24 h and every service Rollout in test healthy |
+| Ruleset on `deploy/prod` | Push by the org GitHub App only; no PRs; no deletion; non-fast-forward only by the App and only for rollback to an existing `prod/*` tag |
+| Bad-commit block | `deploy/prod=failure` excludes that commit and all earlier ones; `hold-prod` issue stops all promotion until a human closes it |
+| Expedited path | Deferred; a hotfix waits at most the 1 h minimum soak; design recorded for later |
+| Rollback | (1) automatic abort and ref reset; (2) manual `service-rollback.yml` under 3 minutes; (3) flag PR; (4) revert PR in test |
+| Known gap | `values-prod.yaml` changes are first exercised in prod; mitigated by prod render in CI, fixture tests and the prod canary |
+
+Route registration: the library chart's `route-register` Job applies `deploy/routes/<service>.json` as the last canary step (an Analysis with a Job metric after `setWeight: 100`), authenticating with a gateway-trusted projected ServiceAccount token (TokenReview), with SealedSecret credentials as the fallback. `iam-bootstrap` is an always-enabled idempotent Job.
+
+## Data and State Migration (§6, E3, E11, E30)
+
+Rule for every step: back up; import with `protect` and `retainOnDelete` set before the resource leaves its old stack; require a zero-diff `pulumi preview`; remove from the old state (never destroy); verify. Test first, then prod; a human runs each ownership-changing step. Only Route53 zones and records are imported.
+
+| Item | Target | Method summary | Verification |
+| --- | --- | --- | --- |
+| Route53 zones and records | `pulumi/clusters` | `pulumi import` from a manifest generated from `terraform state pull`; zone export and Terraform state copy first | Zero-diff preview; `dig` before and after |
+| CloudFront, ACM, WAF, site buckets | Frozen Terraform stack for 14 days after the DNS switch, then destroyed by a human | Not imported | Revert of the record serves the CloudFront site |
+| IAM users, groups, roles (Terraform) | Rebuilt in bootstrap or retired per principal | Access inventory (CloudTrail last-used) first; `state rm` for kept principals | Every named human can sign in (P5 exit) |
+| `ci-cd-iam` stacks, `github_actions_secret` | Deleted | Remove each secret only after consuming workflows are gone | No workflow references a removed secret |
+| Terraform state buckets and lock table | Deleted last | Copy to the `backups` bucket (KMS, 1 year) | `terraform state list` empty |
+| user-service-infrastructure stack | bootstrap (SES, DKIM if SES stays) or deleted | Export; `pulumi state delete --target-dependents=false` of DKIM and SES in the old stack before `pulumi import` into `pulumi/clusters`; human `pulumi destroy` of the rest | SES identity status unchanged; DKIM resolves |
+| DocumentDB, RDS, SQS, ElastiCache (A1-false only) | Databases in `pg` (`users`, `core`, `gateway`); the rest deleted | Dump and restore in a write freeze of 15 minutes or less; dual-read script; outbox replay | Counts, checksums, a token issued by the legacy runtime validates in the cluster |
+| core-service store (only if found) | Database `core` | One-off export and import through the ORM mapping | Dual-read, counts, checksums |
+| Application secrets | SealedSecrets | A1-true: generated once. A1-false: copied byte-for-byte, never regenerated | Token validates across pods |
+| bootstrap alert queue | Deleted | Interim alert path proven first | A test EventBridge event runs a workflow |
+| Runner ECR, user-service ECR | Deleted | Copy last-good images to GHCR by digest first | No ECR reference anywhere |
+| Pulumi state of new projects | Existing S3 backend with KMS | Versioning, replication, AWS Backup | Monthly restore drill |
+
+Order of removal from Terraform state: freeze only the infra pipeline (leave the app deploy pipelines running until the DNS switch); import the zone and records with zero diff; in the same change as `terraform state rm`, delete the zone and record blocks and replace references with data sources or literals; require `terraform plan` to show zero creates and zero destroys; keep the stack frozen as the rollback.
+
+## Cutover (§7, E8, E11, E18, E19)
+
+```mermaid
+flowchart LR
+  A["Parallel run: new path live, old path still serving"] --> B["Shift traffic in steps"]
+  B --> C{"Rollback trigger?"}
+  C -- yes --> R["Flag to 0, ref reset, or DNS back to the CloudFront alias"]
+  R --> B
+  C -- "no, soak 14 d" --> D["Freeze old path: disable pipelines, keep resources"]
+  D --> E["Human teardown of old stacks"]
+  E --> F["Close issues, archive repo"]
+```
+
+| Unit | Parallel run | Shift mechanism |
+| --- | --- | --- |
+| crm and website | CloudFront and S3 (fed by the old app pipeline until the switch) plus the in-cluster origin on `app-k8s.<domain>` | One previewed Pulumi change after the in-cluster canary and the asset check; TTL lowered to 60 s 24 h earlier; rollback is the same change reversed |
+| Gateway, user, core, notification | Greenfield under A1-true; under A1-false the old runtime serves reads while data moves in a write freeze | Caller-side flag ladder; Rollouts canary; for A1-false one switch inside the freeze |
+
+Automatic rollback triggers: 5xx above max(0.5 %, 2 times baseline) over 5 min; p95 above 1.5 times baseline over 10 min; any restart in 15 min for the new revision; any SLO burn-rate alert; two failed synthetic probes; Kafka lag above threshold for 10 min. No data is Inconclusive and never promotes.
+
+Teardown (human only, each step recorded in the closing issue): 14-day soak; disable old pipelines and triggers but keep resources; destroy frozen static stacks at day 14 (A1-false stores wait 7 more days); `terraform destroy` or `pulumi destroy` with a second reviewer; delete old state backends after a final copy; rotate or delete repository secrets and the App installation; close issues; archive.
+
+## Architecture Decision Records
+
+Each record has status Accepted (decided by the product owner on 2026-12-05 or approved in v1.0 of the strategy). Where a P0 spike chooses between named options, the decision is the ordered preference and the spike records the result.
+
+### ADR-1 k3s on plain EC2 in both environments, no EKS
+
+- Status: Accepted.
+- Context: the $300 budget cannot carry an EKS control plane, NAT gateway and load balancers (§1.2, §10.2).
+- Decision: k3s in test (one Spot instance) and prod (two on-demand Graviton instances, one server and one agent), pinned and upgraded from git.
+- Consequences: Kubernetes operations are ours (R15, R16); fixed capacity; RTO 5 to 15 minutes on unclean node loss; no cluster autoscaling by default.
+- Rejected: EKS with a managed node group and Karpenter (cost); t4g for prod (30 % baseline per vCPU, surplus billed); a rehearsal cluster (rehearse on prod before users exist).
+
+### ADR-2 One CloudNativePG cluster with PostgreSQL 19 for every service
+
+- Status: Accepted.
+- Context: both PHP services and the gateway need relational storage; MongoDB is SSPL; the budget limits memory (§3.2, §3.13).
+- Decision: one cluster `pg` per environment, one instance, one database and login per service, `CONNECT` revoked from `PUBLIC`.
+- Consequences: a single instance outage affects every service (R37); isolation depends on roles; replicas and separate clusters are the scale-out path.
+- Rejected: TiDB (size, MySQL protocol, cost), MongoDB and Percona (SSPL), FerretDB with the DocumentDB extension (extra layer), Citus from day one (memory, upgrades), YugabyteDB (three nodes), ScyllaDB, Couchbase, ArangoDB, SurrealDB (licences), Valkey as primary store (RAM-bound, no constraints).
+
+### ADR-3 pgBackRest through the Dalibo CNPG-I plugin, Barman as fallback
+
+- Status: Accepted, with spike E31 deciding between the two.
+- Context: backups are the last line of defence; language policy prefers Go or Rust; the plugin is experimental (R35).
+- Decision: pgBackRest (C, MIT) with continuous WAL and daily base backups to S3; fall back to the official Barman Cloud plugin if E31 fails.
+- Consequences: a C sidecar exception; if the fallback is used, Python becomes an exception and is recorded.
+- Rejected: in-tree `barmanObjectStore` (deprecated), WAL-G (no CNPG-I plugin; writing one is not planned).
+
+### ADR-4 PgBouncer transaction mode for PHP services, direct session mode for the gateway
+
+- Status: Accepted.
+- Context: PHP services open many short connections; the gateway uses advisory locks, `LISTEN` and `NOTIFY` and session state (§3.2).
+- Decision: CNPG Pooler in transaction mode for `users` and `core`; the gateway connects to the instance directly.
+- Consequences: PHP services must avoid session state; connection counts on the instance must be sized (research G-7).
+- Rejected: one pooler for all (breaks the gateway); PgDog now (AGPL, later option).
+
+### ADR-5 Edge: agentgateway first, Traefik fallback, Envoy Gateway last
+
+- Status: Accepted as an ordered preference; spike E26 records the result.
+- Context: no cloud load balancer; the API must keep end-to-end TLS in the gateway; Rollouts needs weighted routes for static hosts (§3.6).
+- Decision: edge on ServiceLB with TLS passthrough and PROXY v2 for `api.<domain>`; HTTPRoute for static hosts.
+- Consequences: the gateway must support PROXY v2 and certificate reload (E16); ADR 0028 "no proxy on the hot path" is read as no TLS-terminating proxy (research G-5).
+- Rejected: AWS load balancers (cost); terminating TLS in the edge for the API (violates ADR 0028).
+
+### ADR-6 Apache Kafka as a plain StatefulSet, no operator
+
+- Status: Accepted.
+- Context: the gateway's fenced outbox and `read_committed` consumers need Kafka; Strimzi costs 0.6 to 0.9 GB (§3.9).
+- Decision: one KRaft combined broker from our chart; a `kafka-provision` Job manages topics, users and ACLs.
+- Consequences: upgrades and users are ours (R34); one JVM component; RF 1 means data loss on volume loss for topics without an outbox.
+- Rejected: Strimzi (memory), Redpanda (BSL), Tansu (watch item), SQS (leaves the target).
+
+### ADR-7 Two small Valkey instances
+
+- Status: Accepted.
+- Context: PHP and gateway code use a standalone Valkey; notification history already uses Valkey Cluster (§3.9).
+- Decision: `valkey` standalone with prefixes and ACL users per service, and `valkey-history` as a 1-shard cluster.
+- Consequences: no code change for the PHP services and the gateway; a split is a values change if interference appears.
+- Rejected: one shared cluster-mode instance (hash-tag refactors).
+
+### ADR-8 Argo CD core mode with a service ApplicationSet
+
+- Status: Accepted.
+- Context: pull-based delivery, no cross-cluster credentials, memory limits (§3.3, §4.3).
+- Decision: Argo CD core per cluster; matrix of SCM provider and git files generators; allow-list from `platform/projects`.
+- Consequences: no UI; inspection over SSM; Helm OCI digest pinning depends on the Argo CD version (verified in P2).
+- Rejected: a central Argo CD with cluster credentials; push deploys from CI.
+
+### ADR-9 Promotion by the `deploy/prod` release ref
+
+- Status: Accepted.
+- Context: prod must run the exact commit that soaked in test, with plain git history and no environments repository (§4.4).
+- Decision: test follows `main`; prod follows `deploy/prod`, fast-forwarded only by the org GitHub App.
+- Consequences: one write per release; `values-prod.yaml` first exercised in prod; failed commits are blocked by status and hold issue.
+- Rejected: Argo CD Image Updater write-back (commits without PR checks); per-environment digest-copy PRs (two writes, value drift); OCI-only promotion (not a git write).
+
+### ADR-10 Package values and sealed secrets inside the signed OCI chart
+
+- Status: Accepted.
+- Context: a chart built from commit X cannot be matched to a git revision that does not exist before merge (§4.3).
+- Decision: the OCI chart carries templates, values, schema and sealed secrets; git carries only `release.yaml`, written by the App via release PRs and enforced by a required workflow.
+- Consequences: test never renders new values against an older chart; CODEOWNERS is not used for `release.yaml`.
+- Rejected: reading values from git at the sync revision; CODEOWNERS or push rulesets as the only control.
+
+### ADR-11 sigstore policy-controller with ValidatingAdmissionPolicy
+
+- Status: Accepted.
+- Context: signature verification and pod rules are needed without a large policy engine (§3.3, §3.10).
+- Decision: policy-controller `ClusterImagePolicy` plus CEL ValidatingAdmissionPolicies; fixture tests in k3d.
+- Consequences: no policy CLI; some provenance checks may move to the release-PR workflow; add-ons need documented exemptions.
+- Rejected: Kyverno (on the not-used list; the strategy records no further comparison, research G-8).
+
+### ADR-12 Sealed Secrets with a bring-your-own fixed key
+
+- Status: Accepted.
+- Context: a rebuilt cluster must unseal existing secrets; key-backup jobs add moving parts (§3.7).
+- Decision: one key per environment, auto-renew off, offline with two custodians and in Secrets Manager, installed at first boot.
+- Consequences: rotation is a manual procedure; loss or leak is a high-impact risk (R12).
+- Rejected: controller-generated rotating keys with a backup CronJob.
+
+### ADR-13 VictoriaMetrics, VictoriaLogs and Vector with short retention
+
+- Status: Accepted.
+- Context: memory limits; agents monitor around the clock and evidence is attached to issues (§3.8).
+- Decision: single-node VictoriaMetrics and VictoriaLogs with Vector; 7 d and 3 d in prod; traces deferred.
+- Consequences: no long-term history; retention is a values change.
+- Rejected: kube-prometheus-stack, Loki, Tempo, OTel Collector, Grafana Alloy, CloudWatch Logs; Grafana as default (AGPL).
+
+### ADR-14 GO Feature Flag with OpenFeature for flags
+
+- Status: Accepted.
+- Context: one flag product for us and for clients, no database, OSI licence (§3.8).
+- Decision: relay proxy in `flags`; definitions in git; changes only by pull request; guardrails by our automation.
+- Consequences: no guardrail metrics or sequential testing in the product (R26); kill takes minutes.
+- Rejected: GrowthBook (needs the MongoDB API, enterprise directories), flagd (not needed).
+
+### ADR-15 Serve crm and website from the cluster by static-web-server, cut over by DNS
+
+- Status: Accepted (decision D2).
+- Context: product must be self-contained for clients; legacy CloudFront and S3 are tied to Terraform (§5.5, §6).
+- Decision: static-web-server images; import only Route53; DNS switch after canary and asset check; Terraform stack frozen 14 days.
+- Consequences: rollback after the switch serves the last pre-switch build from CloudFront (R29); CloudFront can return later as a new resource.
+- Rejected: importing CloudFront, ACM and WAF into Pulumi; keeping S3 and CloudFront for prod.
+
+### ADR-16 Single-AZ, non-HA prod and its recorded trade-offs
+
+- Status: Accepted.
+- Context: budget (§10.2).
+- Decision: one AZ, one k3s server, single PostgreSQL instance, one Kafka broker with RF 1; accepted RTOs and RPOs recorded.
+- Consequences: R16, R17, R19, R22, R37; drills in P1; scale-out path steps 1 to 5.
+- Rejected: three-AZ topology, a second control-plane server, replicated databases at this budget.
+
+### ADR-17 NetworkPolicy instead of a service mesh
+
+- Status: Accepted.
+- Context: memory and complexity; k3s embeds an enforcing controller (§3.5).
+- Decision: default-deny with destination-class egress; mTLS only where a protocol already uses it.
+- Consequences: no FQDN egress rules; adopting an FQDN-capable CNI is a recorded decision if needed; gateway issues 16 and 11 are rewritten.
+- Rejected: a mesh listener in the gateway; a CNI with FQDN policy by default.
+
+### ADR-18 arm64 nodes and multi-arch images
+
+- Status: Accepted.
+- Context: Graviton is cheaper; replaces "amd64 everywhere" (D-18 of user-service-infrastructure PR 73) (§3.4).
+- Decision: all images multi-arch; every base verified on arm64 in P0.
+- Consequences: build time grows; a base without arm64 must be replaced.
+- Rejected: amd64-only images.
+
+### ADR-19 Static Route53 records, HTTP-01 and ServiceLB
+
+- Status: Accepted.
+- Context: no cloud load balancer or cloud credentials in the cluster (§3.6).
+- Decision: Pulumi-owned multivalue A records (TTL 60 s, health checks in prod); cert-manager HTTP-01; ServiceLB on node Elastic IPs.
+- Consequences: up to about 2 minutes of partial impact on node failure; external-dns and DNS-01 are client switches.
+- Rejected: external-dns by default, DNS-01, ALB or NLB.
+
+### ADR-20 Open-source only and the Rust or Go language policy
+
+- Status: Accepted.
+- Context: the platform is shipped to clients (§3.11).
+- Decision: OSI licences only; every component Rust or Go except our PHP and TypeScript products and four recorded exceptions; a reviewed licence table per release.
+- Consequences: each new component needs a recorded exception; AGPL items stay out of the default bundle.
+- Rejected: SSPL, BSL and source-available components; MinIO, Redpanda, MongoDB, Percona.
+
+### ADR-21 kubernetes-replicator for secret copying
+
+- Status: Accepted.
+- Context: CloudNativePG managed roles read passwords from the cluster namespace (§3.5).
+- Decision: copy the role Secret into the owning namespace only; copy the public Kafka CA ConfigMap.
+- Consequences: one more controller (0.03 GB).
+- Rejected: Reflector (C#); per-namespace credentials created by chart Jobs (second source and owner rights).
+
+### ADR-22 PostgreSQL 19 with a prod gate and an 18 fallback
+
+- Status: Accepted (version 1.0 of the strategy).
+- Context: PostgreSQL 19 was released on 19 November 2026; prod data moves in P3 (§3.2, R40).
+- Decision: 19 in local, CI and test from P0; prod 19 only when 19.1 and CNPG 1.31 stable; otherwise prod 18 then `pg_upgrade`.
+- Consequences: a possible in-place major upgrade with restore drills.
+- Rejected: PostgreSQL 18 as the plan of record.
+
+### ADR-23 Shard-ready rules now, Citus later
+
+- Status: Accepted.
+- Context: core-service may outgrow one server; Citus now costs memory and complexity (§3.13).
+- Decision: apply the rules from the first migration; CI guard with a Citus container; Citus only at step 5.
+- Consequences: discipline cost on every migration; 1 to 2 weeks for sharding if rules hold.
+- Rejected: Citus from day one.
+
+### ADR-24 Doctrine ORM on PostgreSQL for both PHP services
+
+- Status: Accepted.
+- Context: removing the MongoDB API requires moving persistence (§5.4, §5.7).
+- Decision: E33 (3 to 4 engineer-weeks) and E32 (2 to 3), spike E21 first, behaviour-pinning tests first.
+- Consequences: 5 to 7 engineer-weeks on the P3 critical path (R39); data moves by one-off export and import if a store holds data.
+- Rejected: keeping ODM with FerretDB or the DocumentDB extension.
+
+### ADR-25 Dual signing: cosign keyless and cosign key
+
+- Status: Accepted.
+- Context: air-gapped clients cannot reach Rekor or the sigstore TUF root (§3.10, §3.12).
+- Decision: sign every release artifact both ways; policy fixtures cover both authorities.
+- Consequences: two verification paths.
+- Rejected: keyless only.
+
+### ADR-26 Caller-side exposure flags for backend services
+
+- Status: Accepted.
+- Context: the gateway has no flag integration (§5.4).
+- Decision: crm, website and QA tooling evaluate the flag and decide whether to call the route; fallback is route disabled.
+- Consequences: the ladder does not govern other callers (research G-12).
+- Rejected: a gateway flag feature now; traffic mirroring (not supported by any report).
+
+## Risk Register
+
+Mitigations are those of strategy §10.1. Epics name where the mitigation is delivered; phases name the first check.
+
+| ID | Risk | Mitigation (summary) | Epic(s) | First check |
+| --- | --- | --- | --- | --- |
+| R1 | A1 is wrong | P0 inventory hard gate; A1-false branch; old store stopped and snapshotted until human teardown | E30, E11, E14, E16 | P0 exit |
+| R2 | Route53 import causes replace | Import only zones and records; zero-diff gate; zone export; test first | E3 | P1 |
+| R3 | Seed or boundary re-baseline locks out deploy roles | Kept apart; break-glass runbook; test first; second reviewer | E1 | P1 |
+| R4 | ORM move changes behaviour | Behaviour-pinning tests first; E21 gate; CAS conflict test; PostgreSQL 19 suites | E21, E32, E33 | P0 |
+| R5 | Canary drops stream connections | `Last-Event-ID` reconnect; slow scale-down; drain budgets | E17, E7 | P2 |
+| R6 | `values-prod.yaml` first exercised in prod | Prod render and diff in CI; fixtures; prod canary; ref rollback; no users until P3 | E7, E8 | P2 |
+| R7 | Single-partition `notifications` topic caps throughput | Capacity measured in P2 (issue 23); multi-partition is ADR 0029 later | E17 | P2 |
+| R8 | At-least-once duplicates side effects | Idempotent consumers as an entry criterion | E13, E14, E15 | P3 |
+| R9 | Kubernetes operations are new | Small add-on set; runbooks; alerts to agent intake; prod observed before users | E29, E9 | P1 |
+| R10 | GHCR availability and pulls over the public IP | Public GHCR; small images; node cache; staggered rotation; client mirror | E6, E23 | P1 |
+| R11 | Template-sync overwrites charts or values | `.templatesyncignore`; sync tested in P1 | E12, E13 | P1 |
+| R12 | Sealing key lost or leaked | Offline two custodians and Secrets Manager; same key at first boot; rotation runbook | E1, E4 | P1 |
+| R13 | Bad commit loops through promote, fail, rollback | `deploy/prod=failure` block and `hold-prod` issue | E8 | P2 |
+| R14 | Human console access lost with Terraform IAM | Access inventory; rebuild or retire; `state rm` first; P5 exit | E3, E11 | P0 |
+| R15 | k3s operations and etcd are ours | system-upgrade-controller; 6 h snapshots; restore tried in P1; pre-upgrade snapshot | E29 | P1 |
+| R16 | Single k3s server | Pods keep running; EC2 recovery; no second server at this budget | E29, E1 | P1 |
+| R17 | Unclean node loss, RTO 5 to 15 minutes | EC2 recovery; out-of-service taint runbook; P1 drill | E29 | P1 |
+| R18 | Spot interruption of test | Persistent request with `stop`; rebuild and restore from S3 | E1 | P1 |
+| R19 | Single AZ and non-HA prod | Accepted; rebuild from S3 in another AZ in 1 to 2 hours | E1, E2 | P1 |
+| R20 | DNS failover delay | Health checks, 60 s TTL, multivalue, Elastic IPs, drill | E3 | P1 |
+| R21 | Self-managed database operations | WAL alerts; P1 PITR drill; monthly drill from P3 | E2, E22 | P1 |
+| R22 | One Kafka broker, RF 1 | Outbox replay; DLM snapshots; Kafka restore drill | E5, E27 | P1 |
+| R23 | Licence drift | Reviewed licence table per PR and release; excluded list | E4, E23 | P1 |
+| R24 | Pooling mismatch | E25 spike with both PHP services and the gateway; direct-connection fallback | E25, E2, E21 | P0 |
+| R25 | Edge spike fails a requirement | E26 ordered fallback; gateway features in E16 | E26, E16 | P0 |
+| R26 | GO Feature Flag limits | Guardrails by our automation; E28 spike; code default off | E28, E9 | P0 |
+| R27 | Memory tight on two 8 GB nodes | Memory budget; pinned data pods; requests under 6.5 GB per node; extra Spot agent | E4, E30 | P0 |
+| R28 | Short observability retention | Evidence attached at fire time; retention is values | E9 | P2 |
+| R29 | Frozen Terraform rollback serves a stale build | Accepted for static sites; normal rollback by abort or ref reset | E3, E18, E19 | P4 |
+| R30 | S3 deploy feed breaks during the freeze | Freeze only the infra pipeline; data sources; P1 exit checks a real release | E3 | P1 |
+| R31 | A1-false dump problems | Dump size and legacy-VPC task inventoried; freeze measured; human teardown; snapshot kept | E30, E14, E11 | P0 |
+| R32 | Admin access depends on SSM | CI never needs the API; EC2 console and break-glass runbook | E1, E29 | P1 |
+| R33 | On-prem portability drifts | Kind and k3d installs in every platform PR; denial test; checklist in release | E23, E7 | P1 |
+| R34 | Kafka without an operator, JVM component | Idempotent provision Job tested in P1; prefix rules; heap values; kafka-native local only | E27, E5 | P1 |
+| R35 | pgBackRest plugin is experimental | E31 spike; Barman fallback; WAL lag alert; drills | E31, E2 | P0 |
+| R36 | Data migration correctness | Dual-read, counts, checksums, rehearsal, write freeze, old store snapshotted | E32, E33, E14, E15 | P3 |
+| R37 | Single PostgreSQL instance outage | Accepted; node recovery or pgBackRest restore; replica is scale-out step 1 | E2 | P1 |
+| R38 | Shard-readiness drift | Citus CI guard; single tenant filter | E34 | P3 |
+| R39 | Schedule: ORM moves add 5 to 7 engineer-weeks | 17 to 20 weeks plan; E21 checks estimates; early start not counted | E21, E0 | P0 |
+| R40 | PostgreSQL 19 readiness | 19 from P0 in local, CI, test; gate; 18 and `pg_upgrade` fallback | E2, E25 | P0 |
+
+## Phase Plan (§8)
+
+Six phases, about 17 to 20 weeks. Dates are illustrative. A phase starts only when its entry criteria are met. The library chart v0 is built in parallel with P1.
+
+| Phase | Scope | Entry criteria | Exit criteria | Epics |
+| --- | --- | --- | --- | --- |
+| P0 Decide (2 weeks) | Inventory then A1 decision then issue clean-up; spikes: ORM (E21), PostgreSQL 19 cluster (E25), backup plugin (E31), edge (E26), flags (E28), cost baseline and Pricing Calculator (E30), arm64 and memory measurement; re-triage of website, crm, php-service-template and ui-toolkit; access inventory of Terraform IAM; MERGE-FIRST PRs merged; backups taken; org GitHub App permissions extended | Strategy approved | A1 recorded per service; spikes recorded with fallbacks; ledger under $300 including baseline; backups verified restorable; issue counts match §9 after the A1 decision | E0, E21, E25, E26, E28, E30, E31 |
+| P1 Clusters and platform (3 weeks) | `pulumi/clusters` test and prod stacks; Route53 zone import with zero diff; all add-ons through Argo CD (Kafka from our chart, relay proxy); system-upgrade-controller, etcd snapshots, sealing key; library chart v0; seed re-baseline; freeze only the Terraspace infra pipeline | P0 exit | Test healthy 72 h; PostgreSQL PITR drill and Kafka restore drill pass; `kafka-provision` runs twice with no change, SCRAM login works, ACL denies out-of-prefix write; test flag evaluates from a pod and the browser route; node-loss drill and etcd restore pass on prod; signed-versus-unsigned admission test passes; denied connection fails; umbrella chart installs on kind and k3d; Rollouts dry run good, bad, no data; zone imports show zero diff; a frontend release still reaches S3 | E1, E2, E3, E4, E5, E6, E7, E9, E22, E23, E24, E27, E29 |
+| P2 Pilot to prod (3 weeks) | notification-service and api-gateway-service in test then prod with zero users; promotion, abort, rollback and hold rehearsed; TLS passthrough and PROXY v2; alert-bridge; capacity measurements | P1 exit | Both services promoted only through git; failed prod commit stays blocked; revision soak rehearsed; `deploy/test` status on the annotation SHA; e2e suite runs on test; policies enforced in both clusters with every add-on running; positive egress tests pass; Argo CD pins Helm OCI by digest or the PreSync check works; gateway capacity measured with single-AZ values | E8, E9, E12, E16, E17 |
+| P3 PHP services (7 to 9 weeks) | user-service then core-service; SQS to Kafka; EMF to Prometheus; standalone Valkey; ORM moves with data-migration rehearsal; shard-ready rules and Citus guard; flags with the first ladder; monthly restore-drill CronJob; core-service waits for its five security issues; A1-false rehearsal if chosen | P2 exit | End-to-end suites green in test; dark promotion to prod behind the flag (QA cohort only); load and soak within budget including memory; each PHP service on PostgreSQL through the ORM with a passing rehearsal; Citus guard green; no SQS, EMF or AWS SDK left; egress tests pass; A1-false temporary roles removed | E13, E14, E15, E22, E32, E33, E34 |
+| P4 Static sites (2 weeks plus the 14-day soak) | crm and website on static-web-server on a parallel host; DNS switch; Terraform stack frozen as rollback | P3 exit | 14-day soak with no SLO breach; the switch and rollback rehearsed on the test zone first | E18, E19, E20, E3 |
+| P5 Decommission (2 to 3 weeks, overlapping the soak) | Human teardown of frozen stacks at day 14, retired IAM principals and secrets, legacy leftovers, A1-false stores after the soak, alert queue, ECR, governance stacks, Terraform backends; archive five repositories; issue clean-up | P3 exit (the P4 soak runs alongside) | Legacy repositories archived; no human lost access; no `terraform` or ECR anywhere in the organisation; old cost lines at 0 and the total under $300 | E11, E30, E0 |
+
+Deferred (not in P0 to P5): expedited promotion automation, the 24 h `schema-change` soak label, the digest cross-check fallback in `promote.yml`, the SNS to alert-bridge ingest, the Kafka Connect S3 sink, drill automation before P3, and the A/B analysis job and evaluation-event exporter. E35 is a product feature outside the phases.
+
+## Requirement Coverage and Validation
+
+| Check | Result |
+| --- | --- |
+| Every FR and NFR has an owning epic and repository (see the traceability table in `prd.md`) | Yes: 80 FR and 32 NFR |
+| Every epic E0 to E35 is referenced by at least one requirement | Yes (coverage table in `prd.md`) |
+| Every risk R1 to R40 has a mitigation and an epic | Yes (table above) |
+| Every binding decision of the strategy is reflected in an ADR | Yes, ADR-1 to ADR-26 |
+| Strategy contradictions handled | PostgreSQL 18 cells treated as stale; see `research.md` G-1 to G-14 |
+| Items that need a ruling | A1, D1, D3, H5; legacy repository name; alert-bridge and plugin licences; availability and RPO planning values; connection sizing for the single instance |
+
+Amendments proposed to the PRD: none. Amendments proposed to the strategy: correct the PostgreSQL 18 cells in the §3.2 property table; add connection sizing to spike E25; add the Kyverno comparison to the admission ADR; state the numeric availability target.
+
+## Open Questions
+
+| ID | Question | Owner | By |
+| --- | --- | --- | --- |
+| OQ-A1 | A1 per service | Human inventory, product owner | P0 exit |
+| OQ-D1 | AWS service allow-list | Product owner | P0 |
+| OQ-D3 | Preview environments | Product owner | P0, revisit after P5 |
+| OQ-H5 | Savings Plan | Product owner | 4 to 6 weeks after prod runs |
+| OQ-EDGE | Which edge passes spike E26 | Maintainers | P0 |
+| OQ-PLUGIN | pgBackRest plugin or Barman | Maintainers | P0 |
+| OQ-NODE | Test node size | Maintainers | P0 |
+| OQ-ARGO | Argo CD digest pinning for Helm OCI | Maintainers | P2 |
+| OQ-CONN | Connection sizing (`max_connections`, pool sizes) | Maintainers | P0 (E25) |
