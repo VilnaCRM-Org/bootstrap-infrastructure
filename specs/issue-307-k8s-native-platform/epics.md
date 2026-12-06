@@ -3480,7 +3480,7 @@ As a maintainer, I want one ignore rule for `deploy/chart/templates/**` in the p
 
 **Repository:** `notification-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a service developer, I want the topic `notifications` (1 partition, RF 1) and a SCRAM user with Read on `iam.events.v1` and group `notification-history` and Read, Write, Describe on `notifications`, so that the service has exactly the access ADR 0030 needs.
+As a service developer, I want the topic `notifications` (1 partition, RF 1) and a SCRAM user with Read and Describe on `iam.events.v1` and Read on group `notification-history` and Read, Write, Describe on `notifications`, so that the service has exactly the access ADR 0030 needs.
 
 **Acceptance criteria:**
 

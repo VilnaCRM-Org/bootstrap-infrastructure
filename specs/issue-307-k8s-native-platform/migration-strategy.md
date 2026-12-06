@@ -721,7 +721,7 @@ Order rationale:
 ### 5.2 notification-service
 
 1. Move the chart onto `vilna-service`. Rename `*.yaml.txt` after the maintainer-approved lint rule. Add `values-local/test/prod`, `release.yaml` and the Tilt fragment.
-2. Declare the topic `notifications` (1 partition, RF 1 and ISR 1 in both environments (one broker), retention ≥ the longest acceptable catch-up) and a Kafka user (SCRAM, created by the `kafka-provision` Job, 3.9) with **Read** on `iam.events.v1` and on group `notification-history`, and **Read, Write and Describe** on `notifications` (plus IdempotentWrite if used), because ADR 0030 has the service write `notification.unread-count` records to that topic.
+2. Declare the topic `notifications` (1 partition, RF 1 and ISR 1 in both environments (one broker), retention ≥ the longest acceptable catch-up) and a Kafka user (SCRAM, created by the `kafka-provision` Job, 3.9) with **Read and Describe** on `iam.events.v1` (it lists the partitions and offsets of that topic), **Read** on group `notification-history`, and **Read, Write and Describe** on `notifications` (plus IdempotentWrite if used), because ADR 0030 has the service write `notification.unread-count` records to that topic.
 3. Convert the Deployment to a Rollout. Canary steps 25 → 50 → 100 by replica ratio, with analysis between steps. Scale-down is slow, and the preStop and grace budget stays at 60 s.
 4. Run the rolling-restart-under-load test and the capacity measurement on the test k3s node (#23 rewrite).
 5. Register its route file with the gateway through the post-promotion route Job (5.3) (#17). The CRM subscribes through `api.<domain>`.

@@ -96,8 +96,8 @@ Computed last, after every edit. The hash of this file is not listed (a file can
 | ------------------------------------ | ------------------------------------------------------------------ |
 | `research.md`                        | `d592ee2fbbec8174ca19836aefd7cc213ee0fb93626856639145c67b6b803f62` |
 | `product-brief.md`                   | `450bc8a11988bbd8d326dfcbcf6cb87bb81d40d521337bd2c3d793a01cf358ff` |
-| `prd.md`                             | `94a2ac9423093496409ebdd34152d2a4839457911a1dce98b9b8937570d59dfc` |
+| `prd.md`                             | `5d83dacf859919272b4fe5f95c0a64def6d05cd4842233fa0005ff591e974a7b` |
 | `architecture.md`                    | `174442accba19f5fd320ad0b74dd3b519cd9a262a573fe8ebc67efc9a5b9899c` |
-| `epics.md`                           | `24406708c91ab0cb41bc88b8872f3e29266be5e2b2cf1ffc2955e4791891f5c8` |
+| `epics.md`                           | `c75a694f8bce70230ccbab3fcc250b981b15f65d0788d747e378f646e3c9b50b` |
 | `implementation-readiness-report.md` | `fea852dd571096759287fc4f3dbbc14f1ad65bfd08c7aba4673898f68800f4ab` |
-| `migration-strategy.md`              | `16f694a6c8a08d095154f072fa53e9909152df04771668d96062c313ea5b7f15` |
+| `migration-strategy.md`              | `bcbffc45bd5faa55eb90b356f82b22c2dc9da34d67adacf000c9fcf1e841445e` |
