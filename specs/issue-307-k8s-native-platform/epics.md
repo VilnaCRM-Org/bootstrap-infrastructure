@@ -2474,7 +2474,7 @@ As a product owner, I want an exit check that `terraform` and ECR appear nowhere
 - **GitHub issue:** `VilnaCRM-Org/rust-service-template#13`
 - **FR and NFR coverage:** FR-32, FR-63, NFR-28
 - **Stories:** 11 (19 planned engineer-days)
-- **Repo bundle:** `specs/13-k8s-deploy-contract/` in VilnaCRM-Org/rust-service-template (PR pending)
+- **Repo bundle:** `specs/13-k8s-deploy-contract/` in VilnaCRM-Org/rust-service-template (PR VilnaCRM-Org/rust-service-template#14)
 - **Repo bundle finding:** Effort: 19 engineer-days (org E12 was 15 for six stories; plus S24.3). The extra days are the split of S12.2, the protected-configuration request and the two small seams.
 - **Open item:** Protected configuration: `scripts/check-invariants.sh` rejects reusable-workflow `uses:` pinned to a branch (AD-13). A maintainer either extends the script or approves the SHA-pin fallback; decided in S12.0.
 
@@ -2682,7 +2682,7 @@ As a service developer, I want local, CI and test runs on PostgreSQL 19 and docu
 - **GitHub issue:** `VilnaCRM-Org/php-service-template#205`
 - **FR and NFR coverage:** FR-32, FR-64, NFR-28
 - **Stories:** 6 (21 planned engineer-days)
-- **Repo bundle:** `specs/205-k8s-deploy-contract/` in VilnaCRM-Org/php-service-template (PR pending)
+- **Repo bundle:** `specs/205-k8s-deploy-contract/` in VilnaCRM-Org/php-service-template (PR VilnaCRM-Org/php-service-template#206)
 - **Repo bundle finding:** Effort: 22 engineer-days over 7 stories (the six org stories of 21 days plus S24.4). Four human or maintainer tasks (H1 to H4).
 - **Open item:** the AWS k6 harness `tests/Load/aws-*` of php-service-template has no owner; candidates are E10, E24 or E30 (decided with the P0 inventory, S30.3).
 - **Open item:** the split repository for the shared transport (assumed `VilnaCRM-Org/php-messenger-kafka`) is created by a human (S13.6).
@@ -2803,7 +2803,7 @@ As a service developer, I want the transport published as a versioned package co
 - **GitHub issue:** `VilnaCRM-Org/user-service#573`
 - **FR and NFR coverage:** FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21
 - **Stories:** 13 (39 planned engineer-days)
-- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR pending)
+- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR VilnaCRM-Org/user-service#577)
 - **Open item:** OQ-7 (before S33.5): may the ORM cascade-delete the tokens of a removed OAuth client if the pinning test B19 shows that they still validate today? Maintainers and the product owner decide.
 - **Open item:** Maintainer task, not an agent edit: the stale repository steering of user-service (observability EMF guidance, ODM skills, `php-sdlc.yml`) is updated by a maintainer.
 
@@ -3042,7 +3042,7 @@ As an SRE, I want dark promotion to prod behind the flag with load and soak with
 - **GitHub issue:** `VilnaCRM-Org/core-service#401`
 - **FR and NFR coverage:** FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21
 - **Stories:** 8 (23 planned engineer-days)
-- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Open item:** C1 (before S15.4 merges): worker `/metrics` on port 9464 cannot work as designed (`messenger:consume` has no HTTP listener and APCu is per process); choose a path with S13.5 (shared-storage registry scraped from the api, a sidecar exporter, or a push).
 - **Open item:** C2 (before S15.6 merges): the two worker Deployments are missing from the strategy 10.2 budget (core-service 0.50 GB); measure in S15.3, then fit the budget, run one Deployment for both receivers or raise the budget.
 
@@ -3197,7 +3197,7 @@ As a release manager, I want a caller-side flag ladder QA to 100 percent, dark p
 - **GitHub issue:** `VilnaCRM-Org/api-gateway-service#29`
 - **FR and NFR coverage:** FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21
 - **Stories:** 13 (48 planned engineer-days)
-- **Repo bundle:** `specs/29-k8s-migration/` in VilnaCRM-Org/api-gateway-service (PR pending)
+- **Repo bundle:** `specs/29-k8s-migration/` in VilnaCRM-Org/api-gateway-service (PR VilnaCRM-Org/api-gateway-service#31)
 - **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59.
 - **Repo bundle finding:** PROXY protocol v2 and certificate hot reload already exist in api-gateway-service, so S16.5, S16.6 and S26.5 verify and harden them; the gateway half of risk R25 is retired.
 - **Open item:** Auto-answered, overridable by the product owner until S16.4 merges (D-1): the audit lane keeps the platform VictoriaLogs retention (3 days prod, 2 days test); the 400-day evidence is the PostgreSQL security audit log (ADR 0036). Option 2 (second small VictoriaLogs) or 3 (append-only PostgreSQL table) reopens S16.4 sizing.
@@ -3606,7 +3606,7 @@ As an SRE, I want abort, reset, block and hold exercised on real prod with the p
 - **GitHub issue:** `VilnaCRM-Org/crm#417`
 - **FR and NFR coverage:** FR-22, FR-25, FR-60, FR-74, FR-75
 - **Stories:** 6 (19 planned engineer-days)
-- **Repo bundle:** `specs/417-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/crm (PR pending)
+- **Repo bundle:** `specs/417-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/crm (PR VilnaCRM-Org/crm#418)
 - **Repo bundle finding:** Effort: 19 engineer-days against the org 15 (S18.1 +1, S18.2 +1, S18.3 +1, S18.4 +1).
 
 ### S18.1 static-web-server image with runtime config
@@ -3725,7 +3725,7 @@ As a product owner, I want one previewed Pulumi change replacing the CloudFront 
 - **GitHub issue:** `VilnaCRM-Org/website#546`
 - **FR and NFR coverage:** FR-22, FR-54, FR-61, FR-74
 - **Stories:** 10 (22 planned engineer-days)
-- **Repo bundle:** `specs/546-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/website (PR pending)
+- **Repo bundle:** `specs/546-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/website (PR VilnaCRM-Org/website#547)
 - **Repo bundle finding:** Effort: about 24 engineer-days against the org 10 (the six org stories grow by 5 and the proposed stories S19.7, S19.8a, S19.8b and S19.9 add 9); S20.2 adds 2 in E20.
 - **Open item:** OQ-1: does the `vilna-service` library chart support HTTPRoute filters (for the test `X-Robots-Tag`) and probe-path overrides? Answered by S7.2 and S7.8 before S19.5.
 
@@ -5181,7 +5181,7 @@ As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0
 - **GitHub issue:** `VilnaCRM-Org/core-service#398`
 - **FR and NFR coverage:** FR-67, FR-73
 - **Stories:** 6 (18 planned engineer-days)
-- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Repo bundle finding:** Effort: 16 engineer-days against the strategy's 2 to 3 engineer-weeks, with T34.2.0 (ORM packages and migration setup, in S34.2) not yet sized; reconciled at S21.6 (IR-17, condition C3).
 - **Open item:** C3 (at S21.6): T34.2.0 is unsized and E32 sits at or above the strategy's upper bound; if the result exceeds 3 weeks report it to the org plan or defer S32.5 until the inventory finds a store.
 
@@ -5300,7 +5300,7 @@ As a product owner, I want a rehearsal on a snapshot copy and sign-off before ex
 - **GitHub issue:** `VilnaCRM-Org/user-service#572`
 - **FR and NFR coverage:** FR-66, FR-73
 - **Stories:** 12 (43 planned engineer-days)
-- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR pending)
+- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR VilnaCRM-Org/user-service#577)
 - **Repo bundle finding:** Effort: 43 engineer-days in this plan against the strategy's 3 to 4 engineer-weeks (the bundle sums S33.1 to S33.10 to 35 days and adds 8 for the A1-false tooling); the gap is reconciled at S21.6 (IR-17, auto-answered).
 - **Open item:** (IR-17): sizing reconciliation at S21.6 (auto-answered, overridable).
 
@@ -5521,7 +5521,7 @@ As a product owner, I want a rehearsal on a restored snapshot copy with checksum
 - **GitHub issue:** `VilnaCRM-Org/core-service#399`
 - **FR and NFR coverage:** FR-18, FR-67, NFR-22
 - **Stories:** 4 (9 planned engineer-days)
-- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Open item:** OQ-1: core-service has no tenant concept today; the tenant comes from the gateway identity context, so S34.2 needs api-gateway-service identity (E16) first.
 
 ### S34.1 Shard-ready rules
@@ -5604,7 +5604,7 @@ As a tech writer, I want the documented scale-out path with measured thresholds 
 - **GitHub issue:** `VilnaCRM-Org/core-service#400`
 - **FR and NFR coverage:** FR-68
 - **Stories:** 4 (13 planned engineer-days)
-- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 
 ### S35.1 Roadmap brief and acceptance
 

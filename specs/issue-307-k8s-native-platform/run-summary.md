@@ -98,6 +98,6 @@ Computed last, after every edit. The hash of this file is not listed (a file can
 | `product-brief.md`                   | `450bc8a11988bbd8d326dfcbcf6cb87bb81d40d521337bd2c3d793a01cf358ff` |
 | `prd.md`                             | `94a2ac9423093496409ebdd34152d2a4839457911a1dce98b9b8937570d59dfc` |
 | `architecture.md`                    | `174442accba19f5fd320ad0b74dd3b519cd9a262a573fe8ebc67efc9a5b9899c` |
-| `epics.md`                           | `af91df372507d096fd5613f53177c442d10a95c92958d5844b7708e27ad52a21` |
+| `epics.md`                           | `24406708c91ab0cb41bc88b8872f3e29266be5e2b2cf1ffc2955e4791891f5c8` |
 | `implementation-readiness-report.md` | `fea852dd571096759287fc4f3dbbc14f1ad65bfd08c7aba4673898f68800f4ab` |
 | `migration-strategy.md`              | `16f694a6c8a08d095154f072fa53e9909152df04771668d96062c313ea5b7f15` |
