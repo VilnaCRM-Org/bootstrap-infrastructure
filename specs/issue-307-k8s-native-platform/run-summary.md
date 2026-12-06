@@ -39,24 +39,42 @@ This repository has no `.claude/skills`, so the set is the 14 skills of the `dev
 | drift-management         | NOT APPLICABLE | No deployed state compared                                                                                                               |
 | backup-recovery          | NOT APPLICABLE | No backup or restore assessed; restore stories are planned                                                                               |
 | incident-response        | NOT APPLICABLE | No active outage or credential incident                                                                                                  |
-| observability            | NOT APPLICABLE | No telemetry designed or changed here; metrics findings recorded as open items (C1)                                                      |
-| cost-optimization        | NOT APPLICABLE | No spend, quota or rightsizing change; the memory-budget item is recorded open                                                           |
+| observability            | NOT APPLICABLE | No telemetry designed or changed here; the worker metrics path is a recorded decision (D-5)                                              |
+| cost-optimization        | NOT APPLICABLE | No spend, quota or rightsizing change; the worker memory-budget item is a recorded decision (D-6)                                        |
 
-## Auto-answered decisions (each overridable by the product owner)
+## Auto-answered and maintainer decisions (IR-14 to IR-25 and D-1 were auto-answered and stay overridable by the product owner; D-2 to D-10 were given by the maintainer on 2026-12-06)
 
-| Id    | Decision                                                                       |
-| ----- | ------------------------------------------------------------------------------ |
-| IR-14 | Seed-data rehearsal uses the S33.11 and S32.5 tooling                          |
-| IR-15 | Serial capacity: one PR at a time                                              |
-| IR-16 | Shorten critical chains to stay within 17 to 20 weeks; fallback about 21 weeks |
-| IR-17 | Reconcile the E33 sizing at S21.6                                              |
-| IR-24 | Guardrail kill within 10 minutes; availability 99.5%                           |
-| IR-25 | Resolved: `api-gateway-infrastructure` exists                                  |
-| D-1   | Gateway audit retention: option 1                                              |
+| Id    | Decision                                                                                                                                                    |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IR-14 | Seed-data rehearsal uses the S33.11 and S32.5 tooling                                                                                                       |
+| IR-15 | Serial capacity: one PR at a time                                                                                                                           |
+| IR-16 | Shorten critical chains to stay within 17 to 20 weeks; fallback about 21 weeks                                                                              |
+| IR-17 | Reconcile the E33 sizing at S21.6                                                                                                                           |
+| IR-24 | Guardrail kill within 10 minutes; availability 99.5%                                                                                                        |
+| IR-25 | Resolved: `api-gateway-infrastructure` exists                                                                                                               |
+| D-1   | Gateway audit retention: option 1                                                                                                                           |
+| D-2   | OQ-7 (S33.5): option A; the ORM does not cascade-delete the tokens of a removed OAuth client, tokens are removed only when they expire, B19 stays the guard |
+| D-3   | OQ-3 (S21.4): option A; a malformed ULID cursor returns 400 with a clear error, contract snapshots and changelog updated in the story                       |
+| D-4   | C-1 (S28.3): rust-service-template owns the Rust provider slice through the S12.9 seam; S0.1 records it                                                     |
+| D-5   | C1 (before S15.4): worker metrics through a sidecar exporter in the worker pods, `/metrics` on 9464 served by the sidecar                                   |
+| D-6   | C2 (before S15.6): measure in S15.3, run one Deployment for both receivers if it fits the 0.50 GB budget; raise the budget only if it does not fit          |
+| D-7   | C3 (at S21.6): if the measured effort of T34.2.0 for E32 exceeds 3 weeks, defer S32.5 until the inventory finds a store                                     |
+| D-8   | C4 (at S21.5): PreSync migration Jobs use the direct CloudNativePG `-rw` service, not the PgBouncer Pooler                                                  |
+| D-9   | The AWS k6 harness `tests/Load/aws-*` of php-service-template is owned by E30, which decides keep or drop with S30.3                                        |
+| D-10  | The extra 11 days of gateway slices in E5, E25 and E26 are accepted and recorded as a capacity delta on the timeline                                        |
 
 ## Still open (recorded, not answered)
 
-OQ-7 (S33.5), the S28.3 Rust slice owner, worker metrics C1, the memory budget, C-1, C2, C3, C4 and OQ-3 (S21.4). The AWS k6 harness owner is recorded with candidates E10, E24 and E30. The extra 11 days of gateway slices in E5, E25 and E26 are a capacity delta outside the story sizes.
+None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25, A1, D1, D3, H5) and the open items in the epic headers stay open.
+
+## Decision round (2026-12-06)
+
+The maintainer (product owner) answered the nine items that were open. What changed:
+
+- `epics.md` (generated: the changes were made in the generator data and the file was regenerated): the "Open item" lines of E0, E13, E14, E15, E21, E28 and E32 became "Decision" lines, and E30 gained one. The acceptance criteria that blocked a story only because the item was undecided were replaced by criteria that check the decided behaviour: S0.1 (C-1), S15.4 (C1), S15.6 and S4.9 (C2), S21.4 (OQ-3), S21.5 (C4) and S33.5 (OQ-7). Four criteria were added: S15.3 (worker memory measured and recorded, C2), S21.4 (contract snapshots and changelog), S21.6 (C3: defer S32.5 above 3 weeks) and S30.3 (harness keep or drop). The critical-path section carries the capacity delta of D-10, and the E16 finding says that the 11 days are accepted.
+- Story, task and requirement counts are unchanged (290 stories, 80 FR, 32 NFR, 691 engineer-days); the 11 gateway days stay outside the story sizes and are carried as a capacity delta.
+- `implementation-readiness-report.md`: a section of maintainer decisions was added; the verdict stays READY WITH CONDITIONS because the conditions are the acceptances of IR-15, IR-16 and IR-17 and the rulings on IR-14, IR-24 and IR-25, which this round does not answer.
+- This file: the decisions above, the empty "Still open" section and the new hashes.
 
 ## Repository bundles
 
@@ -65,7 +83,7 @@ OQ-7 (S33.5), the S28.3 Rust slice owner, worker metrics C1, the memory budget, 
 | ui-toolkit            | E20                | `specs/211-signed-releases/` (PR ui-toolkit#212)      | e05f479 (bundle 3591e99+) | READY WITH CONDITIONS (independent round 3) |
 | crm                   | E18                | `specs/417-k8s-static-web-server/planning-artifacts/` | 27a52e7                   | READY WITH CONDITIONS                       |
 | php-service-template  | E13                | `specs/205-k8s-deploy-contract/`                      | e6bdb4b                   | READY WITH CONDITIONS                       |
-| core-service          | E15, E32, E34, E35 | `specs/issue-401-k8s-migration/`                      | 36e6700                   | READY WITH CONDITIONS (C1 to C4)            |
+| core-service          | E15, E32, E34, E35 | `specs/issue-401-k8s-migration/`                      | 36e6700                   | READY WITH CONDITIONS (C1 to C4, decided)   |
 | user-service          | E14, E33           | `specs/573-k8s-migration-e14-e33/`                    | 2236817                   | Reviewed                                    |
 | rust-service-template | E12                | `specs/13-k8s-deploy-contract/`                       | 6b42ccc                   | Independently reviewed (0 blocking)         |
 | api-gateway-service   | E16                | `specs/29-k8s-migration/`                             | 1f6f5b2                   | Independently reviewed                      |
@@ -75,7 +93,7 @@ OQ-7 (S33.5), the S28.3 Rust slice owner, worker metrics C1, the memory budget, 
 ## Errata fold-in
 
 - Story data edited (titles, ACs, dependencies, sizes, notes) through the overlay `errata.py` of the generator; ten stories added, each marked "(added from repo bundle <repo>)": S12.0, S12.7 to S12.10, S16.13, S19.7, S19.8a, S19.8b, S19.9.
-- Epic headers carry a "Repo bundle" line and the open items.
+- Epic headers carry a "Repo bundle" line, the open items and, after the decision round of 2026-12-06, the decisions.
 - `migration-strategy.md`, `prd.md` (FR-60, FR-65, FR-66) and `architecture.md` (R25) carry factual corrections only; the readiness report carries the new counts and the IR status changes.
 - New epic-level cycles (E14 and E19, E33 and E14, E16 and E10) are kept acyclic through interleaved-pair entries.
 
@@ -98,6 +116,6 @@ Computed last, after every edit. The hash of this file is not listed (a file can
 | `product-brief.md`                   | `450bc8a11988bbd8d326dfcbcf6cb87bb81d40d521337bd2c3d793a01cf358ff` |
 | `prd.md`                             | `5d83dacf859919272b4fe5f95c0a64def6d05cd4842233fa0005ff591e974a7b` |
 | `architecture.md`                    | `174442accba19f5fd320ad0b74dd3b519cd9a262a573fe8ebc67efc9a5b9899c` |
-| `epics.md`                           | `c75a694f8bce70230ccbab3fcc250b981b15f65d0788d747e378f646e3c9b50b` |
-| `implementation-readiness-report.md` | `fea852dd571096759287fc4f3dbbc14f1ad65bfd08c7aba4673898f68800f4ab` |
+| `epics.md`                           | `fe8dbc116ea5986d1fd49b4906c79ae3dc4a4e5f5017f7068c51332627931370` |
+| `implementation-readiness-report.md` | `4a72ab8e207d46cd9685dee9ca01ce3830c66e80b30adc4a5830c73f3723cbae` |
 | `migration-strategy.md`              | `bcbffc45bd5faa55eb90b356f82b22c2dc9da34d67adacf000c9fcf1e841445e` |

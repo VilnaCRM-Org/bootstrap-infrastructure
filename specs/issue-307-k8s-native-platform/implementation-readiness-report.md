@@ -222,6 +222,22 @@ Severity: BLOCKING stops implementation; MAJOR must be fixed or accepted by the 
 
 Counts: 1 BLOCKING (fixed); 6 MAJOR (3 fixed, 3 accepted with conditions); 21 MINOR (8 fixed, 10 accepted, 3 open).
 
+## Maintainer Decisions after the Review (2026-12-06)
+
+The maintainer (product owner) decided the items that the repository bundles had left open. None of them was a numbered finding of this review, so the finding counts above do not change. The decisions are recorded in `epics.md` (epic headers and acceptance criteria) and in `run-summary.md` (D-2 to D-10).
+
+| Item | Decision |
+| --- | --- |
+| OQ-7 (S33.5) | Option A: the ORM does not cascade-delete the tokens of a removed OAuth client; tokens are removed only when they expire; the pinning test B19 is the guard |
+| OQ-3 (S21.4) | Option A: a malformed ULID cursor returns 400 with a clear error; contract snapshots and changelog are updated in the story |
+| C-1 (S28.3, S0.1) | rust-service-template owns the Rust provider slice through the S12.9 seam |
+| C1 (S15.4) | Worker metrics through a sidecar exporter in the worker pods, `/metrics` on 9464; S15.4 is not blocked |
+| C2 (S15.6) | Measure in S15.3; one Deployment for both receivers if it fits the 0.50 GB budget; raise the budget only if it does not fit |
+| C3 (S21.6) | If T34.2.0 shows E32 above 3 weeks, S32.5 is deferred until the inventory finds a store |
+| C4 (S21.5) | PreSync migration Jobs use the direct CloudNativePG `-rw` service, not the Pooler |
+| AWS k6 harness `tests/Load/aws-*` | Owned by E30, which decides keep or drop with S30.3 |
+| 11 days of gateway slices in E5, E25, E26 | Accepted as a capacity delta on the timeline, in addition to the overrun of IR-16 |
+
 ## Open Items for the Product Owner
 
 1. IR-16: confirm how the 17 to 20 week plan is held (the recommended chain shortening), or restate it as up to about 21 weeks.
@@ -234,4 +250,4 @@ Counts: 1 BLOCKING (fixed); 6 MAJOR (3 fixed, 3 accepted with conditions); 21 MI
 
 ## Verdict
 
-**READY WITH CONDITIONS.** There are zero open BLOCKING findings. P0 can start now. The conditions are product-owner acceptance of IR-15, IR-16 and IR-17 at the P0 exit (S0.7), and the rulings on IR-14, IR-24 and IR-25 before the phases that need them.
+**READY WITH CONDITIONS.** There are zero open BLOCKING findings. P0 can start now. The conditions are product-owner acceptance of IR-15, IR-16 and IR-17 at the P0 exit (S0.7), and the rulings on IR-14, IR-24 and IR-25 before the phases that need them. The maintainer decisions of 2026-12-06 above settle the items that the repository bundles had left open (OQ-7, OQ-3, C-1, C1 to C4, the k6 harness owner and the 11-day gateway delta); they are not conditions of this verdict, and the conditions listed here remain.

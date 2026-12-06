@@ -206,6 +206,8 @@ Critical path per phase (longest chain of dependent stories inside the phase, by
 
 A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
 
+Capacity delta (decided by the product owner on 2026-12-06): the gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are outside the story sizes above. They are carried by the api-gateway-service lanes and are accepted as part of the timeline, on top of the overrun already recorded in the readiness report (IR-16).
+
 ## Epics and Stories
 
 ## Epic E0: Kubernetes-native platform migration (tracking)
@@ -219,7 +221,7 @@ A critical path in engineer-days longer than five days per calendar week of its 
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#312`
 - **FR and NFR coverage:** FR-77, FR-79, FR-80
 - **Stories:** 12 (22 planned engineer-days)
-- **Open item:** C-1: the Rust provider slice of S28.3 has no owning repository; S0.1 must name it before P0 closes (candidates: rust-service-template through the S12.9 seam, or api-gateway-service).
+- **Decision:** C-1 (decided 2026-12-06): rust-service-template owns the Rust provider slice of S28.3 through the S12.9 seam, so every Rust service inherits it; S0.1 records it.
 
 ### S0.1 Tracker epic and phase plan
 
@@ -231,7 +233,7 @@ As a platform maintainer, I want the tracker epic to hold the P0 to P5 phase pla
 
 - **Given** the tracker epic E0, **When** a maintainer opens it, **Then** it lists P0 to P5 with entry criteria, exit criteria and the epics of each phase, and links every epic issue of the index
 - **Given** a phase whose entry criteria are not all checked, **When** a story of that phase is queued, **Then** the phase gate checklist marks it blocked and names the missing criterion
-- **Given** the Rust provider slice of S28.3, **When** the tracker is opened, **Then** it names the repository that runs the slice (open item C-1)
+- **Given** the Rust provider slice of S28.3, **When** the tracker is opened, **Then** it records rust-service-template, through the S12.9 seam, as the owner of the slice, so that every Rust service inherits it (decision C-1)
 
 **Verification:** Review of the issue body against section 8 of the strategy; link checker over the epic index
 
@@ -1240,7 +1242,7 @@ As an SRE, I want requests set so that each prod node stays under about 6.5 GB a
 
 - **Given** the installed add-ons, **When** requests are summed per node, **Then** they stay within the budget
 - **Given** a sum over the budget, **When** CI renders, **Then** the check fails and names the add-on
-- **Given** the gateway decision and control workloads, **When** their requests are summed, **Then** together they stay within the 0.50 GB of the budget, and the core-service workers are added only after open item C2 is decided
+- **Given** the gateway decision and control workloads, **When** their requests are summed, **Then** together they stay within the 0.50 GB of the budget, and the core-service workers are added once the S15.3 measurement is recorded (decision C2)
 
 **Verification:** Render sum script tests; measurement report at P3 exit
 
@@ -2684,9 +2686,9 @@ As a service developer, I want local, CI and test runs on PostgreSQL 19 and docu
 - **Stories:** 6 (21 planned engineer-days)
 - **Repo bundle:** `specs/205-k8s-deploy-contract/` in VilnaCRM-Org/php-service-template (PR VilnaCRM-Org/php-service-template#206)
 - **Repo bundle finding:** Effort: 22 engineer-days over 7 stories (the six org stories of 21 days plus S24.4). Four human or maintainer tasks (H1 to H4).
-- **Open item:** the AWS k6 harness `tests/Load/aws-*` of php-service-template has no owner; candidates are E10, E24 or E30 (decided with the P0 inventory, S30.3).
 - **Open item:** the split repository for the shared transport (assumed `VilnaCRM-Org/php-messenger-kafka`) is created by a human (S13.6).
 - **Open item:** a tracked `.env` is present in the production image of php-service-template and may also affect user-service and core-service (S13.1, S14.1, S15.2 each carry a negative check).
+- **Decision:** k6 harness (decided 2026-12-06): the AWS k6 harness `tests/Load/aws-*` of php-service-template is owned by E30 (inventory and cost baseline), which decides keep or drop with S30.3.
 
 ### S13.1 Slim production image and probes
 
@@ -2804,8 +2806,8 @@ As a service developer, I want the transport published as a versioned package co
 - **FR and NFR coverage:** FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21
 - **Stories:** 13 (39 planned engineer-days)
 - **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR VilnaCRM-Org/user-service#577)
-- **Open item:** OQ-7 (before S33.5): may the ORM cascade-delete the tokens of a removed OAuth client if the pinning test B19 shows that they still validate today? Maintainers and the product owner decide.
 - **Open item:** Maintainer task, not an agent edit: the stale repository steering of user-service (observability EMF guidance, ODM skills, `php-sdlc.yml`) is updated by a maintainer.
+- **Decision:** OQ-7 (decided 2026-12-06, option A): today's behaviour is kept; the ORM does not cascade-delete the tokens of a removed OAuth client and tokens are removed only when they expire. No behaviour change during the migration; the pinning test B19 stays as the guard of S33.5.
 
 ### S14.1 Production-ready image
 
@@ -3043,8 +3045,8 @@ As an SRE, I want dark promotion to prod behind the flag with load and soak with
 - **FR and NFR coverage:** FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21
 - **Stories:** 8 (23 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
-- **Open item:** C1 (before S15.4 merges): worker `/metrics` on port 9464 cannot work as designed (`messenger:consume` has no HTTP listener and APCu is per process); choose a path with S13.5 (shared-storage registry scraped from the api, a sidecar exporter, or a push).
-- **Open item:** C2 (before S15.6 merges): the two worker Deployments are missing from the strategy 10.2 budget (core-service 0.50 GB); measure in S15.3, then fit the budget, run one Deployment for both receivers or raise the budget.
+- **Decision:** C1 (decided 2026-12-06): core-service worker metrics are exported by a sidecar exporter in the worker pods, which serves the worker `/metrics` on port 9464; S15.4 is no longer blocked.
+- **Decision:** C2 (decided 2026-12-06): S15.3 measures the two worker Deployments first; one Deployment serves both receivers if it fits the core-service 0.50 GB budget, and the budget is raised only if the measurement shows that one Deployment does not fit. The memory-budget item of the run summary is this same decision.
 
 ### S15.1 Security blockers gate
 
@@ -3085,12 +3087,13 @@ As a service developer, I want Mercure removed (#355), plain HTTP on :8080 and s
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
 
-As a service developer, I want migration to Kafka (#396) with UUID v7 event ids, `auto_setup: false`, idempotent consumers and the missing worker Deployments (no `messenger:consume` worker exists today; two Deployments, one per consumer group), so that events flow with no duplicates.
+As a service developer, I want migration to Kafka (#396) with UUID v7 event ids, `auto_setup: false`, idempotent consumers and the missing worker Deployments (no `messenger:consume` worker exists today; two worker Deployments, one per consumer group, are measured first and become one Deployment for both receivers if it fits the 0.50 GB core-service budget, decision C2), so that events flow with no duplicates.
 
 **Acceptance criteria:**
 
 - **Given** a message delivered twice, **When** consumed, **Then** the effect happens once
 - **Given** `auto_setup` on, **When** CI runs, **Then** it fails
+- **Given** the two worker Deployments, **When** S15.3 completes, **Then** the memory of each is measured and recorded, together with whether one Deployment for both receivers fits the 0.50 GB core-service budget (decision C2)
 
 **Verification:** PHPUnit with Kafka
 
@@ -3108,10 +3111,10 @@ As a service developer, I want Prometheus metrics instead of EMF (32 `Emf*` file
 
 - **Given** a scrape, **When** read, **Then** standard names exist
 - **Given** EMF or SQS references, **When** the grep runs, **Then** CI fails
-- **Given** the worker metrics path of open item C1 is not decided, **When** S15.4 is ready to merge, **Then** it is blocked (worker `/metrics` on port 9464 is not implementable as designed)
+- **Given** a worker pod, **When** its metrics are scraped, **Then** the sidecar exporter serves the worker `/metrics` on port 9464 and a stopped sidecar makes the scrape fail visibly (decision C1)
 - **Given** a request to `/ping`, **When** the database is down, **Then** it still answers 200, because the old health check depended on SQS
 
-**Verification:** PHPUnit; grep; worker metrics path pending condition C1
+**Verification:** PHPUnit; grep; worker metrics served by the sidecar exporter (decision C1)
 
 **Depends on:** S13.5
 
@@ -3144,7 +3147,7 @@ As a service developer, I want the thin chart, values, Tilt fragment and `deploy
 
 - **Given** the chart with the `core` login through the Pooler, **When** rendered, **Then** it passes admission fixtures
 - **Given** an unauthenticated route, **When** the gateway test runs, **Then** it is denied
-- **Given** the worker memory measured in S15.3, **When** the chart requests are summed against the budget of S4.9, **Then** they fit, or the budget decision of open item C2 is recorded first
+- **Given** the worker memory measured in S15.3, **When** the chart requests are summed against the budget of S4.9, **Then** one Deployment for both receivers is used if it fits the 0.50 GB core-service budget, and the budget is raised only if the measurement shows that it does not fit (decision C2)
 
 **Verification:** helm-unittest
 
@@ -3198,7 +3201,7 @@ As a release manager, I want a caller-side flag ladder QA to 100 percent, dark p
 - **FR and NFR coverage:** FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21
 - **Stories:** 13 (48 planned engineer-days)
 - **Repo bundle:** `specs/29-k8s-migration/` in VilnaCRM-Org/api-gateway-service (PR VilnaCRM-Org/api-gateway-service#31)
-- **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59.
+- **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59. The product owner accepted these 11 days on 2026-12-06 and they are recorded as a capacity delta on the timeline (see the note under the critical-path table).
 - **Repo bundle finding:** PROXY protocol v2 and certificate hot reload already exist in api-gateway-service, so S16.5, S16.6 and S26.5 verify and harden them; the gateway half of risk R25 is retired.
 - **Open item:** Auto-answered, overridable by the product owner until S16.4 merges (D-1): the audit lane keeps the platform VictoriaLogs retention (3 days prod, 2 days test); the 400-day evidence is the PostgreSQL security audit log (ADR 0036). Option 2 (second small VictoriaLogs) or 3 (append-only PostgreSQL table) reopens S16.4 sizing.
 
@@ -4001,8 +4004,8 @@ As a platform maintainer, I want a check that ui-toolkit has no chart or discove
 - **FR and NFR coverage:** FR-14, FR-65, FR-80
 - **Stories:** 6 (15 planned engineer-days)
 - **Repo bundle slices:** user-service `specs/573-k8s-migration-e14-e33/` (S21.1, S21.2, S21.3, S21.5) and core-service `specs/issue-401-k8s-migration/` (S21.4, S21.5)
-- **Open item:** C4 (at S21.5): do the PreSync migration Jobs use the Pooler or the direct CloudNativePG `-rw` service?
-- **Open item:** OQ-3: today a malformed ULID cursor is silently ignored; the plan flips it to a 4xx response, a contract change the product owner confirms.
+- **Decision:** C4 (decided 2026-12-06): PreSync migration Jobs connect directly to the CloudNativePG `-rw` service, not the PgBouncer Pooler, because session-level locks and DDL break under transaction pooling.
+- **Decision:** OQ-3 (decided 2026-12-06, option A): a malformed ULID cursor returns 400 with a clear error. The product owner confirmed the contract change; S21.4 updates the contract snapshots and the changelog.
 
 ### S21.1 PostgreSQL 19 compose and CI slices for both PHP services
 
@@ -4064,7 +4067,8 @@ As a service developer, I want the custom range filter and cursor pagination on 
 **Acceptance criteria:**
 
 - **Given** 1000 Customer rows, **When** a range filter with a cursor is requested, **Then** pages are stable and ordered by `ulid`
-- **Given** a malformed cursor, **When** the endpoint is called, **Then** it returns a 4xx problem response and never a 500 (today the cursor is silently ignored, so this is a contract change confirmed under OQ-3)
+- **Given** a malformed cursor, **When** the endpoint is called, **Then** it returns 400 with a clear error and never a 500 (today the cursor is silently ignored, so this is a contract change confirmed by the product owner, decision OQ-3)
+- **Given** the 400 response for a malformed cursor, **When** the contract snapshots and the changelog are checked, **Then** both are updated in this story and a stale snapshot fails the contract gate (decision OQ-3)
 
 **Verification:** PHPUnit and Behat on PostgreSQL 19
 
@@ -4082,7 +4086,7 @@ As a service developer, I want prepared statements through the Pooler in transac
 
 - **Given** the Pooler in transaction mode on PgBouncer 1.21 or later with `max_prepared_statements` above 0, **When** both slices run their suites, **Then** native prepared statements pass with no session state, the core-service pagination passes and the ORM paginator is recorded not applicable for user-service
 - **Given** the user-service login, **When** it connects to the `core` database, **Then** the connection is refused
-- **Given** a PreSync migration Job, **When** the slice runs it, **Then** the decision between the Pooler and the direct `-rw` service is recorded (open item C4)
+- **Given** a PreSync migration Job, **When** the slice runs it, **Then** it connects directly to the CloudNativePG `-rw` service and never through the PgBouncer Pooler, because session-level locks and DDL break under transaction pooling (decision C4)
 
 **Verification:** Slice suites through the Pooler of S25.3
 
@@ -4100,6 +4104,7 @@ As a product owner, I want a spike report that lists every case as pass or fail 
 
 - **Given** the stories S21.2 to S21.5, **When** the report is written, **Then** each case has a result and the revised estimates are stated
 - **Given** an estimate that grows beyond the 17 to 20 week plan, **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
+- **Given** the measured effort of T34.2.0 for E32, **When** it exceeds 3 weeks, **Then** S32.5 is deferred until the inventory finds a store (decision C3)
 - **Given** the repository bundle sizes (E33 43 days against 3 to 4 weeks, E32 16 days plus the unsized T34.2.0 against 2 to 3 weeks), **When** the report is written, **Then** it reconciles them with the strategy and shows the gap to the product owner (IR-17, auto-answered, overridable)
 
 **Verification:** Review by maintainers and the product owner
@@ -4724,7 +4729,7 @@ As an SRE, I want daily DLM snapshots of the data volume for 7 days and the Kafk
 - **FR and NFR coverage:** FR-52, FR-53, FR-80
 - **Stories:** 5 (10 planned engineer-days)
 - **Repo bundle slices:** user-service (S28.2), crm and website (S28.3 web slice) and core-service (consumer): see their bundles
-- **Open item:** C-1: the Rust provider slice of S28.3 has no owning repository; E0 (S0.1) names it.
+- **Decision:** C-1 (decided 2026-12-06): the Rust provider slice of S28.3 is owned by rust-service-template through the S12.9 seam (recorded by S0.1).
 
 ### S28.1 Relay proxy with the `github` retriever
 
@@ -4970,6 +4975,7 @@ As an SRE, I want a runbook for a rebuild in another AZ from git and S3 with the
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#333`
 - **FR and NFR coverage:** FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23
 - **Stories:** 6 (12 planned engineer-days)
+- **Decision:** k6 harness (decided 2026-12-06): E30 owns the AWS k6 harness `tests/Load/aws-*` of php-service-template and decides keep or drop with S30.3.
 
 ### S30.1 Read-only inventory tooling and run
 
@@ -5015,6 +5021,7 @@ As a product owner, I want A1 recorded as true or false for user-service and api
 
 - **Given** the inventory report, **When** the product owner decides, **Then** A1 is recorded per service and the A1-false branch of section 5.8 is added to P3 only if chosen
 - **Given** a service with a live store found, **When** A1 is recorded as true by mistake, **Then** the readiness check fails because the inventory shows data
+- **Given** the AWS k6 harness `tests/Load/aws-*` of php-service-template, owned by E30, **When** the inventory and cost baseline are reported, **Then** keep or drop is recorded together with the A1 decision (decision on the harness owner)
 
 **Verification:** Decision record review; consistency check between the inventory and the A1 record
 
@@ -5182,8 +5189,8 @@ As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0
 - **FR and NFR coverage:** FR-67, FR-73
 - **Stories:** 6 (18 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
-- **Repo bundle finding:** Effort: 16 engineer-days against the strategy's 2 to 3 engineer-weeks, with T34.2.0 (ORM packages and migration setup, in S34.2) not yet sized; reconciled at S21.6 (IR-17, condition C3).
-- **Open item:** C3 (at S21.6): T34.2.0 is unsized and E32 sits at or above the strategy's upper bound; if the result exceeds 3 weeks report it to the org plan or defer S32.5 until the inventory finds a store.
+- **Repo bundle finding:** Effort: 16 engineer-days against the strategy's 2 to 3 engineer-weeks, with T34.2.0 (ORM packages and migration setup, in S34.2) not yet sized; reconciled at S21.6 (IR-17, decision C3).
+- **Decision:** C3 (decided 2026-12-06): if the measured effort of T34.2.0 for E32 exceeds 3 weeks, S32.5 is deferred until the inventory finds a store.
 
 ### S32.1 Behaviour-pinning tests for Customer
 
@@ -5382,7 +5389,7 @@ As a service developer, I want the 5 League OAuth adapters ported to the ORM, so
 
 - **Given** the pinning tests, **When** run on the ORM adapters, **Then** they pass unchanged
 - **Given** a refresh token reused, **When** validated, **Then** it is rejected as before
-- **Given** open item OQ-7 is unanswered, **When** S33.5 is about to start, **Then** it does not start, because a cascade delete of the tokens of a removed client could change behaviour
+- **Given** an OAuth client that is removed, **When** the client is removed through the ORM repository, **Then** the ORM does not cascade-delete its tokens, they are removed only when they expire, and the pinning test B19 still passes as the guard (decision OQ-7, behaviour unchanged)
 
 **Verification:** PHPUnit; Behat OAuth scenarios
 
