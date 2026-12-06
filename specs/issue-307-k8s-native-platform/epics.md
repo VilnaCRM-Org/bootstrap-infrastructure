@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft for readiness review |
+| Status | Reviewed; repository-bundle findings folded in (2026-12-06) |
 | Date | 2026-12-06 |
 | BMAD phase | 3. Solutioning (create-epics-stories) |
 | Source | `migration-strategy.md` v1.0 (approved by the product owner on 2026-12-06), sections 5 to 9 |
@@ -12,11 +12,11 @@
 
 ## Overview
 
-This document decomposes the 36 epics E0 to E35 of strategy section 9.3 into **280 stories**. Every requirement of the PRD (80 FRs and 32 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+This document decomposes the 36 epics E0 to E35 of strategy section 9.3 into **290 stories**. Every requirement of the PRD (80 FRs and 32 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
 
 Conventions used by every story:
 
-- **Size:** one story is one pull-request-sized unit of 1 to 5 days of work. Sizes are planning values (1, 2, 3 or 5 days), not estimates of calendar time.
+- **Size:** one story is one pull-request-sized unit of 1 to 6 days of work. Sizes are planning values (1, 2, 3 or 5 days, and 4 or 6 days where a repository bundle re-estimated a story), not estimates of calendar time.
 - **Ids:** `S<epic>.<n>`, for example S2.1. A story belongs to the epic in its id. The epic's owning repository is the default repository of its stories; a story names another repository where the work happens there (for example the spikes of E21 run in user-service and core-service).
 - **Acceptance criteria** use Given, When, Then and include at least one negative or edge case per story.
 - **Verification** names the test method: helm-unittest, Pulumi preview, kind or k3d CI, restore drill, k6, PHPUnit and Behat, cargo test, Playwright and so on. All commands run through `make` targets (repository rule); new helper code is Python under `scripts/` with 100 percent branch coverage, not new bash.
@@ -31,7 +31,7 @@ Planning assumptions:
 >
 > Planning assumption PA3 (notification-service): E17 has no GitHub issue yet. A separate session owns notification-service pull requests, so every E17 story starts with the coordination of S17.1, and the lint-rule change of S17.2 is a protected-configuration change that only a maintainer makes.
 >
-> Planning assumption PA4 (one PR at a time): pull requests are finished one at a time across the organisation (see the sequencing plan). Parallel lanes describe parallel preparation, not parallel CI load.
+> Planning assumption PA4 (one PR at a time): pull requests are finished one at a time across the organisation (see the sequencing plan). Parallel lanes describe parallel preparation, not parallel CI load. Capacity is therefore serial (IR-15, auto-answered with the recommended option; the product owner may override it with a different number of agent sessions and reviewers).
 >
 > Planning assumption PA5 (issue numbers): GitHub issues are written as `owner/repo#N` text, not links. Issue numbers of the index are those supplied by the product owner on 2026-12-06.
 
@@ -51,14 +51,14 @@ Planning assumptions:
 | E9 | Observability, alerting and flag guardrails | `bootstrap-infrastructure` | P2 (stories in P1, P2) | E4, E7, E28 | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27 | `VilnaCRM-Org/bootstrap-infrastructure#321` | 12 |
 | E10 | Local whole-product k3d and Tilt | `bootstrap-infrastructure` | P2 | E4, E7, E17 | FR-55 | `VilnaCRM-Org/bootstrap-infrastructure#322` | 5 |
 | E11 | Legacy decommission and archive of five repositories | `bootstrap-infrastructure` | P5 (stories in P4, P5) | E3, E9, E14, E15, E16, E18, E19, E22, E30 | FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, FR-79, NFR-10, NFR-17 | `VilnaCRM-Org/bootstrap-infrastructure#323` | 9 |
-| E12 | Deploy contract in the Rust template | `rust-service-template` | P2 | E5, E6, E7, E8 | FR-32, FR-50, FR-63, NFR-28 | `VilnaCRM-Org/rust-service-template#13` | 6 |
+| E12 | Deploy contract in the Rust template | `rust-service-template` | P2 (stories in P1, P2) | E5, E6, E7, E8 | FR-17, FR-32, FR-50, FR-52, FR-63, NFR-28 | `VilnaCRM-Org/rust-service-template#13` | 11 |
 | E13 | Deploy contract in the PHP template and shared Kafka Messenger transport | `php-service-template` | P3 | E5, E6, E7, E12 | FR-32, FR-50, FR-64, NFR-14, NFR-28 | `VilnaCRM-Org/php-service-template#205` | 6 |
-| E14 | Run user-service on Kubernetes | `user-service` | P3 | E2, E8, E9, E13, E16, E28, E33 | FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21 | `VilnaCRM-Org/user-service#573` | 13 |
+| E14 | Run user-service on Kubernetes | `user-service` | P3 | E2, E8, E9, E13, E16, E28, E33 | FR-52, FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21 | `VilnaCRM-Org/user-service#573` | 13 |
 | E15 | Run core-service on Kubernetes (after its security blockers) | `core-service` | P3 | E13, E14, E32, E34 | FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21 | `VilnaCRM-Org/core-service#401` | 8 |
-| E16 | Run api-gateway-service on Kubernetes | `api-gateway-service` | P2 (stories in P2, P3) | E2, E3, E5, E6, E7, E26 | FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21 | `VilnaCRM-Org/api-gateway-service#29` | 12 |
+| E16 | Run api-gateway-service on Kubernetes | `api-gateway-service` | P2 (stories in P2, P3) | E2, E3, E5, E6, E7, E26 | FR-21, FR-49, FR-55, FR-57, FR-73, NFR-5, NFR-21 | `VilnaCRM-Org/api-gateway-service#29` | 13 |
 | E17 | Move notification-service onto the library chart and Rollouts | `notification-service` | P2 | E5, E6, E7, E8, E12, E16 | FR-25, FR-43, FR-47, FR-56, NFR-1, NFR-5, NFR-17, NFR-20, NFR-21 | `not yet opened - coordinate with owning session` | 9 |
 | E18 | Serve crm from Kubernetes with static-web-server | `crm` | P4 | E3, E7, E8, E14, E24, E28 | FR-22, FR-25, FR-60, FR-74, FR-75 | `VilnaCRM-Org/crm#417` | 6 |
-| E19 | Serve website from Kubernetes with static-web-server | `website` | P4 | E3, E7, E18 | FR-22, FR-54, FR-61, FR-74 | `VilnaCRM-Org/website#546` | 6 |
+| E19 | Serve website from Kubernetes with static-web-server | `website` | P4 (stories in P3, P4, P5) | E3, E7, E18 | FR-22, FR-35, FR-54, FR-61, FR-74, FR-75 | `VilnaCRM-Org/website#546` | 10 |
 | E20 | Sign ui-toolkit releases and automate consumer bumps | `ui-toolkit` | P4 | E6, E8 | FR-62 | `VilnaCRM-Org/ui-toolkit#211` | 4 |
 | E21 | P0 spike: Doctrine ORM on PostgreSQL | `bootstrap-infrastructure` | P0 | E0, E25 | FR-14, FR-65, FR-80 | `VilnaCRM-Org/bootstrap-infrastructure#324` | 6 |
 | E22 | Database operations: restore drills and runbooks | `bootstrap-infrastructure` | P1 (stories in P1, P2, P3) | E2, E9 | FR-16, NFR-7, NFR-30 | `VilnaCRM-Org/bootstrap-infrastructure#325` | 4 |
@@ -73,14 +73,14 @@ Planning assumptions:
 | E31 | P0 spike: pgBackRest CNPG-I plugin | `bootstrap-infrastructure` | P0 | E25 | FR-15, FR-80, NFR-6, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#334` | 5 |
 | E32 | Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL | `core-service` | P3 | E21, E25, E34 | FR-18, FR-67, FR-73 | `VilnaCRM-Org/core-service#398` | 6 |
 | E33 | Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL | `user-service` | P3 | E21, E25, E30 | FR-66, FR-73 | `VilnaCRM-Org/user-service#572` | 12 |
-| E34 | Shard-ready rules and Citus CI guard | `core-service` | P3 | E2, E21 | FR-18, FR-67, NFR-22 | `VilnaCRM-Org/core-service#399` | 4 |
+| E34 | Shard-ready rules and Citus CI guard | `core-service` | P3 | E16, E21 | FR-18, FR-67, NFR-22 | `VilnaCRM-Org/core-service#399` | 4 |
 | E35 | core-service roadmap: nested and dynamic per-tenant fields | `core-service` | roadmap | E32, E34 | FR-68, NFR-22 | `VilnaCRM-Org/core-service#400` | 4 |
 
-Totals: 36 epics, 280 stories, 660 planned engineer-days.
+Totals: 36 epics, 290 stories, 691 planned engineer-days.
 
 ## Dependency Graph and Critical Paths
 
-The graph shows epic-level dependencies after transitive reduction (the index lists the declared dependencies of the strategy plus the cross-epic dependencies of the stories). The dotted edge marks the one interleaved pair: the first-boot script of S1.8 needs the root Application tree of S4.2, while E4 needs the cluster of E1. Stories refine the epic edges: for example S8.5 needs S9.9, and S9.7 needs S9.6 and S9.4 but not S8.x, so E8 and E9 do not form a story-level cycle.
+The graph shows epic-level dependencies after transitive reduction (the index lists the declared dependencies of the strategy plus the cross-epic dependencies of the stories). The dotted edges mark the interleaved pairs, where one story of an epic needs a story of a later epic while the epic edge points the other way: the first-boot script of S1.8 needs the root Application tree of S4.2 while E4 needs the cluster of E1; S14.12 needs the flag client of S19.8a while E19 needs E14 through E18; S33.7 and S33.12 need the Job templates of S14.7 while E14 needs the ORM stories of E33; and S16.13 needs the Tilt mechanism of S10.3 while S10.4 needs the gateway chart of S16.3. Stories refine the epic edges: for example S8.5 needs S9.9, and S9.7 needs S9.6 and S9.4 but not S8.x, so E8 and E9 do not form a story-level cycle.
 
 ```mermaid
 flowchart LR
@@ -183,10 +183,13 @@ flowchart LR
   E34 --> E32
   E21 --> E33
   E30 --> E33
-  E2 --> E34
+  E16 --> E34
   E21 --> E34
   E32 --> E35
   E4 -.->|S4.2 feeds S1.8| E1
+  E19 -.->|S19.8a feeds S14.12| E14
+  E14 -.->|S14.7 feeds S33.7| E33
+  E10 -.->|S10.3 feeds S16.13| E16
 ```
 
 Critical path per phase (longest chain of dependent stories inside the phase, by planned engineer-days, computed from the story dependencies):
@@ -197,7 +200,7 @@ Critical path per phase (longest chain of dependent stories inside the phase, by
 | P1 | 3 weeks | 19 | S4.1 > S7.1 > S27.1 > S27.2 > S27.3 > S27.4 > S23.2 > S0.9 |
 | P2 | 3 weeks | 18 | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S8.8 > S17.9 > S0.10 |
 | P3 | 7 to 9 weeks | 32 | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11 |
-| P4 | 2 weeks plus a 14-day soak | 12 | S18.1 > S18.4 > S18.5 > S18.6 > S19.6 > S0.12 |
+| P4 | 2 weeks plus a 14-day soak | 17 | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12 |
 | P5 | 2 to 3 weeks, overlapping the soak | 9 | S11.2 > S11.4 > S11.8 > S11.9 |
 | roadmap | outside P0 to P5 (3 to 4 weeks) | 13 | S35.1 > S35.2 > S35.3 > S35.4 |
 
@@ -216,6 +219,7 @@ A critical path in engineer-days longer than five days per calendar week of its 
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#312`
 - **FR and NFR coverage:** FR-77, FR-79, FR-80
 - **Stories:** 12 (22 planned engineer-days)
+- **Open item:** C-1: the Rust provider slice of S28.3 has no owning repository; S0.1 must name it before P0 closes (candidates: rust-service-template through the S12.9 seam, or api-gateway-service).
 
 ### S0.1 Tracker epic and phase plan
 
@@ -227,6 +231,7 @@ As a platform maintainer, I want the tracker epic to hold the P0 to P5 phase pla
 
 - **Given** the tracker epic E0, **When** a maintainer opens it, **Then** it lists P0 to P5 with entry criteria, exit criteria and the epics of each phase, and links every epic issue of the index
 - **Given** a phase whose entry criteria are not all checked, **When** a story of that phase is queued, **Then** the phase gate checklist marks it blocked and names the missing criterion
+- **Given** the Rust provider slice of S28.3, **When** the tracker is opened, **Then** it names the repository that runs the slice (open item C-1)
 
 **Verification:** Review of the issue body against section 8 of the strategy; link checker over the epic index
 
@@ -313,6 +318,7 @@ As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or
 - **Given** a recorded A1 decision per service, **When** clean-up of one repository starts, **Then** each closing comment links the strategy section and the epic
 - **Given** items that describe ECS, DocumentDB, SQS or VPC peering, **When** A1 is not yet recorded, **Then** they stay open, and the VPC-peering part of #83 closes only after A1
 - **Given** the finished clean-up, **When** the counts are compared with section 9.2, **Then** the six infrastructure repositories reconcile or the delta is explained in the tracker
+- **Given** the legacy gateway infrastructure repository, **When** the clean-up starts, **Then** it targets `api-gateway-infrastructure` (it exists; IR-25 resolved)
 
 **Verification:** Count reconciliation script; manual spot check of five closing comments per repository
 
@@ -330,6 +336,7 @@ As a product owner, I want a P0 exit record with A1 per service, spike results a
 
 - **Given** the spike records of E21, E25, E26, E28 and E31, the A1 record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, test node size) and attaches the evidence
 - **Given** a missing exit item (for example the ledger over 300 dollars per month), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
+- **Given** the repository bundles report sizes above the org estimates (E12, E16, E18, E19, E32, E33), **When** the exit review runs, **Then** the product owner is shown the reconciled totals and decides scope or schedule (IR-16 and IR-17)
 
 **Verification:** Exit checklist review; evidence links resolve
 
@@ -876,6 +883,7 @@ As a platform maintainer, I want the chosen edge on ServiceLB with `externalTraf
 
 - **Given** the cluster, **When** the edge is synced, **Then** both Elastic IPs answer on 443 and a TLSRoute passthrough with PROXY v2 reaches a test backend
 - **Given** the edge pod without a PodDisruptionBudget or a replica per node in prod, **When** CI renders, **Then** it fails
+- **Given** the edge install, **When** platform values are rendered, **Then** the cluster pod CIDR is published as a platform value that service charts read (the gateway's `GATEWAY_PROXY_TRUSTED_CIDRS`)
 
 **Verification:** kind and k3d conformance suite; external probe
 
@@ -1146,6 +1154,7 @@ As a security reviewer, I want per-service namespaces with default-deny NetworkP
 
 - **Given** a service namespace, **When** a denied connection is attempted in CI, **Then** it fails, and the positive egress cases (metrics push, flag evaluation, SMTP, route Job, S3 backup) pass
 - **Given** an AppProject write outside its scope, **When** it syncs, **Then** it is rejected, and no rule allows `169.254.169.254`
+- **Given** the namespace templates, **When** rendered, **Then** the cluster pod CIDR is published for the trusted-source list of the gateway, and the gateway control ingress on port 8081 is a template rule
 
 **Verification:** k3d NetworkPolicy tests with kube-router; AppProject fixtures
 
@@ -1225,12 +1234,13 @@ As a security reviewer, I want a register of documented admission exemptions for
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As an SRE, I want requests set so that each prod node stays under about 6.5 GB and test under about 5.8 GB, and a recheck in P3, so that R27 (tight memory) is controlled.
+As an SRE, I want requests set so that each prod node stays under about 6.5 GB and test under about 5.8 GB, with the 0.50 GB of api-gateway covering both its decision and control workloads, and a recheck in P3, so that R27 (tight memory) is controlled.
 
 **Acceptance criteria:**
 
 - **Given** the installed add-ons, **When** requests are summed per node, **Then** they stay within the budget
 - **Given** a sum over the budget, **When** CI renders, **Then** the check fails and names the add-on
+- **Given** the gateway decision and control workloads, **When** their requests are summed, **Then** together they stay within the 0.50 GB of the budget, and the core-service workers are added only after open item C2 is decided
 
 **Verification:** Render sum script tests; measurement report at P3 exit
 
@@ -1283,6 +1293,7 @@ As a platform maintainer, I want staging and prod ClusterIssuers with no secret 
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#317`
 - **FR and NFR coverage:** FR-29 to FR-34, NFR-8, NFR-15
 - **Stories:** 6 (12 planned engineer-days)
+- **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (Epic 5 slices S5.1 to S5.6 of the gateway)
 
 ### S5.1 Valkey standalone and history instances
 
@@ -1305,12 +1316,13 @@ As a platform maintainer, I want `valkey` standalone with ACL users and prefixes
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As a service developer, I want the JSON schema in `contracts/event-envelope/`, the naming rule `<producer-context>.<stream>.v<major>`, UUID v7 ids, retry and DLQ topics and the outbox requirement, so that all services speak one event format.
+As a service developer, I want the JSON schema in `contracts/event-envelope/`, the naming rule `<producer-context>.<stream>.v<major>`, UUID v7 ids, retry and DLQ topics (the `user.events` DLQ is stored in PostgreSQL) and the outbox requirement, so that all services speak one event format.
 
 **Acceptance criteria:**
 
 - **Given** an event, **When** the schema lint runs in CI, **Then** a valid envelope passes
 - **Given** a breaking change to the schema, **When** CI runs, **Then** it fails because only additive changes are allowed
+- **Given** the `user.events.v1` stream, **When** a consumer cannot process an event, **Then** the failed event lands in the PostgreSQL dead-letter store of the consumer and not on a Kafka DLQ topic
 
 **Verification:** Schema lint tests (Python helper)
 
@@ -1397,6 +1409,7 @@ As a security reviewer, I want Kafka and Valkey isolation tests run in CI for ev
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#318`
 - **FR and NFR coverage:** FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14
 - **Stories:** 8 (22 planned engineer-days)
+- **Repo bundle slices:** rust-service-template `specs/13-k8s-deploy-contract/` (S6.1, S6.2 template slices)
 
 ### S6.1 `service-publish.yml`: multi-arch build, SBOM, provenance
 
@@ -1567,12 +1580,13 @@ As a platform maintainer, I want the library chart skeleton with `values.schema.
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Service, ServiceAccount, ConfigMap, HPA, PDB, hostname topology spread, startup, readiness and liveness probes, `preStop` sleep and a longer grace period, so that the zero-downtime baseline is the default.
+As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Service (several ports allowed), ServiceAccount, ConfigMap, HPA, PDB, hostname topology spread, startup, readiness and liveness probes with path overrides, an exec or sleep `preStop`, a separate metrics port and a longer grace period, so that the zero-downtime baseline is the default.
 
 **Acceptance criteria:**
 
 - **Given** default values, **When** rendered for prod, **Then** 2 replicas, a PDB, hostname spread and a grace period above preStop plus drain are present
 - **Given** a liveness probe that references a downstream service, **When** rendered, **Then** the schema or a unit test fails
+- **Given** values that override the probe path, add an exec `preStop`, list two Service ports and a separate metrics port, **When** rendered, **Then** each override appears and the schema rejects a probe path that references a downstream service
 
 **Verification:** helm-unittest
 
@@ -1584,12 +1598,13 @@ As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Servic
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
 
-As a security reviewer, I want NetworkPolicy templates by destination class and the namespace objects (quota, limit range, PSA labels) in the chart, so that services are isolated by default.
+As a security reviewer, I want NetworkPolicy templates by destination class, the namespace objects (quota, limit range, PSA labels) and a read permission on EndpointSlices where a service needs peer discovery, so that services are isolated by default.
 
 **Acceptance criteria:**
 
 - **Given** a service needing Kafka and the database, **When** rendered, **Then** egress rules name those namespaces and ports only
 - **Given** a pod without the `vilna.io/egress=external` label, **When** rendered, **Then** no external egress rule is generated
+- **Given** a service that lists peers through EndpointSlices, **When** rendered, **Then** a namespaced read-only Role is created and nothing cluster-wide is granted
 
 **Verification:** helm-unittest; k3d denied-connection fixture
 
@@ -1635,12 +1650,13 @@ As a service developer, I want an expand-only PreSync migration Job, worker Depl
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
 
-As a platform maintainer, I want the Job template rendered from `kafka.topics`, `kafka.users` and `kafka.acls` as an Argo CD hook before workloads, with the owning-service prefix check and the sealed-secret pair helper, so that services declare topics without cluster-admin rights.
+As a platform maintainer, I want the Job template rendered from `kafka.topics`, `kafka.users` and `kafka.acls` as an Argo CD hook before workloads, with the owning-service prefix check, a per-user byte-rate quota and the sealed-secret pair helper, so that services declare topics without cluster-admin rights.
 
 **Acceptance criteria:**
 
 - **Given** a topic named without the service prefix, **When** rendered, **Then** rendering fails
 - **Given** a valid declaration, **When** rendered, **Then** the hook, the ConfigMap and the two SealedSecret references are present
+- **Given** a user declared with a byte-rate quota, **When** the Job runs, **Then** the quota is applied to that user, and a second run changes nothing
 
 **Verification:** helm-unittest
 
@@ -1675,6 +1691,7 @@ As a service developer, I want the runtime-config init-container pattern (render
 
 - **Given** web values, **When** rendered, **Then** the init container writes to an emptyDir and the root filesystem is read-only
 - **Given** an HTTPRoute pointing at a missing Service, **When** the render test runs, **Then** it fails
+- **Given** an `HTTPRoute` with a response-header filter (the test `X-Robots-Tag`), **When** rendered, **Then** the filter is present, and a chart that cannot express it fails the test (open item OQ-1 of E19)
 
 **Verification:** helm-unittest; kind smoke
 
@@ -1960,7 +1977,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 **Acceptance criteria:**
 
 - **Given** a new route for a new path, **When** the canary runs, **Then** the route appears only after `setWeight: 100`
-- **Given** a forced breach, **When** the guardrail fires, **Then** the App merges the kill PR once `flags-lint` passes
+- **Given** a forced breach, **When** the guardrail fires, **Then** the App merges the kill PR once `flags-lint` passes, within 10 minutes of the breach alert (IR-24, auto-answered, overridable)
 
 **Verification:** kind and test-cluster run
 
@@ -2452,11 +2469,32 @@ As a product owner, I want an exit check that `terraform` and ECR appear nowhere
 
 - **Owning repository:** `rust-service-template`
 - **Contributing repositories:** `bootstrap-infrastructure`
-- **Phase:** P2
+- **Phase:** P2 (stories in P1, P2)
 - **Depends on:** E5, E6, E7, E8
 - **GitHub issue:** `VilnaCRM-Org/rust-service-template#13`
 - **FR and NFR coverage:** FR-32, FR-63, NFR-28
-- **Stories:** 6 (15 planned engineer-days)
+- **Stories:** 11 (19 planned engineer-days)
+- **Repo bundle:** `specs/13-k8s-deploy-contract/` in VilnaCRM-Org/rust-service-template (PR pending)
+- **Repo bundle finding:** Effort: 19 engineer-days (org E12 was 15 for six stories; plus S24.3). The extra days are the split of S12.2, the protected-configuration request and the two small seams.
+- **Open item:** Protected configuration: `scripts/check-invariants.sh` rejects reusable-workflow `uses:` pinned to a branch (AD-13). A maintainer either extends the script or approves the SHA-pin fallback; decided in S12.0.
+
+### S12.0 Protected-configuration request (added from repo bundle rust-service-template)
+
+**Repository:** `rust-service-template` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (a maintainer approves protected configuration)
+
+As a maintainer, I want one reviewed request that lists every additive change to a protected file that E12 needs, so that no implementation story edits a protected file on its own.
+
+**Acceptance criteria:**
+
+- **Given** the protected-configuration impact table of the repository bundle, **When** a maintainer reviews the request, **Then** each row is approved or rejected with a reason and the pull request carries the label `approved-config-change`
+- **Given** a rejected row for `scripts/check-invariants.sh`, **When** the review ends, **Then** the SHA-pin fallback (AD-13) is recorded and S12.5 is re-planned
+- **Given** the approved changes, **When** `make ci` runs, **Then** every pre-existing gate keeps its threshold
+
+**Verification:** make validate-configuration with the approval variable; make ci
+
+**Depends on:** none
+
+**Traces:** FR-63
 
 ### S12.1 Remove SQS and the `AWS_REGION` requirement from the Rust template
 
@@ -2471,20 +2509,20 @@ As a service developer, I want SQS, the SQS probe and the `AWS_REGION` requireme
 
 **Verification:** cargo test; grep gate
 
-**Depends on:** S5.2
+**Depends on:** S5.2, S12.0
 
 **Traces:** FR-63
 
-### S12.2 Kafka through krafka, envelope and outbox
+### S12.2 Kafka publisher through krafka and the envelope
 
-**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a service developer, I want Kafka producing and consuming through krafka (issue 7) with the shared envelope, UUID v7 event ids, retry and DLQ topics and an outbox test, so that Rust services speak the platform's event format.
+As a service developer, I want events published to Kafka through krafka behind a port (issue 7) with the shared envelope, a UUID v7 event id, the aggregate id as key and a broker-state health probe, so that Rust services speak the platform's event format.
 
 **Acceptance criteria:**
 
 - **Given** an event, **When** produced and consumed, **Then** the envelope validates against the schema and the key is the aggregate id
-- **Given** a poison message, **When** consumption fails repeatedly, **Then** it moves to `<topic>.dlq` and the consumer continues
+- **Given** Kafka not configured, **When** the example resource is created, **Then** no Kafka client is built and the health report lists only the database and the cache
 
 **Verification:** cargo test with a Kafka container
 
@@ -2513,7 +2551,7 @@ As a service developer, I want Prometheus `/metrics`, JSON logs on stdout with t
 
 **Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want the layout of strategy section 4.2: thin chart on `vilna-service`, values files, `release.yaml` placeholder, Tilt fragment and `.templatesyncignore`, so that new services start in the platform shape.
+As a service developer, I want the layout of strategy section 4.2: thin chart on `vilna-service`, values files, a `release.yaml` placeholder with the image and chart digests and `source-sha`, a Tilt fragment and `.templatesyncignore`, so that new services start in the platform shape.
 
 **Acceptance criteria:**
 
@@ -2530,16 +2568,18 @@ As a service developer, I want the layout of strategy section 4.2: thin chart on
 
 **Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a release manager, I want `ci.yml`, `publish.yml` and `promote.yml` calling the bootstrap reusable workflows, so that a generated service passes `service-ci.yml` unmodified.
+As a release manager, I want `ci.yml`, `publish.yml` and `promote.yml` calling the bootstrap reusable workflows, with the publish and promote jobs guarded by `github.event.repository.is_template`, so that a generated service passes `service-ci.yml` unmodified.
 
 **Acceptance criteria:**
 
 - **Given** a service generated from the template, **When** `service-ci.yml` runs, **Then** it passes unmodified
 - **Given** a PR editing `release.yaml` by a human, **When** the check runs, **Then** it fails
+- **Given** a branch-pinned `uses:` of a bootstrap reusable workflow, **When** `scripts/check-invariants.sh` runs without the S12.0 change, **Then** it rejects it, and the SHA-pin fallback of AD-13 applies
+- **Given** the template repository itself, **When** a push runs the publish or promote workflow, **Then** the job is skipped because `github.event.repository.is_template` is true
 
 **Verification:** Template CI on a generated repository
 
-**Depends on:** S12.4, S6.3, S8.3
+**Depends on:** S12.4, S6.3, S8.3, S12.0
 
 **Traces:** FR-63
 
@@ -2547,18 +2587,89 @@ As a release manager, I want `ci.yml`, `publish.yml` and `promote.yml` calling t
 
 **Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
-As a release manager, I want a sync of the template layout into a sandbox service that leaves values and sealed files intact, so that R11 is closed.
+As a release manager, I want a sync of the template layout into a sandbox service that leaves values and sealed files intact, and a documented manual step for services that already exist, so that R11 is closed.
 
 **Acceptance criteria:**
 
 - **Given** a template change, **When** sync runs, **Then** the sandbox receives it
 - **Given** local `values-test.yaml` edits, **When** sync runs, **Then** they are preserved
+- **Given** an existing service whose `.templatesyncignore` is itself ignored by the sync, **When** the sync runs, **Then** the new ignore rules do not arrive, and the documented manual step adds them
 
 **Verification:** Sandbox sync
 
 **Depends on:** S12.5, S7.13
 
 **Traces:** FR-63
+
+### S12.7 Kafka consumer, retry and dead-letter topics (added from repo bundle rust-service-template)
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a consumer command with retry and dead-letter topics, split out of S12.2, so that a poison message never blocks a stream.
+
+**Acceptance criteria:**
+
+- **Given** a handler that always fails, **When** the message is consumed, **Then** it is re-published to `<topic>.retry` with an incremented attempt header until the limit, then to `<topic>.dlq` with the source topic, partition and offset, and the consumer continues
+- **Given** a DLQ record, **When** its headers are read, **Then** they contain no payload content and no secret
+- **Given** SIGTERM during processing, **When** the grace period is long enough, **Then** the current message finishes, its offset is committed and the process exits 0
+
+**Verification:** cargo test with a Kafka container
+
+**Depends on:** S12.2
+
+**Traces:** FR-32, FR-63
+
+### S12.8 Transactional outbox and relay (added from repo bundle rust-service-template)
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want an opt-in transactional outbox with a relay, split out of S12.2, so that a topic with stateful consumers is never published from a transaction that rolled back (R8).
+
+**Acceptance criteria:**
+
+- **Given** an aggregate saved and an outbox row appended in one transaction, **When** the transaction rolls back, **Then** neither row exists
+- **Given** a crash after publishing and before marking, **When** the relay restarts, **Then** at most that row is published again with the same event id
+- **Given** two relay instances, **When** they run together, **Then** no row is claimed by both at the same time
+
+**Verification:** cargo test with PostgreSQL and Kafka containers
+
+**Depends on:** S12.2
+
+**Traces:** FR-32, FR-63
+
+### S12.9 OpenFeature client seam (added from repo bundle rust-service-template)
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want a feature-flag port that defaults to off, with an in-memory implementation and no provider yet, so that new behaviour ships dark and the provider can be chosen after the E28 spike without touching call sites.
+
+**Acceptance criteria:**
+
+- **Given** the flag port, **When** the provider fails or is absent, **Then** the evaluation answers false
+- **Given** no Rust provider recorded by E28, **When** the story ends, **Then** no OFREP adapter exists and the extension-seam document says where it goes
+
+**Verification:** cargo test; architecture check
+
+**Depends on:** S12.1
+
+**Traces:** FR-52, FR-63
+
+### S12.10 PostgreSQL 19 and the direct connection (added from repo bundle rust-service-template)
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want local, CI and test runs on PostgreSQL 19 and documentation that deployed services connect directly in session mode, so that the template matches the platform database.
+
+**Acceptance criteria:**
+
+- **Given** the compose files and `.env`, **When** `make start` runs, **Then** the database container is PostgreSQL 19 and the database-backed suites pass
+- **Given** a regression that appears only on 19, **When** it is found, **Then** the default stays 19 and the regression is fixed or escalated as a blocker, because the 18 fallback is a prod-only gate (PA1)
+
+**Verification:** make setup-test-db; integration and end-to-end suites
+
+**Depends on:** S12.1
+
+**Traces:** FR-17, FR-63
 
 ## Epic E13: Deploy contract in the PHP template and shared Kafka Messenger transport
 
@@ -2571,17 +2682,23 @@ As a release manager, I want a sync of the template layout into a sandbox servic
 - **GitHub issue:** `VilnaCRM-Org/php-service-template#205`
 - **FR and NFR coverage:** FR-32, FR-64, NFR-28
 - **Stories:** 6 (21 planned engineer-days)
+- **Repo bundle:** `specs/205-k8s-deploy-contract/` in VilnaCRM-Org/php-service-template (PR pending)
+- **Repo bundle finding:** Effort: 22 engineer-days over 7 stories (the six org stories of 21 days plus S24.4). Four human or maintainer tasks (H1 to H4).
+- **Open item:** the AWS k6 harness `tests/Load/aws-*` of php-service-template has no owner; candidates are E10, E24 or E30 (decided with the P0 inventory, S30.3).
+- **Open item:** the split repository for the shared transport (assumed `VilnaCRM-Org/php-messenger-kafka`) is created by a human (S13.6).
+- **Open item:** a tracked `.env` is present in the production image of php-service-template and may also affect user-service and core-service (S13.1, S14.1, S15.2 each carry a negative check).
 
 ### S13.1 Slim production image and probes
 
 **Repository:** `php-service-template` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want a non-root, read-only, slim FrankenPHP image with no composer or git and `/healthz` and `/api/health` probes, so that PHP services share one hardened base.
+As a service developer, I want a non-root, read-only, slim FrankenPHP image with no composer or git, `/ping` and `/healthz` both served (the chart uses `/ping`, strategy 4.2) and `/api/health` for readiness, so that PHP services share one hardened base.
 
 **Acceptance criteria:**
 
 - **Given** the image, **When** scanned and run, **Then** it runs as non-root with a read-only root and Trivy shows no critical finding
 - **Given** a `.env` file in the image, **When** the image check runs, **Then** it fails
+- **Given** the database or Kafka down, **When** `/ping`, `/healthz` and `/api/health` are requested, **Then** liveness stays 200 and readiness fails
 
 **Verification:** Image tests; Trivy
 
@@ -2610,12 +2727,12 @@ As a service developer, I want a Messenger transport on `ext-rdkafka` with `auto
 
 **Repository:** `php-service-template` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
 
-As a service developer, I want a transactional outbox, UUID v7 event ids and an idempotency middleware, so that at-least-once delivery does not duplicate side effects (R8).
+As a service developer, I want a transactional outbox, UUID v7 event ids and an idempotency middleware, implemented in the shared `packages/messenger-kafka` package (the template keeps only glue), so that at-least-once delivery does not duplicate side effects (R8).
 
 **Acceptance criteria:**
 
 - **Given** the same event delivered twice, **When** consumed, **Then** the handler's effect happens once
-- **Given** a crash between write and publish, **When** the relay restarts, **Then** the event recorded in the outbox is published exactly once
+- **Given** a crash between write and publish, **When** the relay restarts, **Then** the outbox holds exactly one row for the event, the relay publishes it at least once to Kafka and the idempotent consumer applies its effect once
 
 **Verification:** PHPUnit integration
 
@@ -2659,7 +2776,7 @@ As a service developer, I want Prometheus metrics (or OTLP) and JSON logs with t
 
 ### S13.6 Package and version the shared transport
 
-**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (a maintainer creates the public split repository (assumed `VilnaCRM-Org/php-messenger-kafka`) and its deploy key or App permission)
 
 As a service developer, I want the transport published as a versioned package consumed by both PHP services, so that both services update together.
 
@@ -2667,6 +2784,7 @@ As a service developer, I want the transport published as a versioned package co
 
 - **Given** a version bump, **When** both services update, **Then** their suites pass
 - **Given** a breaking change without a major bump, **When** the release check runs, **Then** it fails
+- **Given** the split repository does not exist, **When** the release workflow runs, **Then** it fails and names the missing repository (human step H1)
 
 **Verification:** Composer install test in both services
 
@@ -2685,6 +2803,9 @@ As a service developer, I want the transport published as a versioned package co
 - **GitHub issue:** `VilnaCRM-Org/user-service#573`
 - **FR and NFR coverage:** FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21
 - **Stories:** 13 (39 planned engineer-days)
+- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR pending)
+- **Open item:** OQ-7 (before S33.5): may the ORM cascade-delete the tokens of a removed OAuth client if the pinning test B19 shows that they still validate today? Maintainers and the product owner decide.
+- **Open item:** Maintainer task, not an agent edit: the stale repository steering of user-service (observability EMF guidance, ODM skills, `php-sdlc.yml`) is updated by a maintainer.
 
 ### S14.1 Production-ready image
 
@@ -2716,7 +2837,7 @@ As a service developer, I want idempotent consumers for every message handler, s
 
 **Verification:** PHPUnit
 
-**Depends on:** S13.3
+**Depends on:** S13.3, S33.3
 
 **Traces:** FR-58
 
@@ -2733,7 +2854,7 @@ As a service developer, I want migration to the shared transport with retry and 
 
 **Verification:** PHPUnit with Kafka; Behat
 
-**Depends on:** S14.2, S13.6, S5.2
+**Depends on:** S14.2, S13.6, S5.2, S33.4
 
 **Traces:** FR-58
 
@@ -2741,12 +2862,13 @@ As a service developer, I want migration to the shared transport with retry and 
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want EMF replaced by Prometheus metrics (or OTLP), the SQS health check replaced by a Kafka metadata check and JSON info logs with PII scrubbing (#471), so that observability follows the platform.
+As a service developer, I want EMF replaced by Prometheus metrics (or OTLP), the SQS health check replaced by a Kafka metadata check, `/healthz` routed (it is allow-listed in the firewall but unrouted today) and JSON info logs with PII scrubbing (#471), so that observability follows the platform.
 
 **Acceptance criteria:**
 
 - **Given** a request, **When** logged, **Then** the line is JSON with a trace id and no PII
 - **Given** EMF classes, **When** the grep gate runs, **Then** CI fails
+- **Given** `/healthz`, **When** it is requested through the Symfony routes, **Then** it answers 200 (today it is allow-listed but has no route)
 
 **Verification:** PHPUnit; grep gate
 
@@ -2786,18 +2908,19 @@ As a service developer, I want the OpenFeature SDK with the provider chosen in E
 
 **Depends on:** S9.6, S28.5, S14.1
 
-**Traces:** FR-58, FR-75
+**Traces:** FR-58, FR-75, FR-52
 
-### S14.7 Chart, values, Tilt, route file and CORS
+### S14.7 Chart, values, Tilt, route file, CORS and workflows
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want the thin chart, values, Tilt fragment, `deploy/routes/user-service.json` and the `frontendBaseUrl` CORS value, so that the service deploys by the platform pattern.
+As a service developer, I want the thin chart, values, Tilt fragment, `deploy/routes/user-service.json`, the `frontendBaseUrl` CORS value and the `ci.yml`, `publish.yml` and `promote.yml` workflows calling the bootstrap reusable workflows, so that the service deploys by the platform pattern.
 
 **Acceptance criteria:**
 
 - **Given** the chart, **When** rendered, **Then** it passes admission fixtures
 - **Given** a CORS origin not listed, **When** a browser calls, **Then** it is rejected
+- **Given** a push to `main`, **When** the workflows run, **Then** they call the bootstrap reusable workflows and nothing publishes to ECR
 
 **Verification:** helm-unittest; Behat CORS
 
@@ -2886,13 +3009,13 @@ As a release manager, I want the flag `user-service.k8s-exposure` rehearsed in t
 
 **Verification:** Test rehearsal
 
-**Depends on:** S14.6, S9.10, S16.11
+**Depends on:** S14.6, S9.10, S16.11, S19.8a
 
 **Traces:** FR-75
 
 ### S14.13 Dark promotion, budgets and egress tests
 
-**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (the protected-configuration and ECR-retirement tasks go to a maintainer under the approval label)
 
 As an SRE, I want dark promotion to prod behind the flag with load and soak within budget, p95 budget alerts and positive egress tests, so that P3 exit criteria are met.
 
@@ -2900,6 +3023,7 @@ As an SRE, I want dark promotion to prod behind the flag with load and soak with
 
 - **Given** prod, **When** promoted dark, **Then** the QA cohort works and others see nothing
 - **Given** memory above budget, **When** the soak ends, **Then** promotion is blocked
+- **Given** the first GHCR publish, **When** the ECR publisher is retired, **Then** `publish-poc-images.yml` and its scripts are removed by a maintainer and the no-AWS check is clean for workflows
 
 **Verification:** k6; egress tests
 
@@ -2918,6 +3042,9 @@ As an SRE, I want dark promotion to prod behind the flag with load and soak with
 - **GitHub issue:** `VilnaCRM-Org/core-service#401`
 - **FR and NFR coverage:** FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21
 - **Stories:** 8 (23 planned engineer-days)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Open item:** C1 (before S15.4 merges): worker `/metrics` on port 9464 cannot work as designed (`messenger:consume` has no HTTP listener and APCu is per process); choose a path with S13.5 (shared-storage registry scraped from the api, a sidecar exporter, or a push).
+- **Open item:** C2 (before S15.6 merges): the two worker Deployments are missing from the strategy 10.2 budget (core-service 0.50 GB); measure in S15.3, then fit the budget, run one Deployment for both receivers or raise the budget.
 
 ### S15.1 Security blockers gate
 
@@ -2940,12 +3067,13 @@ As a security reviewer, I want a promotion guard that fails while issues 330, 33
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want Mercure removed (#355), plain HTTP on :8080 and secrets removed from the image (#327), so that the image is hardened and simple.
+As a service developer, I want Mercure removed (#355), plain HTTP on :8080 and secrets removed from the image (the secrets-out-of-image half of #327; the issue is titled signed, multi-arch, reproducible image), so that the image is hardened and simple.
 
 **Acceptance criteria:**
 
 - **Given** the image, **When** scanned, **Then** no secret is present
 - **Given** a Mercure reference, **When** the grep runs, **Then** CI fails
+- **Given** a tracked `.env` file in the image, **When** the image check runs, **Then** it fails
 
 **Verification:** Trivy; grep gate
 
@@ -2957,7 +3085,7 @@ As a service developer, I want Mercure removed (#355), plain HTTP on :8080 and s
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
 
-As a service developer, I want migration to Kafka (#396) with UUID v7 event ids, `auto_setup: false`, idempotent consumers and the missing worker Deployment, so that events flow with no duplicates.
+As a service developer, I want migration to Kafka (#396) with UUID v7 event ids, `auto_setup: false`, idempotent consumers and the missing worker Deployments (no `messenger:consume` worker exists today; two Deployments, one per consumer group), so that events flow with no duplicates.
 
 **Acceptance criteria:**
 
@@ -2974,14 +3102,16 @@ As a service developer, I want migration to Kafka (#396) with UUID v7 event ids,
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
 
-As a service developer, I want Prometheus metrics instead of EMF and the SQS `createQueue` probe removed, so that no AWS code remains.
+As a service developer, I want Prometheus metrics instead of EMF (32 `Emf*` files, with a Prometheus adapter behind `BusinessMetricsEmitterInterface`), `/ping` added and the SQS `createQueue` health probe removed, so that no AWS code remains.
 
 **Acceptance criteria:**
 
 - **Given** a scrape, **When** read, **Then** standard names exist
 - **Given** EMF or SQS references, **When** the grep runs, **Then** CI fails
+- **Given** the worker metrics path of open item C1 is not decided, **When** S15.4 is ready to merge, **Then** it is blocked (worker `/metrics` on port 9464 is not implementable as designed)
+- **Given** a request to `/ping`, **When** the database is down, **Then** it still answers 200, because the old health check depended on SQS
 
-**Verification:** PHPUnit; grep
+**Verification:** PHPUnit; grep; worker metrics path pending condition C1
 
 **Depends on:** S13.5
 
@@ -3014,6 +3144,7 @@ As a service developer, I want the thin chart, values, Tilt fragment and `deploy
 
 - **Given** the chart with the `core` login through the Pooler, **When** rendered, **Then** it passes admission fixtures
 - **Given** an unauthenticated route, **When** the gateway test runs, **Then** it is denied
+- **Given** the worker memory measured in S15.3, **When** the chart requests are summed against the budget of S4.9, **Then** they fit, or the budget decision of open item C2 is recorded first
 
 **Verification:** helm-unittest
 
@@ -3065,18 +3196,23 @@ As a release manager, I want a caller-side flag ladder QA to 100 percent, dark p
 - **Depends on:** E2, E3, E5, E6, E7, E26
 - **GitHub issue:** `VilnaCRM-Org/api-gateway-service#29`
 - **FR and NFR coverage:** FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21
-- **Stories:** 12 (37 planned engineer-days)
+- **Stories:** 13 (48 planned engineer-days)
+- **Repo bundle:** `specs/29-k8s-migration/` in VilnaCRM-Org/api-gateway-service (PR pending)
+- **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59.
+- **Repo bundle finding:** PROXY protocol v2 and certificate hot reload already exist in api-gateway-service, so S16.5, S16.6 and S26.5 verify and harden them; the gateway half of risk R25 is retired.
+- **Open item:** Auto-answered, overridable by the product owner until S16.4 merges (D-1): the audit lane keeps the platform VictoriaLogs retention (3 days prod, 2 days test); the 400-day evidence is the PostgreSQL security audit log (ADR 0036). Option 2 (second small VictoriaLogs) or 3 (append-only PostgreSQL table) reopens S16.4 sizing.
 
-### S16.1 Remove SQS and `AWS_REGION`
+### S16.1 Remove SQS and `AWS_REGION`, add the single-broker Kafka gate level
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want SQS, its probe and the `AWS_REGION` requirement removed (template first or directly), so that the gateway has no AWS dependency.
+As a service developer, I want SQS, its probe and the `AWS_REGION` requirement removed (template first or directly), and an explicit single-broker Kafka gate level, so that the gateway has no AWS dependency.
 
 **Acceptance criteria:**
 
 - **Given** the gateway, **When** started with no AWS variables, **Then** it starts and is ready
 - **Given** an AWS crate in the dependency tree, **When** the gate runs, **Then** CI fails
+- **Given** a one-broker platform, **When** the gateway runs at the single-broker gate level, **Then** it becomes ready, and at the enforce level RF 1 is refused because enforce needs RF 3 and min ISR 2
 
 **Verification:** cargo test; grep gate
 
@@ -3118,16 +3254,18 @@ As a service developer, I want `deploy/kubernetes/*.yaml` converted to the thin 
 
 **Traces:** FR-57
 
-### S16.4 Platform YAML moved out and mesh listener dropped
+### S16.4 Platform YAML moved out, mesh listener dropped, access-decision store on VictoriaLogs
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 6 days · **Human-only:** no
 
-As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out of the repository, topics and users kept, the mesh listener dropped, so that the repository holds only the gateway's own deployment.
+As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out of the repository, topics and users kept, the mesh listener dropped and the access-decision store given a VictoriaLogs adapter (it reads Loki only today), so that the repository holds only the gateway's own deployment.
 
 **Acceptance criteria:**
 
 - **Given** the repository, **When** searched, **Then** no Strimzi, Loki or Alloy manifest remains
 - **Given** a NetworkPolicy replacing the mesh, **When** tested, **Then** an unlisted flow is denied
+- **Given** the pinned VictoriaLogs, **When** the access-decision query runs, **Then** it reads through a LogsQL adapter and a readiness probe, and the query range is capped at 72h in prod and 48h in test
+- **Given** the audit-lane retention decision D-1 (option 1, auto-answered, overridable by the product owner), **When** ADR 0036 is written, **Then** it records 3 days in prod and 2 in test for the log lanes and the 400-day evidence in the PostgreSQL security audit log
 
 **Verification:** Repo grep; k3d denial test
 
@@ -3135,16 +3273,17 @@ As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out 
 
 **Traces:** FR-57
 
-### S16.5 PROXY protocol v2 acceptance
+### S16.5 PROXY protocol v2 acceptance verified and hardened
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 6 days · **Human-only:** no
 
-As a service developer, I want the gateway accepting PROXY protocol v2 and taking the client address from it, so that the gateway sees real client addresses behind TLS passthrough.
+As a service developer, I want the existing PROXY protocol v2 acceptance verified against the real edge and hardened with a trusted-source list (`GATEWAY_PROXY_TRUSTED_CIDRS`), so that the gateway sees real client addresses behind TLS passthrough.
 
 **Acceptance criteria:**
 
 - **Given** a PROXY v2 header, **When** a request arrives, **Then** the logged client address is the header's
 - **Given** a connection without the header on the passthrough port, **When** it arrives, **Then** it is rejected
+- **Given** a PROXY v2 header from an address outside `GATEWAY_PROXY_TRUSTED_CIDRS`, **When** it arrives, **Then** the header is not trusted and the client address is not spoofed
 
 **Verification:** cargo test; edge integration test
 
@@ -3152,11 +3291,11 @@ As a service developer, I want the gateway accepting PROXY protocol v2 and takin
 
 **Traces:** FR-21, FR-57
 
-### S16.6 Certificate mount and reload on renewal
+### S16.6 Certificate mount and reload on renewal verified
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want the gateway mounting the cert-manager Certificate and reloading it on renewal without restart, so that renewals cause no outage.
+As a service developer, I want the existing certificate reload verified on a cert-manager Certificate, with a reload-failure metric, so that renewals cause no outage.
 
 **Acceptance criteria:**
 
@@ -3171,14 +3310,15 @@ As a service developer, I want the gateway mounting the cert-manager Certificate
 
 ### S16.7 ServiceAccount-token route registration
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 6 days · **Human-only:** no
 
-As a service developer, I want management-API acceptance of a gateway-trusted projected ServiceAccount token validated by TokenReview, with the SealedSecret fallback, so that route registration needs no hand-minted credentials.
+As a service developer, I want management-API acceptance of a gateway-trusted projected ServiceAccount token validated by TokenReview, with the SealedSecret fallback, the one cluster-scoped `tokenreviews` create as an exception to the no-cluster-wide-RBAC rule, and an ingress rule to iam-control on port 8081, so that route registration needs no hand-minted credentials.
 
 **Acceptance criteria:**
 
 - **Given** an allowed ServiceAccount, **When** the route Job calls the API, **Then** routes apply and a repeat is a no-op
 - **Given** a ServiceAccount not on the allowed list, **When** it calls, **Then** it is denied
+- **Given** a ServiceAccount token of another cluster namespace not on the allowed list, **When** it calls the management API, **Then** it is denied, and the only cluster-scoped permission is `tokenreviews` create
 
 **Verification:** cargo test; kind test
 
@@ -3188,9 +3328,9 @@ As a service developer, I want management-API acceptance of a gateway-trusted pr
 
 ### S16.8 `iam-bootstrap`, PreSync migrate and direct database
 
-**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want an always-enabled idempotent `iam-bootstrap` hook with `bootstrap.adminUserId`, a PreSync `service migrate` and the gateway's direct session-mode database connection, so that the gateway comes up configured from git.
+As a service developer, I want an always-enabled `iam-bootstrap` hook made idempotent first, with `bootstrap.adminUserId`, a PreSync `service migrate` and the gateway's direct session-mode database connection, so that the gateway comes up configured from git.
 
 **Acceptance criteria:**
 
@@ -3241,7 +3381,7 @@ As an SRE, I want the ADR 0028 amendment for single AZ and capacity measured on 
 
 **Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As an SRE, I want an end-to-end check on prod that `api.<domain>` serves the gateway's own certificate and the gateway sees the client address, so that P2 entry criterion R25 is cleared.
+As an SRE, I want an end-to-end check on prod that `api.<domain>` serves the gateway's own certificate and the gateway sees the client address, so that P2 entry criterion R25 is cleared (the gateway half of R25 is retired because PROXY v2 and certificate reload already exist).
 
 **Acceptance criteria:**
 
@@ -3264,12 +3404,30 @@ As an SRE, I want a rehearsed dump and restore for a found RDS store with counts
 
 - **Given** a restored snapshot copy, **When** `pg_dump` and `pg_restore` run, **Then** counts and checksums match and the freeze is 15 minutes or less
 - **Given** a freeze over 15 minutes, **When** measured, **Then** the route is rolled back
+- **Given** the gateway has no SQS queue, **When** the A1-false checklist runs, **Then** no queue-drain step applies to the gateway
 
 **Verification:** Rehearsal. Conditional on A1-false.
 
 **Depends on:** S16.8, S30.3
 
 **Traces:** FR-73
+
+### S16.13 Tilt fragment, local values, documentation and architecture model (added from repo bundle api-gateway-service)
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a Tilt fragment, `values-local.yaml`, updated documentation and the architecture model for the new deployment of the gateway, so that the gateway starts in the local k3d and the documents match the platform layout.
+
+**Acceptance criteria:**
+
+- **Given** the org local cluster, **When** the Tilt fragment runs, **Then** the gateway answers `GET /ping` on the local host
+- **Given** the documents and the architecture model, **When** the documentation gate and the architecture-model gate run, **Then** both pass and no document names a removed command, variable or path
+
+**Verification:** Local k3d run; documentation and architecture-model gates
+
+**Depends on:** S16.3, S16.8, S10.3
+
+**Traces:** FR-55, FR-57
 
 ## Epic E17: Move notification-service onto the library chart and Rollouts
 
@@ -3282,6 +3440,7 @@ As an SRE, I want a rehearsed dump and restore for a found RDS store with counts
 - **GitHub issue:** `not yet opened - coordinate with owning session`
 - **FR and NFR coverage:** FR-25, FR-43, FR-56, NFR-5, NFR-21
 - **Stories:** 9 (20 planned engineer-days)
+- **Repo bundle:** owned by the notification-service session
 
 ### S17.1 Coordination with the owning session
 
@@ -3446,11 +3605,13 @@ As an SRE, I want abort, reset, block and hold exercised on real prod with the p
 - **Depends on:** E3, E7, E8, E14, E24, E28
 - **GitHub issue:** `VilnaCRM-Org/crm#417`
 - **FR and NFR coverage:** FR-22, FR-25, FR-60, FR-74, FR-75
-- **Stories:** 6 (15 planned engineer-days)
+- **Stories:** 6 (19 planned engineer-days)
+- **Repo bundle:** `specs/417-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/crm (PR pending)
+- **Repo bundle finding:** Effort: 19 engineer-days against the org 15 (S18.1 +1, S18.2 +1, S18.3 +1, S18.4 +1).
 
 ### S18.1 static-web-server image with runtime config
 
-**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
 
 As a service developer, I want the SPA packaged on static-web-server with an init container rendering `index.html` and `serve.json` into an emptyDir and a read-only root, so that one digest runs in test and prod.
 
@@ -3467,13 +3628,13 @@ As a service developer, I want the SPA packaged on static-web-server with an ini
 
 ### S18.2 CSP, header variables and sandbox workflows
 
-**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
 
 As a service developer, I want localhost removed from the prod CSP, `REACT_APP_CONTINUOUS_DEPLOYMENT_HEADER_*` removed and the sandbox workflows removed (D3), so that no legacy delivery code remains in crm.
 
 **Acceptance criteria:**
 
-- **Given** the prod CSP, **When** linted, **Then** no localhost appears
+- **Given** the prod CSP, **When** linted, **Then** no localhost appears and the Sentry DSN origin stays in the policy (only localhost is dropped)
 - **Given** a sandbox workflow, **When** the repository is scanned, **Then** none exists
 
 **Verification:** Header lint; grep
@@ -3484,14 +3645,15 @@ As a service developer, I want localhost removed from the prod CSP, `REACT_APP_C
 
 ### S18.3 OpenFeature web SDK and caller-side ladder
 
-**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `crm` · **Phase:** P4 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want the OpenFeature web SDK with the GO Feature Flag web provider replacing GrowthBook and one flags endpoint setting, so that backend exposure is decided in the caller.
+As a service developer, I want the OpenFeature web SDK with the GO Feature Flag web provider replacing the flag source of the HTML-shell runtime block (crm has no GrowthBook) with one flags endpoint setting, and `user-service.k8s-exposure` as the first flag, so that backend exposure is decided in the caller.
 
 **Acceptance criteria:**
 
 - **Given** the flags endpoint, **When** the flag is on for the QA cohort, **Then** the SPA calls the user-service route
 - **Given** the relay unreachable, **When** the SPA starts, **Then** defaults (off) apply and the SPA still loads
+- **Given** the flag source of the runtime block before the change, **When** the SDK is wired, **Then** the old flag source is removed and `user-service.k8s-exposure` is the only flag shipped, off by default
 
 **Verification:** Jest; Playwright
 
@@ -3499,16 +3661,16 @@ As a service developer, I want the OpenFeature web SDK with the GO Feature Flag 
 
 **Traces:** FR-60, FR-75
 
-### S18.4 Chart, `HTTPRoute` and SSE through the edge
+### S18.4 Chart, `HTTPRoute` and the stream end-to-end test
 
-**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `crm` · **Phase:** P4 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want the chart with an HTTPRoute for `app.<domain>`, a Tilt fragment and an SSE idle timeout above the heartbeat, so that crm is served by the platform.
+As a service developer, I want the chart with an HTTPRoute for `app.<domain>`, a Tilt fragment and an end-to-end test of the notification stream that the browser opens directly against `api.<domain>`, so that crm is served by the platform and the stream survives the edge.
 
 **Acceptance criteria:**
 
 - **Given** the chart, **When** rendered, **Then** it passes admission fixtures, and an HTTPRoute pointing at a missing Service fails the render test
-- **Given** a stream across two heartbeats, **When** it runs, **Then** it stays connected
+- **Given** the stream that the browser opens directly against `api.<domain>`, not through the crm route, **When** it runs across two heartbeats, **Then** it stays connected, and crm owns only this end-to-end test while the idle timeout belongs to E26 and E17
 
 **Verification:** helm-unittest; Playwright
 
@@ -3527,8 +3689,9 @@ As a release manager, I want the in-cluster Rollout reachable on `app-k8s.<domai
 - **Given** both origins, **When** the asset check runs, **Then** every asset returns 200 from the cluster
 - **Given** a missing hashed asset, **When** the check runs, **Then** the switch is blocked
 - **Given** the crm Rollout in test, **When** the test-zone `app` record is switched to the edge and back with the change of S3.11 before any prod switch, **Then** k6 probes show zero failed requests (FR-74 test-zone rehearsal)
+- **Given** a hashed asset URL that answers HTTP 200 with an HTML page instead of the file, **When** the asset check runs, **Then** it counts as missing and the switch is blocked
 
-**Verification:** Asset check script (Python helper); k6; test-zone switch record
+**Verification:** Asset check script (Node `scripts/ci/check-asset-parity.mjs`, the crm toolchain); k6; test-zone switch record (human-only rehearsal T18.5.5)
 
 **Depends on:** S18.4, S3.11, S3.12
 
@@ -3557,15 +3720,18 @@ As a product owner, I want one previewed Pulumi change replacing the CloudFront 
 
 - **Owning repository:** `website`
 - **Contributing repositories:** `bootstrap-infrastructure`
-- **Phase:** P4
+- **Phase:** P4 (stories in P3, P4, P5)
 - **Depends on:** E3, E7, E18
 - **GitHub issue:** `VilnaCRM-Org/website#546`
 - **FR and NFR coverage:** FR-22, FR-54, FR-61, FR-74
-- **Stories:** 6 (10 planned engineer-days)
+- **Stories:** 10 (22 planned engineer-days)
+- **Repo bundle:** `specs/546-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/website (PR pending)
+- **Repo bundle finding:** Effort: about 24 engineer-days against the org 10 (the six org stories grow by 5 and the proposed stories S19.7, S19.8a, S19.8b and S19.9 add 9); S20.2 adds 2 in E20.
+- **Open item:** OQ-1: does the `vilna-service` library chart support HTTPRoute filters (for the test `X-Robots-Tag`) and probe-path overrides? Answered by S7.2 and S7.8 before S19.5.
 
 ### S19.1 Runtime-config seam
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
 
 As a service developer, I want a runtime-config seam on the crm pattern, so that one digest runs in test and prod.
 
@@ -3573,6 +3739,7 @@ As a service developer, I want a runtime-config seam on the crm pattern, so that
 
 - **Given** one image, **When** run with test and prod config, **Then** it serves each correctly
 - **Given** a build-time environment variable in the bundle, **When** the check runs, **Then** it fails
+- **Given** an A1-false inventory, **When** the runtime block is rendered, **Then** it carries an optional legacy API origin, and it is absent under A1-true
 
 **Verification:** Jest; Playwright
 
@@ -3599,7 +3766,7 @@ As a service developer, I want the website working on `*.localhost`, so that loc
 
 ### S19.3 Generate server config from one source
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Size:** 4 days · **Human-only:** no
 
 As a service developer, I want static-web-server configuration (redirects, rewrites, security headers, cache classes) generated from `config/routes.json` and `config/security-headers.json`, so that CloudFront Functions can be retired.
 
@@ -3616,7 +3783,7 @@ As a service developer, I want static-web-server configuration (redirects, rewri
 
 ### S19.4 Re-point `verify-edge-allowlist` and `lint-headers`
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want the two lints reading the generated configuration, so that header checks still guard the site.
 
@@ -3644,7 +3811,7 @@ As a service developer, I want the chart with HTTPRoutes for apex and `www` and 
 
 **Verification:** helm-unittest; check run
 
-**Depends on:** S19.3, S3.10
+**Depends on:** S19.3, S3.10, S19.7
 
 **Traces:** FR-22, FR-54
 
@@ -3659,12 +3826,84 @@ As a product owner, I want the DNS switch on the crm pattern with asset check, p
 - **Given** the approved preview, **When** applied, **Then** probes show no failures
 - **Given** a missing hashed asset, **When** checked, **Then** the switch is blocked
 - **Given** the website Rollout in test, **When** the test-zone apex and `www` records are switched and reverted before the prod switch, **Then** k6 probes show zero failed requests
+- **Given** the switch has run, **When** the rollback is needed, **Then** the CloudFront routing and header functions and `deploy.yml` are still on `main` and the reverse change works (they stay until S11.3)
 
 **Verification:** Pulumi preview; k6; test-zone switch record
 
 **Depends on:** S19.4, S19.5, S18.6, S3.11
 
 **Traces:** FR-74
+
+### S19.7 Image on static-web-server, publish and promote (added from repo bundle website)
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want the website image on static-web-server from an accepted registry, with multi-arch publish and promote workflows calling the bootstrap reusable workflows, so that the site is served by a hardened read-only image that the platform publishes and promotes.
+
+**Acceptance criteria:**
+
+- **Given** the image, **When** it runs with a read-only root and a non-root user, **Then** it serves the site and the e2e, visual, a11y, memory, load and Lighthouse suites pass with unchanged baselines
+- **Given** a base image from ECR or Docker Hub, **When** the Docker policy lint runs, **Then** it fails unless a maintainer exception is recorded for a test-only image
+- **Given** a push to `main`, **When** the publish workflow runs, **Then** a multi-arch digest is signed and arm64 is smoke-tested
+
+**Verification:** Container test; full website suites; render fixture with `cosign verify`
+
+**Depends on:** S19.3, S6.3, S7.11, S24.2
+
+**Traces:** FR-61, FR-35
+
+### S19.8a OpenFeature web seam with a build-time flags endpoint (added from repo bundle website)
+
+**Repository:** `website` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want an OpenFeature web client in website, initialised after first paint and gating the sign-up submit on `user-service.k8s-exposure`, with the flags endpoint read from a build-time variable, so that website callers decide exposure of the user-service route before P4 runtime config exists.
+
+**Acceptance criteria:**
+
+- **Given** the flag on for the QA cohort, **When** the sign-up form submits, **Then** the Kubernetes route is called
+- **Given** the relay unreachable, **When** the site starts, **Then** defaults (off) apply and the page loads
+- **Given** the flag off, **When** the form submits, **Then** the Kubernetes route is not called and the A1 outcome applies (unavailable state under A1-true, legacy origin under A1-false)
+
+**Verification:** Jest with a mocked provider; Playwright; make test-a11y
+
+**Depends on:** S9.6, S28.5
+
+**Traces:** FR-61, FR-75
+
+### S19.8b Move the flags endpoint to runtime config (added from repo bundle website)
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want the flags endpoint moved from the build-time variable to the runtime-config block, so that one digest runs in test and prod.
+
+**Acceptance criteria:**
+
+- **Given** two runtime configurations, **When** the same image starts with each, **Then** each uses its own flags endpoint
+- **Given** a build-time flags variable left in the bundle, **When** the check runs, **Then** it fails
+
+**Verification:** Playwright with two configurations
+
+**Depends on:** S19.1, S19.8a
+
+**Traces:** FR-61, FR-75
+
+### S19.9 Retire the AWS delivery path and re-point the guardrails (added from repo bundle website)
+
+**Repository:** `website` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (a human confirms the frozen stack is destroyed before the last task)
+
+As a platform maintainer, I want the sandbox workflows, the CloudFront and CodePipeline delivery path and their guardrail assertions retired in the order that keeps every assertion armed (the sandbox-workflow task may start at the beginning of P4), so that no CloudFront or CodePipeline reference remains in website outside ADR history.
+
+**Acceptance criteria:**
+
+- **Given** the sandbox workflows are removed, **When** the guardrail suite runs, **Then** assertion G is inverted in the same pull request, because it fails closed once the workflows vanish
+- **Given** the DNS switch of S19.6 has happened, **When** the old deploy action is disabled, **Then** `cloudfront_routing.js`, `security_headers.js` and `deploy.yml` stay on `main` until S11.3 destroys the frozen stack, and the rollback runbook records the re-enable step
+- **Given** each removal pull request, **When** `make lint` runs, **Then** no assertion was deleted without an equal replacement
+
+**Verification:** make lint; make test-bats; grep for CloudFront and CodePipeline. Task T19.9.6 runs after S11.3 and is deliberately not a story dependency, to keep E19 and E11 acyclic; E11 checks it
+
+**Depends on:** S30.6, S19.6, S19.3
+
+**Traces:** FR-61
 
 ## Epic E20: Sign ui-toolkit releases and automate consumer bumps
 
@@ -3677,17 +3916,21 @@ As a product owner, I want the DNS switch on the crm pattern with asset check, p
 - **GitHub issue:** `VilnaCRM-Org/ui-toolkit#211`
 - **FR and NFR coverage:** FR-62
 - **Stories:** 4 (8 planned engineer-days)
+- **Repo bundle:** `specs/211-signed-releases/` in VilnaCRM-Org/ui-toolkit (PR VilnaCRM-Org/ui-toolkit#212)
+- **Repo bundle slices:** crm `specs/417-k8s-static-web-server/planning-artifacts/` and website `specs/546-k8s-static-web-server/planning-artifacts/` (S20.2, S20.3 consumer parts)
+- **Repo bundle finding:** crm is already on React 19 and MUI 9, so the ui-toolkit release has no consumer blocker; the CONSUMING.md of ui-toolkit is stale and is corrected by the repository bundle (maintainer-reviewed document). Effort equals the org plan (8 engineer-days).
 
 ### S20.1 Signed release tarball with provenance
 
-**Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 3 days · **Human-only:** yes (the cosign key custody of S6.2 is a human step that gates the merge of the `autorelease.yml` change)
 
-As a release manager, I want ui-toolkit releases that publish a cosign-signed tarball with provenance, so that consumers can verify what they install.
+As a release manager, I want ui-toolkit releases that publish a cosign-signed tarball with provenance, with signing and attestation moved into `autorelease.yml` so that the immutable release is created once with every asset, so that consumers can verify what they install.
 
 **Acceptance criteria:**
 
 - **Given** a release, **When** published, **Then** the tarball verifies
 - **Given** an unsigned tarball, **When** the consumer check runs, **Then** it fails
+- **Given** the cosign key secrets not yet installed (S6.2), **When** the `autorelease.yml` change is ready to merge, **Then** it is not merged, because every release would fail closed
 
 **Verification:** cosign verify in CI
 
@@ -3716,14 +3959,14 @@ As a service developer, I want website and crm verifying the signature before us
 
 **Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
-As a release manager, I want bump pull requests for website and crm, so that consumers stay current.
+As a release manager, I want bump pull requests for website and crm through a Renovate preset, so that consumers stay current.
 
 **Acceptance criteria:**
 
 - **Given** a new release, **When** the rule runs, **Then** both consumers get a PR
 - **Given** a failing consumer build, **When** a bump PR opens, **Then** it is not merged
 
-**Verification:** Renovate dry run
+**Verification:** Renovate dry run (Dependabot cannot bump pins that are release URLs)
 
 **Depends on:** S20.1
 
@@ -3757,6 +4000,9 @@ As a platform maintainer, I want a check that ui-toolkit has no chart or discove
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#324`
 - **FR and NFR coverage:** FR-14, FR-65, FR-80
 - **Stories:** 6 (15 planned engineer-days)
+- **Repo bundle slices:** user-service `specs/573-k8s-migration-e14-e33/` (S21.1, S21.2, S21.3, S21.5) and core-service `specs/issue-401-k8s-migration/` (S21.4, S21.5)
+- **Open item:** C4 (at S21.5): do the PreSync migration Jobs use the Pooler or the direct CloudNativePG `-rw` service?
+- **Open item:** OQ-3: today a malformed ULID cursor is silently ignored; the plan flips it to a 4xx response, a contract change the product owner confirms.
 
 ### S21.1 PostgreSQL 19 compose and CI slices for both PHP services
 
@@ -3783,7 +4029,7 @@ As a service developer, I want the partial unique index on `normalizedEmail` and
 
 **Acceptance criteria:**
 
-- **Given** two users with the same normalized email, **When** the second insert runs, **Then** the partial unique index rejects it only for non-deleted rows
+- **Given** two users with the same non-empty normalized email, **When** the second insert runs, **Then** the partial unique index rejects it, and rows with an empty value are excluded from the index
 - **Given** a `PendingTwoFactor` row older than its lifetime, **When** the cleanup CronJob or the Valkey TTL path runs, **Then** the row is gone and a live row is untouched
 
 **Verification:** PHPUnit integration on PostgreSQL 19
@@ -3792,16 +4038,16 @@ As a service developer, I want the partial unique index on `normalizedEmail` and
 
 **Traces:** FR-65
 
-### S21.3 Compare-and-swap, OAuth adapters and custom types
+### S21.3 Guarded conditional update, OAuth adapters and custom types
 
 **Repository:** `user-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want `UPDATE ... WHERE version = ?` conflict detection, two League OAuth adapters and the five custom types on the ORM, so that R4 (behaviour change) is checked early.
+As a service developer, I want `UPDATE ... WHERE <guard>` conflict detection, two League OAuth adapters and the custom types on the ORM, so that R4 (behaviour change) is checked early.
 
 **Acceptance criteria:**
 
-- **Given** two writers on one row, **When** both update with the same version, **Then** exactly one succeeds and zero updated rows is raised as the conflict
-- **Given** a ULID and a UUID custom type, **When** values round-trip through the ORM, **Then** they compare equal and a malformed value is rejected
+- **Given** two writers on one row with the same guard, **When** both update, **Then** exactly one affected row succeeds and zero affected rows is raised as the conflict
+- **Given** the UUID type and the list type (user-service has no ULID type), **When** values round-trip through the ORM, **Then** they compare equal and a malformed value is rejected
 
 **Verification:** PHPUnit integration on PostgreSQL 19; Behat slice
 
@@ -3818,7 +4064,7 @@ As a service developer, I want the custom range filter and cursor pagination on 
 **Acceptance criteria:**
 
 - **Given** 1000 Customer rows, **When** a range filter with a cursor is requested, **Then** pages are stable and ordered by `ulid`
-- **Given** a malformed cursor, **When** the endpoint is called, **Then** it returns a 4xx problem response and never a 500
+- **Given** a malformed cursor, **When** the endpoint is called, **Then** it returns a 4xx problem response and never a 500 (today the cursor is silently ignored, so this is a contract change confirmed under OQ-3)
 
 **Verification:** PHPUnit and Behat on PostgreSQL 19
 
@@ -3826,16 +4072,17 @@ As a service developer, I want the custom range filter and cursor pagination on 
 
 **Traces:** FR-65
 
-### S21.5 ORM paginator and prepared statements behind PgBouncer
+### S21.5 Prepared statements and the ORM paginator behind PgBouncer
 
 **Repository:** `user-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want the API Platform ORM paginator and prepared statements run through the Pooler in transaction mode, and one login blocked from another database, so that the Pooler choice (ADR-4) is proven with both PHP services.
+As a service developer, I want prepared statements through the Pooler in transaction mode for both PHP services, the API Platform ORM paginator on core-service (not applicable to user-service, which sets `doctrine: false` and uses `ArrayPaginator`), and one login blocked from another database, so that the Pooler choice (ADR-4) is proven with both PHP services.
 
 **Acceptance criteria:**
 
-- **Given** the Pooler in transaction mode, **When** both slices run their suites, **Then** prepared statements and pagination pass with no session state
+- **Given** the Pooler in transaction mode on PgBouncer 1.21 or later with `max_prepared_statements` above 0, **When** both slices run their suites, **Then** native prepared statements pass with no session state, the core-service pagination passes and the ORM paginator is recorded not applicable for user-service
 - **Given** the user-service login, **When** it connects to the `core` database, **Then** the connection is refused
+- **Given** a PreSync migration Job, **When** the slice runs it, **Then** the decision between the Pooler and the direct `-rw` service is recorded (open item C4)
 
 **Verification:** Slice suites through the Pooler of S25.3
 
@@ -3853,6 +4100,7 @@ As a product owner, I want a spike report that lists every case as pass or fail 
 
 - **Given** the stories S21.2 to S21.5, **When** the report is written, **Then** each case has a result and the revised estimates are stated
 - **Given** an estimate that grows beyond the 17 to 20 week plan, **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
+- **Given** the repository bundle sizes (E33 43 days against 3 to 4 weeks, E32 16 days plus the unsized T34.2.0 against 2 to 3 weeks), **When** the report is written, **Then** it reconciles them with the strategy and shows the gap to the product owner (IR-17, auto-answered, overridable)
 
 **Verification:** Review by maintainers and the product owner
 
@@ -4065,6 +4313,7 @@ As a security reviewer, I want a guide and a test for offline verification with 
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#327`
 - **FR and NFR coverage:** FR-39, FR-63, FR-64, NFR-25
 - **Stories:** 5 (8 planned engineer-days)
+- **Repo bundle slices:** rust-service-template `specs/13-k8s-deploy-contract/` (S24.3) and php-service-template `specs/205-k8s-deploy-contract/` (S24.4)
 
 ### S24.1 arm64 verification of every base image
 
@@ -4104,12 +4353,13 @@ As a platform maintainer, I want the publish workflow's amd64 and arm64 build ma
 
 **Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
-As a service developer, I want rust-service-template building multi-arch images, so that generated Rust services are multi-arch by default.
+As a service developer, I want rust-service-template building and smoke-testing multi-arch images, with `smoke-image` a required CI delivery gate, so that generated Rust services are multi-arch by default.
 
 **Acceptance criteria:**
 
 - **Given** the template, **When** its publish workflow runs, **Then** amd64 and arm64 images are produced
 - **Given** a dependency that needs a C library missing on arm64, **When** the build runs, **Then** it fails in CI before any push
+- **Given** the template CI, **When** it runs on a pull request, **Then** `smoke-image` runs on both architectures as a delivery gate before any push
 
 **Verification:** Template CI run
 
@@ -4162,6 +4412,7 @@ As a service developer, I want the local environment to run on both host archite
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#328`
 - **FR and NFR coverage:** FR-12 to FR-14, FR-17, FR-80, NFR-15
 - **Stories:** 6 (11 planned engineer-days)
+- **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (S25.3 gateway part)
 
 ### S25.1 CloudNativePG cluster `pg` on PostgreSQL 19
 
@@ -4201,12 +4452,13 @@ As a security reviewer, I want one login per database with `CONNECT` revoked fro
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
 
-As a platform maintainer, I want a Pooler in transaction mode for the PHP services and a direct session-mode connection for the gateway, so that advisory locks and `LISTEN`/`NOTIFY` keep working for the gateway while PHP services pool.
+As a platform maintainer, I want a Pooler in transaction mode for the PHP services and a direct session-mode connection for the gateway, proven by a gateway-side test that runs in P0 independent of S16.8, so that advisory locks and `LISTEN`/`NOTIFY` keep working for the gateway while PHP services pool.
 
 **Acceptance criteria:**
 
 - **Given** the gateway on a direct connection, **When** it takes an advisory lock and receives a `NOTIFY`, **Then** both work
 - **Given** the gateway pointed at the Pooler, **When** the same test runs, **Then** it fails, which proves the direct-connection requirement
+- **Given** the Pooler, **When** its version and settings are checked, **Then** PgBouncer is 1.21 or later with `max_prepared_statements` above 0, so native prepared statements work in transaction mode
 
 **Verification:** psql scripted tests; Pooler config diff
 
@@ -4276,6 +4528,7 @@ As a maintainer, I want the E25 results and chosen settings recorded, so that P0
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#329`
 - **FR and NFR coverage:** FR-19, FR-21, FR-25, FR-80
 - **Stories:** 5 (11 planned engineer-days)
+- **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (S26.1, S26.2, S26.5 gateway parts)
 
 ### S26.1 agentgateway matrix: weights, passthrough, PROXY v2
 
@@ -4349,11 +4602,11 @@ As a platform maintainer, I want the matrix run for Envoy Gateway only if both o
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (the edge ADR decision)
 
-As a maintainer, I want an ADR with one result per criterion and the chosen edge, and the gateway features E16 must deliver, so that edge fallback R25 is decided before P1.
+As a maintainer, I want an ADR with one result per criterion and the chosen edge, and the gateway features that E16 verifies (PROXY v2 and certificate reload exist already), so that edge fallback R25 is decided before P1.
 
 **Acceptance criteria:**
 
-- **Given** the matrix results, **When** the ADR is written, **Then** it names the edge, the per-criterion result and the features E16 must add (PROXY v2, certificate reload)
+- **Given** the matrix results, **When** the ADR is written, **Then** it names the edge, the per-criterion result and the gateway features that S16.5 and S16.6 verify (PROXY v2, certificate reload)
 - **Given** a blocking criterion failing for all candidates, **When** the ADR is drafted, **Then** the product owner is asked and the plan marks the affected phase blocked
 
 **Verification:** ADR review
@@ -4470,6 +4723,8 @@ As an SRE, I want daily DLM snapshots of the data volume for 7 days and the Kafk
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#331`
 - **FR and NFR coverage:** FR-52, FR-53, FR-80
 - **Stories:** 5 (10 planned engineer-days)
+- **Repo bundle slices:** user-service (S28.2), crm and website (S28.3 web slice) and core-service (consumer): see their bundles
+- **Open item:** C-1: the Rust provider slice of S28.3 has no owning repository; E0 (S0.1) names it.
 
 ### S28.1 Relay proxy with the `github` retriever
 
@@ -4926,6 +5181,9 @@ As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0
 - **GitHub issue:** `VilnaCRM-Org/core-service#398`
 - **FR and NFR coverage:** FR-67, FR-73
 - **Stories:** 6 (18 planned engineer-days)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Repo bundle finding:** Effort: 16 engineer-days against the strategy's 2 to 3 engineer-weeks, with T34.2.0 (ORM packages and migration setup, in S34.2) not yet sized; reconciled at S21.6 (IR-17, condition C3).
+- **Open item:** C3 (at S21.6): T34.2.0 is unsized and E32 sits at or above the strategy's upper bound; if the result exceeds 3 weeks report it to the org plan or defer S32.5 until the inventory finds a store.
 
 ### S32.1 Behaviour-pinning tests for Customer
 
@@ -4971,6 +5229,7 @@ As a service developer, I want ORM repositories, cursor pagination on `ulid` and
 
 - **Given** 1000 customers, **When** filtered by ulid range with a cursor, **Then** pages are stable
 - **Given** a malformed cursor, **When** requested, **Then** a 4xx problem response is returned
+- **Given** a customer type or status that customers still reference, **When** it is deleted, **Then** the API answers 409 (contract change tracked as #334)
 
 **Verification:** PHPUnit; Behat
 
@@ -5005,6 +5264,7 @@ As a service developer, I want a one-off export and import through the ORM mappi
 
 - **Given** a fixture store, **When** exported and imported, **Then** counts and checksums match
 - **Given** a changed record, **When** verified, **Then** it is reported
+- **Given** A1-true and no live store, **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data and its counts and checksums satisfy the data-migration exit criterion (IR-14, auto-answered, overridable)
 
 **Verification:** PHPUnit; fixture store
 
@@ -5040,6 +5300,9 @@ As a product owner, I want a rehearsal on a snapshot copy and sign-off before ex
 - **GitHub issue:** `VilnaCRM-Org/user-service#572`
 - **FR and NFR coverage:** FR-66, FR-73
 - **Stories:** 12 (43 planned engineer-days)
+- **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR pending)
+- **Repo bundle finding:** Effort: 43 engineer-days in this plan against the strategy's 3 to 4 engineer-weeks (the bundle sums S33.1 to S33.10 to 35 days and adds 8 for the A1-false tooling); the gap is reconciled at S21.6 (IR-17, auto-answered).
+- **Open item:** (IR-17): sizing reconciliation at S21.6 (auto-answered, overridable).
 
 ### S33.1 Behaviour-pinning tests before the move
 
@@ -5119,6 +5382,7 @@ As a service developer, I want the 5 League OAuth adapters ported to the ORM, so
 
 - **Given** the pinning tests, **When** run on the ORM adapters, **Then** they pass unchanged
 - **Given** a refresh token reused, **When** validated, **Then** it is rejected as before
+- **Given** open item OQ-7 is unanswered, **When** S33.5 is about to start, **Then** it does not start, because a cascade delete of the tokens of a removed client could change behaviour
 
 **Verification:** PHPUnit; Behat OAuth scenarios
 
@@ -5135,7 +5399,7 @@ As a service developer, I want a partial unique index in PostgreSQL, so that dup
 **Acceptance criteria:**
 
 - **Given** two active users with one normalized email, **When** the second is inserted, **Then** the index rejects it
-- **Given** a soft-deleted user, **When** the same email registers, **Then** it succeeds
+- **Given** two users whose normalized email is empty, **When** both are stored, **Then** both rows are accepted, because the index covers non-empty values only (it is not a soft-delete rule)
 
 **Verification:** PHPUnit integration
 
@@ -5156,20 +5420,20 @@ As a service developer, I want a CronJob cleanup or a Valkey key with a TTL repl
 
 **Verification:** PHPUnit; chart render for the CronJob
 
-**Depends on:** S33.3, S21.6
+**Depends on:** S33.3, S21.6, S14.7
 
 **Traces:** FR-66
 
-### S33.8 Compare-and-swap as `UPDATE ... WHERE version = ?`
+### S33.8 Compare-and-swap as a guarded conditional `UPDATE`
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want compare-and-swap on the version column with zero updated rows raised as the conflict, so that lost updates cannot happen.
+As a service developer, I want compare-and-swap as a guarded conditional write, `UPDATE ... WHERE <guard>` (user-service has no version column), with the affected-row count as the result and zero updated rows raised as the conflict, so that lost updates cannot happen.
 
 **Acceptance criteria:**
 
 - **Given** two concurrent writers, **When** both update, **Then** one wins and the other gets the conflict
-- **Given** a retry after a conflict, **When** it re-reads, **Then** it succeeds on the new version
+- **Given** a retry after a conflict, **When** it re-reads, **Then** the guard is evaluated on the current state and the retry succeeds
 
 **Verification:** PHPUnit concurrency test
 
@@ -5221,6 +5485,7 @@ As a service developer, I want a one-off export through the ORM mapping and a du
 
 - **Given** a fixture store, **When** exported and imported, **Then** counts equal and the dual-read finds no difference
 - **Given** a changed record, **When** verified, **Then** the verifier reports it
+- **Given** A1-true and no live store, **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data and its counts and checksums satisfy the data-migration exit criterion (IR-14, auto-answered, overridable)
 
 **Verification:** PHPUnit; fixture store
 
@@ -5241,7 +5506,7 @@ As a product owner, I want a rehearsal on a restored snapshot copy with checksum
 
 **Verification:** Rehearsal report. Conditional on a live store.
 
-**Depends on:** S33.11, S30.3
+**Depends on:** S33.11, S30.3, S14.7
 
 **Traces:** FR-73
 
@@ -5252,10 +5517,12 @@ As a product owner, I want a rehearsal on a restored snapshot copy with checksum
 - **Owning repository:** `core-service`
 - **Contributing repositories:** `bootstrap-infrastructure`
 - **Phase:** P3
-- **Depends on:** E2, E21
+- **Depends on:** E16, E21
 - **GitHub issue:** `VilnaCRM-Org/core-service#399`
 - **FR and NFR coverage:** FR-18, FR-67, NFR-22
 - **Stories:** 4 (9 planned engineer-days)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
+- **Open item:** OQ-1: core-service has no tenant concept today; the tenant comes from the gateway identity context, so S34.2 needs api-gateway-service identity (E16) first.
 
 ### S34.1 Shard-ready rules
 
@@ -5278,16 +5545,17 @@ As a service developer, I want written shard-ready rules: `tenant_id` in every k
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want one tenant filter as a Doctrine filter and an API Platform extension, so that tenant scoping lives in one place.
+As a service developer, I want one tenant filter as a Doctrine filter and an API Platform extension, reading the tenant from the gateway identity context, after the ORM packages and migration setup land first (T34.2.0), so that tenant scoping lives in one place.
 
 **Acceptance criteria:**
 
 - **Given** two tenants, **When** a query runs, **Then** only the caller's rows return
 - **Given** a repository bypassing the filter, **When** the static check runs, **Then** it fails
+- **Given** core-service has no tenant concept today, **When** T34.2.0 lands the ORM packages and the migration setup, **Then** the tenant filter is added only after them and reads the tenant from the gateway identity context (open item OQ-1)
 
 **Verification:** PHPUnit; Behat
 
-**Depends on:** S34.1
+**Depends on:** S34.1, S16.8
 
 **Traces:** FR-67, FR-18
 
@@ -5336,6 +5604,7 @@ As a tech writer, I want the documented scale-out path with measured thresholds 
 - **GitHub issue:** `VilnaCRM-Org/core-service#400`
 - **FR and NFR coverage:** FR-68
 - **Stories:** 4 (13 planned engineer-days)
+- **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR pending)
 
 ### S35.1 Roadmap brief and acceptance
 
@@ -5427,35 +5696,35 @@ Human-only stories in this phase: S0.2, S0.4, S0.5, S0.6, S0.7, S30.1, S30.2, S3
 
 ### P1 Clusters and platform (3 weeks)
 
-Stories: 86; planned engineer-days: 179; critical path: 19 engineer-days.
+Stories: 87; planned engineer-days: 180; critical path: 19 engineer-days.
 
-| Wave | `bootstrap-infrastructure` |
-| --- | --- |
-| 1 | S0.8, S1.1†, S1.9, S4.1 |
-| 2 | S1.2†, S4.2, S4.7, S4.8, S7.1, S6.1, S5.2 |
-| 3 | S24.2, S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S7.2, S7.6, S7.9, S7.13, S6.2, S6.5, S6.7, S27.1 |
-| 4 | S1.4†, S4.9, S4.10, S4.11, S2.1, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S6.3, S6.4, S6.8, S27.2, S5.1, S5.3, S9.1, S9.6 |
-| 5 | S1.5†, S2.2, S2.6, S3.1, S7.11, S27.3, S5.5, S9.2, S9.3, S23.1 |
-| 6 | S1.6†, S2.3, S2.5, S3.2, S3.3, S27.4, S27.5, S9.12, S8.9 |
-| 7 | S1.8†, S2.4, S2.7, S2.8, S3.5, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7 |
-| 8 | S1.7†, S29.1 |
-| 9 | S1.11†, S29.2, S29.3 |
-| 10 | S3.4†, S29.4 |
-| 11 | S3.6† |
-| 12 | S0.9, S3.7† |
+| Wave | `bootstrap-infrastructure` | `rust-service-template` |
+| --- | --- | --- |
+| 1 | S0.8, S1.1†, S1.9, S4.1 | S12.0 |
+| 2 | S1.2†, S4.2, S4.7, S4.8, S7.1, S6.1, S5.2 | - |
+| 3 | S24.2, S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S7.2, S7.6, S7.9, S7.13, S6.2, S6.5, S6.7, S27.1 | - |
+| 4 | S1.4†, S4.9, S4.10, S4.11, S2.1, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S6.3, S6.4, S6.8, S27.2, S5.1, S5.3, S9.1, S9.6 | - |
+| 5 | S1.5†, S2.2, S2.6, S3.1, S7.11, S27.3, S5.5, S9.2, S9.3, S23.1 | - |
+| 6 | S1.6†, S2.3, S2.5, S3.2, S3.3, S27.4, S27.5, S9.12, S8.9 | - |
+| 7 | S1.8†, S2.4, S2.7, S2.8, S3.5, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7 | - |
+| 8 | S1.7†, S29.1 | - |
+| 9 | S1.11†, S29.2, S29.3 | - |
+| 10 | S3.4†, S29.4 | - |
+| 11 | S3.6† | - |
+| 12 | S0.9, S3.7† | - |
 
-Human-only stories in this phase: S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4.
+Human-only stories in this phase: S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4, S12.0.
 
 ### P2 Pilot to prod (3 weeks)
 
-Stories: 66; planned engineer-days: 158; critical path: 18 engineer-days.
+Stories: 71; planned engineer-days: 172; critical path: 18 engineer-days.
 
 | Wave | `bootstrap-infrastructure` | `api-gateway-service` | `notification-service` | `rust-service-template` |
 | --- | --- | --- | --- | --- |
 | 1 | S1.12†, S2.10, S7.12, S6.6, S9.4, S9.8, S9.9, S9.10, S8.1, S8.3, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5 | S16.1, S16.2 | S17.1 | S12.1 |
-| 2 | S24.5, S1.13†, S9.7, S9.11, S8.2, S10.2, S23.5, S29.6 | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3 | S12.2, S12.3, S12.4 |
-| 3 | S1.14†, S8.4, S8.11, S10.3, S10.5, S29.8 | S16.4, S16.8, S16.11 | S17.4 | S12.5 |
-| 4 | S3.9†, S8.5, S10.4 | S16.9 | S17.5 | S24.3, S12.6 |
+| 2 | S24.5, S1.13†, S9.7, S9.11, S8.2, S10.2, S23.5, S29.6 | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3 | S12.2, S12.3, S12.4, S12.9, S12.10 |
+| 3 | S1.14†, S8.4, S8.11, S10.3, S10.5, S29.8 | S16.4, S16.8, S16.11 | S17.4 | S12.5, S12.7, S12.8 |
+| 4 | S3.9†, S8.5, S10.4 | S16.9, S16.13 | S17.5 | S24.3, S12.6 |
 | 5 | S9.5†, S8.6, S8.7, S8.10 | S16.10 | S17.6, S17.7 | - |
 | 6 | S8.8 | - | S17.8 | - |
 | 7 | S17.9 | - | - | - |
@@ -5465,50 +5734,51 @@ Human-only stories in this phase: S0.10, S3.9, S23.3, S17.1, S17.2, S17.9.
 
 ### P3 PHP services (7 to 9 weeks)
 
-Stories: 56; planned engineer-days: 168; critical path: 32 engineer-days.
+Stories: 57; planned engineer-days: 170; critical path: 32 engineer-days.
 
-| Wave | `bootstrap-infrastructure` | `api-gateway-service` | `core-service` | `php-service-template` | `user-service` |
-| --- | --- | --- | --- | --- | --- |
-| 1 | S2.9, S3.11†, S22.3 | S16.12 | S34.1, S32.1, S15.1 | S13.1, S13.2 | S33.1 |
-| 2 | S3.12† | - | S34.2, S34.3, S15.2 | S13.3, S13.4, S13.5 | S33.2, S14.1 |
-| 3 | - | - | S34.4, S32.2, S15.4, S15.5, S15.6 | S24.4, S13.6 | S33.3, S14.2, S14.4, S14.6, S14.7 |
-| 4 | - | - | S32.3 | - | S33.4, S33.6, S33.7, S14.3, S14.8, S14.10, S14.12 |
-| 5 | - | - | S32.4, S32.5, S15.3, S15.8 | - | S33.5, S33.8, S33.9, S33.11, S14.5 |
-| 6 | - | - | S32.6 | - | S33.10, S33.12 |
-| 7 | - | - | S15.7 | - | S14.9, S14.11 |
-| 8 | - | - | - | - | S14.13 |
-| 9 | S0.11 | - | - | - | - |
+| Wave | `bootstrap-infrastructure` | `api-gateway-service` | `core-service` | `php-service-template` | `user-service` | `website` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | S2.9, S3.11†, S22.3 | S16.12 | S34.1, S32.1, S15.1 | S13.1, S13.2 | S33.1 | S19.8a |
+| 2 | S3.12† | - | S34.2, S34.3, S15.2 | S13.3, S13.4, S13.5 | S33.2, S14.1 | - |
+| 3 | - | - | S34.4, S32.2, S15.4, S15.5, S15.6 | S24.4, S13.6 | S33.3, S14.4, S14.6, S14.7 | - |
+| 4 | - | - | S32.3 | - | S33.4, S33.6, S33.7, S14.2, S14.8, S14.10, S14.12 | - |
+| 5 | - | - | S32.4, S32.5, S15.8 | - | S33.5, S33.8, S33.9, S33.11, S14.3 | - |
+| 6 | - | - | S32.6, S15.3 | - | S33.10, S33.12, S14.5 | - |
+| 7 | - | - | S15.7 | - | S14.9, S14.11 | - |
+| 8 | - | - | - | - | S14.13 | - |
+| 9 | S0.11 | - | - | - | - | - |
 
-Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S33.12, S32.6, S16.12, S14.10, S14.11, S15.7.
+Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S13.6, S33.12, S32.6, S16.12, S14.10, S14.11, S14.13, S15.7.
 
 ### P4 Static sites (2 weeks plus the 14-day soak)
 
-Stories: 18; planned engineer-days: 36; critical path: 12 engineer-days.
+Stories: 20; planned engineer-days: 47; critical path: 17 engineer-days.
 
 | Wave | `bootstrap-infrastructure` | `crm` | `ui-toolkit` | `website` |
 | --- | --- | --- | --- | --- |
 | 1 | S11.1 | S18.1 | S20.1, S20.4 | - |
 | 2 | - | S18.2, S18.3, S18.4 | S20.3 | S19.1, S20.2 |
-| 3 | - | S18.5† | - | S19.2, S19.3 |
-| 4 | - | S18.6† | - | S19.4, S19.5 |
-| 5 | - | - | - | S19.6† |
-| 6 | S0.12 | - | - | - |
+| 3 | - | S18.5† | - | S19.2, S19.3, S19.8b |
+| 4 | - | S18.6† | - | S19.4, S19.7 |
+| 5 | - | - | - | S19.5 |
+| 6 | - | - | - | S19.6† |
+| 7 | S0.12 | - | - | - |
 
-Human-only stories in this phase: S0.12, S18.5, S18.6, S19.6.
+Human-only stories in this phase: S0.12, S18.5, S18.6, S19.6, S20.1.
 
 ### P5 Decommission (2 to 3 weeks, overlapping the soak)
 
-Stories: 8; planned engineer-days: 17; critical path: 9 engineer-days.
+Stories: 9; planned engineer-days: 20; critical path: 9 engineer-days.
 
-| Wave | `bootstrap-infrastructure` |
-| --- | --- |
-| 1 | S11.2 |
-| 2 | S11.3, S11.4, S11.6† |
-| 3 | S11.5, S11.7 |
-| 4 | S11.8 |
-| 5 | S11.9 |
+| Wave | `bootstrap-infrastructure` | `website` |
+| --- | --- | --- |
+| 1 | S11.2 | S19.9 |
+| 2 | S11.3, S11.4, S11.6† | - |
+| 3 | S11.5, S11.7 | - |
+| 4 | S11.8 | - |
+| 5 | S11.9 | - |
 
-Human-only stories in this phase: S11.2, S11.3, S11.4, S11.5, S11.6, S11.7, S11.8, S11.9.
+Human-only stories in this phase: S11.2, S11.3, S11.4, S11.5, S11.6, S11.7, S11.8, S11.9, S19.9.
 
 ### Roadmap (outside P0 to P5)
 
@@ -5531,6 +5801,7 @@ Human-only stories in this phase: S35.1.
 4. **Platform and service promotions never overlap** (S8.10), and no service promotion runs while bootstrap `deploy/prod` is mid-change.
 5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the day-14 teardown needs the soak (S11.3).
 6. **Protected configuration** (for example the lint rule of S17.2) changes only through a maintainer under the approval label.
+7. **Schedule (IR-16, auto-answered with the recommended option, overridable by the product owner).** The 17 to 20 week plan is held by starting the 12 MERGE-FIRST pull requests on day 1, preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 and S19.1 to S19.5 in P3 as parallel preparation, pulling S7.1 and S27.1 forward, and filing the protected-configuration request S12.0 in P1; if that is not accepted the plan is restated as about 21 weeks.
 
 Pulumi single-writer queue (topological order, ties by phase and epic):
 
@@ -5582,7 +5853,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-14 | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21 | S25.3, S21.5, S2.4 |
 | FR-15 | CloudNativePG, PgBouncer, backup and PITR | E2, E31 | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8 |
 | FR-16 | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9 | S2.8, S9.11, S22.1, S22.2, S22.3 |
-| FR-17 | CloudNativePG, PgBouncer, backup and PITR | E2, E25 | S25.5, S2.1, S2.2, S2.9 |
+| FR-17 | CloudNativePG, PgBouncer, backup and PITR | E2, E25 | S25.5, S2.1, S2.2, S2.9, S12.10 |
 | FR-18 | CloudNativePG, PgBouncer, backup and PITR | E34, E2 | S2.10, S34.1, S34.2, S34.3, S34.4, S32.2 |
 | FR-19 | Edge, DNS and TLS | E26, E3 | S26.1, S26.2, S26.3, S26.4, S26.5, S3.1 |
 | FR-20 | Edge, DNS and TLS | E3, E4 | S4.10, S4.11, S3.1 |
@@ -5597,10 +5868,10 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-29 | Add-ons, version pins, tenancy | E4, E7, E5 | S4.4, S7.3, S5.3, S5.6 |
 | FR-30 | Kafka and Valkey | E5, E27 | S27.1, S5.3 |
 | FR-31 | Kafka and Valkey | E27, E5, E7 | S7.6, S27.2, S27.3, S27.4, S5.3 |
-| FR-32 | Kafka and Valkey | E5, E12, E13 | S5.2, S12.2, S13.2, S13.3 |
+| FR-32 | Kafka and Valkey | E5, E12, E13 | S5.2, S12.2, S12.7, S12.8, S13.2, S13.3 |
 | FR-33 | Kafka and Valkey | E5, E27, E29 | S27.5, S5.4, S29.7 |
 | FR-34 | Kafka and Valkey | E5 | S5.1, S5.5 |
-| FR-35 | Supply chain | E6 | S6.1, S6.2, S6.3 |
+| FR-35 | Supply chain | E6 | S6.1, S6.2, S6.3, S19.7 |
 | FR-36 | Supply chain | E6 | S6.4 |
 | FR-37 | Supply chain | E6, E4 | S4.8, S6.5, S6.6, S8.3 |
 | FR-38 | Supply chain | E4, E1 | S1.9, S4.3 |
@@ -5617,18 +5888,18 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-49 | Argo CD discovery, promotion and rollback | E16, E7, E8 | S7.7, S8.11, S16.7, S16.8 |
 | FR-50 | Observability, alerting and feature flags | E9 | S9.1, S9.3, S9.12, S12.3, S13.5 |
 | FR-51 | Observability, alerting and feature flags | E9 | S9.4, S9.5 |
-| FR-52 | Observability, alerting and feature flags | E9, E28 | S28.1, S28.2, S28.3, S28.5, S9.6 |
+| FR-52 | Observability, alerting and feature flags | E9, E28 | S28.1, S28.2, S28.3, S28.5, S9.6, S12.9, S14.6 |
 | FR-53 | Observability, alerting and feature flags | E9, E28 | S28.4, S9.7, S9.10, S8.11 |
 | FR-54 | Observability, alerting and feature flags | E9, E14, E15, E19 | S9.8, S14.4, S14.5, S15.4, S15.8, S19.5 |
-| FR-55 | Local development | E10 | S10.1, S10.2, S10.3, S10.4, S10.5 |
+| FR-55 | Local development | E10 | S10.1, S10.2, S10.3, S10.4, S10.5, S16.13 |
 | FR-56 | Per-service migrations | E17 | S17.1, S17.3, S17.4, S17.5, S17.6, S17.8 |
-| FR-57 | Per-service migrations | E16 | S16.1, S16.2, S16.3, S16.4, S16.5, S16.8, S16.9, S16.10, S16.11 |
+| FR-57 | Per-service migrations | E16 | S16.1, S16.2, S16.3, S16.4, S16.5, S16.8, S16.9, S16.10, S16.11, S16.13 |
 | FR-58 | Per-service migrations | E14 | S14.1, S14.2, S14.3, S14.4, S14.5, S14.6, S14.7, S14.8, S14.9, S14.10 |
 | FR-59 | Per-service migrations | E15 | S15.1, S15.2, S15.3, S15.4, S15.5, S15.6 |
 | FR-60 | Per-service migrations | E18 | S18.1, S18.2, S18.3 |
-| FR-61 | Per-service migrations | E19 | S19.1, S19.2, S19.3, S19.4 |
+| FR-61 | Per-service migrations | E19 | S19.1, S19.2, S19.3, S19.4, S19.7, S19.8a, S19.8b, S19.9 |
 | FR-62 | Per-service migrations | E20 | S20.1, S20.2, S20.3, S20.4 |
-| FR-63 | Per-service migrations | E12, E24 | S24.3, S12.1, S12.2, S12.3, S12.4, S12.5, S12.6 |
+| FR-63 | Per-service migrations | E12, E24 | S24.3, S12.0, S12.1, S12.2, S12.3, S12.4, S12.5, S12.6, S12.7, S12.8, S12.9, S12.10 |
 | FR-64 | Per-service migrations | E13, E24 | S24.4, S13.1, S13.2, S13.3, S13.4, S13.5, S13.6 |
 | FR-65 | ORM moves and shard-ready design | E21 | S21.1, S21.2, S21.3, S21.4, S21.5, S21.6 |
 | FR-66 | ORM moves and shard-ready design | E33, E14 | S33.1, S33.2, S33.3, S33.4, S33.5, S33.6, S33.7, S33.8, S33.9, S33.10, S14.9 |
@@ -5640,7 +5911,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-72 | Data and state migration | E3, E11 | S3.8, S3.9, S11.4 |
 | FR-73 | Data and state migration | E14, E15, E16, E32, E33, E11 | S11.5, S33.11, S33.12, S32.5, S32.6, S16.12, S14.10, S14.11, S15.7 |
 | FR-74 | Cutover, decommission and clean-up | E18, E19, E3 | S3.11, S18.5, S18.6, S19.6 |
-| FR-75 | Cutover, decommission and clean-up | E14, E15, E9, E18 | S9.10, S14.6, S14.12, S14.13, S15.8, S18.3 |
+| FR-75 | Cutover, decommission and clean-up | E14, E15, E9, E18 | S9.10, S14.6, S14.12, S14.13, S15.8, S18.3, S19.8a, S19.8b |
 | FR-76 | Cutover, decommission and clean-up | E11 | S11.1, S11.2, S11.3, S11.5, S11.7, S11.8, S11.9 |
 | FR-77 | Cutover, decommission and clean-up | E0, E11 | S0.3, S0.5, S0.6, S11.8 |
 | FR-78 | Portability and client distribution | E23, E7, E6 | S7.10, S6.2, S6.8, S23.1, S23.2, S23.3, S23.4, S23.5, S23.6 |
@@ -5700,14 +5971,14 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | E9 | 12 | S9.1 to S9.12 | 28 |
 | E10 | 5 | S10.1 to S10.5 | 11 |
 | E11 | 9 | S11.1 to S11.9 | 19 |
-| E12 | 6 | S12.1 to S12.6 | 15 |
+| E12 | 11 | S12.0 to S12.10 | 19 |
 | E13 | 6 | S13.1 to S13.6 | 21 |
 | E14 | 13 | S14.1 to S14.13 | 39 |
 | E15 | 8 | S15.1 to S15.8 | 23 |
-| E16 | 12 | S16.1 to S16.12 | 37 |
+| E16 | 13 | S16.1 to S16.13 | 48 |
 | E17 | 9 | S17.1 to S17.9 | 20 |
-| E18 | 6 | S18.1 to S18.6 | 15 |
-| E19 | 6 | S19.1 to S19.6 | 10 |
+| E18 | 6 | S18.1 to S18.6 | 19 |
+| E19 | 10 | S19.1 to S19.9 | 22 |
 | E20 | 4 | S20.1 to S20.4 | 8 |
 | E21 | 6 | S21.1 to S21.6 | 15 |
 | E22 | 4 | S22.1 to S22.4 | 10 |
@@ -5732,7 +6003,7 @@ The document is generated and checked by a script that reads `prd.md` and this f
 - Requirements parsed from `prd.md`: 80 FRs and 32 NFRs.
 - Requirements with no story: 0.
 - Requirement and owning-epic pairs of the PRD without a story of that epic: 0.
-- Stories: 280; epics with stories: 36 of 36; every story has at least 2 acceptance criteria with a negative or edge case.
+- Stories: 290; epics with stories: 36 of 36; every story has at least 2 acceptance criteria with a negative or edge case.
 - Story dependency graph: acyclic; every dependency resolves; no story depends on a story of a later phase.
 - Pulumi-lane stories form a total order by dependency.
 - Open points for the readiness review: critical-path lengths against phase windows (see the table above), the human-only stories that gate each phase, and the conditional stories that close as not applicable if A1 is true.

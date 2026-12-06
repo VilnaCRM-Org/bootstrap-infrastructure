@@ -752,7 +752,7 @@ Mitigations are those of strategy §10.1. Epics name where the mitigation is del
 | R22 | One Kafka broker, RF 1 | Outbox replay; DLM snapshots; Kafka restore drill | E5, E27 | P1 |
 | R23 | Licence drift | Reviewed licence table per PR and release; excluded list | E4, E23 | P1 |
 | R24 | Pooling mismatch | E25 spike with both PHP services and the gateway; direct-connection fallback | E25, E2, E21 | P0 |
-| R25 | Edge spike fails a requirement | E26 ordered fallback; gateway features in E16 | E26, E16 | P0 |
+| R25 | Edge spike fails a requirement | E26 ordered fallback; gateway PROXY v2 and certificate reload verified in E16 (they exist already) | E26, E16 | P0 |
 | R26 | GO Feature Flag limits | Guardrails by our automation; E28 spike; code default off | E28, E9 | P0 |
 | R27 | Memory tight on two 8 GB nodes | Memory budget; pinned data pods; requests under 6.5 GB per node; extra Spot agent | E4, E30 | P0 |
 | R28 | Short observability retention | Evidence attached at fire time; retention is values | E9 | P2 |
