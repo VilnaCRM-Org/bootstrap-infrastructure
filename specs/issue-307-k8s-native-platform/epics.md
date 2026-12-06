@@ -1,0 +1,5738 @@
+# Epics and Stories: Kubernetes-native VilnaCRM platform (issue 307)
+
+| Field | Value |
+| --- | --- |
+| Status | Draft for readiness review |
+| Date | 2026-12-06 |
+| BMAD phase | 3. Solutioning (create-epics-stories) |
+| Source | `migration-strategy.md` v1.0 (approved by the product owner on 2026-12-06), sections 5 to 9 |
+| Inputs | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-80, NFR-1 to NFR-32), `architecture.md` (ADR-1 to ADR-26, R1 to R40, phases P0 to P5), `research.md` in this directory |
+| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository |
+| Next artifact | implementation readiness review (`/implementation-readiness`) |
+
+## Overview
+
+This document decomposes the 36 epics E0 to E35 of strategy section 9.3 into **280 stories**. Every requirement of the PRD (80 FRs and 32 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+
+Conventions used by every story:
+
+- **Size:** one story is one pull-request-sized unit of 1 to 5 days of work. Sizes are planning values (1, 2, 3 or 5 days), not estimates of calendar time.
+- **Ids:** `S<epic>.<n>`, for example S2.1. A story belongs to the epic in its id. The epic's owning repository is the default repository of its stories; a story names another repository where the work happens there (for example the spikes of E21 run in user-service and core-service).
+- **Acceptance criteria** use Given, When, Then and include at least one negative or edge case per story.
+- **Verification** names the test method: helm-unittest, Pulumi preview, kind or k3d CI, restore drill, k6, PHPUnit and Behat, cargo test, Playwright and so on. All commands run through `make` targets (repository rule); new helper code is Python under `scripts/` with 100 percent branch coverage, not new bash.
+- **Human-only** marks steps that the strategy keeps for a human: ownership-changing imports and state removals, prod apply approval, key creation and custody, the DNS switch approval, every teardown, spike acceptance, phase sign-off and protected-configuration changes. An agent prepares and verifies; a human runs and approves.
+- **Conditional stories:** stories of the A1-false branch (A1 is the strategy's assumption of section 2 that no backend runs on AWS today; it is unrelated to the planning assumptions PA1 to PA5 below) (S14.11, S16.12, S11.5) and of a found store (S15.7, S32.6, S33.12) are executed only if the P0 inventory (S30.3) records them as needed; otherwise they close as not applicable with the inventory record as evidence.
+
+Planning assumptions:
+
+> Planning assumption PA1 (PostgreSQL 19 and the R40 gate): local, CI and test run PostgreSQL 19 on CloudNativePG 1.31 from P0. Prod runs PostgreSQL 19 only when 19.1 or later is released and CloudNativePG 1.31 is stable. If the gate is not met when prod data moves (start of P3), prod starts on PostgreSQL 18 and moves to 19 by in-place `pg_upgrade` in a later story, with a restore drill before and after. The decision is story S2.9 (human-only) and the evidence of the spike is S25.5. core-service CI runs the Citus guard on a Citus container at PostgreSQL 18 until Citus supports 19 (S34.3).
+>
+> Planning assumption PA2 (epic dependencies): the `Depends on` column of the index is the union of the entry dependencies declared by the strategy and the non-redundant cross-epic dependencies of the stories. E1 and E4 are interleaved (S4.2 feeds S1.8); E8 and E9 and E21 and E25 interleave at story level only. The story graph is acyclic, and the generator checks this together with the order of the Pulumi lane.
+>
+> Planning assumption PA3 (notification-service): E17 has no GitHub issue yet. A separate session owns notification-service pull requests, so every E17 story starts with the coordination of S17.1, and the lint-rule change of S17.2 is a protected-configuration change that only a maintainer makes.
+>
+> Planning assumption PA4 (one PR at a time): pull requests are finished one at a time across the organisation (see the sequencing plan). Parallel lanes describe parallel preparation, not parallel CI load.
+>
+> Planning assumption PA5 (issue numbers): GitHub issues are written as `owner/repo#N` text, not links. Issue numbers of the index are those supplied by the product owner on 2026-12-06.
+
+## Epic Index
+
+| Epic | Title | Owning repository | Phase | Depends on | FRs and NFRs covered | GitHub issue | Stories |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| E0 | Kubernetes-native platform migration (tracking) | `bootstrap-infrastructure` | P0 (tracks P0 to P5) | none | FR-77, FR-79, FR-80, NFR-10, NFR-17 | `VilnaCRM-Org/bootstrap-infrastructure#312` | 12 |
+| E1 | AWS layer: one Pulumi project, k3s test and prod on plain EC2 | `bootstrap-infrastructure` | P1 (stories in P1, P2) | E0, E30 | FR-1 to FR-8, FR-10, FR-11, FR-23, FR-38, NFR-2, NFR-3, NFR-10, NFR-12, NFR-13, NFR-16, NFR-23, NFR-29 | `VilnaCRM-Org/bootstrap-infrastructure#313` | 14 |
+| E2 | In-cluster databases: CloudNativePG cluster `pg` (PostgreSQL 19), Pooler, backups, PITR | `bootstrap-infrastructure` | P1 (stories in P1, P2, P3) | E4, E9, E25, E31 | FR-5, FR-12 to FR-18, NFR-6, NFR-7, NFR-12, NFR-15, NFR-22 | `VilnaCRM-Org/bootstrap-infrastructure#314` | 10 |
+| E3 | Edge and DNS: Route53 zone import with zero diff, static records, HTTP-01 certificates | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E9, E26, E30 | FR-6, FR-19 to FR-24, FR-70 to FR-72, FR-74, NFR-4, NFR-16 | `VilnaCRM-Org/bootstrap-infrastructure#315` | 12 |
+| E4 | In-cluster platform add-ons and version-pin policy | `bootstrap-infrastructure` | P1 | E1, E26 | FR-7, FR-9, FR-13, FR-20, FR-24, FR-26 to FR-29, FR-37, FR-38, NFR-11 to NFR-13, NFR-19, NFR-28, NFR-29, NFR-31, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#316` | 11 |
+| E5 | Kafka and Valkey platform contracts: topic and envelope conventions, ACL isolation, drills | `bootstrap-infrastructure` | P1 | E4, E27 | FR-29 to FR-34, NFR-8, NFR-15 | `VilnaCRM-Org/bootstrap-infrastructure#317` | 6 |
+| E6 | Supply chain: multi-arch publish workflow, cosign, SBOM, policy-controller, admission policies | `bootstrap-infrastructure` | P1 (stories in P1, P2) | E4 | FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14 | `VilnaCRM-Org/bootstrap-infrastructure#318` | 8 |
+| E7 | Library chart `vilna-service` and umbrella chart `vilna-platform` | `bootstrap-infrastructure` | P1 (stories in P1, P2) | E4, E6 | FR-29, FR-31, FR-41 to FR-43, FR-48, FR-49, FR-78, NFR-5, NFR-14, NFR-24, NFR-28 | `VilnaCRM-Org/bootstrap-infrastructure#319` | 13 |
+| E8 | Argo CD discovery, `deploy/prod` promotion and rollback | `bootstrap-infrastructure` | P2 (stories in P1, P2) | E6, E7, E9 | FR-28, FR-37, FR-44 to FR-49, FR-53, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29 | `VilnaCRM-Org/bootstrap-infrastructure#320` | 11 |
+| E9 | Observability, alerting and flag guardrails | `bootstrap-infrastructure` | P2 (stories in P1, P2) | E4, E7, E28 | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27 | `VilnaCRM-Org/bootstrap-infrastructure#321` | 12 |
+| E10 | Local whole-product k3d and Tilt | `bootstrap-infrastructure` | P2 | E4, E7, E17 | FR-55 | `VilnaCRM-Org/bootstrap-infrastructure#322` | 5 |
+| E11 | Legacy decommission and archive of five repositories | `bootstrap-infrastructure` | P5 (stories in P4, P5) | E3, E9, E14, E15, E16, E18, E19, E22, E30 | FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, FR-79, NFR-10, NFR-17 | `VilnaCRM-Org/bootstrap-infrastructure#323` | 9 |
+| E12 | Deploy contract in the Rust template | `rust-service-template` | P2 | E5, E6, E7, E8 | FR-32, FR-50, FR-63, NFR-28 | `VilnaCRM-Org/rust-service-template#13` | 6 |
+| E13 | Deploy contract in the PHP template and shared Kafka Messenger transport | `php-service-template` | P3 | E5, E6, E7, E12 | FR-32, FR-50, FR-64, NFR-14, NFR-28 | `VilnaCRM-Org/php-service-template#205` | 6 |
+| E14 | Run user-service on Kubernetes | `user-service` | P3 | E2, E8, E9, E13, E16, E28, E33 | FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21 | `VilnaCRM-Org/user-service#573` | 13 |
+| E15 | Run core-service on Kubernetes (after its security blockers) | `core-service` | P3 | E13, E14, E32, E34 | FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21 | `VilnaCRM-Org/core-service#401` | 8 |
+| E16 | Run api-gateway-service on Kubernetes | `api-gateway-service` | P2 (stories in P2, P3) | E2, E3, E5, E6, E7, E26 | FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21 | `VilnaCRM-Org/api-gateway-service#29` | 12 |
+| E17 | Move notification-service onto the library chart and Rollouts | `notification-service` | P2 | E5, E6, E7, E8, E12, E16 | FR-25, FR-43, FR-47, FR-56, NFR-1, NFR-5, NFR-17, NFR-20, NFR-21 | `not yet opened - coordinate with owning session` | 9 |
+| E18 | Serve crm from Kubernetes with static-web-server | `crm` | P4 | E3, E7, E8, E14, E24, E28 | FR-22, FR-25, FR-60, FR-74, FR-75 | `VilnaCRM-Org/crm#417` | 6 |
+| E19 | Serve website from Kubernetes with static-web-server | `website` | P4 | E3, E7, E18 | FR-22, FR-54, FR-61, FR-74 | `VilnaCRM-Org/website#546` | 6 |
+| E20 | Sign ui-toolkit releases and automate consumer bumps | `ui-toolkit` | P4 | E6, E8 | FR-62 | `VilnaCRM-Org/ui-toolkit#211` | 4 |
+| E21 | P0 spike: Doctrine ORM on PostgreSQL | `bootstrap-infrastructure` | P0 | E0, E25 | FR-14, FR-65, FR-80 | `VilnaCRM-Org/bootstrap-infrastructure#324` | 6 |
+| E22 | Database operations: restore drills and runbooks | `bootstrap-infrastructure` | P1 (stories in P1, P2, P3) | E2, E9 | FR-16, NFR-7, NFR-30 | `VilnaCRM-Org/bootstrap-infrastructure#325` | 4 |
+| E23 | Portability and client distribution | `bootstrap-infrastructure` | P1 (stories in P1, P2) | E6, E7, E29 | FR-42, FR-78, NFR-24, NFR-30, NFR-31 | `VilnaCRM-Org/bootstrap-infrastructure#326` | 6 |
+| E24 | arm64: multi-arch images and base-image verification | `bootstrap-infrastructure` | P0 (stories in P0, P1, P2, P3) | E0, E10, E13 | FR-39, FR-63, FR-64, NFR-25 | `VilnaCRM-Org/bootstrap-infrastructure#327` | 5 |
+| E25 | P0 spike: CloudNativePG cluster `pg` on PostgreSQL 19 | `bootstrap-infrastructure` | P0 | E0 | FR-12 to FR-14, FR-17, FR-80, NFR-15 | `VilnaCRM-Org/bootstrap-infrastructure#328` | 6 |
+| E26 | P0 spike: edge gateway | `bootstrap-infrastructure` | P0 | E0 | FR-19, FR-21, FR-25, FR-80 | `VilnaCRM-Org/bootstrap-infrastructure#329` | 5 |
+| E27 | Kafka chart (plain StatefulSet) and `kafka-provision` Job | `bootstrap-infrastructure` | P1 | E4, E7 | FR-30, FR-31, FR-33, NFR-8, NFR-15, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#330` | 5 |
+| E28 | P0 spike: GO Feature Flag and flags in the services | `bootstrap-infrastructure` | P0 | E0 | FR-52, FR-53, FR-80 | `VilnaCRM-Org/bootstrap-infrastructure#331` | 5 |
+| E29 | k3s operations | `bootstrap-infrastructure` | P1 (stories in P1, P2) | E1, E2, E4, E27 | FR-2, FR-8 to FR-11, FR-33, NFR-2, NFR-3, NFR-9, NFR-30 | `VilnaCRM-Org/bootstrap-infrastructure#332` | 8 |
+| E30 | P0 inventory and cost baseline | `bootstrap-infrastructure` | P0 | E0, E25 | FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23 | `VilnaCRM-Org/bootstrap-infrastructure#333` | 6 |
+| E31 | P0 spike: pgBackRest CNPG-I plugin | `bootstrap-infrastructure` | P0 | E25 | FR-15, FR-80, NFR-6, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#334` | 5 |
+| E32 | Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL | `core-service` | P3 | E21, E25, E34 | FR-18, FR-67, FR-73 | `VilnaCRM-Org/core-service#398` | 6 |
+| E33 | Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL | `user-service` | P3 | E21, E25, E30 | FR-66, FR-73 | `VilnaCRM-Org/user-service#572` | 12 |
+| E34 | Shard-ready rules and Citus CI guard | `core-service` | P3 | E2, E21 | FR-18, FR-67, NFR-22 | `VilnaCRM-Org/core-service#399` | 4 |
+| E35 | core-service roadmap: nested and dynamic per-tenant fields | `core-service` | roadmap | E32, E34 | FR-68, NFR-22 | `VilnaCRM-Org/core-service#400` | 4 |
+
+Totals: 36 epics, 280 stories, 660 planned engineer-days.
+
+## Dependency Graph and Critical Paths
+
+The graph shows epic-level dependencies after transitive reduction (the index lists the declared dependencies of the strategy plus the cross-epic dependencies of the stories). The dotted edge marks the one interleaved pair: the first-boot script of S1.8 needs the root Application tree of S4.2, while E4 needs the cluster of E1. Stories refine the epic edges: for example S8.5 needs S9.9, and S9.7 needs S9.6 and S9.4 but not S8.x, so E8 and E9 do not form a story-level cycle.
+
+```mermaid
+flowchart LR
+  subgraph P0G["P0"]
+    E0["E0 Kubernetes-native platform migration (tracki..."]
+    E21["E21 spike: Doctrine ORM on PostgreSQL"]
+    E24["E24 arm64: multi-arch images and base-image veri..."]
+    E25["E25 spike: CloudNativePG cluster pg on PostgreSQ..."]
+    E26["E26 spike: edge gateway"]
+    E28["E28 spike: GO Feature Flag and flags in the serv..."]
+    E30["E30 P0 inventory and cost baseline"]
+    E31["E31 spike: pgBackRest CNPG-I plugin"]
+  end
+  subgraph P1G["P1"]
+    E1["E1 AWS layer: one Pulumi project, k3s test and ..."]
+    E2["E2 In-cluster databases"]
+    E3["E3 Edge and DNS: Route53 zone import with zero ..."]
+    E4["E4 In-cluster platform add-ons and version-pin ..."]
+    E5["E5 Kafka and Valkey platform contracts"]
+    E6["E6 Supply chain: multi-arch publish workflow, c..."]
+    E7["E7 Library chart vilna-service and umbrella cha..."]
+    E22["E22 Database operations"]
+    E23["E23 Portability and client distribution"]
+    E27["E27 Kafka chart (plain StatefulSet) and kafka-pr..."]
+    E29["E29 k3s operations"]
+  end
+  subgraph P2G["P2"]
+    E8["E8 Argo CD discovery, deploy/prod promotion and..."]
+    E9["E9 Observability, alerting and flag guardrails"]
+    E10["E10 Local whole-product k3d and Tilt"]
+    E12["E12 Deploy contract in the Rust template"]
+    E16["E16 Run api-gateway-service on Kubernetes"]
+    E17["E17 Move notification-service onto the library c..."]
+  end
+  subgraph P3G["P3"]
+    E13["E13 Deploy contract in the PHP template and shar..."]
+    E14["E14 Run user-service on Kubernetes"]
+    E15["E15 Run core-service on Kubernetes (after its se..."]
+    E32["E32 Move core-service from Doctrine ODM to Doctr..."]
+    E33["E33 Move user-service from Doctrine ODM to Doctr..."]
+    E34["E34 Shard-ready rules and Citus CI guard"]
+  end
+  subgraph P4G["P4"]
+    E18["E18 Serve crm from Kubernetes with static-web-se..."]
+    E19["E19 Serve website from Kubernetes with static-we..."]
+    E20["E20 Sign ui-toolkit releases and automate consum..."]
+  end
+  subgraph P5G["P5"]
+    E11["E11 Legacy decommission and archive of five repo..."]
+  end
+  subgraph ROADMAPG["roadmap"]
+    E35["E35 core-service roadmap"]
+  end
+  E30 --> E1
+  E9 --> E2
+  E31 --> E2
+  E9 --> E3
+  E1 --> E4
+  E26 --> E4
+  E27 --> E5
+  E4 --> E6
+  E6 --> E7
+  E9 --> E8
+  E7 --> E9
+  E28 --> E9
+  E17 --> E10
+  E15 --> E11
+  E19 --> E11
+  E22 --> E11
+  E5 --> E12
+  E8 --> E12
+  E12 --> E13
+  E13 --> E14
+  E16 --> E14
+  E33 --> E14
+  E14 --> E15
+  E32 --> E15
+  E2 --> E16
+  E3 --> E16
+  E5 --> E16
+  E12 --> E17
+  E16 --> E17
+  E14 --> E18
+  E24 --> E18
+  E18 --> E19
+  E8 --> E20
+  E25 --> E21
+  E2 --> E22
+  E29 --> E23
+  E10 --> E24
+  E13 --> E24
+  E0 --> E25
+  E0 --> E26
+  E7 --> E27
+  E0 --> E28
+  E2 --> E29
+  E27 --> E29
+  E25 --> E30
+  E25 --> E31
+  E34 --> E32
+  E21 --> E33
+  E30 --> E33
+  E2 --> E34
+  E21 --> E34
+  E32 --> E35
+  E4 -.->|S4.2 feeds S1.8| E1
+```
+
+Critical path per phase (longest chain of dependent stories inside the phase, by planned engineer-days, computed from the story dependencies):
+
+| Phase | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain |
+| --- | --- | --- | --- |
+| P0 | 2 weeks | 12 | S0.3 > S0.5 > S0.6 > S0.7 |
+| P1 | 3 weeks | 19 | S4.1 > S7.1 > S27.1 > S27.2 > S27.3 > S27.4 > S23.2 > S0.9 |
+| P2 | 3 weeks | 18 | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S8.8 > S17.9 > S0.10 |
+| P3 | 7 to 9 weeks | 32 | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11 |
+| P4 | 2 weeks plus a 14-day soak | 12 | S18.1 > S18.4 > S18.5 > S18.6 > S19.6 > S0.12 |
+| P5 | 2 to 3 weeks, overlapping the soak | 9 | S11.2 > S11.4 > S11.8 > S11.9 |
+| roadmap | outside P0 to P5 (3 to 4 weeks) | 13 | S35.1 > S35.2 > S35.3 > S35.4 |
+
+A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
+
+## Epics and Stories
+
+## Epic E0: Kubernetes-native platform migration (tracking)
+
+**Goal:** Hold the phase plan, the entry and exit criteria, the P0 decisions and the one-repository-at-a-time issue clean-up for the whole programme, so that no phase starts early and no phase closes without its exit record.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P0 (tracks P0 to P5)
+- **Depends on:** none
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#312`
+- **FR and NFR coverage:** FR-77, FR-79, FR-80
+- **Stories:** 12 (22 planned engineer-days)
+
+### S0.1 Tracker epic and phase plan
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want the tracker epic to hold the P0 to P5 phase plan with entry and exit criteria from strategy section 8, so that a phase starts only when its entry criteria are met and ends only on its exit record.
+
+**Acceptance criteria:**
+
+- **Given** the tracker epic E0, **When** a maintainer opens it, **Then** it lists P0 to P5 with entry criteria, exit criteria and the epics of each phase, and links every epic issue of the index
+- **Given** a phase whose entry criteria are not all checked, **When** a story of that phase is queued, **Then** the phase gate checklist marks it blocked and names the missing criterion
+
+**Verification:** Review of the issue body against section 8 of the strategy; link checker over the epic index
+
+**Depends on:** none
+
+**Traces:** FR-80
+
+### S0.2 Extend the org GitHub App permissions
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (org admin changes App permissions (P0 exit item))
+
+As a product owner, I want the org GitHub App to gain contents write on `deploy/prod`, pull request merge and pull request creation for `flag-kill` PRs, so that promotion, release PRs and guardrail kills can run without a human token.
+
+**Acceptance criteria:**
+
+- **Given** the current App installation, **When** an org admin extends its permissions, **Then** the permission list shows exactly contents write on `deploy/prod`, PR merge and PR creation and nothing broader
+- **Given** the extended App, **When** it tries to push to `main` of a service repository, **Then** the ruleset rejects the push, because only the release PR path is allowed
+
+**Verification:** Org settings export of the App permissions attached to E0; ruleset dry run
+
+**Depends on:** none
+
+**Traces:** FR-80, NFR-17
+
+### S0.3 Re-triage of website, crm, php-service-template and ui-toolkit backlogs
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the four unread backlogs triaged with the KEEP, REWRITE, MOVE, CLOSE-OBSOLETE, CLOSE-DUPLICATE, MERGE-FIRST and CLOSE-PR rules, so that the issue counts of section 9.2 can be confirmed before any closure.
+
+**Acceptance criteria:**
+
+- **Given** GitHub access to the four repositories, **When** the triage runs, **Then** every open item carries exactly one rule and the counts table is updated in the tracker
+- **Given** an item that cannot be classified, **When** the triage meets it, **Then** it is left open with a question for the owner and is not closed
+
+**Verification:** Count reconciliation script over the triage table (Python helper, 100 percent branch coverage)
+
+**Depends on:** none
+
+**Traces:** FR-77
+
+### S0.4 Backups taken and verified restorable
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a human verifies the restore and signs the record)
+
+As a product owner, I want state, zone and IAM backups taken before any change and one restore of each verified, so that every later ownership change has a known way back.
+
+**Acceptance criteria:**
+
+- **Given** the legacy stacks, **When** backups run (Terraform state copies, Pulumi stack exports, Route53 zone export, IAM credential report), **Then** each artefact exists in the `backups` bucket with a checksum
+- **Given** a backup artefact, **When** a restore check runs on a scratch copy, **Then** it restores, and a corrupt or empty artefact fails the check and blocks the P0 exit
+
+**Verification:** Restore check script plus recorded evidence
+
+**Depends on:** S30.1
+
+**Traces:** FR-80, NFR-10
+
+### S0.5 Merge the MERGE-FIRST pull requests one at a time
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** yes (maintainer approves each merge)
+
+As a platform maintainer, I want the MERGE-FIRST pull requests merged serially before new work, so that GitHub Actions is not flooded and surviving-path fixes land first.
+
+**Acceptance criteria:**
+
+- **Given** the list of 12 unconditional MERGE-FIRST PRs, **When** one is being merged, **Then** no other PR branch is pushed or updated until it is merged and green
+- **Given** PR 126 of website-infrastructure, **When** the S3-feed decision says prod website deploys need it, **Then** it is merged, otherwise it is closed as superseded and the count becomes 167
+
+**Verification:** GitHub PR queue log attached to E0; CI status per merge
+
+**Depends on:** S0.3
+
+**Traces:** FR-77, FR-80
+
+### S0.6 Issue and pull request clean-up, one repository at a time
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 5 days · **Human-only:** yes (closures and moves are approved per repository; notification-service items only with the owning session)
+
+As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or kept after the A1 decision, so that the real remaining work is visible and no closure precedes the inventory.
+
+**Acceptance criteria:**
+
+- **Given** a recorded A1 decision per service, **When** clean-up of one repository starts, **Then** each closing comment links the strategy section and the epic
+- **Given** items that describe ECS, DocumentDB, SQS or VPC peering, **When** A1 is not yet recorded, **Then** they stay open, and the VPC-peering part of #83 closes only after A1
+- **Given** the finished clean-up, **When** the counts are compared with section 9.2, **Then** the six infrastructure repositories reconcile or the delta is explained in the tracker
+
+**Verification:** Count reconciliation script; manual spot check of five closing comments per repository
+
+**Depends on:** S0.3, S0.5, S30.3
+
+**Traces:** FR-77
+
+### S0.7 P0 exit record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+
+As a product owner, I want a P0 exit record with A1 per service, spike results and fallbacks, the ledger, restorable backups and App permissions, so that P1 starts only when the exit criteria of section 8 are met.
+
+**Acceptance criteria:**
+
+- **Given** the spike records of E21, E25, E26, E28 and E31, the A1 record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, test node size) and attaches the evidence
+- **Given** a missing exit item (for example the ledger over 300 dollars per month), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
+
+**Verification:** Exit checklist review; evidence links resolve
+
+**Depends on:** S0.2, S0.4, S0.6, S21.6, S25.6, S26.5, S28.5, S30.6, S31.5, S24.1
+
+**Traces:** FR-80, FR-79
+
+### S0.8 Phase gate checklists for P1 to P5
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want entry and exit checklists for P1 to P5 attached to the tracker with the cost ledger checkpoints at P3 and P5, so that each phase is closed on evidence, not on calendar.
+
+**Acceptance criteria:**
+
+- **Given** the phase table of section 8, **When** the checklists are generated, **Then** each phase has entry items, exit items and the ledger checkpoint where one is due
+- **Given** a phase whose exit evidence is missing, **When** the gate script runs, **Then** it exits non-zero and names the missing item
+
+**Verification:** Gate script unit tests (cargo-free Python helper, 100 percent branch coverage)
+
+**Depends on:** S0.1
+
+**Traces:** FR-80, FR-79
+
+### S0.9 P1 exit record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+
+As a product owner, I want a P1 exit record with the evidence of every P1 exit criterion of strategy section 8, including 72 hours of healthy test, so that P2 starts only on evidence.
+
+**Acceptance criteria:**
+
+- **Given** the evidence of S2.8, S5.4, S23.2, S29.2, S29.4, S6.4, S8.9, S3.4, S3.6 and S3.10, **When** the exit review runs, **Then** each P1 exit criterion links its record, and the test cluster shows 72 consecutive hours with every Application Healthy and no firing critical alert
+- **Given** a criterion without evidence or a health gap inside the 72 hours, **When** the gate script of S0.8 runs, **Then** it exits non-zero, P2 stories stay blocked and the item is raised to the product owner
+
+**Verification:** Gate script of S0.8; exit checklist review; evidence links resolve
+
+**Depends on:** S0.8, S2.8, S5.4, S23.1, S23.2, S29.2, S29.4, S6.4, S8.9, S3.4, S3.6, S3.10
+
+**Traces:** FR-80
+
+### S0.10 P2 exit record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+
+As a product owner, I want a P2 exit record covering git-only promotion of both pilots, the blocked failed commit, the revision soak, `deploy/test` statuses, the e2e suite on test, enforced policies, egress tests, the Helm OCI digest pin and the gateway capacity, so that P3 starts only on evidence.
+
+**Acceptance criteria:**
+
+- **Given** the evidence of S17.8, S17.9, S8.6, S8.4, S6.6, S8.2 and S16.10, **When** the exit review runs, **Then** each P2 exit criterion links its record
+- **Given** an add-on not running under enforcement or a pilot promoted outside git, **When** the review runs, **Then** P3 stays blocked and the item is raised to the product owner
+
+**Verification:** Gate script of S0.8; exit checklist review
+
+**Depends on:** S0.9, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11
+
+**Traces:** FR-80
+
+### S0.11 P3 exit record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+
+As a product owner, I want a P3 exit record covering green end-to-end suites in test, dark promotion of both PHP services, load, soak and memory within budget, both ORM moves with their data-migration evidence, the Citus guard, no SQS, EMF or AWS SDK left, egress tests, and the absence of temporary restore roles and Jobs, so that P4 and P5 start only on evidence.
+
+**Acceptance criteria:**
+
+- **Given** the evidence of S14.13, S15.8, S33.10, S32.4, S34.3, S14.5, S15.4, S22.3 and S2.9, **When** the exit review runs, **Then** each P3 exit criterion links its record, including the ledger checkpoint
+- **Given** a temporary restore role, Job or dump prefix still present after an A1-false switch, **When** the absence check runs, **Then** P4 and P5 stay blocked until it is removed
+
+**Verification:** Gate script of S0.8; absence check; exit checklist review
+
+**Depends on:** S0.10, S14.13, S15.8, S33.10, S32.4, S34.3, S14.5, S15.4, S22.3, S2.9
+
+**Traces:** FR-80, FR-79
+
+### S0.12 P4 exit record after the 14-day soak
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+
+As a product owner, I want a P4 exit record that shows 14 days without an SLO breach after the website DNS switch and the test-zone rehearsals of both switches, so that the day-14 teardown of S11.3 runs only after a clean soak.
+
+**Acceptance criteria:**
+
+- **Given** both switches and the soak window, **When** day 14 after the last switch passes with no SLO breach, **Then** the record is signed and S11.3 may start
+- **Given** an SLO breach inside the soak, **When** it is recorded, **Then** the soak restarts after the fix or rollback and S11.3 stays blocked
+
+**Verification:** Probe and burn-rate alert history for the soak window; exit checklist review
+
+**Depends on:** S0.11, S18.5, S18.6, S19.6
+
+**Traces:** FR-80
+
+## Epic E1: AWS layer: one Pulumi project, k3s test and prod on plain EC2
+
+**Goal:** Create the `pulumi/clusters` project with the `test` and `prod` stacks (single-AZ VPC, EC2 with pinned k3s, Elastic IPs, security groups, S3, IAM, DLM, EC2 recovery) behind CrossGuard and the existing `/pulumi` plan and apply controller, and the idempotent first-boot script that hands the cluster to Argo CD.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1 (stories in P1, P2)
+- **Depends on:** E0, E30
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#313`
+- **FR and NFR coverage:** FR-1 to FR-8, FR-10, FR-11, FR-23, FR-38, NFR-2, NFR-3, NFR-10, NFR-12, NFR-13, NFR-16, NFR-23, NFR-29
+- **Stories:** 14 (23 planned engineer-days)
+
+### S1.1 Pulumi project `pulumi/clusters` skeleton
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want a Python Pulumi project `pulumi/clusters` with `test` and `prod` stacks, shared components and the tag contract, so that every later AWS story has one place to land and CI can preview it without live credentials.
+
+**Acceptance criteria:**
+
+- **Given** the repository, **When** `make` runs the unit and policy suites, **Then** the new project is covered at 100 percent branch coverage and previews against a local backend
+- **Given** a stack config naming an account other than the stack's own, **When** the preview runs, **Then** it fails on the account guard
+
+**Verification:** pytest with Pulumi mocks; `pulumi preview` on a local backend; `make test-coverage`
+
+**Depends on:** S0.7
+
+**Traces:** FR-1, NFR-29
+
+### S1.2 Single-AZ VPC and the CrossGuard forbidden-type rule
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a security reviewer, I want one public subnet, internet gateway and S3 gateway endpoint, and a CrossGuard rule that forbids EKS, node groups, Karpenter, NAT, load balancers, managed databases and ECR, so that the account can only contain what the plan allows.
+
+**Acceptance criteria:**
+
+- **Given** the stacks, **When** `pulumi preview` runs, **Then** only permitted resource types are listed
+- **Given** a PR that declares a NAT gateway or an ECR repository, **When** the policy pack runs, **Then** the preview fails with the rule name
+
+**Verification:** Pulumi preview; policy-pack unit tests with fixture resources
+
+**Depends on:** S1.1
+
+**Traces:** FR-1, FR-4
+
+### S1.3 Security groups, IMDSv2 and SSM-only access
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a security reviewer, I want only TCP 80 and 443 open from the internet, node-to-node rules in prod, no SSH, IMDSv2 required with hop limit 1 and kube API access by SSM port-forward, so that the cluster has no administrative network surface.
+
+**Acceptance criteria:**
+
+- **Given** the stack outputs, **When** an external port scan runs against both Elastic IPs, **Then** only 80 and 443 answer
+- **Given** a pod on a node, **When** it requests the instance profile credentials, **Then** the request fails because of hop limit 1
+
+**Verification:** Pulumi preview; scripted port scan after apply; pod IMDS probe
+
+**Depends on:** S1.2
+
+**Traces:** FR-3, NFR-13, NFR-16
+
+### S1.4 IAM: node profile and backup users
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a security reviewer, I want a node instance profile limited to SSM core, the `etcd-snapshots` prefix and two secrets, the `cnpg-backup-<env>` user limited to its `backups` prefix plus KMS, and a read-only restore-drill user in prod, so that no application service has AWS access and no key material is in state.
+
+**Acceptance criteria:**
+
+- **Given** the IAM policies, **When** the review script lists the grants, **Then** they equal the list of the PRD (FR-5) exactly
+- **Given** the Pulumi state export, **When** it is scanned, **Then** it contains no access key material
+
+**Verification:** Policy diff test; state-export scan
+
+**Depends on:** S1.3
+
+**Traces:** FR-5, NFR-16
+
+### S1.5 S3 buckets, protection and DLM
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the `etcd-snapshots` and `backups` buckets with KMS and versioning, a one-year retention for copied Terraform state, `protect` and `retainOnDelete` on stateful resources and a DLM snapshot lifecycle, so that data survives an accidental stack change.
+
+**Acceptance criteria:**
+
+- **Given** a bucket, volume, Elastic IP or hosted zone, **When** the preview runs, **Then** each carries `protect` and `retainOnDelete`
+- **Given** a PR that replaces a protected resource, **When** the policy pack runs, **Then** the preview fails
+
+**Verification:** Policy-pack tests; preview with a forced replace fixture
+
+**Depends on:** S1.4
+
+**Traces:** FR-4, FR-1, NFR-10
+
+### S1.6 Test node: Spot t4g.xlarge
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want the test node as one persistent Spot request with interruption behaviour `stop`, a 60 GB gp3 root and one Elastic IP, so that test is cheap and keeps its disk and address across interruptions.
+
+**Acceptance criteria:**
+
+- **Given** the test stack, **When** the Spot instance is stopped and started, **Then** the volume and the Elastic IP are unchanged
+- **Given** Spot capacity unavailable, **When** the stack is rebuilt, **Then** the runbook restores from S3 and records the time (R18)
+
+**Verification:** Stop-and-start drill in test; stack output assertions
+
+**Depends on:** S1.5
+
+**Traces:** FR-2, NFR-23
+
+### S1.7 Prod nodes: two m7g.large with EC2 recovery
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want two on-demand m7g.large in one AZ (server 20 GB root; agent 20 GB root plus an 80 GB gp3 data volume) with Elastic IPs and an EC2 automatic recovery alarm, so that an unclean node loss returns the same instance, volumes and address.
+
+**Acceptance criteria:**
+
+- **Given** the prod stack, **When** the stack outputs are read, **Then** sizes and counts match FR-2 and the recovery alarm exists on both nodes
+- **Given** a status-check failure on a node, **When** EC2 recovery fires, **Then** the node returns with the same instance id, volumes and Elastic IP
+
+**Verification:** Preview; node-loss drill of S29.4 provides the recovery evidence
+
+**Depends on:** S1.8
+
+**Traces:** FR-2, FR-10, NFR-2, NFR-23
+
+### S1.8 Pinned k3s and the idempotent first-boot script
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want user data that installs the pinned k3s (secrets encryption, ServiceLB, embedded NetworkPolicy controller, `--etcd-s3` in prod) and an idempotent first-boot script that applies Argo CD in core mode, AppProjects, the root Application, the GitHub App credential and the sealing key, so that a rebuilt cluster reaches a healthy root Application with no manual `kubectl apply`.
+
+**Acceptance criteria:**
+
+- **Given** a fresh node, **When** the script runs twice, **Then** the second run changes nothing and the root Application is Healthy
+- **Given** the sealing key in Secrets Manager differing from the installed key, **When** the script verifies, **Then** it stops with an error and applies nothing further
+
+**Verification:** Script unit tests (Python helper, 100 percent branch coverage); rebuild of the test stack
+
+**Depends on:** S1.6, S1.9, S4.2
+
+**Traces:** FR-7, FR-8, NFR-12
+
+### S1.9 Sealing key generation and custody
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (key creation and custody by two custodians; agents never see plaintext)
+
+As a product owner, I want one bring-your-own sealing key per environment generated once, held offline by two custodians and stored in Secrets Manager under `/bootstrap-infrastructure/sealing-key/<env>`, so that a rebuilt cluster unseals existing SealedSecrets and test and prod keys differ.
+
+**Acceptance criteria:**
+
+- **Given** the two environments, **When** the keys are generated, **Then** they differ and the Secrets Manager copy equals the offline copy by fingerprint
+- **Given** a cluster rebuild, **When** an existing SealedSecret is applied, **Then** it unseals, and a key with the wrong fingerprint is refused by the first-boot check
+
+**Verification:** Fingerprint comparison script; unseal check after the rebuild of S1.13
+
+**Depends on:** S0.7
+
+**Traces:** FR-38, NFR-12
+
+### S1.10 Plan and apply through `/pulumi test` and `/pulumi prod`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (prod apply approval in the `prod` environment)
+
+As a release manager, I want AWS changes to flow through the existing plan and apply controller, test on merge and prod after human approval in the `prod` environment, so that no human runs `pulumi up` in CI.
+
+**Acceptance criteria:**
+
+- **Given** a merged PR, **When** the controller runs, **Then** test applies from the saved plan and prod waits for approval
+- **Given** a prod apply without the environment approval, **When** it is attempted, **Then** the job does not run
+
+**Verification:** Workflow test on a scratch stack; ruleset export
+
+**Depends on:** S1.2
+
+**Traces:** FR-4, NFR-29
+
+### S1.11 Elastic IP outputs and Route53 health checks
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want stack outputs for both Elastic IPs and two Route53 health checks (10 s interval, 3 failures) on the prod addresses, so that a dead node leaves DNS in about 30 seconds plus the TTL.
+
+**Acceptance criteria:**
+
+- **Given** the prod stack, **When** the health checks are read, **Then** each targets one Elastic IP with 10 s and 3 failures
+- **Given** a stopped node, **When** a client probe runs, **Then** the address drops out of the answers within the expected window
+
+**Verification:** Preview; client probe during the P1 drill
+
+**Depends on:** S1.7
+
+**Traces:** FR-23
+
+### S1.12 Extra Spot agent dry run and AWS surface audit
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want a stack change that adds and removes an extra Spot agent in test, and an audit of the AWS resource types against decision D1, so that capacity can grow without redesign and the AWS surface stays inside the allow-list.
+
+**Acceptance criteria:**
+
+- **Given** the test stack, **When** the agent flag is set, **Then** a Spot agent joins with the existing token and carries a taint that only stateless pods tolerate
+- **Given** a resource type outside the D1 allow-list, **When** the audit runs, **Then** it is reported and the PR check fails
+
+**Verification:** Dry run in test; audit script tests
+
+**Depends on:** S1.11, S30.6, S3.7
+
+**Traces:** FR-11, FR-6
+
+### S1.13 Availability-zone rebuild rehearsal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want a rehearsal that rebuilds the test cluster in another AZ from git and S3, so that a zone outage has a measured recovery time of about 1 to 2 hours.
+
+**Acceptance criteria:**
+
+- **Given** the test stack, **When** it is rebuilt in another AZ, **Then** Argo CD syncs the platform and PITR restore completes, and the elapsed time is recorded
+- **Given** the sealing key absent from Secrets Manager, **When** the rebuild starts, **Then** the first-boot script fails early, never half-applying
+
+**Verification:** Timed rehearsal in test
+
+**Depends on:** S1.12
+
+**Traces:** NFR-3, NFR-12
+
+### S1.14 Pulumi state restore drill and Terraform state copy
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want a monthly restore drill of Pulumi state by `pulumi stack import` into a scratch stack, and the copy of Terraform state files to the `backups` bucket, so that state is restorable before any backend is deleted.
+
+**Acceptance criteria:**
+
+- **Given** the platform state backend, **When** the drill runs, **Then** a scratch stack imports the exported state and previews with no diff
+- **Given** a state file with a bad checksum, **When** the drill runs, **Then** it fails and raises an alert
+
+**Verification:** Drill script tests; drill record
+
+**Depends on:** S1.13
+
+**Traces:** NFR-10
+
+## Epic E2: In-cluster databases: CloudNativePG cluster `pg` (PostgreSQL 19), Pooler, backups, PITR
+
+**Goal:** Turn the spike results of E25 and E31 into the production `databases` add-on: one cluster per environment, one database and login per service, the Pooler, continuous WAL archiving, PITR retention, alerts and the PostgreSQL 19 prod gate.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `user-service`, `core-service`, `api-gateway-service`
+- **Phase:** P1 (stories in P1, P2, P3)
+- **Depends on:** E4, E9, E25, E31
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#314`
+- **FR and NFR coverage:** FR-5, FR-12 to FR-18, NFR-6, NFR-7, NFR-15, NFR-22
+- **Stories:** 10 (17 planned engineer-days)
+
+### S2.1 `databases` add-on and CloudNativePG operator
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want the `databases` namespace with CloudNativePG 1.31 pinned in `versions.yaml` and synced by Argo CD, so that the operator runs under the platform's rules.
+
+**Acceptance criteria:**
+
+- **Given** the add-on, **When** it syncs, **Then** the operator is Healthy and pinned by digest
+- **Given** an unpinned operator chart, **When** CI runs, **Then** it fails
+
+**Verification:** kind install; versions check
+
+**Depends on:** S4.3, S25.6
+
+**Traces:** FR-12, FR-17
+
+### S2.2 Cluster `pg` per environment
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the cluster `pg` with the PostgreSQL 19 settings of the spike, one instance, `local-path` on the node volume and pinning to the data node in prod, so that the single instance matches the proven configuration.
+
+**Acceptance criteria:**
+
+- **Given** the spec, **When** it is applied, **Then** `SHOW data_checksums` returns `on` and the pod runs on the node labelled `vilna.io/data=true` in prod
+- **Given** the prod PostgreSQL 19 gate not met, **When** P3 starts, **Then** the image tag is 18 and a recorded story schedules `pg_upgrade`
+
+**Verification:** Spec diff against the spike; apply on test
+
+**Depends on:** S2.1
+
+**Traces:** FR-12, FR-17
+
+### S2.3 Per-service databases, logins and password copy
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want databases `core`, `users`, `gateway` and one login each declared in the cluster spec, passwords as SealedSecrets copied by the replicator only to the owning namespace, so that services are isolated and a new service needs one entry.
+
+**Acceptance criteria:**
+
+- **Given** each login, **When** it connects to another database, **Then** it is refused
+- **Given** the replicator, **When** Secrets are listed, **Then** each password Secret exists in exactly the owning namespace
+
+**Verification:** Isolation test in CI; secret location test
+
+**Depends on:** S2.2
+
+**Traces:** FR-13, NFR-15
+
+### S2.4 Pooler and the gateway's direct connection
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want the CNPG Pooler (PgBouncer, `rw`, transaction mode) for user-service and core-service, the gateway on the instance directly and notification-service with no database, so that pooling matches the spike.
+
+**Acceptance criteria:**
+
+- **Given** the Pooler, **When** a PHP test client runs prepared statements, **Then** they pass
+- **Given** the gateway pointed at the Pooler, **When** its advisory-lock test runs, **Then** it fails, and the gateway values use the direct service
+
+**Verification:** psql tests in CI; values schema check
+
+**Depends on:** S2.3
+
+**Traces:** FR-14
+
+### S2.5 Backup plugin configuration and PITR retention
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the chosen backup plugin with WAL archiving and a daily base backup to S3 and PITR retention of 14 days in prod and 3 days in test, so that any point in the retention window can be restored.
+
+**Acceptance criteria:**
+
+- **Given** the plugin, **When** a day passes, **Then** WAL and a base backup exist in the `backups` prefix
+- **Given** S3 unreachable, **When** archiving fails, **Then** the lag alert fires
+
+**Verification:** Backup listing test; fault injection
+
+**Depends on:** S2.2, S31.5
+
+**Traces:** FR-15, NFR-6
+
+### S2.6 Backup access key creation and sealing
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (IAM key creation outside Pulumi and sealing by a maintainer)
+
+As a product owner, I want the `cnpg-backup-<env>` access keys and the prod restore-drill user keys created outside Pulumi and sealed, so that no key material is in state or git in plaintext.
+
+**Acceptance criteria:**
+
+- **Given** the IAM users of S1.4, **When** a maintainer creates keys and seals them, **Then** SealedSecrets are committed and no plaintext is visible to agents
+- **Given** a key found in state or git, **When** the scan runs, **Then** it fails the PR
+
+**Verification:** Secret scan; state scan
+
+**Depends on:** S1.4, S2.1
+
+**Traces:** FR-5, NFR-12
+
+### S2.7 Backup and archive alerts
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want alerts for WAL archive lag at 5 minutes, backup age and failed backups, so that failures page the agents like any alert.
+
+**Acceptance criteria:**
+
+- **Given** a forced archive lag, **When** vmalert evaluates, **Then** the alert fires and is routed to Alertmanager
+- **Given** a healthy archive, **When** rules evaluate, **Then** nothing fires
+
+**Verification:** vmalert rule unit tests
+
+**Depends on:** S2.5, S9.2
+
+**Traces:** NFR-6, FR-15
+
+### S2.8 First PITR restore to a timestamp in prod and test
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (manual drill in P1)
+
+As an SRE, I want a PITR restore to a chosen timestamp into a scratch cluster, so that the backup chain is proven before data exists.
+
+**Acceptance criteria:**
+
+- **Given** a recorded timestamp, **When** the restore runs, **Then** each service database matches the expected rows
+- **Given** a timestamp outside retention, **When** the restore runs, **Then** it fails clearly
+
+**Verification:** Manual drill record (runbook of S22.1)
+
+**Depends on:** S2.5
+
+**Traces:** FR-15, FR-16, NFR-7
+
+### S2.9 PostgreSQL 19 prod gate decision and `pg_upgrade` path
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (gate decision)
+
+As a product owner, I want the gate decision recorded at the start of P3 and an in-place `pg_upgrade` runbook with a dry run on test, so that prod never starts on a PostgreSQL release that fails the gate.
+
+**Acceptance criteria:**
+
+- **Given** 19.1 released and CloudNativePG 1.31 stable, **When** the gate is checked, **Then** prod uses PostgreSQL 19
+- **Given** a gate not met, **When** prod data moves, **Then** prod uses 18 and the `pg_upgrade` dry run is scheduled with a restore drill before and after
+
+**Verification:** Decision record; dry run on test
+
+**Depends on:** S2.2
+
+**Traces:** FR-17
+
+### S2.10 Scale-out path and replica dry run
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the documented scale-out path (replicas, read routing, bigger instance, own cluster, Citus) and a dry run of `instances: 2` in test, so that growth does not need a rewrite.
+
+**Acceptance criteria:**
+
+- **Given** the cluster, **When** `instances` is set to 2 in test, **Then** a replica joins and is removed again without data loss
+- **Given** a load below the measured threshold, **When** the doc is read, **Then** no scale-out step is recommended
+
+**Verification:** Dry run; doc review
+
+**Depends on:** S2.4
+
+**Traces:** FR-18, NFR-22
+
+## Epic E3: Edge and DNS: Route53 zone import with zero diff, static records, HTTP-01 certificates
+
+**Goal:** Install the chosen edge, issue certificates by HTTP-01, import only the Route53 zones and records with a zero-diff preview (test first, human-run), freeze only the Terraspace infra pipeline, decide the Terraform IAM principals, and rehearse the DNS switch on the test zone.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `crm`, `website`
+- **Phase:** P1 (stories in P0, P1, P2, P3)
+- **Depends on:** E1, E9, E26, E30
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#315`
+- **FR and NFR coverage:** FR-19 to FR-24, FR-70 to FR-72, FR-74, NFR-4, NFR-16
+- **Stories:** 12 (26 planned engineer-days)
+
+### S3.1 Edge install from the ADR
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the chosen edge on ServiceLB with `externalTrafficPolicy: Local`, ports 80 and 443 of each Elastic IP, one replica in test and one per node in prod, so that every host has an entry point.
+
+**Acceptance criteria:**
+
+- **Given** the cluster, **When** the edge is synced, **Then** both Elastic IPs answer on 443 and a TLSRoute passthrough with PROXY v2 reaches a test backend
+- **Given** the edge pod without a PodDisruptionBudget or a replica per node in prod, **When** CI renders, **Then** it fails
+
+**Verification:** kind and k3d conformance suite; external probe
+
+**Depends on:** S4.10, S26.5
+
+**Traces:** FR-19, FR-20, FR-21
+
+### S3.2 HTTP-01 certificates and port 80 policy
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want certificates issued by HTTP-01 through the edge, port 80 answering only the ACME challenge and a redirect for `api.<domain>`, HTTP/3 off, so that TLS needs no cloud credentials.
+
+**Acceptance criteria:**
+
+- **Given** a host, **When** a Certificate is requested, **Then** it issues through the edge in test staging first
+- **Given** a request for another path on port 80, **When** it is served, **Then** it does not return content
+
+**Verification:** Staging issuance in test; route tests
+
+**Depends on:** S3.1, S4.11
+
+**Traces:** FR-24
+
+### S3.3 Route53 import file and zone export
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a generated JSON import file from `terraform state pull` and a Route53 zone export to S3, so that the import is mechanical and reversible.
+
+**Acceptance criteria:**
+
+- **Given** the Terraform state, **When** the generator runs, **Then** the import file lists every zone and record id
+- **Given** a record type the importer cannot map, **When** it runs, **Then** it stops and lists the record
+
+**Verification:** Python helper tests with fixture state (100 percent branch coverage)
+
+**Depends on:** S1.5, S30.2
+
+**Traces:** FR-70, FR-23
+
+### S3.4 Test zone import, state removal and zone-block removal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (ownership-changing steps are run by a human) · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the test zone and its records imported with `protect` and `retainOnDelete` before they leave Terraform, a zero-diff preview and a `dig` comparison, and then, in one change, `terraform state rm` of those addresses with the zone and record blocks removed from the Terraform code and every reference replaced by data sources or literals, so that ownership moves with no change to DNS answers and two stacks never manage the same record.
+
+**Acceptance criteria:**
+
+- **Given** the frozen infra pipeline of S3.5 and the import, **When** `pulumi preview` runs, **Then** it shows zero changes and `dig` answers are identical before and after
+- **Given** a preview showing a replace, **When** CrossGuard evaluates, **Then** the apply is blocked
+- **Given** the `terraform state rm` change, **When** `terraform plan` runs on the test stacks, **Then** it shows zero creates and zero destroys, and a plan that recreates the zone stops the step until the references are replaced
+
+**Verification:** Preview; dig diff script; terraform plan output
+
+**Depends on:** S3.3, S3.5, S1.10, S1.7, S1.11
+
+**Traces:** FR-70, FR-23, FR-71
+
+### S3.5 Freeze only the Terraspace infra pipeline before the first zone import
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (a human disables the legacy pipelines)
+
+As an SRE, I want the infra CodePipeline, its trigger role and `ci-cd-infra.yml` disabled, and the user-service-infrastructure controller and its scheduled drift run frozen, in both accounts, while the app deploy pipelines and their roles keep working, so that no infra pipeline run can recreate or change a zone while ownership moves, and the S3 feed keeps working until the DNS switch.
+
+**Acceptance criteria:**
+
+- **Given** the frozen infra pipeline, **When** a non-main push lands in a frontend infrastructure repository, **Then** no infra pipeline run starts
+- **Given** the freeze, **When** a frontend release runs, **Then** it still reaches S3, and an app deploy pipeline found disabled stops the zone import until it is restored
+
+**Verification:** Pipeline state export; a real frontend release reaching S3 after the freeze
+
+**Depends on:** S3.3
+
+**Traces:** FR-71
+
+### S3.6 Prod zone import, state removal and zone-block removal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (human runs the ownership change) · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the prod zone imported on the same sequence as S3.4, followed by `terraform state rm` and the zone-block removal in one change, so that prod DNS is owned by Pulumi and the frozen Terraform stack still plans cleanly.
+
+**Acceptance criteria:**
+
+- **Given** the prod import, **When** the preview runs, **Then** it is zero diff and name servers are unchanged
+- **Given** a record referenced by ACM validation, **When** the zone blocks are removed, **Then** the reference is replaced by a data source or literal and the record is not deleted
+- **Given** the state removal, **When** `terraform plan` runs and a real frontend release follows, **Then** the plan shows zero creates and zero destroys and the release still reaches S3 (P1 exit item)
+
+**Verification:** Preview; dig diff; terraform plan output; frontend release record
+
+**Depends on:** S3.4
+
+**Traces:** FR-70, FR-23, FR-71, NFR-16
+
+### S3.7 Static multivalue A records
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want static multivalue A records (TTL 60 s) for `api`, `app`, apex, `www` and test twins, owned by Pulumi, so that clients reach either node and a dead node drops out.
+
+**Acceptance criteria:**
+
+- **Given** the records, **When** `dig` runs, **Then** both Elastic IPs answer
+- **Given** one node stopped, **When** a client probe runs, **Then** DNS stops returning it within about 30 seconds plus the TTL (NFR-4)
+
+**Verification:** dig and probe during the node-loss drill
+
+**Depends on:** S3.6, S1.11
+
+**Traces:** FR-23, NFR-4
+
+### S3.8 IAM access inventory and principal disposition
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** yes (per-principal decisions)
+
+As a security reviewer, I want an access inventory per Terraform-managed IAM principal and each decided as rebuilt in bootstrap or retired, so that no human loses access at teardown.
+
+**Acceptance criteria:**
+
+- **Given** CloudTrail last-used data and the team list, **When** the inventory runs, **Then** each principal has an owner and a decision
+- **Given** a principal with unknown users, **When** the decision is recorded, **Then** it is kept until the inventory is complete
+
+**Verification:** Inventory report; `aws iam get-account-authorization-details` diff
+
+**Depends on:** S30.1
+
+**Traces:** FR-72, NFR-16
+
+### S3.9 Rebuild the kept IAM principals in bootstrap
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (human performs state removal) · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want kept principals rebuilt with IAM Identity Center permission sets or Pulumi roles, then `terraform state rm`, so that humans keep working access while Terraform is retired.
+
+**Acceptance criteria:**
+
+- **Given** a kept principal, **When** the replacement exists and works, **Then** it is removed from Terraform state without destroy
+- **Given** a principal removed before its replacement works, **When** the check runs, **Then** the step is reverted
+
+**Verification:** Sign-in checks per human; state list diff
+
+**Depends on:** S3.8, S3.7, S1.14
+
+**Traces:** FR-72, NFR-16
+
+### S3.10 Public hosts: app, apex, www and the restricted flags route
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want HTTPRoutes for `app`, apex and `www` and the `flags.<domain>` route limited to `POST /ofrep/v1/evaluate/*` with a local rate limit and CORS, so that no platform UI or flag definition is exposed.
+
+**Acceptance criteria:**
+
+- **Given** the routes, **When** other flag paths are requested, **Then** they return an error
+- **Given** a scan of public hosts, **When** it runs, **Then** no platform UI or kube API is reachable
+- **Given** a browser page on the app origin in test, **When** it posts an OFREP evaluation to `flags.<domain>`, **Then** the test flag evaluates, and a request from an unlisted origin is refused by CORS (P1 exit item)
+
+**Verification:** Route tests; external scan; browser evaluation check
+
+**Depends on:** S3.2, S9.6
+
+**Traces:** FR-22
+
+### S3.11 DNS switch tooling and rollback rehearsal on a test-zone record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (the switch is approved and run by a human) · **Lane:** Pulumi single writer
+
+As a release manager, I want one reviewed Pulumi switch change (CloudFront alias to the edge multivalue A records, old deploy action disabled in the same change) with its reverse, the TTL drop 24 hours ahead, rehearsed on a scratch record of the test zone with k6 probes, so that the test-zone switches of crm and website in P4 (S18.5, S19.6) and the production switches are repeats of a rehearsed change.
+
+**Acceptance criteria:**
+
+- **Given** a scratch record of the test zone aliased to the test CloudFront distribution, **When** it is switched to the edge records and reverted, **Then** k6 probes show zero failed requests and the alias value returns exactly
+- **Given** a switch change that was not previewed or that does not disable the old deploy action in the same change, **When** it is reviewed, **Then** it is not approved
+
+**Verification:** Rehearsal record; k6 report
+
+**Depends on:** S3.7, S7.8, S9.5
+
+**Traces:** FR-74
+
+### S3.12 SES identity and DKIM ownership
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (ownership change) · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the SES identity and three DKIM CNAMEs moved to `pulumi/clusters` if D1 keeps SES, with the freeze, `state delete`, then import order, so that two stacks never manage the same record.
+
+**Acceptance criteria:**
+
+- **Given** the user-service stack frozen, **When** the DKIM records are deleted from its state and imported, **Then** SES status stays verified
+- **Given** D1 dropping SES, **When** the story is reached, **Then** it closes as not applicable
+
+**Verification:** Preview; SES status check
+
+**Depends on:** S3.9, S30.6, S3.11
+
+**Traces:** FR-70, FR-6
+
+## Epic E4: In-cluster platform add-ons and version-pin policy
+
+**Goal:** Deliver `platform/versions.yaml`, the app-of-apps tree, the core add-ons, the per-service namespace and tenancy templates, k3s upgrade Plans, licence and language checks, and the memory budget, all installed by Argo CD.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1
+- **Depends on:** E1, E26
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#316`
+- **FR and NFR coverage:** FR-7, FR-9, FR-13, FR-20, FR-24, FR-26 to FR-29, FR-37, FR-38, NFR-11 to NFR-13, NFR-19, NFR-28, NFR-29, NFR-31, NFR-32
+- **Stories:** 11 (22 planned engineer-days)
+
+### S4.1 `platform/versions.yaml` and its CI
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want one pin file with chart version, chart digest and app image digests, a 14-day age rule, rendered diffs, `kubeconform` and policy fixtures, and Renovate with one PR per add-on, so that no floating or fresh version reaches a cluster.
+
+**Acceptance criteria:**
+
+- **Given** a bump PR, **When** CI runs, **Then** it renders test and prod output, posts the diff and runs `kubeconform` and the fixtures
+- **Given** a floating tag or a version younger than 14 days, **When** CI runs, **Then** it fails
+
+**Verification:** Python helper unit tests (100 percent branch coverage); CI run on a fixture PR
+
+**Depends on:** none
+
+**Traces:** FR-26, NFR-28, NFR-29
+
+### S4.2 Platform tree, app-of-apps and Argo CD core mode
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want `platform/root`, `platform/projects`, `platform/applicationsets/addons.yaml` and Argo CD core mode installed by first boot, so that everything after first boot is applied by Argo CD.
+
+**Acceptance criteria:**
+
+- **Given** the root Application, **When** it syncs, **Then** every add-on Application is Healthy and values match the table of strategy section 3.3
+- **Given** an Application writing outside its AppProject, **When** it syncs, **Then** Argo CD rejects it
+
+**Verification:** kind and k3d install in CI; sync status check
+
+**Depends on:** S4.1
+
+**Traces:** FR-7, FR-27
+
+### S4.3 Core add-ons: Rollouts, cert-manager, Sealed Secrets, replicator, metrics
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want Argo Rollouts with the Gateway API plugin, cert-manager, Sealed Secrets with the fixed key and `--key-renew-period=0`, kubernetes-replicator and metrics-server installed from pins, so that the building blocks of every later story exist.
+
+**Acceptance criteria:**
+
+- **Given** the install, **When** Sealed Secrets starts, **Then** the renew period is 0 and an existing SealedSecret unseals
+- **Given** a repository scan, **When** it runs, **Then** no plaintext secret is found
+
+**Verification:** Argo sync check; unseal test; secret scan in CI
+
+**Depends on:** S4.2, S1.9
+
+**Traces:** FR-38, FR-27, FR-24, NFR-12
+
+### S4.4 Namespace and tenancy templates
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want per-service namespaces with default-deny NetworkPolicy, the egress template by destination class, ResourceQuota, LimitRange, Pod Security `restricted`, labels and an AppProject limited to its namespace and three kinds in `kafka`, so that every service starts isolated.
+
+**Acceptance criteria:**
+
+- **Given** a service namespace, **When** a denied connection is attempted in CI, **Then** it fails, and the positive egress cases (metrics push, flag evaluation, SMTP, route Job, S3 backup) pass
+- **Given** an AppProject write outside its scope, **When** it syncs, **Then** it is rejected, and no rule allows `169.254.169.254`
+
+**Verification:** k3d NetworkPolicy tests with kube-router; AppProject fixtures
+
+**Depends on:** S4.2
+
+**Traces:** FR-29, FR-13, NFR-13
+
+### S4.5 k3s upgrade Plans from git
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want system-upgrade-controller Plans (test first, prod two weeks later, server before agent, one minor at a time) with an etcd snapshot before each prod upgrade and a CI check on the pinned minor age, so that k3s stays within 90 days of the Kubernetes minor.
+
+**Acceptance criteria:**
+
+- **Given** a Plan merged for test, **When** prod is queued, **Then** the prod Plan waits two weeks and records the snapshot id
+- **Given** the pinned minor older than 90 days, **When** CI runs, **Then** it fails
+
+**Verification:** Plan render tests; age check unit tests
+
+**Depends on:** S4.2
+
+**Traces:** FR-9
+
+### S4.6 Platform tracks `main` and `deploy/prod`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As a release manager, I want the root Applications of test to track `main` and of prod to track `deploy/prod`, with a soak record template, so that platform changes follow the same model as services.
+
+**Acceptance criteria:**
+
+- **Given** a merged bump, **When** test syncs, **Then** the revision appears in test and prod stays on `deploy/prod`
+- **Given** a bump without a soak record, **When** the prod ref move is requested, **Then** the template check fails
+
+**Verification:** Root Application render test; template lint
+
+**Depends on:** S4.2
+
+**Traces:** FR-28
+
+### S4.7 Licence and language-policy checks
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want a reviewed licence table and a component-language table checked on every PR that changes `versions.yaml`, so that SSPL, BSL and unreviewed AGPL components never enter the bundle.
+
+**Acceptance criteria:**
+
+- **Given** a change to `versions.yaml`, **When** CI runs, **Then** the licence table is regenerated and diffed
+- **Given** a component with an SSPL or BSL licence or a language outside Rust, Go and the four exceptions, **When** CI runs, **Then** it fails unless a recorded exception exists
+
+**Verification:** Python helper tests with fixture manifests
+
+**Depends on:** S4.1
+
+**Traces:** NFR-31, NFR-32
+
+### S4.8 Add-on exemption register and digest rules
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want a register of documented admission exemptions for upstream add-ons and digest pins for every add-on image, so that add-ons run under enforcement from P2 without silent exceptions.
+
+**Acceptance criteria:**
+
+- **Given** an add-on image that cannot run non-root, **When** it is added, **Then** the register holds its reason and the policy fixtures admit it
+- **Given** an add-on image referenced by tag only, **When** CI runs, **Then** it fails
+
+**Verification:** Fixture tests in k3d
+
+**Depends on:** S4.1
+
+**Traces:** FR-37, NFR-11
+
+### S4.9 Memory budget and capacity recheck
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want requests set so that each prod node stays under about 6.5 GB and test under about 5.8 GB, and a recheck in P3, so that R27 (tight memory) is controlled.
+
+**Acceptance criteria:**
+
+- **Given** the installed add-ons, **When** requests are summed per node, **Then** they stay within the budget
+- **Given** a sum over the budget, **When** CI renders, **Then** the check fails and names the add-on
+
+**Verification:** Render sum script tests; measurement report at P3 exit
+
+**Depends on:** S4.3, S30.5
+
+**Traces:** NFR-19, NFR-28
+
+### S4.10 Edge exposure switch and `hostPort` policy
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want `edge.mode=hostPort` as a values switch only and a ValidatingAdmissionPolicy limiting `hostPort` to 80 and 443 in the `edge` namespace, so that the edge cannot be abused to expose other ports.
+
+**Acceptance criteria:**
+
+- **Given** a pod outside `edge` requesting `hostPort`, **When** it is admitted, **Then** it is rejected
+- **Given** the default values, **When** rendered, **Then** ServiceLB with `externalTrafficPolicy: Local` is used
+
+**Verification:** Policy fixture tests in k3d
+
+**Depends on:** S4.3, S26.5
+
+**Traces:** FR-20
+
+### S4.11 Cert-manager issuers as platform values
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want staging and prod ClusterIssuers with no secret reference and a certificate expiry alert 14 days ahead, so that certificates need no cloud credentials.
+
+**Acceptance criteria:**
+
+- **Given** the issuers, **When** rendered, **Then** no `secretRef` is present
+- **Given** a certificate within 14 days of expiry, **When** the rule evaluates, **Then** the alert fires
+
+**Verification:** Render tests; alert rule test with a fixture
+
+**Depends on:** S4.3
+
+**Traces:** FR-24, FR-20
+
+## Epic E5: Kafka and Valkey platform contracts: topic and envelope conventions, ACL isolation, drills
+
+**Goal:** Deliver the shared eventing and cache contracts on top of the Kafka chart: the two Valkey instances with ACL users, the event envelope schema and outbox rules, topic-prefix enforcement and the recovery drills.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `user-service`, `core-service`, `api-gateway-service`, `notification-service`
+- **Phase:** P1
+- **Depends on:** E4, E27
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#317`
+- **FR and NFR coverage:** FR-29 to FR-34, NFR-8, NFR-15
+- **Stories:** 6 (12 planned engineer-days)
+
+### S5.1 Valkey standalone and history instances
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want `valkey` standalone with ACL users and prefixes `us:`, `cs:`, `rl:` and `valkey-history` in one-shard cluster mode with prefix `nh:`, each with `maxmemory` about 100 MB, so that caches and history are isolated per consumer.
+
+**Acceptance criteria:**
+
+- **Given** each consumer's ACL user, **When** it touches another prefix, **Then** the command is denied
+- **Given** a Valkey outage in test, **When** each consumer runs, **Then** it keeps serving without the cache
+
+**Verification:** kind test with ACL clients; outage test
+
+**Depends on:** S4.3
+
+**Traces:** FR-34, NFR-15
+
+### S5.2 Event envelope schema, naming and outbox rules
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the JSON schema in `contracts/event-envelope/`, the naming rule `<producer-context>.<stream>.v<major>`, UUID v7 ids, retry and DLQ topics and the outbox requirement, so that all services speak one event format.
+
+**Acceptance criteria:**
+
+- **Given** an event, **When** the schema lint runs in CI, **Then** a valid envelope passes
+- **Given** a breaking change to the schema, **When** CI runs, **Then** it fails because only additive changes are allowed
+
+**Verification:** Schema lint tests (Python helper)
+
+**Depends on:** S4.1
+
+**Traces:** FR-32
+
+### S5.3 Kafka platform guardrails
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want Kafka namespace and policies plus tests that no operator CRD and no external listener exist, and a render check that rejects topic names without the service prefix, so that the Kafka platform keeps its intended shape.
+
+**Acceptance criteria:**
+
+- **Given** the cluster, **When** the guardrail test runs, **Then** no Strimzi CRD or external listener exists
+- **Given** a service chart declaring `orders.x.v1` while named `user-service`, **When** `service-ci.yml` renders, **Then** it fails
+
+**Verification:** kind test; render test
+
+**Depends on:** S27.1, S7.6
+
+**Traces:** FR-29, FR-30, FR-31
+
+### S5.4 Kafka restore drill
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (manual drill in P1)
+
+As an SRE, I want a drill that deletes the cluster in test, restores from a snapshot or re-produces from the outbox and checks the gateway state, so that R22 is exercised before any data matters.
+
+**Acceptance criteria:**
+
+- **Given** the test cluster, **When** it is deleted and restored, **Then** topics and ACLs return and the gateway state matches
+- **Given** a stateful topic without an outbox, **When** restored from a 24-hour-old snapshot, **Then** the data-loss window is recorded as accepted
+
+**Verification:** Manual drill record in P1
+
+**Depends on:** S27.5, S5.2
+
+**Traces:** FR-33, NFR-8
+
+### S5.5 Valkey loss drill
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want a Valkey loss drill in test, so that the accepted loss of read and delete state is demonstrated.
+
+**Acceptance criteria:**
+
+- **Given** `valkey-history` emptied, **When** a history-consumer fixture restarts (the real notification-service repeats the drill in the P2 rehearsal), **Then** history rebuilds from Kafka
+- **Given** read marks stored only in Valkey, **When** the loss occurs, **Then** they reset, which is recorded as accepted
+
+**Verification:** Drill record
+
+**Depends on:** S5.1
+
+**Traces:** FR-34
+
+### S5.6 Cross-service ACL isolation tests
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want Kafka and Valkey isolation tests run in CI for every service entry, so that NFR-15 stays true as services are added.
+
+**Acceptance criteria:**
+
+- **Given** a new service entry, **When** the test runs, **Then** it cannot read another service's topics or keys
+- **Given** an ACL widened to wildcard, **When** the test runs, **Then** it fails
+
+**Verification:** CI test
+
+**Depends on:** S27.4, S5.1
+
+**Traces:** NFR-15, FR-29
+
+## Epic E6: Supply chain: multi-arch publish workflow, cosign, SBOM, policy-controller, admission policies
+
+**Goal:** Provide the reusable `service-publish.yml`, dual cosign signing, SBOM and provenance, the `ClusterImagePolicy`, the ValidatingAdmissionPolicies (warn in P1, enforce from P2) and the Trivy and ECR rules.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** all service repositories
+- **Phase:** P1 (stories in P1, P2)
+- **Depends on:** E4
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#318`
+- **FR and NFR coverage:** FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14
+- **Stories:** 8 (22 planned engineer-days)
+
+### S6.1 `service-publish.yml`: multi-arch build, SBOM, provenance
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want a reusable workflow that builds amd64 and arm64 images, generates an SBOM with syft and SLSA provenance and pushes by digest to GHCR, so that every service publishes the same way.
+
+**Acceptance criteria:**
+
+- **Given** a service push to `main`, **When** the workflow runs, **Then** `ghcr.io/vilnacrm-org/<svc>@sha256` exists with both architectures and an SBOM
+- **Given** a build failure on one architecture, **When** the workflow ends, **Then** nothing is pushed
+
+**Verification:** Workflow test repository
+
+**Depends on:** S4.1
+
+**Traces:** FR-35, FR-39
+
+### S6.2 Dual cosign signing, attestation and chart push
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** yes (cosign key custody is a human step)
+
+As a release manager, I want keyless and key cosign signatures of the image and chart, attested SBOM and provenance, and the OCI chart push, so that clients can verify offline with the key and online keylessly.
+
+**Acceptance criteria:**
+
+- **Given** a published digest, **When** both signatures are verified, **Then** they verify, and the attestations are present
+- **Given** the key unavailable, **When** the workflow runs, **Then** it fails rather than publishing keyless only
+
+**Verification:** cosign verify in CI
+
+**Depends on:** S6.1
+
+**Traces:** FR-35, FR-78
+
+### S6.3 Release PR writes only `release.yaml`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want a workflow step that opens a release PR changing only `deploy/chart/release.yaml` with the chart version and digest, so that git carries only the release record.
+
+**Acceptance criteria:**
+
+- **Given** a publish, **When** the release PR opens, **Then** it changes only `release.yaml`
+- **Given** a newer release, **When** it opens, **Then** older open release PRs are superseded
+
+**Verification:** Workflow test
+
+**Depends on:** S6.2
+
+**Traces:** FR-45, FR-35
+
+### S6.4 policy-controller and `ClusterImagePolicy`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 5 days · **Human-only:** no
+
+As a security reviewer, I want policy-controller with a policy verifying the certificate SAN of `service-publish.yml@refs/heads/main`, the GitHub OIDC issuer, the exact repository list, `refs/heads/main` and the `push` trigger, so that only images from approved builds run.
+
+**Acceptance criteria:**
+
+- **Given** a signed image from the main push of a listed repo, **When** admitted, **Then** it is accepted
+- **Given** a branch build, an unlisted repo, a `workflow_dispatch` run or an unsigned image, **When** admitted, **Then** each is rejected
+
+**Verification:** k3d admission fixtures; P1 test cluster
+
+**Depends on:** S4.3, S6.2
+
+**Traces:** FR-36, NFR-11
+
+### S6.5 ValidatingAdmissionPolicies
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want VAPs for `@sha256` references, no `:latest`, resource requests, non-root, read-only root filesystem and rejection of Secrets with data created by Argo CD from a service repository, so that pod hygiene is enforced, not requested.
+
+**Acceptance criteria:**
+
+- **Given** each fixture, **When** admitted, **Then** it is admitted or denied as expected
+- **Given** a Secret with data created by the Argo CD controller from a service repository, **When** applied, **Then** it is rejected
+
+**Verification:** k3d fixtures; warn mode in P1
+
+**Depends on:** S4.8
+
+**Traces:** FR-37, NFR-14
+
+### S6.6 Enforcement flip and the signed-versus-unsigned test on prod
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want policies switched from warn to enforce in both clusters at P2 with every add-on running under enforcement, so that enforcement is proven before the first user.
+
+**Acceptance criteria:**
+
+- **Given** enforce mode, **When** every add-on and service pod is listed, **Then** none is rejected unexpectedly
+- **Given** an unsigned image on prod, **When** a Deployment is applied, **Then** it is denied
+
+**Verification:** Admission test on prod; add-on health check
+
+**Depends on:** S6.5
+
+**Traces:** FR-37, NFR-11
+
+### S6.7 Trivy, Renovate coverage and ECR rejection
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want Trivy blocking critical findings, dependency updates for actions, Docker, Helm, cargo, composer, bun and pip, base images pinned by digest, and a policy rejecting ECR images, so that supply-chain hygiene is a gate.
+
+**Acceptance criteria:**
+
+- **Given** a critical finding, **When** CI runs, **Then** the build fails
+- **Given** an image from an ECR host, **When** admitted, **Then** it is rejected
+
+**Verification:** CI fixtures
+
+**Depends on:** S6.1
+
+**Traces:** FR-40, NFR-14
+
+### S6.8 Signature authority for offline clients
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want a documented key authority and custom trust root so clients without Rekor access can verify, so that air-gapped installs can verify signatures.
+
+**Acceptance criteria:**
+
+- **Given** a client with no Rekor access, **When** it verifies with the key authority, **Then** verification succeeds
+- **Given** an expired Fulcio certificate with a valid Rekor entry, **When** verified online, **Then** the case is documented and the key authority is the fallback
+
+**Verification:** Offline verification test
+
+**Depends on:** S6.2
+
+**Traces:** FR-78
+
+## Epic E7: Library chart `vilna-service` and umbrella chart `vilna-platform`
+
+**Goal:** Build the library chart (Rollout, probes, policies, Jobs, workers, route registration, runtime-config pattern) and the umbrella chart with its portability switches, with helm-unittest and signed OCI publication.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** all service repositories
+- **Phase:** P1 (stories in P1, P2)
+- **Depends on:** E4, E6
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#319`
+- **FR and NFR coverage:** FR-29, FR-31, FR-41 to FR-43, FR-48, FR-49, FR-78, NFR-5, NFR-14, NFR-24, NFR-28
+- **Stories:** 13 (33 planned engineer-days)
+
+### S7.1 `vilna-service` skeleton, schema and test harness
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the library chart skeleton with `values.schema.json`, the thin template `include "vilna-service.all"` and a helm-unittest harness, so that service charts stay a few lines long.
+
+**Acceptance criteria:**
+
+- **Given** a minimal values file, **When** `helm template` runs, **Then** it renders and passes the schema
+- **Given** a values file missing a required key, **When** rendered, **Then** the schema rejects it with the key name
+
+**Verification:** helm-unittest; `helm lint`
+
+**Depends on:** S4.1
+
+**Traces:** FR-41, NFR-28
+
+### S7.2 Rollout, Service, HPA, PDB and probes
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Service, ServiceAccount, ConfigMap, HPA, PDB, hostname topology spread, startup, readiness and liveness probes, `preStop` sleep and a longer grace period, so that the zero-downtime baseline is the default.
+
+**Acceptance criteria:**
+
+- **Given** default values, **When** rendered for prod, **Then** 2 replicas, a PDB, hostname spread and a grace period above preStop plus drain are present
+- **Given** a liveness probe that references a downstream service, **When** rendered, **Then** the schema or a unit test fails
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.1
+
+**Traces:** FR-41, FR-43
+
+### S7.3 NetworkPolicy and namespace objects
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want NetworkPolicy templates by destination class and the namespace objects (quota, limit range, PSA labels) in the chart, so that services are isolated by default.
+
+**Acceptance criteria:**
+
+- **Given** a service needing Kafka and the database, **When** rendered, **Then** egress rules name those namespaces and ports only
+- **Given** a pod without the `vilna.io/egress=external` label, **When** rendered, **Then** no external egress rule is generated
+
+**Verification:** helm-unittest; k3d denied-connection fixture
+
+**Depends on:** S7.1, S4.4
+
+**Traces:** FR-29, NFR-14
+
+### S7.4 ServiceMonitor, PrometheusRule and AnalysisTemplates
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want ServiceMonitor, PrometheusRule and the `error-rate`, `latency-p95` and `restarts` AnalysisTemplates on the standard recording rules, so that canaries judge by the same signals everywhere.
+
+**Acceptance criteria:**
+
+- **Given** a service, **When** rendered, **Then** the three templates reference `service:http_error_ratio:rate5m`, `service:http_server_request_duration_seconds:p95_5m` and `service:container_restarts:increase15m` and require minimum traffic
+- **Given** a template without a minimum-traffic setting, **When** the schema runs, **Then** it fails
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.2
+
+**Traces:** FR-48, FR-41
+
+### S7.5 PreSync migration Job, workers and flags ConfigMap
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want an expand-only PreSync migration Job, worker Deployments with fixed replicas and an optional flags ConfigMap, so that migrations and workers follow the same pattern in every service.
+
+**Acceptance criteria:**
+
+- **Given** a worker list, **When** rendered, **Then** each worker has its own Deployment with fixed replicas and a CPU HPA bound
+- **Given** a migration Job flagged contract, **When** rendered in the same release as code that needs the old column, **Then** the unit test fails (expand first, contract later)
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.2
+
+**Traces:** FR-41, FR-43
+
+### S7.6 `kafka-provision` Job template
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the Job template rendered from `kafka.topics`, `kafka.users` and `kafka.acls` as an Argo CD hook before workloads, with the owning-service prefix check and the sealed-secret pair helper, so that services declare topics without cluster-admin rights.
+
+**Acceptance criteria:**
+
+- **Given** a topic named without the service prefix, **When** rendered, **Then** rendering fails
+- **Given** a valid declaration, **When** rendered, **Then** the hook, the ConfigMap and the two SealedSecret references are present
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.1
+
+**Traces:** FR-31, FR-41
+
+### S7.7 `route-register` Job as the last canary step
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the `route-register` Job template that applies `deploy/routes/<service>.json` as an Analysis with a Job metric after `setWeight: 100`, so that routes appear only after the revision is fully promoted.
+
+**Acceptance criteria:**
+
+- **Given** a Rollout, **When** rendered, **Then** the Job metric is the last step after `setWeight: 100`
+- **Given** an unchanged route file, **When** the Job runs, **Then** it is a no-op
+
+**Verification:** helm-unittest; kind Rollouts dry run
+
+**Depends on:** S7.2
+
+**Traces:** FR-49, FR-41
+
+### S7.8 Runtime-config init container and `HTTPRoute`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the runtime-config init-container pattern (render into an emptyDir, read-only root) and an `HTTPRoute` for edge-routed web services, so that static sites need no writable root and one digest runs everywhere.
+
+**Acceptance criteria:**
+
+- **Given** web values, **When** rendered, **Then** the init container writes to an emptyDir and the root filesystem is read-only
+- **Given** an HTTPRoute pointing at a missing Service, **When** the render test runs, **Then** it fails
+
+**Verification:** helm-unittest; kind smoke
+
+**Depends on:** S7.2
+
+**Traces:** FR-41
+
+### S7.9 `vilna-platform` umbrella chart
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the umbrella chart that installs on any conformant cluster, reads pins from `versions.yaml` and accepts `global.imageRegistry`, so that the same bundle installs on test, prod and client clusters.
+
+**Acceptance criteria:**
+
+- **Given** default values, **When** rendered, **Then** every sub-chart image is a digest from `versions.yaml` under the configured registry
+- **Given** a floating image, **When** rendered, **Then** CI fails
+
+**Verification:** helm template plus kubeconform
+
+**Depends on:** S4.1, S7.1
+
+**Traces:** FR-42, NFR-24
+
+### S7.10 Portability switch matrix
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want switches for storage class, exposure mode, DNS, TLS issuer, backup S3 endpoint, cloud credentials, autoscaler, NetworkPolicy, signatures, flags retriever, messaging and CDN, so that each cloud-specific piece is optional.
+
+**Acceptance criteria:**
+
+- **Given** each switch set to its non-default value, **When** rendered, **Then** the output passes `kubeconform`
+- **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
+
+**Verification:** Matrix test in CI
+
+**Depends on:** S7.9
+
+**Traces:** FR-42, FR-78
+
+### S7.11 OCI publish and admission fixtures
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want both charts published signed to the public OCI registry and a minimal service chart passing the admission fixtures, so that services pull charts by digest.
+
+**Acceptance criteria:**
+
+- **Given** a chart release, **When** published, **Then** it verifies with both cosign signatures
+- **Given** a minimal service render, **When** admitted in k3d, **Then** it passes, and a render with `:latest` is denied
+
+**Verification:** k3d admission fixtures; cosign verify
+
+**Depends on:** S7.2, S7.3, S6.2
+
+**Traces:** FR-41, NFR-14
+
+### S7.12 Rolling-restart-under-load harness
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a k6 harness that restarts a service under load and counts lost requests, so that NFR-5 is testable for every service.
+
+**Acceptance criteria:**
+
+- **Given** a service at steady load, **When** a rolling restart runs, **Then** no accepted request is lost and the error ratio stays under max(0.5 percent, 2 times baseline)
+- **Given** a build with `maxUnavailable` above 0, **When** the harness runs, **Then** it fails
+
+**Verification:** k6 in test
+
+**Depends on:** S7.2
+
+**Traces:** NFR-5, FR-43
+
+### S7.13 Template-sync ignore rules
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want `.templatesyncignore` covering `values-*.yaml`, `release.yaml` and `sealed/` and a P1 sync test, so that chart updates arrive without overwriting service values.
+
+**Acceptance criteria:**
+
+- **Given** a template chart update, **When** template-sync runs on a sandbox repository, **Then** chart files update and values files are untouched
+- **Given** a sync that touches `release.yaml`, **When** the check runs, **Then** it fails
+
+**Verification:** Sandbox sync run
+
+**Depends on:** S7.1
+
+**Traces:** NFR-28
+
+## Epic E8: Argo CD discovery, `deploy/prod` promotion and rollback
+
+**Goal:** Implement the ApplicationSet discovery, the release-PR rule, the `deploy/prod` promotion with revision-based soak, abort, `hold-prod`, rollback, status posting and the platform promotion model, and rehearse all of it on real prod.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** all service repositories
+- **Phase:** P2 (stories in P1, P2)
+- **Depends on:** E6, E7, E9
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#320`
+- **FR and NFR coverage:** FR-28, FR-44 to FR-49, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29
+- **Stories:** 11 (28 planned engineer-days)
+
+### S8.1 ApplicationSet discovery
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider generator (org `VilnaCRM-Org`, read-only App) and a git files generator on `release.yaml` at `main` (test) or `deploy/prod` (prod), so that new services appear by adding a chart and an AppProject.
+
+**Acceptance criteria:**
+
+- **Given** a repository with a release file and an AppProject, **When** the set syncs, **Then** Application `<service>-<env>` exists with the chart version and digest
+- **Given** a repository without an AppProject, **When** the set syncs, **Then** it is rejected
+
+**Verification:** kind test with fixture repositories
+
+**Depends on:** S7.11, S4.2
+
+**Traces:** FR-44
+
+### S8.2 Annotation and digest pin
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the `vilna.io/source-sha` annotation on each Application, an SCM-filter-equals-AppProject CI check and a PreSync digest check if Argo CD cannot pin Helm OCI by digest, so that what runs equals what was released.
+
+**Acceptance criteria:**
+
+- **Given** an Application, **When** read, **Then** the annotation carries the generator SHA
+- **Given** a chart whose digest differs from `release.yaml`, **When** the PreSync check runs, **Then** the sync fails
+
+**Verification:** kind test; CI equality check
+
+**Depends on:** S8.1
+
+**Traces:** FR-44
+
+### S8.3 Required `service-ci.yml` and the release-PR rule
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want a required workflow that checks the author is the org App bot and only `deploy/chart/release.yaml` changed, with a ruleset requiring a PR for `main`, plus the narrow `flag-kill` case, so that only the App writes releases.
+
+**Acceptance criteria:**
+
+- **Given** a human PR editing `release.yaml`, **When** the check runs, **Then** it fails
+- **Given** a `flag-kill` PR changing only `prod.yaml` and only disabling flags, **When** the check runs, **Then** it passes
+- **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
+
+**Verification:** Workflow tests on fixture PRs; ruleset export
+
+**Depends on:** S6.3, S0.2
+
+**Traces:** FR-45, NFR-17, FR-37
+
+### S8.4 Commit statuses back to GitHub
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want Argo CD Notifications posting `deploy/test` and `deploy/prod` against the SHA in the annotation, so that promotion reads real deploy state.
+
+**Acceptance criteria:**
+
+- **Given** a healthy test sync, **When** it completes, **Then** `deploy/test=success` is set on the source SHA
+- **Given** a stalled sync, **When** time passes, **Then** the status is pending or failure, never success
+
+**Verification:** kind test with a GitHub mock
+
+**Depends on:** S8.2
+
+**Traces:** FR-46, NFR-27
+
+### S8.5 `promote.yml` selection logic
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want a promotion workflow that picks the newest commit with `deploy/test=success`, a soaked revision, green org-wide e2e, no open `hold-prod` and no `deploy/prod=failure`, so that prod receives only proven revisions.
+
+**Acceptance criteria:**
+
+- **Given** several eligible commits, **When** it runs, **Then** the newest already-soaked commit is chosen
+- **Given** an open `hold-prod` issue or a failed e2e, **When** it runs, **Then** nothing is promoted
+
+**Verification:** Python helper tests (100 percent branch coverage) with fixture histories
+
+**Depends on:** S8.4, S9.9
+
+**Traces:** FR-46, NFR-27, NFR-29
+
+### S8.6 Revision-based soak
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want a soak calculation (default 2 hours of healthy AnalysisRuns with minimum traffic, never below 1 hour) where manifest-neutral commits inherit the running revision's soak, so that soak measures the rendered revision, not wall-clock commits.
+
+**Acceptance criteria:**
+
+- **Given** a commit that changes no manifests, **When** evaluated, **Then** it inherits the soak
+- **Given** a configuration below 1 hour, **When** validated, **Then** it is rejected
+
+**Verification:** Unit tests with fixtures
+
+**Depends on:** S8.5
+
+**Traces:** FR-46, NFR-27
+
+### S8.7 App fast-forward, tags and the `deploy/prod` ruleset
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want the org App as the only writer of `deploy/prod` (fast-forward only, tag `prod/<YYYYMMDD>.<n>`) with a ruleset forbidding other pushes, PRs and deletion, so that prod moves only by the App.
+
+**Acceptance criteria:**
+
+- **Given** an eligible commit, **When** promotion runs, **Then** `deploy/prod` fast-forwards and the tag is created
+- **Given** a human push to `deploy/prod`, **When** attempted, **Then** the ruleset rejects it
+
+**Verification:** Ruleset export; workflow test
+
+**Depends on:** S8.5, S0.2
+
+**Traces:** FR-46, NFR-17
+
+### S8.8 Abort, rollback, failure status and `hold-prod`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `service-rollback.yml` resetting `deploy/prod` to the previous tag, `deploy/prod=failure` on the bad commit and a `hold-prod` issue, so that a bad commit stays blocked.
+
+**Acceptance criteria:**
+
+- **Given** a failed prod analysis, **When** abort and rollback run, **Then** `deploy/prod` returns to the previous tag within one Argo sync (under 3 minutes)
+- **Given** the failure status on a commit, **When** the next scheduled run starts, **Then** that commit and every earlier one are excluded and nothing promotes while a hold is open
+
+**Verification:** Rehearsal in P2; unit tests
+
+**Depends on:** S8.7
+
+**Traces:** FR-47, NFR-20, NFR-1
+
+### S8.9 Rollouts analysis dry run
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a dry run proving good, bad and no-data analyses on kind and prod, so that the three outcomes behave as specified.
+
+**Acceptance criteria:**
+
+- **Given** a good revision, **When** analysed, **Then** the run is Successful
+- **Given** a bad revision (error ratio above the rollback trigger), **When** analysed, **Then** the run is Failed and the step returns to the stable revision
+- **Given** no data or too little traffic, **When** analysed, **Then** the run is Inconclusive, pauses and never promotes
+
+**Verification:** kind dry run in P1; prod dry run in P2
+
+**Depends on:** S7.4, S9.2
+
+**Traces:** FR-48, NFR-18, NFR-27
+
+### S8.10 Platform promotion model
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want bootstrap promotion with a 24-hour soak, every consumer Rollout healthy in test, and a block while any service promotion runs, so that platform and service promotions never overlap.
+
+**Acceptance criteria:**
+
+- **Given** a platform bump and a running service promotion, **When** promotion is requested, **Then** the later one waits
+- **Given** an unhealthy consumer Rollout in test, **When** the soak completes, **Then** the platform bump is not promoted
+
+**Verification:** Workflow tests
+
+**Depends on:** S8.5, S4.6
+
+**Traces:** FR-28
+
+### S8.11 Route Job ordering and flag-kill merge drill
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want proof that a route to a path served only by the new revision appears only after promotion, and a forced breach in test ending in a merged kill PR, so that FR-49 and FR-53 work end to end.
+
+**Acceptance criteria:**
+
+- **Given** a new route for a new path, **When** the canary runs, **Then** the route appears only after `setWeight: 100`
+- **Given** a forced breach, **When** the guardrail fires, **Then** the App merges the kill PR once `flags-lint` passes
+
+**Verification:** kind and test-cluster run
+
+**Depends on:** S7.7, S9.7, S8.3
+
+**Traces:** FR-49, FR-53, FR-45
+
+## Epic E9: Observability, alerting and flag guardrails
+
+**Goal:** Run VictoriaMetrics, VictoriaLogs, Vector, vmalert and Alertmanager, deliver alert-bridge (Alertmanager to GitHub issue and `flag-kill` PR), the flag relay proxy and `flags-lint`, the external probes and the interim AWS alert path.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** all service repositories
+- **Phase:** P2 (stories in P1, P2)
+- **Depends on:** E4, E7, E28
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#321`
+- **FR and NFR coverage:** FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27
+- **Stories:** 12 (28 planned engineer-days)
+
+### S9.1 VictoriaMetrics, vmagent and operator CRDs
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want VictoriaMetrics single node, vmagent and the VictoriaMetrics operator (CRDs for `ServiceMonitor` and `PrometheusRule` only) with 7 days retention in prod and 3 in test, so that metrics exist for every service.
+
+**Acceptance criteria:**
+
+- **Given** the add-on, **When** it syncs, **Then** retention values equal the table and a ServiceMonitor is scraped
+- **Given** the Prometheus operator CRDs installed by mistake, **When** CI renders, **Then** it fails
+
+**Verification:** Render tests; scrape check
+
+**Depends on:** S4.3
+
+**Traces:** FR-50, FR-27
+
+### S9.2 vmalert, Alertmanager and recording rules
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want vmalert, Alertmanager, the three recording rules and a burn-rate alert rule per service, so that analysis and alerting use the same signals.
+
+**Acceptance criteria:**
+
+- **Given** a service with traffic, **When** rules evaluate, **Then** the three recording rules produce series
+- **Given** no traffic, **When** rules evaluate, **Then** the series is absent and consumers treat it as no data
+
+**Verification:** vmalert unit tests with fixtures
+
+**Depends on:** S9.1
+
+**Traces:** FR-48, NFR-1, NFR-18, NFR-26, NFR-27
+
+### S9.3 VictoriaLogs and Vector
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want VictoriaLogs with 3 days retention in prod and 2 in test, and Vector as the node collector, accepting the Loki push API, so that logs are searchable with trace ids.
+
+**Acceptance criteria:**
+
+- **Given** a service log line, **When** ingested, **Then** it carries the trace id and is searchable
+- **Given** Vector down, **When** logs are written, **Then** pods continue and an alert fires
+
+**Verification:** Ingest test; alert test
+
+**Depends on:** S9.1
+
+**Traces:** FR-50
+
+### S9.4 alert-bridge: Alertmanager to GitHub issue
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want a Rust service that receives the Alertmanager webhook and opens a GitHub issue with the query result and a VictoriaLogs excerpt attached at fire time, so that every alert becomes an issue with evidence.
+
+**Acceptance criteria:**
+
+- **Given** a test alert, **When** delivered, **Then** one issue exists with the query result and the log excerpt
+- **Given** the evidence query failing, **When** an alert fires, **Then** the issue still opens with the failure noted
+
+**Verification:** cargo test with mocked GitHub and VictoriaLogs; kind E2E
+
+**Depends on:** S9.2, S9.3, S0.2
+
+**Traces:** FR-51, NFR-26
+
+### S9.5 Interim AWS alert path
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want email for Budgets, Cost Anomaly Detection and GuardDuty and an EventBridge API destination to `repository_dispatch`, so that the bootstrap SQS queue can be removed.
+
+**Acceptance criteria:**
+
+- **Given** a test EventBridge event, **When** emitted, **Then** a GitHub workflow run starts
+- **Given** the queue still referenced by a workflow, **When** the removal check runs, **Then** it fails
+
+**Verification:** Test event; reference scan
+
+**Depends on:** S30.6, S3.9
+
+**Traces:** FR-6, FR-51
+
+### S9.6 Flag relay proxy and `flags-lint`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the GO Feature Flag relay proxy in `flags` (1 replica, no database, no UI) with the `github` retriever and read-only token SealedSecret, and the `flags-lint` required check, so that flags change only by reviewed PR.
+
+**Acceptance criteria:**
+
+- **Given** a merged flag change, **When** about 60 seconds pass, **Then** evaluations reflect it with no deploy
+- **Given** a PR that removes a flag still referenced by code, sets a default variation on, or breaks the schema, **When** `flags-lint` runs, **Then** it fails
+
+**Verification:** k3d test; lint unit tests
+
+**Depends on:** S4.3, S28.5
+
+**Traces:** FR-52, FR-22, FR-27
+
+### S9.7 Guardrail evaluation and `flag-kill` PR
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want vmalert queries on the exposed cohort and alert-bridge opening a `flag-kill` PR that disables the flag in `deploy/flags/prod.yaml`, so that a breach turns a flag off within minutes.
+
+**Acceptance criteria:**
+
+- **Given** a forced breach in test, **When** the alert fires, **Then** a PR changing only `prod.yaml` and only disabling flags is opened
+- **Given** a PR that enables a flag or touches other files, **When** it is opened under the `flag-kill` rule, **Then** it is not eligible for auto-merge
+
+**Verification:** kind E2E; cargo test
+
+**Depends on:** S9.4, S9.6
+
+**Traces:** FR-53, NFR-20
+
+### S9.8 External probes and EMF removal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want k6 CronJob probes (one request per route per minute in prod), Route53 health check alerts and the website uptime check kept out of cluster, with CloudWatch EMF, Synthetics, dashboards and alarms removed, so that outages are seen from outside.
+
+**Acceptance criteria:**
+
+- **Given** a failed probe, **When** it repeats, **Then** an alert fires
+- **Given** a grep of the PHP services, **When** it runs, **Then** no EMF code remains
+
+**Verification:** Probe test; grep gate
+
+**Depends on:** S9.2, S1.11
+
+**Traces:** FR-54
+
+### S9.9 Continuous synthetic load in test
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want k6 Jobs per service in test at least twice the AnalysisTemplates' minimum-traffic thresholds within the memory budget, so that analysis and soak always have data.
+
+**Acceptance criteria:**
+
+- **Given** a deployed service, **When** the Job runs, **Then** recording rules show traffic above the threshold
+- **Given** a service whose Job is missing, **When** promotion is evaluated, **Then** the gate reports insufficient traffic and never success
+
+**Verification:** k6 job test; budget check
+
+**Depends on:** S9.2, S7.4
+
+**Traces:** FR-46, FR-48, NFR-27
+
+### S9.10 Exposure ladder template
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want a flag PR template and scheduled rollout steps for QA, 1, 5, 25, 50 and 100 percent evaluated on the caller side, so that backend exposure uses one reviewable pattern.
+
+**Acceptance criteria:**
+
+- **Given** a ladder flag, **When** its PR merges, **Then** steps are scheduled and `flags-lint` passes
+- **Given** a ladder PR that skips a step, for example 1 to 50 percent, **When** `flags-lint` runs, **Then** it fails
+
+**Verification:** k3d test with the relay
+
+**Depends on:** S9.6, S28.5
+
+**Traces:** FR-75, FR-53
+
+### S9.11 Restore-drill reporting
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want an alert-bridge endpoint that opens or updates a `restore-drill` issue and pages on a failed drill, so that drill results are tracked like any alert.
+
+**Acceptance criteria:**
+
+- **Given** a drill report, **When** received, **Then** one `restore-drill` issue is created or updated
+- **Given** a failed drill, **When** reported, **Then** an alert fires
+
+**Verification:** cargo test; kind E2E
+
+**Depends on:** S9.4
+
+**Traces:** FR-16
+
+### S9.12 Saturation of the observability stack
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want retention, disk and memory alerts for the observability stack itself and 10 GB volumes in prod, so that R28 (short retention) is visible.
+
+**Acceptance criteria:**
+
+- **Given** a volume above 80 percent, **When** rules evaluate, **Then** an alert fires
+- **Given** retention values changed, **When** CI renders, **Then** the diff is posted
+
+**Verification:** vmalert tests
+
+**Depends on:** S9.1, S9.3
+
+**Traces:** FR-50, NFR-26
+
+## Epic E10: Local whole-product k3d and Tilt
+
+**Goal:** Start the whole product locally in k3d with the slim platform, the same pins as test, seed data and one documented command.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** all service repositories
+- **Phase:** P2
+- **Depends on:** E4, E7, E17
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#322`
+- **FR and NFR coverage:** FR-55
+- **Stories:** 5 (11 planned engineer-days)
+
+### S10.1 Local k3d cluster and registry
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want `local/k3d/cluster.yaml` with a registry and a one-command start, so that a new machine needs one documented command.
+
+**Acceptance criteria:**
+
+- **Given** Docker, **When** the start command runs, **Then** the cluster and registry exist
+- **Given** a missing prerequisite, **When** the command runs, **Then** it names it and stops
+
+**Verification:** CI job on a clean runner
+
+**Depends on:** S4.2
+
+**Traces:** FR-55
+
+### S10.2 Slim platform and dev secrets
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the same CloudNativePG, Kafka and Valkey charts and pins with one instance each, seed data and Secrets labelled `vilna.io/dev-secret: "true"`, so that local equals test in shape.
+
+**Acceptance criteria:**
+
+- **Given** local values, **When** pins are compared with test, **Then** they are equal
+- **Given** a Secret with data created by Argo CD from a service repository, **When** applied, **Then** admission rejects it
+
+**Verification:** Pin equality test; admission fixture
+
+**Depends on:** S10.1, S7.9
+
+**Traces:** FR-55
+
+### S10.3 Tiltfile and `local/services.yaml`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a root Tiltfile that includes each service fragment and a services list with sibling checkout paths, so that services build and reload locally.
+
+**Acceptance criteria:**
+
+- **Given** sibling checkouts, **When** Tilt starts, **Then** each service builds
+- **Given** a missing sibling checkout, **When** Tilt starts, **Then** it reports the repository
+
+**Verification:** Tilt CI run with fixtures
+
+**Depends on:** S10.2
+
+**Traces:** FR-55
+
+### S10.4 Hosts, seed data and cold-start time
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want `*.localhost` hosts, seed data and a measured cold start, so that `crm.localhost` and `api.localhost` work.
+
+**Acceptance criteria:**
+
+- **Given** a warm image cache, **When** the whole product starts, **Then** both hosts answer within 15 minutes
+- **Given** a host over 15 minutes, **When** measured, **Then** the report records it as an open question OQ-3
+
+**Verification:** Timed run
+
+**Depends on:** S10.3, S16.3, S17.4
+
+**Traces:** FR-55
+
+### S10.5 No AWS needed locally
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want a CI check that the local start needs no AWS credentials, so that contributors need no cloud account.
+
+**Acceptance criteria:**
+
+- **Given** no AWS variables, **When** local start runs, **Then** it succeeds
+- **Given** a local manifest referencing an AWS endpoint, **When** the check runs, **Then** it fails
+
+**Verification:** CI job without credentials
+
+**Depends on:** S10.2
+
+**Traces:** FR-55
+
+## Epic E11: Legacy decommission and archive of five repositories
+
+**Goal:** Run the human-only, ordered teardown and the archive of the five legacy repositories after the soak, and prove that no human lost access, no `terraform` or ECR remains and the old cost lines are at zero.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** legacy infrastructure repositories, `crm`, `website`
+- **Phase:** P5 (stories in P4, P5)
+- **Depends on:** E3, E9, E14, E15, E16, E18, E19, E22, E30
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#323`
+- **FR and NFR coverage:** FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, NFR-10, NFR-17
+- **Stories:** 9 (19 planned engineer-days)
+
+### S11.1 Teardown runbook and closing-issue template
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the ordered teardown runbook and a closing-issue template with one checkbox per step, so that each repository is torn down the same way and every step is recorded.
+
+**Acceptance criteria:**
+
+- **Given** a legacy repository, **When** its closing issue is created, **Then** it lists the 8 teardown steps in order with a second-reviewer field
+- **Given** a step done out of order, **When** the checker reads the issue, **Then** it flags it
+
+**Verification:** Template lint
+
+**Depends on:** S22.4
+
+**Traces:** FR-76, NFR-17
+
+### S11.2 Disable old pipelines and triggers, keep resources
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (disabling pipelines is human-only)
+
+As an SRE, I want the remaining old pipelines and triggers disabled with resources kept, so that nothing deploys to legacy while the rollback stays.
+
+**Acceptance criteria:**
+
+- **Given** the soak at 100 percent, **When** pipelines are disabled, **Then** no old deploy workflow can run and resources remain
+- **Given** a pipeline still referenced by a live workflow, **When** disabling, **Then** the step stops
+
+**Verification:** Pipeline state listing
+
+**Depends on:** S3.5, S18.6, S19.6
+
+**Traces:** FR-76, FR-71
+
+### S11.3 Destroy the frozen crm and website stacks at day 14
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (destroy by a human, second reviewer)
+
+As a product owner, I want the frozen Terraform stacks destroyed at day 14 after the DNS switch after a second reviewer approves the plan, so that only non-imported resources remain at destroy time.
+
+**Acceptance criteria:**
+
+- **Given** day 14 with no SLO breach, **When** the plan is reviewed, **Then** it lists only CloudFront, ACM, WAF, S3 and pipelines and a second person approves
+- **Given** a plan that includes a Route53 zone, **When** reviewed, **Then** the destroy is stopped
+
+**Verification:** terraform plan review
+
+**Depends on:** S11.2, S0.12
+
+**Traces:** FR-76, FR-70, NFR-17
+
+### S11.4 IAM retirement and GitHub secrets removal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (human sign-off)
+
+As a security reviewer, I want retired principals destroyed and `github_actions_secret` resources removed only after consuming workflows are gone, so that no human loses access and no workflow breaks.
+
+**Acceptance criteria:**
+
+- **Given** each named human, **When** sign-in is checked, **Then** they have a working replacement or an agreed retirement
+- **Given** a secret still referenced by a workflow, **When** removal is attempted, **Then** it is blocked
+
+**Verification:** Sign-in checks; workflow grep
+
+**Depends on:** S3.9, S11.2
+
+**Traces:** FR-72, NFR-17
+
+### S11.5 A1-false store teardown
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (conditional human teardown)
+
+As a product owner, I want the old DocumentDB, RDS, SQS and ElastiCache torn down 7 days after the soak with deletion protection until a verified snapshot was restored once, so that legacy data cannot be lost by accident.
+
+**Acceptance criteria:**
+
+- **Given** a verified snapshot restored once, **When** the plan is reviewed by a second person, **Then** the stores are deleted
+- **Given** a stopped RDS or DocumentDB restarting after 7 days, **When** detected, **Then** the stop is renewed or the verified snapshot is relied on
+
+**Verification:** Plan review; restore record. Conditional on A1-false.
+
+**Depends on:** S11.3, S14.11, S16.12
+
+**Traces:** FR-73, FR-76
+
+### S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (human-run deletions) · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the last images copied to GHCR by digest, then ECR repositories, the bootstrap SQS alert queue and triage workflow, the per-service governance resources and the gateway sample bucket removed, so that no ECR or SQS remains.
+
+**Acceptance criteria:**
+
+- **Given** a test EventBridge event reaching a workflow, **When** the queue is removed, **Then** the interim path still works
+- **Given** a workflow that references ECR, **When** the grep runs, **Then** the removal is blocked
+
+**Verification:** Reference grep; platform preview no-diff
+
+**Depends on:** S9.5, S11.2, S6.7, S19.6
+
+**Traces:** FR-6, FR-40, FR-70
+
+### S11.7 Delete old state backends
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 1 day · **Human-only:** yes (human deletion)
+
+As a platform maintainer, I want the Terraform state buckets and lock table deleted after a final copy to the `backups` bucket, so that state is not lost with the backend.
+
+**Acceptance criteria:**
+
+- **Given** the final copy, **When** `terraform state list` runs on each stack, **Then** it is empty and the copy checksum matches
+- **Given** a stack with remaining state, **When** deletion is attempted, **Then** it stops
+
+**Verification:** State list; checksum
+
+**Depends on:** S11.3, S1.14
+
+**Traces:** NFR-10, FR-76
+
+### S11.8 Rotate secrets, close issues, archive five repositories
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (human archive)
+
+As a product owner, I want GitHub secrets and App installations rotated or deleted, remaining issues closed and the five legacy repositories archived, so that legacy is closed, not just forgotten.
+
+**Acceptance criteria:**
+
+- **Given** a legacy repository, **When** all earlier steps are recorded, **Then** it is archived
+- **Given** an open issue without a rule, **When** closure is attempted, **Then** it needs a recorded rule first
+
+**Verification:** Closing issue complete
+
+**Depends on:** S11.4, S11.6, S11.7, S0.6
+
+**Traces:** FR-76, FR-77
+
+### S11.9 P5 exit: no terraform, no ECR, cost under 300
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (P5 exit sign-off)
+
+As a product owner, I want an exit check that `terraform` and ECR appear nowhere in the org, a post-teardown inventory matches the plan and the cost report shows old lines at 0 with a total under 300 dollars, so that the programme closes on evidence.
+
+**Acceptance criteria:**
+
+- **Given** the org, **When** the grep and inventory run, **Then** neither `terraform` nor ECR is found and the inventory diff matches the plan
+- **Given** the cost report over 300 dollars, **When** reviewed, **Then** the exit is blocked and a Savings Plan or sizing action is raised
+
+**Verification:** Cost report; grep; inventory diff
+
+**Depends on:** S11.8, S30.6
+
+**Traces:** FR-76, FR-69, FR-79
+
+## Epic E12: Deploy contract in the Rust template
+
+**Goal:** Make rust-service-template carry the reference layout of strategy section 4.2: no SQS, Kafka through krafka, `/metrics`, chart, Tilt fragment, workflows and multi-arch images, propagated by template-sync.
+
+- **Owning repository:** `rust-service-template`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P2
+- **Depends on:** E5, E6, E7, E8
+- **GitHub issue:** `VilnaCRM-Org/rust-service-template#13`
+- **FR and NFR coverage:** FR-32, FR-63, NFR-28
+- **Stories:** 6 (15 planned engineer-days)
+
+### S12.1 Remove SQS and the `AWS_REGION` requirement from the Rust template
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want SQS, the SQS probe and the `AWS_REGION` requirement removed from the template, so that generated Rust services have no AWS dependency.
+
+**Acceptance criteria:**
+
+- **Given** the template, **When** built and started without AWS variables, **Then** it starts and passes its health check
+- **Given** a dependency on an AWS crate, **When** the grep gate runs, **Then** CI fails
+
+**Verification:** cargo test; grep gate
+
+**Depends on:** S5.2
+
+**Traces:** FR-63
+
+### S12.2 Kafka through krafka, envelope and outbox
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want Kafka producing and consuming through krafka (issue 7) with the shared envelope, UUID v7 event ids, retry and DLQ topics and an outbox test, so that Rust services speak the platform's event format.
+
+**Acceptance criteria:**
+
+- **Given** an event, **When** produced and consumed, **Then** the envelope validates against the schema and the key is the aggregate id
+- **Given** a poison message, **When** consumption fails repeatedly, **Then** it moves to `<topic>.dlq` and the consumer continues
+
+**Verification:** cargo test with a Kafka container
+
+**Depends on:** S12.1, S5.2
+
+**Traces:** FR-32, FR-63
+
+### S12.3 `/metrics`, JSON logs and trace ids
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want Prometheus `/metrics`, JSON logs on stdout with the trace id and W3C trace-context propagation, so that the standard recording rules work out of the box.
+
+**Acceptance criteria:**
+
+- **Given** a request, **When** logged, **Then** the line is JSON and carries the trace id
+- **Given** a scrape, **When** `/metrics` is read, **Then** the standard histogram names exist, and a handler without a trace id in its log line fails the test
+
+**Verification:** cargo test
+
+**Depends on:** S12.1
+
+**Traces:** FR-63, FR-50
+
+### S12.4 Reference deploy layout
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the layout of strategy section 4.2: thin chart on `vilna-service`, values files, `release.yaml` placeholder, Tilt fragment and `.templatesyncignore`, so that new services start in the platform shape.
+
+**Acceptance criteria:**
+
+- **Given** the template, **When** `helm template` runs for test and prod, **Then** it renders and passes the admission fixtures
+- **Given** a thick chart template, **When** the thin-chart check runs, **Then** it fails
+
+**Verification:** helm-unittest; render check
+
+**Depends on:** S7.11, S12.1
+
+**Traces:** FR-63, NFR-28
+
+### S12.5 Workflows call the reusable workflows
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want `ci.yml`, `publish.yml` and `promote.yml` calling the bootstrap reusable workflows, so that a generated service passes `service-ci.yml` unmodified.
+
+**Acceptance criteria:**
+
+- **Given** a service generated from the template, **When** `service-ci.yml` runs, **Then** it passes unmodified
+- **Given** a PR editing `release.yaml` by a human, **When** the check runs, **Then** it fails
+
+**Verification:** Template CI on a generated repository
+
+**Depends on:** S12.4, S6.3, S8.3
+
+**Traces:** FR-63
+
+### S12.6 Template-sync propagation test
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a release manager, I want a sync of the template layout into a sandbox service that leaves values and sealed files intact, so that R11 is closed.
+
+**Acceptance criteria:**
+
+- **Given** a template change, **When** sync runs, **Then** the sandbox receives it
+- **Given** local `values-test.yaml` edits, **When** sync runs, **Then** they are preserved
+
+**Verification:** Sandbox sync
+
+**Depends on:** S12.5, S7.13
+
+**Traces:** FR-63
+
+## Epic E13: Deploy contract in the PHP template and shared Kafka Messenger transport
+
+**Goal:** Make php-service-template carry the same layout plus the shared Messenger Kafka transport (`ext-rdkafka`), outbox and idempotency middleware, a slim image and probes, consumed by user-service and core-service.
+
+- **Owning repository:** `php-service-template`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P3
+- **Depends on:** E5, E6, E7, E12
+- **GitHub issue:** `VilnaCRM-Org/php-service-template#205`
+- **FR and NFR coverage:** FR-32, FR-64, NFR-28
+- **Stories:** 6 (21 planned engineer-days)
+
+### S13.1 Slim production image and probes
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a non-root, read-only, slim FrankenPHP image with no composer or git and `/healthz` and `/api/health` probes, so that PHP services share one hardened base.
+
+**Acceptance criteria:**
+
+- **Given** the image, **When** scanned and run, **Then** it runs as non-root with a read-only root and Trivy shows no critical finding
+- **Given** a `.env` file in the image, **When** the image check runs, **Then** it fails
+
+**Verification:** Image tests; Trivy
+
+**Depends on:** none
+
+**Traces:** FR-64, NFR-14
+
+### S13.2 Shared Messenger Kafka transport
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want a Messenger transport on `ext-rdkafka` with `auto_setup: false`, retry and DLQ topics and keys by aggregate id, so that user-service and core-service share one transport.
+
+**Acceptance criteria:**
+
+- **Given** a message, **When** dispatched, **Then** it lands on the topic with the right key
+- **Given** `auto_setup` enabled in a prod config, **When** CI runs, **Then** it fails
+
+**Verification:** PHPUnit with a Kafka container
+
+**Depends on:** S5.2, S27.4
+
+**Traces:** FR-32, FR-64
+
+### S13.3 Outbox, UUID v7 ids and idempotent consumers
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want a transactional outbox, UUID v7 event ids and an idempotency middleware, so that at-least-once delivery does not duplicate side effects (R8).
+
+**Acceptance criteria:**
+
+- **Given** the same event delivered twice, **When** consumed, **Then** the handler's effect happens once
+- **Given** a crash between write and publish, **When** the relay restarts, **Then** the event recorded in the outbox is published exactly once
+
+**Verification:** PHPUnit integration
+
+**Depends on:** S13.2
+
+**Traces:** FR-32, FR-64
+
+### S13.4 Reference deploy layout and workflows
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want the section 4.2 layout and workflows for the PHP template, so that generated PHP services pass `service-ci.yml` unmodified.
+
+**Acceptance criteria:**
+
+- **Given** a generated service, **When** `service-ci.yml` runs, **Then** it passes
+- **Given** a thick template, **When** the check runs, **Then** it fails
+
+**Verification:** Template CI
+
+**Depends on:** S13.1, S12.5
+
+**Traces:** FR-64, NFR-28
+
+### S13.5 Prometheus metrics and JSON logs
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want Prometheus metrics (or OTLP) and JSON logs with the trace id instead of EMF, so that PHP services feed the standard rules.
+
+**Acceptance criteria:**
+
+- **Given** a request, **When** logged, **Then** the line is JSON with a trace id
+- **Given** EMF classes in the template, **When** the grep gate runs, **Then** CI fails
+
+**Verification:** PHPUnit; grep gate
+
+**Depends on:** S13.1
+
+**Traces:** FR-64, FR-50
+
+### S13.6 Package and version the shared transport
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the transport published as a versioned package consumed by both PHP services, so that both services update together.
+
+**Acceptance criteria:**
+
+- **Given** a version bump, **When** both services update, **Then** their suites pass
+- **Given** a breaking change without a major bump, **When** the release check runs, **Then** it fails
+
+**Verification:** Composer install test in both services
+
+**Depends on:** S13.3
+
+**Traces:** FR-64
+
+## Epic E14: Run user-service on Kubernetes
+
+**Goal:** Make user-service production-ready, move it from SQS, EMF and AWS SDK to Kafka, Prometheus metrics and SMTP, add its chart, flags, route and exposure ladder, and run it behind the gateway with the A1-false branch ready if the inventory finds a live store.
+
+- **Owning repository:** `user-service`
+- **Contributing repositories:** `bootstrap-infrastructure`, `php-service-template`, `api-gateway-service`, `crm`, `website`
+- **Phase:** P3
+- **Depends on:** E2, E8, E9, E13, E16, E28, E33
+- **GitHub issue:** `VilnaCRM-Org/user-service#573`
+- **FR and NFR coverage:** FR-54, FR-58, FR-66, FR-73, FR-75, NFR-21
+- **Stories:** 13 (39 planned engineer-days)
+
+### S14.1 Production-ready image
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a non-root slim runtime image with no composer or git, no baked `.env`, `/healthz` liveness, `/api/health` readiness, timeouts (#533) and keys from a Secret (#532), so that the image can run in a hardened pod.
+
+**Acceptance criteria:**
+
+- **Given** the image, **When** scanned and run, **Then** it is non-root with a read-only root and Trivy shows no critical finding
+- **Given** a missing key Secret, **When** the pod starts, **Then** readiness fails and liveness stays up
+
+**Verification:** Image tests; Trivy
+
+**Depends on:** S13.1
+
+**Traces:** FR-58
+
+### S14.2 Idempotent consumers (#531)
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want idempotent consumers for every message handler, so that Kafka's at-least-once delivery has no duplicate effects.
+
+**Acceptance criteria:**
+
+- **Given** a message delivered twice, **When** handled, **Then** the effect happens once
+- **Given** a handler without an idempotency key, **When** the static check runs, **Then** it fails
+
+**Verification:** PHPUnit
+
+**Depends on:** S13.3
+
+**Traces:** FR-58
+
+### S14.3 Kafka through the shared transport and `user.events.v1`
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want migration to the shared transport with retry and DLQ topics keyed by user id and `user.events.v1` published through the outbox, so that the gateway can consume user events.
+
+**Acceptance criteria:**
+
+- **Given** a user change, **When** saved, **Then** `user.events.v1` carries the event with the user id as key
+- **Given** a crash before publish, **When** the relay restarts, **Then** the event is published once
+
+**Verification:** PHPUnit with Kafka; Behat
+
+**Depends on:** S14.2, S13.6, S5.2
+
+**Traces:** FR-58
+
+### S14.4 Prometheus metrics, health check and JSON logs
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want EMF replaced by Prometheus metrics (or OTLP), the SQS health check replaced by a Kafka metadata check and JSON info logs with PII scrubbing (#471), so that observability follows the platform.
+
+**Acceptance criteria:**
+
+- **Given** a request, **When** logged, **Then** the line is JSON with a trace id and no PII
+- **Given** EMF classes, **When** the grep gate runs, **Then** CI fails
+
+**Verification:** PHPUnit; grep gate
+
+**Depends on:** S13.5
+
+**Traces:** FR-58, FR-54
+
+### S14.5 SMTP mail and AWS dependency removal
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want mail through `MAILER_DSN` (SES over SMTP) and `aws/aws-sdk-php`, `amazon-sqs-messenger` and `amazon-mailer` removed, so that the service has no AWS SDK.
+
+**Acceptance criteria:**
+
+- **Given** `MAILER_DSN`, **When** a mail is sent in test, **Then** it is delivered
+- **Given** any AWS package in `composer.json`, **When** the gate runs, **Then** CI fails
+
+**Verification:** PHPUnit; composer audit
+
+**Depends on:** S14.3
+
+**Traces:** FR-58, FR-54
+
+### S14.6 OpenFeature with GO Feature Flag
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the OpenFeature SDK with the provider chosen in E28 and `deploy/flags/{test,prod}.yaml`, code defaults off, so that new behaviour ships dark.
+
+**Acceptance criteria:**
+
+- **Given** the relay down, **When** a flag is evaluated, **Then** the default off is used
+- **Given** `flags-lint`, **When** a flag is removed while referenced, **Then** it fails
+
+**Verification:** PHPUnit; flags-lint
+
+**Depends on:** S9.6, S28.5, S14.1
+
+**Traces:** FR-58, FR-75
+
+### S14.7 Chart, values, Tilt, route file and CORS
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the thin chart, values, Tilt fragment, `deploy/routes/user-service.json` and the `frontendBaseUrl` CORS value, so that the service deploys by the platform pattern.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** it passes admission fixtures
+- **Given** a CORS origin not listed, **When** a browser calls, **Then** it is rejected
+
+**Verification:** helm-unittest; Behat CORS
+
+**Depends on:** S7.11, S14.1, S7.7
+
+**Traces:** FR-58
+
+### S14.8 Workers and PreSync migrations
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want worker Deployments per stream (mail, batch, domain events) with fixed replicas and a PreSync expand-only migration Job, so that background work runs separately.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** each worker has its own Deployment
+- **Given** a contract migration in the same release, **When** reviewed, **Then** it is rejected
+
+**Verification:** helm-unittest
+
+**Depends on:** S14.7, S33.3
+
+**Traces:** FR-58
+
+### S14.9 Behat and integration suites on PostgreSQL 19
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want compose and CI running the suites on PostgreSQL 19, so that the suites prove the ORM move.
+
+**Acceptance criteria:**
+
+- **Given** CI, **When** it runs, **Then** all suites pass on PostgreSQL 19
+- **Given** a MongoDB reference in compose, **When** CI runs, **Then** it fails
+
+**Verification:** make ci
+
+**Depends on:** S33.10
+
+**Traces:** FR-58, FR-66
+
+### S14.10 Sealed application keys
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 1 day · **Human-only:** yes (a maintainer seals the secrets)
+
+As a product owner, I want JWT, OAuth and 2FA keys generated once per environment and sealed (A1-false: copied byte-for-byte from Secrets Manager), so that tokens survive any migration.
+
+**Acceptance criteria:**
+
+- **Given** sealed keys, **When** two pods validate a token issued by one, **Then** it validates
+- **Given** a regenerated key under A1-false, **When** detected, **Then** the process stops because tokens and 2FA would break
+
+**Verification:** Token validation test
+
+**Depends on:** S14.7, S1.9
+
+**Traces:** FR-58, FR-73
+
+### S14.11 A1-false dump, import and switch rehearsal
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** yes (freeze and switch are human)
+
+As an SRE, I want if A1 is false, a rehearsed snapshot, freeze, drain, dump, import, dual-read and switch with a freeze of 15 minutes or less, so that a live DocumentDB store moves without data loss.
+
+**Acceptance criteria:**
+
+- **Given** a restored snapshot copy, **When** the rehearsal runs, **Then** counts and checksums match and the freeze is recorded
+- **Given** a freeze over 15 minutes, **When** measured, **Then** the route is rolled back and the plan is revised
+
+**Verification:** Rehearsal. Conditional on A1-false.
+
+**Depends on:** S33.12, S14.10
+
+**Traces:** FR-73
+
+### S14.12 Exposure ladder rehearsal
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want the flag `user-service.k8s-exposure` rehearsed in test from QA through 100 percent on the caller side, so that exposure is controlled by callers.
+
+**Acceptance criteria:**
+
+- **Given** the flag at QA, **When** callers evaluate, **Then** only the QA cohort calls the route
+- **Given** the flag set to 0, **When** callers evaluate, **Then** the route is disabled for them
+
+**Verification:** Test rehearsal
+
+**Depends on:** S14.6, S9.10, S16.11
+
+**Traces:** FR-75
+
+### S14.13 Dark promotion, budgets and egress tests
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want dark promotion to prod behind the flag with load and soak within budget, p95 budget alerts and positive egress tests, so that P3 exit criteria are met.
+
+**Acceptance criteria:**
+
+- **Given** prod, **When** promoted dark, **Then** the QA cohort works and others see nothing
+- **Given** memory above budget, **When** the soak ends, **Then** promotion is blocked
+
+**Verification:** k6; egress tests
+
+**Depends on:** S14.8, S14.9, S14.12, S4.9
+
+**Traces:** NFR-21, FR-75
+
+## Epic E15: Run core-service on Kubernetes (after its security blockers)
+
+**Goal:** Clear the five security blockers, remove Mercure, move to Kafka and Prometheus metrics, add the chart and flags, and promote only after the blockers are closed.
+
+- **Owning repository:** `core-service`
+- **Contributing repositories:** `bootstrap-infrastructure`, `php-service-template`, `crm`
+- **Phase:** P3
+- **Depends on:** E13, E14, E32, E34
+- **GitHub issue:** `VilnaCRM-Org/core-service#401`
+- **FR and NFR coverage:** FR-54, FR-59, FR-67, FR-73, FR-75, NFR-21
+- **Stories:** 8 (23 planned engineer-days)
+
+### S15.1 Security blockers gate
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want a promotion guard that fails while issues 330, 332, 335, 343 and 344 are open, so that core-service cannot reach a public route before they are fixed.
+
+**Acceptance criteria:**
+
+- **Given** any of the five issues open, **When** promotion is evaluated, **Then** it is blocked
+- **Given** all five closed, **When** evaluated, **Then** the guard passes
+
+**Verification:** Workflow test with fixtures
+
+**Depends on:** S8.5
+
+**Traces:** FR-59
+
+### S15.2 Remove Mercure, plain HTTP and secrets out of the image
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want Mercure removed (#355), plain HTTP on :8080 and secrets removed from the image (#327), so that the image is hardened and simple.
+
+**Acceptance criteria:**
+
+- **Given** the image, **When** scanned, **Then** no secret is present
+- **Given** a Mercure reference, **When** the grep runs, **Then** CI fails
+
+**Verification:** Trivy; grep gate
+
+**Depends on:** S13.1
+
+**Traces:** FR-59
+
+### S15.3 Kafka, UUID v7 ids and the worker
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want migration to Kafka (#396) with UUID v7 event ids, `auto_setup: false`, idempotent consumers and the missing worker Deployment, so that events flow with no duplicates.
+
+**Acceptance criteria:**
+
+- **Given** a message delivered twice, **When** consumed, **Then** the effect happens once
+- **Given** `auto_setup` on, **When** CI runs, **Then** it fails
+
+**Verification:** PHPUnit with Kafka
+
+**Depends on:** S13.6, S14.3
+
+**Traces:** FR-59
+
+### S15.4 Prometheus metrics and probe cleanup
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want Prometheus metrics instead of EMF and the SQS `createQueue` probe removed, so that no AWS code remains.
+
+**Acceptance criteria:**
+
+- **Given** a scrape, **When** read, **Then** standard names exist
+- **Given** EMF or SQS references, **When** the grep runs, **Then** CI fails
+
+**Verification:** PHPUnit; grep
+
+**Depends on:** S13.5
+
+**Traces:** FR-59, FR-54
+
+### S15.5 Standalone Valkey and OpenFeature flags
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the cache on the standalone Valkey with no code change and OpenFeature flags with default off, so that core-service follows the platform pattern.
+
+**Acceptance criteria:**
+
+- **Given** the cache, **When** Valkey is down, **Then** requests still succeed
+- **Given** a flag removed while referenced, **When** flags-lint runs, **Then** it fails
+
+**Verification:** PHPUnit; outage test
+
+**Depends on:** S5.1, S9.6, S15.2
+
+**Traces:** FR-59
+
+### S15.6 Chart, values, Tilt and route file
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the thin chart, values, Tilt fragment and `deploy/routes/core-service.json`, so that core-service deploys by the platform pattern.
+
+**Acceptance criteria:**
+
+- **Given** the chart with the `core` login through the Pooler, **When** rendered, **Then** it passes admission fixtures
+- **Given** an unauthenticated route, **When** the gateway test runs, **Then** it is denied
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.11, S15.2, S34.3
+
+**Traces:** FR-59, FR-67
+
+### S15.7 Live store import (if found)
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch are human)
+
+As an SRE, I want a one-off export and import with dual-read verification if the inventory finds production data, so that no data is lost.
+
+**Acceptance criteria:**
+
+- **Given** a found store, **When** imported in the cut-over window with writes frozen, **Then** counts and checksums match
+- **Given** a mismatch, **When** verified, **Then** the old store stays authoritative
+
+**Verification:** Rehearsal. Conditional on a store found.
+
+**Depends on:** S32.6, S15.6
+
+**Traces:** FR-73
+
+### S15.8 Exposure ladder, dark promotion and budgets
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want a caller-side flag ladder QA to 100 percent, dark promotion and p95 budgets, so that core-service is exposed only after the gates.
+
+**Acceptance criteria:**
+
+- **Given** the flag at QA, **When** promoted, **Then** only QA callers reach it
+- **Given** the five blockers open, **When** exposure is attempted, **Then** it is blocked
+
+**Verification:** k6; flags
+
+**Depends on:** S15.1, S15.5, S15.6, S14.12, S9.10
+
+**Traces:** FR-75, NFR-21, FR-54
+
+## Epic E16: Run api-gateway-service on Kubernetes
+
+**Goal:** Remove SQS, adopt the publish workflow, build the thin chart with the ADR 0028 invariants as tests, add TLS passthrough with PROXY protocol v2, certificate reload, ServiceAccount-token route registration and the idempotent bootstrap Job, and measure capacity.
+
+- **Owning repository:** `api-gateway-service`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P2 (stories in P2, P3)
+- **Depends on:** E2, E3, E5, E6, E7, E26
+- **GitHub issue:** `VilnaCRM-Org/api-gateway-service#29`
+- **FR and NFR coverage:** FR-21, FR-49, FR-57, FR-73, NFR-5, NFR-21
+- **Stories:** 12 (37 planned engineer-days)
+
+### S16.1 Remove SQS and `AWS_REGION`
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want SQS, its probe and the `AWS_REGION` requirement removed (template first or directly), so that the gateway has no AWS dependency.
+
+**Acceptance criteria:**
+
+- **Given** the gateway, **When** started with no AWS variables, **Then** it starts and is ready
+- **Given** an AWS crate in the dependency tree, **When** the gate runs, **Then** CI fails
+
+**Verification:** cargo test; grep gate
+
+**Depends on:** none
+
+**Traces:** FR-57
+
+### S16.2 Adopt `service-publish.yml`
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want the gateway publishing by digest with signatures instead of the `0.1.0` tag, so that images and charts are signed and pinned.
+
+**Acceptance criteria:**
+
+- **Given** a main push, **When** the workflow runs, **Then** the digest verifies with both signatures
+- **Given** a hand-pushed tag, **When** admission runs, **Then** it is rejected
+
+**Verification:** Workflow run; admission fixture
+
+**Depends on:** S6.3
+
+**Traces:** FR-57
+
+### S16.3 Thin chart and the ADR 0028 invariants as tests
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want `deploy/kubernetes/*.yaml` converted to the thin chart with the invariants as helm-unittest tests using the single-AZ values, so that the safety properties survive the move.
+
+**Acceptance criteria:**
+
+- **Given** prod values, **When** rendered, **Then** 2 replicas, hostname spread with `ScheduleAnyway`, `READINESS_AZ_FLOOR=1` and no node-pool selector are present
+- **Given** a `minDomains: 3` in values, **When** tests run, **Then** they fail
+
+**Verification:** helm-unittest
+
+**Depends on:** S7.11, S16.1
+
+**Traces:** FR-57
+
+### S16.4 Platform YAML moved out and mesh listener dropped
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want Strimzi, Valkey, Loki and Alloy YAML moved out of the repository, topics and users kept, the mesh listener dropped, so that the repository holds only the gateway's own deployment.
+
+**Acceptance criteria:**
+
+- **Given** the repository, **When** searched, **Then** no Strimzi, Loki or Alloy manifest remains
+- **Given** a NetworkPolicy replacing the mesh, **When** tested, **Then** an unlisted flow is denied
+
+**Verification:** Repo grep; k3d denial test
+
+**Depends on:** S16.3, S27.4
+
+**Traces:** FR-57
+
+### S16.5 PROXY protocol v2 acceptance
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want the gateway accepting PROXY protocol v2 and taking the client address from it, so that the gateway sees real client addresses behind TLS passthrough.
+
+**Acceptance criteria:**
+
+- **Given** a PROXY v2 header, **When** a request arrives, **Then** the logged client address is the header's
+- **Given** a connection without the header on the passthrough port, **When** it arrives, **Then** it is rejected
+
+**Verification:** cargo test; edge integration test
+
+**Depends on:** S16.1, S26.5
+
+**Traces:** FR-21, FR-57
+
+### S16.6 Certificate mount and reload on renewal
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the gateway mounting the cert-manager Certificate and reloading it on renewal without restart, so that renewals cause no outage.
+
+**Acceptance criteria:**
+
+- **Given** a renewed certificate, **When** the file changes, **Then** new connections get it with no restart
+- **Given** a malformed certificate file, **When** reloaded, **Then** the old certificate stays active and an error is logged
+
+**Verification:** cargo test; kind test with a short-lived certificate
+
+**Depends on:** S16.1
+
+**Traces:** FR-21
+
+### S16.7 ServiceAccount-token route registration
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want management-API acceptance of a gateway-trusted projected ServiceAccount token validated by TokenReview, with the SealedSecret fallback, so that route registration needs no hand-minted credentials.
+
+**Acceptance criteria:**
+
+- **Given** an allowed ServiceAccount, **When** the route Job calls the API, **Then** routes apply and a repeat is a no-op
+- **Given** a ServiceAccount not on the allowed list, **When** it calls, **Then** it is denied
+
+**Verification:** cargo test; kind test
+
+**Depends on:** S16.1, S7.7
+
+**Traces:** FR-49
+
+### S16.8 `iam-bootstrap`, PreSync migrate and direct database
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want an always-enabled idempotent `iam-bootstrap` hook with `bootstrap.adminUserId`, a PreSync `service migrate` and the gateway's direct session-mode database connection, so that the gateway comes up configured from git.
+
+**Acceptance criteria:**
+
+- **Given** a fresh database, **When** the hooks run, **Then** the admin and principals exist and a second run changes nothing
+- **Given** a migration that is not additive, **When** reviewed, **Then** it is rejected (N and N-1 share the topic format)
+
+**Verification:** cargo test; kind test
+
+**Depends on:** S16.3, S2.4
+
+**Traces:** FR-49, FR-57
+
+### S16.9 Drain, grace period and rolling restart under load
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want `service drain` as preStop, a grace period of at least 120 seconds and a rolling-restart-under-load test, so that releases lose no accepted request.
+
+**Acceptance criteria:**
+
+- **Given** steady load, **When** a rolling restart runs, **Then** no accepted request is lost
+- **Given** a grace period below 120 seconds, **When** the chart test runs, **Then** it fails
+
+**Verification:** k6 harness of S7.12; helm-unittest
+
+**Depends on:** S16.8, S7.12
+
+**Traces:** NFR-5, FR-57
+
+### S16.10 ADR 0028 amendment and capacity measurement
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want the ADR 0028 amendment for single AZ and capacity measured on test then prod before exposure, with a p95 budget alert, so that sizing rests on measurement.
+
+**Acceptance criteria:**
+
+- **Given** the test node, **When** the load test runs, **Then** requests are set from the measurement and the p95 budget is stored in the alert rules
+- **Given** prod with different capacity, **When** re-measured, **Then** values are adjusted before exposure
+
+**Verification:** k6 on test and prod
+
+**Depends on:** S16.9
+
+**Traces:** FR-57, NFR-21
+
+### S16.11 TLS passthrough on prod with the real client address
+
+**Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want an end-to-end check on prod that `api.<domain>` serves the gateway's own certificate and the gateway sees the client address, so that P2 entry criterion R25 is cleared.
+
+**Acceptance criteria:**
+
+- **Given** prod, **When** a client calls `api.<domain>`, **Then** the gateway log shows the client address and the certificate chain is the gateway's
+- **Given** PROXY v2 or certificate reload missing, **When** the check runs, **Then** P2 entry is blocked and the edge fallback ADR is used
+
+**Verification:** Prod probe; record
+
+**Depends on:** S16.5, S16.6, S3.7, S3.2
+
+**Traces:** FR-21, FR-57
+
+### S16.12 RDS dump and restore branch (A1-false)
+
+**Repository:** `api-gateway-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch are human)
+
+As an SRE, I want a rehearsed dump and restore for a found RDS store with counts and checksums, so that a live gateway store can move inside a short freeze.
+
+**Acceptance criteria:**
+
+- **Given** a restored snapshot copy, **When** `pg_dump` and `pg_restore` run, **Then** counts and checksums match and the freeze is 15 minutes or less
+- **Given** a freeze over 15 minutes, **When** measured, **Then** the route is rolled back
+
+**Verification:** Rehearsal. Conditional on A1-false.
+
+**Depends on:** S16.8, S30.3
+
+**Traces:** FR-73
+
+## Epic E17: Move notification-service onto the library chart and Rollouts
+
+**Goal:** Move the pilot service onto `vilna-service`, declare its topic and Kafka user, convert it to a canary Rollout, prove zero-downtime restarts and capacity, and promote it by git. All changes are coordinated with the session that owns notification-service pull requests.
+
+- **Owning repository:** `notification-service`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P2
+- **Depends on:** E5, E6, E7, E8, E12, E16
+- **GitHub issue:** `not yet opened - coordinate with owning session`
+- **FR and NFR coverage:** FR-25, FR-43, FR-56, NFR-5, NFR-21
+- **Stories:** 9 (20 planned engineer-days)
+
+### S17.1 Coordination with the owning session
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 1 day · **Human-only:** yes (coordination with the owning session and the user's go-ahead)
+
+As a product owner, I want a recorded handshake with the session that owns notification-service pull requests, so that no change collides with that session's work.
+
+**Acceptance criteria:**
+
+- **Given** the plan, **When** shared with the owning session, **Then** it acknowledges which PRs it keeps and which it hands over
+- **Given** no acknowledgement, **When** a notification-service PR is about to open, **Then** it is not opened
+
+**Verification:** Recorded message exchange
+
+**Depends on:** none
+
+**Traces:** FR-56
+
+### S17.2 Protected lint-rule change for chart templates
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 1 day · **Human-only:** yes (protected configuration only a maintainer edits)
+
+As a maintainer, I want one ignore rule for `deploy/chart/templates/**` in the protected lint configuration of each template and of notification-service, so that templates can be named `*.yaml`.
+
+**Acceptance criteria:**
+
+- **Given** the rule PR, **When** a maintainer adds the approval label, **Then** it merges
+- **Given** an agent editing the protected configuration, **When** it is attempted, **Then** it is escalated and not edited
+
+**Verification:** PR with approval label
+
+**Depends on:** S17.1
+
+**Traces:** FR-43
+
+### S17.3 Topic `notifications` and the Kafka user
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the topic `notifications` (1 partition, RF 1) and a SCRAM user with Read on `iam.events.v1` and group `notification-history` and Read, Write, Describe on `notifications`, so that the service has exactly the access ADR 0030 needs.
+
+**Acceptance criteria:**
+
+- **Given** the provision Job, **When** it runs twice, **Then** it makes no change
+- **Given** the user writing to another prefix, **When** it tries, **Then** it is denied
+
+**Verification:** kind test
+
+**Depends on:** S17.1, S7.6, S27.4
+
+**Traces:** FR-56
+
+### S17.4 Chart on `vilna-service`
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the chart on the library chart with `values-local`, `values-test`, `values-prod`, `release.yaml` and a Tilt fragment, with `*.yaml.txt` templates renamed after the lint rule, so that the pilot proves the library chart.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** it passes the admission fixtures for test and prod
+- **Given** `*.yaml.txt` files after the rule, **When** CI runs, **Then** it fails if any remain
+
+**Verification:** helm-unittest; render
+
+**Depends on:** S17.2, S7.11, S12.4
+
+**Traces:** FR-56, FR-43
+
+### S17.5 Canary Rollout
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want the Deployment converted to a Rollout with canary 25, 50, 100 by replica ratio, analysis between steps, slow scale-down and a 60 second preStop and grace budget, so that releases are safe and reversible.
+
+**Acceptance criteria:**
+
+- **Given** a good revision, **When** promoted, **Then** all steps pass
+- **Given** a bad revision, **When** analysed, **Then** it aborts to stable
+
+**Verification:** kind and test run
+
+**Depends on:** S17.4, S8.9
+
+**Traces:** FR-56, FR-43, NFR-5
+
+### S17.6 Rolling restart under load and capacity
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want the rolling-restart-under-load test and a capacity measurement on the test node with a p95 budget, so that no events are lost and sizing is measured.
+
+**Acceptance criteria:**
+
+- **Given** steady load, **When** restarted, **Then** no events are lost
+- **Given** the capacity limit, **When** measured, **Then** it is recorded (issue 23) and a p95 budget alert is stored
+
+**Verification:** k6; recorded measurement
+
+**Depends on:** S17.5, S7.12
+
+**Traces:** NFR-5, NFR-21, FR-56
+
+### S17.7 SSE idle timeout and reconnect
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want an SSE idle timeout longer than the heartbeat and `Last-Event-ID` reconnect through the edge, so that streams survive canaries.
+
+**Acceptance criteria:**
+
+- **Given** a client, **When** two heartbeats pass, **Then** it stays connected
+- **Given** a canary step dropping the connection, **When** the client reconnects, **Then** it resumes from `Last-Event-ID`
+
+**Verification:** Playwright or k6 SSE test
+
+**Depends on:** S17.5, S3.1
+
+**Traces:** FR-25, FR-43
+
+### S17.8 Route registration and prod promotion
+
+**Repository:** `notification-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want the route registered by the route Job, e2e (issue 25) green and promotion to prod by ref, so that the pilot reaches prod through git only.
+
+**Acceptance criteria:**
+
+- **Given** a promoted revision, **When** the route Job runs, **Then** the route registers and the CRM can subscribe through `api.<domain>`
+- **Given** a failed e2e, **When** promotion runs, **Then** nothing is promoted
+
+**Verification:** e2e on test; promotion record
+
+**Depends on:** S17.6, S16.7, S8.5
+
+**Traces:** FR-56
+
+### S17.9 P2 rehearsal on real prod: abort, reset, block, hold
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (a human closes the `hold-prod` issue)
+
+As an SRE, I want abort, reset, block and hold exercised on real prod with the pilots and the App moving the ref, so that the release mechanics are proven before a user exists.
+
+**Acceptance criteria:**
+
+- **Given** a deliberately bad pilot revision, **When** promoted to prod, **Then** analysis fails, prod aborts, the ref resets in under 3 minutes and the next scheduled run does not re-promote it
+- **Given** the previous tag missing, **When** a manual rollback is dispatched, **Then** it fails clearly and `deploy/prod` is unchanged
+
+**Verification:** Recorded rehearsal on prod (belongs to E8; run with the E16 and E17 pilots)
+
+**Depends on:** S8.8, S17.6, S16.9
+
+**Traces:** FR-47, NFR-1, NFR-20, NFR-17
+
+## Epic E18: Serve crm from Kubernetes with static-web-server
+
+**Goal:** Package the SPA as a read-only static-web-server image, move flags to OpenFeature, and switch the live site by DNS after the in-cluster canary and the asset check pass.
+
+- **Owning repository:** `crm`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P4
+- **Depends on:** E3, E7, E8, E14, E24, E28
+- **GitHub issue:** `VilnaCRM-Org/crm#417`
+- **FR and NFR coverage:** FR-22, FR-25, FR-60, FR-74, FR-75
+- **Stories:** 6 (15 planned engineer-days)
+
+### S18.1 static-web-server image with runtime config
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the SPA packaged on static-web-server with an init container rendering `index.html` and `serve.json` into an emptyDir and a read-only root, so that one digest runs in test and prod.
+
+**Acceptance criteria:**
+
+- **Given** the image, **When** run with a read-only root, **Then** it serves the site
+- **Given** a missing runtime variable, **When** the init container runs, **Then** it fails clearly
+
+**Verification:** Container test; Playwright
+
+**Depends on:** S7.8, S24.1
+
+**Traces:** FR-60
+
+### S18.2 CSP, header variables and sandbox workflows
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want localhost removed from the prod CSP, `REACT_APP_CONTINUOUS_DEPLOYMENT_HEADER_*` removed and the sandbox workflows removed (D3), so that no legacy delivery code remains in crm.
+
+**Acceptance criteria:**
+
+- **Given** the prod CSP, **When** linted, **Then** no localhost appears
+- **Given** a sandbox workflow, **When** the repository is scanned, **Then** none exists
+
+**Verification:** Header lint; grep
+
+**Depends on:** S18.1, S30.6
+
+**Traces:** FR-60
+
+### S18.3 OpenFeature web SDK and caller-side ladder
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the OpenFeature web SDK with the GO Feature Flag web provider replacing GrowthBook and one flags endpoint setting, so that backend exposure is decided in the caller.
+
+**Acceptance criteria:**
+
+- **Given** the flags endpoint, **When** the flag is on for the QA cohort, **Then** the SPA calls the user-service route
+- **Given** the relay unreachable, **When** the SPA starts, **Then** defaults (off) apply and the SPA still loads
+
+**Verification:** Jest; Playwright
+
+**Depends on:** S18.1, S9.6, S28.5
+
+**Traces:** FR-60, FR-75
+
+### S18.4 Chart, `HTTPRoute` and SSE through the edge
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the chart with an HTTPRoute for `app.<domain>`, a Tilt fragment and an SSE idle timeout above the heartbeat, so that crm is served by the platform.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** it passes admission fixtures, and an HTTPRoute pointing at a missing Service fails the render test
+- **Given** a stream across two heartbeats, **When** it runs, **Then** it stays connected
+
+**Verification:** helm-unittest; Playwright
+
+**Depends on:** S18.1, S3.10
+
+**Traces:** FR-22, FR-25
+
+### S18.5 Parallel host and asset check
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** yes (the test-zone switch is approved and run by a human) · **Lane:** Pulumi single writer
+
+As a release manager, I want the in-cluster Rollout reachable on `app-k8s.<domain>` and an asset check that every hashed asset of the CloudFront `index.html` returns 200 from the in-cluster origin, with k6 probes, so that the switch has evidence.
+
+**Acceptance criteria:**
+
+- **Given** both origins, **When** the asset check runs, **Then** every asset returns 200 from the cluster
+- **Given** a missing hashed asset, **When** the check runs, **Then** the switch is blocked
+- **Given** the crm Rollout in test, **When** the test-zone `app` record is switched to the edge and back with the change of S3.11 before any prod switch, **Then** k6 probes show zero failed requests (FR-74 test-zone rehearsal)
+
+**Verification:** Asset check script (Python helper); k6; test-zone switch record
+
+**Depends on:** S18.4, S3.11, S3.12
+
+**Traces:** FR-74
+
+### S18.6 crm DNS switch and 14-day soak
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** yes (prod DNS switch approval and run) · **Lane:** Pulumi single writer
+
+As a product owner, I want one previewed Pulumi change replacing the CloudFront alias with the edge multivalue A records and disabling the old deploy action, with rollback as the reverse change, so that the live site moves with zero failed requests.
+
+**Acceptance criteria:**
+
+- **Given** the approved preview, **When** applied, **Then** k6 probes show no failures and the 14-day soak starts
+- **Given** an SLO breach in the soak, **When** detected, **Then** the same change in reverse points the record back at CloudFront
+
+**Verification:** Pulumi preview; k6; rollback rehearsal of S3.11
+
+**Depends on:** S18.5, S3.11, S14.13
+
+**Traces:** FR-74
+
+## Epic E19: Serve website from Kubernetes with static-web-server
+
+**Goal:** Add the runtime-config seam, generate the static-web-server configuration from one source, re-point the header lints, and switch the live site by DNS on the crm pattern.
+
+- **Owning repository:** `website`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P4
+- **Depends on:** E3, E7, E18
+- **GitHub issue:** `VilnaCRM-Org/website#546`
+- **FR and NFR coverage:** FR-22, FR-54, FR-61, FR-74
+- **Stories:** 6 (10 planned engineer-days)
+
+### S19.1 Runtime-config seam
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a runtime-config seam on the crm pattern, so that one digest runs in test and prod.
+
+**Acceptance criteria:**
+
+- **Given** one image, **When** run with test and prod config, **Then** it serves each correctly
+- **Given** a build-time environment variable in the bundle, **When** the check runs, **Then** it fails
+
+**Verification:** Jest; Playwright
+
+**Depends on:** S18.1
+
+**Traces:** FR-61
+
+### S19.2 Fix `*.localhost` for local
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want the website working on `*.localhost`, so that local development matches the platform.
+
+**Acceptance criteria:**
+
+- **Given** local start, **When** `website.localhost` is opened, **Then** the site loads
+- **Given** a hard-coded domain, **When** the lint runs, **Then** it fails
+
+**Verification:** Playwright
+
+**Depends on:** S19.1, S10.3
+
+**Traces:** FR-61
+
+### S19.3 Generate server config from one source
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want static-web-server configuration (redirects, rewrites, security headers, cache classes) generated from `config/routes.json` and `config/security-headers.json`, so that CloudFront Functions can be retired.
+
+**Acceptance criteria:**
+
+- **Given** the sources, **When** the generator runs, **Then** the config is produced deterministically
+- **Given** a hand edit to the generated file, **When** CI runs, **Then** it fails
+
+**Verification:** Generator tests
+
+**Depends on:** S19.1
+
+**Traces:** FR-61
+
+### S19.4 Re-point `verify-edge-allowlist` and `lint-headers`
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want the two lints reading the generated configuration, so that header checks still guard the site.
+
+**Acceptance criteria:**
+
+- **Given** a valid config, **When** the lints run, **Then** they pass
+- **Given** a missing security header, **When** linted, **Then** they fail
+
+**Verification:** make lint targets
+
+**Depends on:** S19.3
+
+**Traces:** FR-61
+
+### S19.5 Chart, apex and `www` routes, uptime check
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the chart with HTTPRoutes for apex and `www` and the scheduled uptime check kept out of cluster, so that website is served by the platform.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** it passes admission fixtures
+- **Given** the uptime check failing, **When** it runs, **Then** an alert is raised
+
+**Verification:** helm-unittest; check run
+
+**Depends on:** S19.3, S3.10
+
+**Traces:** FR-22, FR-54
+
+### S19.6 website DNS switch
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (prod DNS switch approval and run) · **Lane:** Pulumi single writer
+
+As a product owner, I want the DNS switch on the crm pattern with asset check, parallel host, rollback and 14-day frozen rollback, so that the second live site moves safely.
+
+**Acceptance criteria:**
+
+- **Given** the approved preview, **When** applied, **Then** probes show no failures
+- **Given** a missing hashed asset, **When** checked, **Then** the switch is blocked
+- **Given** the website Rollout in test, **When** the test-zone apex and `www` records are switched and reverted before the prod switch, **Then** k6 probes show zero failed requests
+
+**Verification:** Pulumi preview; k6; test-zone switch record
+
+**Depends on:** S19.4, S19.5, S18.6, S3.11
+
+**Traces:** FR-74
+
+## Epic E20: Sign ui-toolkit releases and automate consumer bumps
+
+**Goal:** Publish cosign-signed release tarballs with provenance and bump pull requests for website and crm, without making ui-toolkit deployable.
+
+- **Owning repository:** `ui-toolkit`
+- **Contributing repositories:** `crm`, `website`
+- **Phase:** P4
+- **Depends on:** E6, E8
+- **GitHub issue:** `VilnaCRM-Org/ui-toolkit#211`
+- **FR and NFR coverage:** FR-62
+- **Stories:** 4 (8 planned engineer-days)
+
+### S20.1 Signed release tarball with provenance
+
+**Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+
+As a release manager, I want ui-toolkit releases that publish a cosign-signed tarball with provenance, so that consumers can verify what they install.
+
+**Acceptance criteria:**
+
+- **Given** a release, **When** published, **Then** the tarball verifies
+- **Given** an unsigned tarball, **When** the consumer check runs, **Then** it fails
+
+**Verification:** cosign verify in CI
+
+**Depends on:** S6.2
+
+**Traces:** FR-62
+
+### S20.2 Consumer verification step
+
+**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want website and crm verifying the signature before use, so that the chain is checked end to end.
+
+**Acceptance criteria:**
+
+- **Given** a signed release, **When** consumers install, **Then** verification passes
+- **Given** a tampered tarball, **When** consumers install, **Then** it fails
+
+**Verification:** CI in website and crm
+
+**Depends on:** S20.1
+
+**Traces:** FR-62
+
+### S20.3 Automated bump rule
+
+**Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a release manager, I want bump pull requests for website and crm, so that consumers stay current.
+
+**Acceptance criteria:**
+
+- **Given** a new release, **When** the rule runs, **Then** both consumers get a PR
+- **Given** a failing consumer build, **When** a bump PR opens, **Then** it is not merged
+
+**Verification:** Renovate dry run
+
+**Depends on:** S20.1
+
+**Traces:** FR-62
+
+### S20.4 Not deployable, not discovered
+
+**Repository:** `ui-toolkit` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want a check that ui-toolkit has no chart or discovery topic and that Storybook stays on GitHub Pages, so that it is never deployed by the platform.
+
+**Acceptance criteria:**
+
+- **Given** the ApplicationSet, **When** it scans, **Then** ui-toolkit is not discovered
+- **Given** a chart path added, **When** CI runs, **Then** it fails
+
+**Verification:** Fixture test
+
+**Depends on:** S8.1
+
+**Traces:** FR-62
+
+## Epic E21: P0 spike: Doctrine ORM on PostgreSQL
+
+**Goal:** Prove the ORM cases of strategy section 3.2 on a slice of each PHP service and confirm or correct the E32 and E33 estimates.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `user-service`, `core-service`
+- **Phase:** P0
+- **Depends on:** E0, E25
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#324`
+- **FR and NFR coverage:** FR-14, FR-65, FR-80
+- **Stories:** 6 (15 planned engineer-days)
+
+### S21.1 PostgreSQL 19 compose and CI slices for both PHP services
+
+**Repository:** `user-service` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want compose and CI of user-service and core-service on PostgreSQL 19, so that the ORM cases run on the target database.
+
+**Acceptance criteria:**
+
+- **Given** a slice branch of each service, **When** `make` starts the compose stack, **Then** PostgreSQL 19 is the database and the slice tests run against it
+- **Given** a MongoDB container still referenced by the slice, **When** CI runs, **Then** the job fails so that the slice cannot silently use the old store
+
+**Verification:** Compose smoke in CI of each service
+
+**Depends on:** none
+
+**Traces:** FR-65
+
+### S21.2 Partial unique index and TTL replacement
+
+**Repository:** `user-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the partial unique index on `normalizedEmail` and a replacement for the `PendingTwoFactor` TTL proven, so that the two MongoDB-only features have an ORM answer.
+
+**Acceptance criteria:**
+
+- **Given** two users with the same normalized email, **When** the second insert runs, **Then** the partial unique index rejects it only for non-deleted rows
+- **Given** a `PendingTwoFactor` row older than its lifetime, **When** the cleanup CronJob or the Valkey TTL path runs, **Then** the row is gone and a live row is untouched
+
+**Verification:** PHPUnit integration on PostgreSQL 19
+
+**Depends on:** S21.1
+
+**Traces:** FR-65
+
+### S21.3 Compare-and-swap, OAuth adapters and custom types
+
+**Repository:** `user-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want `UPDATE ... WHERE version = ?` conflict detection, two League OAuth adapters and the five custom types on the ORM, so that R4 (behaviour change) is checked early.
+
+**Acceptance criteria:**
+
+- **Given** two writers on one row, **When** both update with the same version, **Then** exactly one succeeds and zero updated rows is raised as the conflict
+- **Given** a ULID and a UUID custom type, **When** values round-trip through the ORM, **Then** they compare equal and a malformed value is rejected
+
+**Verification:** PHPUnit integration on PostgreSQL 19; Behat slice
+
+**Depends on:** S21.1
+
+**Traces:** FR-65
+
+### S21.4 UlidRangeFilter and cursor pagination
+
+**Repository:** `core-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the custom range filter and cursor pagination on `ulid` rewritten for the ORM on a core-service slice, so that the core-service estimate is confirmed.
+
+**Acceptance criteria:**
+
+- **Given** 1000 Customer rows, **When** a range filter with a cursor is requested, **Then** pages are stable and ordered by `ulid`
+- **Given** a malformed cursor, **When** the endpoint is called, **Then** it returns a 4xx problem response and never a 500
+
+**Verification:** PHPUnit and Behat on PostgreSQL 19
+
+**Depends on:** S21.1
+
+**Traces:** FR-65
+
+### S21.5 ORM paginator and prepared statements behind PgBouncer
+
+**Repository:** `user-service` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want the API Platform ORM paginator and prepared statements run through the Pooler in transaction mode, and one login blocked from another database, so that the Pooler choice (ADR-4) is proven with both PHP services.
+
+**Acceptance criteria:**
+
+- **Given** the Pooler in transaction mode, **When** both slices run their suites, **Then** prepared statements and pagination pass with no session state
+- **Given** the user-service login, **When** it connects to the `core` database, **Then** the connection is refused
+
+**Verification:** Slice suites through the Pooler of S25.3
+
+**Depends on:** S21.2, S21.3, S21.4, S25.3
+
+**Traces:** FR-65, FR-14
+
+### S21.6 E21 spike report and estimates
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (acceptance of the spike result and revised estimates)
+
+As a product owner, I want a spike report that lists every case as pass or fail and confirms or corrects the E33 (3 to 4 weeks) and E32 (2 to 3 weeks) estimates, so that the schedule risk R39 is known before P3 starts.
+
+**Acceptance criteria:**
+
+- **Given** the stories S21.2 to S21.5, **When** the report is written, **Then** each case has a result and the revised estimates are stated
+- **Given** an estimate that grows beyond the 17 to 20 week plan, **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
+
+**Verification:** Review by maintainers and the product owner
+
+**Depends on:** S21.5
+
+**Traces:** FR-65, FR-80
+
+## Epic E22: Database operations: restore drills and runbooks
+
+**Goal:** Run the manual restore drills in P1, automate the monthly restore drill from P3, and keep the PostgreSQL runbooks exercised.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1 (stories in P1, P2, P3)
+- **Depends on:** E2, E9
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#325`
+- **FR and NFR coverage:** FR-16, NFR-7, NFR-30
+- **Stories:** 4 (10 planned engineer-days)
+
+### S22.1 Manual PostgreSQL restore drill and measured RTO
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** yes (manual drill in P1)
+
+As an SRE, I want a runbook and a manual P1 drill that restores the latest backup into a scratch cluster and runs checks, so that the lost-volume RTO is measured, not assumed.
+
+**Acceptance criteria:**
+
+- **Given** the latest backup, **When** restored to a scratch cluster, **Then** row counts, checksums and a smoke query per service database pass and the RTO is recorded
+- **Given** checksums that differ, **When** the drill runs, **Then** it fails and the issue lists the diff
+
+**Verification:** Manual drill record
+
+**Depends on:** S2.5
+
+**Traces:** FR-16, NFR-7, NFR-30
+
+### S22.2 Drill check script
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want a script that counts rows, compares checksums and runs a smoke query for each database, so that drills are comparable.
+
+**Acceptance criteria:**
+
+- **Given** two clusters, **When** the script runs, **Then** it prints per-database results
+- **Given** an unreachable database, **When** it runs, **Then** it exits non-zero
+
+**Verification:** Python helper tests (100 percent branch coverage)
+
+**Depends on:** S2.3
+
+**Traces:** FR-16
+
+### S22.3 Monthly `databases/restore-drill` CronJob
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a monthly CronJob that runs the drill in prod and reports to alert-bridge, so that restores are proven every month.
+
+**Acceptance criteria:**
+
+- **Given** the schedule, **When** it fires, **Then** a scratch cluster restores, the checks pass and the cluster is deleted
+- **Given** a failed drill, **When** reported, **Then** an issue opens and agents are paged
+
+**Verification:** kind run; failed-drill alert test
+
+**Depends on:** S22.2, S9.11, S22.1
+
+**Traces:** FR-16
+
+### S22.4 Runbook inventory
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want runbooks for node loss, etcd restore, sealing key custody and rotation, client install, PostgreSQL restore, Kafka restore, DNS switch rollback, teardown and break-glass access, so that runbooks exist and were exercised before they are needed.
+
+**Acceptance criteria:**
+
+- **Given** `docs/runbooks`, **When** the index check runs, **Then** every runbook of the list exists with a drill date
+- **Given** a runbook never exercised, **When** the check runs, **Then** it is reported
+
+**Verification:** Link and date check (Python helper)
+
+**Depends on:** S22.1
+
+**Traces:** NFR-30
+
+## Epic E23: Portability and client distribution
+
+**Goal:** Prove the umbrella chart installs on kind and k3d in every platform PR, publish the licence table and the client values guide, and ship the etcd and sealing-key runbooks.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1 (stories in P1, P2)
+- **Depends on:** E6, E7, E29
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#326`
+- **FR and NFR coverage:** FR-42, FR-78, NFR-24, NFR-30, NFR-31
+- **Stories:** 6 (13 planned engineer-days)
+
+### S23.1 `platform-ci.yml` installs on kind and k3d
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want a CI workflow that installs the umbrella chart on kind with an enforcing CNI and an enforcing CNPG and on k3d, so that portability is proven on every platform PR.
+
+**Acceptance criteria:**
+
+- **Given** a platform PR, **When** the workflow runs, **Then** the umbrella chart installs on both clusters
+- **Given** a CNI that does not enforce NetworkPolicy, **When** the workflow runs, **Then** the denial test fails and tells clients to use Calico or Cilium
+
+**Verification:** CI
+
+**Depends on:** S7.9, S7.10
+
+**Traces:** FR-78, NFR-24
+
+### S23.2 Denial, provision and flag evaluation tests
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want tests in the same workflow that a denied connection fails, `kafka-provision` runs twice with no change and a flag evaluates through the relay, so that client installs behave like ours.
+
+**Acceptance criteria:**
+
+- **Given** the installed chart, **When** the tests run, **Then** all three pass
+- **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
+
+**Verification:** CI
+
+**Depends on:** S23.1, S27.4, S9.6
+
+**Traces:** FR-78
+
+### S23.3 Licence table and SBOM per release
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** yes (licence review approval)
+
+As a security reviewer, I want a licence table generated with each release together with the SBOM and a block on non-OSI or AGPL items in the default bundle, so that clients see what they receive.
+
+**Acceptance criteria:**
+
+- **Given** a release, **When** it is cut, **Then** the licence table and SBOM are attached
+- **Given** an AGPL component in the default bundle, **When** CI runs, **Then** it fails
+
+**Verification:** Generator tests
+
+**Depends on:** S4.7, S6.2
+
+**Traces:** NFR-31, FR-78
+
+### S23.4 Client values guide and on-prem checklist
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a tech writer, I want a values guide with the on-prem checklist, SeaweedFS as the default client backup store and the switches documented, so that a client can install without us.
+
+**Acceptance criteria:**
+
+- **Given** a clean cluster, **When** the guide is followed, **Then** the platform installs
+- **Given** a switch missing from the guide, **When** the doc check runs, **Then** it fails
+
+**Verification:** Doc lint; guided install on k3d
+
+**Depends on:** S7.10, S23.1
+
+**Traces:** FR-78, FR-42
+
+### S23.5 Client bundle runbooks and no AWS SDK
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want the client bundle with the etcd restore and sealing key runbooks, no Pulumi, and a grep gate for the AWS SDK in services, so that the bundle is self-contained.
+
+**Acceptance criteria:**
+
+- **Given** the bundle, **When** listed, **Then** both runbooks are present and no Pulumi file is
+- **Given** an AWS SDK in a service dependency list, **When** the gate runs, **Then** it fails
+
+**Verification:** Bundle listing test; grep gate
+
+**Depends on:** S23.4, S29.2
+
+**Traces:** NFR-24, NFR-30, FR-78
+
+### S23.6 Offline signature verification guide
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a security reviewer, I want a guide and a test for offline verification with the key authority, so that air-gapped clients can verify.
+
+**Acceptance criteria:**
+
+- **Given** a mirror registry, **When** verification runs offline, **Then** it passes
+- **Given** a tampered image, **When** verified, **Then** it fails
+
+**Verification:** Offline test
+
+**Depends on:** S6.8
+
+**Traces:** FR-78
+
+## Epic E24: arm64: multi-arch images and base-image verification
+
+**Goal:** Verify every base image on arm64 in P0 and keep the multi-arch build and smoke matrix green in the publish workflow and both templates.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `rust-service-template`, `php-service-template`
+- **Phase:** P0 (stories in P0, P1, P2, P3)
+- **Depends on:** E0, E10, E13
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#327`
+- **FR and NFR coverage:** FR-39, FR-63, FR-64, NFR-25
+- **Stories:** 5 (8 planned engineer-days)
+
+### S24.1 arm64 verification of every base image
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want FrankenPHP with `ext-rdkafka`, the Rust images, the Node images and static-web-server verified on arm64, so that multi-arch publishing is known to work before P1.
+
+**Acceptance criteria:**
+
+- **Given** each base image, **When** it is built and smoke-tested on an arm64 runner, **Then** it starts, passes its health check and loads its native extension
+- **Given** an image without an arm64 manifest, **When** the check runs, **Then** it fails and names the image
+
+**Verification:** arm64 CI matrix or Graviton scratch node
+
+**Depends on:** none
+
+**Traces:** FR-39, NFR-25
+
+### S24.2 Multi-arch matrix and smoke test in the publish workflow
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the publish workflow's amd64 and arm64 build matrix with a smoke test per architecture, so that every published image is multi-arch.
+
+**Acceptance criteria:**
+
+- **Given** a service build, **When** `service-publish.yml` runs, **Then** both manifests exist under one digest and both smoke tests pass
+- **Given** an arm64 smoke failure, **When** the workflow finishes, **Then** nothing is pushed or signed
+
+**Verification:** Workflow test repository run
+
+**Depends on:** S6.1
+
+**Traces:** FR-39, NFR-25
+
+### S24.3 Rust template multi-arch
+
+**Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want rust-service-template building multi-arch images, so that generated Rust services are multi-arch by default.
+
+**Acceptance criteria:**
+
+- **Given** the template, **When** its publish workflow runs, **Then** amd64 and arm64 images are produced
+- **Given** a dependency that needs a C library missing on arm64, **When** the build runs, **Then** it fails in CI before any push
+
+**Verification:** Template CI run
+
+**Depends on:** S24.2, S12.5
+
+**Traces:** FR-63
+
+### S24.4 PHP template multi-arch
+
+**Repository:** `php-service-template` · **Phase:** P3 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want php-service-template building multi-arch FrankenPHP images with `ext-rdkafka`, so that generated PHP services are multi-arch by default.
+
+**Acceptance criteria:**
+
+- **Given** the template, **When** its publish workflow runs, **Then** amd64 and arm64 images are produced with `ext-rdkafka` loaded
+- **Given** `ext-rdkafka` failing to build on arm64, **When** CI runs, **Then** the build fails and blocks the release
+
+**Verification:** Template CI run
+
+**Depends on:** S24.2, S13.4
+
+**Traces:** FR-64
+
+### S24.5 Local k3d on amd64 and arm64 hosts
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a service developer, I want the local environment to run on both host architectures, so that developers on either architecture reach `crm.localhost`.
+
+**Acceptance criteria:**
+
+- **Given** an arm64 and an amd64 host, **When** the local start command runs, **Then** all images start natively
+- **Given** an image without the host architecture, **When** Tilt builds, **Then** Tilt reports the image and does not fall back silently to emulation
+
+**Verification:** Two-architecture CI job for local start
+
+**Depends on:** S10.1, S24.2
+
+**Traces:** NFR-25
+
+## Epic E25: P0 spike: CloudNativePG cluster `pg` on PostgreSQL 19
+
+**Goal:** Prove the cluster settings, login isolation, the Pooler in transaction mode, the gateway's direct session-mode connection and the PostgreSQL 19 gate, and record the connection sizing.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P0
+- **Depends on:** E0
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#328`
+- **FR and NFR coverage:** FR-12 to FR-14, FR-17, FR-80, NFR-15
+- **Stories:** 6 (11 planned engineer-days)
+
+### S25.1 CloudNativePG cluster `pg` on PostgreSQL 19
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a scratch cluster `pg` on PostgreSQL 19 with `io_method = worker`, data checksums and `shared_buffers` at 25 percent of the limit, so that the cluster settings of the plan are proven before they reach the add-on.
+
+**Acceptance criteria:**
+
+- **Given** CloudNativePG 1.31 on a k3d or scratch k3s node, **When** the cluster is applied, **Then** `SHOW data_checksums` returns `on` and `io_method` is `worker`
+- **Given** a PostgreSQL image pinned by a floating tag, **When** the spike validation runs, **Then** it fails and requires the full tag
+
+**Verification:** kind or k3d run; SQL checks scripted in a Python helper
+
+**Depends on:** S0.1
+
+**Traces:** FR-12
+
+### S25.2 Login isolation per database
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want one login per database with `CONNECT` revoked from `PUBLIC`, so that no service can read another service's data.
+
+**Acceptance criteria:**
+
+- **Given** databases `core`, `users` and `gateway` with one login each, **When** each login connects to the other two, **Then** every connection is refused
+- **Given** a request to hand a superuser password to a service, **When** the Secret templates are rendered, **Then** no superuser Secret is copied to any service namespace
+
+**Verification:** Isolation test script run in the spike cluster
+
+**Depends on:** S25.1
+
+**Traces:** FR-13, NFR-15
+
+### S25.3 Pooler in transaction mode and the gateway's direct session
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a Pooler in transaction mode for the PHP services and a direct session-mode connection for the gateway, so that advisory locks and `LISTEN`/`NOTIFY` keep working for the gateway while PHP services pool.
+
+**Acceptance criteria:**
+
+- **Given** the gateway on a direct connection, **When** it takes an advisory lock and receives a `NOTIFY`, **Then** both work
+- **Given** the gateway pointed at the Pooler, **When** the same test runs, **Then** it fails, which proves the direct-connection requirement
+
+**Verification:** psql scripted tests; Pooler config diff
+
+**Depends on:** S25.1
+
+**Traces:** FR-14
+
+### S25.4 Connection sizing
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want `max_connections` and pool sizes derived for the single instance, so that open question OQ-CONN is answered with measurement.
+
+**Acceptance criteria:**
+
+- **Given** the three services and their expected replicas, **When** the sizing worksheet runs, **Then** it outputs `max_connections`, pool sizes per service and the memory they cost
+- **Given** a worksheet total above the instance limit, **When** the check runs, **Then** it fails and names the service to shrink
+
+**Verification:** Worksheet script tests; load with pgbench
+
+**Depends on:** S25.3
+
+**Traces:** FR-12
+
+### S25.5 PostgreSQL 19 gate and the 18 fallback
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want PostgreSQL 19 in local, CI and test, with the prod gate (19.1 and CNPG 1.31 stable) and the PostgreSQL 18 plus `pg_upgrade` fallback written down, so that risk R40 has a decision rule before prod data moves.
+
+**Acceptance criteria:**
+
+- **Given** compose and CI files of the services, **When** the spike is accepted, **Then** they reference PostgreSQL 19 and CloudNativePG 1.31
+- **Given** the gate not met at the start of P3, **When** the decision is recorded, **Then** prod starts on PostgreSQL 18 and the in-place `pg_upgrade` step is a listed later story
+
+**Verification:** File grep gate in CI; decision record
+
+**Depends on:** S25.1
+
+**Traces:** FR-17
+
+### S25.6 E25 spike record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+
+As a maintainer, I want the E25 results and chosen settings recorded, so that P0 exit can cite them.
+
+**Acceptance criteria:**
+
+- **Given** stories S25.1 to S25.5, **When** the record is written, **Then** it lists each case as pass or fail with the chosen Pooler settings and connection sizes
+- **Given** a failed case, **When** the record is reviewed, **Then** a fallback is named, or the product owner is asked
+
+**Verification:** Review by maintainers
+
+**Depends on:** S25.2, S25.3, S25.4, S25.5
+
+**Traces:** FR-80
+
+## Epic E26: P0 spike: edge gateway
+
+**Goal:** Evaluate agentgateway, then Traefik, then Envoy Gateway against the edge criteria and record the choice as an ADR.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `api-gateway-service`
+- **Phase:** P0
+- **Depends on:** E0
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#329`
+- **FR and NFR coverage:** FR-19, FR-21, FR-25, FR-80
+- **Stories:** 5 (11 planned engineer-days)
+
+### S26.1 agentgateway matrix: weights, passthrough, PROXY v2
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want agentgateway tested for HTTPRoute weights drivable by the Argo Rollouts Gateway API plugin, TLSRoute passthrough and PROXY protocol v2 upstream, so that the first-choice edge is judged on the blocking criteria.
+
+**Acceptance criteria:**
+
+- **Given** a k3d cluster with agentgateway, **When** a Rollout shifts weights 25, 50, 100, **Then** traffic splits accordingly
+- **Given** a TLS passthrough route with PROXY v2, **When** a client connects, **Then** the backend sees the real client address, and a missing PROXY header fails the check
+
+**Verification:** k3d conformance harness (Python helper)
+
+**Depends on:** none
+
+**Traces:** FR-19, FR-21
+
+### S26.2 agentgateway matrix: SSE, rate limit, arm64, conformance
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want agentgateway tested for SSE idle timeouts, a local rate limit, arm64 images and Gateway API conformance level, so that the remaining criteria are recorded.
+
+**Acceptance criteria:**
+
+- **Given** an SSE stream with a 15 second heartbeat, **When** it runs across two heartbeats through the edge, **Then** it stays connected
+- **Given** an idle timeout below the heartbeat, **When** the stream runs, **Then** it drops, which proves the timeout is configurable
+
+**Verification:** k3d harness; arm64 image pull on a Graviton node
+
+**Depends on:** S26.1
+
+**Traces:** FR-19, FR-25
+
+### S26.3 Traefik matrix
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the same matrix run for Traefik if agentgateway fails any blocking criterion, so that the ordered fallback is evaluated.
+
+**Acceptance criteria:**
+
+- **Given** a failed criterion in S26.1 or S26.2, **When** Traefik is tested, **Then** each criterion has a result
+- **Given** agentgateway passing everything, **When** the story is reached, **Then** it is closed as not needed with the reason recorded
+
+**Verification:** Same harness
+
+**Depends on:** S26.2
+
+**Traces:** FR-19
+
+### S26.4 Envoy Gateway matrix
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the matrix run for Envoy Gateway only if both other candidates fail, so that the last fallback is evaluated.
+
+**Acceptance criteria:**
+
+- **Given** both earlier candidates failing a blocking criterion, **When** Envoy Gateway is tested, **Then** each criterion has a result
+- **Given** an earlier candidate passing, **When** the story is reached, **Then** it is closed as not needed
+
+**Verification:** Same harness
+
+**Depends on:** S26.3
+
+**Traces:** FR-19
+
+### S26.5 Edge ADR and gateway feature list
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (the edge ADR decision)
+
+As a maintainer, I want an ADR with one result per criterion and the chosen edge, and the gateway features E16 must deliver, so that edge fallback R25 is decided before P1.
+
+**Acceptance criteria:**
+
+- **Given** the matrix results, **When** the ADR is written, **Then** it names the edge, the per-criterion result and the features E16 must add (PROXY v2, certificate reload)
+- **Given** a blocking criterion failing for all candidates, **When** the ADR is drafted, **Then** the product owner is asked and the plan marks the affected phase blocked
+
+**Verification:** ADR review
+
+**Depends on:** S26.2, S26.3, S26.4
+
+**Traces:** FR-19, FR-21, FR-80
+
+## Epic E27: Kafka chart (plain StatefulSet) and `kafka-provision` Job
+
+**Goal:** Deliver the single-broker KRaft chart with SCRAM over TLS and deny-by-default ACLs, and the idempotent provision Job with its tests.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1
+- **Depends on:** E4, E7
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#330`
+- **FR and NFR coverage:** FR-30, FR-31, FR-33, NFR-8, NFR-15
+- **Stories:** 5 (13 planned engineer-days)
+
+### S27.1 Kafka chart: KRaft combined broker
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want a StatefulSet chart with one KRaft combined broker on the official `apache/kafka` image pinned by digest, heap 512 MB to 1 GB, read-only root, 20 GB data volume, internal listeners only and pinning to the data node in prod, so that the event bus runs without an operator.
+
+**Acceptance criteria:**
+
+- **Given** the chart, **When** rendered, **Then** the pod spec shows the settings and no external listener or Strimzi CRD exists
+- **Given** an `apache/kafka-native` image in a prod values file, **When** CI renders, **Then** it fails (local only)
+
+**Verification:** helm-unittest; kind install
+
+**Depends on:** S7.1
+
+**Traces:** FR-30
+
+### S27.2 SCRAM over TLS and deny-by-default ACLs
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a security reviewer, I want TLS listeners with certificates from the cert-manager CA `kafka-ca`, SASL SCRAM-SHA-512 and `StandardAuthorizer` denying by default with a sealed admin bootstrap, so that only declared users can use declared topics.
+
+**Acceptance criteria:**
+
+- **Given** an unauthenticated client, **When** it connects, **Then** it is refused
+- **Given** a user without an ACL, **When** it produces, **Then** it is denied
+
+**Verification:** kind test with a client pod
+
+**Depends on:** S27.1, S4.3
+
+**Traces:** FR-31, NFR-15
+
+### S27.3 Provision script and idempotent apply
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the provision logic (tool in Rust or Go) that creates topics and alters configs, creates SCRAM users and adds ACLs, never deletes and never reduces partitions, so that provisioning is repeatable.
+
+**Acceptance criteria:**
+
+- **Given** a declaration, **When** the Job runs twice, **Then** the second run changes nothing
+- **Given** a declaration that reduces partitions or deletes a topic, **When** the Job runs, **Then** it refuses
+
+**Verification:** cargo test or go test with a Kafka container; kind run
+
+**Depends on:** S27.2, S7.6
+
+**Traces:** FR-31, NFR-32
+
+### S27.4 ACL and prefix tests
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a security reviewer, I want tests proving a SCRAM login works and a write outside the service prefix is denied, so that the P1 exit test exists.
+
+**Acceptance criteria:**
+
+- **Given** a provisioned service user, **When** it writes to its own prefix, **Then** it succeeds
+- **Given** the same user writing to another prefix, **When** it writes, **Then** it is denied
+
+**Verification:** kind CI test
+
+**Depends on:** S27.3
+
+**Traces:** FR-31, NFR-15
+
+### S27.5 Volume snapshots and the S3 sink toggle
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want daily DLM snapshots of the data volume for 7 days and the Kafka Connect S3 sink as an off-by-default values toggle, so that recovery uses outbox replay plus snapshots.
+
+**Acceptance criteria:**
+
+- **Given** the DLM policy, **When** a week passes, **Then** 7 daily snapshots exist
+- **Given** a missing daily snapshot, **When** the DLM check runs, **Then** an alert fires
+
+**Verification:** Snapshot listing; values test
+
+**Depends on:** S27.1, S1.5
+
+**Traces:** FR-33, NFR-8
+
+## Epic E28: P0 spike: GO Feature Flag and flags in the services
+
+**Goal:** Prove the OpenFeature providers for PHP, Rust and the web, the relay proxy with the `github` retriever, scheduled and progressive rollout, and the data exporter.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** `user-service`, `core-service`, `crm`, `website`
+- **Phase:** P0
+- **Depends on:** E0
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#331`
+- **FR and NFR coverage:** FR-52, FR-53, FR-80
+- **Stories:** 5 (10 planned engineer-days)
+
+### S28.1 Relay proxy with the `github` retriever
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want the GO Feature Flag relay proxy running in k3d with the `github` retriever and two flag files, so that flag definitions are proven to live in git.
+
+**Acceptance criteria:**
+
+- **Given** `test.yaml` and `prod.yaml` in a scratch repository, **When** the relay polls, **Then** an evaluation reflects a merged change within about 60 seconds
+- **Given** the relay unable to reach GitHub, **When** a flag is evaluated, **Then** the code default (off) is returned
+
+**Verification:** k3d harness with a scratch repository
+
+**Depends on:** none
+
+**Traces:** FR-52
+
+### S28.2 PHP OpenFeature provider
+
+**Repository:** `user-service` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the PHP OpenFeature provider (native or OFREP) evaluated on a user-service slice, so that the PHP provider choice is recorded.
+
+**Acceptance criteria:**
+
+- **Given** the relay and a PHP slice, **When** a boolean flag is evaluated, **Then** the slice returns the flag value in under 50 ms from a warm worker
+- **Given** the relay down, **When** the slice evaluates, **Then** the default off value is returned and no exception escapes
+
+**Verification:** PHPUnit slice; latency sample
+
+**Depends on:** S28.1
+
+**Traces:** FR-52
+
+### S28.3 Rust and web providers
+
+**Repository:** `crm` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want the Rust provider and the JS web provider evaluated, so that every language of the product has a recorded provider.
+
+**Acceptance criteria:**
+
+- **Given** a Rust slice and a web slice, **When** each evaluates a flag through OFREP, **Then** both return the flag value
+- **Given** a browser origin not on the CORS list, **When** the web provider calls the relay route, **Then** the call is rejected
+
+**Verification:** cargo test slice; Playwright slice
+
+**Depends on:** S28.1
+
+**Traces:** FR-52
+
+### S28.4 Scheduled and progressive rollout, data exporter
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want scheduled rollout steps, a progressive ramp and the data exporter to Kafka topic `flags.evaluations.v1`, so that the exposure ladder and A/B data capture are proven.
+
+**Acceptance criteria:**
+
+- **Given** a flag with scheduled steps 1, 5, 25 percent, **When** the clock passes each step, **Then** the evaluated share moves accordingly
+- **Given** the exporter target unavailable, **When** evaluations occur, **Then** evaluation still works and the exporter retries without blocking
+
+**Verification:** k3d harness with a Kafka scratch pod
+
+**Depends on:** S28.1
+
+**Traces:** FR-53
+
+### S28.5 E28 spike record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+
+As a maintainer, I want a spike record that lists a provider per language and the retriever result, so that E9 and the services know which providers to adopt.
+
+**Acceptance criteria:**
+
+- **Given** S28.2 to S28.4, **When** the record is written, **Then** it names the provider for PHP, Rust and JS
+- **Given** a language without a working provider, **When** the record is reviewed, **Then** a fallback or product-owner question is recorded
+
+**Verification:** Review by maintainers
+
+**Depends on:** S28.2, S28.3, S28.4
+
+**Traces:** FR-52, FR-80
+
+## Epic E29: k3s operations
+
+**Goal:** Prove etcd snapshots and restore, node-loss recovery and the out-of-service taint, k3s upgrades, the extra Spot agent and Kafka volume snapshots.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1 (stories in P1, P2)
+- **Depends on:** E1, E2, E4, E27
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#332`
+- **FR and NFR coverage:** FR-2, FR-8 to FR-11, FR-33, NFR-2, NFR-3, NFR-9, NFR-30
+- **Stories:** 8 (15 planned engineer-days)
+
+### S29.1 etcd snapshots to S3
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want `--etcd-s3` snapshots every 6 hours kept for 14 days in prod with an alert on a missing snapshot, so that control-plane RPO is 6 hours.
+
+**Acceptance criteria:**
+
+- **Given** prod, **When** 6 hours pass, **Then** a snapshot appears in the `etcd-snapshots` prefix
+- **Given** the instance profile losing S3 write, **When** a snapshot is due, **Then** the alert fires
+
+**Verification:** Listing check; alert test
+
+**Depends on:** S1.8
+
+**Traces:** FR-8, NFR-9
+
+### S29.2 etcd restore runbook and P1 restore
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (etcd restore is a human step)
+
+As an SRE, I want a runbook for `--cluster-reset-restore-path` and a restore into a scratch server, so that the restore is tried before it is needed.
+
+**Acceptance criteria:**
+
+- **Given** a snapshot, **When** restored into a scratch server, **Then** the cluster state matches
+- **Given** a corrupt snapshot, **When** restore is attempted, **Then** the runbook points to the previous snapshot
+
+**Verification:** Manual drill record
+
+**Depends on:** S29.1
+
+**Traces:** FR-8, NFR-9, NFR-30
+
+### S29.3 Node-loss runbook and data-pod pinning
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the out-of-service taint runbook and data pods pinned by `vilna.io/data=true`, so that unclean loss recovers in 5 to 15 minutes.
+
+**Acceptance criteria:**
+
+- **Given** a stopped node confirmed by a human, **When** the taint is applied, **Then** stateless pods move at once
+- **Given** a taint applied while the instance still runs, **When** detected, **Then** the runbook says remove it
+
+**Verification:** Runbook review; pod placement test
+
+**Depends on:** S1.7, S2.2
+
+**Traces:** FR-10, NFR-30
+
+### S29.4 Node-loss drill on real prod
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** yes (a human stops the nodes and confirms)
+
+As an SRE, I want each prod node stopped in turn with the measured RTO recorded, so that NFR-2 is measured.
+
+**Acceptance criteria:**
+
+- **Given** each node in turn, **When** stopped, **Then** recovery time is recorded and lies in 5 to 15 minutes for unclean loss
+- **Given** the server node lost, **When** the API is unreachable, **Then** the runbook waits for EC2 recovery and does not taint
+
+**Verification:** Drill record
+
+**Depends on:** S29.3, S1.11
+
+**Traces:** FR-10, FR-2, NFR-2
+
+### S29.5 k3s upgrade rehearsal
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a Plan-driven upgrade of test followed by prod with a pre-upgrade snapshot, so that upgrades are routine.
+
+**Acceptance criteria:**
+
+- **Given** a new minor, **When** the Plan runs on test, **Then** the server upgrades before the agent
+- **Given** a failed upgrade, **When** detected, **Then** restore from the pre-upgrade snapshot is documented and tried on test
+
+**Verification:** Rehearsal record
+
+**Depends on:** S4.5, S29.2
+
+**Traces:** FR-9
+
+### S29.6 Extra Spot agent runbook
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want a runbook and CI check for the extra Spot agent with no autoscaler installed by default, so that growth is a documented stack change.
+
+**Acceptance criteria:**
+
+- **Given** the runbook, **When** followed in test, **Then** an agent joins and leaves cleanly
+- **Given** an autoscaler in default values, **When** CI renders, **Then** it fails
+
+**Verification:** Dry run in test
+
+**Depends on:** S1.12
+
+**Traces:** FR-11, FR-2
+
+### S29.7 Kafka volume snapshots verified
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want verification that the Kafka data-volume snapshots exist and restore, so that Kafka recovery uses snapshots as designed.
+
+**Acceptance criteria:**
+
+- **Given** daily snapshots, **When** one is restored to a scratch volume, **Then** the log segments mount
+- **Given** a missing snapshot day, **When** the check runs, **Then** it alerts
+
+**Verification:** Restore check
+
+**Depends on:** S27.5
+
+**Traces:** FR-33, NFR-9
+
+### S29.8 Zone outage rebuild runbook
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want a runbook for a rebuild in another AZ from git and S3 with the timing of S1.13, so that a zone outage has a documented path.
+
+**Acceptance criteria:**
+
+- **Given** the runbook, **When** S1.13 ran, **Then** the recorded time is included
+- **Given** a missing runbook step found during rehearsal, **When** it is fixed, **Then** the runbook is updated and re-reviewed
+
+**Verification:** Runbook review
+
+**Depends on:** S1.13
+
+**Traces:** NFR-3, NFR-30
+
+## Epic E30: P0 inventory and cost baseline
+
+**Goal:** Run the human read-only inventory, record the A1 decision per service, build the cost ledger from three months of Cost Explorer data and measure the platform memory.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P0
+- **Depends on:** E0, E25
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#333`
+- **FR and NFR coverage:** FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23
+- **Stories:** 6 (12 planned engineer-days)
+
+### S30.1 Read-only inventory tooling and run
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (read-only inventory is run by a human (strategy P0 step 1))
+
+As a platform maintainer, I want a read-only inventory of every Pulumi stack, Terraspace stack and AWS account, so that no import or teardown precedes knowledge of what exists.
+
+**Acceptance criteria:**
+
+- **Given** both AWS accounts, **When** a human runs `pulumi stack export` for every Pulumi stack, `terraform state list` for every Terraspace stack and AWS Resource Explorer, **Then** the outputs are stored without secret material in the inventory report
+- **Given** an export that contains `secure:` values, **When** the report builder reads it, **Then** the secret fields are dropped and the build fails if any remain
+
+**Verification:** Python helper unit tests with fixture exports; human run recorded
+
+**Depends on:** none
+
+**Traces:** FR-69
+
+### S30.2 Legacy data-store and zone inventory
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (human run)
+
+As a platform maintainer, I want an inventory of any DocumentDB, RDS, SQS, ElastiCache, the gateway sample bucket and the Route53 zone contents with sizes and counts, so that the A1 decision rests on facts.
+
+**Acceptance criteria:**
+
+- **Given** the legacy accounts, **When** the data stores are listed, **Then** each record has data size and collection or table counts, or an explicit statement that none exists
+- **Given** a store whose size cannot be read, **When** the inventory runs, **Then** it is marked unverified and A1 for that service stays open
+
+**Verification:** Inventory report review; Route53 zone export diff
+
+**Depends on:** S30.1
+
+**Traces:** FR-69
+
+### S30.3 A1 decision per service
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (product owner decision, P0 exit item)
+
+As a product owner, I want A1 recorded as true or false for user-service and api-gateway-service, so that the data-migration branch of the plan is chosen before any clean-up.
+
+**Acceptance criteria:**
+
+- **Given** the inventory report, **When** the product owner decides, **Then** A1 is recorded per service and the A1-false branch of section 5.8 is added to P3 only if chosen
+- **Given** a service with a live store found, **When** A1 is recorded as true by mistake, **Then** the readiness check fails because the inventory shows data
+
+**Verification:** Decision record review; consistency check between the inventory and the A1 record
+
+**Depends on:** S30.2
+
+**Traces:** FR-69, FR-80
+
+### S30.4 Cost baseline from Cost Explorer
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (human reads Cost Explorer)
+
+As a product owner, I want three months of Cost Explorer data per account and the Pricing Calculator check, so that the ledger baseline is measured, not assumed.
+
+**Acceptance criteria:**
+
+- **Given** Cost Explorer access, **When** the export runs for both accounts, **Then** the baseline line (security baseline, Config, GuardDuty, Backup, KMS) is recorded per month
+- **Given** a baseline above 40 dollars per month, **When** the ledger is built, **Then** the Savings Plan or t4g.large option is flagged in the ledger notes
+
+**Verification:** Cost export script tests; Pricing Calculator link attached
+
+**Depends on:** S30.1
+
+**Traces:** FR-79, NFR-23
+
+### S30.5 Platform memory measurement on a scratch node
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+
+As a platform maintainer, I want the platform, PostgreSQL and PgBouncer memory measured on one scratch node, so that the test node size and the 6.5 GB request budget are decided with data.
+
+**Acceptance criteria:**
+
+- **Given** the add-on set on a scratch k3s node, **When** memory is sampled for 24 hours, **Then** working-set figures per add-on are recorded and compared with the 5.8 GB test estimate
+- **Given** a measured total above the budget, **When** the report is written, **Then** it recommends t4g.xlarge and flags the offending add-on
+
+**Verification:** Memory report from metrics-server and vmagent exports
+
+**Depends on:** S25.1
+
+**Traces:** NFR-19
+
+### S30.6 Cost ledger under 300 dollars and decisions D1, D3, H5
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (D1, D3 and H5 are product-owner decisions)
+
+As a product owner, I want the cost ledger file, budget alerts to email and the D1, D3 and H5 decisions recorded, so that P0 exit can prove the ledger total is under 300 dollars per month.
+
+**Acceptance criteria:**
+
+- **Given** the baseline and the section 10.2 lines, **When** the ledger script sums test, prod and baseline, **Then** the total is printed and the P0 gate passes only below 300 dollars
+- **Given** D1 not yet decided, **When** the ledger is reviewed, **Then** SES, ACM and SNS lines are marked conditional and the P0 exit stays blocked until D1 is recorded
+
+**Verification:** Ledger script tests; budget alert test email received
+
+**Depends on:** S30.4, S30.5
+
+**Traces:** FR-79, FR-6, NFR-23, NFR-19
+
+## Epic E31: P0 spike: pgBackRest CNPG-I plugin
+
+**Goal:** Test PITR, WAL archive lag, the plugin upgrade path and failure behaviour of the pgBackRest plugin, with the Barman Cloud plugin as the recorded fallback.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P0
+- **Depends on:** E25
+- **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#334`
+- **FR and NFR coverage:** FR-15, FR-80, NFR-6, NFR-32
+- **Stories:** 5 (8 planned engineer-days)
+
+### S31.1 pgBackRest plugin install and PITR to a timestamp
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the pgBackRest CNPG-I plugin on the PostgreSQL 19 image archiving to an S3-compatible store, so that PITR is proven before E2 builds on it.
+
+**Acceptance criteria:**
+
+- **Given** continuous load, **When** a restore to a chosen timestamp runs into a scratch cluster, **Then** the data matches the state at that timestamp
+- **Given** a target timestamp older than the retention, **When** a restore is requested, **Then** it fails with a clear error
+
+**Verification:** kind or k3d run with a local S3 store; row-count and checksum comparison
+
+**Depends on:** S25.1
+
+**Traces:** FR-15, NFR-6
+
+### S31.2 WAL archive lag under write load
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the WAL archive lag measured under write load and an alert at 5 minutes, so that the RPO planning value (OQ-2) is confirmed.
+
+**Acceptance criteria:**
+
+- **Given** a sustained write load, **When** archive lag is sampled, **Then** the lag figures are recorded and the alert rule fires in a forced-lag test
+- **Given** the archive target blocked, **When** the lag exceeds 5 minutes, **Then** the alert fires and the report states the data-loss window
+
+**Verification:** pgbench plus recorded vmalert rule test
+
+**Depends on:** S31.1
+
+**Traces:** NFR-6
+
+### S31.3 Plugin upgrade path and failure behaviour
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want the plugin upgrade path and the three failure cases tested, so that R35 (experimental plugin) has evidence.
+
+**Acceptance criteria:**
+
+- **Given** a plugin upgrade during archiving, **When** it completes, **Then** no WAL is lost and archiving resumes
+- **Given** S3 unreachable, a full disk and a killed sidecar in turn, **When** each is injected, **Then** behaviour and recovery are recorded and none corrupts the archive
+
+**Verification:** Fault injection run; recorded timings
+
+**Depends on:** S31.1
+
+**Traces:** FR-15
+
+### S31.4 Barman Cloud fallback run
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** no
+
+As an SRE, I want the same test set run with the Barman Cloud plugin, and the language-policy exception recorded if it is chosen, so that a working fallback exists.
+
+**Acceptance criteria:**
+
+- **Given** the Barman Cloud plugin, **When** S31.1 to S31.3 are repeated, **Then** results are recorded side by side with the pgBackRest results
+- **Given** Barman chosen, **When** the component table is updated, **Then** a recorded exception names the added Python component (NFR-32)
+
+**Verification:** Same harness as S31.1 to S31.3
+
+**Depends on:** S31.3
+
+**Traces:** NFR-32, FR-15
+
+### S31.5 E31 decision record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+
+As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0 exit know which plugin to build.
+
+**Acceptance criteria:**
+
+- **Given** the results of S31.1 to S31.4, **When** maintainers decide, **Then** the record names pgBackRest or Barman with the reason
+- **Given** both plugins failing a requirement, **When** the decision is attempted, **Then** the product owner is asked, because this is the only fallback
+
+**Verification:** Review by maintainers
+
+**Depends on:** S31.2, S31.4
+
+**Traces:** FR-80, FR-15
+
+## Epic E32: Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL
+
+**Goal:** Move Customer, CustomerStatus and CustomerType and the `UlidRangeFilter` to the ORM with behaviour-pinning tests first and a verified one-off data migration if a store holds data.
+
+- **Owning repository:** `core-service`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P3
+- **Depends on:** E21, E25, E34
+- **GitHub issue:** `VilnaCRM-Org/core-service#398`
+- **FR and NFR coverage:** FR-67, FR-73
+- **Stories:** 6 (18 planned engineer-days)
+
+### S32.1 Behaviour-pinning tests for Customer
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want tests that pin the current Customer repository, filter and pagination behaviour, so that R4 is controlled for core-service.
+
+**Acceptance criteria:**
+
+- **Given** the ODM code, **When** the pinning tests run, **Then** they pass
+- **Given** changed pagination order, **When** they run after the move, **Then** they fail
+
+**Verification:** PHPUnit; Behat
+
+**Depends on:** S21.6
+
+**Traces:** FR-67
+
+### S32.2 Entities and the first tenant-aware migration
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want Customer, CustomerStatus and CustomerType as ORM entities with ULID ids and `tenant_id` in every key, so that shard-ready rules apply from the first migration.
+
+**Acceptance criteria:**
+
+- **Given** a clean database, **When** the first migration runs, **Then** three tables exist with `tenant_id` keys
+- **Given** a table without `tenant_id`, **When** the Citus guard runs, **Then** it fails
+
+**Verification:** PHPUnit on PostgreSQL 19; Citus guard
+
+**Depends on:** S32.1, S34.1, S34.2
+
+**Traces:** FR-67, FR-18
+
+### S32.3 Repositories, cursor pagination and `UlidRangeFilter`
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want ORM repositories, cursor pagination on `ulid` and `UlidRangeFilter` rewritten for the ORM, so that API behaviour is unchanged.
+
+**Acceptance criteria:**
+
+- **Given** 1000 customers, **When** filtered by ulid range with a cursor, **Then** pages are stable
+- **Given** a malformed cursor, **When** requested, **Then** a 4xx problem response is returned
+
+**Verification:** PHPUnit; Behat
+
+**Depends on:** S32.2
+
+**Traces:** FR-67
+
+### S32.4 ODM removal and green suites on PostgreSQL 19
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want ODM and MongoDB dependencies removed and suites green on PostgreSQL 19 with the Citus guard, so that core-service has one engine.
+
+**Acceptance criteria:**
+
+- **Given** the repository, **When** dependencies are listed, **Then** no MongoDB driver remains
+- **Given** the quality thresholds, **When** make ci runs, **Then** none is lowered
+
+**Verification:** make ci in core-service
+
+**Depends on:** S32.3, S34.3
+
+**Traces:** FR-67
+
+### S32.5 Export, import and dual-read tooling
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a one-off export and import through the ORM mapping with a dual-read script, counts and checksums, so that a live store, if found, moves safely.
+
+**Acceptance criteria:**
+
+- **Given** a fixture store, **When** exported and imported, **Then** counts and checksums match
+- **Given** a changed record, **When** verified, **Then** it is reported
+
+**Verification:** PHPUnit; fixture store
+
+**Depends on:** S32.3
+
+**Traces:** FR-73
+
+### S32.6 Data-migration rehearsal sign-off
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (switch decision is human)
+
+As a product owner, I want a rehearsal on a snapshot copy and sign-off before exposure, so that no data is lost.
+
+**Acceptance criteria:**
+
+- **Given** the rehearsal, **When** it completes, **Then** the report lists counts, checksums and freeze duration
+- **Given** a mismatch, **When** found, **Then** the old store stays authoritative
+
+**Verification:** Rehearsal report. Conditional on a live store.
+
+**Depends on:** S32.5, S30.3
+
+**Traces:** FR-73
+
+## Epic E33: Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL
+
+**Goal:** Move 11 collections and one superclass, 5 custom types, 7 repositories and the 5 League OAuth adapters to the ORM, with behaviour-pinning tests first and a rehearsed one-off data migration.
+
+- **Owning repository:** `user-service`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P3
+- **Depends on:** E21, E25, E30
+- **GitHub issue:** `VilnaCRM-Org/user-service#572`
+- **FR and NFR coverage:** FR-66, FR-73
+- **Stories:** 12 (43 planned engineer-days)
+
+### S33.1 Behaviour-pinning tests before the move
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want tests that pin the current behaviour of the five League OAuth persistence adapters and the compare-and-swap before any change, so that R4 is controlled.
+
+**Acceptance criteria:**
+
+- **Given** the current ODM code, **When** the pinning tests run, **Then** they pass
+- **Given** a changed behaviour after the move, **When** the same tests run, **Then** they fail
+
+**Verification:** PHPUnit; Behat
+
+**Depends on:** S21.6
+
+**Traces:** FR-66
+
+### S33.2 Schema design and conventions
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want a design of 11 collections and 1 superclass as tables, the 5 custom types and keys by user or organisation id, so that the move has one agreed schema.
+
+**Acceptance criteria:**
+
+- **Given** the design, **When** reviewed, **Then** every collection has a table, a key and an index plan
+- **Given** a table keyed by a customer tenant, **When** reviewed, **Then** it is rejected (user-service keys by user or organisation id)
+
+**Verification:** Design review; deptrac stays green
+
+**Depends on:** S33.1
+
+**Traces:** FR-66
+
+### S33.3 Entities and expand-only migrations
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want ORM entities, mappings and the first migrations, so that the schema exists as code.
+
+**Acceptance criteria:**
+
+- **Given** a clean database, **When** migrations run, **Then** all tables exist
+- **Given** a migration that drops a column used by the previous release, **When** reviewed, **Then** it is rejected (expand first)
+
+**Verification:** PHPUnit integration on PostgreSQL 19; deptrac
+
+**Depends on:** S33.2
+
+**Traces:** FR-66
+
+### S33.4 Seven repositories ported
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want the 7 repositories implemented on the ORM, so that domain code runs on PostgreSQL.
+
+**Acceptance criteria:**
+
+- **Given** each repository, **When** its integration tests run, **Then** they pass on PostgreSQL 19
+- **Given** a raw query using MongoDB operators, **When** the grep gate runs, **Then** it fails
+
+**Verification:** PHPUnit
+
+**Depends on:** S33.3
+
+**Traces:** FR-66
+
+### S33.5 League OAuth persistence adapters ported
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want the 5 League OAuth adapters ported to the ORM, so that OAuth and 2FA keep their behaviour.
+
+**Acceptance criteria:**
+
+- **Given** the pinning tests, **When** run on the ORM adapters, **Then** they pass unchanged
+- **Given** a refresh token reused, **When** validated, **Then** it is rejected as before
+
+**Verification:** PHPUnit; Behat OAuth scenarios
+
+**Depends on:** S33.4
+
+**Traces:** FR-66
+
+### S33.6 Partial unique index on `normalizedEmail`
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a partial unique index in PostgreSQL, so that duplicate emails stay impossible.
+
+**Acceptance criteria:**
+
+- **Given** two active users with one normalized email, **When** the second is inserted, **Then** the index rejects it
+- **Given** a soft-deleted user, **When** the same email registers, **Then** it succeeds
+
+**Verification:** PHPUnit integration
+
+**Depends on:** S33.3
+
+**Traces:** FR-66
+
+### S33.7 `PendingTwoFactor` TTL replacement
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a CronJob cleanup or a Valkey key with a TTL replacing the TTL index, so that pending 2FA rows expire.
+
+**Acceptance criteria:**
+
+- **Given** an expired row, **When** the cleanup runs, **Then** it is removed
+- **Given** a live row, **When** the cleanup runs, **Then** it is kept
+
+**Verification:** PHPUnit; chart render for the CronJob
+
+**Depends on:** S33.3, S21.6
+
+**Traces:** FR-66
+
+### S33.8 Compare-and-swap as `UPDATE ... WHERE version = ?`
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want compare-and-swap on the version column with zero updated rows raised as the conflict, so that lost updates cannot happen.
+
+**Acceptance criteria:**
+
+- **Given** two concurrent writers, **When** both update, **Then** one wins and the other gets the conflict
+- **Given** a retry after a conflict, **When** it re-reads, **Then** it succeeds on the new version
+
+**Verification:** PHPUnit concurrency test
+
+**Depends on:** S33.4
+
+**Traces:** FR-66
+
+### S33.9 No session state under the Pooler
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want a static check and a test through PgBouncer in transaction mode proving no session state or advisory locks are used, so that the Pooler is safe for user-service.
+
+**Acceptance criteria:**
+
+- **Given** the Pooler, **When** the suite runs, **Then** it passes
+- **Given** code using `SET` or an advisory lock, **When** the static check runs, **Then** it fails
+
+**Verification:** Static check; integration through the Pooler
+
+**Depends on:** S33.4, S25.3
+
+**Traces:** FR-66
+
+### S33.10 ODM removal and green suites on PostgreSQL 19
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want MongoDB and ODM dependencies removed and Behat and integration suites green on PostgreSQL 19, so that the service has one database engine.
+
+**Acceptance criteria:**
+
+- **Given** the repository, **When** dependencies are listed, **Then** no MongoDB driver or ODM remains
+- **Given** a mutation test and the quality gates, **When** run, **Then** thresholds stay at or above current values
+
+**Verification:** make ci in user-service
+
+**Depends on:** S33.5, S33.6, S33.7, S33.8, S33.9
+
+**Traces:** FR-66
+
+### S33.11 Export tool and dual-read verifier
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want a one-off export through the ORM mapping and a dual-read verifier with counts and checksums, so that a live MongoDB-compatible store can be moved safely.
+
+**Acceptance criteria:**
+
+- **Given** a fixture store, **When** exported and imported, **Then** counts equal and the dual-read finds no difference
+- **Given** a changed record, **When** verified, **Then** the verifier reports it
+
+**Verification:** PHPUnit; fixture store
+
+**Depends on:** S33.4
+
+**Traces:** FR-73
+
+### S33.12 Data-migration rehearsal in test
+
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch decisions are human)
+
+As a product owner, I want a rehearsal on a restored snapshot copy with checksums, then sign-off, so that R36 is closed before prod data moves.
+
+**Acceptance criteria:**
+
+- **Given** the copy, **When** the rehearsal runs, **Then** counts, indexes and checksums match and the freeze duration is recorded
+- **Given** a mismatch, **When** verified, **Then** the rehearsal fails and the old store stays authoritative
+
+**Verification:** Rehearsal report. Conditional on a live store.
+
+**Depends on:** S33.11, S30.3
+
+**Traces:** FR-73
+
+## Epic E34: Shard-ready rules and Citus CI guard
+
+**Goal:** Define the shard-ready rules, the single tenant filter and the Citus CI guard that keeps the schema scalable without a rewrite.
+
+- **Owning repository:** `core-service`
+- **Contributing repositories:** `bootstrap-infrastructure`
+- **Phase:** P3
+- **Depends on:** E2, E21
+- **GitHub issue:** `VilnaCRM-Org/core-service#399`
+- **FR and NFR coverage:** FR-18, FR-67, NFR-22
+- **Stories:** 4 (9 planned engineer-days)
+
+### S34.1 Shard-ready rules
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+
+As a service developer, I want written shard-ready rules: `tenant_id` in every key, ULID ids and no cross-tenant joins on request paths, so that the schema can scale out later.
+
+**Acceptance criteria:**
+
+- **Given** a new table, **When** reviewed against the rules, **Then** it carries `tenant_id` in its keys
+- **Given** a request-path query joining across tenants, **When** reviewed, **Then** it is rejected
+
+**Verification:** ADR review; static checks
+
+**Depends on:** S21.6
+
+**Traces:** FR-18, FR-67
+
+### S34.2 Single tenant filter
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As a service developer, I want one tenant filter as a Doctrine filter and an API Platform extension, so that tenant scoping lives in one place.
+
+**Acceptance criteria:**
+
+- **Given** two tenants, **When** a query runs, **Then** only the caller's rows return
+- **Given** a repository bypassing the filter, **When** the static check runs, **Then** it fails
+
+**Verification:** PHPUnit; Behat
+
+**Depends on:** S34.1
+
+**Traces:** FR-67, FR-18
+
+### S34.3 Citus CI guard
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a required CI job that runs the migrations on `citusdata/citus`, calls `create_distributed_table` and `create_reference_table` and fails if the schema is not shard-ready, so that shard-readiness cannot drift (R38).
+
+**Acceptance criteria:**
+
+- **Given** the migrations, **When** the job runs, **Then** distribution succeeds
+- **Given** a table without `tenant_id`, **When** the job runs, **Then** it fails
+
+**Verification:** GitHub Actions job on the newest PostgreSQL major that Citus supports (PostgreSQL 18 until Citus supports 19, planning assumption PA1); negative fixture migration
+
+**Depends on:** S34.1
+
+**Traces:** FR-18
+
+### S34.4 Scale-out path and thresholds
+
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 1 day · **Human-only:** no
+
+As a tech writer, I want the documented scale-out path with measured thresholds that trigger each step, so that scale-out is taken only when measured load needs it.
+
+**Acceptance criteria:**
+
+- **Given** the document, **When** read, **Then** each step lists a trigger metric
+- **Given** a step without a trigger, **When** reviewed, **Then** it is rejected
+
+**Verification:** Doc review
+
+**Depends on:** S34.3, S2.10
+
+**Traces:** FR-18, NFR-22
+
+## Epic E35: core-service roadmap: nested and dynamic per-tenant fields
+
+**Goal:** Product feature outside phases P0 to P5: JSONB attributes, field definitions, sort keys, indexes and the attribute filters.
+
+- **Owning repository:** `core-service`
+- **Contributing repositories:** none
+- **Phase:** roadmap
+- **Depends on:** E32, E34
+- **GitHub issue:** `VilnaCRM-Org/core-service#400`
+- **FR and NFR coverage:** FR-68
+- **Stories:** 4 (13 planned engineer-days)
+
+### S35.1 Roadmap brief and acceptance
+
+**Repository:** `core-service` · **Phase:** roadmap · **Size:** 1 day · **Human-only:** yes (product-owner prioritisation)
+
+As a product owner, I want a product brief for nested and dynamic per-tenant fields, so that the feature is scoped as roadmap work, not migration work.
+
+**Acceptance criteria:**
+
+- **Given** the brief, **When** accepted, **Then** no migration phase depends on it
+- **Given** a request to start before E32 and E34 finish, **When** reviewed, **Then** it is deferred
+
+**Verification:** Brief review
+
+**Depends on:** S32.4, S34.3
+
+**Traces:** FR-68
+
+### S35.2 JSONB attributes, field definitions and indexes
+
+**Repository:** `core-service` · **Phase:** roadmap · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want JSONB `attributes`, `field_definitions`, `customer_sort_keys` with GIN and btree indexes, so that tenants define their own fields.
+
+**Acceptance criteria:**
+
+- **Given** a tenant field definition, **When** a customer is saved, **Then** attributes validate
+- **Given** a table without `tenant_id`, **When** the Citus guard runs, **Then** it fails
+
+**Verification:** PHPUnit; Citus guard
+
+**Depends on:** S35.1
+
+**Traces:** FR-68
+
+### S35.3 `AttributeFilter` and `AttributeOrderFilter`
+
+**Repository:** `core-service` · **Phase:** roadmap · **Size:** 5 days · **Human-only:** no
+
+As a service developer, I want the two API Platform filters, so that clients filter and sort on dynamic fields.
+
+**Acceptance criteria:**
+
+- **Given** a filter on a dynamic field, **When** requested, **Then** results match
+- **Given** a filter on an undefined field, **When** requested, **Then** a 400 is returned
+
+**Verification:** Behat
+
+**Depends on:** S35.2
+
+**Traces:** FR-68
+
+### S35.4 Performance and shard checks
+
+**Repository:** `core-service` · **Phase:** roadmap · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want load tests and a Citus run for the new tables, so that the feature does not break scale-out.
+
+**Acceptance criteria:**
+
+- **Given** the indexes, **When** k6 runs, **Then** p95 stays within the budget
+- **Given** a non-distributable table, **When** Citus runs, **Then** CI fails
+
+**Verification:** k6; Citus guard
+
+**Depends on:** S35.3
+
+**Traces:** FR-68, NFR-22
+
+## Sprint and Phase Sequencing Plan
+
+Each phase table lists the stories by wave and by repository lane. A wave is the dependency depth of a story inside its phase, so wave 2 starts when the wave 1 stories it needs are merged. Waves describe order, not duration; the calendar window of a phase is the one of strategy section 8. A dagger marks a story of the Pulumi single-writer queue.
+
+### P0 Decide (2 weeks)
+
+Stories: 42; planned engineer-days: 89; critical path: 12 engineer-days.
+
+| Wave | `bootstrap-infrastructure` | `core-service` | `crm` | `user-service` |
+| --- | --- | --- | --- | --- |
+| 1 | S0.1, S0.2, S0.3, S30.1, S26.1, S28.1, S24.1 | - | - | S21.1 |
+| 2 | S0.4, S0.5, S30.2, S30.4, S25.1, S26.2, S28.4, S3.8 | S21.4 | S28.3 | S21.2, S21.3, S28.2 |
+| 3 | S30.3, S30.5, S25.2, S25.3, S25.5, S31.1, S26.3, S28.5 | - | - | - |
+| 4 | S0.6, S30.6, S25.4, S31.2, S31.3, S26.4 | - | - | S21.5 |
+| 5 | S25.6, S21.6, S31.4, S26.5 | - | - | - |
+| 6 | S31.5 | - | - | - |
+| 7 | S0.7 | - | - | - |
+
+Human-only stories in this phase: S0.2, S0.4, S0.5, S0.6, S0.7, S30.1, S30.2, S30.3, S30.4, S30.6, S25.6, S21.6, S31.5, S26.5, S28.5, S3.8.
+
+### P1 Clusters and platform (3 weeks)
+
+Stories: 86; planned engineer-days: 179; critical path: 19 engineer-days.
+
+| Wave | `bootstrap-infrastructure` |
+| --- | --- |
+| 1 | S0.8, S1.1†, S1.9, S4.1 |
+| 2 | S1.2†, S4.2, S4.7, S4.8, S7.1, S6.1, S5.2 |
+| 3 | S24.2, S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S7.2, S7.6, S7.9, S7.13, S6.2, S6.5, S6.7, S27.1 |
+| 4 | S1.4†, S4.9, S4.10, S4.11, S2.1, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S6.3, S6.4, S6.8, S27.2, S5.1, S5.3, S9.1, S9.6 |
+| 5 | S1.5†, S2.2, S2.6, S3.1, S7.11, S27.3, S5.5, S9.2, S9.3, S23.1 |
+| 6 | S1.6†, S2.3, S2.5, S3.2, S3.3, S27.4, S27.5, S9.12, S8.9 |
+| 7 | S1.8†, S2.4, S2.7, S2.8, S3.5, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7 |
+| 8 | S1.7†, S29.1 |
+| 9 | S1.11†, S29.2, S29.3 |
+| 10 | S3.4†, S29.4 |
+| 11 | S3.6† |
+| 12 | S0.9, S3.7† |
+
+Human-only stories in this phase: S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4.
+
+### P2 Pilot to prod (3 weeks)
+
+Stories: 66; planned engineer-days: 158; critical path: 18 engineer-days.
+
+| Wave | `bootstrap-infrastructure` | `api-gateway-service` | `notification-service` | `rust-service-template` |
+| --- | --- | --- | --- | --- |
+| 1 | S1.12†, S2.10, S7.12, S6.6, S9.4, S9.8, S9.9, S9.10, S8.1, S8.3, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5 | S16.1, S16.2 | S17.1 | S12.1 |
+| 2 | S24.5, S1.13†, S9.7, S9.11, S8.2, S10.2, S23.5, S29.6 | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3 | S12.2, S12.3, S12.4 |
+| 3 | S1.14†, S8.4, S8.11, S10.3, S10.5, S29.8 | S16.4, S16.8, S16.11 | S17.4 | S12.5 |
+| 4 | S3.9†, S8.5, S10.4 | S16.9 | S17.5 | S24.3, S12.6 |
+| 5 | S9.5†, S8.6, S8.7, S8.10 | S16.10 | S17.6, S17.7 | - |
+| 6 | S8.8 | - | S17.8 | - |
+| 7 | S17.9 | - | - | - |
+| 8 | S0.10 | - | - | - |
+
+Human-only stories in this phase: S0.10, S3.9, S23.3, S17.1, S17.2, S17.9.
+
+### P3 PHP services (7 to 9 weeks)
+
+Stories: 56; planned engineer-days: 168; critical path: 32 engineer-days.
+
+| Wave | `bootstrap-infrastructure` | `api-gateway-service` | `core-service` | `php-service-template` | `user-service` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | S2.9, S3.11†, S22.3 | S16.12 | S34.1, S32.1, S15.1 | S13.1, S13.2 | S33.1 |
+| 2 | S3.12† | - | S34.2, S34.3, S15.2 | S13.3, S13.4, S13.5 | S33.2, S14.1 |
+| 3 | - | - | S34.4, S32.2, S15.4, S15.5, S15.6 | S24.4, S13.6 | S33.3, S14.2, S14.4, S14.6, S14.7 |
+| 4 | - | - | S32.3 | - | S33.4, S33.6, S33.7, S14.3, S14.8, S14.10, S14.12 |
+| 5 | - | - | S32.4, S32.5, S15.3, S15.8 | - | S33.5, S33.8, S33.9, S33.11, S14.5 |
+| 6 | - | - | S32.6 | - | S33.10, S33.12 |
+| 7 | - | - | S15.7 | - | S14.9, S14.11 |
+| 8 | - | - | - | - | S14.13 |
+| 9 | S0.11 | - | - | - | - |
+
+Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S33.12, S32.6, S16.12, S14.10, S14.11, S15.7.
+
+### P4 Static sites (2 weeks plus the 14-day soak)
+
+Stories: 18; planned engineer-days: 36; critical path: 12 engineer-days.
+
+| Wave | `bootstrap-infrastructure` | `crm` | `ui-toolkit` | `website` |
+| --- | --- | --- | --- | --- |
+| 1 | S11.1 | S18.1 | S20.1, S20.4 | - |
+| 2 | - | S18.2, S18.3, S18.4 | S20.3 | S19.1, S20.2 |
+| 3 | - | S18.5† | - | S19.2, S19.3 |
+| 4 | - | S18.6† | - | S19.4, S19.5 |
+| 5 | - | - | - | S19.6† |
+| 6 | S0.12 | - | - | - |
+
+Human-only stories in this phase: S0.12, S18.5, S18.6, S19.6.
+
+### P5 Decommission (2 to 3 weeks, overlapping the soak)
+
+Stories: 8; planned engineer-days: 17; critical path: 9 engineer-days.
+
+| Wave | `bootstrap-infrastructure` |
+| --- | --- |
+| 1 | S11.2 |
+| 2 | S11.3, S11.4, S11.6† |
+| 3 | S11.5, S11.7 |
+| 4 | S11.8 |
+| 5 | S11.9 |
+
+Human-only stories in this phase: S11.2, S11.3, S11.4, S11.5, S11.6, S11.7, S11.8, S11.9.
+
+### Roadmap (outside P0 to P5)
+
+Stories: 4; planned engineer-days: 13; critical path: 13 engineer-days.
+
+| Wave | `core-service` |
+| --- | --- |
+| 1 | S35.1 |
+| 2 | S35.2 |
+| 3 | S35.3 |
+| 4 | S35.4 |
+
+Human-only stories in this phase: S35.1.
+
+### Serial constraints
+
+1. **Single writer for Pulumi state and IAM.** Stories marked with the Pulumi lane change the `pulumi/clusters` state, IAM or Route53 and run strictly one after the other, in the order below, never in parallel, because `pulumi preview` and apply are saved-plan based and the governance runner allows one apply at a time. A human runs every ownership-changing step.
+2. **One pull request in CI at a time.** Per the product owner's rule, a pull request is driven to green and merged before the next one is pushed or updated, across all repositories, so GitHub Actions is not flooded. Lanes may prepare branches locally in parallel, but the PR queue is ordered by wave, then by the order of the lane table (bootstrap-infrastructure first), then by story id. MERGE-FIRST pull requests (S0.5) go through the same queue.
+3. **notification-service is a separate queue.** Its PRs belong to another session; E17 stories are queued only after the handshake of S17.1.
+4. **Platform and service promotions never overlap** (S8.10), and no service promotion runs while bootstrap `deploy/prod` is mid-change.
+5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the day-14 teardown needs the soak (S11.3).
+6. **Protected configuration** (for example the lint rule of S17.2) changes only through a maintainer under the approval label.
+
+Pulumi single-writer queue (topological order, ties by phase and epic):
+
+1. S1.1 Pulumi project `pulumi/clusters` skeleton (P1, human-run: plan reviewed and approved by a human)
+2. S1.2 Single-AZ VPC and the CrossGuard forbidden-type rule (P1, human-run: plan reviewed and approved by a human)
+3. S1.3 Security groups, IMDSv2 and SSM-only access (P1, human-run: plan reviewed and approved by a human)
+4. S1.4 IAM: node profile and backup users (P1, human-run: plan reviewed and approved by a human)
+5. S1.5 S3 buckets, protection and DLM (P1, human-run: plan reviewed and approved by a human)
+6. S1.6 Test node: Spot t4g.xlarge (P1, human-run: plan reviewed and approved by a human)
+7. S1.8 Pinned k3s and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
+8. S1.7 Prod nodes: two m7g.large with EC2 recovery (P1, human-run: plan reviewed and approved by a human)
+9. S1.11 Elastic IP outputs and Route53 health checks (P1, human-run: plan reviewed and approved by a human)
+10. S3.4 Test zone import, state removal and zone-block removal (P1, human-run: yes)
+11. S3.6 Prod zone import, state removal and zone-block removal (P1, human-run: yes)
+12. S3.7 Static multivalue A records (P1, human-run: plan reviewed and approved by a human)
+13. S1.12 Extra Spot agent dry run and AWS surface audit (P2, human-run: plan reviewed and approved by a human)
+14. S1.13 Availability-zone rebuild rehearsal (P2, human-run: plan reviewed and approved by a human)
+15. S1.14 Pulumi state restore drill and Terraform state copy (P2, human-run: plan reviewed and approved by a human)
+16. S3.9 Rebuild the kept IAM principals in bootstrap (P2, human-run: yes)
+17. S9.5 Interim AWS alert path (P2, human-run: plan reviewed and approved by a human)
+18. S3.11 DNS switch tooling and rollback rehearsal on a test-zone record (P3, human-run: yes)
+19. S3.12 SES identity and DKIM ownership (P3, human-run: yes)
+20. S18.5 Parallel host and asset check (P4, human-run: yes)
+21. S18.6 crm DNS switch and 14-day soak (P4, human-run: yes)
+22. S19.6 website DNS switch (P4, human-run: yes)
+23. S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket (P5, human-run: yes)
+
+## Coverage Matrix
+
+Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics` column repeats the owning epics of the PRD traceability table.
+
+### Functional requirements
+
+| ID | Requirement | PRD epics | Stories |
+| --- | --- | --- | --- |
+| FR-1 | AWS layer | E1 | S1.1, S1.2, S1.5 |
+| FR-2 | AWS layer | E1, E29 | S1.6, S1.7, S29.4, S29.6 |
+| FR-3 | AWS layer | E1 | S1.3 |
+| FR-4 | AWS layer | E1 | S1.2, S1.5, S1.10 |
+| FR-5 | AWS layer | E1, E2 | S1.4, S2.6 |
+| FR-6 | AWS layer | E1, E9, E11, E30 | S30.6, S1.12, S3.12, S9.5, S11.6 |
+| FR-7 | AWS layer | E1, E4 | S1.8, S4.2 |
+| FR-8 | k3s clusters | E1, E29 | S1.8, S29.1, S29.2 |
+| FR-9 | k3s clusters | E4, E29 | S4.5, S29.5 |
+| FR-10 | k3s clusters | E29, E1 | S1.7, S29.3, S29.4 |
+| FR-11 | k3s clusters | E1, E29 | S1.12, S29.6 |
+| FR-12 | CloudNativePG, PgBouncer, backup and PITR | E2, E25 | S25.1, S25.4, S2.1, S2.2 |
+| FR-13 | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E4 | S25.2, S4.4, S2.3 |
+| FR-14 | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21 | S25.3, S21.5, S2.4 |
+| FR-15 | CloudNativePG, PgBouncer, backup and PITR | E2, E31 | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8 |
+| FR-16 | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9 | S2.8, S9.11, S22.1, S22.2, S22.3 |
+| FR-17 | CloudNativePG, PgBouncer, backup and PITR | E2, E25 | S25.5, S2.1, S2.2, S2.9 |
+| FR-18 | CloudNativePG, PgBouncer, backup and PITR | E34, E2 | S2.10, S34.1, S34.2, S34.3, S34.4, S32.2 |
+| FR-19 | Edge, DNS and TLS | E26, E3 | S26.1, S26.2, S26.3, S26.4, S26.5, S3.1 |
+| FR-20 | Edge, DNS and TLS | E3, E4 | S4.10, S4.11, S3.1 |
+| FR-21 | Edge, DNS and TLS | E26, E16, E3 | S26.1, S26.5, S3.1, S16.5, S16.6, S16.11 |
+| FR-22 | Edge, DNS and TLS | E3, E9, E18, E19 | S3.10, S9.6, S18.4, S19.5 |
+| FR-23 | Edge, DNS and TLS | E3, E1 | S1.11, S3.3, S3.4, S3.6, S3.7 |
+| FR-24 | Edge, DNS and TLS | E3, E4 | S4.3, S4.11, S3.2 |
+| FR-25 | Edge, DNS and TLS | E26, E17, E18 | S26.2, S17.7, S18.4 |
+| FR-26 | Add-ons, version pins, tenancy | E4 | S4.1 |
+| FR-27 | Add-ons, version pins, tenancy | E4, E9 | S4.2, S4.3, S9.1, S9.6 |
+| FR-28 | Add-ons, version pins, tenancy | E4, E8 | S4.6, S8.10 |
+| FR-29 | Add-ons, version pins, tenancy | E4, E7, E5 | S4.4, S7.3, S5.3, S5.6 |
+| FR-30 | Kafka and Valkey | E5, E27 | S27.1, S5.3 |
+| FR-31 | Kafka and Valkey | E27, E5, E7 | S7.6, S27.2, S27.3, S27.4, S5.3 |
+| FR-32 | Kafka and Valkey | E5, E12, E13 | S5.2, S12.2, S13.2, S13.3 |
+| FR-33 | Kafka and Valkey | E5, E27, E29 | S27.5, S5.4, S29.7 |
+| FR-34 | Kafka and Valkey | E5 | S5.1, S5.5 |
+| FR-35 | Supply chain | E6 | S6.1, S6.2, S6.3 |
+| FR-36 | Supply chain | E6 | S6.4 |
+| FR-37 | Supply chain | E6, E4 | S4.8, S6.5, S6.6, S8.3 |
+| FR-38 | Supply chain | E4, E1 | S1.9, S4.3 |
+| FR-39 | Supply chain | E24, E6 | S24.1, S24.2, S6.1 |
+| FR-40 | Supply chain | E6, E11 | S6.7, S11.6 |
+| FR-41 | Charts | E7 | S7.1, S7.2, S7.4, S7.5, S7.6, S7.7, S7.8, S7.11 |
+| FR-42 | Charts | E7, E23 | S7.9, S7.10, S23.4 |
+| FR-43 | Charts | E7, E17 | S7.2, S7.5, S7.12, S17.2, S17.4, S17.5, S17.7 |
+| FR-44 | Argo CD discovery, promotion and rollback | E8 | S8.1, S8.2 |
+| FR-45 | Argo CD discovery, promotion and rollback | E8, E6 | S6.3, S8.3, S8.11 |
+| FR-46 | Argo CD discovery, promotion and rollback | E8, E9 | S9.9, S8.4, S8.5, S8.6, S8.7 |
+| FR-47 | Argo CD discovery, promotion and rollback | E8 | S8.8, S17.9 |
+| FR-48 | Argo CD discovery, promotion and rollback | E8, E9, E7 | S7.4, S9.2, S9.9, S8.9 |
+| FR-49 | Argo CD discovery, promotion and rollback | E16, E7, E8 | S7.7, S8.11, S16.7, S16.8 |
+| FR-50 | Observability, alerting and feature flags | E9 | S9.1, S9.3, S9.12, S12.3, S13.5 |
+| FR-51 | Observability, alerting and feature flags | E9 | S9.4, S9.5 |
+| FR-52 | Observability, alerting and feature flags | E9, E28 | S28.1, S28.2, S28.3, S28.5, S9.6 |
+| FR-53 | Observability, alerting and feature flags | E9, E28 | S28.4, S9.7, S9.10, S8.11 |
+| FR-54 | Observability, alerting and feature flags | E9, E14, E15, E19 | S9.8, S14.4, S14.5, S15.4, S15.8, S19.5 |
+| FR-55 | Local development | E10 | S10.1, S10.2, S10.3, S10.4, S10.5 |
+| FR-56 | Per-service migrations | E17 | S17.1, S17.3, S17.4, S17.5, S17.6, S17.8 |
+| FR-57 | Per-service migrations | E16 | S16.1, S16.2, S16.3, S16.4, S16.5, S16.8, S16.9, S16.10, S16.11 |
+| FR-58 | Per-service migrations | E14 | S14.1, S14.2, S14.3, S14.4, S14.5, S14.6, S14.7, S14.8, S14.9, S14.10 |
+| FR-59 | Per-service migrations | E15 | S15.1, S15.2, S15.3, S15.4, S15.5, S15.6 |
+| FR-60 | Per-service migrations | E18 | S18.1, S18.2, S18.3 |
+| FR-61 | Per-service migrations | E19 | S19.1, S19.2, S19.3, S19.4 |
+| FR-62 | Per-service migrations | E20 | S20.1, S20.2, S20.3, S20.4 |
+| FR-63 | Per-service migrations | E12, E24 | S24.3, S12.1, S12.2, S12.3, S12.4, S12.5, S12.6 |
+| FR-64 | Per-service migrations | E13, E24 | S24.4, S13.1, S13.2, S13.3, S13.4, S13.5, S13.6 |
+| FR-65 | ORM moves and shard-ready design | E21 | S21.1, S21.2, S21.3, S21.4, S21.5, S21.6 |
+| FR-66 | ORM moves and shard-ready design | E33, E14 | S33.1, S33.2, S33.3, S33.4, S33.5, S33.6, S33.7, S33.8, S33.9, S33.10, S14.9 |
+| FR-67 | ORM moves and shard-ready design | E32, E34, E15 | S34.1, S34.2, S32.1, S32.2, S32.3, S32.4, S15.6 |
+| FR-68 | ORM moves and shard-ready design | E35 | S35.1, S35.2, S35.3, S35.4 |
+| FR-69 | Data and state migration | E30, E11 | S30.1, S30.2, S30.3, S11.9 |
+| FR-70 | Data and state migration | E3, E11 | S3.3, S3.4, S3.6, S3.12, S11.3, S11.6 |
+| FR-71 | Data and state migration | E3, E11 | S3.4, S3.5, S3.6, S11.2 |
+| FR-72 | Data and state migration | E3, E11 | S3.8, S3.9, S11.4 |
+| FR-73 | Data and state migration | E14, E15, E16, E32, E33, E11 | S11.5, S33.11, S33.12, S32.5, S32.6, S16.12, S14.10, S14.11, S15.7 |
+| FR-74 | Cutover, decommission and clean-up | E18, E19, E3 | S3.11, S18.5, S18.6, S19.6 |
+| FR-75 | Cutover, decommission and clean-up | E14, E15, E9, E18 | S9.10, S14.6, S14.12, S14.13, S15.8, S18.3 |
+| FR-76 | Cutover, decommission and clean-up | E11 | S11.1, S11.2, S11.3, S11.5, S11.7, S11.8, S11.9 |
+| FR-77 | Cutover, decommission and clean-up | E0, E11 | S0.3, S0.5, S0.6, S11.8 |
+| FR-78 | Portability and client distribution | E23, E7, E6 | S7.10, S6.2, S6.8, S23.1, S23.2, S23.3, S23.4, S23.5, S23.6 |
+| FR-79 | Cost, phases and programme control | E30, E0 | S0.7, S0.8, S0.11, S30.4, S30.6, S11.9 |
+| FR-80 | Cost, phases and programme control | E0, E30, E21, E25, E26, E28, E31 | S0.1, S0.2, S0.4, S0.5, S0.7, S0.8, S0.9, S0.10, S0.11, S0.12, S30.3, S25.6, S21.6, S31.5, S26.5, S28.5 |
+
+### Non-functional requirements
+
+| ID | Requirement | PRD epics | Stories |
+| --- | --- | --- | --- |
+| NFR-1 | E9, E8 | E9, E8 | S9.2, S8.8, S17.9 |
+| NFR-2 | E29, E1 | E29, E1 | S1.7, S29.4 |
+| NFR-3 | E1, E29 | E1, E29 | S1.13, S29.8 |
+| NFR-4 | E3 | E3 | S3.7 |
+| NFR-5 | E7, E17, E16 | E7, E17, E16 | S7.12, S16.9, S17.5, S17.6 |
+| NFR-6 | E2, E31 | E2, E31 | S31.1, S31.2, S2.5, S2.7 |
+| NFR-7 | E2, E22 | E2, E22 | S2.8, S22.1 |
+| NFR-8 | E5, E27 | E5, E27 | S27.5, S5.4 |
+| NFR-9 | E29 | E29 | S29.1, S29.2, S29.7 |
+| NFR-10 | E1, E11 | E1, E11 | S0.4, S1.5, S1.14, S11.7 |
+| NFR-11 | E6, E4 | E6, E4 | S4.8, S6.4, S6.6 |
+| NFR-12 | E4, E1 | E4, E1 | S1.8, S1.9, S1.13, S4.3, S2.6 |
+| NFR-13 | E4, E1 | E4, E1 | S1.3, S4.4 |
+| NFR-14 | E6, E7 | E6, E7 | S7.3, S7.11, S6.5, S6.7, S13.1 |
+| NFR-15 | E2, E5, E25, E27 | E2, E5, E25, E27 | S25.2, S2.3, S27.2, S27.4, S5.1, S5.6 |
+| NFR-16 | E1, E3 | E1, E3 | S1.3, S1.4, S3.6, S3.8, S3.9 |
+| NFR-17 | E8, E11 | E8, E11 | S0.2, S8.3, S8.7, S11.1, S11.3, S11.4, S17.9 |
+| NFR-18 | E8, E9 | E8, E9 | S9.2, S8.9 |
+| NFR-19 | E4, E30 | E4, E30 | S30.5, S30.6, S4.9 |
+| NFR-20 | E8, E9 | E8, E9 | S9.7, S8.8, S17.9 |
+| NFR-21 | E16, E17, E14, E15 | E16, E17, E14, E15 | S16.10, S17.6, S14.13, S15.8 |
+| NFR-22 | E34, E2 | E34, E2 | S2.10, S34.4, S35.4 |
+| NFR-23 | E30, E1 | E30, E1 | S30.4, S30.6, S1.6, S1.7 |
+| NFR-24 | E23, E7 | E23, E7 | S7.9, S23.1, S23.5 |
+| NFR-25 | E24 | E24 | S24.1, S24.2, S24.5 |
+| NFR-26 | E9 | E9 | S9.2, S9.4, S9.12 |
+| NFR-27 | E8, E9 | E8, E9 | S9.2, S9.9, S8.4, S8.5, S8.6, S8.9 |
+| NFR-28 | E4, E7, E12, E13 | E4, E7, E12, E13 | S4.1, S4.9, S7.1, S7.13, S12.4, S13.4 |
+| NFR-29 | E1, E4, E8 | E1, E4, E8 | S1.1, S1.10, S4.1, S8.5 |
+| NFR-30 | E22, E29, E23 | E22, E29, E23 | S22.1, S22.4, S23.5, S29.2, S29.3, S29.8 |
+| NFR-31 | E4, E23 | E4, E23 | S4.7, S23.3 |
+| NFR-32 | E4, E31 | E4, E31 | S31.4, S4.7, S27.3 |
+
+### Stories per epic
+
+| Epic | Stories | Story ids | Planned engineer-days |
+| --- | --- | --- | --- |
+| E0 | 12 | S0.1 to S0.12 | 22 |
+| E1 | 14 | S1.1 to S1.14 | 23 |
+| E2 | 10 | S2.1 to S2.10 | 17 |
+| E3 | 12 | S3.1 to S3.12 | 26 |
+| E4 | 11 | S4.1 to S4.11 | 22 |
+| E5 | 6 | S5.1 to S5.6 | 12 |
+| E6 | 8 | S6.1 to S6.8 | 22 |
+| E7 | 13 | S7.1 to S7.13 | 33 |
+| E8 | 11 | S8.1 to S8.11 | 28 |
+| E9 | 12 | S9.1 to S9.12 | 28 |
+| E10 | 5 | S10.1 to S10.5 | 11 |
+| E11 | 9 | S11.1 to S11.9 | 19 |
+| E12 | 6 | S12.1 to S12.6 | 15 |
+| E13 | 6 | S13.1 to S13.6 | 21 |
+| E14 | 13 | S14.1 to S14.13 | 39 |
+| E15 | 8 | S15.1 to S15.8 | 23 |
+| E16 | 12 | S16.1 to S16.12 | 37 |
+| E17 | 9 | S17.1 to S17.9 | 20 |
+| E18 | 6 | S18.1 to S18.6 | 15 |
+| E19 | 6 | S19.1 to S19.6 | 10 |
+| E20 | 4 | S20.1 to S20.4 | 8 |
+| E21 | 6 | S21.1 to S21.6 | 15 |
+| E22 | 4 | S22.1 to S22.4 | 10 |
+| E23 | 6 | S23.1 to S23.6 | 13 |
+| E24 | 5 | S24.1 to S24.5 | 8 |
+| E25 | 6 | S25.1 to S25.6 | 11 |
+| E26 | 5 | S26.1 to S26.5 | 11 |
+| E27 | 5 | S27.1 to S27.5 | 13 |
+| E28 | 5 | S28.1 to S28.5 | 10 |
+| E29 | 8 | S29.1 to S29.8 | 15 |
+| E30 | 6 | S30.1 to S30.6 | 12 |
+| E31 | 5 | S31.1 to S31.5 | 8 |
+| E32 | 6 | S32.1 to S32.6 | 18 |
+| E33 | 12 | S33.1 to S33.12 | 43 |
+| E34 | 4 | S34.1 to S34.4 | 9 |
+| E35 | 4 | S35.1 to S35.4 | 13 |
+
+## Validation
+
+The document is generated and checked by a script that reads `prd.md` and this file's story data. The checks and their results at the date of this draft are:
+
+- Requirements parsed from `prd.md`: 80 FRs and 32 NFRs.
+- Requirements with no story: 0.
+- Requirement and owning-epic pairs of the PRD without a story of that epic: 0.
+- Stories: 280; epics with stories: 36 of 36; every story has at least 2 acceptance criteria with a negative or edge case.
+- Story dependency graph: acyclic; every dependency resolves; no story depends on a story of a later phase.
+- Pulumi-lane stories form a total order by dependency.
+- Open points for the readiness review: critical-path lengths against phase windows (see the table above), the human-only stories that gate each phase, and the conditional stories that close as not applicable if A1 is true.

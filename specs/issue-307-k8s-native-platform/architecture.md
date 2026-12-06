@@ -792,10 +792,10 @@ Deferred (not in P0 to P5): expedited promotion automation, the 24 h `schema-cha
 | Every epic E0 to E35 is referenced by at least one requirement | Yes (coverage table in `prd.md`) |
 | Every risk R1 to R40 has a mitigation and an epic | Yes (table above) |
 | Every binding decision of the strategy is reflected in an ADR | Yes, ADR-1 to ADR-26 |
-| Strategy contradictions handled | PostgreSQL 18 cells treated as stale; see `research.md` G-1 to G-14 |
+| Strategy contradictions handled | The PostgreSQL 18 cell of the §3.2 property table (research G-1) is corrected in strategy v1.0 (19, with 18 only if an R40 gate is not met); the other findings are in `research.md` G-2 to G-14 |
 | Items that need a ruling | A1, D1, D3, H5; legacy repository name; alert-bridge and plugin licences; availability and RPO planning values; connection sizing for the single instance |
 
-Amendments proposed to the PRD: none. Amendments proposed to the strategy: correct the PostgreSQL 18 cells in the §3.2 property table; add connection sizing to spike E25; add the Kyverno comparison to the admission ADR; state the numeric availability target.
+Amendments proposed to the PRD: none. Amendments proposed to the strategy: add connection sizing to spike E25; add the Kyverno comparison to the admission ADR; state the numeric availability target.
 
 ## Open Questions
 
