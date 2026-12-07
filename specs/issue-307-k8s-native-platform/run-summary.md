@@ -2,24 +2,25 @@
 
 - Bundle directory: `specs/issue-307-k8s-native-platform/`.
 - Issue: VilnaCRM-Org/bootstrap-infrastructure#307; draft PR VilnaCRM-Org/bootstrap-infrastructure#311, branch `claude/vilnacrm-sdlc-orchestrator-xcu1qj`.
+- Revision of 2026-12-07: capability parity with the legacy infrastructure (E36, `parity-matrix.md`, decisions P-D1 to P-D10). The work was done by a planning worker; the orchestrator commits it after an independent review. Nothing was committed, pushed or sent to GitHub by the worker.
 - Scope: planning only. Only Markdown under `specs/` changed. No production code, test, protected configuration, `AGENTS.md`, `CLAUDE.md` or `.claude/**` was touched. Nothing was pushed and no GitHub write API was called in this run.
 - Execution ledger, not a planning input: the planning inputs are `research.md`, `product-brief.md`, `prd.md`, `architecture.md`, `epics.md` and `implementation-readiness-report.md`; `migration-strategy.md` is the source strategy.
 - Commit convention: `type(#307): subject`.
 
 ## Stages run
 
-| Stage                        | Result                                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Research                     | `research.md`                                                                                                |
-| Brief                        | `product-brief.md`                                                                                           |
-| PRD                          | `prd.md`, 80 FR and 32 NFR                                                                                   |
-| Architecture                 | `architecture.md`                                                                                            |
-| Epics and stories            | `epics.md`, generated from the Python generator (35 epics, E0 to E35 with E17 owned by notification-service) |
-| Independent readiness review | `implementation-readiness-report.md`, reviewed by an agent other than the author                             |
-| Repository bundle fan-out    | Eight repositories planned their slices (table below)                                                        |
-| Errata fold-in               | `ORG_ERRATA.md` applied to stories, PRD, architecture and strategy (this run)                                |
+| Stage                        | Result                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Research                     | `research.md`                                                                                                          |
+| Brief                        | `product-brief.md`                                                                                                     |
+| PRD                          | `prd.md`, 92 FR and 35 NFR (area R, NFR-33 to NFR-35 added on 2026-12-07)                                              |
+| Architecture                 | `architecture.md`                                                                                                      |
+| Epics and stories            | `epics.md` (37 epics, E0 to E36; E17 is owned by notification-service; E36 and the parity stories added on 2026-12-07) |
+| Independent readiness review | `implementation-readiness-report.md`, reviewed by an agent other than the author                                       |
+| Repository bundle fan-out    | Eight repositories planned their slices (table below)                                                                  |
+| Errata fold-in               | `ORG_ERRATA.md` applied to stories, PRD, architecture and strategy (this run)                                          |
 
-The story count went from 280 to 290 and the planned effort from 660 to 691 engineer-days.
+The story count went from 280 to 290 and the planned effort from 660 to 691 engineer-days. The parity round of 2026-12-07 added 69 stories (44 in E36, 24 in E12 to E19, S0.13) and 176 engineer-days: 359 stories and 867 engineer-days in total.
 
 ## Skill triage
 
@@ -52,7 +53,7 @@ This repository has no `.claude/skills`, so the set is the 14 skills of the `dev
 | IR-17 | Reconcile the E33 sizing at S21.6                                                                                                                           |
 | IR-24 | Guardrail kill within 10 minutes; availability 99.5%                                                                                                        |
 | IR-25 | Resolved: `api-gateway-infrastructure` exists                                                                                                               |
-| D-1   | Gateway audit retention: option 1                                                                                                                           |
+| D-1   | Gateway audit retention: option 1, superseded on 2026-12-07 by P-D3 (hot 3 and 2 days, archive per S16.15)                                                  |
 | D-2   | OQ-7 (S33.5): option A; the ORM does not cascade-delete the tokens of a removed OAuth client, tokens are removed only when they expire, B19 stays the guard |
 | D-3   | OQ-3 (S21.4): option A; a malformed ULID cursor returns 400 with a clear error, contract snapshots and changelog updated in the story                       |
 | D-4   | C-1 (S28.3): rust-service-template owns the Rust provider slice through the S12.9 seam; S0.1 records it                                                     |
@@ -63,9 +64,41 @@ This repository has no `.claude/skills`, so the set is the 14 skills of the `dev
 | D-9   | The AWS k6 harness `tests/Load/aws-*` of php-service-template is owned by E30, which decides keep or drop with S30.3                                        |
 | D-10  | The extra 11 days of gateway slices in E5, E25 and E26 are accepted and recorded as a capacity delta on the timeline                                        |
 
+## Parity round (2026-12-07)
+
+The product owner requires the platform to give the same or better capabilities than the legacy AWS infrastructure. Six parity audits (295 rows) were merged into `parity-matrix.md` (258 rows). Decisions P-D1 to P-D10 were binding and are recorded as ADR-27 to ADR-36.
+
+| Id    | Decision                                                                                                                                                                                                                                                                                |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P-D1  | In-cluster edge protection (Coraza, OWASP Core Rule Set, rate limit, GeoIP block, redirect, TLS 1.2); CloudFront in front of crm and website is a Pulumi values switch, on for VilnaCRM prod; the prod cutover is a CloudFront origin switch with the old distribution kept as rollback |
+| P-D2  | D3 is (b): frontend previews in the test cluster, at most 3, 72 hour TTL                                                                                                                                                                                                                |
+| P-D3  | Locked log archive: 365 days for access and WAF logs, 400 days for audit logs                                                                                                                                                                                                           |
+| P-D4  | Slack through Alertmanager and Argo CD Notifications; GitHub issues stay the record                                                                                                                                                                                                     |
+| P-D5  | Perses is required; dashboards as code                                                                                                                                                                                                                                                  |
+| P-D6  | Three CD test-gate layers; the org cross-service e2e suite is built                                                                                                                                                                                                                     |
+| P-D7  | Single node and Kafka RF 1 stay the owner's budget decision; RTO and RPO signed before any flag above 5 percent (open for the owner)                                                                                                                                                    |
+| P-D8  | Immutable second copy of backups (Object Lock, 30 days)                                                                                                                                                                                                                                 |
+| P-D9  | Stateful prune safety                                                                                                                                                                                                                                                                   |
+| P-D10 | D1 is (a); account baseline as code and verified; CloudTrail-based alerts carried over                                                                                                                                                                                                  |
+
+What changed: `parity-matrix.md` is new; `epics.md` gained E36 (44 stories, 122 days), 24 service stories (53 days) and S0.13 (1 day); `prd.md` gained FR-81 to FR-92 (area R) and NFR-33 to NFR-35; `architecture.md` gained ADR-27 to ADR-36 and R41 to R44; `migration-strategy.md` is version 1.1 (section 10.4, D1 and D3 decided, cutover and cost ledger updated); the brief and research carry the requirement and the audit sources; the readiness report has step 7 and findings IR-29 to IR-34.
+
+Cost ledger: about $246 to $276 on demand and $206 to $236 with a Savings Plan, under $300 (headroom $24 to $54). The new lines are the S3 archive and Object Lock buckets (+$5), GuardDuty runtime monitoring (+$12, estimate, verified in P0), CloudFront free tier ($0) and AWS WAF not used.
+
+Schedule: the critical paths of P0, P1, P3, P4, P5 and the roadmap are unchanged; P2 grew from 18 to 22 engineer-days in fix round 1 (S16.14 moved into P2, IR-35). The extra 176 engineer-days add about 4 to 5 weeks at constant throughput (IR-29, open for the owner).
+
+## Fix round 1 of the parity replan (2026-12-07)
+
+The independent review blocked the parity replan. Fix round 1 changed these things, and nothing else.
+
+- Decision contradictions: the brief, research, the S18.6 and S19.6 titles and text, S0.12, S3.12, S16.4, the human-step list, PRD FR-74, FR-71, FR-76 and NFR-30 and the strategy now say "origin switch in prod, DNS switch where CloudFront is off". The brief no longer lists D1 and D3 as open. D-1 (log retention) is superseded by P-D3.
+- Gates: S36.2 fails `deploy/verify` for a service with no verify Job. S16.14 moved to P2 and precedes S16.11 and S17.9. S17.10 precedes S17.8. S14.14 and S15.9 carry the k6 smoke. S14.12, S14.13 and S15.8 depend on the new service gates.
+- S18.8 matches `spa_healthcheck.py`. S18.7 and S19.10 have seeded-failure criteria. S16.15 archives the access lane for 365 days. S36.44 shows the legacy RTO and RPO. S36.8 names DB-IP Lite (CC BY 4.0). The licence table and the test-node memory budget were extended.
+- Critical paths after the round: P0 12, P1 19, P2 22, P3 32, P4 17, P5 9, roadmap 13. Story and engineer-day totals did not change (359 stories, 867 days); P2 now holds 104 stories and 262 days, P3 76 and 217.
+
 ## Still open (recorded, not answered)
 
-None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25, A1, D1, D3, H5) and the open items in the epic headers stay open.
+None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25, A1, H5) and the open items in the epic headers stay open. D1 and D3 are decided (2026-12-07). New open items: IR-29 (schedule), IR-32 (reviewer gate), the P-D7 signature (S36.44) and the parity sign-off (S0.13).
 
 ## Decision round (2026-12-06)
 
@@ -99,23 +132,43 @@ The maintainer (product owner) answered the nine items that were open. What chan
 
 ## Commands run
 
-| Command                       | Result                                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| `python3 -I build.py`         | wrote epics.md, 290 stories                                                                        |
-| `python3 -I build.py --check` | 0 uncovered, no epic gaps, critical paths P0 12, P1 19, P2 18, P3 32, P4 17, P5 9, roadmap 13 days |
-| `python3 -I lint.py`          | H1 1, issues 0                                                                                     |
-| markdownlint                  | not available in the repository and Docker was not used; lint.py is the structural gate            |
+| Command                                                                   | Result                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `python3 -I build.py` (2026-12-06)                                        | wrote epics.md, 290 stories                                                                                                                                                                                                                                                    |
+| `python3 -I build.py --check` (2026-12-06)                                | 0 uncovered, no epic gaps, critical paths P0 12, P1 19, P2 18, P3 32, P4 17, P5 9, roadmap 13 days                                                                                                                                                                             |
+| `python3 -I lint.py` (2026-12-06)                                         | H1 1, issues 0                                                                                                                                                                                                                                                                 |
+| parity generator checks (2026-12-07)                                      | 359 stories, 867 engineer-days; every dependency resolves; acyclic; no dependency on a later phase; 30 Pulumi-lane stories in a total order; critical paths P0 12, P1 19, P2 22 (18 before fix round 1), P3 32, P4 17, P5 9, roadmap 13; 92 of 92 FRs and 35 of 35 NFRs traced |
+| `npx prettier@3 --check specs/issue-307-k8s-native-platform` (2026-12-07) | passes. The first run failed for 7 of the 8 earlier files on table alignment only; `--write` was run, so the diff of those files contains whitespace changes in tables                                                                                                         |
+| markdownlint                                                              | not available in the repository and Docker was not used; the generator checks and prettier are the structural gate                                                                                                                                                             |
+
+## Counts
+
+Computed last, after every edit and after prettier.
+
+| File                                 | `**Given**` lines | Lines |
+| ------------------------------------ | ----------------- | ----- |
+| `research.md`                        | 0                 | 284   |
+| `product-brief.md`                   | 0                 | 202   |
+| `prd.md`                             | 0                 | 718   |
+| `architecture.md`                    | 0                 | 908   |
+| `epics.md`                           | 834               | 7718  |
+| `parity-matrix.md`                   | 0                 | 405   |
+| `implementation-readiness-report.md` | 0                 | 298   |
+| `migration-strategy.md`              | 0                 | 1217  |
+
+Totals: 834 `**Given**` lines in the bundle; epics.md has 37 epics, 359 stories and 213 tasks (tasks are listed for the 69 stories of 2026-12-07); prd.md has 92 FRs and 35 NFRs; parity-matrix.md has 258 rows.
 
 ## Artifacts
 
 Computed last, after every edit. The hash of this file is not listed (a file cannot hold its own hash); it is in the commit.
 
-| File                                 | sha256                                                             |
-| ------------------------------------ | ------------------------------------------------------------------ |
-| `research.md`                        | `d592ee2fbbec8174ca19836aefd7cc213ee0fb93626856639145c67b6b803f62` |
-| `product-brief.md`                   | `450bc8a11988bbd8d326dfcbcf6cb87bb81d40d521337bd2c3d793a01cf358ff` |
-| `prd.md`                             | `5d83dacf859919272b4fe5f95c0a64def6d05cd4842233fa0005ff591e974a7b` |
-| `architecture.md`                    | `174442accba19f5fd320ad0b74dd3b519cd9a262a573fe8ebc67efc9a5b9899c` |
-| `epics.md`                           | `fe8dbc116ea5986d1fd49b4906c79ae3dc4a4e5f5017f7068c51332627931370` |
-| `implementation-readiness-report.md` | `4a72ab8e207d46cd9685dee9ca01ce3830c66e80b30adc4a5830c73f3723cbae` |
-| `migration-strategy.md`              | `bcbffc45bd5faa55eb90b356f82b22c2dc9da34d67adacf000c9fcf1e841445e` |
+| File                                 | Lines | sha256                                                             |
+| ------------------------------------ | ----- | ------------------------------------------------------------------ |
+| `research.md`                        | 284   | `4880c11bd6ec1dc831d2b65a166986c07d980bcd6a203118a01571c26bf43005` |
+| `product-brief.md`                   | 202   | `85056d8d9e5fdf7d7759e30625a81f324a95a2982246c3345e246d181f9b0e7e` |
+| `prd.md`                             | 718   | `6ace288cc8698957b09eec36ae5d418e6f82840f38200b6f450c62da8ce3675a` |
+| `architecture.md`                    | 908   | `20f72e64c7372e94d714019ead94b25089d8351af07f37b6f8f86ef261445edc` |
+| `epics.md`                           | 7718  | `74674e3f67d124a1b6bcd9661d7b08e881fe212d0dc8d0c2448f212df7434749` |
+| `parity-matrix.md`                   | 405   | `955f55312ca62675686094a4ec7568fce90a007f0e32556e6012568c3646c6c2` |
+| `implementation-readiness-report.md` | 298   | `d3c390c03b66c9b8f341cfb345f5d55e68c9f931e1875e6399cd4fac83c8ece4` |
+| `migration-strategy.md`              | 1217  | `9df9269c821d86277068024478a8b18ddcbfa8884c4ab0491004fbd8beefc68b` |
