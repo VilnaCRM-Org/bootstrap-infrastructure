@@ -1,24 +1,24 @@
 # Epics and Stories: Kubernetes-native VilnaCRM platform (issue 307)
 
-| Field            | Value                                                                                                                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07)                                                                                                            |
-| Date             | 2026-12-07                                                                                                                                                                                                   |
-| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                        |
-| Source           | `migration-strategy.md` v1.1 (v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07), sections 5 to 10                                                                                   |
-| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-92, NFR-1 to NFR-35), `architecture.md` (ADR-1 to ADR-36, R1 to R44, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory |
-| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                              |
-| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                |
+| Field            | Value                                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07); owner principles added (2026-12-08)                                                                        |
+| Date             | 2026-12-08                                                                                                                                                                                                    |
+| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                         |
+| Source           | `migration-strategy.md` v1.2 (v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07; owner principles added 2026-12-08), sections 5 to 10                                                 |
+| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-103, NFR-1 to NFR-38), `architecture.md` (ADR-1 to ADR-40, R1 to R52, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory |
+| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                               |
+| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                 |
 
 ## Overview
 
-This document decomposes the 36 epics E0 to E35 of strategy section 9.3, and the parity epic E36 added on 2026-12-07, into **359 stories**. Every requirement of the PRD (92 FRs and 35 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07 and the owner-principles epic E37 added on 2026-12-08, into **381 stories**. Every requirement of the PRD (103 FRs and 38 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
 
 Conventions used by every story:
 
 - **Size:** one story is one pull-request-sized unit of 1 to 6 days of work. Sizes are planning values (1, 2, 3 or 5 days, and 4 or 6 days where a repository bundle re-estimated a story), not estimates of calendar time.
 - **Ids:** `S<epic>.<n>`, for example S2.1. A story belongs to the epic in its id. The epic's owning repository is the default repository of its stories; a story names another repository where the work happens there (for example the spikes of E21 run in user-service and core-service).
-- **Tasks:** stories added on 2026-12-07 (epic E36 and the parity stories of E0 and E12 to E19) also list tasks `T<epic>.<story>.<n>`; older stories keep their tasks in the repository bundles.
+- **Tasks:** stories added on 2026-12-07 and 2026-12-08 (epics E36 and E37 and the parity stories of E0 and E12 to E19) also list tasks `T<epic>.<story>.<n>`; older stories keep their tasks in the repository bundles.
 - **Acceptance criteria** use Given, When, Then and include at least one negative or edge case per story.
 - **Verification** names the test method: helm-unittest, Pulumi preview, kind or k3d CI, restore drill, k6, PHPUnit and Behat, cargo test, Playwright and so on. All commands run through `make` targets (repository rule); new helper code is Python under `scripts/` with 100 percent branch coverage, not new bash.
 - **Human-only** marks steps that the strategy keeps for a human: ownership-changing imports and state removals, prod apply approval, key creation and custody, the prod origin switch approval (a CloudFront origin switch in prod, a DNS switch where CloudFront is off), every teardown, spike acceptance, phase sign-off and protected-configuration changes. An agent prepares and verifies; a human runs and approves.
@@ -28,13 +28,15 @@ Planning assumptions:
 
 > Planning assumption PA1 (PostgreSQL 19 and the R40 gate): local, CI and test run PostgreSQL 19 on CloudNativePG 1.31 from P0. Prod runs PostgreSQL 19 only when 19.1 or later is released and CloudNativePG 1.31 is stable. If the gate is not met when prod data moves (start of P3), prod starts on PostgreSQL 18 and moves to 19 by in-place `pg_upgrade` in a later story, with a restore drill before and after. The decision is story S2.9 (human-only) and the evidence of the spike is S25.5. core-service CI runs the Citus guard on a Citus container at PostgreSQL 18 until Citus supports 19 (S34.3).
 >
-> Planning assumption PA2 (epic dependencies): the `Depends on` column of the index is the union of the entry dependencies declared by the strategy and the non-redundant cross-epic dependencies of the stories. E1 and E4 are interleaved (S4.2 feeds S1.8); E8 and E9 and E21 and E25 interleave at story level only. The story graph is acyclic, and the generator checks this together with the order of the Pulumi lane. Epic E36 (parity) is interleaved with E12, E18 and E19 at epic level (S12.0 feeds S36.31, S36.1 feeds S12.11, S18.7 and S19.10 feed S36.5); the story graph stays acyclic.
+> Planning assumption PA2 (epic dependencies): the `Depends on` column of the index is the union of the entry dependencies declared by the strategy and the non-redundant cross-epic dependencies of the stories. E1 and E4 are interleaved (S4.2 feeds S1.8); E8 and E9 and E21 and E25 interleave at story level only. The story graph is acyclic, and the generator checks this together with the order of the Pulumi lane. Epic E36 (parity) is interleaved with E12, E18 and E19 at epic level (S12.0 feeds S36.31, S36.1 feeds S12.11, S18.7 and S19.10 feed S36.5); the story graph stays acyclic. Epic E37 (owner principles) is interleaved with E36 (S37.4 feeds S36.2, S36.6 and S36.17 feed S37.6) and with E14, E16, E17, E18 and E19 at story level (S14.14 and S16.14 feed S37.17, S17.1 feeds S37.22, S18.4 and S19.5 feed S37.9 and S37.14; S37.2 feeds S6.3, S8.4 and S9.4).
 >
 > Planning assumption PA3 (notification-service): E17 has no GitHub issue yet. A separate session owns notification-service pull requests, so every E17 story starts with the coordination of S17.1, and the lint-rule change of S17.2 is a protected-configuration change that only a maintainer makes.
 >
 > Planning assumption PA4 (one PR at a time): pull requests are finished one at a time across the organisation (see the sequencing plan). Parallel lanes describe parallel preparation, not parallel CI load. Capacity is therefore serial (IR-15, auto-answered with the recommended option; the product owner may override it with a different number of agent sessions and reviewers).
 >
 > Planning assumption PA5 (issue numbers): GitHub issues are written as `owner/repo#N` text, not links. Issue numbers of the index are those supplied by the product owner on 2026-12-06.
+>
+> Planning assumption PA6 (owner principles of 2026-12-08): the five principles of the product owner (run as much as possible on GitHub, shadow canaries with automatic rollback, A/B tests with rollback, QA agents that test test and prod in shadow, the fastest website) are planned as epic E37 and as amendments of existing stories. The logic of the QA agents belongs to the team-lead plugin and is out of scope; E37 provides only the hooks. Sizes of E37 are planning values; the runner-minute price is an estimate with the cap decision left to the owner (OQ-RUNNER). The open questions of E37 carry two names: OQ-RUNNER is PRD OQ-8, OQ-SHADOWAPI is OQ-9, OQ-ABSTATS is OQ-10 and OQ-VARIANT is OQ-11 (the PRD ids are the keys). Epic E37 is written directly in this file: the generator named in the validation section is not in this repository, so a later regeneration must start from this text.
 
 ## Epic Index
 
@@ -46,10 +48,10 @@ Planning assumptions:
 | E3   | Edge and DNS: Route53 zone import with zero diff, static records, HTTP-01 certificates         | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E9, E26, E30                                                                          | FR-6, FR-19 to FR-24, FR-70 to FR-72, FR-74, NFR-4, NFR-16                                                              | `VilnaCRM-Org/bootstrap-infrastructure#315`       | 12      |
 | E4   | In-cluster platform add-ons and version-pin policy                                             | `bootstrap-infrastructure` | P1                             | E1, E26                                                                                   | FR-7, FR-9, FR-13, FR-20, FR-24, FR-26 to FR-29, FR-37, FR-38, NFR-11 to NFR-13, NFR-19, NFR-28, NFR-29, NFR-31, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#316`       | 11      |
 | E5   | Kafka and Valkey platform contracts: topic and envelope conventions, ACL isolation, drills     | `bootstrap-infrastructure` | P1                             | E4, E27                                                                                   | FR-29 to FR-34, NFR-8, NFR-15                                                                                           | `VilnaCRM-Org/bootstrap-infrastructure#317`       | 6       |
-| E6   | Supply chain: multi-arch publish workflow, cosign, SBOM, policy-controller, admission policies | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E4                                                                                        | FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14                                                              | `VilnaCRM-Org/bootstrap-infrastructure#318`       | 8       |
+| E6   | Supply chain: multi-arch publish workflow, cosign, SBOM, policy-controller, admission policies | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E4, E37 (S37.2 feeds S6.3; see PA2)                                                       | FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14                                                              | `VilnaCRM-Org/bootstrap-infrastructure#318`       | 8       |
 | E7   | Library chart `vilna-service` and umbrella chart `vilna-platform`                              | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E4, E6                                                                                    | FR-29, FR-31, FR-41 to FR-43, FR-48, FR-49, FR-78, NFR-5, NFR-14, NFR-24, NFR-28                                        | `VilnaCRM-Org/bootstrap-infrastructure#319`       | 13      |
-| E8   | Argo CD discovery, `deploy/prod` promotion and rollback                                        | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E6, E7, E9                                                                                | FR-28, FR-37, FR-44 to FR-49, FR-53, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29                                      | `VilnaCRM-Org/bootstrap-infrastructure#320`       | 11      |
-| E9   | Observability, alerting and flag guardrails                                                    | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E4, E7, E28                                                                               | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27                   | `VilnaCRM-Org/bootstrap-infrastructure#321`       | 12      |
+| E8   | Argo CD discovery, `deploy/prod` promotion and rollback                                        | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E6, E7, E9, E37 (S37.2 feeds S8.4; see PA2)                                               | FR-28, FR-37, FR-44 to FR-49, FR-53, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29                                      | `VilnaCRM-Org/bootstrap-infrastructure#320`       | 11      |
+| E9   | Observability, alerting and flag guardrails                                                    | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E4, E7, E28, E37 (S37.2 feeds S9.4; see PA2)                                              | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27                   | `VilnaCRM-Org/bootstrap-infrastructure#321`       | 12      |
 | E10  | Local whole-product k3d and Tilt                                                               | `bootstrap-infrastructure` | P2                             | E4, E7, E17                                                                               | FR-55                                                                                                                   | `VilnaCRM-Org/bootstrap-infrastructure#322`       | 5       |
 | E11  | Legacy decommission and archive of five repositories                                           | `bootstrap-infrastructure` | P5 (stories in P4, P5)         | E3, E9, E14, E15, E16, E18, E19, E22, E30                                                 | FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, FR-79, NFR-10, NFR-17                                                        | `VilnaCRM-Org/bootstrap-infrastructure#323`       | 9       |
 | E12  | Deploy contract in the Rust template                                                           | `rust-service-template`    | P2 (stories in P1, P2)         | E5, E6, E7, E8                                                                            | FR-32, FR-63, FR-81, FR-92, NFR-28                                                                                      | `VilnaCRM-Org/rust-service-template#13`           | 12      |
@@ -76,9 +78,10 @@ Planning assumptions:
 | E33  | Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL                              | `user-service`             | P3                             | E21, E25, E30                                                                             | FR-66, FR-73                                                                                                            | `VilnaCRM-Org/user-service#572`                   | 12      |
 | E34  | Shard-ready rules and Citus CI guard                                                           | `core-service`             | P3                             | E16, E21                                                                                  | FR-18, FR-67, NFR-22                                                                                                    | `VilnaCRM-Org/core-service#399`                   | 4       |
 | E35  | core-service roadmap: nested and dynamic per-tenant fields                                     | `core-service`             | roadmap                        | E32, E34                                                                                  | FR-68, NFR-22                                                                                                           | `VilnaCRM-Org/core-service#400`                   | 4       |
-| E36  | Capability parity with the legacy infrastructure                                               | `bootstrap-infrastructure` | P2 (stories in P1, P2, P3, P4) | E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E30 (interleaved with E12, E18 and E19; see PA2) | FR-24, FR-81 to FR-92, NFR-33 to NFR-35                                                                                 | `not yet opened - the orchestrator creates it`    | 44      |
+| E36  | Capability parity with the legacy infrastructure                                               | `bootstrap-infrastructure` | P2 (stories in P1, P2, P3, P4) | E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E30 (interleaved with E12, E18 and E19; see PA2) | FR-24, FR-81 to FR-92, NFR-33 to NFR-35                                                                                 | `not yet opened - a maintainer opens it`          | 44      |
+| E37  | Owner principles: shadow canary, GitHub-first verification, experiments and QA hooks           | `bootstrap-infrastructure` | P2 (stories in P1, P2, P3, P4) | E0, E3, E4, E7, E8, E9, E14, E16, E17, E18, E19, E26, E28 (interleaved with E36; see PA2) |
 
-Totals: 37 epics, 359 stories, 867 planned engineer-days.
+Totals: 38 epics, 381 stories, 939 planned engineer-days.
 
 ## Dependency Graph and Critical Paths
 
@@ -117,6 +120,7 @@ flowchart LR
     E16["E16 Run api-gateway-service on Kubernetes"]
     E17["E17 Move notification-service onto the library c..."]
     E36["E36 Capability parity with the legacy infrastructure"]
+    E37["E37 Owner principles: shadow canary, GitHub-fi..."]
   end
   subgraph P3G["P3"]
     E13["E13 Deploy contract in the PHP template and shar..."]
@@ -208,19 +212,33 @@ flowchart LR
   E36 -.->|S36.1 feeds S12.11| E12
   E18 -.->|S18.7 feeds S36.5| E36
   E19 -.->|S19.10 feeds S36.5| E36
+  E9 --> E37
+  E8 --> E37
+  E26 --> E37
+  E3 --> E37
+  E36 -.->|S36.6 feeds S37.6| E37
+  E37 -.->|S37.4 feeds S36.2| E36
+  E14 -.->|S14.14 feeds S37.17| E37
+  E16 -.->|S16.14 feeds S37.17| E37
+  E17 -.->|S17.1 feeds S37.22| E37
+  E18 -.->|S18.4 feeds S37.9| E37
+  E19 -.->|S19.5 feeds S37.9| E37
+  E37 -.->|S37.2 feeds S6.3| E6
+  E37 -.->|S37.2 feeds S8.4| E8
+  E37 -.->|S37.2 feeds S9.4| E9
 ```
 
 Critical path per phase (longest chain of dependent stories inside the phase, by planned engineer-days, computed from the story dependencies):
 
-| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                   |
-| ------- | ------------------------------------ | ----------------------------- | ----------------------------------------------------------------------- |
-| P0      | 2 weeks                              | 12                            | S0.3 > S0.5 > S0.6 > S0.7                                               |
-| P1      | 3 weeks                              | 19                            | S4.1 > S7.1 > S27.1 > S27.2 > S27.3 > S27.4 > S23.2 > S0.9              |
-| P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10       |
-| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11 |
-| P4      | 2 weeks plus a 14-day soak           | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12                   |
-| P5      | 2 to 3 weeks, overlapping the soak   | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                           |
-| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                           |
+| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                                                                                                               |
+| ------- | ------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0      | 2 weeks                              | 12                            | S0.3 > S0.5 > S0.6 > S0.7                                                                                                                                           |
+| P1      | 3 weeks                              | 19                            | S4.1 > S7.1 > S27.1 > S27.2 > S27.3 > S27.4 > S23.2 > S0.9                                                                                                          |
+| P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10 (a second chain of equal length runs through E37: S9.4 > S9.7 > S37.13 > S37.12 > S37.21 > S0.10) |
+| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                                                                             |
+| P4      | 2 weeks plus a 14-day soak           | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12                                                                                                               |
+| P5      | 2 to 3 weeks, overlapping the soak   | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                                                                       |
+| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                                                                       |
 
 A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
 
@@ -265,11 +283,12 @@ As a platform maintainer, I want the tracker epic to hold the P0 to P5 phase pla
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (org admin changes App permissions (P0 exit item))
 
-As a product owner, I want the org GitHub App to gain contents write on `deploy/prod`, pull request merge and pull request creation for `flag-kill` PRs, so that promotion, release PRs and guardrail kills can run without a human token.
+As a product owner, I want the org GitHub App to gain contents write on `deploy/prod`, pull request merge, pull request creation, issues write (for `hold-prod`) and statuses write (for `deploy/prod=failure` and the other statuses that workflows set), with its key held only in a protected environment of bootstrap-infrastructure and never in the cluster, so that promotion, release PRs (opened by the workflow `release-pr.yml` of bootstrap-infrastructure), hold issues and the kill PRs opened by `flag-kill.yml` run without a human token.
 
 **Acceptance criteria:**
 
-- **Given** the current App installation, **When** an org admin extends its permissions, **Then** the permission list shows exactly contents write on `deploy/prod`, PR merge and PR creation and nothing broader
+- **Given** the current App installation, **When** an org admin extends its permissions, **Then** the permission list shows exactly contents write on `deploy/prod`, PR merge, PR creation, issues write and statuses write and nothing broader, and its key is stored only in a protected environment of bootstrap-infrastructure (never in the cluster, never in `qa-hooks`)
+- **Given** the permission list of this story, **When** S37.2 later extends it, **Then** it adds exactly environment-secrets write on the allow-listed repositories (no actions write: dispatching is the right of the separate Apps `vilna-dispatch` and `vilna-hook-relay`) and keeps every limit of this story
 - **Given** the extended App, **When** it tries to push to `main` of a service repository, **Then** the ruleset rejects the push, because only the release PR path is allowed
 
 **Verification:** Org settings export of the App permissions attached to E0; ruleset dry run
@@ -376,7 +395,7 @@ As a platform maintainer, I want entry and exit checklists for P1 to P5 attached
 
 - **Given** the phase table of section 8, **When** the checklists are generated, **Then** each phase has entry items, exit items and the ledger checkpoint where one is due
 - **Given** a phase whose exit evidence is missing, **When** the gate script runs, **Then** it exits non-zero and names the missing item
-- **Given** a phase checklist, **When** it is reviewed, **Then** it names the parity stories of that phase (E36 and the service parity stories)
+- **Given** a phase checklist, **When** it is reviewed, **Then** it names the parity stories of that phase (E36 and the service parity stories) and the principle stories of E37 for that phase
 
 **Verification:** Gate script unit tests (cargo-free Python helper, 100 percent branch coverage)
 
@@ -413,10 +432,11 @@ As a product owner, I want a P2 exit record covering git-only promotion of both 
 - **Given** the evidence of S17.8, S17.9, S8.6, S8.4, S6.6, S8.2 and S16.10, **When** the exit review runs, **Then** each P2 exit criterion links its record
 - **Given** an add-on not running under enforcement or a pilot promoted outside git, **When** the review runs, **Then** P3 stays blocked and the item is raised to the product owner
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
+- **Given** no rehearsal record of the shadow canary and the QA hooks (S37.21), or a bundle that has not recorded the principles (S37.22), **When** the exit record is prepared, **Then** it is refused
 
 **Verification:** Gate script of S0.8; exit checklist review
 
-**Depends on:** S0.9, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
+**Depends on:** S0.9, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
 
 **Traces:** FR-80
 
@@ -465,6 +485,7 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 **Acceptance criteria:**
 
 - **Given** a matrix row that is weaker and has no merged story or signed exception, **When** the sign-off is prepared, **Then** it is blocked
+- **Given** the 16 rows of section 13 of the matrix (owner principles), **When** the matrix check runs, **Then** each names a merged story of E37
 - **Given** every row closed, **When** the owner signs, **Then** the record is stored in the repository
 
 **Tasks:**
@@ -1500,16 +1521,21 @@ As a release manager, I want keyless and key cosign signatures of the image and 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As a release manager, I want a workflow step that opens a release PR changing only `deploy/chart/release.yaml` with the chart version and digest, so that git carries only the release record.
+As a release manager, I want a bootstrap-infrastructure workflow `release-pr.yml` that runs with the org App token and opens a release PR changing only `deploy/chart/release.yaml` with the chart version and digest, triggered by a dispatch of the App `vilna-release-trigger` (actions write on bootstrap-infrastructure only; its key is a secret of the publish environment of each service repository, `main` only) from a dedicated job of the service publish flow that has no checkout and no build steps and only dispatches `release-pr.yml`, passing the service, the digest and the attestation reference, so that git carries only the release record, the org App key never leaves bootstrap-infrastructure and the `vilna-dispatch` key never enters a service repository.
 
 **Acceptance criteria:**
 
 - **Given** a publish, **When** the release PR opens, **Then** it changes only `release.yaml`
 - **Given** a newer release, **When** it opens, **Then** older open release PRs are superseded
+- **Given** the publish flow, **When** the dedicated trigger job is inspected, **Then** it has no checkout and no build step, it uses only the key of `vilna-release-trigger`, and it dispatches only `release-pr.yml`
+- **Given** a dispatch of `release-pr.yml` with the service, the digest and the attestation reference, **When** the workflow runs, **Then** it verifies the attestation before it opens the PR (the attestation subject is `ghcr.io/vilnacrm-org/<service>` and its signer is that service's `service-publish.yml` on `refs/heads/main`), and a dispatch with a missing, invalid or forged reference opens nothing, so a forged dispatch gains nothing
+- **Given** a dispatch for service X whose attestation subject or signer belongs to another service, **When** the workflow runs, **Then** it opens nothing (cross-service fixture)
+- **Given** a digest whose `source-sha` does not descend from the `source-sha` of the current release, **When** the workflow runs, **Then** it refuses the dispatch and opens nothing (anti-downgrade fixture)
+- **Given** a dispatch of `release-pr.yml` by an actor that is not the `vilna-release-trigger` bot or a maintainer, **When** the guard job runs, **Then** the workflow refuses and does nothing (the workflow is on the guarded inventory of S37.2)
 
-**Verification:** Workflow test
+**Verification:** Workflow test with fixtures for a cross-service dispatch and for a downgrade
 
-**Depends on:** S6.2
+**Depends on:** S6.2, S37.2
 
 **Traces:** FR-45, FR-35
 
@@ -1890,10 +1916,14 @@ As a security reviewer, I want a required workflow that checks the author is the
 **Acceptance criteria:**
 
 - **Given** a human PR editing `release.yaml`, **When** the check runs, **Then** it fails
-- **Given** a `flag-kill` PR changing only `prod.yaml` and only disabling flags, **When** the check runs, **Then** it passes
+- **Given** a `flag-kill` PR authored by the org App that changes only `deploy/flags/<env>.yaml`, and only sets an experiment's default to its control variant or disables a flag, **When** the check runs, **Then** it passes
+- **Given** the rulesets of `main`, **When** they are exported, **Then** there are two rulesets on `main`: ruleset A requires a PR and the required checks (`service-ci.yml`, `flags-lint` and the release-PR shape check) and has no bypass actors; ruleset B requires one approving review and has the org App as its only bypass actor, so the App skips only the review while the checks of ruleset A still apply to it
+- **Given** a PR authored by the org App that is neither an allowed kill shape nor an allowed release shape (it touches another file, sets another variant, enables a flag or changes more than `release.yaml`), **When** the shape check runs, **Then** it fails and ruleset A blocks the merge, although ruleset B lets the App skip the review
+- **Given** an App-authored PR, **When** the shape check runs, **Then** it also requires that every commit on the PR branch was made by the App, and the App merges with the expected head SHA, so a human commit pushed onto an App PR branch fails the check and the merge
+- **Given** a kill or release PR of an allowed shape authored by the org App, **When** the checks have passed, **Then** the App merges it without an approving review, and a human PR of any shape still needs its review
 - **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
 
-**Verification:** Workflow tests on fixture PRs; ruleset export
+**Verification:** Workflow tests on fixture PRs (including a kill PR of the allowed shape that passes, and kill PRs that enable a flag, set another variant or touch another file that fail, and a fixture with a human commit pushed onto an App PR branch that fails); ruleset export
 
 **Depends on:** S6.3, S0.2
 
@@ -1903,16 +1933,17 @@ As a security reviewer, I want a required workflow that checks the author is the
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
-As a platform maintainer, I want Argo CD Notifications posting `deploy/test` and `deploy/prod` against the SHA in the annotation, so that promotion reads real deploy state.
+As a platform maintainer, I want Argo CD Notifications in the cluster posting `deploy/test` and `deploy/prod` against the SHA in the annotation, using the status-only App `vilna-status` (statuses write and nothing else; its key is a SealedSecret of the cluster; the org App key never enters the cluster), so that promotion reads real deploy state.
 
 **Acceptance criteria:**
 
 - **Given** a healthy test sync, **When** it completes, **Then** `deploy/test=success` is set on the source SHA
 - **Given** a stalled sync, **When** time passes, **Then** the status is pending or failure, never success
+- **Given** the credential of the notifications, **When** it is inspected, **Then** it is the `vilna-status` key held as a SealedSecret with statuses write only, no org App key is in the cluster, and `vilna-dispatch` has no statuses write
 
 **Verification:** kind test with a GitHub mock
 
-**Depends on:** S8.2
+**Depends on:** S8.2, S37.2
 
 **Traces:** FR-46, NFR-27
 
@@ -1926,8 +1957,10 @@ As a release manager, I want a promotion workflow that picks the newest commit w
 
 - **Given** several eligible commits, **When** it runs, **Then** the newest already-soaked commit is chosen
 - **Given** an open `hold-prod` issue or a failed e2e, **When** it runs, **Then** nothing is promoted
+- **Given** the statuses it gates on (`deploy/test` and `deploy/prod` created by `vilna-status`; `deploy/verify`, `deploy/test-e2e` and any other gate created by the org App), **When** it reads them, **Then** it verifies that each was created by its expected App and refuses to promote when a creator is another actor
+- **Given** a status forged by another actor (a `deploy/test=success` created by a user or by `vilna-dispatch`), **When** it runs, **Then** the commit is not eligible and nothing is promoted
 
-**Verification:** Python helper tests (100 percent branch coverage) with fixture histories
+**Verification:** Python helper tests (100 percent branch coverage) with fixture histories, including a forged-status fixture that blocks promotion
 
 **Depends on:** S8.4, S9.9
 
@@ -2028,7 +2061,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 **Acceptance criteria:**
 
 - **Given** a new route for a new path, **When** the canary runs, **Then** the route appears only after `setWeight: 100`
-- **Given** a forced breach, **When** the guardrail fires, **Then** the App merges the kill PR once `flags-lint` passes, within 10 minutes of the breach alert (IR-24, auto-answered, overridable)
+- **Given** a forced breach, **When** the guardrail fires, **Then** alert-bridge dispatches `flag-kill.yml`, which opens the kill PR, and the App merges it once `flags-lint` passes, within 10 minutes of the breach alert at the latest (IR-24, auto-answered, overridable) and within 2 minutes in the drill of S37.13
 
 **Verification:** kind and test-cluster run
 
@@ -2038,7 +2071,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 
 ## Epic E9: Observability, alerting and flag guardrails
 
-**Goal:** Run VictoriaMetrics, VictoriaLogs, Vector, vmalert and Alertmanager, deliver alert-bridge (Alertmanager to GitHub issue and `flag-kill` PR), the flag relay proxy and `flags-lint`, the external probes and the interim AWS alert path.
+**Goal:** Run VictoriaMetrics, VictoriaLogs, Vector, vmalert and Alertmanager, deliver alert-bridge (Alertmanager to GitHub issue, and the dispatch of `flag-kill.yml`), the flag relay proxy and `flags-lint`, the external probes and the interim AWS alert path.
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** all service repositories
@@ -2103,7 +2136,7 @@ As an SRE, I want VictoriaLogs with 3 days retention in prod and 2 in test, and 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
 
-As a service developer, I want a Rust service that receives the Alertmanager webhook and opens a GitHub issue with the query result and a VictoriaLogs excerpt attached at fire time, so that every alert becomes an issue with evidence.
+As a service developer, I want a Rust service that receives the Alertmanager webhook and opens a GitHub issue (with the issues write of the App `vilna-dispatch`, whose key is a SealedSecret of the cluster; S37.2) with the query result and a VictoriaLogs excerpt attached at fire time, so that every alert becomes an issue with evidence.
 
 **Acceptance criteria:**
 
@@ -2112,7 +2145,7 @@ As a service developer, I want a Rust service that receives the Alertmanager web
 
 **Verification:** cargo test with mocked GitHub and VictoriaLogs; kind E2E
 
-**Depends on:** S9.2, S9.3, S0.2
+**Depends on:** S9.2, S9.3, S0.2, S37.2
 
 **Traces:** FR-51, NFR-26
 
@@ -2154,18 +2187,18 @@ As a platform maintainer, I want the GO Feature Flag relay proxy in `flags` (1 r
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As an SRE, I want vmalert queries on the exposed cohort and alert-bridge opening a `flag-kill` PR that disables the flag in `deploy/flags/prod.yaml`, so that a breach turns a flag off within minutes.
+As an SRE, I want vmalert queries on the exposed cohort and alert-bridge dispatching `flag-kill.yml` (with the App `vilna-dispatch`; S37.13), which opens and merges a `flag-kill` PR that sets an experiment's default to its control variant or disables a ladder flag in `deploy/flags/<env>.yaml`, so that a breach turns a flag off within 2 minutes (this story builds the evaluation and the alert-bridge call; S37.13 builds the workflow, depends on this story and wires the live dispatch, so until then the call is tested against a stub). The pull request is the audit record; alert-bridge opens no pull request itself.
 
 **Acceptance criteria:**
 
-- **Given** a forced breach in test, **When** the alert fires, **Then** a PR changing only `prod.yaml` and only disabling flags is opened
+- **Given** a forced breach in test, **When** the alert fires, **Then** alert-bridge dispatches the stub of `flag-kill.yml` with the right inputs (experiment key, environment and reason); that the PR is opened is checked in T37.13.6
 - **Given** a PR that enables a flag or touches other files, **When** it is opened under the `flag-kill` rule, **Then** it is not eligible for auto-merge
 
 **Verification:** kind E2E; cargo test
 
 **Depends on:** S9.4, S9.6
 
-**Traces:** FR-53, NFR-20
+**Traces:** FR-53, NFR-20, NFR-36
 
 ### S9.8 External probes and EMF removal
 
@@ -2212,6 +2245,7 @@ As a release manager, I want a flag PR template and scheduled rollout steps for 
 - **Given** a ladder flag, **When** its PR merges, **Then** steps are scheduled and `flags-lint` passes
 - **Given** a ladder PR that skips a step, for example 1 to 50 percent, **When** `flags-lint` runs, **Then** it fails
 - **Given** a flag step above 5 percent and no signed availability record (S36.44), **When** `flags-lint` runs, **Then** it fails
+- **Given** a flag that carries an experiment block, **When** `flags-lint` runs, **Then** the experiment rules of S37.10 apply in addition to the ladder rules
 
 **Verification:** k3d test with the relay
 
@@ -2223,7 +2257,7 @@ As a release manager, I want a flag PR template and scheduled rollout steps for 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As an SRE, I want an alert-bridge endpoint that opens or updates a `restore-drill` issue and pages on a failed drill, so that drill results are tracked like any alert.
+As an SRE, I want an alert-bridge endpoint that opens or updates a `restore-drill` issue (with the issues write of `vilna-dispatch`, S9.4) and pages on a failed drill, so that drill results are tracked like any alert.
 
 **Acceptance criteria:**
 
@@ -2728,7 +2762,7 @@ As a service developer, I want local, CI and test runs on PostgreSQL 19 and docu
 
 **Repository:** `rust-service-template` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a service developer, I want the reference layout to declare the quality target and the verify Job inputs, so that every service made from the template meets the CD test gates.
+As a service developer, I want the reference layout to declare the quality target, the suites for `deployed-verify.yml` (S37.3) and the minimal smoke Job inputs, so that every service made from the template meets the CD test gates.
 
 **Acceptance criteria:**
 
@@ -2738,12 +2772,12 @@ As a service developer, I want the reference layout to declare the quality targe
 **Tasks:**
 
 - **T12.11.1** Add the declaration to the contract file
-- **T12.11.2** Add the smoke Job values
+- **T12.11.2** Add the smoke Job values and the suite declaration
 - **T12.11.3** Add the sync test
 
 **Verification:** Template tests
 
-**Depends on:** S12.4, S36.1
+**Depends on:** S12.4, S36.1, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -2882,12 +2916,12 @@ As a service developer, I want the PHP template to declare the quality target an
 **Tasks:**
 
 - **T13.7.1** Add the declaration
-- **T13.7.2** Add the smoke Job values
+- **T13.7.2** Add the smoke Job values and the suite declaration for `deployed-verify.yml`
 - **T13.7.3** Add the check
 
 **Verification:** Template tests
 
-**Depends on:** S13.4, S36.1
+**Depends on:** S13.4, S36.1, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -3136,24 +3170,24 @@ As an SRE, I want dark promotion to prod behind the flag with load and soak with
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a release manager, I want the Behat smoke suite (login, registration, OAuth token, password reset), Schemathesis and the k6 smoke run against the deployed service in test as the verify Job, so that a release is proven on the running service.
+As a release manager, I want the Behat smoke suite (login, registration, OAuth token, password reset), Schemathesis and the k6 smoke run against the deployed service in test through `deployed-verify.yml` (S37.3), dispatched from the Rollout analysis (S37.4), with a minimal smoke Job kept in the cluster, so that a release is proven on the running service.
 
 **Acceptance criteria:**
 
-- **Given** a broken token endpoint in test, **When** the verify Job runs, **Then** `deploy/verify` is failure and the release stops
+- **Given** a broken token endpoint in test, **When** the dispatched verification runs, **Then** `deploy/verify` is failure and the release stops
 - **Given** the smoke suite, **When** it runs, **Then** it changes only its own test accounts and removes them
-- **Given** a k6 smoke run whose p95 or error rate breaches its budget, **When** the verify Job ends, **Then** `deploy/verify` is failure
+- **Given** a k6 smoke run whose p95 or error rate breaches its budget, **When** the verification ends, **Then** `deploy/verify` is failure
 
 **Tasks:**
 
 - **T14.14.1** Select the smoke scenarios
-- **T14.14.2** Package the suite as the verify image
+- **T14.14.2** Declare the suite for `deployed-verify.yml` and keep the minimal smoke Job
 - **T14.14.3** Add the cleanup
 - **T14.14.4** Add the k6 smoke with its budget
 
-**Verification:** Verify Job run in test with a seeded fault
+**Verification:** Dispatched verification run in test with a seeded fault
 
-**Depends on:** S14.8, S36.2
+**Depends on:** S14.8, S36.2, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -3410,23 +3444,23 @@ As a release manager, I want a caller-side flag ladder QA to 100 percent, dark p
 
 **Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a release manager, I want the core-service smoke suite, Schemathesis and the k6 smoke as the verify Job and a dashboard, alerts and runbook, so that core-service is proven and watched.
+As a release manager, I want the core-service smoke suite, Schemathesis and the k6 smoke through `deployed-verify.yml` (S37.3) dispatched from the Rollout analysis, a minimal smoke Job in the cluster, and a dashboard, alerts and runbook, so that core-service is proven and watched.
 
 **Acceptance criteria:**
 
-- **Given** a seeded fault in test, **When** the verify Job runs, **Then** `deploy/verify` is failure
-- **Given** a k6 smoke run whose p95 or error rate breaches its budget, **When** the verify Job ends, **Then** `deploy/verify` is failure
+- **Given** a seeded fault in test, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
+- **Given** a k6 smoke run whose p95 or error rate breaches its budget, **When** the verification ends, **Then** `deploy/verify` is failure
 - **Given** a rule without a runbook link, **When** CI runs, **Then** it fails
 
 **Tasks:**
 
-- **T15.9.1** Package the suite and the k6 smoke with its budget
+- **T15.9.1** Declare the suite and the k6 smoke with its budget for `deployed-verify.yml`
 - **T15.9.2** Write the alerts and dashboard values
 - **T15.9.3** Write the runbook
 
-**Verification:** Verify Job run; rule tests
+**Verification:** Dispatched verification run; rule tests
 
-**Depends on:** S15.5, S36.2, S36.19
+**Depends on:** S15.5, S36.2, S36.19, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -3677,22 +3711,22 @@ As a service developer, I want a Tilt fragment, `values-local.yaml`, updated doc
 
 **Repository:** `api-gateway-service` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As a release manager, I want the gateway e2e tests, Schemathesis and k6 smoke run against the deployed gateway in test as the verify Job, so that policy and routing are proven before prod.
+As a release manager, I want the gateway e2e tests, Schemathesis and k6 smoke run against the deployed gateway in test through `deployed-verify.yml` (S37.3), dispatched from the Rollout analysis (S37.4), with a minimal smoke Job kept in the cluster, so that policy and routing are proven before prod.
 
 **Acceptance criteria:**
 
-- **Given** a broken route policy in test, **When** the verify Job runs, **Then** `deploy/verify` is failure
-- **Given** the verify Job, **When** it runs, **Then** it uses test routes only
+- **Given** a broken route policy in test, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
+- **Given** the verification, **When** it runs, **Then** it uses test routes only (and, in prod, the read-only specs with synthetic tenants of S37.17)
 
 **Tasks:**
 
-- **T16.14.1** Package the e2e suite
+- **T16.14.1** Declare the e2e suite for `deployed-verify.yml`
 - **T16.14.2** Add Schemathesis and k6 smoke
 - **T16.14.3** Add the test-route guard
 
-**Verification:** Verify Job run with a seeded fault
+**Verification:** Dispatched verification run with a seeded fault
 
-**Depends on:** S16.3, S36.2
+**Depends on:** S16.3, S36.2, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -3955,22 +3989,22 @@ As an SRE, I want abort, reset, block and hold exercised on real prod with the p
 
 **Repository:** `notification-service` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a release manager, I want the notification-service smoke suite as the verify Job and a dashboard, coordinated through S17.1 because another session owns the repository, so that it meets the CD test gates.
+As a release manager, I want the notification-service smoke suite through `deployed-verify.yml` (S37.3) with a minimal smoke Job in the cluster, and a dashboard, coordinated through S17.1 because another session owns the repository, so that it meets the CD test gates.
 
 **Acceptance criteria:**
 
 - **Given** the handshake of S17.1, **When** the story starts, **Then** the other session has accepted the change
-- **Given** a seeded fault in test, **When** the verify Job runs, **Then** `deploy/verify` is failure
+- **Given** a seeded fault in test, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
 
 **Tasks:**
 
 - **T17.10.1** Agree the change with the owning session
-- **T17.10.2** Package the suite
+- **T17.10.2** Declare the suite for `deployed-verify.yml`
 - **T17.10.3** Add the dashboard values
 
-**Verification:** Verify Job run
+**Verification:** Dispatched verification run
 
-**Depends on:** S17.1, S36.2, S36.19
+**Depends on:** S17.1, S36.2, S36.19, S37.3
 
 **Traces:** FR-81, FR-92
 
@@ -4098,26 +4132,26 @@ As a product owner, I want one previewed Pulumi change that moves the alias to t
 
 **Repository:** `crm` · **Phase:** P4 · **Size:** 5 days · **Human-only:** no
 
-As a frontend developer, I want Playwright e2e and visual, Lighthouse desktop and mobile, memlab, k6 and the content check run against the deployed test origin as the verify Job, so that every old pipeline test runs again, now on the real origin.
+As a frontend developer, I want Playwright e2e and visual, Lighthouse desktop and mobile, memlab, the k6 smoke and the content check run against the deployed test origin through `deployed-verify.yml` (S37.3) on GitHub-hosted runners, dispatched from the Rollout analysis (S37.4), so that every old pipeline test runs again, now on the real origin.
 
 **Acceptance criteria:**
 
-- **Given** a release with a Lighthouse score below its floor, **When** the verify Job runs, **Then** `deploy/verify` is failure
-- **Given** the four k6 suites, **When** the Job runs, **Then** all four run, not two
-- **Given** a seeded failure in each of e2e, visual, memlab and k6, **When** the verify Job runs, **Then** each one makes `deploy/verify` failure on its own
-- **Given** a seeded visual diff above its threshold, **When** the verify Job runs, **Then** the visual step fails (visual applies to crm only)
+- **Given** a release with a Lighthouse score below its floor, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
+- **Given** the four k6 suites (smoke, average, stress and spike), **When** the verification runs, **Then** the smoke runs in `deployed-verify.yml` on GitHub and the other three run as an in-cluster k6 Job in test only, outside the shadow step (S37.3), so all four run and none is dropped
+- **Given** a seeded failure in each of e2e, visual, memlab and k6, **When** the dispatched verification runs, **Then** each one makes `deploy/verify` failure on its own
+- **Given** a seeded visual diff above its threshold, **When** the dispatched verification runs, **Then** the visual step fails (visual applies to crm only)
 - **Given** a run, **When** it ends, **Then** the reports are linked in the status
 
 **Tasks:**
 
-- **T18.7.1** Package the suites into the verify image
+- **T18.7.1** Declare the suites for `deployed-verify.yml`
 - **T18.7.2** Point them at the deployed origin
 - **T18.7.3** Keep the floors in the crm repository
 - **T18.7.4** Publish the reports
 
-**Verification:** Verify Job run in test with seeded failures
+**Verification:** Dispatched verification run in test with seeded failures
 
-**Depends on:** S18.4, S36.2
+**Depends on:** S18.4, S36.2, S37.3
 
 **Traces:** FR-91, FR-81
 
@@ -4436,23 +4470,23 @@ As a platform maintainer, I want the sandbox workflows, the CloudFront and CodeP
 
 **Repository:** `website` · **Phase:** P4 · **Size:** 5 days · **Human-only:** no
 
-As a frontend developer, I want Playwright e2e, Lighthouse desktop and mobile, memlab, k6 and the content check (language and route markers) run against the deployed test origin as the verify Job, so that the old tests run on the real origin.
+As a frontend developer, I want Playwright e2e, Lighthouse desktop and mobile, memlab, k6 and the content check (language and route markers) run against the deployed test origin through `deployed-verify.yml` (S37.3) on GitHub-hosted runners, dispatched from the Rollout analysis (S37.4), so that the old tests run on the real origin.
 
 **Acceptance criteria:**
 
-- **Given** a release whose route marker is missing, **When** the verify Job runs, **Then** `deploy/verify` is failure
-- **Given** a seeded failure in each of e2e, Lighthouse, memlab and k6, **When** the verify Job runs, **Then** each one makes `deploy/verify` failure on its own
+- **Given** a release whose route marker is missing, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
+- **Given** a seeded failure in each of e2e, Lighthouse, memlab and k6, **When** the dispatched verification runs, **Then** each one makes `deploy/verify` failure on its own
 - **Given** a run, **When** it ends, **Then** the reports are linked in the status
 
 **Tasks:**
 
-- **T19.10.1** Package the suites
+- **T19.10.1** Declare the suites for `deployed-verify.yml`
 - **T19.10.2** Point them at the deployed origin
 - **T19.10.3** Publish the reports
 
-**Verification:** Verify Job run with seeded failures
+**Verification:** Dispatched verification run with seeded failures
 
-**Depends on:** S19.1, S36.2
+**Depends on:** S19.1, S36.2, S37.3
 
 **Traces:** FR-91, FR-81
 
@@ -6305,7 +6339,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Contributing repositories:** none
 - **Phase:** P2 (stories in P1, P2, P3, P4)
 - **Depends on:** E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E30 (interleaved with E12, E18 and E19; see PA2)
-- **GitHub issue:** `not yet opened - the orchestrator creates it`
+- **GitHub issue:** `not yet opened - a maintainer opens it`
 - **FR and NFR coverage:** FR-24, FR-81 to FR-92, NFR-33 to NFR-35
 - **Stories:** 44 (122 planned engineer-days)
 - **Decision:** P-D1 (decided 2026-12-07): the in-cluster edge protects every host with Coraza and the OWASP Core Rule Set, a per-IP rate limit and the GeoIP block; CloudFront in front of crm and website is a Pulumi value, on for VilnaCRM prod and off on-prem (ADR-27).
@@ -6343,33 +6377,36 @@ As a release manager, I want `service-publish.yml` to run the quality target a r
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 4 days · **Human-only:** no
 
-As a release manager, I want an Argo Rollouts Job analysis in test before promotion (frontends: Playwright e2e and visual, Lighthouse desktop and mobile, memlab, k6 smoke and the deployed-origin content check; backends: the Behat or Rust smoke suite, Schemathesis and k6 smoke) that sets a required `deploy/verify` status with report links, so that a red result stops the release.
+As a release manager, I want an Argo Rollouts analysis in test before promotion that dispatches the repository suites to GitHub as `deployed-verify.yml` (S37.3, S37.4; frontends: Playwright e2e and visual, Lighthouse desktop and mobile, memlab, k6 smoke and the deployed-origin content check; backends: the Behat or Rust smoke suite, Schemathesis and k6 smoke; all on GitHub-hosted runners) and keeps only a minimal in-cluster smoke Job (content check and headers) that sets a required `deploy/verify` status with report links, so that a red result stops the release.
 
 **Acceptance criteria:**
 
-- **Given** a verification Job that fails, **When** the analysis ends, **Then** the Rollout aborts, `deploy/verify` is failure and `deploy/prod` does not advance
-- **Given** a verification Job that misses its deadline, **When** the deadline passes, **Then** it counts as failure and never as success
+- **Given** a verification run that fails, **When** the analysis ends, **Then** the Rollout aborts, `deploy/verify` is failure and `deploy/prod` does not advance
+- **Given** a verification run that misses its deadline, **When** the deadline passes, **Then** it counts as failure and never as success
+- **Given** GitHub unreachable or a dispatch refused, **When** the analysis runs, **Then** the Rollout pauses (Inconclusive, S37.4), `deploy/verify` is not success and `deploy/prod` does not advance; the Rollout is aborted by the reaper at 60 minutes, so the rule of S36.6 holds (never pass)
+- **Given** the suites of a release, **When** they run, **Then** they run on GitHub-hosted runners and only the minimal smoke (content check and headers) runs as a Job in the cluster
 - **Given** a green run, **When** the status is written, **Then** it carries the links to the test, Lighthouse and visual reports
 - **Given** a service with no verify Job declared, **When** `promote.yml` runs, **Then** `deploy/verify` is failure and `deploy/prod` does not advance
 
 **Tasks:**
 
-- **T36.2.1** Add the verify Job template and the AnalysisTemplate to `vilna-service`
-- **T36.2.2** Write the `deploy/verify` status in `promote.yml` and require it on `deploy/prod`
+- **T36.2.1** Add the minimal smoke Job template to `vilna-service` and use the `github-verify` analysis plugin of S37.4
+- **T36.2.2** Write the `deploy/verify` status in `promote.yml` with the org App token (the creator that `promote.yml` itself expects, S8.5) and require it on `deploy/prod`
 - **T36.2.3** Publish the reports and link them in the status
 - **T36.2.4** Add the deadline and fail-closed rule, including the rule for a service with no declared verify Job
+- **T36.2.5** Map the Inconclusive pause and its 60-minute bound to the status
 
-**Verification:** k3d run with a green and a red fixture service; status test
+**Verification:** k3d run with a green and a red fixture service and a stub of the GitHub API; status test
 
-**Depends on:** S7.1, S7.4, S8.4, S8.5, S8.7, S9.9
+**Depends on:** S7.1, S7.4, S8.4, S8.5, S8.7, S9.9, S37.4
 
-**Traces:** FR-81, FR-85
+**Traces:** FR-81, FR-85, FR-93
 
 ### S36.3 Org cross-service e2e suite and the `deploy/test-e2e` status
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
 
-As a release manager, I want a cross-service end-to-end suite (registration, token, a call through the gateway and a notification event) run as a Job in test after every service or platform promotion, so that integration faults are found before prod.
+As a release manager, I want a cross-service end-to-end suite (registration, token, a call through the gateway and a notification event) run on GitHub-hosted runners through `deployed-verify.yml` (S37.3) against test after every service or platform promotion, so that integration faults are found before prod.
 
 **Acceptance criteria:**
 
@@ -6379,14 +6416,14 @@ As a release manager, I want a cross-service end-to-end suite (registration, tok
 
 **Tasks:**
 
-- **T36.3.1** Write the suite as a repository-owned Job image
-- **T36.3.2** Run it after each promotion in test
-- **T36.3.3** Write the `deploy/test-e2e` status
+- **T36.3.1** Write the suite as a repository-owned suite that `deployed-verify.yml` runs (no Job image)
+- **T36.3.2** Dispatch it after each promotion in test
+- **T36.3.3** Write the `deploy/test-e2e` status from a bootstrap-infrastructure workflow with the org App token (the creator that `promote.yml` expects, S8.5)
 - **T36.3.4** Document the flows and test accounts
 
-**Verification:** Suite run in test with a stopped service
+**Verification:** Suite run on GitHub against test with a stopped service
 
-**Depends on:** S8.4, S9.9
+**Depends on:** S8.4, S9.9, S37.3
 
 **Traces:** FR-81
 
@@ -6419,7 +6456,7 @@ As an SRE, I want a read-only smoke Job after every prod sync and a content prob
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
-As a frontend maintainer, I want the full frontend suites (e2e, visual, Lighthouse, memlab, k6) run every night against test, so that slow regressions show up even when no release happens.
+As a frontend maintainer, I want the full frontend suites (e2e, visual, Lighthouse, memlab, k6) run every night against test as a scheduled workflow on GitHub-hosted runners (`deployed-verify.yml`, S37.3), so that slow regressions show up even when no release happens.
 
 **Acceptance criteria:**
 
@@ -6428,13 +6465,13 @@ As a frontend maintainer, I want the full frontend suites (e2e, visual, Lighthou
 
 **Tasks:**
 
-- **T36.5.1** Add the nightly schedule per frontend repository
+- **T36.5.1** Add the nightly schedule per frontend repository, calling `deployed-verify.yml`
 - **T36.5.2** Open or update the issue
 - **T36.5.3** Publish the reports
 
 **Verification:** Scheduled run with a seeded failure
 
-**Depends on:** S18.7, S19.10
+**Depends on:** S18.7, S19.10, S37.3
 
 **Traces:** FR-81, FR-91
 
@@ -6449,6 +6486,7 @@ As an SRE, I want the canary analysis to read request metrics from the edge or t
 - **Given** a canary with no real requests, **When** the analysis runs, **Then** the probe traffic supplies the signal and the step passes only above the probe threshold
 - **Given** failing probes during that canary, **When** the analysis runs, **Then** the Rollout aborts
 - **Given** no data at all, **When** the deadline passes, **Then** the analysis is inconclusive and the Rollout aborts, never passes
+- **Given** the GitHub analysis of S37.4 is Inconclusive, **When** the canary analysis runs, **Then** the same fail-closed rule holds: the Rollout pauses, then is aborted by the reaper at 60 minutes, and never passes (the pause is the only difference from the no-data case, and it keeps the stable revision serving)
 
 **Tasks:**
 
@@ -7365,6 +7403,681 @@ As a product owner, I want per-service RTO and RPO, the single-node and Kafka RF
 
 **Traces:** FR-90, NFR-33
 
+## Epic E37: Owner principles: shadow canary, GitHub-first verification, experiments and QA hooks
+
+**Goal:** Apply the five principles of the product owner of 2026-12-08 to the platform: run as much as possible on GitHub CI; let Argo CD and Argo Rollouts run the end-to-end suites against the real test and prod pods in shadow during every canary and roll back by themselves; run A/B tests with a bounded rollback; give QA agents the hooks to test test and prod in shadow, disable an experiment and open an issue; and set the org-level expectation for the fastest website. The logic of the QA agents belongs to the team-lead plugin and is out of scope: this epic builds only the hooks.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none (the service and frontend follow-ups are tracked by S37.22 and listed in section 10.5 of the strategy)
+- **Phase:** P2 (stories in P1, P2, P3, P4)
+- **Depends on:** E0, E3, E4, E7, E8, E9, E14, E16, E17, E18, E19, E26, E28 (interleaved with E36; the P1 and P2 stories need only the first group, see PA2)
+- **GitHub issue:** `not yet opened - a maintainer opens it`
+- **FR and NFR coverage:** FR-93 to FR-103, NFR-36 to NFR-38 (and FR-45, FR-48, FR-53, FR-75, FR-81 through the amended stories)
+- **Stories:** 22 (72 planned engineer-days)
+- **Decision:** PR-2 (decided 2026-12-08): the five principles bind every service and frontend bundle. The infrastructure provides the hooks; each repository adopts them in its own bundle (S37.22, section 10.5 of the strategy).
+- **Decision:** PR-3 (decided 2026-12-08): verification suites run on GitHub-hosted runners through `deployed-verify.yml`, dispatched by an Argo Rollouts metric provider plugin (the Job provider cannot return Inconclusive); a minimal smoke stays in the cluster; Inconclusive pauses the Rollout and never promotes (ADR-37).
+- **Decision:** PR-4 (decided 2026-12-08): every canary runs a shadow step before any user weight, with tokens per holder validated at the route guard of the edge or the gateway; mirroring stays rejected for services and is an optional GET-only capability check for static frontends (ADR-38, ADR-26).
+- **Open item:** OQ-RUNNER (PRD OQ-8): the monthly cap for GitHub-hosted runner minutes is the owner's decision; the default is a separate GitHub ledger line with an alert at 80 percent and no blocking (S37.20).
+- **Open item:** OQ-VARIANT (PRD OQ-11): the mechanism that maps the validated forced-variant header into the flag evaluation context (relay extension or targeting rule) is confirmed by the owner; the default for test is per-variant targeting on a `qa-agents` session key (S37.18).
+- **Open item:** OQ-SHADOWAPI (PRD OQ-9) and OQ-ABSTATS (PRD OQ-10): the shadow host for the `api` host (S37.8) and the statistical method of the A/B job (S37.12) take the recommended defaults until the owner answers.
+
+### S37.1 Capability check: Gateway API plugin, analysis plugin and token validation
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 4 days · **Human-only:** no
+
+As a platform maintainer, I want a recorded capability check of (a) the Argo Rollouts Gateway API traffic-router plugin on the edge chosen in S26.5 (`setCanaryScale` with `replicas` and with `matchTrafficWeight`, `setHeaderRoute` with the route declared in `trafficRouting.managedRoutes`, a presence match on `x-vilna-shadow` and a cookie match on `vilna_ab_bucket`, `setWeight`, `RequestMirror` and `setMirrorRoute`), (b) the Rollouts metric provider plugin interface (Running, Successful, Failed, Inconclusive with `inconclusiveLimit: 0`), and (c) the token validation: an ext-auth guard attached to the managed canary route that answers 403 for an invalid token and removes the token header for a valid one, and whether the edge can validate before route selection and set an internal header that a route match then uses, so that the shadow canary stands on proven features and each gap has a named fallback. Gateway API filters and authentication run after the route is matched, and a forward-auth step of the edge candidates (ADR-5) runs after router selection, so an internal header set there cannot select the route unless this check proves otherwise.
+
+**Acceptance criteria:**
+
+- **Given** the edge of S26.5 and the pinned plugin, **When** the check runs in k3d, **Then** the record lists each capability as supported or not, with the plugin and edge versions
+- **Given** a canary with the managed route that matches the presence of `x-vilna-shadow`, **When** a request carries the header with a wrong token or no valid token, **Then** the guard answers 403 and the canary receives none of it
+- **Given** a rule that the plugin creates for the canary, **When** Rollouts adds it and Argo CD syncs the Application, **Then** the guard is present on that rule and survives the sync; the record states how it attaches: on Traefik an `ExtensionRef` filter on each rule, so the plugin must copy the rule's filters to the rule it creates, and on agentgateway a rule-level policy target needs `sectionName`
+- **Given** a request with a valid token, **When** the guard passes it, **Then** the token header is removed before the request is forwarded and the token appears nowhere in the access log, the metrics and the traces
+- **Given** the chosen edge, **When** the record is written, **Then** it states which mechanism is used and shows the test that proves it: pre-route validation that sets the internal header `x-vilna-shadow-verified` and a route that matches it, or, when the test fails, the default of ADR-38 (presence match plus the guard), which is the recorded fallback
+- **Given** the internal-header mechanism is not proven, **When** a client sends `x-vilna-shadow-verified`, **Then** it is removed on every route and no route matches it
+- **Given** a capability that is not supported, **When** the record is written, **Then** it names the fallback of S37.7 (a chart-owned header route with the same guard), and no other path is assumed
+- **Given** `setMirrorRoute` or `RequestMirror` unsupported, **When** the record is written, **Then** S37.9 closes as not applicable and no gap is recorded
+- **Given** the metric provider plugin returns Inconclusive, **When** the check runs in k3d, **Then** the Rollout pauses and does not abort or promote; if the plugin interface cannot do this, the record names the fallback of S37.4 (a Job that publishes a three-valued result to a metric)
+- **Given** a header route on the cookie `vilna_ab_bucket`, **When** the check runs, **Then** the record lists whether it works on the chosen edge, and S37.14 follows the result
+- **Given** the relay host that the harnesses call, **When** the record is written, **Then** it confirms that the relay is served on the org's own flags host, which is therefore an own host for the header scoping of S37.3
+
+**Tasks:**
+
+- **T37.1.1** Build the k3d harness with a two-revision Rollout, the pinned plugins and the chosen edge
+- **T37.1.2** Test the plugin capabilities one by one, including `matchTrafficWeight`, `managedRoutes` and the presence match
+- **T37.1.3** Test the metric provider plugin results (Running, Successful, Failed, Inconclusive) and the pause
+- **T37.1.4** Test the ext-auth guard on the managed route (403 for a wrong token, token removed for a valid one) and the log redaction
+- **T37.1.5** Test whether the edge validates before route selection (the internal-header mechanism) and record the mechanism
+- **T37.1.6** Test the cookie match and the guard on a plugin-created rule
+- **T37.1.7** Write the capability record and name the fallback for each gap
+
+**Verification:** k3d run; record reviewed by the maintainers
+
+**Depends on:** S26.5, S4.3, S7.8
+
+**Traces:** FR-94, FR-95, FR-96
+
+### S37.2 GitHub identities, dispatch guards and the environments
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (an org admin creates the Apps and the environments)
+
+As a product owner, I want six GitHub identities with split rights, workflow guards that name who may dispatch, and the environments created in the right repositories, so that the new workflows run without a human token and no identity can promote or roll back by accident. The org App of S0.2 keeps contents write on `deploy/prod`, PR merge, PR creation, issues write (for `hold-prod`) and statuses write and gains environment-secrets write on the allow-listed repositories; its key lives only in a protected environment of bootstrap-infrastructure, never in the cluster and never in `qa-hooks`, and the workflows that use it (`release-pr.yml`, `promote.yml`, `service-rollback.yml`, `flag-kill.yml` and the rotation workflow) run in bootstrap-infrastructure, because a reusable workflow called from another repository cannot read that repository's environment secrets. A separate App `vilna-dispatch` holds actions write, issues write and metadata read on the repositories that need them (its key is a SealedSecret of the cluster, for the verify plugin, alert-bridge and the A/B job; alert-bridge opens alert and restore-drill issues with its issues write; it has no statuses write and no key in any service repository). A status-only App `vilna-status` holds statuses write and nothing else, and its key is a SealedSecret of the cluster for Argo CD Notifications, which post `deploy/test` and `deploy/prod`. A trigger App `vilna-release-trigger` holds actions write on bootstrap-infrastructure only, its key is a secret of the publish environment of each service repository (`main` only), and a dedicated job of the publish flow with no checkout and no build steps uses it only to dispatch `release-pr.yml`, which verifies the attestation, so a forged dispatch gains nothing. A separate App `vilna-hook-relay` (actions write, issues write, metadata read; its key lives only in the environment `hook-relay` of `qa-hooks`, and a key revoked on its own leaves `vilna-dispatch` untouched) acts for the hook workflows of the hooks repository `qa-hooks`, which run in `hook-relay` (deployment-branch policy `main` only) and open the issues of `qa-finding.yml` and dispatch `flag-kill.yml`. A QA-agent App `vilna-qa` is installed only on `qa-hooks`, with contents read only (no contents write) and actions write there, and no access to any service repository. `main` of `qa-hooks` is protected by a ruleset (pull request, no direct push), so the QA-agent App cannot change a hook workflow. `actions:write` cannot restrict which workflow is dispatched, so `release-pr.yml`, `promote.yml`, `service-rollback.yml` and `flag-kill.yml` start with a guard job that compares `github.triggering_actor` with an allowlist (for `release-pr.yml`: the `vilna-release-trigger` bot and the maintainers), and each runs in a protected environment.
+
+**Acceptance criteria:**
+
+- **Given** the App installation of S0.2, **When** an org admin extends it, **Then** the permission list shows the S0.2 list plus exactly environment-secrets write on the allow-listed repositories, no actions write, and nothing broader, and its key is found only in a protected environment of bootstrap-infrastructure
+- **Given** the App `vilna-dispatch`, **When** its permissions are exported, **Then** they are exactly actions write, issues write and metadata read, on the repositories that need them, and its key is a SealedSecret of the cluster that only the verify plugin, alert-bridge and the A/B job can read, and no service repository holds it
+- **Given** the App `vilna-status`, **When** its permissions are exported, **Then** they are exactly statuses write, its key is a SealedSecret of the cluster that only Argo CD Notifications can read, and no other App has statuses write except the org App
+- **Given** the App `vilna-release-trigger`, **When** its permissions and installations are exported, **Then** they are exactly actions write on bootstrap-infrastructure, its key is found only in the publish environments of the service repositories (`main` only), and the job that uses it has no checkout and no build step and dispatches only `release-pr.yml`
+- **Given** the App `vilna-hook-relay`, **When** its permissions and key are exported, **Then** they are exactly actions write, issues write and metadata read, its key is a secret of the environment `hook-relay` only (readable only by jobs on `main` of `qa-hooks`), and revoking it leaves `vilna-dispatch` working
+- **Given** the App `vilna-qa`, **When** its installations are listed, **Then** it is installed on `qa-hooks` only with contents read (no contents write) and actions write, it cannot push or change a hook workflow because `main` is protected by a ruleset, and it can open an issue or dispatch only through the hook workflows of that repository, which run in `hook-relay` as `vilna-hook-relay` and act through allow-listed paths
+- **Given** a dispatch of `release-pr.yml`, `promote.yml`, `service-rollback.yml` or `flag-kill.yml` by an actor that is not on that workflow's allowlist (for `release-pr.yml`: the `vilna-release-trigger` bot and the maintainers; for `flag-kill.yml`: the `vilna-dispatch` bot, the `vilna-hook-relay` bot and the maintainers), **When** the guard job runs, **Then** the workflow refuses and does nothing, and no later job starts
+- **Given** every workflow with a `workflow_dispatch` trigger in the repositories where `vilna-dispatch`, `vilna-release-trigger` or `vilna-hook-relay` is installed, including the dispatchable workflows of bootstrap-infrastructure itself (the Pulumi, rotation and registry workflows, `release-pr.yml`, the publish workflows and any other), **When** the inventory runs, **Then** each one either carries a `github.triggering_actor` guard with its own allowlist or has lost the dispatch trigger, and a new one without either fails the workflow lint
+- **Given** the org audit log, **When** a workflow is disabled or a workflow run is deleted in a repository where an App is installed, **Then** an alert fires
+- **Given** a hook workflow, **When** it receives inputs, **Then** the inputs pass only through `env:`, are validated against a schema, and are never interpolated into a `run:` script
+- **Given** a dispatch of a hook workflow on a ref of `qa-hooks` other than `main`, **When** the job starts, **Then** the environment `hook-relay` refuses it, the job gets no secret, and nothing is dispatched or opened
+- **Given** the extended App, **When** it tries to push to `main` or to `deploy/prod` outside the narrow paths, **Then** the rulesets still reject the push
+- **Given** the environments, **When** their settings are exported, **Then** `shadow-token-rotation` lives in bootstrap-infrastructure and requires one maintainer, `qa-agents` lives in `qa-hooks` and holds only the QA tokens and the synthetic account slots, `hook-relay` lives in `qa-hooks` with the deployment-branch policy `main` only, each caller repository has an environment `deployed-verify` that holds only the verify shadow token, and none holds a cloud credential
+
+**Tasks:**
+
+- **T37.2.1** List the exact permission delta against S0.2 and the permissions of the five new Apps
+- **T37.2.2** Create the Apps and install them on the allow-listed repositories (human step)
+- **T37.2.3** Create the environments in their repositories and their protection rules, and the ruleset of `main` in `qa-hooks`
+- **T37.2.4** Add the `triggering_actor` guard job and the protected environment to `release-pr.yml`, `promote.yml`, `service-rollback.yml` and `flag-kill.yml`
+- **T37.2.5** Export the settings as evidence
+- **T37.2.6** Test that a dispatch of a hook workflow on a non-`main` ref of `qa-hooks` gets no secrets
+- **T37.2.7** Inventory the `workflow_dispatch` workflows of the installed repositories and guard or remove each trigger
+- **T37.2.8** Add the audit-log alert for workflow-disable and run-deletion events
+- **T37.2.9** Write the hook-input rule (`env:` only, schema-validated) and its lint
+
+**Verification:** Org settings export attached to E0; ruleset dry run; guard test with an actor that is not on the allowlist; inventory report
+
+**Depends on:** S0.2
+
+**Traces:** FR-99, NFR-37
+
+### S37.3 Reusable `deployed-verify.yml` on GitHub-hosted runners
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a release manager, I want a reusable org workflow `deployed-verify.yml` that runs every suite of a repository on GitHub-hosted runners against a deployed host (inputs: target host, the name of the shadow token secret, image digest, Rollout name, profile `test` or `prod` and a correlation id), called by a thin `workflow_dispatch` caller in each service repository that `uses:` the reusable workflow pinned by SHA and sets `run-name` to the correlation id, so that no browser suite has to run in the cluster and a dispatch can be found again among concurrent runs. Only the k6 smoke runs on GitHub; the stress and spike k6 scenarios run as an in-cluster k6 Job in test only, outside the shadow step. The caller reads the verify shadow token from its own environment `deployed-verify` (set by the rotation workflow of S37.5), so the reusable workflow never needs an org-wide secret.
+
+**Acceptance criteria:**
+
+- **Given** a dispatch with profile `test`, **When** the workflow runs, **Then** it runs the declared suites against the target with the shadow header (frontends: Playwright e2e and visual, axe route scans, Lighthouse, memlab, k6 smoke and the content check; services: API e2e, Schemathesis and k6 smoke) and publishes the reports
+- **Given** profile `prod`, **When** the workflow runs, **Then** it runs only the read-only specs tagged `@prod-safe` (the Playwright `--grep` and the API e2e profile select the tag) with synthetic tenants, and a test without the tag is not run
+- **Given** a caller in a service repository, **When** it is dispatched, **Then** it passes the correlation id, uses the reusable workflow at a commit SHA and reads the token from its environment `deployed-verify`, and a caller that is not pinned by SHA fails the workflow lint
+- **Given** two dispatches for two Rollouts at the same time, **When** each run is looked up by its correlation id in `run-name`, **Then** each analysis finds only its own run and neither reads the conclusion of the other
+- **Given** a dispatch whose digest differs from the digest the target reports, **When** the workflow starts, **Then** it fails before any suite runs
+- **Given** a finished run, **When** the analysis reads it, **Then** the conclusion, the run URL and the report links are available as outputs
+- **Given** a seeded failure in each suite, **When** the workflow runs, **Then** each failure alone makes the conclusion failure
+- **Given** a harness run, **When** it sends requests, **Then** the shadow, synthetic and variant headers go only to the hosts of the service under test and to the relay host, which is the org's own flags host and therefore an own host; a request to any third-party host that carries `x-vilna-shadow` fails the run, and the token search covers the HAR files and trace artifacts
+- **Given** the k6 stress and spike scenarios, **When** a release is verified, **Then** they are not part of `deployed-verify.yml` and not part of the shadow step, and they run only as the in-cluster k6 Job in test
+
+**Tasks:**
+
+- **T37.3.1** Define the inputs (including the correlation id) and the profile contract
+- **T37.3.2** Add the suite matrix per repository kind (frontend, service) with the `@prod-safe` tag
+- **T37.3.3** Add the digest check against the revision reported by the target
+- **T37.3.4** Publish the reports and expose the run URL
+- **T37.3.5** Write the fixture tests with one green and one red repository, and the two-concurrent-rollouts test
+- **T37.3.6** Add host-scoped header injection and the third-party leak check to every suite
+- **T37.3.7** Write the thin caller template (pinned by SHA, `run-name`, environment `deployed-verify`) and add it to the follow-up table
+- **T37.3.8** Add the in-cluster k6 Job for the stress and spike scenarios (test only)
+
+**Verification:** Workflow tests with fixture repositories; one seeded failure per suite; two concurrent dispatches
+
+**Depends on:** S6.1, S37.2
+
+**Traces:** FR-93, FR-81
+
+### S37.4 GitHub-dispatch analysis plugin and the minimal in-cluster smoke
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As an SRE, I want an Argo Rollouts metric provider plugin `github-verify` (written in Go, pinned by digest) that dispatches the caller of `deployed-verify.yml` with a fresh correlation id and the installation token of the dispatch-only App `vilna-dispatch` (never the key of the S0.2 org App), finds the run again by that id in `run-name`, and returns Running while the run is in progress, Successful on success, Failed on failure, cancelled, timed_out or a missed deadline, and Inconclusive (with `inconclusiveLimit: 0`, so the Rollout pauses) when GitHub is unreachable, the dispatch is refused or a poll errors, beside an independent in-cluster smoke metric on the Job provider (content check and headers), and a small CronJob that ends a pause that lasted too long, so that a GitHub outage can never promote or abort a release by mistake and never leaves one paused for ever. The Job provider alone cannot do this, because it returns only Successful or Failed, and its errors count against `consecutiveErrorLimit` and then fail the analysis.
+
+**Acceptance criteria:**
+
+- **Given** a run that concludes success, **When** the plugin polls it, **Then** the measurement is Successful and carries the run URL; while the run is queued or in progress it is Running
+- **Given** a run that fails, is cancelled, times out or misses its deadline, **When** the plugin polls it, **Then** the measurement is Failed
+- **Given** GitHub unreachable, a dispatch refused (rate limit or App token error) or a poll that errors, **When** the analysis runs, **Then** the measurement is Inconclusive and the Rollout pauses, never aborts on the error and never passes, while the stable revision keeps serving
+- **Given** the metric definitions, **When** the chart renders, **Then** `consecutiveErrorLimit` is set explicitly on every metric, and the plugin maps every GitHub error to Inconclusive itself instead of returning a provider error
+- **Given** a Rollout paused by an Inconclusive analysis run, **When** the pause is 15 minutes old, **Then** an alert fires; **When** it is 60 minutes old, **Then** the CronJob `inconclusive-reaper` aborts the Rollout, and its RBAC is limited to get, list and patch on `rollouts` and on `rollouts/status`, and get and list on AnalysisRuns in the namespaces of the services
+- **Given** a Rollout that is paused for another reason, or a pause younger than 60 minutes, **When** the CronJob runs, **Then** it does nothing
+- **Given** two Rollouts verified at the same time, **When** both plugins poll, **Then** each finds its own run by its correlation id and neither reads the other
+- **Given** a green GitHub run and a failing in-cluster smoke, or the reverse, **When** the analysis ends, **Then** the analysis fails, because both metrics are required
+- **Given** the plugin, **When** it is scanned and deployed, **Then** it is pinned by digest, runs as non-root with a read-only root file system, and its only write is the `workflow_dispatch` made with the token of `vilna-dispatch` on the repository named in the analysis
+- **Given** the capability record says the plugin interface is not usable, **When** the chart renders, **Then** the fallback is used: a Job that publishes a three-valued result to a Prometheus metric that the analysis reads, and the schema test fails if neither is selected
+
+**Tasks:**
+
+- **T37.4.1** Write the metric provider plugin in Go with the four results, the correlation id and the deadline
+- **T37.4.2** Register the plugin in the Rollouts configuration and pin it
+- **T37.4.3** Add the AnalysisTemplate `github-verify` (with `consecutiveErrorLimit`) and the smoke metric (Job provider) to `vilna-service`
+- **T37.4.4** Write the fallback Job and the metric it publishes, behind a values switch
+- **T37.4.5** Expose the run URL as measurement metadata for the status of S36.2 and the message of S36.17
+- **T37.4.6** Write the `inconclusive-reaper` CronJob, its RBAC and the 15-minute alert
+- **T37.4.7** Write the fixture tests for the cases above, including two concurrent Rollouts
+
+**Verification:** k3d run against a stub of the GitHub API (success, failure, timeout, outage, refused dispatch, two concurrent runs); a paused Rollout aborted after 60 minutes (clock-shifted test); helm-unittest; go test
+
+**Depends on:** S37.3, S37.2, S7.4, S9.2
+
+**Traces:** FR-93, FR-48
+
+### S37.5 Shadow tokens: creation, rotation and validation
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 4 days · **Human-only:** yes (the first tokens are created and sealed by a human, and every rotation is approved by a maintainer)
+
+As a security owner, I want one token per holder and purpose, each held in the cluster as a SealedSecret and in the GitHub store of its holder, each accepted, rotated and revoked on its own, so that only authorised test traffic can reach a canary, force a variant or be marked synthetic. The holders are `verify` (the verification workflow) and `qa-agents`; the classes are `shadow` (accepted in `x-vilna-shadow`, routes to the canary) and `synthetic` (sent as the value of `x-vilna-synthetic`, validated on a separate presence-matched route on the stable path, grants the SLO exclusion and the rate-limit allowlist and never canary routing). The verify holder has a shadow token; `qa-agents` has a shadow token and a synthetic token. The default mechanism is the one of ADR-38: the managed canary route matches the presence of `x-vilna-shadow`, an ext-auth guard attached to that route answers 403 for an invalid token and, for a valid one, removes the token header before the request is forwarded (on Traefik, ForwardAuth cannot delete a header, so a Headers middleware is chained after it to remove the token header); when S37.1 proves pre-route validation, the edge sets the internal header `x-vilna-shadow-verified: 1` instead and the route matches it. On the edge-routed hosts (crm, website) the edge validates; behind the `api` host the api-gateway-service validates. Each token has two accepted values during a rotation overlap, is rotated at least every 30 days through the protected environment `shadow-token-rotation` and is never logged.
+
+**Acceptance criteria:**
+
+- **Given** a request with the current or the previous value of a shadow token, **When** it reaches the guard of the canary route, **Then** it is accepted and the token header is removed before the request is forwarded
+- **Given** a request with `x-vilna-shadow` and a wrong, expired, revoked or missing-valid token while a canary exists, **When** it reaches the canary route, **Then** it is rejected with 403 (or routed as normal traffic where S37.1 proved pre-route validation) and it never reaches the canary; with no canary running the header is removed on the stable rule by a plain RequestHeaderModifier, never by ext-auth, so an ext-auth outage cannot take down user traffic
+- **Given** a client-sent `x-vilna-shadow-verified` or `x-vilna-variant` header without a valid token of its class, **When** it reaches the edge or the gateway, **Then** it is removed; a client-sent `x-vilna-synthetic` with an invalid token is answered 403 by the guard of the synthetic route
+- **Given** a valid synthetic token and no shadow header, **When** the request arrives, **Then** it is excluded from the user metrics and reaches the stable revision through the synthetic route (guard, no rate limit), and it never reaches the canary
+- **Given** a rotation of one token, **When** it runs, **Then** a maintainer approves it in the protected environment, the new value is written to the SealedSecret and to the store of its holder (for `verify`, the environment secret `deployed-verify` of each caller repository), the old value stays valid for 24 hours and is then removed, the other tokens are untouched, and no Rollout, HTTPRoute or chart spec changes
+- **Given** one token revoked, **When** a request carries it, **Then** it is rejected and the other tokens still work
+- **Given** a token that is 23 days old, **When** the rule is evaluated, **Then** an expiry alert fires, and a token older than 30 days fails the rotation check (the rule is listed in the register of S36.36)
+- **Given** the logs, metrics, traces, manifests, issue bodies, HAR files and trace artifacts of a run, **When** they are searched for any token, **Then** no occurrence exists
+
+**Tasks:**
+
+- **T37.5.1** Create the tokens and seal them (human step)
+- **T37.5.2** Add the ext-auth guard with two accepted values per token and the strip rules, for the edge and for the api-gateway-service contract
+- **T37.5.3** Support the internal-header mechanism behind a values switch, chosen by the capability record
+- **T37.5.4** Write the rotation workflow (per token, writing the caller-repository environment secrets) and its approval environment
+- **T37.5.5** Add the expiry alert rule and the revocation test
+- **T37.5.6** Write the leak search test including HAR and trace artifacts
+
+**Verification:** k3d test with wrong, previous, current and revoked tokens and a client-sent internal header; leak search; rotation rehearsal in test
+
+**Depends on:** S37.1, S37.2, S4.3, S26.5
+
+**Traces:** FR-95, NFR-37
+
+### S37.6 Shadow canary steps in `vilna-service`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a release manager, I want the library chart Rollout to run every canary as `setCanaryScale` of 1 replica with no user weight, `setHeaderRoute` (declared in `trafficRouting.managedRoutes`) matching the presence of `x-vilna-shadow` (or the internal header of S37.5 where S37.1 proved it), with the ext-auth guard of S37.5 on that route, the `github-verify` analysis through the public edge with the shadow header, then `setCanaryScale` with `matchTrafficWeight: true` (so the explicit one-replica scale does not persist into the weight steps), then `setWeight` 5, 25 and 50 each with metric analysis (error ratio, p95) and the in-cluster smoke, then 100 and the route registration, in test and in prod, so that every release is proven in shadow before a user sees it and any failure rolls back by itself. Argo CD must not undo the route that the plugin manages, and a CDN in front of a frontend must not cache or key shadow traffic.
+
+**Acceptance criteria:**
+
+- **Given** a good release, **When** the Rollout runs in test, **Then** the steps run in order (scale, header route, shadow analysis, 5, 25, 50, 100) and the shadow analysis passes before the first user weight
+- **Given** a shadow analysis that fails, **When** the step ends, **Then** the Rollout aborts, the stable ReplicaSet keeps serving, `deploy/*` is failure, Slack is notified, a GitHub issue opens and no user weight was ever set
+- **Given** the same steps in prod, **When** the shadow analysis runs, **Then** it uses profile `prod` (read-only specs tagged `@prod-safe` and synthetic tenants only) and `promote.yml` still requires `deploy/verify` from test
+- **Given** a chart whose values select neither the plugin feature nor the fallback of S37.7, **When** it is rendered, **Then** the schema test fails, so the shadow step is never lost silently
+- **Given** a revision, **When** its health route is called, **Then** it reports its image digest, which `deployed-verify.yml` checks
+- **Given** a shadow or canary analysis that fails in prod, **When** the Rollout aborts, **Then** it follows FR-47: the stable ReplicaSet keeps serving, `service-rollback.yml` semantics reset `deploy/prod` to the previous `prod/*` tag, the org App (issues write, S0.2; `promote.yml` and `service-rollback.yml` run in bootstrap-infrastructure, where its key lives) sets `deploy/prod=failure` and opens a `hold-prod` issue, and `promote.yml` does not re-promote that commit; in test the abort sets `deploy/test=failure` only
+- **Given** the steps after the shadow analysis, **When** the Rollout renders, **Then** a `setCanaryScale` with `matchTrafficWeight: true` stands before `setWeight` 5, and the schema test fails without it
+- **Given** the Argo CD Application of a service with self-heal on, **When** the Rollout adds and removes the managed route rules during a canary, **Then** the Application sets `ignoreDifferences` on those HTTPRoute rules and the sync option `RespectIgnoreDifferences=true`, Argo CD does not revert the rules, and the schema test fails without both
+- **Given** a frontend behind CloudFront in prod (P-D1), **When** the shadow step runs, **Then** shadow traffic reaches the canary by an origin-direct shadow hostname (like `shadow-api`) or by a CloudFront behaviour that forwards the header, keys on it and has caching disabled, and every shadow response carries `Cache-Control: no-store`, so no shadow response is cached and no user receives one
+
+**Tasks:**
+
+- **T37.6.1** Add the step list and its values to the Rollout template
+- **T37.6.2** Add the abort path, the status and the notifications
+- **T37.6.3** Expose the revision digest on the health route
+- **T37.6.4** Write the render tests for test and prod values
+- **T37.6.5** Run a good and a bad revision in k3d, with Argo CD self-heal on
+- **T37.6.6** Declare the managed route and the `matchTrafficWeight` step, and map the prod abort to the FR-47 path
+- **T37.6.7** Add `ignoreDifferences` and `RespectIgnoreDifferences=true` to the Application template
+- **T37.6.8** Add the origin-direct shadow hostname (or the CloudFront behaviour) and the `Cache-Control: no-store` rule for shadow responses
+
+**Verification:** helm-unittest; k3d run with a good and a bad revision and self-heal on; the rehearsal of S37.21
+
+**Depends on:** S37.1, S37.4, S37.5, S37.7, S7.2, S7.4, S8.4, S36.6, S36.17
+
+**Traces:** FR-94, FR-93
+
+### S37.7 Fallback shadow route when the plugin lacks a feature
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want a chart-owned fallback (a static `HTTPRoute` that matches the presence of `x-vilna-shadow` on the canary Service, with the same ext-auth guard as S37.5, and a first step that scales the canary to one replica) chosen by a values switch from the capability record, so that the shadow canary still works if the plugin cannot do `setHeaderRoute` or `setCanaryScale` on the chosen edge.
+
+**Acceptance criteria:**
+
+- **Given** the switch set to the fallback, **When** a canary runs, **Then** shadow requests with a valid token reach only the canary Service, every other request reaches only the stable Service, and a shadow request with an invalid token is rejected with 403
+- **Given** the fallback and an aborted canary, **When** the Rollout ends, **Then** the fallback route is removed or points back to the stable Service, so no route is left to a missing canary
+- **Given** neither the plugin feature nor the fallback selected, **When** the chart renders, **Then** the schema test fails
+- **Given** the switch and Argo CD self-heal on, **When** the chart is synced with the plugin selected and then with the fallback, **Then** `ignoreDifferences` with `RespectIgnoreDifferences=true` is set only on the rules the plugin manages, and the fallback route is reconciled by Argo CD like any other manifest
+
+**Tasks:**
+
+- **T37.7.1** Write the fallback route template with the guard
+- **T37.7.2** Add the switch and its schema rule, including the `ignoreDifferences` rule
+- **T37.7.3** Test the abort and leftover-route cases
+- **T37.7.4** Run the k3d scenario with the plugin feature turned off and self-heal on
+
+**Verification:** helm-unittest; k3d run with the plugin feature off and with self-heal on
+
+**Depends on:** S37.1, S7.2, S7.8
+
+**Traces:** FR-94
+
+### S37.8 Shadow path for the `api` host (TLS passthrough)
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (the Pulumi plan for the static record is reviewed and approved by a human)
+
+As an SRE, I want a defined shadow path for services behind `api.<domain>`, where the edge passes TLS through and cannot match a header: a TLS-terminating shadow hostname `shadow-api.<domain>` for the gateway's own canary, and a guard in api-gateway-service (not the edge) that validates the shadow token with the same two accepted values and routes a shadow request to the canary Service of the upstream service, so that backends and the gateway get the same shadow steps as the edge-routed frontends.
+
+**Acceptance criteria:**
+
+- **Given** the shadow host with its static record and its HTTP-01 certificate, **When** a request with a valid token arrives, **Then** the edge routes it to the canary Service of api-gateway-service and nothing else, and its guard validates the token
+- **Given** a shadow request to `api.<domain>` with a valid token, **When** api-gateway-service receives it, **Then** the gateway validates the token with the same two values, removes the token header and routes the request to the canary Service of the upstream service named by the route
+- **Given** a request with an invalid token on either host while a canary exists, **When** it arrives, **Then** it is rejected with 403 and never reaches a canary, and a request without the shadow header is served by the stable revision like any user request with its `x-vilna-*` headers removed
+- **Given** the record or the gateway rule missing, **When** the chart of a service renders its shadow step, **Then** the schema test fails instead of skipping the step
+- **Given** a shadow response on `shadow-api.<domain>`, **When** it is returned, **Then** it carries `Cache-Control: no-store`
+
+**Tasks:**
+
+- **T37.8.1** Add the static record and the certificate through the Pulumi lane (human-run plan)
+- **T37.8.2** Add the edge route for the shadow host
+- **T37.8.3** Write the gateway contract (token validation, canary routing) handed to the api-gateway-service bundle
+- **T37.8.4** Test with a two-revision gateway and a two-revision upstream service
+
+**Verification:** Pulumi preview; k3d run with two revisions of each
+
+**Depends on:** S37.5, S37.7, S3.7, S3.10
+
+**Traces:** FR-94, FR-95
+
+### S37.9 Optional GET-only mirroring for static frontends (capability check)
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As an SRE, I want a capability check of Gateway API `RequestMirror` and the plugin's `setMirrorRoute` for the idempotent GET traffic of crm and website static assets, so that the canary 5xx ratio under mirrored real traffic can be an extra shadow signal before any user weight, while the rejection of mirroring for services stays in force.
+
+**Acceptance criteria:**
+
+- **Given** the check passes, **When** a canary of crm or website runs, **Then** idempotent GET requests to the static allow-list are mirrored to the canary, the mirrored responses are discarded and the canary 5xx ratio is an extra analysis metric
+- **Given** a POST, PUT, PATCH or DELETE request, or a GET outside the allow-list, **When** mirroring is on, **Then** it is never mirrored
+- **Given** a chart of a service, **When** it enables mirroring, **Then** the schema rejects it
+- **Given** the check fails, **When** the record is written, **Then** mirroring stays off and no gap is recorded, because the header-route shadow tests stay
+
+**Tasks:**
+
+- **T37.9.1** Test `RequestMirror` and `setMirrorRoute` on the crm chart in k3d
+- **T37.9.2** Add the path allow-list and the method filter
+- **T37.9.3** Add the optional canary 5xx metric to the analysis
+- **T37.9.4** Record the result, pass or fail
+
+**Verification:** k3d run; schema test
+
+**Depends on:** S37.1, S37.6, S18.4, S19.5
+
+**Traces:** FR-96
+
+### S37.10 Experiment flags: schema, metadata and `flags-lint` rules
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a team lead, I want multi-variant flags marked `experiment: true` to carry their metadata in git (owner, hypothesis, metrics, guardrail queries, kill condition, control variant, start date and maximum duration; the end date is derived from them) and `flags-lint` to check it, so that every experiment is reviewable, bounded and killable.
+
+**Acceptance criteria:**
+
+- **Given** an experiment flag with all metadata, **When** `flags-lint` runs, **Then** it passes
+- **Given** an experiment flag with a missing field, a missing maximum duration, a derived end date in the past, or a default variation that is not its control variant, **When** `flags-lint` runs, **Then** it fails and names the field
+- **Given** an experiment whose non-control variants together exceed 5 percent and no signed availability record (S36.44), **When** `flags-lint` runs, **Then** it fails, as it does for a ladder step above 5 percent
+- **Given** an exposure ladder flag that has no experiment marker, **When** `flags-lint` runs, **Then** the ladder rules of S9.10 apply unchanged
+
+**Tasks:**
+
+- **T37.10.1** Define the metadata schema
+- **T37.10.2** Extend `flags-lint` with the experiment rules
+- **T37.10.3** Add the experiment pull request template
+- **T37.10.4** Write the unit tests per rule
+
+**Verification:** Lint unit tests; k3d test with the relay
+
+**Depends on:** S9.6, S9.10
+
+**Traces:** FR-97, FR-53, FR-75
+
+### S37.11 Evaluation-event exporter to `flags.evaluations.v1`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an analyst, I want the relay proxy's data exporter in its production configuration, shipping evaluation events to the Kafka topic `flags.evaluations.v1` with a schema, ACLs and retention, so that A/B analysis has its data.
+
+**Acceptance criteria:**
+
+- **Given** an evaluation of an experiment flag, **When** the exporter flushes, **Then** one event with flag key, variant, the hashed targeting key, time, environment and the `forced` field of the evaluation context lands on the topic
+- **Given** Kafka unavailable, **When** evaluations occur, **Then** evaluation still works, the exporter retries without blocking, and when its buffer bound is reached it drops the oldest events and counts them
+- **Given** an evaluation in an OpenFeature provider, **When** the evaluation context is built, **Then** the SDK hashes the targeting key (salted per experiment) before it leaves the client, so neither the relay nor the event ever holds a raw user identifier, and `forced` is a field of the evaluation context set by the validated variant header, not a transform in the exporter
+- **Given** the topic, **When** its ACLs are listed, **Then** only the relay may write and only the analysis job may read
+
+**Tasks:**
+
+- **T37.11.1** Configure the exporter and add the topic to `kafka-provision`
+- **T37.11.2** Define the event schema and the ACLs, and the hashing of the targeting key in the SDK evaluation context
+- **T37.11.3** Add the buffer bound and the drop counter
+- **T37.11.4** Test with a broker outage
+
+**Verification:** k3d run with Kafka; broker outage test
+
+**Depends on:** S28.4, S9.6, S5.3
+
+**Traces:** FR-97
+
+### S37.12 A/B analysis job
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As a team lead, I want a small Rust job (a CronJob in the `flags` namespace) that reads the evaluation events and the exposed-cohort metrics, reports per-variant results and evaluates each experiment's guardrail queries and kill condition from its metadata, so that an experiment ends itself when it harms users and gives a result when it ends.
+
+**Acceptance criteria:**
+
+- **Given** a running experiment with a variant that breaches its guardrail, **When** the job runs, **Then** it calls the kill path of S37.13 with the experiment key and a reason, and records the breach in its result
+- **Given** an experiment past its maximum duration, **When** the job runs, **Then** it ends the experiment through the kill path and posts the result to the experiment's issue
+- **Given** no data or too few evaluations, **When** the job runs, **Then** the result is inconclusive and the job never kills or declares a winner on no data
+- **Given** the job down for a day, **When** it returns, **Then** it catches up from the topic offsets and does not kill twice (the kill is idempotent)
+
+**Tasks:**
+
+- **T37.12.1** Write the guardrail and kill-condition evaluator in Rust
+- **T37.12.2** Write the per-variant summary and the result publishing
+- **T37.12.3** Add the CronJob and its metrics
+- **T37.12.4** Test the four cases and add the licence and language-policy entries
+
+**Verification:** cargo test; k3d run with a seeded breach
+
+**Depends on:** S37.10, S37.11, S37.13, S9.2
+
+**Traces:** FR-97
+
+### S37.13 `flag-kill.yml` and the kill drill
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+
+As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the experiment key, the environment and a reason), that runs in bootstrap-infrastructure (the repository whose protected environment holds the org App key; a reusable workflow called from a service repository cannot read another repository's environment secrets), started by the App `vilna-dispatch` (for alert-bridge and the A/B job), through the hook workflow of `qa-hooks` (for QA agents; it runs in `hook-relay` as `vilna-hook-relay`) or by maintainers, that opens a `flag-kill` PR with the org App token, setting the experiment's default to its control variant (or disabling a ladder flag), in the repository that owns the flag file, and merges it after `flags-lint` (ruleset B of S8.3 lets the org App skip the review, and the shape check of ruleset A allows only the kill and release PR shapes), with the relay proxy polling at most every 30 seconds and a drill that measures dispatch to control served, so that an experiment is killed within 2 minutes and the kill is auditable in git. A kill sets the default to the control variant and does not disable the flag, because a disabled flag serves the code default and not the control variant. The first job is the `triggering_actor` guard of S37.2.
+
+**Acceptance criteria:**
+
+- **Given** a dispatch with an active experiment key, an environment and a reason, **When** the workflow runs, **Then** it opens a PR that changes only `deploy/flags/<env>.yaml` and only sets the default of that experiment to the control variant, and the App merges it after `flags-lint`
+- **Given** the drill in test, **When** 10 dispatches run, **Then** the relay serves the control variant within 120 seconds of each dispatch, and the maximum and the median are reported
+- **Given** a key that is not an active experiment, a missing reason, or a change that would enable a flag or touch another file, **When** the workflow runs, **Then** it fails and opens nothing
+- **Given** `flags-lint` failing on the kill PR, **When** the App cannot merge, **Then** the workflow notifies the maintainers through Slack and an issue, the kill stays listed as pending, and a maintainer merges by hand
+- **Given** the same key dispatched twice, **When** the second run starts, **Then** it finds the open or merged kill and exits successfully
+- **Given** a caller that is not on the allowlist of the guard (the `vilna-dispatch` bot, which is the identity of alert-bridge and the A/B job, the `vilna-hook-relay` bot of the hook workflows, and the maintainers), **When** it dispatches, **Then** the workflow refuses and does nothing, and no pull request opens
+
+**Tasks:**
+
+- **T37.13.1** Write the workflow and the PR generator (Python helper with 100 percent branch coverage)
+- **T37.13.2** Set the relay poll interval to at most 30 seconds (polling only) and extend the auto-merge rule of FR-45 to this PR shape (default set to control, or a flag disabled, in `deploy/flags/<env>.yaml`)
+- **T37.13.3** Write the drill job and its report
+- **T37.13.4** Add the failure notices
+- **T37.13.6** Wire alert-bridge (S9.7) to dispatch the workflow with `vilna-dispatch` and test the dispatch end to end, including that the kill PR is opened
+- **T37.13.5** Write the workflow tests, including the guard
+
+**Verification:** Workflow tests; timed drill in test (10 runs); poll-budget check against the GitHub API limits
+
+**Depends on:** S9.7, S9.6, S8.3, S37.2, S37.10
+
+**Traces:** FR-98, NFR-36, FR-45, FR-53
+
+### S37.14 Version-level A/B for the frontends (cookie-keyed canary route)
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+
+As a frontend maintainer, I want an optional version-level A/B for crm and website, built as a canary header route that matches the bucketing cookie `vilna_ab_bucket` (assigned by the edge or by the site, one value per visitor for the run) and a guardrail analysis that compares the stable and the canary revision by the `pod-template-hash` labels of their pods (no Experiment step), so that a whole-site version can be tested against the current one and rolled back. Version-level A/B is stable versus canary.
+
+**Acceptance criteria:**
+
+- **Given** the canary of a new version against the stable version, **When** the run starts, **Then** a visitor whose `vilna_ab_bucket` is in the canary buckets is routed to the canary by the header route and every other visitor to the stable revision, and the analysis reads the metrics of both
+- **Given** a visitor without the cookie, **When** the first response is sent, **Then** the edge or the site assigns the bucket cookie, and the same visitor keeps the same bucket for the whole run
+- **Given** a guardrail breach, **When** the analysis fails, **Then** the canary buckets are removed from the route, all traffic returns to the stable version and the end is recorded in the experiment's issue
+- **Given** the maximum duration, **When** it passes, **Then** the run ends by itself
+- **Given** a frontend behind CloudFront, **When** the A/B runs, **Then** CloudFront forwards `vilna_ab_bucket` and includes it in the cache key for HTML, or does not cache HTML, matching the rule of S37.6, so a visitor never receives the other version's cached page
+- **Given** the capability record of S37.1 saying that the cookie match is unsupported, **When** this story is reached, **Then** it closes as not applicable and flag-level experiments remain
+
+**Tasks:**
+
+- **T37.14.1** Test the cookie header route with the plugin
+- **T37.14.2** Write the bucketing rule (edge or site) and the route template in `vilna-service`
+- **T37.14.3** Add the guardrail analysis (stable against canary by `pod-template-hash`) and the automatic end
+- **T37.14.5** Forward `vilna_ab_bucket` and put it in the CloudFront cache key for HTML, or do not cache HTML
+- **T37.14.4** Rehearse a breach in test
+
+**Verification:** k3d run; test-cluster rehearsal
+
+**Depends on:** S37.1, S37.6, S37.10, S18.4, S19.5
+
+**Traces:** FR-97
+
+### S37.15 QA-agent access: tokens per holder and least rights
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As a security owner, I want the `qa-agents` environment of `qa-hooks` to hold the QA tokens for test and prod (its own shadow and synthetic tokens of S37.5, never the verify token), its traffic to be on the rate-limit allowlist by synthetic token and not by IP, and a test to prove that the QA-agent App can dispatch only the hook workflows for `qa-finding.yml` and `flag-kill.yml`, so that QA agents can test and report but never promote or roll back. `deployed-verify.yml` is dispatched by the verify plugin through `vilna-dispatch`, not by QA agents.
+
+**Acceptance criteria:**
+
+- **Given** a request with `x-vilna-synthetic: <synthetic token>` and a valid token, **When** it exceeds the per-IP rate limit or hits the IP-reputation block, **Then** it is not limited or blocked, because it is matched by the separate presence-matched synthetic route on the stable path, which carries the guard and no rate limit, and the edge sets the label `synthetic="qa-agent"`; the same request without a valid token is answered 403 by the guard; no exemption is ever made by address, because GitHub-hosted runners share cloud IP ranges
+- **Given** the QA-agent identity, **When** it tries to dispatch `promote.yml` or `service-rollback.yml`, to dispatch anything on a service repository, or to push `deploy/prod`, **Then** it has no installation there and the call is denied; and when the dispatch App is made to dispatch `promote.yml` or `service-rollback.yml`, the guard job refuses and the workflow does nothing
+- **Given** the QA-agent identity, **When** it dispatches the hook workflows of `qa-hooks`, **Then** only `qa-finding.yml` and `flag-kill.yml` can be reached, they run in `hook-relay` as `vilna-hook-relay` and act only through their allow-listed paths, and a dispatch on a ref other than `main` gets no secret
+- **Given** a QA request that triggers a WAF rule, **When** it reaches the edge, **Then** it is blocked and logged like any request, because the allowlist covers only the rate limit
+- **Given** the secrets of `qa-agents`, **When** they are listed, **Then** they hold only the QA shadow and synthetic tokens and the synthetic account slots, and nothing from AWS or the cluster
+- **Given** the QA tokens, **When** one is revoked, **Then** the verify token still works and the revoked one is refused (S37.5)
+
+**Tasks:**
+
+- **T37.15.1** Fill the environment slots with the QA tokens
+- **T37.15.2** Add the rate-limit allowlist by synthetic token to the edge policy of S36.8
+- **T37.15.3** Write the least-rights test, including the guard refusal
+- **T37.15.4** Add the identity to the runbook index
+- **T37.15.5** Check that no exemption rule names an address
+
+**Verification:** k3d rate-limit test; permission test
+
+**Depends on:** S37.2, S37.5, S36.8
+
+**Traces:** FR-99, NFR-37
+
+### S37.16 Synthetic traffic exclusion
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an SRE, I want traffic that carries `x-vilna-synthetic: <synthetic token>` with a valid synthetic token (the edge then sets the label `synthetic="qa-agent"`) to be excluded from analytics, SLO error budgets and paging and counted in its own series, so that QA runs never page people or spend error budget and stay visible. For pages, the test harness or browser context sets the first-party cookie `vilna_synthetic=qa-agent`; under that cookie the site loads no analytics and tags Sentry events as synthetic. The edge never exempts a request on the cookie alone: an exemption needs the validated synthetic token. Synthetic traffic without the shadow header reaches the stable revision through a separate presence-matched route on the stable path that carries the guard and no rate limit.
+
+**Acceptance criteria:**
+
+- **Given** synthetic requests that fail with 5xx, **When** the burn-rate rules evaluate, **Then** no page fires, the error budget does not move and the series `synthetic="qa-agent"` shows the errors
+- **Given** the same header with an invalid token, **When** the request reaches the synthetic route, **Then** the guard answers 403 and the request is never counted as synthetic, so bad traffic cannot be hidden by a label; the header is never honoured on any other route
+- **Given** the cookie `vilna_synthetic=qa-agent` without a valid synthetic token, **When** the request reaches the edge, **Then** it counts as user traffic and gets no exemption
+- **Given** a canary analysis, **When** shadow traffic hits the canary, **Then** the canary metrics still include it, because it is the traffic that tests the canary
+- **Given** a frontend page loaded under the synthetic cookie, **When** `deployed-verify.yml` captures the network, **Then** no analytics request is sent and Sentry events carry the synthetic tag, and a page that sends an analytics request fails the check
+- **Given** a QA or verification harness, **When** it sends the synthetic or shadow header, **Then** it sends it only to the hosts of the service under test and to the relay (host-scoped injection; the relay is on the org's own flags host and therefore an own host), and a third-party request with the header fails the run
+
+**Tasks:**
+
+- **T37.16.1** Label synthetic traffic at the edge (metric label and log field)
+- **T37.16.2** Exclude it from the SLO recording rules and from the Alertmanager routes
+- **T37.16.3** Add the own-series panel to the Perses dashboards
+- **T37.16.4** Add the analytics and Sentry conformance check for the synthetic cookie to `deployed-verify.yml`
+- **T37.16.5** Test the header-without-token and the cookie-without-token cases
+- **T37.16.6** Hand the cookie contract to the website and crm bundles (follow-up table)
+
+**Verification:** k3d run with synthetic 5xx; recording-rule unit tests; Playwright network capture
+
+**Depends on:** S37.3, S37.5, S37.15, S9.2, S36.10, S36.18
+
+**Traces:** FR-99
+
+### S37.17 Synthetic tenants and the test that refuses non-synthetic writes
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 4 days · **Human-only:** yes (a human creates the read-only synthetic accounts in prod)
+
+As a security owner, I want every backend to have a synthetic tenant, a gateway policy that refuses any write carrying the QA-agent token to a non-synthetic tenant, and a test that proves the refusal in test and in prod, so that QA agents cannot change real data.
+
+**Acceptance criteria:**
+
+- **Given** a write with a valid QA token to the synthetic tenant, **When** it reaches the service, **Then** it succeeds in test and in prod
+- **Given** a write with the QA token to any other tenant, **When** it reaches the gateway, **Then** it is refused with 403 and logged, in test and in prod
+- **Given** the prod run of the refusal test, **When** it runs, **Then** it sends only a request that cannot change data even if the guard fails (a delete of a non-existent id on a non-synthetic tenant), and a result other than 403 fails the test
+- **Given** a service without a synthetic tenant, **When** profile `prod` of `deployed-verify.yml` runs, **Then** its API e2e specs are skipped and the service is listed as untested, never as passing
+- **Given** a read-only synthetic account in prod, **When** it attempts a write, **Then** its role refuses it
+
+**Tasks:**
+
+- **T37.17.1** Define the synthetic tenant contract for services and hand the gateway policy to the api-gateway-service bundle
+- **T37.17.2** Create the read-only synthetic accounts in prod (human step)
+- **T37.17.3** Write the write-refusal conformance test
+- **T37.17.4** Wire the test and the untested-service report into profile `prod`
+
+**Verification:** Conformance test in test and prod; report check
+
+**Depends on:** S37.3, S37.15, S16.14, S14.14
+
+**Traces:** FR-102, FR-99
+
+### S37.18 `experiments.json` registry and the forced-variant header
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an author of QA agents (the team-lead plugin), I want a generated `experiments.json` that lists every active experiment with its variants, owner repository, environment and shadow routing, and a forced-variant header `x-vilna-variant: <experiment>=<variant>` that the gateway in front of the relay validates with a valid token of class shadow (and strips otherwise) and that a relay extension or a targeting rule maps into the evaluation context, so that each variant can be tested directly. The GO Feature Flag relay does not map request headers into the context and does not check tokens, so this mechanism is part of the story (OQ-VARIANT).
+
+**Acceptance criteria:**
+
+- **Given** active experiment flags in the flag files, **When** the registry job runs, **Then** `experiments.json` lists each with key, variants, control, maximum duration and derived end date, owner repository and the header that forces each variant, and omits flags that are not experiments or have ended
+- **Given** a request with `x-vilna-variant: <experiment>=<variant>` and a valid token, **When** the service evaluates the flag, **Then** the forced variant is served, the evaluation context carries `forced: true`, and the evaluation event is excluded from the A/B analysis
+- **Given** the same header with no or a wrong token, **When** it reaches the edge or the gateway, **Then** it is removed and the normal variant is served
+- **Given** a merged flag change, **When** the job runs, **Then** the registry is regenerated within 5 minutes of the merge
+- **Given** a malformed flag file, **When** the job runs, **Then** it fails, keeps the last good registry and raises an alert
+- **Given** the relay extension is not available, **When** the story is reached, **Then** the fallback is per-variant targeting on a `qa-agents` session key, in test only, and prod has no forced variant until the open question OQ-VARIANT is answered
+
+**Tasks:**
+
+- **T37.18.1** Write the registry generator (Python helper with 100 percent branch coverage) and the schema of `experiments.json`
+- **T37.18.2** Add the workflow `experiments-registry.yml` that publishes the file as a rolling release asset
+- **T37.18.3** Define the forced-variant evaluation-context contract for the OpenFeature providers
+- **T37.18.4** Set `forced` in the evaluation context and pass it through the exporter as metadata
+- **T37.18.5** Write the tests
+- **T37.18.6** Map the validated header into the evaluation context (relay extension or targeting rule) and record the fallback
+
+**Verification:** Generator unit tests; k3d forced-variant test
+
+**Depends on:** S37.5, S37.10, S37.11
+
+**Traces:** FR-100
+
+### S37.19 Reusable `qa-finding.yml`
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+
+As an author of QA agents (the team-lead plugin), I want a reusable workflow `qa-finding.yml` (dispatched through the hook workflow of `qa-hooks`, which runs in `hook-relay` as `vilna-hook-relay`; no org App key is involved) through which the `vilna-hook-relay` identity, with issues write on the allow-listed target repositories, opens a GitHub issue with the labels `qa-agent` and `bug`, a fingerprint for deduplication (one open issue per fingerprint), evidence links, the experiment key, the environment, the image digest and a reproduction, and optionally links the `flag-kill` PR, so that every finding is one trackable issue that the ordinary SDLC flow of the team-lead plugin can fix.
+
+**Acceptance criteria:**
+
+- **Given** a finding with a new fingerprint, **When** it is dispatched, **Then** one issue opens in the owning repository with the labels, the evidence, the key, the environment, the digest and the reproduction
+- **Given** a finding with the fingerprint of an open issue, **When** it is dispatched, **Then** no issue opens and the open one gets a comment with the new evidence
+- **Given** a finding whose fingerprint matches a closed issue, **When** it is dispatched, **Then** a new issue opens and links the closed one as a regression
+- **Given** a dispatch by an identity other than the `vilna-hook-relay` bot (the guard allowlist, with the maintainers), or for a repository that is not on the allow-list of owning repositories, **When** the workflow runs, **Then** it refuses and does nothing
+- **Given** a payload missing the environment, the digest or the reproduction, **When** it is dispatched, **Then** the workflow fails and opens nothing
+- **Given** a payload with text that looks like a token or a command, **When** the issue body is built, **Then** the text is written as data, never executed, and token patterns are redacted
+
+**Tasks:**
+
+- **T37.19.1** Define the payload schema and the fingerprint rule
+- **T37.19.2** Write the workflow and the deduplication lookup
+- **T37.19.3** Add the redaction of token patterns
+- **T37.19.4** Write the tests with fixture repositories
+
+**Verification:** Workflow tests with fixture repositories; deduplication tests
+
+**Depends on:** S37.2
+
+**Traces:** FR-101
+
+### S37.20 Runner minutes in the cost ledger
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+
+As a product owner, I want the GitHub-hosted runner minutes of deployed verification, nightly suites and pull request checks measured per repository and shown as a line of the cost ledger with a monthly cap and an alert, so that moving the suites to GitHub shows its price.
+
+**Acceptance criteria:**
+
+- **Given** a month of runs, **When** the report runs, **Then** it lists minutes per repository and per workflow, the cost at the list price and the total against the cap
+- **Given** 80 percent of the cap reached, **When** the check runs, **Then** an alert issue opens
+- **Given** the cap reached, **When** the check runs, **Then** a maintainer notice is posted and no run is blocked, because the owner decides (OQ-RUNNER)
+- **Given** a repository without usage data, **When** the report runs, **Then** it is listed as unmeasured and never as zero
+
+**Tasks:**
+
+- **T37.20.1** Write the usage collector (Python helper with 100 percent branch coverage)
+- **T37.20.2** Add the ledger line to the cost report of S36.39
+- **T37.20.3** Add the cap alert
+- **T37.20.4** Record the planning estimate of section 10.2 of the strategy
+
+**Verification:** Collector unit tests; report on a sample month
+
+**Depends on:** S37.3, S36.39, S30.6
+
+**Traces:** NFR-38, NFR-23
+
+### S37.21 Rehearsal of the shadow canary and the QA hooks
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (the rehearsal on real prod is approved by a human)
+
+As a product owner, I want one rehearsal in test and in prod (prod has no users in P2) that proves a bad build fails the shadow analysis and rolls back by itself, that GitHub being unreachable pauses the Rollout and never promotes, and that a stub client with the `qa-agents` rights can force a variant, dispatch `flag-kill.yml` and open a finding but cannot promote or roll back, so that the hooks work before any user exists.
+
+**Acceptance criteria:**
+
+- **Given** a bad build, **When** the shadow step runs in test and in prod, **Then** the Rollout aborts before any user weight and `deploy/*` is failure
+- **Given** GitHub blocked by a network policy, **When** the analysis runs, **Then** the Rollout pauses as Inconclusive and is not promoted
+- **Given** the stub client, **When** it forces a variant, dispatches the kill and opens a finding, **Then** the flag serves control within 2 minutes and one issue exists with the right labels, all through the hook workflows of `qa-hooks` and the identity `vilna-qa`
+- **Given** the same client, **When** it tries to dispatch `promote.yml` or `service-rollback.yml`, **Then** it has no installation on the service repository and is denied, and the dispatch App is refused by the guard job, which does nothing
+- **Given** the evidence, **When** the P2 exit record is prepared, **Then** it links the run URLs and the timings
+- **Given** a bad build in the prod rehearsal, **When** the shadow step fails, **Then** `deploy/prod` is reset by the `service-rollback.yml` path, `deploy/prod=failure` is set on the commit, a `hold-prod` issue opens and the next scheduled promotion does not re-promote it (FR-47)
+- **Given** a client-sent internal header or a shadow header without a valid token, **When** it reaches the canary host, **Then** it never reaches the canary Service
+- **Given** a frontend behind CloudFront in the prod rehearsal, **When** the shadow step runs, **Then** no shadow response is cached (`Cache-Control: no-store`) and no user receives one
+- **Given** two Rollouts verified at the same time in test, **When** both shadow analyses run, **Then** each reads only its own run
+- **Given** Argo CD self-heal on, **When** the canary runs, **Then** the managed route rules are not reverted
+
+**Tasks:**
+
+- **T37.21.1** Write the stub client as a script that uses only the documented hooks and holds no agent logic
+- **T37.21.2** Run the bad-build and the outage cases in test and in prod
+- **T37.21.3** Run the hook cases, the CloudFront case, the concurrent-rollouts case and the self-heal case
+- **T37.21.4** Record the evidence for S0.10
+
+**Verification:** Rehearsal record with run URLs and timings
+
+**Depends on:** S37.6, S37.8, S37.12, S37.13, S37.16, S37.18, S37.19, S16.14
+
+**Traces:** FR-94, FR-98, FR-99, FR-101
+
+### S37.22 Adoption follow-up record and the frontend expectation
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+
+As a platform maintainer, I want the cross-repo follow-up table of section 10.5 of the strategy turned into one tracking issue per repository, opened one at a time, and the org-level expectation for the frontends (SSG, one routing source, pre-compressed assets, caching, HTTP/3, critical-path budget, raise-only performance targets, real-user Web Vitals) recorded in the tracker, so that every service and frontend bundle adopts the principles.
+
+**Acceptance criteria:**
+
+- **Given** the follow-up table, **When** the issues are opened, **Then** there is one per repository (website, crm, user-service, core-service, api-gateway-service, notification-service, rust-service-template, php-service-template) and they are opened one at a time
+- **Given** notification-service, **When** its issue is prepared, **Then** it is handed to the session that owns the repository through the S17.1 handshake and is not written by this story
+- **Given** a bundle that has not recorded the principles, **When** the P2 gate of S0.8 runs, **Then** the gate lists the bundle as missing
+- **Given** the tracker, **When** it is read, **Then** it states that the logic of the QA agents belongs to the team-lead plugin and is out of scope here, and that the infrastructure provides only the hooks
+
+**Tasks:**
+
+- **T37.22.1** Open the tracking issues one at a time
+- **T37.22.2** Hand the notification-service issue to its owning session
+- **T37.22.3** Record the frontend expectation in the tracker
+- **T37.22.4** Add the missing-bundle line to the gate of S0.8
+
+**Verification:** Issue list; gate output
+
+**Depends on:** S0.8, S17.1
+
+**Traces:** FR-103
+
 ## Sprint and Phase Sequencing Plan
 
 Each phase table lists the stories by wave and by repository lane. A wave is the dependency depth of a story inside its phase, so wave 2 starts when the wave 1 stories it needs are merged. Waves describe order, not duration; the calendar window of a phase is the one of strategy section 8. A dagger marks a story of the Pulumi single-writer queue.
@@ -7387,15 +8100,15 @@ Human-only stories in this phase: S0.2, S0.4, S0.5, S0.6, S0.7, S30.1, S30.2, S3
 
 ### P1 Clusters and platform (3 weeks)
 
-Stories: 91; planned engineer-days: 188; critical path: 19 engineer-days.
+Stories: 93; planned engineer-days: 193; critical path: 19 engineer-days.
 
 | Wave | `bootstrap-infrastructure`                                                                                            | `rust-service-template` |
 | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| 1    | S0.8, S1.1†, S1.9, S4.1                                                                                               | S12.0                   |
+| 1    | S0.8, S1.1†, S1.9, S4.1, S37.2                                                                                        | S12.0                   |
 | 2    | S1.2†, S4.2, S4.7, S4.8, S5.2, S6.1, S7.1                                                                             | -                       |
 | 3    | S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S6.2, S6.5, S6.7, S7.2, S7.6, S7.9, S7.13, S24.2, S27.1, S36.31                 | -                       |
 | 4    | S1.4†, S2.1, S4.9, S4.10, S4.11, S5.1, S5.3, S6.3, S6.4, S6.8, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S9.1, S9.6, S27.2 | -                       |
-| 5    | S1.5†, S2.2, S2.6, S3.1, S5.5, S7.11, S9.2, S9.3, S23.1, S27.3, S36.26                                                | -                       |
+| 5    | S1.5†, S2.2, S2.6, S3.1, S5.5, S7.11, S9.2, S9.3, S23.1, S27.3, S36.26, S37.1                                         | -                       |
 | 6    | S1.6†, S2.3, S2.5, S3.2, S3.3, S8.9, S9.12, S27.4, S27.5, S36.27                                                      | -                       |
 | 7    | S1.8†, S2.4, S2.7, S2.8, S3.5, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7, S36.9                                   | -                       |
 | 8    | S1.7†, S29.1                                                                                                          | -                       |
@@ -7404,29 +8117,29 @@ Stories: 91; planned engineer-days: 188; critical path: 19 engineer-days.
 | 11   | S3.6†                                                                                                                 | -                       |
 | 12   | S0.9, S3.7†                                                                                                           | -                       |
 
-Human-only stories in this phase: S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4, S12.0.
+Human-only stories in this phase: S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4, S12.0, S37.2.
 
 ### P2 Pilot to prod (3 weeks)
 
-Stories: 104; planned engineer-days: 262; critical path: 22 engineer-days.
+Stories: 121; planned engineer-days: 321; critical path: 22 engineer-days.
 
-| Wave | `api-gateway-service`      | `bootstrap-infrastructure`                                                                                                                                                        | `notification-service` | `rust-service-template`            |
-| ---- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------- |
-| 1    | S16.1, S16.2               | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.13†, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43 | S17.1                  | S12.1                              |
-| 2    | S16.3, S16.5, S16.6, S16.7 | S1.12†, S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.14, S36.19, S36.28, S36.29, S36.32, S36.35                                                       | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 |
-| 3    | S16.4, S16.8               | S1.13†, S8.4, S8.11, S10.3, S10.5, S29.6, S36.11, S36.15                                                                                                                          | S17.4                  | S12.5, S12.7, S12.8, S12.11        |
-| 4    | S16.9, S16.13              | S1.14†, S8.5, S10.4, S29.8, S36.3, S36.17                                                                                                                                         | S17.5                  | S12.6, S24.3                       |
-| 5    | S16.10                     | S3.9†, S8.6, S8.7, S8.10, S36.25                                                                                                                                                  | S17.6, S17.7           | -                                  |
-| 6    | -                          | S8.8, S9.5†, S36.2, S36.41                                                                                                                                                        | -                      | -                                  |
-| 7    | S16.14                     | S36.4, S36.16†, S36.34                                                                                                                                                            | S17.10                 | -                                  |
-| 8    | S16.11                     | S17.9                                                                                                                                                                             | S17.8                  | -                                  |
-| 9    | -                          | S0.10                                                                                                                                                                             | -                      | -                                  |
+| Wave | `api-gateway-service`      | `bootstrap-infrastructure`                                                                                                                                                                                             | `notification-service` | `rust-service-template`            |
+| ---- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------- |
+| 1    | S16.1, S16.2               | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.13†, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43, S37.3, S37.5, S37.7, S37.11, S37.19 | S17.1                  | S12.1                              |
+| 2    | S16.3, S16.5, S16.6, S16.7 | S1.12†, S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.14, S36.19, S36.28, S36.29, S36.32, S36.35, S37.4, S37.8†, S37.10, S37.20, S37.22                                                     | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 |
+| 3    | S16.4, S16.8               | S1.13†, S8.4, S8.11, S10.3, S10.5, S29.6, S36.11, S36.15, S37.13, S37.15, S37.18                                                                                                                                       | S17.4                  | S12.5, S12.7, S12.8, S12.11        |
+| 4    | S16.9, S16.13              | S1.14†, S8.5, S10.4, S29.8, S36.3, S36.17, S37.12, S37.16                                                                                                                                                              | S17.5                  | S12.6, S24.3                       |
+| 5    | S16.10                     | S3.9†, S8.6, S8.7, S8.10, S36.25, S37.6                                                                                                                                                                                | S17.6, S17.7           | -                                  |
+| 6    | -                          | S8.8, S9.5†, S36.2, S36.41                                                                                                                                                                                             | -                      | -                                  |
+| 7    | S16.14                     | S36.4, S36.16†, S36.34                                                                                                                                                                                                 | S17.10                 | -                                  |
+| 8    | S16.11                     | S17.9, S37.21                                                                                                                                                                                                          | S17.8                  | -                                  |
+| 9    | -                          | S0.10                                                                                                                                                                                                                  | -                      | -                                  |
 
-Human-only stories in this phase: S0.10, S3.9, S23.3, S17.1, S17.2, S17.9.
+Human-only stories in this phase: S0.10, S3.9, S23.3, S17.1, S17.2, S17.9, S37.5, S37.8, S37.21.
 
 ### P3 PHP services (7 to 9 weeks)
 
-Stories: 76; planned engineer-days: 217; critical path: 32 engineer-days.
+Stories: 77; planned engineer-days: 221; critical path: 32 engineer-days.
 
 | Wave | `api-gateway-service`                  | `bootstrap-infrastructure`           | `core-service`                    | `php-service-template` | `user-service`                                            | `website` |
 | ---- | -------------------------------------- | ------------------------------------ | --------------------------------- | ---------------------- | --------------------------------------------------------- | --------- |
@@ -7435,16 +8148,16 @@ Stories: 76; planned engineer-days: 217; critical path: 32 engineer-days.
 | 3    | -                                      | S36.23†                              | S15.4, S15.5, S15.6, S32.2, S34.4 | S13.6, S13.7, S24.4    | S14.4, S14.6, S14.7, S33.3                                | -         |
 | 4    | -                                      | S36.24†                              | S15.9, S32.3                      | -                      | S14.2, S14.8, S14.10, S14.15, S14.18, S33.4, S33.6, S33.7 | -         |
 | 5    | -                                      | S3.11†                               | S32.4, S32.5                      | -                      | S14.3, S14.14, S33.5, S33.8, S33.9, S33.11                | -         |
-| 6    | -                                      | S3.12†                               | S15.3, S32.6                      | -                      | S14.5, S14.17, S33.10, S33.12                             | -         |
-| 7    | -                                      | S36.12†                              | S15.7                             | -                      | S14.12, S14.9, S14.11                                     | -         |
+| 6    | -                                      | S3.12†, S37.17                       | S15.3, S32.6                      | -                      | S14.5, S14.17, S33.10, S33.12                             | -         |
+| 7    | -                                      | S36.12†                              | S15.7                             | -                      | S14.9, S14.11, S14.12                                     | -         |
 | 8    | -                                      | -                                    | S15.8                             | -                      | S14.13                                                    | -         |
 | 9    | -                                      | S0.11                                | -                                 | -                      | -                                                         | -         |
 
-Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S13.6, S33.12, S32.6, S16.12, S14.10, S14.11, S14.13, S15.7, S36.12, S36.24, S36.44.
+Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S13.6, S33.12, S32.6, S16.12, S14.10, S14.11, S14.13, S15.7, S36.12, S36.24, S36.44, S37.17.
 
 ### P4 Static sites (2 weeks plus the 14-day soak)
 
-Stories: 32; planned engineer-days: 77; critical path: 17 engineer-days.
+Stories: 34; planned engineer-days: 81; critical path: 17 engineer-days.
 
 | Wave | `bootstrap-infrastructure` | `crm`                                       | `ui-toolkit` | `website`                                            |
 | ---- | -------------------------- | ------------------------------------------- | ------------ | ---------------------------------------------------- |
@@ -7453,7 +8166,7 @@ Stories: 32; planned engineer-days: 77; critical path: 17 engineer-days.
 | 3    | S36.20                     | S18.5†, S18.7, S18.8, S18.9, S18.10, S18.12 | -            | S19.2, S19.3, S19.8b, S19.10, S19.11, S19.12, S19.13 |
 | 4    | S36.5                      | S18.6†                                      | -            | S19.4, S19.7                                         |
 | 5    | -                          | -                                           | -            | S19.5                                                |
-| 6    | -                          | -                                           | -            | S19.6†                                               |
+| 6    | S37.9, S37.14              | -                                           | -            | S19.6†                                               |
 | 7    | S0.12                      | -                                           | -            | -                                                    |
 
 Human-only stories in this phase: S0.12, S18.5, S18.6, S19.6, S20.1.
@@ -7509,17 +8222,25 @@ Pulumi single-writer queue (topological order, ties by phase and epic):
 10. S3.4 Test zone import, state removal and zone-block removal (P1, human-run: yes)
 11. S3.6 Prod zone import, state removal and zone-block removal (P1, human-run: yes)
 12. S3.7 Static multivalue A records (P1, human-run: plan reviewed and approved by a human)
-13. S1.12 Extra Spot agent dry run and AWS surface audit (P2, human-run: plan reviewed and approved by a human)
-14. S1.13 Availability-zone rebuild rehearsal (P2, human-run: plan reviewed and approved by a human)
-15. S1.14 Pulumi state restore drill and Terraform state copy (P2, human-run: plan reviewed and approved by a human)
-16. S3.9 Rebuild the kept IAM principals in bootstrap (P2, human-run: yes)
-17. S9.5 Interim AWS alert path (P2, human-run: plan reviewed and approved by a human)
-18. S3.11 DNS switch tooling and rollback rehearsal on a test-zone record (P3, human-run: yes)
-19. S3.12 SES identity and DKIM ownership (P3, human-run: yes)
-20. S18.5 Parallel host and asset check (P4, human-run: yes)
-21. S18.6 crm origin switch and 14-day soak (P4, human-run: yes)
-22. S19.6 website origin switch (P4, human-run: yes)
-23. S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket (P5, human-run: yes)
+13. S36.13 Object Lock buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
+14. S1.12 Extra Spot agent dry run and AWS surface audit (P2, human-run: plan reviewed and approved by a human)
+15. S1.13 Availability-zone rebuild rehearsal (P2, human-run: plan reviewed and approved by a human)
+16. S1.14 Pulumi state restore drill and Terraform state copy (P2, human-run: plan reviewed and approved by a human)
+17. S3.9 Rebuild the kept IAM principals in bootstrap (P2, human-run: yes)
+18. S9.5 Interim AWS alert path (P2, human-run: plan reviewed and approved by a human)
+19. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and approved by a human)
+20. S37.8 Shadow path for the `api` host: record and certificate (P2, human-run: yes)
+21. S36.21 AWS security baseline as code and its verification (P3, human-run: plan reviewed and approved by a human)
+22. S36.22 CloudTrail control-plane alerts carried over (P3, human-run: plan reviewed and approved by a human)
+23. S36.23 Out-of-cluster watchdog (P3, human-run: plan reviewed and approved by a human)
+24. S36.24 Human access baseline: SSO, MFA and no static user keys (P3, human-run: yes)
+25. S3.11 DNS switch tooling and rollback rehearsal on a test-zone record (P3, human-run: yes)
+26. S3.12 SES identity and DKIM ownership (P3, human-run: yes)
+27. S36.12 CloudFront values switch for the frontends (P3, human-run: yes)
+28. S18.5 Parallel host and asset check (P4, human-run: yes)
+29. S18.6 crm origin switch and 14-day soak (P4, human-run: yes)
+30. S19.6 website origin switch (P4, human-run: yes)
+31. S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket (P5, human-run: yes)
 
 ## Coverage Matrix
 
@@ -7527,100 +8248,111 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 
 ### Functional requirements
 
-| ID    | Requirement                               | PRD epics                                   | Stories                                                                                                                      |
-| ----- | ----------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| FR-1  | AWS layer                                 | E1                                          | S1.1, S1.2, S1.5                                                                                                             |
-| FR-2  | AWS layer                                 | E1, E29                                     | S1.6, S1.7, S29.4, S29.6                                                                                                     |
-| FR-3  | AWS layer                                 | E1                                          | S1.3                                                                                                                         |
-| FR-4  | AWS layer                                 | E1                                          | S1.2, S1.5, S1.10                                                                                                            |
-| FR-5  | AWS layer                                 | E1, E2                                      | S1.4, S2.6                                                                                                                   |
-| FR-6  | AWS layer                                 | E1, E9, E11, E30                            | S30.6, S1.12, S3.12, S9.5, S11.6                                                                                             |
-| FR-7  | AWS layer                                 | E1, E4                                      | S1.8, S4.2                                                                                                                   |
-| FR-8  | k3s clusters                              | E1, E29                                     | S1.8, S29.1, S29.2                                                                                                           |
-| FR-9  | k3s clusters                              | E4, E29                                     | S4.5, S29.5                                                                                                                  |
-| FR-10 | k3s clusters                              | E29, E1                                     | S1.7, S29.3, S29.4                                                                                                           |
-| FR-11 | k3s clusters                              | E1, E29                                     | S1.12, S29.6                                                                                                                 |
-| FR-12 | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                     | S25.1, S25.4, S2.1, S2.2                                                                                                     |
-| FR-13 | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E4                                 | S25.2, S4.4, S2.3                                                                                                            |
-| FR-14 | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21                                | S25.3, S21.5, S2.4                                                                                                           |
-| FR-15 | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                     | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8                                                                                 |
-| FR-16 | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9                                 | S2.8, S9.11, S22.1, S22.2, S22.3                                                                                             |
-| FR-17 | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                     | S25.5, S2.1, S2.2, S2.9, S12.10                                                                                              |
-| FR-18 | CloudNativePG, PgBouncer, backup and PITR | E34, E2                                     | S2.10, S34.1, S34.2, S34.3, S34.4, S32.2                                                                                     |
-| FR-19 | Edge, DNS and TLS                         | E26, E3                                     | S26.1, S26.2, S26.3, S26.4, S26.5, S3.1                                                                                      |
-| FR-20 | Edge, DNS and TLS                         | E3, E4                                      | S4.10, S4.11, S3.1                                                                                                           |
-| FR-21 | Edge, DNS and TLS                         | E26, E16, E3                                | S26.1, S26.5, S3.1, S16.5, S16.6, S16.11                                                                                     |
-| FR-22 | Edge, DNS and TLS                         | E3, E9, E18, E19                            | S3.10, S9.6, S18.4, S19.5                                                                                                    |
-| FR-23 | Edge, DNS and TLS                         | E3, E1                                      | S1.11, S3.3, S3.4, S3.6, S3.7                                                                                                |
-| FR-24 | Edge, DNS and TLS                         | E3, E4, E36                                 | S4.3, S4.11, S3.2, S36.9                                                                                                     |
-| FR-25 | Edge, DNS and TLS                         | E26, E17, E18                               | S26.2, S17.7, S18.4                                                                                                          |
-| FR-26 | Add-ons, version pins, tenancy            | E4                                          | S4.1                                                                                                                         |
-| FR-27 | Add-ons, version pins, tenancy            | E4, E9                                      | S4.2, S4.3, S9.1, S9.6                                                                                                       |
-| FR-28 | Add-ons, version pins, tenancy            | E4, E8                                      | S4.6, S8.10                                                                                                                  |
-| FR-29 | Add-ons, version pins, tenancy            | E4, E7, E5                                  | S4.4, S7.3, S5.3, S5.6                                                                                                       |
-| FR-30 | Kafka and Valkey                          | E5, E27                                     | S27.1, S5.3                                                                                                                  |
-| FR-31 | Kafka and Valkey                          | E27, E5, E7                                 | S7.6, S27.2, S27.3, S27.4, S5.3                                                                                              |
-| FR-32 | Kafka and Valkey                          | E5, E12, E13                                | S5.2, S12.2, S12.7, S12.8, S13.2, S13.3                                                                                      |
-| FR-33 | Kafka and Valkey                          | E5, E27, E29                                | S27.5, S5.4, S29.7                                                                                                           |
-| FR-34 | Kafka and Valkey                          | E5                                          | S5.1, S5.5                                                                                                                   |
-| FR-35 | Supply chain                              | E6                                          | S6.1, S6.2, S6.3, S19.7                                                                                                      |
-| FR-36 | Supply chain                              | E6                                          | S6.4                                                                                                                         |
-| FR-37 | Supply chain                              | E6, E4                                      | S4.8, S6.5, S6.6, S8.3                                                                                                       |
-| FR-38 | Supply chain                              | E4, E1                                      | S1.9, S4.3                                                                                                                   |
-| FR-39 | Supply chain                              | E24, E6                                     | S24.1, S24.2, S6.1                                                                                                           |
-| FR-40 | Supply chain                              | E6, E11                                     | S6.7, S11.6                                                                                                                  |
-| FR-41 | Charts                                    | E7                                          | S7.1, S7.2, S7.4, S7.5, S7.6, S7.7, S7.8, S7.11                                                                              |
-| FR-42 | Charts                                    | E7, E23                                     | S7.9, S7.10, S23.4                                                                                                           |
-| FR-43 | Charts                                    | E7, E17                                     | S7.2, S7.5, S7.12, S17.2, S17.4, S17.5, S17.7                                                                                |
-| FR-44 | Argo CD discovery, promotion and rollback | E8                                          | S8.1, S8.2                                                                                                                   |
-| FR-45 | Argo CD discovery, promotion and rollback | E8, E6                                      | S6.3, S8.3, S8.11                                                                                                            |
-| FR-46 | Argo CD discovery, promotion and rollback | E8, E9                                      | S9.9, S8.4, S8.5, S8.6, S8.7                                                                                                 |
-| FR-47 | Argo CD discovery, promotion and rollback | E8                                          | S8.8, S17.9                                                                                                                  |
-| FR-48 | Argo CD discovery, promotion and rollback | E8, E9, E7                                  | S7.4, S9.2, S9.9, S8.9                                                                                                       |
-| FR-49 | Argo CD discovery, promotion and rollback | E16, E7, E8                                 | S7.7, S8.11, S16.7, S16.8                                                                                                    |
-| FR-50 | Observability, alerting and feature flags | E9                                          | S9.1, S9.3, S9.12, S12.3, S13.5                                                                                              |
-| FR-51 | Observability, alerting and feature flags | E9                                          | S9.4, S9.5                                                                                                                   |
-| FR-52 | Observability, alerting and feature flags | E9, E28                                     | S28.1, S28.2, S28.3, S28.5, S9.6, S12.9, S14.6                                                                               |
-| FR-53 | Observability, alerting and feature flags | E9, E28                                     | S28.4, S9.7, S9.10, S8.11                                                                                                    |
-| FR-54 | Observability, alerting and feature flags | E9, E14, E15, E19                           | S9.8, S14.4, S14.5, S15.4, S15.8, S19.5                                                                                      |
-| FR-55 | Local development                         | E10                                         | S10.1, S10.2, S10.3, S10.4, S10.5, S16.13                                                                                    |
-| FR-56 | Per-service migrations                    | E17                                         | S17.1, S17.3, S17.4, S17.5, S17.6, S17.8                                                                                     |
-| FR-57 | Per-service migrations                    | E16                                         | S16.1, S16.2, S16.3, S16.4, S16.5, S16.8, S16.9, S16.10, S16.11, S16.13                                                      |
-| FR-58 | Per-service migrations                    | E14                                         | S14.1, S14.2, S14.3, S14.4, S14.5, S14.6, S14.7, S14.8, S14.9, S14.10                                                        |
-| FR-59 | Per-service migrations                    | E15                                         | S15.1, S15.2, S15.3, S15.4, S15.5, S15.6                                                                                     |
-| FR-60 | Per-service migrations                    | E18                                         | S18.1, S18.2, S18.3                                                                                                          |
-| FR-61 | Per-service migrations                    | E19                                         | S19.1, S19.2, S19.3, S19.4, S19.7, S19.8a, S19.8b, S19.9                                                                     |
-| FR-62 | Per-service migrations                    | E20                                         | S20.1, S20.2, S20.3, S20.4                                                                                                   |
-| FR-63 | Per-service migrations                    | E12, E24                                    | S24.3, S12.0, S12.1, S12.2, S12.3, S12.4, S12.5, S12.6, S12.7, S12.8, S12.9, S12.10                                          |
-| FR-64 | Per-service migrations                    | E13, E24                                    | S24.4, S13.1, S13.2, S13.3, S13.4, S13.5, S13.6                                                                              |
-| FR-65 | ORM moves and shard-ready design          | E21                                         | S21.1, S21.2, S21.3, S21.4, S21.5, S21.6                                                                                     |
-| FR-66 | ORM moves and shard-ready design          | E33, E14                                    | S33.1, S33.2, S33.3, S33.4, S33.5, S33.6, S33.7, S33.8, S33.9, S33.10, S14.9                                                 |
-| FR-67 | ORM moves and shard-ready design          | E32, E34, E15                               | S34.1, S34.2, S32.1, S32.2, S32.3, S32.4, S15.6                                                                              |
-| FR-68 | ORM moves and shard-ready design          | E35                                         | S35.1, S35.2, S35.3, S35.4                                                                                                   |
-| FR-69 | Data and state migration                  | E30, E11                                    | S30.1, S30.2, S30.3, S11.9                                                                                                   |
-| FR-70 | Data and state migration                  | E3, E11                                     | S3.3, S3.4, S3.6, S3.12, S11.3, S11.6                                                                                        |
-| FR-71 | Data and state migration                  | E3, E11                                     | S3.4, S3.5, S3.6, S11.2                                                                                                      |
-| FR-72 | Data and state migration                  | E3, E11                                     | S3.8, S3.9, S11.4                                                                                                            |
-| FR-73 | Data and state migration                  | E14, E15, E16, E32, E33, E11                | S11.5, S33.11, S33.12, S32.5, S32.6, S16.12, S14.10, S14.11, S15.7                                                           |
-| FR-74 | Cutover, decommission and clean-up        | E18, E19, E3                                | S3.11, S18.5, S18.6, S19.6                                                                                                   |
-| FR-75 | Cutover, decommission and clean-up        | E14, E15, E9, E18                           | S9.10, S14.6, S14.12, S14.13, S15.8, S18.3, S19.8a, S19.8b                                                                   |
-| FR-76 | Cutover, decommission and clean-up        | E11                                         | S11.1, S11.2, S11.3, S11.5, S11.7, S11.8, S11.9                                                                              |
-| FR-77 | Cutover, decommission and clean-up        | E0, E11                                     | S0.3, S0.5, S0.6, S11.8                                                                                                      |
-| FR-78 | Portability and client distribution       | E23, E7, E6                                 | S7.10, S6.2, S6.8, S23.1, S23.2, S23.3, S23.4, S23.5, S23.6                                                                  |
-| FR-79 | Cost, phases and programme control        | E30, E0                                     | S0.7, S0.8, S0.11, S30.4, S30.6, S11.9                                                                                       |
-| FR-80 | Cost, phases and programme control        | E0, E30, E21, E25, E26, E28, E31            | S0.1, S0.2, S0.4, S0.5, S0.7, S0.8, S0.9, S0.10, S0.11, S0.12, S30.3, S25.6, S21.6, S31.5, S26.5, S28.5                      |
-| FR-81 | Capability parity                         | E36, E12, E13, E14, E15, E16, E17, E18, E19 | S36.1, S36.2, S36.3, S36.4, S36.5, S36.6, S12.11, S13.7, S14.14, S15.9, S16.14, S17.10, S18.7, S18.9, S19.10, S19.11         |
-| FR-82 | Capability parity                         | E36                                         | S36.7, S36.8, S36.9, S36.10, S36.11                                                                                          |
-| FR-83 | Capability parity                         | E36, E18, E19                               | S36.12, S18.6, S18.11, S19.6                                                                                                 |
-| FR-84 | Capability parity                         | E36, E14, E16                               | S36.10, S36.13, S36.14, S36.15, S36.16, S36.43, S14.18, S16.15                                                               |
-| FR-85 | Capability parity                         | E36, E14, E16                               | S36.2, S36.11, S36.17, S36.18, S36.19, S36.38, S14.15, S16.16                                                                |
-| FR-86 | Capability parity                         | E36                                         | S36.20, S36.32                                                                                                               |
-| FR-87 | Capability parity                         | E36                                         | S36.21, S36.22, S36.23, S36.24                                                                                               |
-| FR-88 | Capability parity                         | E36                                         | S36.25, S36.26, S36.27, S36.28, S36.29, S36.30, S36.31, S36.32, S36.33, S36.41                                               |
-| FR-89 | Capability parity                         | E36, E18                                    | S36.34, S36.35, S36.36, S36.37, S36.38, S36.39, S36.40, S18.12                                                               |
-| FR-90 | Capability parity                         | E36, E0, E19                                | S36.44, S0.13, S19.13                                                                                                        |
-| FR-91 | Capability parity                         | E36, E18, E19                               | S36.5, S18.6, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.6, S19.10, S19.11, S19.12, S19.13                             |
-| FR-92 | Capability parity                         | E36, E12, E13, E14, E15, E16, E17           | S36.42, S36.43, S12.11, S13.7, S14.14, S14.15, S14.16, S14.17, S14.18, S15.9, S16.14, S16.15, S16.16, S16.17, S16.18, S17.10 |
+| ID     | Requirement                               | PRD epics                                        | Stories                                                                                                                      |
+| ------ | ----------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| FR-1   | AWS layer                                 | E1                                               | S1.1, S1.2, S1.5                                                                                                             |
+| FR-2   | AWS layer                                 | E1, E29                                          | S1.6, S1.7, S29.4, S29.6                                                                                                     |
+| FR-3   | AWS layer                                 | E1                                               | S1.3                                                                                                                         |
+| FR-4   | AWS layer                                 | E1                                               | S1.2, S1.5, S1.10                                                                                                            |
+| FR-5   | AWS layer                                 | E1, E2                                           | S1.4, S2.6                                                                                                                   |
+| FR-6   | AWS layer                                 | E1, E9, E11, E30                                 | S30.6, S1.12, S3.12, S9.5, S11.6                                                                                             |
+| FR-7   | AWS layer                                 | E1, E4                                           | S1.8, S4.2                                                                                                                   |
+| FR-8   | k3s clusters                              | E1, E29                                          | S1.8, S29.1, S29.2                                                                                                           |
+| FR-9   | k3s clusters                              | E4, E29                                          | S4.5, S29.5                                                                                                                  |
+| FR-10  | k3s clusters                              | E29, E1                                          | S1.7, S29.3, S29.4                                                                                                           |
+| FR-11  | k3s clusters                              | E1, E29                                          | S1.12, S29.6                                                                                                                 |
+| FR-12  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.1, S25.4, S2.1, S2.2                                                                                                     |
+| FR-13  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E4                                      | S25.2, S4.4, S2.3                                                                                                            |
+| FR-14  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21                                     | S25.3, S21.5, S2.4                                                                                                           |
+| FR-15  | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                          | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8                                                                                 |
+| FR-16  | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9                                      | S2.8, S9.11, S22.1, S22.2, S22.3                                                                                             |
+| FR-17  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.5, S2.1, S2.2, S2.9, S12.10                                                                                              |
+| FR-18  | CloudNativePG, PgBouncer, backup and PITR | E34, E2                                          | S2.10, S34.1, S34.2, S34.3, S34.4, S32.2                                                                                     |
+| FR-19  | Edge, DNS and TLS                         | E26, E3                                          | S26.1, S26.2, S26.3, S26.4, S26.5, S3.1                                                                                      |
+| FR-20  | Edge, DNS and TLS                         | E3, E4                                           | S4.10, S4.11, S3.1                                                                                                           |
+| FR-21  | Edge, DNS and TLS                         | E26, E16, E3                                     | S26.1, S26.5, S3.1, S16.5, S16.6, S16.11                                                                                     |
+| FR-22  | Edge, DNS and TLS                         | E3, E9, E18, E19                                 | S3.10, S9.6, S18.4, S19.5                                                                                                    |
+| FR-23  | Edge, DNS and TLS                         | E3, E1                                           | S1.11, S3.3, S3.4, S3.6, S3.7                                                                                                |
+| FR-24  | Edge, DNS and TLS                         | E3, E4, E36                                      | S4.3, S4.11, S3.2, S36.9                                                                                                     |
+| FR-25  | Edge, DNS and TLS                         | E26, E17, E18                                    | S26.2, S17.7, S18.4                                                                                                          |
+| FR-26  | Add-ons, version pins, tenancy            | E4                                               | S4.1                                                                                                                         |
+| FR-27  | Add-ons, version pins, tenancy            | E4, E9                                           | S4.2, S4.3, S9.1, S9.6                                                                                                       |
+| FR-28  | Add-ons, version pins, tenancy            | E4, E8                                           | S4.6, S8.10                                                                                                                  |
+| FR-29  | Add-ons, version pins, tenancy            | E4, E7, E5                                       | S4.4, S7.3, S5.3, S5.6                                                                                                       |
+| FR-30  | Kafka and Valkey                          | E5, E27                                          | S27.1, S5.3                                                                                                                  |
+| FR-31  | Kafka and Valkey                          | E27, E5, E7                                      | S7.6, S27.2, S27.3, S27.4, S5.3                                                                                              |
+| FR-32  | Kafka and Valkey                          | E5, E12, E13                                     | S5.2, S12.2, S12.7, S12.8, S13.2, S13.3                                                                                      |
+| FR-33  | Kafka and Valkey                          | E5, E27, E29                                     | S27.5, S5.4, S29.7                                                                                                           |
+| FR-34  | Kafka and Valkey                          | E5                                               | S5.1, S5.5                                                                                                                   |
+| FR-35  | Supply chain                              | E6                                               | S6.1, S6.2, S6.3, S19.7                                                                                                      |
+| FR-36  | Supply chain                              | E6                                               | S6.4                                                                                                                         |
+| FR-37  | Supply chain                              | E6, E4                                           | S4.8, S6.5, S6.6, S8.3                                                                                                       |
+| FR-38  | Supply chain                              | E4, E1                                           | S1.9, S4.3                                                                                                                   |
+| FR-39  | Supply chain                              | E24, E6                                          | S24.1, S24.2, S6.1                                                                                                           |
+| FR-40  | Supply chain                              | E6, E11                                          | S6.7, S11.6                                                                                                                  |
+| FR-41  | Charts                                    | E7                                               | S7.1, S7.2, S7.4, S7.5, S7.6, S7.7, S7.8, S7.11                                                                              |
+| FR-42  | Charts                                    | E7, E23                                          | S7.9, S7.10, S23.4                                                                                                           |
+| FR-43  | Charts                                    | E7, E17                                          | S7.2, S7.5, S7.12, S17.2, S17.4, S17.5, S17.7                                                                                |
+| FR-44  | Argo CD discovery, promotion and rollback | E8                                               | S8.1, S8.2                                                                                                                   |
+| FR-45  | Argo CD discovery, promotion and rollback | E8, E6, E37                                      | S6.3, S8.3, S8.11, S37.13                                                                                                    |
+| FR-46  | Argo CD discovery, promotion and rollback | E8, E9                                           | S9.9, S8.4, S8.5, S8.6, S8.7                                                                                                 |
+| FR-47  | Argo CD discovery, promotion and rollback | E8                                               | S8.8, S17.9                                                                                                                  |
+| FR-48  | Argo CD discovery, promotion and rollback | E8, E9, E7                                       | S7.4, S9.2, S9.9, S8.9, S37.4                                                                                                |
+| FR-49  | Argo CD discovery, promotion and rollback | E16, E7, E8                                      | S7.7, S8.11, S16.7, S16.8                                                                                                    |
+| FR-50  | Observability, alerting and feature flags | E9                                               | S9.1, S9.3, S9.12, S12.3, S13.5                                                                                              |
+| FR-51  | Observability, alerting and feature flags | E9                                               | S9.4, S9.5                                                                                                                   |
+| FR-52  | Observability, alerting and feature flags | E9, E28                                          | S28.1, S28.2, S28.3, S28.5, S9.6, S12.9, S14.6                                                                               |
+| FR-53  | Observability, alerting and feature flags | E9, E28, E37                                     | S28.4, S9.7, S9.10, S8.11, S37.10, S37.13                                                                                    |
+| FR-54  | Observability, alerting and feature flags | E9, E14, E15, E19                                | S9.8, S14.4, S14.5, S15.4, S15.8, S19.5                                                                                      |
+| FR-55  | Local development                         | E10                                              | S10.1, S10.2, S10.3, S10.4, S10.5, S16.13                                                                                    |
+| FR-56  | Per-service migrations                    | E17                                              | S17.1, S17.3, S17.4, S17.5, S17.6, S17.8                                                                                     |
+| FR-57  | Per-service migrations                    | E16                                              | S16.1, S16.2, S16.3, S16.4, S16.5, S16.8, S16.9, S16.10, S16.11, S16.13                                                      |
+| FR-58  | Per-service migrations                    | E14                                              | S14.1, S14.2, S14.3, S14.4, S14.5, S14.6, S14.7, S14.8, S14.9, S14.10                                                        |
+| FR-59  | Per-service migrations                    | E15                                              | S15.1, S15.2, S15.3, S15.4, S15.5, S15.6                                                                                     |
+| FR-60  | Per-service migrations                    | E18                                              | S18.1, S18.2, S18.3                                                                                                          |
+| FR-61  | Per-service migrations                    | E19                                              | S19.1, S19.2, S19.3, S19.4, S19.7, S19.8a, S19.8b, S19.9                                                                     |
+| FR-62  | Per-service migrations                    | E20                                              | S20.1, S20.2, S20.3, S20.4                                                                                                   |
+| FR-63  | Per-service migrations                    | E12, E24                                         | S24.3, S12.0, S12.1, S12.2, S12.3, S12.4, S12.5, S12.6, S12.7, S12.8, S12.9, S12.10                                          |
+| FR-64  | Per-service migrations                    | E13, E24                                         | S24.4, S13.1, S13.2, S13.3, S13.4, S13.5, S13.6                                                                              |
+| FR-65  | ORM moves and shard-ready design          | E21                                              | S21.1, S21.2, S21.3, S21.4, S21.5, S21.6                                                                                     |
+| FR-66  | ORM moves and shard-ready design          | E33, E14                                         | S33.1, S33.2, S33.3, S33.4, S33.5, S33.6, S33.7, S33.8, S33.9, S33.10, S14.9                                                 |
+| FR-67  | ORM moves and shard-ready design          | E32, E34, E15                                    | S34.1, S34.2, S32.1, S32.2, S32.3, S32.4, S15.6                                                                              |
+| FR-68  | ORM moves and shard-ready design          | E35                                              | S35.1, S35.2, S35.3, S35.4                                                                                                   |
+| FR-69  | Data and state migration                  | E30, E11                                         | S30.1, S30.2, S30.3, S11.9                                                                                                   |
+| FR-70  | Data and state migration                  | E3, E11                                          | S3.3, S3.4, S3.6, S3.12, S11.3, S11.6                                                                                        |
+| FR-71  | Data and state migration                  | E3, E11                                          | S3.4, S3.5, S3.6, S11.2                                                                                                      |
+| FR-72  | Data and state migration                  | E3, E11                                          | S3.8, S3.9, S11.4                                                                                                            |
+| FR-73  | Data and state migration                  | E14, E15, E16, E32, E33, E11                     | S11.5, S33.11, S33.12, S32.5, S32.6, S16.12, S14.10, S14.11, S15.7                                                           |
+| FR-74  | Cutover, decommission and clean-up        | E18, E19, E3                                     | S3.11, S18.5, S18.6, S19.6                                                                                                   |
+| FR-75  | Cutover, decommission and clean-up        | E14, E15, E9, E18, E37                           | S9.10, S14.6, S14.12, S14.13, S15.8, S18.3, S19.8a, S19.8b, S37.10                                                           |
+| FR-76  | Cutover, decommission and clean-up        | E11                                              | S11.1, S11.2, S11.3, S11.5, S11.7, S11.8, S11.9                                                                              |
+| FR-77  | Cutover, decommission and clean-up        | E0, E11                                          | S0.3, S0.5, S0.6, S11.8                                                                                                      |
+| FR-78  | Portability and client distribution       | E23, E7, E6                                      | S7.10, S6.2, S6.8, S23.1, S23.2, S23.3, S23.4, S23.5, S23.6                                                                  |
+| FR-79  | Cost, phases and programme control        | E30, E0                                          | S0.7, S0.8, S0.11, S30.4, S30.6, S11.9                                                                                       |
+| FR-80  | Cost, phases and programme control        | E0, E30, E21, E25, E26, E28, E31                 | S0.1, S0.2, S0.4, S0.5, S0.7, S0.8, S0.9, S0.10, S0.11, S0.12, S30.3, S25.6, S21.6, S31.5, S26.5, S28.5                      |
+| FR-81  | Capability parity                         | E36, E12, E13, E14, E15, E16, E17, E18, E19, E37 | S36.1, S36.2, S36.3, S36.4, S36.5, S36.6, S12.11, S13.7, S14.14, S15.9, S16.14, S17.10, S18.7, S18.9, S19.10, S19.11, S37.3  |
+| FR-82  | Capability parity                         | E36                                              | S36.7, S36.8, S36.9, S36.10, S36.11                                                                                          |
+| FR-83  | Capability parity                         | E36, E18, E19                                    | S36.12, S18.6, S18.11, S19.6                                                                                                 |
+| FR-84  | Capability parity                         | E36, E14, E16                                    | S36.10, S36.13, S36.14, S36.15, S36.16, S36.43, S14.18, S16.15                                                               |
+| FR-85  | Capability parity                         | E36, E14, E16                                    | S36.2, S36.11, S36.17, S36.18, S36.19, S36.38, S14.15, S16.16                                                                |
+| FR-86  | Capability parity                         | E36                                              | S36.20, S36.32                                                                                                               |
+| FR-87  | Capability parity                         | E36                                              | S36.21, S36.22, S36.23, S36.24                                                                                               |
+| FR-88  | Capability parity                         | E36                                              | S36.25, S36.26, S36.27, S36.28, S36.29, S36.30, S36.31, S36.32, S36.33, S36.41                                               |
+| FR-89  | Capability parity                         | E36, E18                                         | S36.34, S36.35, S36.36, S36.37, S36.38, S36.39, S36.40, S18.12                                                               |
+| FR-90  | Capability parity                         | E36, E0, E19                                     | S36.44, S0.13, S19.13                                                                                                        |
+| FR-91  | Capability parity                         | E36, E18, E19                                    | S36.5, S18.6, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.6, S19.10, S19.11, S19.12, S19.13                             |
+| FR-92  | Capability parity                         | E36, E12, E13, E14, E15, E16, E17                | S36.42, S36.43, S12.11, S13.7, S14.14, S14.15, S14.16, S14.17, S14.18, S15.9, S16.14, S16.15, S16.16, S16.17, S16.18, S17.10 |
+| FR-93  | Owner principles                          | E37, E36                                         | S36.2, S37.3, S37.4, S37.6                                                                                                   |
+| FR-94  | Owner principles                          | E37                                              | S37.1, S37.6, S37.7, S37.8, S37.21                                                                                           |
+| FR-95  | Owner principles                          | E37                                              | S37.1, S37.5, S37.8                                                                                                          |
+| FR-96  | Owner principles                          | E37                                              | S37.1, S37.9                                                                                                                 |
+| FR-97  | Owner principles                          | E37                                              | S37.10, S37.11, S37.12, S37.14                                                                                               |
+| FR-98  | Owner principles                          | E37                                              | S37.13, S37.21                                                                                                               |
+| FR-99  | Owner principles                          | E37                                              | S37.2, S37.15, S37.16, S37.17, S37.21                                                                                        |
+| FR-100 | Owner principles                          | E37                                              | S37.18                                                                                                                       |
+| FR-101 | Owner principles                          | E37                                              | S37.19, S37.21                                                                                                               |
+| FR-102 | Owner principles                          | E37                                              | S37.17                                                                                                                       |
+| FR-103 | Owner principles                          | E37                                              | S37.22                                                                                                                       |
 
 ### Non-functional requirements
 
@@ -7648,7 +8380,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | NFR-20 | E8, E9             | E8, E9             | S9.7, S8.8, S17.9                            |
 | NFR-21 | E16, E17, E14, E15 | E16, E17, E14, E15 | S16.10, S17.6, S14.13, S15.8                 |
 | NFR-22 | E34, E2            | E34, E2            | S2.10, S34.4, S35.4                          |
-| NFR-23 | E30, E1            | E30, E1            | S30.4, S30.6, S1.6, S1.7                     |
+| NFR-23 | E30, E1            | E30, E1            | S30.4, S30.6, S1.6, S1.7, S37.20             |
 | NFR-24 | E23, E7            | E23, E7            | S7.9, S23.1, S23.5                           |
 | NFR-25 | E24                | E24                | S24.1, S24.2, S24.5                          |
 | NFR-26 | E9                 | E9                 | S9.2, S9.4, S9.12                            |
@@ -7661,6 +8393,9 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | NFR-33 | E36, E0, E11, E30  | E36, E0, E11, E30  | S36.44, S0.13, S11.9, S30.6                  |
 | NFR-34 | E36                | E36                | S36.13, S36.15, S36.16                       |
 | NFR-35 | E36                | E36                | S36.13, S36.14, S36.27                       |
+| NFR-36 | E37, E9            | E37, E9            | S9.7, S37.13                                 |
+| NFR-37 | E37                | E37                | S37.2, S37.5, S37.15                         |
+| NFR-38 | E37                | E37                | S37.20                                       |
 
 ### Stories per epic
 
@@ -7703,16 +8438,17 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | E34  | 4       | S34.1 to S34.4  | 9                     |
 | E35  | 4       | S35.1 to S35.4  | 13                    |
 | E36  | 44      | S36.1 to S36.44 | 122                   |
+| E37  | 22      | S37.1 to S37.22 | 72                    |
 
 ## Validation
 
 The document is generated and checked by a script that reads `prd.md` and this file's story data. The checks and their results at the date of this draft are:
 
-- Requirements parsed from `prd.md`: 92 FRs and 35 NFRs.
+- Requirements parsed from `prd.md`: 103 FRs and 38 NFRs.
 - Requirements with no story: 0.
 - Requirement and owning-epic pairs of the PRD without a story of that epic: 0.
-- Stories: 359; epics with stories: 37 of 37; every story has at least 2 acceptance criteria with a negative or edge case.
+- Stories: 381; epics with stories: 38 of 38; every story has at least 2 acceptance criteria with a negative or edge case.
 - Story dependency graph: acyclic; every dependency resolves; no story depends on a story of a later phase.
-- Pulumi-lane stories form a total order by dependency (30 lane stories after the parity additions).
+- Pulumi-lane stories form a total order by dependency (31 lane stories after the parity and owner-principles additions; the queue above lists all 31 and S37.8 is the one new lane story).
 - Parity check: every weaker or missing row of `parity-matrix.md` has a merged-by story or a named accepted exception; every parity story has at least 2 acceptance criteria with a negative or edge case, tasks, a size and a phase; the prod switches S18.6 and S19.6 and every flag step above 5 percent depend on the parity stories.
 - Open points for the readiness review: critical-path lengths against phase windows (see the table above), the human-only stories that gate each phase, and the conditional stories that close as not applicable if A1 is true.

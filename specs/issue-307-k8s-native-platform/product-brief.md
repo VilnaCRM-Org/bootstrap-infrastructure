@@ -1,13 +1,13 @@
 # Product Brief: Kubernetes-native VilnaCRM platform (issue 307)
 
-| Field         | Value                                                                                                                  |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Status        | Draft for readiness review                                                                                             |
-| Date          | 2026-12-07                                                                                                             |
-| Source        | `migration-strategy.md` v1.1 (v1.0 approved by the product owner on 2026-12-06; capability parity added on 2026-12-07) |
-| BMAD phase    | 1. Analysis (create-brief)                                                                                             |
-| Inputs        | `research.md`, `parity-matrix.md` in this directory                                                                    |
-| Next artifact | `prd.md`                                                                                                               |
+| Field         | Value                                                                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Status        | Draft for readiness review                                                                                                                                   |
+| Date          | 2026-12-08                                                                                                                                                   |
+| Source        | `migration-strategy.md` v1.2 (v1.0 approved by the product owner on 2026-12-06; capability parity added on 2026-12-07; owner principles added on 2026-12-08) |
+| BMAD phase    | 1. Analysis (create-brief)                                                                                                                                   |
+| Inputs        | `research.md`, `parity-matrix.md` in this directory                                                                                                          |
+| Next artifact | `prd.md`                                                                                                                                                     |
 
 ## Executive Summary
 
@@ -60,19 +60,20 @@ One small platform that a VilnaCRM maintainer or a client can install on any Kub
 
 ## Goals
 
-| ID  | Goal                                                                                                                                                                                                            |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| G1  | Run every deployable service on Kubernetes in test and prod from one set of charts.                                                                                                                             |
-| G2  | Stay under the $300 monthly budget for test and prod together, including the existing security baseline.                                                                                                        |
-| G3  | Make releases zero-downtime, with automatic abort and rollback by a git action, and with prod running the exact commit that soaked in test.                                                                     |
-| G4  | Keep the platform fully open source (OSI licences only) and installable on any on-prem Kubernetes.                                                                                                              |
-| G5  | Replace MongoDB-based persistence with PostgreSQL 19 for every service, keeping the design ready to scale out.                                                                                                  |
-| G6  | Make data and state recoverable: tested restores, PITR, etcd snapshots, Kafka recovery.                                                                                                                         |
-| G7  | Move the live static sites with no downtime and a tested rollback.                                                                                                                                              |
-| G8  | Retire the legacy infrastructure repositories safely: nothing is destroyed before a human verifies and approves it.                                                                                             |
-| G9  | Reduce the backlog to the real work: close the 166 legacy items and open the epics E0 to E36.                                                                                                                   |
-| G10 | Rehearse every release mechanism on real prod before any user exists.                                                                                                                                           |
-| G11 | Give the same or better capabilities than the AWS infrastructure the platform replaces: every capability in `parity-matrix.md` is better, at parity, or an accepted exception signed off by the owner (NFR-33). |
+| ID  | Goal                                                                                                                                                                                                                                                                                                                        |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| G1  | Run every deployable service on Kubernetes in test and prod from one set of charts.                                                                                                                                                                                                                                         |
+| G2  | Stay under the $300 monthly budget for test and prod together, including the existing security baseline.                                                                                                                                                                                                                    |
+| G3  | Make releases zero-downtime, with automatic abort and rollback by a git action, and with prod running the exact commit that soaked in test.                                                                                                                                                                                 |
+| G4  | Keep the platform fully open source (OSI licences only) and installable on any on-prem Kubernetes.                                                                                                                                                                                                                          |
+| G5  | Replace MongoDB-based persistence with PostgreSQL 19 for every service, keeping the design ready to scale out.                                                                                                                                                                                                              |
+| G6  | Make data and state recoverable: tested restores, PITR, etcd snapshots, Kafka recovery.                                                                                                                                                                                                                                     |
+| G7  | Move the live static sites with no downtime and a tested rollback.                                                                                                                                                                                                                                                          |
+| G8  | Retire the legacy infrastructure repositories safely: nothing is destroyed before a human verifies and approves it.                                                                                                                                                                                                         |
+| G9  | Reduce the backlog to the real work: close the 166 legacy items and open the epics E0 to E37.                                                                                                                                                                                                                               |
+| G10 | Rehearse every release mechanism on real prod before any user exists.                                                                                                                                                                                                                                                       |
+| G11 | Give the same or better capabilities than the AWS infrastructure the platform replaces: every capability in `parity-matrix.md` is better, at parity, or an accepted exception signed off by the owner (NFR-33).                                                                                                             |
+| G12 | Apply the five owner principles of 2026-12-08: run as much as possible on GitHub CI, shadow canaries with automatic rollback, A/B tests with rollback, hooks for QA agents (their logic belongs to the team-lead plugin and is out of scope) and an expectation of the fastest website (FR-93 to FR-103, NFR-36 to NFR-38). |
 
 ## Capability Parity (added 2026-12-07)
 
@@ -80,21 +81,24 @@ The product owner requires the platform to give the same or better capabilities 
 
 ## Success Metrics
 
-| ID  | Metric                                           | Target                                                                                                                                                                                                             | Measured by                               | Goal   |
-| --- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------ |
-| M1  | Cloud cost ledger (test plus prod plus baseline) | At or under $300 per month; planning value about $219 on demand ($179 with Savings Plan) plus a baseline of $10 to $40                                                                                             | P0 Cost Explorer baseline; P5 cost report | G2     |
-| M2  | Delivery timeline                                | P0 to P5 in 17 to 20 weeks                                                                                                                                                                                         | Phase exit records                        | G1     |
-| M3  | Zero-downtime cutover                            | Zero failed requests attributable to rollout in the rolling-restart-under-load test; crm and website switched by DNS with no visible outage                                                                        | Load test in test and prod; k6 probes     | G3, G7 |
-| M4  | Restore drills                                   | A PostgreSQL PITR drill passes in P1; a monthly automated restore drill from P3 reports to a GitHub issue; Kafka restore drill passes in P1; etcd snapshot restore works in P1; Pulumi state restore drill monthly | Drill records, `restore-drill` issues     | G6     |
-| M5  | Node-loss RTO                                    | 5 to 15 minutes on unclean node loss, measured in the P1 drill on prod                                                                                                                                             | P1 drill record                           | G3, G6 |
-| M6  | Rollback speed                                   | Canary abort in seconds; ref reset effective within one Argo sync (under 3 minutes); flag kill in minutes                                                                                                          | Rehearsal in P2                           | G3     |
-| M7  | Promotion integrity                              | 100 % of prod deployments come from a `deploy/prod` commit that passed test soak (default 2 hours, never below 1 hour)                                                                                             | Commit statuses and tags                  | G3     |
-| M8  | Supply chain                                     | 100 % of images in service namespaces are referenced by digest and signed; unsigned, branch-built, unlisted-repo and `workflow_dispatch` builds are rejected                                                       | Admission fixture tests and P1 exit test  | G4     |
-| M9  | Portability                                      | Umbrella chart installs on kind and k3d in CI for every platform PR; a denied network connection fails                                                                                                             | `platform-ci.yml`                         | G4     |
-| M10 | Licence compliance                               | Zero non-OSI components; licence table published per release                                                                                                                                                       | Licence table review                      | G4     |
-| M11 | Data move correctness                            | Dual-read, row-count and checksum checks pass in the rehearsal (when a store holds data); isolation test shows one login cannot read another database                                                              | Rehearsal reports, E25 spike              | G5     |
-| M12 | Backlog                                          | 166 legacy items closed; 5 legacy repositories archived with no human losing access                                                                                                                                | Issue counts, P5 exit                     | G8, G9 |
-| M13 | Memory                                           | Prod platform and apps fit in about 7.85 GB of 16 GB; each node stays under about 6.5 GB of requests                                                                                                               | P0 and P3 measurements                    | G2     |
+| ID  | Metric                                           | Target                                                                                                                                                                                                             | Measured by                               | Goal         |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | ------------ |
+| M1  | Cloud cost ledger (test plus prod plus baseline) | At or under $300 per month; planning value about $219 on demand ($179 with Savings Plan) plus a baseline of $10 to $40                                                                                             | P0 Cost Explorer baseline; P5 cost report | G2           |
+| M2  | Delivery timeline                                | P0 to P5 in 17 to 20 weeks                                                                                                                                                                                         | Phase exit records                        | G1           |
+| M3  | Zero-downtime cutover                            | Zero failed requests attributable to rollout in the rolling-restart-under-load test; crm and website switched by DNS with no visible outage                                                                        | Load test in test and prod; k6 probes     | G3, G7       |
+| M4  | Restore drills                                   | A PostgreSQL PITR drill passes in P1; a monthly automated restore drill from P3 reports to a GitHub issue; Kafka restore drill passes in P1; etcd snapshot restore works in P1; Pulumi state restore drill monthly | Drill records, `restore-drill` issues     | G6           |
+| M5  | Node-loss RTO                                    | 5 to 15 minutes on unclean node loss, measured in the P1 drill on prod                                                                                                                                             | P1 drill record                           | G3, G6       |
+| M6  | Rollback speed                                   | Canary abort in seconds; ref reset effective within one Argo sync (under 3 minutes); flag kill in minutes by pull request and within 2 minutes by dispatch (NFR-36)                                                | Rehearsal in P2                           | G3           |
+| M7  | Promotion integrity                              | 100 % of prod deployments come from a `deploy/prod` commit that passed test soak (default 2 hours, never below 1 hour)                                                                                             | Commit statuses and tags                  | G3           |
+| M8  | Supply chain                                     | 100 % of images in service namespaces are referenced by digest and signed; unsigned, branch-built, unlisted-repo and `workflow_dispatch` builds are rejected                                                       | Admission fixture tests and P1 exit test  | G4           |
+| M9  | Portability                                      | Umbrella chart installs on kind and k3d in CI for every platform PR; a denied network connection fails                                                                                                             | `platform-ci.yml`                         | G4           |
+| M10 | Licence compliance                               | Zero non-OSI components; licence table published per release                                                                                                                                                       | Licence table review                      | G4           |
+| M11 | Data move correctness                            | Dual-read, row-count and checksum checks pass in the rehearsal (when a store holds data); isolation test shows one login cannot read another database                                                              | Rehearsal reports, E25 spike              | G5           |
+| M12 | Backlog                                          | 166 legacy items closed; 5 legacy repositories archived with no human losing access                                                                                                                                | Issue counts, P5 exit                     | G8, G9       |
+| M13 | Memory                                           | Prod platform and apps fit in about 7.85 GB of 16 GB; each node stays under about 6.5 GB of requests                                                                                                               | P0 and P3 measurements                    | G2           |
+| M14 | Shadow canary                                    | Every canary in test and prod runs a shadow step before any user weight; a bad build fails it and rolls back by itself; a GitHub outage pauses and never promotes                                                  | Rehearsal S37.21                          | G3, G10, G12 |
+| M15 | Experiment kill                                  | A kill by dispatch serves the control variation within 2 minutes in 10 of 10 drill runs                                                                                                                            | Drill S37.13                              | G12          |
+| M16 | Runner minutes                                   | Measured per repository and shown as a separate ledger line with an owner-set cap                                                                                                                                  | Monthly report S37.20                     | G2, G12      |
 
 ## Scope
 
@@ -110,16 +114,19 @@ The product owner requires the platform to give the same or better capabilities 
 - Data and state migration, cutover, human teardown and archive of the five legacy repositories.
 - Local k3d and Tilt development, on-prem portability and the client distribution checklist, arm64 images, the cost ledger.
 - Issue and pull request clean-up in the six infrastructure repositories, and the new epics.
+- The owner principles of 2026-12-08 (epic E37): the GitHub-dispatch analysis, shadow canary steps with the shadow token, the experiment metadata, the evaluation-event exporter and the A/B analysis job, `flag-kill.yml`, `qa-finding.yml`, the `qa-agents` environment, synthetic-traffic exclusion and synthetic tenants, `experiments.json`, the runner-minute ledger line and the cross-repo follow-up table.
 
 ### Out of scope
 
 - The devops-sdlc plugin rewrite (revised after this strategy).
 - The core-service roadmap for nested and dynamic per-tenant fields (E35) is a product feature, tracked but not part of migration phases P0 to P5.
-- Traces (deferred), A/B analysis job and evaluation-event exporter (deferred), automation of the expedited promotion path, the 24 h `schema-change` soak label, the digest cross-check fallback, the SNS ingest into alert-bridge, the Kafka Connect S3 sink, and drill automation before P3 (all deferred in §8).
+- Traces (deferred), automation of the expedited promotion path, the 24 h `schema-change` soak label, the digest cross-check fallback, the SNS ingest into alert-bridge, the Kafka Connect S3 sink, and drill automation before P3 (all deferred in §8).
 - Per-PR preview environments for backend services. Frontends (crm and website) get previews in the test cluster (decision D3 is (b)); backends use an ephemeral k3d install in CI.
 - CloudFront in front of the `api` host or of any backend. In front of the static sites it is a Pulumi values switch, on for VilnaCRM prod and off on-prem.
 - High availability: prod is single AZ with single database instances by design; a second server for etcd quorum is not bought.
 - Shipping Pulumi to clients.
+- The logic of the QA agents: it belongs to the team-lead plugin. The infrastructure provides hooks only.
+- Traffic mirroring of services (rejected). Optional GET-only mirroring for static frontends is a capability check only.
 - Backlog triage of website, crm, php-service-template and ui-toolkit (a separate P0 task that needs GitHub access).
 
 ## Constraints
@@ -170,17 +177,20 @@ Epic numbers are those of §9.3.
 | P4 Static sites          | 2 weeks plus a 14-day soak         | crm and website in cluster, CloudFront origin switch in prod (DNS switch where CloudFront is off), frozen Terraform rollback                     |
 | P5 Decommission          | 2 to 3 weeks, overlapping the soak | Human teardown, repository archive, issue clean-up, cost check                                                                                   |
 
-## Risks (top items; the full register of 44 is in `architecture.md`)
+## Risks (top items; the full register of 52 is in `architecture.md`)
 
-| Risk                                                       | Rating                         | Handling                                                        |
-| ---------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------- |
-| R1 Assumption A1 is wrong                                  | Medium likelihood, high impact | P0 inventory is a hard gate; A1-false branch ready.             |
-| R4 ORM move changes behaviour; R39 it lengthens P3         | Medium, high                   | Behaviour-pinning tests first; spike E21 early.                 |
-| R17 and R37 Unclean node loss and single database instance | Medium, high                   | EC2 recovery, taint runbook, P1 drill; accepted for the budget. |
-| R35 pgBackRest plugin is experimental                      | Medium, high                   | Spike E31; Barman fallback; drills.                             |
-| R40 PostgreSQL 19 readiness                                | Low, medium                    | Gate; prod starts on 18 if needed.                              |
-| R14 Human access lost with Terraform IAM stacks            | Medium, high                   | Access inventory, rebuild or retire decision, P5 exit check.    |
-| R23 Licence drift                                          | Low, high                      | Reviewed licence table in every platform PR.                    |
+| Risk                                                       | Rating                         | Handling                                                                          |
+| ---------------------------------------------------------- | ------------------------------ | --------------------------------------------------------------------------------- |
+| R1 Assumption A1 is wrong                                  | Medium likelihood, high impact | P0 inventory is a hard gate; A1-false branch ready.                               |
+| R4 ORM move changes behaviour; R39 it lengthens P3         | Medium, high                   | Behaviour-pinning tests first; spike E21 early.                                   |
+| R17 and R37 Unclean node loss and single database instance | Medium, high                   | EC2 recovery, taint runbook, P1 drill; accepted for the budget.                   |
+| R35 pgBackRest plugin is experimental                      | Medium, high                   | Spike E31; Barman fallback; drills.                                               |
+| R40 PostgreSQL 19 readiness                                | Low, medium                    | Gate; prod starts on 18 if needed.                                                |
+| R14 Human access lost with Terraform IAM stacks            | Medium, high                   | Access inventory, rebuild or retire decision, P5 exit check.                      |
+| R23 Licence drift                                          | Low, high                      | Reviewed licence table in every platform PR.                                      |
+| R47 GitHub outage stalls releases                          | Medium, low                    | Inconclusive pauses and never promotes; alert at 15 minutes; abort at 60 minutes. |
+| R46 Shadow token leak or header spoofing                   | Low, high                      | Gateway validation, strip rules, rotation every 30 days, leak search.             |
+| R49 A QA agent changes real prod data                      | Low, high                      | Prod read-only apart from synthetic tenants; refusal test per service.            |
 
 ## Assumptions
 
@@ -200,3 +210,4 @@ Epic numbers are those of §9.3.
 5. The stale "PostgreSQL 18" cells in strategy §3.2 (this bundle follows PostgreSQL 19).
 6. Licence of alert-bridge and of the Dalibo plugin.
 7. The owner signs the availability and recovery record (single node and Kafka RF 1 stay the owner's budget decision) before any flag goes above 5 percent, and confirms the services that need a reviewer on prod promotion.
+8. The owner answers OQ-RUNNER (runner-minute cap), OQ-SHADOWAPI, OQ-ABSTATS and OQ-VARIANT; each has a recommended default that applies until then.

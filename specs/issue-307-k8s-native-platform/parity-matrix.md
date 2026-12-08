@@ -1,14 +1,14 @@
 # Parity Matrix: same-or-better capability for the Kubernetes platform (issue 307)
 
-| Field         | Value                                                                                                                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status        | Draft for owner review                                                                                                                                                                    |
-| Date          | 2026-12-07                                                                                                                                                                                |
-| Source        | Six parity audits of the legacy infrastructure (platform, crm, website, user-service, api-gateway-service, infrastructure template) and the binding decisions P-D1 to P-D10 of 2026-12-07 |
-| BMAD phase    | 3. Solutioning (parity re-check of the plan)                                                                                                                                              |
-| Inputs        | `migration-strategy.md`, `prd.md`, `architecture.md`, `epics.md` in this directory                                                                                                        |
-| Requirement   | NFR-33: same-or-better capability; every capability in this matrix is better, at parity, or an accepted exception signed off by the owner                                                 |
-| Next artifact | parity sign-off S0.13                                                                                                                                                                     |
+| Field         | Value                                                                                                                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status        | Draft for owner review                                                                                                                                                                                                                       |
+| Date          | 2026-12-08                                                                                                                                                                                                                                   |
+| Source        | Six parity audits of the legacy infrastructure (platform, crm, website, user-service, api-gateway-service, infrastructure template) and the binding decisions P-D1 to P-D10 of 2026-12-07; the owner principles of 2026-12-08 add section 13 |
+| BMAD phase    | 3. Solutioning (parity re-check of the plan)                                                                                                                                                                                                 |
+| Inputs        | `migration-strategy.md`, `prd.md`, `architecture.md`, `epics.md` in this directory                                                                                                                                                           |
+| Requirement   | NFR-33: same-or-better capability; every capability in this matrix is better, at parity, or an accepted exception signed off by the owner                                                                                                    |
+| Next artifact | parity sign-off S0.13                                                                                                                                                                                                                        |
 
 ## Purpose and how to read it
 
@@ -26,7 +26,7 @@ Evidence paths start with a short name for the legacy repository or bundle that 
 
 ## Summary
 
-The audits produced 295 rows. After removing duplicates the matrix has 258 rows: 95 better, 88 at parity, 75 weaker or missing and fixed by a story. Of the weaker rows, 7 keep a residual accepted exception (P-D7). The per-source table below counts 8 because PM-167 merges two audit rows (CRM-P-36 and WEB-P-48), and each source counts its own row. No weaker or missing row is left without a story.
+The audits produced 295 rows. After removing duplicates the matrix had 258 rows: 95 better, 88 at parity, 75 weaker or missing and fixed by a story. On 2026-12-08 section 13 added 16 rows (prefix OP) for capabilities that no legacy stack had and that the owner principles require, so the matrix has 274 rows: 111 better, 88 at parity and 75 weaker or missing. Of the weaker rows, 7 keep a residual accepted exception (P-D7). The per-source table below counts 8 because PM-167 merges two audit rows (CRM-P-36 and WEB-P-48), and each source counts its own row. No weaker or missing row is left without a story.
 
 Counts per audit source (audit verdicts before the plan changes of 2026-12-07; the last column counts rows that keep a residual accepted exception):
 
@@ -40,7 +40,7 @@ Counts per audit source (audit verdicts before the plan changes of 2026-12-07; t
 | infrastructure template (TPL) | 50      | 17     | 19     | 9      | 5       | 0                  |
 | **All sources**               | **295** | **98** | **93** | **68** | **36**  | **8**              |
 
-Where the work sits: the org-level stories are epic E36 (44 stories, 122 engineer-days). Service-specific fixes sit in E12, E13, E14, E15, E16, E17, E18 and E19. The prod switches of the two frontends (S18.6, S19.6) and every flag step above 5 percent depend on the parity stories.
+Where the work sits: the org-level stories are epic E36 (44 stories, 122 engineer-days) and, for section 13, epic E37 (22 stories, 72 engineer-days). Service-specific fixes sit in E12, E13, E14, E15, E16, E17, E18 and E19. The prod switches of the two frontends (S18.6, S19.6) and every flag step above 5 percent depend on the parity stories.
 
 ## Matrix
 
@@ -362,6 +362,29 @@ Where the work sits: the org-level stories are epic E36 (44 stories, 122 enginee
 | PM-257 | PR review loop with a bot approval (CodeRabbit) and finish-PR procedure [TPL-P-48]                                                                       | TPL/.coderabbit.yaml:2-3; TPL/AGENTS.md (Finish PR, 10 steps)                                                                                                                                                                                                                                                                                                                                                                                                         | parity                                                                                                                     | existing plan                      |
 | PM-258 | Docs as code: every change updates `docs/` [TPL-P-49]                                                                                                    | TPL/docs/README.md:1-3,229-234                                                                                                                                                                                                                                                                                                                                                                                                                                        | parity                                                                                                                     | existing plan                      |
 
+### 13. Owner principles (2026-12-08)
+
+These rows have no legacy equivalent. Each is a capability that the owner principles require; the logic of the QA agents belongs to the team-lead plugin and is out of scope, so the rows cover the hooks only.
+
+| Row    | Capability                                                                                                        | Legacy evidence                                            | Verdict | Delivered by           |
+| ------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------- | ---------------------- |
+| PM-259 | Verification suites run on GitHub-hosted runners and are dispatched from the Rollout analysis [OP-1]              | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.3, S37.4           |
+| PM-260 | A GitHub outage pauses the Rollout and never promotes (Inconclusive, abort after 60 minutes) [OP-2]               | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.4                  |
+| PM-261 | A minimal in-cluster smoke stays beside the GitHub suites [OP-3]                                                  | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.4, S36.4           |
+| PM-262 | Runner minutes are a line of the cost ledger with an owner-set cap [OP-4]                                         | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.20                 |
+| PM-263 | Shadow canary steps run before any user weight in test and prod, and a failure rolls back by itself [OP-5]        | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.6                  |
+| PM-264 | Shadow token validated at the gateway, rotated every 30 days, never logged [OP-6]                                 | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.5                  |
+| PM-265 | Shadow path for the TLS-passthrough `api` host [OP-7]                                                             | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.8                  |
+| PM-266 | Capability check of the plugins and edge, with fallbacks; optional GET-only mirroring for static frontends [OP-8] | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.1, S37.7, S37.9    |
+| PM-267 | Experiment metadata, evaluation-event exporter and A/B analysis job [OP-9]                                        | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.10, S37.11, S37.12 |
+| PM-268 | Kill of an experiment within 2 minutes by dispatch, with a drill [OP-10]                                          | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.13                 |
+| PM-269 | Version-level A/B for the frontends [OP-11]                                                                       | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.14                 |
+| PM-270 | QA-agent hooks: environment, least rights, rate-limit allowlist by token, synthetic exclusion [OP-12]             | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.2, S37.15, S37.16  |
+| PM-271 | `experiments.json` and the forced-variant header [OP-13]                                                          | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.18                 |
+| PM-272 | `qa-finding.yml` with a dedup fingerprint [OP-14]                                                                 | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.19                 |
+| PM-273 | Synthetic tenants and a test that refuses non-synthetic writes [OP-15]                                            | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.17                 |
+| PM-274 | Frontend speed expectation and the cross-repo follow-up record [OP-16]                                            | None (no legacy equivalent; owner principle of 2026-12-08) | better  | S37.22                 |
+
 ## Accepted exceptions
 
 Only decisions of the owner (P-D7) and audit items marked unverified or dead may be exceptions. The owner signs each exception in S0.13. Until the signature, an exception is open.
@@ -397,6 +420,7 @@ The six audit tables are the source of every row. Their ids are kept in the matr
 
 | Prefix | Audit                                                                                           |
 | ------ | ----------------------------------------------------------------------------------------------- |
+| OP     | Owner principles of 2026-12-08 (no audit; section 13)                                           |
 | PLT    | Platform audit: AWS account, Pulumi, governance and operations of the infrastructure repository |
 | CRM    | crm infrastructure audit                                                                        |
 | WEB    | website infrastructure audit                                                                    |
