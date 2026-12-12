@@ -333,7 +333,8 @@ As a product owner, I want state, zone and IAM backups taken before any change a
 
 **Acceptance criteria:**
 
-- **Given** the legacy stacks, **When** backups run (Terraform state copies, Pulumi stack exports, Route53 zone export, IAM credential report), **Then** each artefact exists in the locked R2 bucket with a checksum
+- **Given** the legacy stacks, **When** backups run (Terraform state copies, Pulumi stack exports, Route53 zone export, IAM credential report), **Then** each artefact exists in the locked R2 bucket `legacy-backups-locked` with a checksum
+- **Given** P0 has no Pulumi project yet, **When** the backups start, **Then** a human has made the bucket `legacy-backups-locked` with bucket lock (1-year retention) and a P0-only R2 token scoped to it in the Cloudflare dashboard, and S1.5 later imports the bucket with `protect` (no second bucket is created)
 - **Given** a backup artefact, **When** a restore check runs on a scratch copy, **Then** it restores, and a corrupt or empty artefact fails the check and blocks the P0 exit
 
 **Verification:** Restore check script plus recorded evidence
@@ -387,7 +388,7 @@ As a product owner, I want a P0 exit record with A1 per service, spike results a
 **Acceptance criteria:**
 
 - **Given** the spike records of E21, E25, E26, E28 and E31, the A1 record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, node plan, Contabo provider guards) and attaches the evidence
-- **Given** a missing exit item (for example the ledger over 300 dollars per month), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
+- **Given** a missing exit item (for example the ledger over the $125 cap per month including VAT, outside the legacy overlap), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
 - **Given** the repository bundles report sizes above the org estimates (E12, E16, E18, E19, E32, E33), **When** the exit review runs, **Then** the product owner is shown the reconciled totals and decides scope or schedule (IR-16 and IR-17)
 
 **Verification:** Exit checklist review; evidence links resolve
@@ -498,6 +499,7 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 
 - **Given** a matrix row that is weaker and has no merged story or signed exception, **When** the sign-off is prepared, **Then** it is blocked
 - **Given** the 16 rows of section 13 of the matrix (owner principles), **When** the matrix check runs, **Then** each names a merged story of E37
+- **Given** PM-199 to PM-201 (GuardDuty, Security Hub, AWS Config retired in P5), **When** the sign-off is prepared, **Then** the three losses are listed as accepted exceptions for the owner's signature and are not counted as parity
 - **Given** every row closed, **When** the owner signs, **Then** the record is stored in the repository
 
 **Tasks:**
@@ -599,7 +601,7 @@ As a security reviewer, I want a Cloudflare API token scoped to the zone, the tu
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a platform maintainer, I want the R2 buckets (`backups-main` with the `etcd` and `pg` prefixes, and a locked `log-archive` bucket), a one-year retention for copied Terraform state, `protect` and `retainOnDelete` on servers, zones, buckets and SES identities and the retained Pulumi state bucket, so that data survives an accidental stack change.
+As a platform maintainer, I want the R2 buckets (`backups-etcd` and `backups-pg`, a locked `log-archive` bucket, and the import of the locked `legacy-backups-locked` bucket made by hand in S0.4), a one-year retention for copied Terraform state, `protect` and `retainOnDelete` on servers, zones, buckets and SES identities and the retained Pulumi state bucket, so that data survives an accidental stack change.
 
 **Acceptance criteria:**
 
@@ -859,7 +861,8 @@ As an SRE, I want the chosen backup plugin with WAL archiving and a daily base b
 
 **Acceptance criteria:**
 
-- **Given** the plugin, **When** a day passes, **Then** WAL and a base backup exist in the `backups` prefix
+- **Given** the plugin, **When** a day passes, **Then** WAL and a base backup exist in the `backups-pg` bucket
+- **Given** daily base backups and a 14-day window in prod, **When** retention runs, **Then** the newest base backup older than the window and the WAL after it are kept, and the bucket lifecycle (window plus 2 days) never removes a base that a target inside the window needs
 - **Given** R2 unreachable, **When** archiving fails, **Then** the lag alert fires
 
 **Verification:** Backup listing test; fault injection
@@ -912,6 +915,7 @@ As an SRE, I want a PITR restore to a chosen timestamp into a scratch cluster, s
 **Acceptance criteria:**
 
 - **Given** a recorded timestamp, **When** the restore runs, **Then** each service database matches the expected rows
+- **Given** a prod timestamp 13 days 23 hours old, **When** the restore runs, **Then** it succeeds from the base backup that precedes the window
 - **Given** a timestamp outside retention, **When** the restore runs, **Then** it fails clearly
 
 **Verification:** Manual drill record (runbook of S22.1)
@@ -976,7 +980,7 @@ As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (
 
 - **Given** the cluster, **When** the edge is synced, **Then** each public hostname reaches a test backend through Cloudflare and the tunnel, and a direct request to a node address on 80 or 443 gets no answer
 - **Given** the edge pod without a PodDisruptionBudget or two prod replicas on different nodes, **When** CI renders, **Then** it fails
-- **Given** the edge install, **When** platform values are rendered, **Then** NetworkPolicies admit ingress to the edge only from the `cloudflared` namespace, and the edge always overwrites the client-address header from `CF-Connecting-IP`; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
+- **Given** the edge install, **When** platform values are rendered, **Then** cloudflared runs in its own `cloudflared` namespace (not in `edge`), NetworkPolicies admit ingress to the edge only from that namespace, and the edge always overwrites the client-address header from `CF-Connecting-IP`; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
 
 **Verification:** kind and k3d conformance suite; external probe
 
@@ -1027,7 +1031,7 @@ As a platform maintainer, I want the test zone created in Cloudflare with `prote
 
 **Acceptance criteria:**
 
-- **Given** the frozen infra pipeline of S3.5 and the copy, **When** the comparison runs, **Then** it shows zero differences and `dig` answers are identical before and after the move
+- **Given** the frozen infra pipeline of S3.5 and the copy, **When** the comparison runs, **Then** it shows zero differences by name, type, target and TTL, and `dig` answers are identical before and after the move for every non-proxied record that is not an alias (an alias is compared by its target name)
 - **Given** a comparison showing a missing record, **When** it is evaluated, **Then** the name-server move is blocked
 - **Given** the `terraform state rm` change, **When** `terraform plan` runs on the test stacks, **Then** it shows zero creates and zero destroys, and a plan that recreates the zone stops the step until the references are replaced
 
@@ -1076,11 +1080,12 @@ As a platform maintainer, I want the prod zone copied on the same sequence as S3
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want proxied records for `api`, `app`, apex, `www`, `flags`, `shadow-api`, `app-k8s` and their test twins (all first-level names, covered by Universal SSL) that point at the tunnel, owned by Pulumi, so that clients reach the cluster through Cloudflare and a dead node needs no DNS change.
+As an SRE, I want proxied records for `api`, `flags`, `shadow-api`, `app-k8s` and their test twins (all first-level names, covered by Universal SSL) that point at the tunnel, owned by Pulumi, while `app`, apex, `www` and their test twins keep their copied CloudFront records until the record switch of S18.6 and S19.6, so that clients reach the cluster through Cloudflare and a dead node needs no DNS change.
 
 **Acceptance criteria:**
 
-- **Given** the records, **When** `dig` runs, **Then** Cloudflare answers for every public host
+- **Given** the records, **When** `dig` runs, **Then** Cloudflare answers for every proxied host
+- **Given** the frontend hosts `app`, apex and `www` (and their test twins), **When** S3.7 is applied, **Then** their records are unchanged and still point at CloudFront, and a plan that moves one of them to the tunnel before S18.6 or S19.6 (or the test-zone rehearsal of S3.11) is rejected
 - **Given** one main node stopped, **When** a client probe runs, **Then** no request fails and no record changes (NFR-4)
 
 **Verification:** dig and probe during the node-loss drill
@@ -1365,11 +1370,12 @@ As a platform maintainer, I want `edge.mode=tunnel` (a ClusterIP edge behind clo
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
 
-As a platform maintainer, I want staging and prod ClusterIssuers with no secret reference and a certificate expiry alert 14 days ahead, so that certificates need no cloud credentials.
+As a platform maintainer, I want staging and prod ClusterIssuers, a Cloudflare DNS-01 issuer that references the zone-scoped solver token in a SealedSecret in `cert-manager` (the only issuer with a secret reference) and a client-configurable issuer set (HTTP-01, private CA) that has none, and a certificate expiry alert 14 days ahead, so that origin certificates issue on Cloudflare and a client without Cloudflare needs no cloud credentials.
 
 **Acceptance criteria:**
 
-- **Given** the issuers, **When** rendered, **Then** no `secretRef` is present
+- **Given** the default issuers, **When** rendered, **Then** the Cloudflare DNS-01 issuers carry exactly one `secretRef`, the solver token Secret, and the token's scope is the zone only (S3.2)
+- **Given** the client-switch issuers (HTTP-01 and private CA), **When** rendered, **Then** no `secretRef` is present
 - **Given** a certificate within 14 days of expiry, **When** the rule evaluates, **Then** the alert fires
 
 **Verification:** Render tests; alert rule test with a fixture
@@ -1756,7 +1762,8 @@ As a platform maintainer, I want the Job template rendered from `kafka.topics`, 
 
 **Acceptance criteria:**
 
-- **Given** a topic named without the service prefix, **When** rendered, **Then** rendering fails
+- **Given** a topic or user named without the service prefix, **When** rendered, **Then** rendering fails
+- **Given** a consumer ACL (Read and Describe) on a foreign topic that is listed in `platform/kafka-grants.yaml`, **When** rendered, **Then** it passes, and the same ACL not listed, or any Write or Create on a foreign topic, fails
 - **Given** a valid declaration, **When** rendered, **Then** the hook, the ConfigMap and the two SealedSecret references are present
 - **Given** a user declared with a byte-rate quota, **When** the Job runs, **Then** the quota is applied to that user, and a second run changes nothing
 
@@ -1919,11 +1926,11 @@ As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider ge
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a platform maintainer, I want the `vilna.io/source-sha` annotation on each Application, an SCM-filter-equals-AppProject CI check and a PreSync digest check if Argo CD cannot pin Helm OCI by digest, so that what runs equals what was released.
+As a platform maintainer, I want the `vilna.io/source-sha` and `vilna.io/artifact-digest` annotations on each Application, both taken from the deployed `release.yaml` and not from the branch head, an SCM-filter-equals-AppProject CI check and a PreSync digest check if Argo CD cannot pin Helm OCI by digest, so that what runs equals what was released.
 
 **Acceptance criteria:**
 
-- **Given** an Application, **When** read, **Then** the annotation carries the generator SHA
+- **Given** an Application, **When** read, **Then** `vilna.io/source-sha` and `vilna.io/artifact-digest` equal the `source-sha` and the image digest in the deployed `release.yaml`, also when `main` holds a newer code commit whose release PR is not merged
 - **Given** a chart whose digest differs from `release.yaml`, **When** the PreSync check runs, **Then** the sync fails
 
 **Verification:** kind test; CI equality check
@@ -1976,11 +1983,12 @@ As a platform maintainer, I want Argo CD Notifications in the cluster posting `d
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As a release manager, I want a promotion workflow that picks the newest commit with `deploy/test=success`, a soaked revision, green org-wide e2e, no open `hold-prod` and no `deploy/prod=failure`, so that prod receives only proven revisions.
+As a release manager, I want a promotion workflow that picks the newest release commit whose source SHA and digest carry `deploy/test=success`, a soaked revision, green org-wide e2e, no open `hold-prod` and no `deploy/prod=failure`, so that prod receives only proven revisions.
 
 **Acceptance criteria:**
 
 - **Given** several eligible commits, **When** it runs, **Then** the newest already-soaked commit is chosen
+- **Given** a code commit X on `main` whose release PR is not yet merged, **When** the annotation and the status are read, **Then** they still name the source SHA and digest of the previous artifact, `deploy/test=success` is never posted on X for that older artifact, and `deploy/prod` is moved only to a release commit whose `release.yaml` names the status's source SHA and digest
 - **Given** an open `hold-prod` issue or a failed e2e, **When** it runs, **Then** nothing is promoted
 - **Given** the statuses it gates on (`deploy/test` and `deploy/prod` created by `vilna-status`; `deploy/verify`, `deploy/test-e2e` and any other gate created by the org App), **When** it reads them, **Then** it verifies that each was created by its expected App and refuses to promote when a creator is another actor
 - **Given** a status forged by another actor (a `deploy/test=success` created by a user or by `vilna-dispatch`), **When** it runs, **Then** the commit is not eligible and nothing is promoted
@@ -2212,7 +2220,7 @@ As a platform maintainer, I want the GO Feature Flag relay proxy in `flags` (1 r
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As an SRE, I want vmalert queries on the exposed cohort and alert-bridge dispatching `flag-kill.yml` (with the App `vilna-dispatch`; S37.13), which opens and merges a `flag-kill` PR that sets an experiment's default to its control variant or disables a ladder flag in `deploy/flags/<env>.yaml`, so that a breach turns a flag off within 2 minutes (this story builds the evaluation and the alert-bridge call; S37.13 builds the workflow, depends on this story and wires the live dispatch, so until then the call is tested against a stub). The pull request is the audit record; alert-bridge opens no pull request itself.
+As an SRE, I want vmalert queries on the exposed cohort and alert-bridge dispatching `flag-kill.yml` (with the App `vilna-dispatch`; S37.13), which opens and merges a `flag-kill` PR that sets an experiment's default to its control variant and its non-control percentages to 0, or disables a ladder flag in `deploy/flags/<env>.yaml`, so that a breach turns a flag off within 2 minutes (this story builds the evaluation and the alert-bridge call; S37.13 builds the workflow, depends on this story and wires the live dispatch, so until then the call is tested against a stub). The pull request is the audit record; alert-bridge opens no pull request itself.
 
 **Acceptance criteria:**
 
@@ -2562,7 +2570,7 @@ As a product owner, I want GitHub secrets and App installations rotated or delet
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (P5 exit sign-off)
 
-As a product owner, I want an exit check that `terraform` and ECR appear nowhere in the org, a post-teardown inventory matches the plan and the cost report shows old lines at 0 with a total under 300 dollars, so that the programme closes on evidence.
+As a product owner, I want an exit check that `terraform` and ECR appear nowhere in the org, a post-teardown inventory matches the plan and the cost report shows old lines at 0 with a total under the $125 cap including VAT, so that the programme closes on evidence.
 
 **Acceptance criteria:**
 
@@ -3903,6 +3911,7 @@ As a service developer, I want the topic `notifications` (1 partition; RF 3 and 
 **Acceptance criteria:**
 
 - **Given** the provision Job, **When** it runs twice, **Then** it makes no change
+- **Given** the grant of Read and Describe on `iam.events.v1` listed in `platform/kafka-grants.yaml`, **When** the Job runs, **Then** the ACL is created although the topic lacks the service prefix
 - **Given** the user writing to another prefix, **When** it tries, **Then** it is denied
 
 **Verification:** kind test
@@ -4060,6 +4069,7 @@ As a service developer, I want the SPA packaged on static-web-server with an ini
 
 - **Given** the image, **When** run with a read-only root, **Then** it serves the site
 - **Given** a missing runtime variable, **When** the init container runs, **Then** it fails clearly
+- **Given** a new build, **When** the image is built, **Then** it also carries the hashed assets of the previous two releases (copied from the previous released digest), so a tab opened before a release can still load its chunks
 
 **Verification:** Container test; Playwright
 
@@ -4193,6 +4203,7 @@ As a release manager, I want a check on every release that matches today's `spa_
 
 - **Given** a hashed asset answering 200 with an HTML page, **When** the check runs, **Then** it fails
 - **Given** a coherent release, **When** the check runs, **Then** it passes
+- **Given** a later release after the switch, **When** the check runs with the hashed asset URLs of the previous release, **Then** each still returns the file and not an HTML page, and a missing previous chunk fails the check
 - **Given** a route whose shell or title differs from `/` (the title is VilnaCRM and there is exactly one `#root`), **When** the check runs, **Then** it fails
 - **Given** a runtime config that is missing, is not one JSON object, uses a placeholder host or uses plain HTTP outside localhost, **When** the check runs, **Then** it fails
 - **Given** a request for a missing asset path, **When** the check runs, **Then** the answer must be 403 or 404 and any other status fails
@@ -4434,6 +4445,7 @@ As a release manager, I want the website image on static-web-server from an acce
 - **Given** the image, **When** it runs with a read-only root and a non-root user, **Then** it serves the site and the e2e, visual, a11y, memory, load and Lighthouse suites pass with unchanged baselines
 - **Given** a base image from ECR or Docker Hub, **When** the Docker policy lint runs, **Then** it fails unless a maintainer exception is recorded for a test-only image
 - **Given** a push to `main`, **When** the publish workflow runs, **Then** a multi-arch digest is signed and arm64 is smoke-tested
+- **Given** a new build, **When** the image is built, **Then** it also carries the hashed assets of the previous two releases, so a tab opened before a release can still load its chunks
 
 **Verification:** Container test; full website suites; render fixture with `cosign verify`
 
@@ -4503,6 +4515,7 @@ As a frontend developer, I want Playwright e2e, Lighthouse desktop and mobile, m
 **Acceptance criteria:**
 
 - **Given** a release whose route marker is missing, **When** the dispatched verification runs, **Then** `deploy/verify` is failure
+- **Given** a later release after the switch, **When** the dispatched verification requests the hashed asset URLs of the previous release, **Then** each returns the file, and a missing previous chunk makes `deploy/verify` failure
 - **Given** a seeded failure in each of e2e, Lighthouse, memlab and k6, **When** the dispatched verification runs, **Then** each one makes `deploy/verify` failure on its own
 - **Given** a run, **When** it ends, **Then** the reports are linked in the status
 
@@ -5632,12 +5645,12 @@ As an SRE, I want verification that a Kafka broker loss keeps min ISR 2 and that
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
-As an SRE, I want a runbook for the restore of prod onto the rehearsal node from R2 with the timing of S1.13 and S38.9, so that the loss of the EU site has a documented path.
+As an SRE, I want a runbook for the restore of prod onto the rehearsal node from R2 with the timing of S1.13 (the timing of S38.9 is added by S38.9 itself after its rehearsal), so that the loss of the EU site has a documented path.
 
 **Acceptance criteria:**
 
-- **Given** the runbook, **When** S1.13 and S38.9 ran, **Then** the recorded time is included
-- **Given** a missing runbook step found during rehearsal, **When** it is fixed, **Then** the runbook is updated and re-reviewed
+- **Given** the runbook, **When** S1.13 ran, **Then** the recorded rebuild time is included and the runbook is complete without the rehearsal of S38.9
+- **Given** a missing runbook step found during a later rehearsal, **When** it is fixed, **Then** the runbook is updated and re-reviewed
 - **Given** the site-loss restore of S38.9, **When** the runbook is reviewed, **Then** it names the records to switch and the order of the steps
 
 **Verification:** Runbook review
@@ -6892,6 +6905,7 @@ As a security engineer, I want the baseline of the accounts that remain (Contabo
 
 - **Given** the stack, **When** previewed, **Then** each item of the baseline is planned or already present
 - **Given** a Cloudflare token with a wider scope than the table, **When** the verify script runs, **Then** it fails
+- **Given** the retirement of GuardDuty, Config and Security Hub in P5, **When** the matrix check runs, **Then** PM-199 to PM-201 are listed as accepted exceptions with their verification step and are closed only by the owner's signature of S0.13
 - **Given** the cost line, **When** the ledger runs, **Then** the baseline lines are included
 
 **Tasks:**
@@ -7332,7 +7346,7 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 **Acceptance criteria:**
 
 - **Given** a pull request that adds a resource, **When** the preview runs, **Then** a comment shows the delta
-- **Given** a delta that lifts the total over 300 dollars, **When** reviewed, **Then** the check fails
+- **Given** a delta that lifts the monthly total over the $125 cap including VAT, **When** reviewed, **Then** the check fails, except for the documented legacy overlap, which the check lists separately and which a human signs off until the teardown ends it
 
 **Tasks:**
 
@@ -7760,7 +7774,7 @@ As a team lead, I want multi-variant flags marked `experiment: true` to carry th
 **Acceptance criteria:**
 
 - **Given** an experiment flag with all metadata, **When** `flags-lint` runs, **Then** it passes
-- **Given** an experiment flag with a missing field, a missing maximum duration, a derived end date in the past, or a default variation that is not its control variant, **When** `flags-lint` runs, **Then** it fails and names the field
+- **Given** an experiment flag with a missing field, a missing maximum duration, a derived end date in the past, or a default variation that is not its control variant, **When** `flags-lint` runs, **Then** it fails and names the field, except that a change in the kill shape of S37.13 (default set to the control variant and every non-control percentage set to 0, nothing else touched) passes even when the end date is past
 - **Given** an experiment whose non-control variants together exceed 5 percent and no signed availability record (S36.44), **When** `flags-lint` runs, **Then** it fails, as it does for a ladder step above 5 percent
 - **Given** an exposure ladder flag that has no experiment marker, **When** `flags-lint` runs, **Then** the ladder rules of S9.10 apply unchanged
 
@@ -7833,11 +7847,13 @@ As a team lead, I want a small Rust job (a CronJob in the `flags` namespace) tha
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
 
-As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the experiment key, the environment and a reason), that runs in bootstrap-infrastructure (the repository whose protected environment holds the org App key; a reusable workflow called from a service repository cannot read another repository's environment secrets), started by the App `vilna-dispatch` (for alert-bridge and the A/B job), through the hook workflow of `qa-hooks` (for QA agents; it runs in `hook-relay` as `vilna-hook-relay`) or by maintainers, that opens a `flag-kill` PR with the org App token, setting the experiment's default to its control variant (or disabling a ladder flag), in the repository that owns the flag file, and merges it after `flags-lint` (ruleset B of S8.3 lets the org App skip the review, and the shape check of ruleset A allows only the kill and release PR shapes), with the relay proxy polling at most every 30 seconds and a drill that measures dispatch to control served, so that an experiment is killed within 2 minutes and the kill is auditable in git. A kill sets the default to the control variant and does not disable the flag, because a disabled flag serves the code default and not the control variant. The first job is the `triggering_actor` guard of S37.2.
+As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the experiment key, the environment and a reason), that runs in bootstrap-infrastructure (the repository whose protected environment holds the org App key; a reusable workflow called from a service repository cannot read another repository's environment secrets), started by the App `vilna-dispatch` (for alert-bridge and the A/B job), through the hook workflow of `qa-hooks` (for QA agents; it runs in `hook-relay` as `vilna-hook-relay`) or by maintainers, that opens a `flag-kill` PR with the org App token, setting the experiment's default to its control variant and every non-control percentage to 0 (or disabling a ladder flag), in the repository that owns the flag file, and merges it after `flags-lint` (ruleset B of S8.3 lets the org App skip the review, and the shape check of ruleset A allows only the kill and release PR shapes), with the relay proxy polling at most every 30 seconds and a drill that measures dispatch to control served, so that an experiment is killed within 2 minutes and the kill is auditable in git. A kill sets the default to the control variant and the non-control percentages to 0 (the default alone changes nothing for an active experiment, because its non-control share comes from the percentage rules), and does not disable the flag, because a disabled flag serves the code default and not the control variant. The first job is the `triggering_actor` guard of S37.2.
 
 **Acceptance criteria:**
 
-- **Given** a dispatch with an active experiment key, an environment and a reason, **When** the workflow runs, **Then** it opens a PR that changes only `deploy/flags/<env>.yaml` and only sets the default of that experiment to the control variant, and the App merges it after `flags-lint`
+- **Given** a dispatch with an active experiment key, an environment and a reason, **When** the workflow runs, **Then** it opens a PR that changes only `deploy/flags/<env>.yaml` and only sets the default of that experiment to the control variant and its non-control percentages to 0, and the App merges it after `flags-lint`
+- **Given** an experiment past its maximum duration (end date in the past), **When** the kill PR runs `flags-lint`, **Then** the kill shape passes the end-date rule and any other change to that flag still fails it
+- **Given** the kill PR merged, **When** the relay refreshes, **Then** every evaluation serves the control variant and the non-control share is 0
 - **Given** the drill in test, **When** 10 dispatches run, **Then** the relay serves the control variant within 120 seconds of each dispatch, and the maximum and the median are reported
 - **Given** a key that is not an active experiment, a missing reason, or a change that would enable a flag or touch another file, **When** the workflow runs, **Then** it fails and opens nothing
 - **Given** `flags-lint` failing on the kill PR, **When** the App cannot merge, **Then** the workflow notifies the maintainers through Slack and an issue, the kill stays listed as pending, and a maintainer merges by hand
@@ -7847,7 +7863,7 @@ As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the exper
 **Tasks:**
 
 - **T37.13.1** Write the workflow and the PR generator (Python helper with 100 percent branch coverage)
-- **T37.13.2** Set the relay poll interval to at most 30 seconds (polling only) and extend the auto-merge rule of FR-45 to this PR shape (default set to control, or a flag disabled, in `deploy/flags/<env>.yaml`)
+- **T37.13.2** Set the relay poll interval to at most 30 seconds (polling only) and extend the auto-merge rule of FR-45 to this PR shape (default set to control and non-control percentages set to 0, or a flag disabled, in `deploy/flags/<env>.yaml`)
 - **T37.13.3** Write the drill job and its report
 - **T37.13.4** Add the failure notices
 - **T37.13.6** Wire alert-bridge (S9.7) to dispatch the workflow with `vilna-dispatch` and test the dispatch end to end, including that the kill PR is opened
@@ -8196,11 +8212,11 @@ As an SRE, I want cloudflared with 2 replicas on different nodes as the only ing
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As an SRE, I want the R2 buckets and prefixes of FR-108 with tokens per cluster and purpose, bucket lock on the backup bucket, lifecycle rules for the retention of FR-15 and FR-8 and alerts for a failed backup and for WAL archive lag, so that backups are separate from the nodes and a stolen key cannot delete them.
+As an SRE, I want the R2 buckets of FR-108 (`backups-etcd`, `backups-pg`) with tokens per cluster and purpose, each scoped to one bucket, bucket lock on the locked copy, lifecycle backstops for the retention of FR-15 and FR-8 (longer than the windows) and alerts for a failed backup and for WAL archive lag, so that backups are separate from the nodes and a stolen key cannot delete them.
 
 **Acceptance criteria:**
 
-- **Given** the etcd token, **When** it writes to the database prefix, **Then** the write is denied
+- **Given** the etcd token, **When** it writes to or deletes from the `backups-pg` bucket, **Then** the request is denied, because the token is scoped to `backups-etcd` only
 - **Given** a missing daily base backup, **When** the check runs, **Then** the alert fires
 - **Given** Contabo snapshots, **When** the backup inventory runs, **Then** they are not counted as backups
 
@@ -8232,13 +8248,14 @@ As an SRE, I want a ResourceQuota and LimitRange per environment, the PriorityCl
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
 
-As an SRE, I want the PostgreSQL primary, one Pooler replica, one Kafka broker and one Valkey primary stopped in turn under k6 load in test and prod, so that the HA tier of ADR-45 is proved and the recovery times are measured.
+As an SRE, I want the PostgreSQL primary, one Pooler replica, one Kafka broker and one Valkey primary stopped in turn under k6 load on the prod topology (the HA takeover tests), and each single data pod of test stopped in turn (single-instance recovery tests, because test has one instance of each and no standby or replica), so that the HA tier of ADR-45 is proved in prod and the recovery times are measured in both.
 
 **Acceptance criteria:**
 
-- **Given** the PostgreSQL primary stopped, **When** a standby is promoted, **Then** no acknowledged write is lost and the service recovers within the target of NFR-39
-- **Given** one Kafka broker stopped, **When** producers write with `acks=all`, **Then** no acknowledged write is lost
-- **Given** the Valkey primary stopped, **When** the replica takes over, **Then** the consumers reconnect and the one-shard history store is promoted by the script
+- **Given** the prod topology and the PostgreSQL primary stopped, **When** a standby is promoted, **Then** no acknowledged write is lost and the service recovers within the target of NFR-39
+- **Given** the prod topology and one Kafka broker stopped, **When** producers write with `acks=all` and min ISR 2, **Then** no acknowledged write is lost
+- **Given** the test environment with single instances, **When** the PostgreSQL pod, the Kafka broker and the Valkey primary are stopped in turn, **Then** each restarts, no acknowledged write is lost, the recovery time is recorded, and no takeover or ISR criterion is applied
+- **Given** the prod topology and the Valkey primary stopped, **When** the replica takes over, **Then** the consumers reconnect and the one-shard history store is promoted by the script
 
 **Verification:** Failure drill record; k6 report
 
@@ -8292,6 +8309,7 @@ As an SRE, I want a runbook and a rehearsal that restore prod in reduced form on
 - **Given** the latest base backup and WAL on R2, **When** the restore runs on the rehearsal node, **Then** the counts and checksums pass and the elapsed time is recorded as the site-loss RTO (NFR-40)
 - **Given** the recovery point, **When** it is read, **Then** the PostgreSQL loss is 5 minutes or less
 - **Given** the switch records, **When** they are applied and reverted in test, **Then** no record is lost
+- **Given** the rehearsal result, **When** it is recorded, **Then** the runbook of S29.8 is updated with the measured time and any missing step, and re-reviewed (the update belongs to this story, so S29.8 does not wait for it)
 
 **Verification:** Timed rehearsal; record comparison
 
