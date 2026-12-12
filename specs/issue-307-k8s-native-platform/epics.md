@@ -1,18 +1,24 @@
 # Epics and Stories: Kubernetes-native VilnaCRM platform (issue 307)
 
-| Field            | Value                                                                                                                                                                                                                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07); owner principles added (2026-12-08); hosting round and greenfield round added (2026-12-12)                                                                                                        |
-| Date             | 2026-12-12                                                                                                                                                                                                                                                                                           |
-| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                                                                                                                |
-| Source           | `migration-strategy.md` v1.4 (greenfield build on empty accounts, 2026-12-12, section 10.7; hosting on Contabo within $125 a month including VAT decided 2026-12-12; v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07; owner principles added 2026-12-08), sections 5 to 10 |
-| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-124, NFR-1 to NFR-46), `architecture.md` (ADR-1 to ADR-50, R1 to R70, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory                                                                                        |
-| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                                                                                                                      |
-| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                                                                                                        |
+| Field            | Value                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07); owner principles added (2026-12-08); hosting round, greenfield round and website-first round added (2026-12-12)                                                                                                                                                |
+| Date             | 2026-12-12                                                                                                                                                                                                                                                                                                                                                        |
+| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                                                                                                                                                                             |
+| Source           | `migration-strategy.md` v1.5 (website first on the cluster, 2026-12-12, section 10.8; v1.4 greenfield build on empty accounts, 2026-12-12, section 10.7; hosting on Contabo within $125 a month including VAT decided 2026-12-12; v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07; owner principles added 2026-12-08), sections 5 to 10 |
+| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-124, NFR-1 to NFR-46), `architecture.md` (ADR-1 to ADR-51, R1 to R72, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory                                                                                                                                                     |
+| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                                                                                                                                                                                   |
+| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                                                                                                                                                                     |
 
 ## Overview
 
 This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07, the owner-principles epic E37 added on 2026-12-08, the hosting epic E38 and the greenfield epic E39 added on 2026-12-12, into **408 stories** (386 active and 22 superseded by the greenfield decision, ADR-47, which keep their ids and carry no work). Every requirement of the PRD (124 FRs and 46 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+
+The website-first round of 2026-12-12 adds no story and no engineer-day. It
+adds the milestone M-WEB (planning assumption PA9 and the section "Milestone
+M-WEB"), moves five stories of E19 from P4 to P2, and amends the dependency
+lines of S0.7, S0.9, S0.10, S0.12, S1.6, S1.8, S3.10, S18.1, S19.1, S19.5,
+S19.6, S19.7, S26.5, S30.6 and S36.13. S7.8 and S36.9 join the website path.
 
 Conventions used by every story:
 
@@ -22,6 +28,10 @@ Conventions used by every story:
 - **Acceptance criteria** use Given, When, Then and include at least one negative or edge case per story.
 - **Verification** names the test method: helm-unittest, Pulumi preview, kind or k3d CI, restore drill, k6, PHPUnit and Behat, cargo test, Playwright and so on. All commands run through `make` targets (repository rule); new helper code is Python under `scripts/` with 100 percent branch coverage, not new bash.
 - **Human-only** marks steps that the strategy keeps for a human: ownership-changing imports and state removals, prod apply approval, key creation and custody, the first-serve approval (the Cloudflare records of FR-74), the human steps H1 to H8 of strategy 10.7, spike acceptance, phase sign-off and protected-configuration changes. An agent prepares and verifies; a human runs and approves.
+- **Milestone** is an optional field next to Phase. `M-WEB` marks the stories
+  of the website-first milestone, `after M-WEB` a story that the milestone
+  deliberately does not wait for, and `after the website first serve` the
+  hardening that follows S19.6 (PA9).
 - **Superseded stories:** stories marked "(superseded (greenfield, ADR-47))" assumed a live AWS estate (zone copy, Terraform freeze, IAM, data migration, teardown). They keep their ids, carry size 0 and no dependencies, and no active story depends on them. There are no conditional stories: the A1 branches are void by the owner decision of 2026-12-12 (no production data exists).
 
 Planning assumptions:
@@ -42,6 +52,27 @@ Planning assumptions:
 >
 > Planning assumption PA8 (greenfield round of 2026-12-12): the AWS test and prod accounts are empty and the owner decided that no production data exists (ADR-47). Twenty-two stories that assumed a live estate are superseded in place with their ids kept; the new epic E39 builds everything from empty Contabo and Cloudflare accounts with one pipeline (ADR-48).
 > The IaC tool and the state home are decided in ADR-49 only, so the stories of E39 name them through that ADR. E39 is interleaved with E1 and E3 at story level (S39.2 feeds S1.4, S3.7 and S39.7 feed each other's neighbours); the P1 critical path is now 28 engineer-days because the pipeline chain joins the Pulumi lane, and the readiness report records it.
+>
+> Planning assumption PA9 (website first, decided by the product owner on
+> 2026-12-12): the website is the first service on the new k3s cluster, on
+> test and on prod, and crm and the pilots follow. The evidence comes from
+> the `Depends on` lines of this file. As written, the closure of S19.6 was
+> 212 stories and 534 engineer-days, through three links: S19.1 on S18.1,
+> S19.6 on S18.6, and S19.6 on the hardening set (S36.7 to S36.12, S36.44,
+> S19.10 to S19.13 and S39.12). Milestone M-WEB is the set of 60 stories and
+> 124 engineer-days that remains once those links are cut or reversed; S19.6
+> (website first serve on prod, human-only) follows it and depends only on
+> it. The first list of the product owner had 58 stories and 121
+> engineer-days; the closure check added S36.9 (1 day, the Cloudflare Free
+> protections at first serve) and S7.8 (2 days, the `HTTPRoute` and the
+> runtime-config init container that S19.5 needs). The stories, their order,
+> the deliberate cuts and the critical path are in the section "Milestone
+> M-WEB". The core stories of E19 (S19.1, S19.3, S19.7, S19.5 and S19.6)
+> move from P4 to P2. The pilots (E16 and E17) stay in P2 and follow the
+> website: the website proves the library chart and promotion first, and the
+> pilots prove the stateful path (Kafka, Valkey, the databases) and the
+> rehearsal of abort, reset and hold on real prod (S17.9). ADR-51 records
+> the exception to the phase order.
 
 ## Epic Index
 
@@ -65,8 +96,8 @@ Planning assumptions:
 | E15  | Run core-service on Kubernetes (after its security blockers)                                          | `core-service`             | P3                             | E13, E14, E32, E34, E36                                                                        | FR-54, FR-59, FR-67, FR-73, FR-75, FR-81, FR-92, NFR-21                                                                 | `VilnaCRM-Org/core-service#401`                   | 8       |
 | E16  | Run api-gateway-service on Kubernetes                                                                 | `api-gateway-service`      | P2 (stories in P2, P3)         | E2, E3, E5, E6, E7, E26, E36                                                                   | FR-21, FR-49, FR-57, FR-73, FR-81, FR-84, FR-85, FR-92, NFR-5, NFR-21                                                   | `VilnaCRM-Org/api-gateway-service#29`             | 17      |
 | E17  | Move notification-service onto the library chart and Rollouts                                         | `notification-service`     | P2                             | E5, E6, E7, E8, E12, E16, E36                                                                  | FR-25, FR-43, FR-56, FR-81, FR-92, NFR-5, NFR-21                                                                        | `not yet opened - coordinate with owning session` | 10      |
-| E18  | Serve crm from Kubernetes with static-web-server                                                      | `crm`                      | P4                             | E3, E7, E8, E14, E24, E28, E36                                                                 | FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91                                                           | `VilnaCRM-Org/crm#417`                            | 11      |
-| E19  | Serve website from Kubernetes with static-web-server                                                  | `website`                  | P4 (stories in P3, P4, P5)     | E3, E7, E18, E36                                                                               | FR-22, FR-54, FR-61, FR-74, FR-81, FR-83, FR-90, FR-91                                                                  | `VilnaCRM-Org/website#546`                        | 14      |
+| E18  | Serve crm from Kubernetes with static-web-server                                                      | `crm`                      | P4                             | E3, E7, E8, E14, E19, E24, E28, E36                                                            | FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91                                                           | `VilnaCRM-Org/crm#417`                            | 11      |
+| E19  | Serve website from Kubernetes with static-web-server                                                  | `website`                  | P2 (stories in P2 to P5)       | E3, E7, E8, E36, E39                                                                           | FR-22, FR-54, FR-61, FR-74, FR-81, FR-83, FR-90, FR-91                                                                  | `VilnaCRM-Org/website#546`                        | 14      |
 | E20  | Sign ui-toolkit releases and automate consumer bumps                                                  | `ui-toolkit`               | P4                             | E6, E8                                                                                         | FR-62                                                                                                                   | `VilnaCRM-Org/ui-toolkit#211`                     | 4       |
 | E21  | P0 spike: Doctrine ORM on PostgreSQL                                                                  | `bootstrap-infrastructure` | P0                             | E0, E25                                                                                        | FR-14, FR-65, FR-80                                                                                                     | `VilnaCRM-Org/bootstrap-infrastructure#324`       | 6       |
 | E22  | Database operations: restore drills and runbooks                                                      | `bootstrap-infrastructure` | P1 (stories in P1, P2, P3)     | E2, E9                                                                                         | FR-16, NFR-7, NFR-30                                                                                                    | `VilnaCRM-Org/bootstrap-infrastructure#325`       | 4       |
@@ -89,6 +120,132 @@ Planning assumptions:
 | E39  | Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster        | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)                          | FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, NFR-10, NFR-16 through the amended stories)                        | `not yet opened - a maintainer opens it`          | 14      |
 
 Totals: 40 epics, 408 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 386 active stories, 952 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
+
+Milestone M-WEB (PA9): 60 stories and 124 engineer-days, 12 of them human-only
+(19 engineer-days), counted inside the totals above. The website-first round
+changes no total; it changes the phase of five stories, the dependency lines
+named in the overview and the per-phase tables below.
+
+## Milestone M-WEB: the website first on the k3s cluster
+
+The product owner decided on 2026-12-12 that the website is the first service
+on the new k3s cluster, on test and on prod (PA9, ADR-51). M-WEB is the set of
+stories that the first serve of the website needs. S19.6, the first serve
+itself (1 day, human-only), follows it and depends only on it.
+
+- Size: 60 stories and 124 engineer-days, counted inside the totals; 12
+  stories (19 engineer-days) are human-only.
+- Marker: each M-WEB story carries `**Milestone:** M-WEB` next to its phase.
+- Closure: every `Depends on` id of an M-WEB story is an M-WEB story. The cuts
+  below are the only edges that this round removed, and the dependencies that
+  it added are listed there too.
+- Evidence: the closure of S19.6 as written was 212 stories and 534
+  engineer-days (PA9).
+- Critical path: 29 engineer-days to the last M-WEB story (S39.8) and 30 with
+  S19.6: S30.4 > S38.2 > S39.2 > S39.4 > S0.7 > S1.1 > S1.2 > S1.3 > S1.4 >
+  S1.5 > S1.8 > S1.7 > S1.11 > S39.6 > S39.7 > S3.7 > S39.8 > S19.6. The
+  promotion chain alone (S4.1 > S4.2 > S4.4 > S7.3 > S7.11 > S8.1 > S8.2 >
+  S8.4 > S8.5 > S8.7 > S8.8) is 26 engineer-days.
+- Phases: the stories keep their phase labels (P0 to P2). M-WEB stories of P1
+  and P2 are gated by S0.7 and by their own M-WEB dependencies, not by the P1
+  exit (S0.9) or by the other stories of their phase.
+
+### Human-only steps first
+
+- In dependency order, with the size in days: S0.2 (1), S30.4 (2), S26.5 (1),
+  S30.6 (2), S37.2 (1), S38.2 (1), S6.2 (3), S39.2 (2), S39.3 (1), S0.7 (1),
+  S1.9 (2), S1.10 (2). The first serve S19.6 (1) is human-only too and is not
+  counted in M-WEB.
+
+### Stories in order
+
+A wave is the dependency depth inside M-WEB, so wave 2 starts when the wave 1
+stories it needs are merged. Sizes are in days. The Pulumi lane stories still
+run one after the other.
+
+- Wave 1: S0.2 (1), S4.1 (2), S19.1 (3), S26.1 (3), S30.4 (2)
+- Wave 2: S4.2 (2), S6.1 (3), S7.1 (3), S19.3 (4), S26.5 (1), S30.6 (2), S37.2
+  (1), S38.1 (2), S38.2 (1)
+- Wave 3: S4.4 (3), S6.2 (3), S7.2 (3), S39.2 (2)
+- Wave 4: S6.3 (2), S7.3 (3), S7.4 (2), S7.8 (2), S39.3 (1), S39.4 (2)
+- Wave 5: S0.7 (1), S7.11 (2)
+- Wave 6: S1.1 (2), S1.9 (2), S8.1 (3), S19.7 (3)
+- Wave 7: S1.2 (1), S4.3 (2), S8.2 (2)
+- Wave 8: S1.3 (1), S1.10 (2), S4.10 (2), S4.11 (1), S8.4 (1), S9.1 (2)
+- Wave 9: S1.4 (2), S3.1 (3), S9.2 (2)
+- Wave 10: S1.5 (1), S3.2 (2), S9.9 (2)
+- Wave 11: S1.8 (2), S3.10 (2), S8.5 (3), S36.9 (1)
+- Wave 12: S1.7 (1), S8.7 (2), S19.5 (2), S38.3 (3)
+- Wave 13: S1.11 (1), S8.8 (3)
+- Wave 14: S39.6 (2)
+- Wave 15: S39.7 (5)
+- Wave 16: S3.7 (1)
+- Wave 17: S39.8 (2), S39.12 (2)
+- After wave 17: S19.6 (1), the website first serve on prod.
+
+### Deliberate cuts and added dependencies
+
+- S26.2 to S26.4 (the gateway comparison spikes): the edge decision of S26.5
+  is taken on S26.1 alone, or by the product owner directly. The spikes report
+  before S0.9 and confirm or replace the fallback order of ADR-5.
+- S24.1 and S24.2 (arm64): Contabo is x86 (ADR-46). S19.7 depends on S6.1 and
+  S6.3 without the multi-arch matrix, and arm64 follows later. S24.1 is due
+  before S0.9.
+- S1.6 (the rehearsal server) moves after M-WEB. S1.8 no longer needs it; it
+  needs S1.5 instead (the R2 buckets for the etcd snapshots and the bootstrap
+  object). S1.6 now depends on S1.5, S1.8 and S39.8, and S36.13 follows S1.6
+  and S19.6 to keep the Pulumi lane in one order.
+- S39.1 (the AWS sweep) and S39.5 (the mail spike) leave the S0.7 gate. S0.7
+  is the M-WEB gate and both are due before S0.9. The mail relay provisioning
+  S39.14 is not in M-WEB.
+- S9.6 and E28 (flags): S3.10 serves the `app`, apex and `www` hosts without
+  the restricted flags route. The flags route is the second part of S3.10 and
+  follows with S9.6 and E28; S0.9 requires S9.6.
+- E21, E25 and E31, and S30.5 (the database and memory spikes): not on the
+  website path. S0.7 does not wait for S21.6, S25.6, S31.5, S28.5 or S30.5,
+  and S30.6 uses planning values for memory until S30.5 reports. All of them
+  are due before S0.9.
+- S0.6 (backlog clean-up) leaves the S0.7 gate and is due before S0.9; S0.3
+  and S0.5 are not in M-WEB.
+- S18.1: S19.1 no longer depends on it. The direction is reversed: S18.1
+  depends on S19.1, because the runtime-config seam is built in the website
+  first and crm reuses it.
+- Added to the set: S36.9 (1 day; Always Use HTTPS, the TLS floor and the
+  Cloudflare Free managed WAF rules, so that the site is protected at first
+  serve) and S7.8 (2 days; the `HTTPRoute` and the runtime-config init
+  container of the library chart, which S19.5 needs and which the E19 open
+  item OQ-1 already names).
+
+### Stories that follow the website first serve
+
+These stories keep their ids, phases and sizes and nothing is deleted. S19.6
+no longer waits for them, and each is marked `after the website first serve`:
+S36.7, S36.8, S36.10, S36.11, S36.12, S36.44, S19.4, S19.8a, S19.8b, S19.10,
+S19.11, S19.12, S19.13 and S20.2. Their gates stay: S0.10 requires S36.7,
+S36.8, S36.10 and S36.11; S0.11 requires S36.12 and S36.44; S0.12 requires
+S19.4 and S19.10 to S19.13. The story ids S19.14 to S19.16 exist only in the
+website bundle (proposed stories that this plan has not adopted); they follow
+S19.5 and S19.10, so they also come after the first serve. S36.9 stays before
+it.
+
+### Phases and the pilots
+
+M-WEB runs in P0 to P2. The core stories of E19 (S19.1, S19.3, S19.7, S19.5
+and S19.6) move from P4 to P2 and become the first service. The pilots E16
+(api-gateway-service) and E17 (notification-service) were the P2 stories that
+prove the library chart and, with S17.9, the rehearsal of abort, reset and
+hold on real prod. The website now proves the library chart (S7.1 to S7.4,
+S7.8, S7.11) and promotion (S8.1 to S8.8) first, on test and then on prod. The
+pilots follow and are still needed, because the website is static and
+stateless and cannot prove Kafka, Valkey, the databases or the SCRAM users;
+S17.9 keeps its criterion and the P2 exit record (S0.10) now also links the
+website first serve.
+
+The P4 exit record (S0.12) counts the 7-day window from the last first serve,
+which is crm's; the website is watched from its own first serve. crm keeps its
+hardened first serve: S18.6 still depends on S36.7 to S36.12, S36.44 and the
+verification stories. Only the website takes the earlier, lighter path, as an
+exception to the phase order (ADR-51).
 
 ## Dependency Graph and Critical Paths
 
@@ -130,6 +287,7 @@ flowchart LR
     E37["E37 Owner principles: shadow canary, GitHub-fi..."]
     E38["E38 Hosting on Contabo: guards, Cloudflare, R2, rehearsal"]
     E39["E39 Greenfield build: one pipeline from empty accounts"]
+    E19["E19 Serve website from Kubernetes with static-we..."]
   end
   subgraph P3G["P3"]
     E13["E13 Deploy contract in the PHP template and shar..."]
@@ -141,7 +299,6 @@ flowchart LR
   end
   subgraph P4G["P4"]
     E18["E18 Serve crm from Kubernetes with static-web-se..."]
-    E19["E19 Serve website from Kubernetes with static-we..."]
     E20["E20 Sign ui-toolkit releases and automate consum..."]
   end
   subgraph P5G["P5"]
@@ -181,7 +338,7 @@ flowchart LR
   E16 --> E17
   E14 --> E18
   E24 --> E18
-  E18 --> E19
+  E19 --> E18
   E8 --> E20
   E25 --> E21
   E2 --> E22
@@ -260,17 +417,26 @@ flowchart LR
 
 Critical path per phase (longest chain of dependent stories inside the phase, by planned engineer-days, computed from the story dependencies):
 
-| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                                                                 |
-| ------- | ------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| P0      | 2 weeks                              | 12                            | S0.3 > S0.5 > S0.6 > S0.7                                                                                             |
-| P1      | 3 weeks                              | 28                            | S1.1 > S1.2 > S1.3 > S1.4 > S1.5 > S1.6 > S1.8 > S1.7 > S1.11 > S39.6 > S39.7 > S3.7 > S39.8 > S39.10 > S39.11 > S0.9 |
-| P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10                                                     |
-| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                               |
-| P4      | about 2 weeks plus a 7-day window    | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12 (another chain of equal length exists)                          |
-| P5      | about 2 weeks, GitHub side only      | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                         |
-| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                         |
+| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                                                                |
+| ------- | ------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| P0      | 2 weeks                              | 11                            | S0.3 > S0.5 > S0.6                                                                                                   |
+| P1      | 3 weeks                              | 30                            | S1.1 > S1.2 > S1.3 > S1.4 > S1.5 > S1.8 > S1.7 > S1.11 > S39.6 > S39.7 > S3.7 > S39.8 > S1.6 > S38.7 > S38.10 > S0.9 |
+| P2      | 3 weeks                              | 28                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S8.8 > S19.6 > S36.13 > S1.12 > S1.13 > S1.14 > S36.25 > S0.10                    |
+| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                              |
+| P4      | about 2 weeks plus a 7-day window    | 15                            | S18.1 > S18.4 > S18.7 > S18.6 > S0.12                                                                                |
+| P5      | about 2 weeks, GitHub side only      | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                        |
+| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                        |
 
 A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
+
+The website-first round of 2026-12-12 (PA9) changes four rows. P0 falls from
+12 to 11 engineer-days because S0.7 no longer waits for S0.6. P1 rises from 28
+to 30 because the rehearsal server S1.6 now follows S39.8 and S38.7 and S39.11
+still need it. P2 rises from 22 to 28 because the website first serve S19.6
+and the Pulumi lane stories behind it join the phase. P4 falls from 17 to 15
+because the core stories of E19 leave it. The path of M-WEB itself is in the
+section "Milestone M-WEB"; these rows are the phase paths, and the readiness
+report records them (IR-117).
 
 Capacity delta (decided by the product owner on 2026-12-06): the gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are outside the story sizes above. They are carried by the api-gateway-service lanes and are accepted as part of the timeline, on top of the overrun already recorded in the readiness report (IR-16).
 
@@ -289,6 +455,11 @@ Capacity delta (decided by the product owner on 2026-12-06): the gateway slices 
 - **Stories:** 12 active, 1 superseded (21 planned engineer-days)
 - **Decision:** PR-1 (decided 2026-12-07): the product owner requires the Kubernetes platform to give the same or better capabilities than the AWS infrastructure it replaces. Epic E36, the service parity stories of E12 to E19 and `parity-matrix.md` are tracked here, every phase exit record names the parity stories of its phase (S0.1, S0.8, S0.9 to S0.12), and S0.13 is the parity sign-off.
 - **Decision:** C-1 (decided 2026-12-06): rust-service-template owns the Rust provider slice of S28.3 through the S12.9 seam, so every Rust service inherits it; S0.1 records it.
+- **Decision:** WF-1 (decided 2026-12-12): the website is the first service on
+  the cluster (PA9). The P0 exit is recorded in two parts: S0.7 is the M-WEB
+  gate, and the P0 items that M-WEB does not need are due before S0.9. S0.10
+  links the website first serve, and S0.12 counts its 7-day window from the
+  last first serve.
 
 ### S0.1 Tracker epic and phase plan
 
@@ -311,7 +482,7 @@ As a platform maintainer, I want the tracker epic to hold the P0 to P5 phase pla
 
 ### S0.2 Extend the org GitHub App permissions
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (org admin changes App permissions (P0 exit item))
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (org admin changes App permissions (P0 exit item))
 
 As a product owner, I want the org GitHub App to gain contents write on `deploy/prod`, pull request merge, pull request creation, issues write (for `hold-prod`) and statuses write (for `deploy/prod=failure` and the other statuses that workflows set), with its key held only in a protected environment of bootstrap-infrastructure and never in the cluster, so that promotion, release PRs (opened by the workflow `release-pr.yml` of bootstrap-infrastructure), hold issues and the kill PRs opened by `flag-kill.yml` run without a human token.
 
@@ -329,7 +500,7 @@ As a product owner, I want the org GitHub App to gain contents write on `deploy/
 
 ### S0.3 Re-triage of website, crm, php-service-template and ui-toolkit backlogs
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want the four unread backlogs triaged with the KEEP, REWRITE, MOVE, CLOSE-OBSOLETE, CLOSE-DUPLICATE, MERGE-FIRST and CLOSE-PR rules, so that the issue counts of section 9.2 can be confirmed before any closure.
 
@@ -363,7 +534,7 @@ As a platform maintainer, I note that this story is superseded: no backups of a 
 
 ### S0.5 Merge the MERGE-FIRST pull requests one at a time
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** yes (maintainer approves each merge)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** yes (maintainer approves each merge)
 
 As a platform maintainer, I want the MERGE-FIRST pull requests merged serially before new work, so that GitHub Actions is not flooded and surviving-path fixes land first.
 
@@ -380,7 +551,7 @@ As a platform maintainer, I want the MERGE-FIRST pull requests merged serially b
 
 ### S0.6 Issue and pull request clean-up, one repository at a time
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 5 days · **Human-only:** yes (closures and moves are approved per repository; notification-service items only with the owning session)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 5 days · **Human-only:** yes (closures and moves are approved per repository; notification-service items only with the owning session)
 
 As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or kept after the greenfield decision (no inventory), so that the real remaining work is visible and no closure precedes the no-data record.
 
@@ -399,19 +570,39 @@ As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or
 
 ### S0.7 P0 exit record
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P0 exit record with the human steps done or scheduled, the no-data record, spike results and fallbacks, the ledger with no AWS line and App permissions, so that P1 starts only when the exit criteria of section 8 are met.
+As a product owner, I want a P0 exit record in two parts, the M-WEB gate (the
+human steps, the no-data record, the edge decision, the ledger with no AWS
+line and App permissions) and the list of the P0 items that M-WEB does not
+need, so that the website path starts only when its own exit criteria of
+section 8 are met and no other P0 item is lost (PA9).
 
 **Acceptance criteria:**
 
-- **Given** the spike records of E21, E25, E26, E28 and E31, the state spike of S39.4, the mail spike of S39.5, the no-data record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, node plan, Contabo provider guards, state home, mail relay) and attaches the evidence
+- **Given** the edge decision of S26.5 (taken on S26.1 alone, or by the
+  product owner directly), the state spike of S39.4, the cost ledger of S30.6,
+  the provider spike of S38.1, the human steps S0.2, S38.2, S39.2 and S39.3
+  and the no-data record, **When** the M-WEB gate review runs, **Then** the
+  record lists the chosen edge, node plan, Contabo provider guards and state
+  home and attaches the evidence
 - **Given** a missing exit item (for example the ledger over the $125 cap per month including VAT, or no owner and date for the name-server move), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
-- **Given** the repository bundles report sizes above the org estimates (E12, E16, E18, E19, E32, E33), **When** the exit review runs, **Then** the product owner is shown the reconciled totals and decides scope or schedule (IR-16 and IR-17)
+- **Given** the repository bundles report sizes above the org estimates (E12,
+  E16, E18, E19, E32, E33), **When** the M-WEB gate review runs, **Then** the
+  product owner is shown the reconciled total of E19 and decides scope or
+  schedule, and the totals of the other epics are shown with S21.6 at S0.9
+  (IR-16 and IR-17)
+- **Given** the P0 items that M-WEB does not need (S0.6, S21.6, S24.1, S25.6,
+  S26.2 to S26.4, S28.5, S30.5, S31.5, S39.1 and S39.5), **When** the M-WEB
+  gate review runs, **Then** each is listed with an owner and a date, and S0.9
+  requires every one of them before the P1 exit
+- **Given** a P1 story outside M-WEB, **When** it is queued before those items
+  are recorded, **Then** the gate script of S0.8 marks it blocked and names
+  the missing item (the website path is not blocked by them)
 
 **Verification:** Exit checklist review; evidence links resolve
 
-**Depends on:** S0.2, S0.6, S21.6, S25.6, S26.5, S28.5, S30.6, S31.5, S24.1, S38.1, S38.2, S39.1, S39.2, S39.3, S39.4, S39.5
+**Depends on:** S0.2, S26.5, S30.6, S38.1, S38.2, S39.2, S39.3, S39.4
 
 **Traces:** FR-80, FR-79
 
@@ -426,6 +617,9 @@ As a platform maintainer, I want entry and exit checklists for P1 to P5 attached
 - **Given** the phase table of section 8, **When** the checklists are generated, **Then** each phase has entry items, exit items and the ledger checkpoint where one is due
 - **Given** a phase whose exit evidence is missing, **When** the gate script runs, **Then** it exits non-zero and names the missing item
 - **Given** a phase checklist, **When** it is reviewed, **Then** it names the parity stories of that phase (E36 and the service parity stories) and the principle stories of E37 for that phase
+- **Given** a P1 story outside M-WEB, **When** the gate script runs, **Then**
+  it blocks the story until the P0 items listed by S0.7 are recorded, and it
+  never blocks an M-WEB story for an item outside M-WEB
 
 **Verification:** Gate script unit tests (cargo-free Python helper, 100 percent branch coverage)
 
@@ -445,10 +639,14 @@ As a product owner, I want a P1 exit record with the evidence of every P1 exit c
 - **Given** a criterion without evidence or a health gap inside the 72 hours, **When** the gate script of S0.8 runs, **Then** it exits non-zero, P2 stories stay blocked and the item is raised to the product owner
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
 - **Given** the first-week acceptance tests of S38.10, **When** the exit review runs, **Then** a failed test blocks the P1 exit and keeps the servers on the monthly term
+- **Given** the P0 items that the M-WEB gate left open (S0.6, S21.6, S24.1,
+  S25.6, S26.2 to S26.4, S28.5, S30.5, S31.5, S39.1 and S39.5) and the flags
+  route of S3.10 (S9.6), **When** the exit review runs, **Then** each is
+  merged or recorded with its result, and a missing item blocks the P1 exit
 
 **Verification:** Gate script of S0.8; exit checklist review; evidence links resolve
 
-**Depends on:** S0.8, S2.8, S5.4, S23.1, S23.2, S29.2, S29.4, S6.4, S8.9, S3.10, S36.9, S36.26, S36.27, S36.31, S38.10, S39.7, S39.10, S39.11, S39.12
+**Depends on:** S0.8, S2.8, S5.4, S23.1, S23.2, S29.2, S29.4, S6.4, S8.9, S3.10, S36.9, S36.26, S36.27, S36.31, S38.10, S39.7, S39.10, S39.11, S39.12, S0.6, S9.6, S21.6, S24.1, S25.6, S26.2, S26.3, S26.4, S28.5, S30.5, S31.5, S39.1, S39.5
 
 **Traces:** FR-80, FR-110
 
@@ -456,18 +654,31 @@ As a product owner, I want a P1 exit record with the evidence of every P1 exit c
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P2 exit record covering git-only promotion of both pilots, the blocked failed commit, the revision soak, `deploy/test` statuses, the e2e suite on test, enforced policies, egress tests, the Helm OCI digest pin and the gateway capacity, so that P3 starts only on evidence.
+As a product owner, I want a P2 exit record covering the website first serve
+on prod (the first service, PA9), git-only promotion of both pilots after it,
+the blocked failed commit, the revision soak, `deploy/test` statuses, the e2e
+suite on test, enforced policies, egress tests, the Helm OCI digest pin and
+the gateway capacity, so that P3 starts only on evidence.
 
 **Acceptance criteria:**
 
-- **Given** the evidence of S17.8, S17.9, S8.6, S8.4, S6.6, S8.2 and S16.10, **When** the exit review runs, **Then** each P2 exit criterion links its record
+- **Given** the evidence of S19.6, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2 and
+  S16.10, **When** the exit review runs, **Then** each P2 exit criterion links
+  its record
 - **Given** an add-on not running under enforcement or a pilot promoted outside git, **When** the review runs, **Then** P3 stays blocked and the item is raised to the product owner
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
 - **Given** no rehearsal record of the shadow canary and the QA hooks (S37.21), or a bundle that has not recorded the principles (S37.22), **When** the exit record is prepared, **Then** it is refused
+- **Given** the website first serve of S19.6, **When** the exit review runs,
+  **Then** the record links the first-serve probes and the date the 7-day
+  window of S0.12 started for the website, and lists every website SLO breach
+  since then with its fix
+- **Given** the post-first-serve hardening of this phase (S36.7, S36.8, S36.10
+  and S36.11) not merged, **When** the exit record is prepared, **Then** it is
+  refused (they are deferred past the website first serve, not past this exit)
 
 **Verification:** Gate script of S0.8; exit checklist review
 
-**Depends on:** S0.9, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
+**Depends on:** S0.9, S19.6, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
 
 **Traces:** FR-80
 
@@ -493,17 +704,32 @@ As a product owner, I want a P3 exit record covering green end-to-end suites in 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P4 exit record that shows 7 days without an SLO breach after the first serve of crm and website, so that the programme closes only after a clean observation window (not a rollback guard: nothing old exists to roll back to).
+As a product owner, I want a P4 exit record that shows 7 days without an SLO
+breach after the last first serve (crm in P4; the website serves from P2 and
+is watched from its own first serve), so that the programme closes only after
+a clean observation window (not a rollback guard: nothing old exists to roll
+back to).
 
 **Acceptance criteria:**
 
-- **Given** the first serve of both sites and the observation window, **When** day 7 after the last first serve passes with no SLO breach, **Then** the record is signed and S11.4 may start
-- **Given** an SLO breach inside the window, **When** it is recorded, **Then** the window restarts after the fix or the Rollouts abort and S11.4 stays blocked
+- **Given** the first serve of both sites (website in P2, crm in P4) and the
+  observation window, **When** day 7 after the last first serve passes with no
+  SLO breach of either site, **Then** the record is signed and S11.4 may start
+- **Given** an SLO breach of either site inside the window, **When** it is
+  recorded, **Then** the window restarts after the fix or the Rollouts abort
+  and S11.4 stays blocked
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
+- **Given** an SLO breach of the website between its first serve and the crm
+  first serve, **When** it is recorded, **Then** it is listed with its fix and
+  does not restart a window that has not started; the window counts from the
+  last first serve
+- **Given** the hardening stories that follow the website first serve (S19.4,
+  S19.10 to S19.13), **When** the exit record is prepared, **Then** each is
+  merged, or the record is refused
 
 **Verification:** Probe and burn-rate alert history for the observation window; exit checklist review
 
-**Depends on:** S0.11, S18.6, S19.6, S36.5, S36.20, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.10, S19.11, S19.12, S19.13
+**Depends on:** S0.11, S18.6, S19.4, S19.6, S36.5, S36.20, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.10, S19.11, S19.12, S19.13
 
 **Traces:** FR-80
 
@@ -546,7 +772,7 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 
 ### S1.1 Pulumi project `pulumi/clusters` skeleton
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a platform maintainer, I want a Python Pulumi project `pulumi/clusters` with `main` and `rehearsal` stacks, the Contabo (through the Terraform bridge), Cloudflare and GitHub providers pinned exactly (no AWS provider), shared components and the tag contract, so that every later hosting story has one place to land and CI can preview it without live credentials;
 the state home is the one of ADR-49.
@@ -564,7 +790,7 @@ the state home is the one of ADR-49.
 
 ### S1.2 Contabo provider guards and the CrossGuard forbidden-type rule
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a security reviewer, I want a pre-apply check against the known Contabo provider issues (an empty firewall source CIDR, a silently ignored `product_id` change, a destroy that returns 422) and a CrossGuard rule that forbids EKS, EC2, EBS, NAT, load balancers, managed databases and ECR, so that the accounts can only contain what the plan allows.
 
@@ -582,7 +808,7 @@ As a security reviewer, I want a pre-apply check against the known Contabo provi
 
 ### S1.3 Contabo firewall, nftables, WireGuard and Cloudflare Access for admin
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a security reviewer, I want the Contabo firewall resource and an `nftables` policy that open the inter-node ports only from the three peer addresses, no inbound public port for applications, SSH or the kube API, Flannel `wireguard-native` between the nodes and admin access through Cloudflare Access with the Contabo VNC console as break-glass, so that the cluster has no administrative network surface.
 
@@ -600,7 +826,7 @@ As a security reviewer, I want the Contabo firewall resource and an `nftables` p
 
 ### S1.4 Credentials: Cloudflare, R2, Contabo API and the state token
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a security reviewer, I want a Cloudflare API token scoped to the zone, the tunnel and R2, R2 access keys per cluster and purpose, and the Contabo API client credentials and the owner's state token held in GitHub environment secrets (ADR-49), so that no application service has cloud access, no plaintext key is in state and no AWS credential exists.
 
@@ -618,7 +844,7 @@ As a security reviewer, I want a Cloudflare API token scoped to the zone, the tu
 
 ### S1.5 R2 buckets and protection
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a platform maintainer, I want the R2 buckets (`backups-etcd` and `backups-pg`, their `-rehearsal` twins, a locked `log-archive` bucket, a locked `backups-copy-locked` bucket for the 30-day copy, `pulumi-state-backup` for the scheduled stack export and a locked `key-escrow` bucket), and `protect` and `retainOnDelete` on servers, zones and buckets,
 so that data survives an accidental stack change.
@@ -637,9 +863,15 @@ so that data survives an accidental stack change.
 
 ### S1.6 Rehearsal server in a second region
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** after M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want one Cloud VPS 8 NVMe in a second region created by the `rehearsal` stack, with the same firewall and cloud-init as the main nodes, so that cluster-wide changes have a place to be rehearsed and the site-loss restore has a target.
+
+Scheduling note (PA9): this story follows M-WEB in the Pulumi queue, and the
+main nodes do not wait for the rehearsal server. It starts after S39.8 and is
+queued after S19.6 by rule (IR-120). Until it is applied, cluster-wide changes
+are rehearsed in k3d and CI only, which is recorded as a risk of the
+website-first order (R72, IR-119).
 
 **Acceptance criteria:**
 
@@ -648,13 +880,13 @@ As an SRE, I want one Cloud VPS 8 NVMe in a second region created by the `rehear
 
 **Verification:** Preview; stack output assertions
 
-**Depends on:** S1.5
+**Depends on:** S1.5, S1.8, S39.8
 
 **Traces:** FR-2, FR-105, NFR-23
 
 ### S1.7 Main nodes: three Cloud VPS 8 NVMe
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want three Cloud VPS 8 NVMe nodes in the EU region on a monthly term, all k3s servers with embedded etcd, with the placement request to Contabo support recorded, so that one node loss leaves a working cluster.
 
@@ -672,7 +904,7 @@ As an SRE, I want three Cloud VPS 8 NVMe nodes in the EU region on a monthly ter
 
 ### S1.8 Pinned k3s through cloud-init and the idempotent first-boot script
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want cloud-init user data that installs the pinned k3s (secrets encryption, embedded NetworkPolicy controller, `--etcd-s3` to R2) and an idempotent first-boot script that applies Argo CD in core mode, AppProjects, the root Application, the GitHub App credential and the sealing key, with the other two servers joining by token, so that a rebuilt cluster reaches a healthy root Application without a manual `kubectl`.
 
@@ -685,16 +917,19 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 - **Given** a change of the user data or the image id in code, **When** the preview runs, **Then** no server is replaced (`ignoreChanges` on `userData` and `imageId`) and upgrades go only through the system-upgrade-controller
 - **Given** a reinstall after the first boot, **When** the reinstall script runs, **Then** it mints a new URL and bootstrap object and the node joins with the current version
 - **Given** the rehearsal node reinstalled, **When** the reinstall script runs, **Then** it starts a new one-node cluster and does not try to join
+- **Given** the main nodes built for M-WEB before the rehearsal server exists
+  (S1.6 follows M-WEB), **When** the first-boot script runs, **Then** it needs
+  no rehearsal resource, and the root Application reaches Healthy
 
 **Verification:** Script unit tests (Python helper, 100 percent branch coverage); rebuild of the rehearsal cluster
 
-**Depends on:** S1.6, S1.9, S4.2, S38.1
+**Depends on:** S1.5, S1.9, S4.2, S38.1
 
 **Traces:** FR-7, FR-8, NFR-12
 
 ### S1.9 Sealing key generation and custody
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (key creation and custody by two custodians; agents never see plaintext)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (key creation and custody by two custodians; agents never see plaintext)
 
 As a product owner, I want one bring-your-own sealing key per cluster generated once, held offline by two custodians and stored as an encrypted Pulumi secret, with strict scope (decided 2026-12-12), so that a rebuilt cluster unseals existing SealedSecrets and the main and rehearsal keys differ until a restore.
 
@@ -712,7 +947,7 @@ As a product owner, I want one bring-your-own sealing key per cluster generated 
 
 ### S1.10 Plan and apply through `/pulumi main` and `/pulumi rehearsal`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (`main` apply approval in the `infra-main` environment)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (`main` apply approval in the `infra-main` environment)
 
 As a release manager, I want infrastructure changes to flow through the existing plan and apply controller, `rehearsal` on merge and `main` after human approval in the `infra-main` environment, so that no human runs `pulumi up` in CI.
 
@@ -729,7 +964,7 @@ As a release manager, I want infrastructure changes to flow through the existing
 
 ### S1.11 Tunnel and probe outputs in place of Route53 health checks
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want stack outputs for the tunnel and the Better Stack and k6 probes on the public hostnames, so that a dead node or a dead tunnel is detected without Route53 health checks.
 
@@ -1016,7 +1251,7 @@ and the test dry run of S2.9 stays a separate record.
 
 ### S3.1 Edge install from the ADR behind the tunnel
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (the edge Service is the only tunnel target), one replica in test and two in prod, so that every host has an entry point and no node port is public.
 
@@ -1034,7 +1269,7 @@ As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (
 
 ### S3.2 Origin certificates by DNS-01 and the HTTPS policy
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want certificates for origin hostnames issued by cert-manager DNS-01 with the Cloudflare solver (a token scoped to the zone), HTTP to HTTPS redirect and TLS 1.2 or higher at Cloudflare, HTTP/3 off, so that public TLS ends at Cloudflare and every origin hostname that needs a certificate has one.
 
@@ -1120,7 +1355,7 @@ As a platform maintainer, I note that this story is superseded: there is no prod
 
 ### S3.7 Proxied records at the tunnel
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want fresh proxied records for `api`, `flags`, `shadow-api` and their test twins (all first-level names, covered by Universal SSL) that point at the tunnel, and the records of `app`, apex, `www` and their test twins pointing at the holding page until the first serve of S18.6 and S19.6,
 all owned by Pulumi and created by the pipeline of S39.7 (nothing is copied from Route53 and no `app-k8s` host exists), so that clients reach the cluster through Cloudflare and a dead node needs no DNS change.
@@ -1173,19 +1408,31 @@ As a platform maintainer, I note that this story is superseded: no IAM principal
 
 ### S3.10 Public hosts: app, apex, www and the restricted flags route
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want HTTPRoutes for `app`, apex and `www` and the `flags.<domain>` route limited to `POST /ofrep/v1/evaluate/*` with a local rate limit and CORS, so that no platform UI or flag definition is exposed.
 
+Scheduling note (PA9): for M-WEB this story serves the `app`, apex and `www`
+hosts without the restricted flags route. The flags route and its CORS check
+(the first and third criteria below) are the second part, which waits for S9.6
+after M-WEB; S0.9 requires S9.6 for it, and the P1 exit item is unchanged.
+
 **Acceptance criteria:**
 
-- **Given** the routes, **When** other flag paths are requested, **Then** they return an error
+- **Given** the routes (second part, after M-WEB and S9.6), **When** other
+  flag paths are requested, **Then** they return an error
 - **Given** a scan of public hosts, **When** it runs, **Then** no platform UI or kube API is reachable
-- **Given** a browser page on the app origin in test, **When** it posts an OFREP evaluation to `flags.<domain>`, **Then** the test flag evaluates, and a request from an unlisted origin is refused by CORS (P1 exit item)
+- **Given** (second part, after M-WEB and S9.6) a browser page on the app
+  origin in test, **When** it posts an OFREP evaluation to `flags.<domain>`,
+  **Then** the test flag evaluates, and a request from an unlisted origin is
+  refused by CORS (P1 exit item)
+- **Given** M-WEB without the flags route, **When** `flags.<domain>` is
+  requested, **Then** the edge answers an error and no flag definition is
+  exposed, while `app`, the apex and `www` answer from the holding-page route
 
 **Verification:** Route tests; external scan; browser evaluation check
 
-**Depends on:** S3.2, S9.6
+**Depends on:** S3.2
 
 **Traces:** FR-22
 
@@ -1237,7 +1484,7 @@ As a platform maintainer, I note that this story is superseded: SES is gone with
 
 ### S4.1 `platform/versions.yaml` and its CI
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want one pin file with chart version, chart digest and app image digests, a 14-day age rule, rendered diffs, `kubeconform` and policy fixtures, and Renovate with one PR per add-on, so that no floating or fresh version reaches a cluster.
 
@@ -1254,7 +1501,7 @@ As a platform maintainer, I want one pin file with chart version, chart digest a
 
 ### S4.2 Platform tree, app-of-apps and Argo CD core mode
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want `platform/root`, `platform/projects`, `platform/applicationsets/addons.yaml` and Argo CD core mode installed by first boot, so that everything after first boot is applied by Argo CD.
 
@@ -1271,7 +1518,7 @@ As a platform maintainer, I want `platform/root`, `platform/projects`, `platform
 
 ### S4.3 Core add-ons: Rollouts, cert-manager, Sealed Secrets, replicator, metrics
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want Argo Rollouts with the Gateway API plugin, cert-manager, Sealed Secrets with the fixed key and `--key-renew-period=0`, kubernetes-replicator and metrics-server installed from pins, so that the building blocks of every later story exist.
 
@@ -1288,7 +1535,7 @@ As a platform maintainer, I want Argo Rollouts with the Gateway API plugin, cert
 
 ### S4.4 Namespace and tenancy templates
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a security reviewer, I want per-service namespaces with default-deny NetworkPolicy, the egress template by destination class, ResourceQuota, LimitRange, Pod Security `restricted`, labels and an AppProject limited to its namespace and three kinds in `kafka`, so that every service starts isolated.
 
@@ -1393,7 +1640,7 @@ As an SRE, I want requests set so that, with one node assumed down, requests sta
 
 ### S4.10 Edge exposure switch and `hostPort` policy
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want `edge.mode=tunnel` (a ClusterIP edge behind cloudflared) as the default, `edge.mode=hostPort` and ServiceLB as client switches only, and a ValidatingAdmissionPolicy limiting `hostPort` to 80 and 443 in the `edge` namespace, so that the edge cannot be abused to expose other ports.
 
@@ -1410,7 +1657,7 @@ As a platform maintainer, I want `edge.mode=tunnel` (a ClusterIP edge behind clo
 
 ### S4.11 Cert-manager issuers as platform values
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no
 
 As a platform maintainer, I want staging and prod ClusterIssuers that use Cloudflare DNS-01 and reference the zone-scoped solver token in a SealedSecret in `cert-manager` (the only issuers with a secret reference) and a client-configurable issuer set (HTTP-01, private CA) that has none, and a certificate expiry alert 14 days ahead, so that origin certificates issue on Cloudflare and a
 client without Cloudflare needs no cloud credentials.
@@ -1559,7 +1806,7 @@ As a security reviewer, I want Kafka and Valkey isolation tests run in CI for ev
 
 ### S6.1 `service-publish.yml`: multi-arch build, SBOM, provenance
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a release manager, I want a reusable workflow that builds amd64 and arm64 images, generates an SBOM with syft and SLSA provenance and pushes by digest to GHCR, so that every service publishes the same way.
 
@@ -1576,7 +1823,7 @@ As a release manager, I want a reusable workflow that builds amd64 and arm64 ima
 
 ### S6.2 Dual cosign signing, attestation and chart push
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** yes (cosign key custody is a human step)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** yes (cosign key custody is a human step)
 
 As a release manager, I want keyless and key cosign signatures of the image and chart, attested SBOM and provenance, and the OCI chart push, so that clients can verify offline with the key and online keylessly.
 
@@ -1593,7 +1840,7 @@ As a release manager, I want keyless and key cosign signatures of the image and 
 
 ### S6.3 Release PR writes only `release.yaml`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a release manager, I want a bootstrap-infrastructure workflow `release-pr.yml` that runs with the org App token and opens a release PR changing only `deploy/chart/release.yaml` with the chart version and digest, triggered by a dispatch of the App `vilna-release-trigger` (actions write on bootstrap-infrastructure only; its key is a secret of the publish environment of each service repository, `main` only) from a dedicated job of the service publish flow that has no checkout and no build steps and only dispatches `release-pr.yml`, passing the service, the digest and the attestation reference, so that git carries only the release record, the org App key never leaves bootstrap-infrastructure and the `vilna-dispatch` key never enters a service repository.
 
@@ -1712,7 +1959,7 @@ As a security reviewer, I want a documented key authority and custom trust root 
 
 ### S7.1 `vilna-service` skeleton, schema and test harness
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want the library chart skeleton with `values.schema.json`, the thin template `include "vilna-service.all"` and a helm-unittest harness, so that service charts stay a few lines long.
 
@@ -1729,7 +1976,7 @@ As a platform maintainer, I want the library chart skeleton with `values.schema.
 
 ### S7.2 Rollout, Service, HPA, PDB and probes
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Service (several ports allowed), ServiceAccount, ConfigMap, HPA, PDB, hostname topology spread, startup, readiness and liveness probes with path overrides, an exec or sleep `preStop`, a separate metrics port and a longer grace period, so that the zero-downtime baseline is the default.
 
@@ -1747,7 +1994,7 @@ As a service developer, I want a canary Rollout with `maxUnavailable: 0`, Servic
 
 ### S7.3 NetworkPolicy and namespace objects
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a security reviewer, I want NetworkPolicy templates by destination class, the namespace objects (quota, limit range, PSA labels) and a read permission on EndpointSlices where a service needs peer discovery, so that services are isolated by default.
 
@@ -1765,7 +2012,7 @@ As a security reviewer, I want NetworkPolicy templates by destination class, the
 
 ### S7.4 ServiceMonitor, PrometheusRule and AnalysisTemplates
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As an SRE, I want ServiceMonitor, PrometheusRule and the `error-rate`, `latency-p95` and `restarts` AnalysisTemplates on the standard recording rules, so that canaries judge by the same signals everywhere.
 
@@ -1843,7 +2090,7 @@ As a platform maintainer, I want the `route-register` Job template that applies 
 
 ### S7.8 Runtime-config init container and `HTTPRoute`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want the runtime-config init-container pattern (render into an emptyDir, read-only root) and an `HTTPRoute` for edge-routed web services, so that static sites need no writable root and one digest runs everywhere.
 
@@ -1895,7 +2142,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 
 ### S7.11 OCI publish and admission fixtures
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a release manager, I want both charts published signed to the public OCI registry and a minimal service chart passing the admission fixtures, so that services pull charts by digest.
 
@@ -1958,7 +2205,7 @@ As a platform maintainer, I want `.templatesyncignore` covering `values-*.yaml`,
 
 ### S8.1 ApplicationSet discovery
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider generator (org `VilnaCRM-Org`, read-only App) and a git files generator on `release.yaml` at `main` (test) or `deploy/prod` (prod), so that new services appear by adding a chart and an AppProject.
 
@@ -1975,7 +2222,7 @@ As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider ge
 
 ### S8.2 Annotation and digest pin
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want the `vilna.io/source-sha` and `vilna.io/artifact-digest` annotations on each Application, both taken from the deployed `release.yaml` and not from the branch head, an SCM-filter-equals-AppProject CI check and a PreSync digest check if Argo CD cannot pin Helm OCI by digest, so that what runs equals what was released.
 
@@ -2014,7 +2261,7 @@ As a security reviewer, I want a required workflow that checks the author is the
 
 ### S8.4 Commit statuses back to GitHub
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no
 
 As a platform maintainer, I want Argo CD Notifications in the cluster posting `deploy/test` and `deploy/prod` against the SHA in the annotation, using the status-only App `vilna-status` (statuses write and nothing else; its key is a SealedSecret of the cluster; the org App key never enters the cluster), so that promotion reads real deploy state.
 
@@ -2032,7 +2279,7 @@ As a platform maintainer, I want Argo CD Notifications in the cluster posting `d
 
 ### S8.5 `promote.yml` selection logic
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a release manager, I want a promotion workflow that picks the newest release commit whose source SHA and digest carry `deploy/test=success`, a soaked revision, green org-wide e2e, no open `hold-prod` and no `deploy/prod=failure`, so that prod receives only proven revisions.
 
@@ -2070,7 +2317,7 @@ As a release manager, I want a soak calculation (default 2 hours of healthy Anal
 
 ### S8.7 App fast-forward, tags and the `deploy/prod` ruleset
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a security reviewer, I want the org App as the only writer of `deploy/prod` (fast-forward only, tag `prod/<YYYYMMDD>.<n>`) with a ruleset forbidding other pushes, PRs and deletion, so that prod moves only by the App.
 
@@ -2087,7 +2334,7 @@ As a security reviewer, I want the org App as the only writer of `deploy/prod` (
 
 ### S8.8 Abort, rollback, failure status and `hold-prod`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `service-rollback.yml` resetting `deploy/prod` to the previous tag, `deploy/prod=failure` on the bad commit and a `hold-prod` issue, so that a bad commit stays blocked.
 
@@ -2169,7 +2416,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 
 ### S9.1 VictoriaMetrics, vmagent and operator CRDs
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As an SRE, I want VictoriaMetrics single node, vmagent and the VictoriaMetrics operator (CRDs for `ServiceMonitor` and `PrometheusRule` only) with 7 days retention in prod and 3 in test, so that metrics exist for every service.
 
@@ -2186,7 +2433,7 @@ As an SRE, I want VictoriaMetrics single node, vmagent and the VictoriaMetrics o
 
 ### S9.2 vmalert, Alertmanager and recording rules
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As an SRE, I want vmalert, Alertmanager, the three recording rules and a burn-rate alert rule per service, so that analysis and alerting use the same signals.
 
@@ -2254,7 +2501,7 @@ As a platform maintainer, I note that this story is superseded: no AWS alert sou
 
 ### S9.6 Flag relay proxy and `flags-lint`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want the GO Feature Flag relay proxy in `flags` (1 replica, no database, no UI) with the `github` retriever and read-only token SealedSecret, and the `flags-lint` required check, so that flags change only by reviewed PR.
 
@@ -2306,7 +2553,7 @@ As an SRE, I want k6 CronJob probes (one request per route per minute in prod), 
 
 ### S9.9 Continuous synthetic load in test
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As an SRE, I want k6 Jobs per service in test at least twice the AnalysisTemplates' minimum-traffic thresholds within the memory budget, so that analysis and soak always have data.
 
@@ -3566,6 +3813,9 @@ As a release manager, I want the core-service smoke suite, Schemathesis and the 
 - **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59. The product owner accepted these 11 days on 2026-12-06 and they are recorded as a capacity delta on the timeline (see the note under the critical-path table).
 - **Repo bundle finding:** PROXY protocol v2 and certificate hot reload already exist in api-gateway-service, so S16.5, S16.6 and S26.5 verify and harden them; the gateway half of risk R25 is retired.
 - **Decision:** D-1 is superseded by P-D3 (ADR-29) and S16.15: the access and WAF lanes are archived for 365 days and the audit lane for 400 days in the Object Lock archive. The platform VictoriaLogs keeps only the hot window (3 days prod, 2 days test).
+- **Decision:** WF-1 (decided 2026-12-12): this pilot follows the website,
+  which is now the first service on the library chart and the first promoted
+  on prod (PA9). Its stories keep their phase and the rehearsal of S17.9.
 
 ### S16.1 Remove SQS and `AWS_REGION`, add the single-broker Kafka gate level
 
@@ -3919,6 +4169,9 @@ As an SRE, I want the Kafka policy-state recovery drill re-run every quarter, so
 - **FR and NFR coverage:** FR-25, FR-43, FR-56, FR-81, FR-92, NFR-5, NFR-21
 - **Stories:** 10 active (22 planned engineer-days)
 - **Repo bundle:** owned by the notification-service session
+- **Decision:** WF-1 (decided 2026-12-12): this pilot follows the website,
+  which is now the first service on the library chart and the first promoted
+  on prod (PA9). It stays the proof of the stateful path and of S17.9.
 
 ### S17.1 Coordination with the owning session
 
@@ -4104,18 +4357,24 @@ As a release manager, I want the notification-service smoke suite through `deplo
 - **Owning repository:** `crm`
 - **Contributing repositories:** `bootstrap-infrastructure`
 - **Phase:** P4
-- **Depends on:** E3, E7, E8, E14, E24, E28, E36
+- **Depends on:** E3, E7, E8, E14, E19, E24, E28, E36
 - **GitHub issue:** `VilnaCRM-Org/crm#417`
 - **FR and NFR coverage:** FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91
 - **Stories:** 11 active, 1 superseded (29 planned engineer-days)
 - **Repo bundle:** `specs/417-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/crm (PR VilnaCRM-Org/crm#418)
 - **Repo bundle finding:** Effort: 19 engineer-days against the org 15 (S18.1 +1, S18.2 +1, S18.3 +1, S18.4 +1).
+- **Decision:** WF-1 (decided 2026-12-12): crm follows the website. S18.1
+  reuses the runtime-config seam of S19.1, and the crm first serve keeps its
+  hardened order (S18.6 depends on the edge, verification and parity stories).
 
 ### S18.1 static-web-server image with runtime config
 
 **Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want the SPA packaged on static-web-server with an init container rendering `index.html` and `serve.json` into an emptyDir and a read-only root, so that one digest runs in test and prod.
+As a service developer, I want the SPA packaged on static-web-server with an
+init container rendering `index.html` and `serve.json` into an emptyDir and a
+read-only root, reusing the runtime-config seam that the website builds first
+in S19.1 (PA9), so that one digest runs in test and prod.
 
 **Acceptance criteria:**
 
@@ -4125,7 +4384,7 @@ As a service developer, I want the SPA packaged on static-web-server with an ini
 
 **Verification:** Container test; Playwright
 
-**Depends on:** S7.8, S24.1
+**Depends on:** S7.8, S24.1, S19.1
 
 **Traces:** FR-60
 
@@ -4365,34 +4624,46 @@ As an SRE, I want a release and rollback runbook and a delivery diagram for crm,
 
 ## Epic E19: Serve website from Kubernetes with static-web-server
 
-**Goal:** Add the runtime-config seam, generate the static-web-server configuration from one source, re-point the header lints, and serve the live site for the first time from the cluster on the crm pattern.
+**Goal:** Add the runtime-config seam, generate the static-web-server
+configuration from one source, re-point the header lints, and serve the live
+site for the first time from the cluster, as the first service of the cluster
+(PA9).
 
 - **Owning repository:** `website`
 - **Contributing repositories:** `bootstrap-infrastructure`
-- **Phase:** P4 (stories in P3, P4, P5)
-- **Depends on:** E3, E7, E18, E36
+- **Phase:** P2 (stories in P2, P3, P4, P5)
+- **Depends on:** E3, E7, E8, E36, E39
 - **GitHub issue:** `VilnaCRM-Org/website#546`
 - **FR and NFR coverage:** FR-22, FR-54, FR-61, FR-74, FR-81, FR-83, FR-90, FR-91
 - **Stories:** 14 active (32 planned engineer-days)
 - **Repo bundle:** `specs/546-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/website (PR VilnaCRM-Org/website#547)
 - **Repo bundle finding:** Effort: about 24 engineer-days against the org 10 (the six org stories grow by 5 and the proposed stories S19.7, S19.8a, S19.8b and S19.9 add 9); S20.2 adds 2 in E20.
 - **Open item:** OQ-1: does the `vilna-service` library chart support HTTPRoute filters (for the test `X-Robots-Tag`) and probe-path overrides? Answered by S7.2 and S7.8 before S19.5.
+- **Decision:** WF-1 (decided 2026-12-12): the website is the first service on
+  the cluster, on test and on prod. S19.1, S19.3, S19.7, S19.5 and S19.6 move
+  from P4 to P2 and belong to M-WEB (S19.6 follows it). S19.1 has no
+  dependency on crm, and crm reuses its seam. S19.4, S19.8a, S19.8b, S19.10 to
+  S19.13 and S20.2 follow the first serve.
 
 ### S19.1 Runtime-config seam
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want a runtime-config seam on the crm pattern, so that one digest runs in test and prod.
+As a service developer, I want a runtime-config seam built first in website
+(crm reuses it later in S18.1), so that one digest runs in test and prod.
 
 **Acceptance criteria:**
 
 - **Given** one image, **When** run with test and prod config, **Then** it serves each correctly
 - **Given** a build-time environment variable in the bundle, **When** the check runs, **Then** it fails
 - **Given** the greenfield build (no legacy API origin exists), **When** the runtime block is rendered, **Then** it carries no legacy API origin
+- **Given** the seam of this story, **When** S18.1 is planned, **Then** it
+  reuses the seam and does not build a second one, and this story has no
+  dependency on any crm story
 
 **Verification:** Jest; Playwright
 
-**Depends on:** S18.1
+**Depends on:** none
 
 **Traces:** FR-61
 
@@ -4415,7 +4686,7 @@ As a service developer, I want the website working on `*.localhost`, so that loc
 
 ### S19.3 Generate server config from one source
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 4 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 4 days · **Human-only:** no
 
 As a service developer, I want static-web-server configuration (redirects, rewrites, security headers, cache classes) generated from `config/routes.json` and `config/security-headers.json`, so that the site rules live in one source and CloudFront Functions are never needed (void, ADR-47).
 
@@ -4432,7 +4703,7 @@ As a service developer, I want static-web-server configuration (redirects, rewri
 
 ### S19.4 Re-point `verify-edge-allowlist` and `lint-headers`
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want the two lints reading the generated configuration, so that header checks still guard the site.
 
@@ -4449,7 +4720,7 @@ As a service developer, I want the two lints reading the generated configuration
 
 ### S19.5 Chart, apex and `www` routes, uptime check
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want the chart with HTTPRoutes for apex and `www` and the scheduled uptime check kept out of cluster, so that website is served by the platform.
 
@@ -4457,55 +4728,80 @@ As a service developer, I want the chart with HTTPRoutes for apex and `www` and 
 
 - **Given** the chart, **When** rendered, **Then** it passes admission fixtures
 - **Given** the uptime check failing, **When** it runs, **Then** an alert is raised
+- **Given** the library chart without the `HTTPRoute` of S7.8, **When** the
+  website chart is rendered, **Then** the render test fails, because the apex
+  and `www` routes need it (open item OQ-1 of E19)
 
 **Verification:** helm-unittest; check run
 
-**Depends on:** S19.3, S3.10, S19.7
+**Depends on:** S19.3, S3.10, S19.7, S7.8
 
 **Traces:** FR-22, FR-54
 
-### S19.6 website first serve
+### S19.6 website first serve on prod
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
+**Repository:** `website` · **Phase:** P2 · **Milestone:** M-WEB exit (website first serve) · **Size:** 1 day · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
 
-As a product owner, I want the first serve on the crm pattern (the site route promoted over the holding-page route; the records already point at the tunnel) with an asset check, so that the second site is served safely from the new cluster.
+As a product owner, I want the website to be the first service that the new
+cluster serves on prod (the site route promoted over the holding-page route;
+the records already point at the tunnel) with an asset check, so that the
+first real traffic reaches a site proven on test, and there is no old origin
+to switch from or to fall back to.
 
 **Acceptance criteria:**
 
 - **Given** the approved preview, **When** applied, **Then** probes show no failures
-- **Given** a missing hashed asset, **When** checked, **Then** the switch is blocked
+- **Given** a missing hashed asset, **When** checked, **Then** the first serve
+  is blocked
 - **Given** the website Rollout in test, **When** the test-zone apex and `www` routes are promoted over the holding page to it, **Then** k6 probes show zero failed requests
 - **Given** the first serve has run, **When** a rollback is needed, **Then** a Rollouts abort or a Git revert restores the holding-page route (the route promotion is reverted in Git)
-- **Given** any of the stories S36.7 to S36.12, S19.10 to S19.13 or S36.44 is not merged or signed, **When** the switch is attempted, **Then** it is blocked
+- **Given** any M-WEB story not merged, **When** the first serve is attempted,
+  **Then** it is blocked
+- **Given** a story that follows the website first serve (S36.7, S36.8, S36.10
+  to S36.12, S36.44, S19.4 or S19.10 to S19.13) not yet merged, **When** the
+  first serve is attempted, **Then** it is not blocked, and the first-serve
+  record lists each open item with its owner, which the product owner accepts
+  (PA9)
+- **Given** the Cloudflare Free protections of S36.9 (Always Use HTTPS, the
+  TLS 1.2 floor and the free managed WAF rules), **When** the first serve is
+  attempted with any of them off for the apex or `www`, **Then** it is blocked
+- **Given** the first serve has run, **When** day 1 passes, **Then** the
+  website SLO and probe alerts of S9.2 are active and the 7-day window of
+  S0.12 is open for the website
 
 **Verification:** Pulumi preview; k6; test-zone first-serve record
 
-**Depends on:** S19.4, S19.5, S18.6, S36.7, S36.8, S36.9, S36.10, S36.11, S36.12, S19.10, S19.11, S19.12, S19.13, S36.44, S39.12
+**Depends on:** S1.10, S8.8, S19.5, S36.9, S38.3, S39.8, S39.12
 
 **Traces:** FR-74, FR-83, FR-91
 
 ### S19.7 Image on static-web-server, publish and promote (added from repo bundle website)
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 3 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P2 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
-As a release manager, I want the website image on static-web-server from an accepted registry, with multi-arch publish and promote workflows calling the bootstrap reusable workflows, so that the site is served by a hardened read-only image that the platform publishes and promotes.
+As a release manager, I want the website image on static-web-server from an accepted registry, with a linux/amd64 publish (multi-arch after M-WEB) and promote workflows calling the bootstrap reusable workflows, so that the site is served by a hardened read-only image that the platform publishes and promotes.
 
 **Acceptance criteria:**
 
 - **Given** the image, **When** it runs with a read-only root and a non-root user, **Then** it serves the site and the e2e, visual, a11y, memory, load and Lighthouse suites pass with unchanged baselines
 - **Given** a base image from ECR or Docker Hub, **When** the Docker policy lint runs, **Then** it fails unless a maintainer exception is recorded for a test-only image
-- **Given** a push to `main`, **When** the publish workflow runs, **Then** a multi-arch digest is signed and arm64 is smoke-tested
+- **Given** a push to `main`, **When** the publish workflow runs, **Then** a
+  linux/amd64 digest is signed and smoke-tested (Contabo is x86; the
+  multi-arch matrix of S24.2 and the arm64 smoke test follow after M-WEB)
 - **Given** a new build, **When** the image is built, **Then** it also carries the hashed assets named in the own manifests of the previous two builds only, so a tab opened before a release can still load its chunks
+- **Given** S24.2 not yet merged, **When** the publish workflow runs for the
+  website, **Then** it needs no arm64 builder and does not fail on the missing
+  matrix
 
 **Verification:** Container test; full website suites; render fixture with `cosign verify`
 
-**Depends on:** S19.3, S6.3, S7.11, S24.2
+**Depends on:** S19.3, S6.1, S6.3, S7.11
 
 **Traces:** FR-61, FR-35
 
 ### S19.8a OpenFeature web seam with a build-time flags endpoint (added from repo bundle website)
 
-**Repository:** `website` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P3 · **Milestone:** after the website first serve · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want an OpenFeature web client in website, initialised after first paint and gating the sign-up submit on `user-service.k8s-exposure`, with the flags endpoint read from a build-time variable, so that website callers decide exposure of the user-service route before P4 runtime config exists.
 
@@ -4523,7 +4819,7 @@ As a service developer, I want an OpenFeature web client in website, initialised
 
 ### S19.8b Move the flags endpoint to runtime config (added from repo bundle website)
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 1 day · **Human-only:** no
 
 As a service developer, I want the flags endpoint moved from the build-time variable to the runtime-config block, so that one digest runs in test and prod.
 
@@ -4558,7 +4854,7 @@ As a platform maintainer, I want the sandbox workflows, the CloudFront and CodeP
 
 ### S19.10 website deployed-origin suite
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 5 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 5 days · **Human-only:** no
 
 As a frontend developer, I want Playwright e2e, Lighthouse desktop and mobile, memlab, k6 and the content check (language and route markers) run against the deployed test origin through `deployed-verify.yml` (S37.3) on GitHub-hosted runners, dispatched from the Rollout analysis (S37.4), so that the old tests run on the real origin.
 
@@ -4583,7 +4879,7 @@ As a frontend developer, I want Playwright e2e, Lighthouse desktop and mobile, m
 
 ### S19.11 website publish quality target
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 2 days · **Human-only:** no
 
 As a frontend developer, I want unit, mutation and lint checks as the website quality target, so that publish runs them on the exact commit.
 
@@ -4606,7 +4902,7 @@ As a frontend developer, I want unit, mutation and lint checks as the website qu
 
 ### S19.12 website live header snapshot and baseline
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 2 days · **Human-only:** no
 
 As a security engineer, I want a snapshot of the headers the live site sends today, compared with the baseline (CSP, COOP, COEP, CORP, referrer policy), so that no header is dropped and the sign-up call to the api host still works.
 
@@ -4629,7 +4925,7 @@ As a security engineer, I want a snapshot of the headers the live site sends tod
 
 ### S19.13 website runbooks and availability objective
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 1 day · **Human-only:** no
 
 As an SRE, I want release and rollback runbooks and a stated availability target for the site, so that the new path is documented and measured.
 
@@ -4684,7 +4980,7 @@ As a release manager, I want ui-toolkit releases that publish a cosign-signed ta
 
 ### S20.2 Consumer verification step
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
+**Repository:** `website` · **Phase:** P4 · **Milestone:** after the website first serve · **Size:** 2 days · **Human-only:** no
 
 As a service developer, I want website and crm verifying the signature before use, so that the chain is checked end to end.
 
@@ -4837,7 +5133,7 @@ As a service developer, I want prepared statements through the Pooler in transac
 
 ### S21.6 E21 spike report and estimates
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (acceptance of the spike result and revised estimates)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 1 day · **Human-only:** yes (acceptance of the spike result and revised estimates)
 
 As a product owner, I want a spike report that lists every case as pass or fail and confirms or corrects the E33 (3 to 4 weeks) and E32 (2 to 3 weeks) estimates, so that the schedule risk R39 is known before P3 starts.
 
@@ -5066,7 +5362,7 @@ As a security reviewer, I want a guide and a test for offline verification with 
 
 ### S24.1 arm64 verification of every base image (portability check, not a cluster gate)
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want FrankenPHP with `ext-rdkafka`, the Rust images, the Node images and static-web-server verified on arm64, so that multi-arch publishing is known to work before P1.
 
@@ -5083,7 +5379,7 @@ As a platform maintainer, I want FrankenPHP with `ext-rdkafka`, the Rust images,
 
 ### S24.2 Multi-arch matrix and smoke test in the publish workflow
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** after M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want the publish workflow's amd64 and arm64 build matrix with a smoke test per architecture, so that every published image is multi-arch.
 
@@ -5251,7 +5547,7 @@ As a platform maintainer, I want PostgreSQL 19 in local, CI and test, with the p
 
 ### S25.6 E25 spike record
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
 
 As a maintainer, I want the E25 results and chosen settings recorded, so that P0 exit can cite them.
 
@@ -5281,7 +5577,7 @@ As a maintainer, I want the E25 results and chosen settings recorded, so that P0
 
 ### S26.1 agentgateway matrix: weights, trusted client address, tunnel origin
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want agentgateway tested for HTTPRoute weights drivable by the Argo Rollouts Gateway API plugin, `CF-Connecting-IP` accepted only from cloudflared and overwritten otherwise (TLSRoute passthrough and PROXY protocol v2 upstream only as client switches), so that the first-choice edge is judged on the blocking criteria.
 
@@ -5298,7 +5594,7 @@ As a platform maintainer, I want agentgateway tested for HTTPRoute weights driva
 
 ### S26.2 agentgateway matrix: SSE, rate limit, arm64, conformance
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want agentgateway tested for SSE idle timeouts, a local rate limit, arm64 images and Gateway API conformance level, so that the remaining criteria are recorded.
 
@@ -5315,7 +5611,7 @@ As a platform maintainer, I want agentgateway tested for SSE idle timeouts, a lo
 
 ### S26.3 Traefik matrix
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want the same matrix run for Traefik if agentgateway fails any blocking criterion, so that the ordered fallback is evaluated.
 
@@ -5332,7 +5628,7 @@ As a platform maintainer, I want the same matrix run for Traefik if agentgateway
 
 ### S26.4 Envoy Gateway matrix
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want the matrix run for Envoy Gateway only if both other candidates fail, so that the last fallback is evaluated.
 
@@ -5349,18 +5645,25 @@ As a platform maintainer, I want the matrix run for Envoy Gateway only if both o
 
 ### S26.5 Edge ADR and gateway feature list
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (the edge ADR decision)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (the edge ADR decision)
 
 As a maintainer, I want an ADR with one result per criterion and the chosen edge, and the gateway features that E16 verifies (the trusted client address; PROXY v2 and certificate reload exist already for clients), so that edge fallback R25 is decided before P1.
 
 **Acceptance criteria:**
 
-- **Given** the matrix results, **When** the ADR is written, **Then** it names the edge, the per-criterion result and the gateway features that S16.5 and S16.6 verify (trusted client address, PROXY v2 switch, certificate reload)
+- **Given** the S26.1 matrix result (the comparison spikes S26.2 to S26.4
+  follow after M-WEB and confirm or replace the fallback order of ADR-5),
+  **When** the ADR is written, **Then** it names the edge, the per-criterion
+  result for the candidates tested and the gateway features that S16.5 and
+  S16.6 verify (trusted client address, PROXY v2 switch, certificate reload)
 - **Given** a blocking criterion failing for all candidates, **When** the ADR is drafted, **Then** the product owner is asked and the plan marks the affected phase blocked
+- **Given** S26.1 inconclusive for the website path, **When** the ADR is
+  drafted, **Then** the product owner decides the edge directly, and the ADR
+  records that S26.2 to S26.4 are still pending and must report before S0.9
 
 **Verification:** ADR review
 
-**Depends on:** S26.2, S26.3, S26.4
+**Depends on:** S26.1
 
 **Traces:** FR-19, FR-21, FR-80
 
@@ -5545,7 +5848,7 @@ As a platform maintainer, I want scheduled rollout steps, a progressive ramp and
 
 ### S28.5 E28 spike record
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
 
 As a maintainer, I want a spike record that lists a provider per language and the retriever result, so that E9 and the services know which providers to adopt.
 
@@ -5777,7 +6080,7 @@ As a product owner, I want the owner decision of 2026-12-12 recorded for user-se
 
 ### S30.4 Contabo prices and the exchange rate
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a human reads the Contabo order pages)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (a human reads the Contabo order pages)
 
 As a product owner, I want the Contabo order prices (displayed and crossed-out), the VAT rate (20 percent, owner decision), the exchange rate the second-region fee and any setup fee on the monthly term, so that the ledger baseline is measured, not assumed (there is no AWS bill in the plan).
 
@@ -5794,7 +6097,7 @@ As a product owner, I want the Contabo order prices (displayed and crossed-out),
 
 ### S30.5 Platform memory measurement on a scratch node
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 3 days · **Human-only:** no
 
 As a platform maintainer, I want the platform, PostgreSQL and PgBouncer memory measured on one scratch node, so that the grow rule thresholds (60 % memory, 70 % CPU with one node down) are decided with data.
 
@@ -5812,7 +6115,7 @@ As a platform maintainer, I want the platform, PostgreSQL and PgBouncer memory m
 
 ### S30.6 Cost ledger at or under $125 and decisions D1, D3
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (D1 and D3 are product-owner decisions)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (D1 and D3 are product-owner decisions)
 
 As a product owner, I want the cost ledger file, budget alerts to email and the D1 and D3 decisions recorded, so that P0 exit can prove the ledger total is at or under $125 per month including VAT with no AWS line.
 
@@ -5820,10 +6123,14 @@ As a product owner, I want the cost ledger file, budget alerts to email and the 
 
 - **Given** the baseline and the section 10.2 lines, **When** the ledger script sums the Contabo servers and R2, **Then** the total is printed for the three scenarios and the P0 gate passes only at or under $125 including VAT
 - **Given** D1 decided as (a) and D3 as (b), **When** the ledger is reviewed, **Then** the new lines are present: the log archive on R2, the previews in the shared cluster, Coraza and Perses memory, with Cloudflare on the free plan, the state at $0 and AWS WAF, SES and runner minutes marked not used
+- **Given** the memory measurement of S30.5 not yet recorded (it follows
+  M-WEB), **When** the ledger is reviewed for the M-WEB gate, **Then** it uses
+  the planning values for memory, marks them as such, and S0.9 requires the
+  re-check with the measured figures
 
 **Verification:** Ledger script tests; budget alert test email received
 
-**Depends on:** S30.4, S30.5
+**Depends on:** S30.4
 
 **Traces:** FR-79, FR-6, NFR-23, NFR-19, NFR-33
 
@@ -5911,7 +6218,7 @@ As an SRE, I want the same test set run with the Barman Cloud plugin, and the la
 
 ### S31.5 E31 decision record
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 1 day · **Human-only:** yes (maintainers accept the spike result)
 
 As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0 exit know which plugin to build.
 
@@ -6602,7 +6909,7 @@ As an SRE, I want the canary analysis to read request metrics from the edge or t
 
 ### S36.7 Edge WAF with Coraza and the OWASP Core Rule Set
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 5 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** after the website first serve · **Size:** 5 days · **Human-only:** no
 
 As a security engineer, I want the Coraza WAF (Apache-2.0) with the OWASP Core Rule Set in blocking mode on every HTTP host of the edge, so that application attacks are blocked as AWS WAF blocks them today.
 
@@ -6628,7 +6935,7 @@ As a security engineer, I want the Coraza WAF (Apache-2.0) with the OWASP Core R
 
 ### S36.8 Edge rate limit and GeoIP country block
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 4 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** after the website first serve · **Size:** 4 days · **Human-only:** no
 
 As a security engineer, I want a per-IP rate limit at least as strict as 10000 requests per 5 minutes and a GeoIP country block list that keeps the RU block, from the DB-IP Lite country database (CC BY 4.0, monthly), so that these two AWS WAF rules are kept.
 
@@ -6655,21 +6962,31 @@ As a security engineer, I want a per-IP rate limit at least as strict as 10000 r
 
 ### S36.9 Always Use HTTPS, TLS 1.2 floor and invalid-header handling
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** no
 
-As a platform maintainer, I want Always Use HTTPS and a minimum TLS of 1.2 set at Cloudflare, the edge's own origin TLS floor of 1.2 and HTTP/2 on, so that the edge is as strict as the old CloudFront policy (no node serves port 80 and ACME uses DNS-01).
+As a platform maintainer, I want Always Use HTTPS and a minimum TLS of 1.2 set
+at Cloudflare, the edge's own origin TLS floor of 1.2 and HTTP/2 on, and the
+Cloudflare Free managed WAF rules on the website hosts from the first serve
+(PA9), so that the edge is as strict as the old CloudFront policy (no node
+serves port 80 and ACME uses DNS-01).
 
 **Acceptance criteria:**
 
 - **Given** `http://app.<domain>/x`, **When** it is requested, **Then** Cloudflare answers a permanent redirect to the same path on HTTPS and no content
 - **Given** a TLS 1.1 client, **When** it connects to Cloudflare, **Then** the handshake fails
 - **Given** a TLS 1.1 client on the origin listener of the edge, **When** it connects, **Then** the handshake fails
+- **Given** the Cloudflare Free managed ruleset on the apex and `www`,
+  **When** a known attack probe is sent, **Then** Cloudflare blocks it, and
+  with the ruleset off the check fails (the in-cluster Coraza WAF of S36.7
+  follows the first serve)
 
 **Tasks:**
 
 - **T36.9.1** Set Always Use HTTPS and the minimum TLS at Cloudflare through Pulumi
 - **T36.9.2** Set the TLS minimum and ALPN
 - **T36.9.3** Test the three cases (redirect, Cloudflare floor, origin floor)
+- **T36.9.4** Enable the Cloudflare Free managed ruleset for the apex and
+  `www` through Pulumi and test it with one probe
 
 **Verification:** Route tests; `testssl` run in test
 
@@ -6679,7 +6996,7 @@ As a platform maintainer, I want Always Use HTTPS and a minimum TLS of 1.2 set a
 
 ### S36.10 Edge request, WAF and block logs and metrics
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** after the website first serve · **Size:** 3 days · **Human-only:** no
 
 As an SRE, I want edge access, WAF and block logs with per-host metrics (requests, 4xx, 5xx, blocked, limited), so that the old CloudFront and WAF logs have a successor.
 
@@ -6703,7 +7020,7 @@ As an SRE, I want edge access, WAF and block logs with per-host metrics (request
 
 ### S36.11 Alert parity for edge, traffic and availability
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Milestone:** after the website first serve · **Size:** 3 days · **Human-only:** no
 
 As an SRE, I want rules for the edge 5xx rate above 1 percent for a minute, origin latency above 200 ms, WAF blocked and scanning spikes, country-blocked spikes and a traffic flood or drop, so that every old alarm has a successor.
 
@@ -6727,7 +7044,7 @@ As an SRE, I want rules for the edge 5xx rate above 1 percent for a minute, orig
 
 ### S36.12 Cloudflare cache values switch for the frontends
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 5 days · **Human-only:** yes (plan review, record move and prod apply are run by a human) · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Milestone:** after the website first serve · **Size:** 5 days · **Human-only:** yes (plan review, record move and prod apply are run by a human) · **Lane:** Pulumi single writer
 
 As a release manager, I want a Pulumi value `edge.cdn` that, when `cloudflare` (VilnaCRM prod), configures Cloudflare cache rules for crm and website (immutable hashed assets, a short HTML TTL, `no-store` for shadow responses, brotli, IPv6, HTTP to HTTPS) on the Free plan with the cluster edge behind the tunnel as origin, and that creates nothing when `none` (on-prem), so that edge caching and origin-outage cover are kept (`cloudfront.enabled` is retired).
 
@@ -6772,7 +7089,7 @@ As a platform maintainer, I want R2 buckets with bucket lock (access and WAF log
 
 **Verification:** Pulumi preview; delete attempt in test
 
-**Depends on:** S1.5, S3.7, S39.8
+**Depends on:** S1.5, S1.6, S3.7, S19.6, S39.8
 
 **Traces:** FR-84, NFR-34, NFR-35
 
@@ -7482,7 +7799,7 @@ As a security engineer, I want connection, role-change and slow-statement loggin
 
 ### S36.44 Availability and recovery record with owner sign-off
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (the owner signs the record)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Milestone:** after the website first serve · **Size:** 3 days · **Human-only:** yes (the owner signs the record)
 
 As a product owner, I want per-service RTO and RPO, the remaining trade-offs (single EU site, shared cluster, rehearsal node as warm standby; the HA data tier is settled by ADR-45) and the GHCR image retention recorded and signed, and `flags-lint` to refuse any step above 5 percent without the signature, so that no ramp starts on an unsigned risk.
 
@@ -7561,7 +7878,7 @@ As a platform maintainer, I want a recorded capability check of (a) the Argo Rol
 
 ### S37.2 GitHub identities, dispatch guards and the environments
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (an org admin creates the Apps and the environments)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (an org admin creates the Apps and the environments)
 
 As a product owner, I want six GitHub identities with split rights, workflow guards that name who may dispatch, and the environments created in the right repositories, so that the new workflows run without a human token and no identity can promote or roll back by accident. The org App of S0.2 keeps contents write on `deploy/prod`, PR merge, PR creation, issues write (for `hold-prod`) and statuses write and gains environment-secrets write on the allow-listed repositories; its key lives only in a protected environment of bootstrap-infrastructure, never in the cluster and never in `qa-hooks`, and the workflows that use it (`release-pr.yml`, `promote.yml`, `service-rollback.yml`, `flag-kill.yml` and the rotation workflow) run in bootstrap-infrastructure, because a reusable workflow called from another repository cannot read that repository's environment secrets. A separate App `vilna-dispatch` holds actions write, issues write and metadata read on the repositories that need them (its key is a SealedSecret of the cluster, for the verify plugin, alert-bridge and the A/B job; alert-bridge opens alert and restore-drill issues with its issues write; it has no statuses write and no key in any service repository). A status-only App `vilna-status` holds statuses write and nothing else, and its key is a SealedSecret of the cluster for Argo CD Notifications, which post `deploy/test` and `deploy/prod`. A trigger App `vilna-release-trigger` holds actions write on bootstrap-infrastructure only, its key is a secret of the publish environment of each service repository (`main` only), and a dedicated job of the publish flow with no checkout and no build steps uses it only to dispatch `release-pr.yml`, which verifies the attestation, so a forged dispatch gains nothing. A separate App `vilna-hook-relay` (actions write, issues write, metadata read; its key lives only in the environment `hook-relay` of `qa-hooks`, and a key revoked on its own leaves `vilna-dispatch` untouched) acts for the hook workflows of the hooks repository `qa-hooks`, which run in `hook-relay` (deployment-branch policy `main` only) and open the issues of `qa-finding.yml` and dispatch `flag-kill.yml`. A QA-agent App `vilna-qa` is installed only on `qa-hooks`, with contents read only (no contents write) and actions write there, and no access to any service repository. `main` of `qa-hooks` is protected by a ruleset (pull request, no direct push), so the QA-agent App cannot change a hook workflow. `actions:write` cannot restrict which workflow is dispatched, so `release-pr.yml`, `promote.yml`, `service-rollback.yml` and `flag-kill.yml` start with a guard job that compares `github.triggering_actor` with an allowlist (for `release-pr.yml`: the `vilna-release-trigger` bot and the maintainers), and each runs in a protected environment.
 
@@ -8201,7 +8518,7 @@ As a platform maintainer, I want the cross-repo follow-up table of section 10.5 
 
 ### S38.1 Contabo provider spike and guards
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a platform maintainer, I want the Contabo Terraform-bridge provider (exact pin, 0.1.44 at planning time) tried against a scratch server so that each known issue (empty firewall CIDR panic, ignored `product_id` change, 422 on destroy, no cancellation reversal, cloud-init on default images only) is reproduced or ruled out and has a guard or a documented manual step, so that the Pulumi stacks of E1 do not depend on a surprise.
 
@@ -8225,7 +8542,7 @@ As a platform maintainer, I want the Contabo Terraform-bridge provider (exact pi
 
 ### S38.2 Contabo, Cloudflare and R2 account set-up
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (accounts, payment and credentials are created by a human)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (accounts, payment and credentials are created by a human)
 
 As a product owner, I want the Contabo account with payment and API credentials, the Cloudflare account with a scoped token and the R2 enablement set up on a monthly term, so that the stacks of E1 can run and no 12-month term is bought before the acceptance tests.
 
@@ -8242,7 +8559,7 @@ As a product owner, I want the Contabo account with payment and API credentials,
 
 ### S38.3 Cloudflare Tunnel, Access and the host-level admin tunnel
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 3 days · **Human-only:** no
 
 As an SRE, I want cloudflared with 2 replicas on different nodes as the only ingress, Cloudflare Access (Zero Trust Free) over a host-level tunnel for `kubectl` and admin hostnames, and the Contabo VNC console documented as break-glass, so that no public port exists and administrators still reach the cluster (decided 2026-12-12, OQ-HOST-1).
 
@@ -8453,7 +8770,7 @@ The stories name the IaC tool and the state home only through ADR-49, so a chang
 
 ### S39.1 Superseded-id register and AWS-reference sweep
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want a register of every story, risk, requirement and decision that the greenfield decision supersedes, and a sweep of the platform repositories, workflows, variables and secrets for AWS references, so that nothing of the old estate survives by accident and every id stays stable.
 
@@ -8477,7 +8794,7 @@ As a platform maintainer, I want a register of every story, risk, requirement an
 
 ### S39.2 Human-steps runbook and root credential minting
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (accounts, payment, tokens and consent are human)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (accounts, payment, tokens and consent are human)
 
 As a product owner, I want one runbook with the human steps H1 to H8 of strategy 10.7, each with an owner, a reason and a recorded date, and the root credentials (Cloudflare, Contabo, GitHub and the owner's personal Pulumi Cloud access token) minted into GitHub environment secrets, so that the pipeline has everything it cannot create for itself and nothing else needs a person.
 
@@ -8501,7 +8818,7 @@ As a product owner, I want one runbook with the human steps H1 to H8 of strategy
 
 ### S39.3 Domain registrar plan and the name-server move
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (the owner moves the name servers by hand)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 1 day · **Human-only:** yes (the owner moves the name servers by hand)
 
 As a product owner, I want an owner and a date for moving the name servers of both `vilnacrm.com` and `vilnacrmtest.com` to Cloudflare by hand in the AWS Route53 Domains console, and a delegation gate in the pipeline, so that nothing resolves wrongly and the long propagation does not surprise the schedule.
 
@@ -8520,7 +8837,7 @@ As a product owner, I want an owner and a date for moving the name servers of bo
 
 ### S39.4 Spike: the state home of ADR-49
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
 As a platform maintainer, I want a spike that proves the state home of ADR-49 from CI:
 login with the owner's token, a preview and an apply of a scratch stack, an export, an age-encrypted export with `--show-secrets` and its import into a file backend with a passphrase secrets provider, and the free limits written down and checked, so that the one decision that every stack depends on is measured, not assumed.
@@ -8541,7 +8858,7 @@ login with the owner's token, a preview and an apply of a scratch stack, an expo
 
 ### S39.5 Spike: mail relay choice and outbound port check
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a maintainer creates the relay account)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** after M-WEB · **Size:** 2 days · **Human-only:** yes (a maintainer creates the relay account)
 
 As a platform maintainer, I want the choice of the free-tier SMTP relay of ADR-50 verified (daily limit, DKIM and SPF support, API for the records) and an outbound port check from a scratch Contabo server, so that mail does not fail silently on a filtered port.
 
@@ -8559,7 +8876,7 @@ As a platform maintainer, I want the choice of the free-tier SMTP relay of ADR-5
 
 ### S39.6 State export, escrow bucket and the stage 0 login
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the two custodian keys of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
 
@@ -8584,7 +8901,7 @@ As an SRE, I want the pipeline to log in to the state home as its first stage, a
 
 ### S39.7 Pipeline workflow: stages, approval gate and outputs
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 5 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 5 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a platform maintainer, I want one workflow that takes empty accounts to the holding page in stages (preflight, Cloudflare, delegation gate, Contabo, cluster, GitHub, escrow, first serve) with a GitHub environment approval before the first paid apply, so that one run builds everything and nothing paid is created without consent.
 
@@ -8612,7 +8929,7 @@ As a platform maintainer, I want one workflow that takes empty accounts to the h
 
 ### S39.8 GitHub secrets and variables as code
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
 As a platform maintainer, I want the repository and environment secrets and variables that later workflows need (cluster endpoints, tunnel ids, bucket names, tokens that can be minted) written by the pipeline, so that no workflow depends on a value that a person typed after the first run.
 
@@ -8686,14 +9003,19 @@ As an SRE, I want to reinstall the rehearsal server through the reinstall script
 
 ### S39.12 Holding page and time-to-first-serve record
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no
 
-As a product owner, I want a holding page that serves every public host from the end of P1, and a record of the time to first serve (the pipeline time, the date of the first API, the date of the real sites), so that the downtime of the empty estate is short, visible and measured.
+As a product owner, I want a holding page that serves every public host from
+the end of P1, and a record of the time to first serve (the pipeline time, the
+date of the website first serve, the date of the first API, the date of crm),
+so that the downtime of the empty estate is short, visible and measured.
 
 **Acceptance criteria:**
 
 - **Given** the pipeline reaches the first serve, **When** the apex and `www` are requested, **Then** the holding page answers through the tunnel with a 200 and a stated purpose
-- **Given** the record, **When** it is read, **Then** it holds the measured pipeline time and the planned dates of the first API and the real sites
+- **Given** the record, **When** it is read, **Then** it holds the measured
+  pipeline time and the planned dates of the website first serve (P2, the
+  first service), the first API and crm (P4)
 - **Given** a pipeline time above 2 hours, **When** the record is written, **Then** the gap is flagged against NFR-43
 
 **Verification:** Probe of the holding page; record review
@@ -8743,25 +9065,30 @@ As an SRE, I want the SMTP relay of ADR-50 provisioned with the SPF, DKIM and DM
 Each phase table lists the stories by wave and by repository lane. A wave is the dependency depth of a story inside its phase, so wave 2 starts when the wave 1 stories it needs are merged. Waves describe order, not duration; the calendar window of a phase is the one of strategy section 8. A dagger marks a story of the Pulumi single-writer queue.
 Superseded stories (greenfield, ADR-47) carry no work and are not listed.
 
+Since 2026-12-12 (PA9) the tables list the M-WEB stories under their own
+phase, and the M-WEB stories of P1 and P2 do not wait for the P1 exit or for
+the stories of their phase outside M-WEB. The website first serve S19.6 is a
+P2 story in the Pulumi lane and follows S39.8.
+
 ### P0 Decide (2 weeks)
 
-Stories: 45; planned engineer-days: 92; critical path: 12 engineer-days.
+Stories: 45; planned engineer-days: 92; critical path: 11 engineer-days.
 
 | Wave | `bootstrap-infrastructure`                                   | `core-service` | `crm` | `user-service`      |
 | ---- | ------------------------------------------------------------ | -------------- | ----- | ------------------- |
 | 1    | S0.1, S0.2, S0.3, S24.1, S26.1, S28.1, S30.3, S30.4, S39.1   | -              | -     | S21.1               |
-| 2    | S0.5, S25.1, S26.2, S28.4, S38.1, S38.2                      | S21.4          | S28.3 | S21.2, S21.3, S28.2 |
+| 2    | S0.5, S25.1, S26.2, S26.5, S28.4, S30.6, S38.1, S38.2        | S21.4          | S28.3 | S21.2, S21.3, S28.2 |
 | 3    | S0.6, S25.2, S25.3, S25.5, S26.3, S28.5, S30.5, S31.1, S39.2 | -              | -     | -                   |
-| 4    | S25.4, S26.4, S30.6, S31.2, S31.3, S39.3, S39.4, S39.5       | -              | -     | S21.5               |
-| 5    | S21.6, S25.6, S26.5, S31.4                                   | -              | -     | -                   |
+| 4    | S25.4, S26.4, S31.2, S31.3, S39.3, S39.4, S39.5              | -              | -     | S21.5               |
+| 5    | S0.7, S21.6, S25.6, S31.4                                    | -              | -     | -                   |
 | 6    | S31.5                                                        | -              | -     | -                   |
-| 7    | S0.7                                                         | -              | -     | -                   |
 
-Human-only stories in this phase: S0.2, S30.3, S30.4, S0.5, S38.2, S0.6, S28.5, S39.2, S30.6, S39.3, S39.5, S21.6, S25.6, S26.5, S31.5, S0.7.
+Human-only stories in this phase: S0.2, S30.3, S30.4, S0.5, S26.5, S30.6,
+S38.2, S0.6, S28.5, S39.2, S39.3, S39.5, S0.7, S21.6, S25.6, S31.5.
 
 ### P1 Clusters and platform (3 weeks)
 
-Stories: 104; planned engineer-days: 226; critical path: 28 engineer-days.
+Stories: 104; planned engineer-days: 226; critical path: 30 engineer-days.
 
 | Wave | `bootstrap-infrastructure`                                                                                            | `rust-service-template` |
 | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------- |
@@ -8770,37 +9097,43 @@ Stories: 104; planned engineer-days: 226; critical path: 28 engineer-days.
 | 3    | S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S6.2, S6.5, S6.7, S7.2, S7.6, S7.9, S7.13, S24.2, S27.1, S36.31                 | -                       |
 | 4    | S1.4†, S2.1, S4.9, S4.10, S4.11, S5.1, S5.3, S6.3, S6.4, S6.8, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S9.1, S9.6, S27.2 | -                       |
 | 5    | S1.5†, S2.2, S2.6, S3.1, S5.5, S7.11, S9.2, S9.3, S23.1, S27.3, S36.26, S37.1                                         | -                       |
-| 6    | S1.6†, S2.3, S2.5, S3.2, S8.9, S9.12, S27.4, S27.5, S36.27, S38.6, S38.12                                             | -                       |
-| 7    | S1.8†, S2.4, S2.7, S2.8, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7, S36.9, S38.4                                  | -                       |
-| 8    | S1.7†, S29.1, S38.3, S38.5, S38.7                                                                                     | -                       |
-| 9    | S1.11†, S29.2, S29.3, S38.10, S38.11                                                                                  | -                       |
-| 10   | S29.4, S39.6†                                                                                                         | -                       |
-| 11   | S39.7†                                                                                                                | -                       |
-| 12   | S3.7†, S39.9                                                                                                          | -                       |
-| 13   | S39.8†, S39.12                                                                                                        | -                       |
-| 14   | S39.10                                                                                                                | -                       |
-| 15   | S39.11                                                                                                                | -                       |
+| 6    | S1.8†, S2.3, S2.5, S3.2, S8.9, S9.12, S27.4, S27.5, S36.27, S38.6, S38.12                                             | -                       |
+| 7    | S1.7†, S2.4, S2.7, S2.8, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.1, S29.7, S36.9, S38.3, S38.4, S38.5             | -                       |
+| 8    | S1.11†, S29.2, S29.3, S38.11                                                                                          | -                       |
+| 9    | S29.4, S39.6†                                                                                                         | -                       |
+| 10   | S39.7†                                                                                                                | -                       |
+| 11   | S3.7†, S39.9                                                                                                          | -                       |
+| 12   | S39.8†, S39.12                                                                                                        | -                       |
+| 13   | S1.6†, S39.10                                                                                                         | -                       |
+| 14   | S38.7, S39.11                                                                                                         | -                       |
+| 15   | S38.10                                                                                                                | -                       |
 | 16   | S0.9                                                                                                                  | -                       |
 
-Human-only stories in this phase: S1.9, S37.2, S12.0, S1.10, S6.2, S2.6, S2.8, S5.4, S22.1, S29.2, S38.10, S29.4, S39.9, S39.11, S0.9.
+Human-only stories in this phase: S1.9, S37.2, S12.0, S1.10, S6.2, S2.6, S2.8,
+S5.4, S22.1, S29.2, S29.4, S39.9, S39.11, S38.10, S0.9.
 
 ### P2 Pilot to prod (3 weeks)
 
-Stories: 121; planned engineer-days: 322; critical path: 22 engineer-days.
+Stories: 126; planned engineer-days: 335; critical path: 28 engineer-days.
 
-| Wave | `bootstrap-infrastructure`                                                                                                                                                                                             | `api-gateway-service`      | `notification-service` | `rust-service-template`            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- |
-| 1    | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.13†, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43, S37.3, S37.5, S37.7, S37.11, S37.19 | S16.1, S16.2               | S17.1                  | S12.1                              |
-| 2    | S1.12†, S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.14, S36.19, S36.28, S36.29, S36.32, S36.35, S37.4, S37.8†, S37.10, S37.20, S37.22                                                     | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 |
-| 3    | S1.13†, S8.4, S8.11, S10.3, S10.5, S29.6, S36.11, S36.15, S37.13, S37.15, S37.18                                                                                                                                       | S16.4, S16.8               | S17.4                  | S12.5, S12.7, S12.8, S12.11        |
-| 4    | S1.14†, S8.5, S10.4, S29.8, S36.3, S36.17, S37.12, S37.16, S39.13                                                                                                                                                      | S16.9, S16.13              | S17.5                  | S12.6, S24.3                       |
-| 5    | S8.6, S8.7, S8.10, S36.16†, S36.25, S37.6, S38.9                                                                                                                                                                       | S16.10                     | S17.6, S17.7           | -                                  |
-| 6    | S8.8, S36.2, S36.41                                                                                                                                                                                                    | -                          | -                      | -                                  |
-| 7    | S36.4, S36.34                                                                                                                                                                                                          | S16.14                     | S17.10                 | -                                  |
-| 8    | S17.9, S37.21                                                                                                                                                                                                          | S16.11                     | S17.8                  | -                                  |
-| 9    | S0.10                                                                                                                                                                                                                  | -                          | -                      | -                                  |
+| Wave | `bootstrap-infrastructure`                                                                                                                                                                                    | `api-gateway-service`      | `notification-service` | `rust-service-template`            | `website` |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- | --------- |
+| 1    | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43, S37.3, S37.5, S37.7, S37.11, S37.19 | S16.1, S16.2               | S17.1                  | S12.1                              | S19.1     |
+| 2    | S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.19, S36.28, S36.29, S36.32, S37.4, S37.8†, S37.10, S37.20, S37.22                                                                    | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 | S19.3     |
+| 3    | S8.4, S8.11, S10.3, S10.5, S36.11, S37.13, S37.15, S37.18                                                                                                                                                     | S16.4, S16.8               | S17.4                  | S12.5, S12.7, S12.8, S12.11        | S19.7     |
+| 4    | S8.5, S10.4, S36.3, S36.17, S37.12, S37.16                                                                                                                                                                    | S16.9, S16.13              | S17.5                  | S12.6, S24.3                       | S19.5     |
+| 5    | S8.6, S8.7, S8.10, S37.6                                                                                                                                                                                      | S16.10                     | S17.6, S17.7           | -                                  | -         |
+| 6    | S8.8, S36.2, S36.41                                                                                                                                                                                           | -                          | -                      | -                                  | -         |
+| 7    | S36.4, S36.34                                                                                                                                                                                                 | S16.14                     | S17.10                 | -                                  | S19.6†    |
+| 8    | S17.9, S36.13†, S37.21                                                                                                                                                                                        | S16.11                     | S17.8                  | -                                  | -         |
+| 9    | S1.12†, S36.14, S36.15, S36.35                                                                                                                                                                                | -                          | -                      | -                                  | -         |
+| 10   | S1.13†, S29.6                                                                                                                                                                                                 | -                          | -                      | -                                  | -         |
+| 11   | S1.14†, S29.8, S39.13                                                                                                                                                                                         | -                          | -                      | -                                  | -         |
+| 12   | S36.16†, S36.25, S38.9                                                                                                                                                                                        | -                          | -                      | -                                  | -         |
+| 13   | S0.10                                                                                                                                                                                                         | -                          | -                      | -                                  | -         |
 
-Human-only stories in this phase: S23.3, S37.5, S17.1, S37.8, S17.2, S39.13, S17.9, S37.21, S0.10.
+Human-only stories in this phase: S23.3, S37.5, S17.1, S37.8, S17.2, S19.6,
+S17.9, S37.21, S39.13, S0.10.
 
 ### P3 PHP services (7 to 9 weeks)
 
@@ -8822,19 +9155,17 @@ Human-only stories in this phase: S2.9, S36.12, S36.44, S2.11, S13.6, S14.10, S3
 
 ### P4 Static sites (about 2 weeks plus a 7-day observation window)
 
-Stories: 33; planned engineer-days: 78; critical path: 17 engineer-days.
+Stories: 28; planned engineer-days: 65; critical path: 15 engineer-days.
 
 | Wave | `bootstrap-infrastructure` | `crm`                               | `ui-toolkit` | `website`                                            |
 | ---- | -------------------------- | ----------------------------------- | ------------ | ---------------------------------------------------- |
-| 1    | S11.1                      | S18.1                               | S20.1, S20.4 | -                                                    |
-| 2    | -                          | S18.2, S18.3, S18.4, S18.11         | S20.3        | S19.1, S20.2                                         |
-| 3    | S36.20                     | S18.7, S18.8, S18.9, S18.10, S18.12 | -            | S19.2, S19.3, S19.8b, S19.10, S19.11, S19.12, S19.13 |
-| 4    | S36.5                      | S18.6†                              | -            | S19.4, S19.7                                         |
-| 5    | -                          | -                                   | -            | S19.5                                                |
-| 6    | S37.9, S37.14              | -                                   | -            | S19.6†                                               |
-| 7    | S0.12                      | -                                   | -            | -                                                    |
+| 1    | S11.1                      | S18.1                               | S20.1, S20.4 | S19.2, S19.4, S19.8b, S19.10, S19.11, S19.12, S19.13 |
+| 2    | -                          | S18.2, S18.3, S18.4, S18.11         | S20.3        | S20.2                                                |
+| 3    | S36.20, S37.9, S37.14      | S18.7, S18.8, S18.9, S18.10, S18.12 | -            | -                                                    |
+| 4    | S36.5                      | S18.6†                              | -            | -                                                    |
+| 5    | S0.12                      | -                                   | -            | -                                                    |
 
-Human-only stories in this phase: S20.1, S18.6, S19.6, S0.12.
+Human-only stories in this phase: S20.1, S18.6, S0.12.
 
 ### P5 Close-out (about 2 weeks, GitHub side only)
 
@@ -8868,9 +9199,22 @@ Human-only stories in this phase: S35.1.
 2. **One pull request in CI at a time.** Per the product owner's rule, a pull request is driven to green and merged before the next one is pushed or updated, across all repositories, so GitHub Actions is not flooded. Lanes may prepare branches locally in parallel, but the PR queue is ordered by wave, then by the order of the lane table (bootstrap-infrastructure first), then by story id. MERGE-FIRST pull requests (S0.5) go through the same queue.
 3. **notification-service is a separate queue.** Its PRs belong to another session; E17 stories are queued only after the handshake of S17.1.
 4. **Platform and service promotions never overlap** (S8.10), and no service promotion runs while bootstrap `deploy/prod` is mid-change.
-5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the close-out of S11.4 needs the 7-day observation window (S0.12).
+5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit
+   record: S0.7 for the M-WEB stories, and the P0 items that it lists for
+   every other P1 story. P2 needs the P1 exit evidence, except for the M-WEB
+   stories of P2 (S8.1 to S8.8, S9.9 and the core stories of E19), which need
+   only their M-WEB dependencies. P3 needs the P2 exit; P4 and P5 need the P3
+   exit, and the close-out of S11.4 needs the 7-day observation window
+   (S0.12).
 6. **Protected configuration** (for example the lint rule of S17.2) changes only through a maintainer under the approval label.
-7. **Schedule (IR-16, auto-answered with the recommended option, overridable by the product owner).** The plan of about 20 to 22 weeks to the end of P5 (the real sites serve by about week 17 to 20) is held by starting the 12 MERGE-FIRST pull requests on day 1, preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 and S19.1 to S19.5 in P3 as parallel preparation, pulling S7.1 and S27.1 forward, and filing the protected-configuration request S12.0 in P1; if that is not accepted the plan is restated as about 21 weeks.
+7. **Schedule (IR-16, auto-answered with the recommended option, overridable
+   by the product owner).** The plan of about 20 to 22 weeks to the end of P5
+   (crm serves by about week 17 to 20, and the website serves first, after
+   M-WEB) is held by starting the 12 MERGE-FIRST pull requests on day 1,
+   preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 in P3 as parallel
+   preparation (S19.1 to S19.5 are M-WEB stories), pulling S7.1 and S27.1
+   forward, and filing the protected-configuration request S12.0 in P1; if
+   that is not accepted the plan is restated as about 21 weeks.
 
 Pulumi single-writer queue (topological order, ties by phase and epic):
 
@@ -8879,28 +9223,51 @@ Pulumi single-writer queue (topological order, ties by phase and epic):
 3. S1.3 Contabo firewall, nftables, WireGuard and Cloudflare Access for admin (P1, human-run: plan reviewed and approved by a human)
 4. S1.4 Credentials: Cloudflare, R2, Contabo API and the state token (P1, human-run: plan reviewed and approved by a human)
 5. S1.5 R2 buckets and protection (P1, human-run: plan reviewed and approved by a human)
-6. S1.6 Rehearsal server in a second region (P1, human-run: plan reviewed and approved by a human)
-7. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
-8. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and approved by a human)
-9. S1.11 Tunnel and probe outputs in place of Route53 health checks (P1, human-run: plan reviewed and approved by a human)
-10. S39.6 State export, escrow bucket and the stage 0 login (P1, human-run: plan reviewed and approved by a human)
-11. S39.7 Pipeline workflow: stages, approval gate and outputs (P1, human-run: plan reviewed and approved by a human)
-12. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and approved by a human)
-13. S39.8 GitHub secrets and variables as code (P1, human-run: plan reviewed and approved by a human)
-14. S36.13 Locked R2 buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
-15. S1.12 Grow-rule dry run and the no-AWS audit (P2, human-run: plan reviewed and approved by a human)
-16. S1.13 Rebuild rehearsal from git and R2 (P2, human-run: plan reviewed and approved by a human)
-17. S1.14 State export restore drill (P2, human-run: plan reviewed and approved by a human)
-18. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and approved by a human)
-19. S37.8 Shadow path for the `api` host (tunnel hostname and gateway guard) (P2, human-run: yes)
-20. S36.12 Cloudflare cache values switch for the frontends (P3, human-run: yes)
-21. S36.21 Account baseline as code for the provider accounts and its verification (P3, human-run: plan reviewed and approved by a human)
-22. S36.22 Control-plane alerts carried over to the remaining services (P3, human-run: plan reviewed and approved by a human)
-23. S36.23 Out-of-cluster watchdog (P3, human-run: plan reviewed and approved by a human)
-24. S36.24 Human access baseline: SSO, MFA and no static user keys (P3, human-run: yes)
-25. S39.14 Mail relay provisioning and domain authentication (P3, human-run: plan reviewed and approved by a human)
-26. S18.6 crm first serve and 7-day observation window (P4, human-run: yes)
-27. S19.6 website first serve (P4, human-run: yes)
+6. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script
+   (P1, human-run: plan reviewed and approved by a human)
+7. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and
+   approved by a human)
+8. S1.11 Tunnel and probe outputs in place of Route53 health checks (P1,
+   human-run: plan reviewed and approved by a human)
+9. S39.6 State export, escrow bucket and the stage 0 login (P1, human-run:
+   plan reviewed and approved by a human)
+10. S39.7 Pipeline workflow: stages, approval gate and outputs (P1, human-run:
+    plan reviewed and approved by a human)
+11. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and
+    approved by a human)
+12. S39.8 GitHub secrets and variables as code (P1, human-run: plan reviewed
+    and approved by a human)
+13. S19.6 website first serve on prod (P2, human-run: yes)
+14. S1.6 Rehearsal server in a second region (P1, human-run: plan reviewed and
+    approved by a human)
+15. S36.13 Locked R2 buckets for the log archive and the backup copy (P2,
+    human-run: plan reviewed and approved by a human)
+16. S1.12 Grow-rule dry run and the no-AWS audit (P2, human-run: plan reviewed
+    and approved by a human)
+17. S1.13 Rebuild rehearsal from git and R2 (P2, human-run: plan reviewed and
+    approved by a human)
+18. S1.14 State export restore drill (P2, human-run: plan reviewed and
+    approved by a human)
+19. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and
+    approved by a human)
+20. S37.8 Shadow path for the `api` host (tunnel hostname and gateway guard)
+    (P2, human-run: yes)
+21. S36.12 Cloudflare cache values switch for the frontends (P3, human-run: yes)
+22. S36.21 Account baseline as code for the provider accounts and its
+    verification (P3, human-run: plan reviewed and approved by a human)
+23. S36.22 Control-plane alerts carried over to the remaining services (P3,
+    human-run: plan reviewed and approved by a human)
+24. S36.23 Out-of-cluster watchdog (P3, human-run: plan reviewed and approved
+    by a human)
+25. S36.24 Human access baseline: SSO, MFA and no static user keys (P3,
+    human-run: yes)
+26. S39.14 Mail relay provisioning and domain authentication (P3, human-run:
+    plan reviewed and approved by a human)
+27. S18.6 crm first serve and 7-day observation window (P4, human-run: yes)
+
+The pair S1.6 and S19.6 is ordered by this queue and not by a dependency: S1.6
+is a P1 story and cannot depend on the P2 story S19.6. All other pairs of lane
+stories are ordered by dependency (PA9).
 
 ## Coverage Matrix
 
@@ -9141,8 +9508,25 @@ The document is generated and checked by a script that reads `prd.md` and this f
 - Stories: 408 (386 active and 22 superseded, ADR-47); epics with stories: 40 of 40; planned engineer-days of the active stories: 952; every active story has at least 2 acceptance criteria with a negative or edge case.
 - Story dependency graph: acyclic; every dependency resolves; no active story depends on a superseded story; no story depends on a story of a later phase.
 - Pulumi-lane stories form a total order by dependency (26 tagged lane stories plus S37.8, as in the earlier plan: 27 queue entries above; the greenfield round removes 8 lane stories, adds S39.6, S39.7, S39.8 and S39.14 and adds ordering dependencies so that the order stays total).
-- Parity check: every weaker or missing row of `parity-matrix.md` has a merged-by story or a named accepted exception; every parity story has at least 2 acceptance criteria with a negative or edge case, tasks, a size and a phase; the prod switches S18.6 and S19.6 and every flag step above 5 percent depend on the parity stories.
+- Parity check: every weaker or missing row of `parity-matrix.md` has a
+  merged-by story or a named accepted exception; every parity story has at
+  least 2 acceptance criteria with a negative or edge case, tasks, a size and
+  a phase; the prod first serve S18.6 and every flag step above 5 percent
+  depend on the parity stories (S19.6 lists them as open items that follow it,
+  PA9).
 - Hosting round (2026-12-12): the generator was re-run after the E1, E3, E29, E30 and E36 amendments and the new epic E38; every PRD requirement and owning-epic pair has a story and the graph is acyclic.
 - Greenfield round (2026-12-12): the generator was re-run after the supersession of 22 stories, the amendments of the stories listed in PA8 and the new epic E39;
   the counts, the waves, the critical paths and the coverage matrix above are regenerated, every requirement (FR-1 to FR-124, NFR-1 to NFR-46) has an active story, and every PRD requirement and owning-epic pair has an active story of that epic.
-- Open points for the readiness review: critical-path lengths against phase windows (see the table above; P1 is now 28 engineer-days against a 3-week window), and the human-only stories that gate each phase. There are no conditional stories any more.
+- Website-first round (2026-12-12): the dependency, phase, closure and lane
+  checks were re-run over the story data of this file after the amendments of
+  PA9. Stories 408 (386 active, 22 superseded) and 952 active engineer-days
+  are unchanged; every dependency resolves; the graph is acyclic; no story
+  depends on a later phase or on a superseded story; every `Depends on` id of
+  the 60 M-WEB stories (124 engineer-days) is an M-WEB story; the 26 tagged
+  Pulumi-lane stories are in one order except the pair S1.6 and S19.6, which
+  the queue orders; the phase tables and critical paths above are regenerated
+  (P0 11, P1 30, P2 28, P3 32, P4 15, P5 9).
+- Open points for the readiness review: critical-path lengths against phase
+  windows (see the table above; P1 is now 30 engineer-days against a 3-week
+  window, and P2 28), and the human-only stories that gate each phase. There
+  are no conditional stories any more.

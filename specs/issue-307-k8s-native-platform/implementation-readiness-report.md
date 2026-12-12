@@ -11,6 +11,7 @@ stepsCompleted:
     step-08-owner-principles-self-check,
     step-09-hosting-round-self-check,
     step-10-greenfield-round-self-check,
+    step-11-website-first-round-self-check,
   ]
 inputDocuments:
   - specs/issue-307-k8s-native-platform/migration-strategy.md
@@ -30,25 +31,25 @@ mode: autonomous; planning artifacts only; no git and no GitHub calls
 
 # Implementation Readiness Report: Kubernetes-native VilnaCRM platform (issue 307)
 
-| Field           | Value                                                                                                                                                                                                                                                                   |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Date            | 2026-12-06 (review); parity re-check 2026-12-07; owner-principles self-check 2026-12-08; hosting-round and greenfield-round self-checks 2026-12-12                                                                                                                      |
-| Reviewer        | Independent readiness agent (not the author of any reviewed artifact) for steps 1 to 7; steps 8 to 10 are self-checks by the author of each amendment                                                                                                                   |
-| BMAD phase      | 3. Solutioning, implementation-readiness check                                                                                                                                                                                                                          |
-| Source of truth | `migration-strategy.md` v1.0, approved by the product owner on 2026-12-06; version 1.1 adds capability parity (2026-12-07, re-checked in step 7); version 1.2 adds the owner principles (2026-12-08, step 8); version 1.4 is the greenfield round (2026-12-12, step 10) |
-| Verdict         | **READY WITH CONDITIONS** (see Verdict)                                                                                                                                                                                                                                 |
+| Field           | Value                                                                                                                                                                                                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Date            | 2026-12-06 (review); parity re-check 2026-12-07; owner-principles self-check 2026-12-08; hosting-round, greenfield-round and website-first-round self-checks 2026-12-12                                                                                                                                                   |
+| Reviewer        | Independent readiness agent (not the author of any reviewed artifact) for steps 1 to 7; steps 8 to 11 are self-checks by the author of each amendment                                                                                                                                                                     |
+| BMAD phase      | 3. Solutioning, implementation-readiness check                                                                                                                                                                                                                                                                            |
+| Source of truth | `migration-strategy.md` v1.0, approved by the product owner on 2026-12-06; version 1.1 adds capability parity (2026-12-07, re-checked in step 7); version 1.2 adds the owner principles (2026-12-08, step 8); version 1.4 is the greenfield round (2026-12-12, step 10); version 1.5 is the website-first round (step 11) |
+| Verdict         | **READY WITH CONDITIONS** (see Verdict)                                                                                                                                                                                                                                                                                   |
 
 Inputs, with the sha256 of each artifact after the fixes of this review and the greenfield round of 2026-12-12:
 
 | Artifact                | sha256                                                             | Changed by this review                                              |
 | ----------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
-| `migration-strategy.md` | `00de048f83095d97afbcb4f086b3ba49ab01a3369751f825717a77ce5dcf1d46` | yes, v1.4 (step 10)                                                 |
+| `migration-strategy.md` | `31a64eee5b1334ec24181f6f874fde4da18df923de99de93ae594498e9a5731e` | yes, v1.5 (step 11)                                                 |
 | `research.md`           | `9bfd82e40c25b35ec16217333e2a382eb559701e3b738953ca5cb5d84ea27ed4` | yes (steps 7 and 8)                                                 |
-| `product-brief.md`      | `d7f7d2c79a6bb266033dad9f862c0bc6bea0a3a92b6beeae08cd574729edc52f` | yes (steps 7 and 8)                                                 |
-| `prd.md`                | `b660685a9fc6ee5b2d9d962304287dcfffab6a3231c1237d55fba4a937872889` | yes (steps 7 and 8)                                                 |
-| `architecture.md`       | `c6fc9cc260d79b81d0691d104865a88d5bf15b60035441d79ce368994d2fefcb` | yes (IR-12; ADR-27 to ADR-36 in step 7; ADR-37 to ADR-40 in step 8) |
-| `epics.md`              | `3f8209a054a98d41e6491bbcc65002363952c8b5ba2515ff6fa0901f9c8ecb5b` | yes, edited directly (IR-1 to IR-11; E36 in step 7; E37 in step 8)  |
-| `parity-matrix.md`      | `859107ee3ced102462f65111f68a93d5855702ec6e4767b61969c9833ebf7570` | new (step 7); section 13 in step 8                                  |
+| `product-brief.md`      | `c51a75d20942c1e33e60221db965584e9ae4ef4adfcae5609ab777f56e24ac8e` | yes (steps 7 and 8)                                                 |
+| `prd.md`                | `61ad8de45beaf942735c97fc47206581d3ecba4c7340690db67aaf7fe2565fab` | yes (steps 7 and 8)                                                 |
+| `architecture.md`       | `040ffab5ef5c1f78e902b5554fbd64fffa5af8e7fff6df9278f4bcd913ffd91c` | yes (IR-12; ADR-27 to ADR-36 in step 7; ADR-37 to ADR-40 in step 8) |
+| `epics.md`              | `aaaa6ebae030b8d7ee883fccae15f9813b2587c294e93dd66f7e4b03306dcb9e` | yes, edited directly (IR-1 to IR-11; E36 in step 7; E37 in step 8)  |
+| `parity-matrix.md`      | `1f8799b7e9efacd35bead92f5b551cd98c0a70680e8dd792ebfca477a2e89479` | new (step 7); section 13 in step 8                                  |
 
 `epics.md` is generated. The story data lives in the generator inputs `d0.py` to `d3.py`, `meta.py`, `lib.py` and `build.py` in the planning session's scratchpad folder `gen/`. Every epics fix of this review was made in those inputs, followed by `python3 -I build.py`, `python3 -I build.py --check` (0 errors, 0 uncovered requirements, 0 requirement-epic gaps) and the bundle's markdown lint script (1 H1, 0 issues). A copy of the inputs before the review is kept next to them in `gen_backup_before_review/`. Since step 7 (2026-12-07) `epics.md` is edited directly, and the generator no longer reproduces it. Epic E37 and the amendments of 2026-12-08 were written directly in the Markdown; the generator is not in this repository, so a later regeneration must start from the current text.
 
@@ -408,6 +409,81 @@ Findings of this step:
 | IR-113 | MAJOR    | The greenfield exception rows sat in the wrong table with four cells, and the register lacked them and PM-199 to PM-201.                                     | parity-matrix.md                                  | **Fixed.** The rows moved into the accepted-exceptions register with their verification stories.                                                                                                                                                                                                                                                                                                              |
 | IR-114 | MAJOR    | FR-46 and FR-47 did not name the creator of a failed `deploy/prod` status or its effect.                                                                     | FR-46; FR-47; S8.5; S8.8                          | **Fixed.** A failure from another actor blocks promotion (fail closed); a test shows that a closed hold keeps the failed commit excluded and a newer release promotes.                                                                                                                                                                                                                                        |
 
+## Step 11. Website-First Round Self-check (2026-12-12)
+
+This step is a self-check by the author of the 2026-12-12 website-first
+amendment (strategy version 1.5, section 10.8). It is not an independent review.
+On 2026-12-12 the product owner decided that the website is the first service on
+the k3s cluster, on test and on prod (decision WF-1, ADR-51, planning assumption
+PA9, OQ-GF-5 decided). The amendment adds the milestone M-WEB, moves the core
+stories of E19 from P4 to P2 and keeps every story id. It adds no story and
+changes no total: 408 stories (386 active, 22 superseded) and 952 active
+engineer-days.
+
+- **Milestone closure.** M-WEB has 60 stories and 124 engineer-days (12
+  human-only stories, 19 days); every Depends-on id of every M-WEB story is in
+  M-WEB or is a recorded cut; checked by script on the final file
+- **Dependencies.** Acyclic; 0 unresolved; 0 dependencies on a later phase; 0 on
+  a superseded story; the tagged Pulumi-lane stories form a total order except
+  the pair (S1.6, S19.6), which the queue orders by rule (IR-120)
+- **Phases.** S19.1, S19.3, S19.5, S19.6 and S19.7 are in P2; S0.10 gains S19.6
+  and S0.12 gains S19.4; the phase tables are regenerated and the critical paths
+  are P0 11, P1 30, P2 28, P3 32, P4 15, P5 9 (IR-117)
+- **Requirement coverage.** 124 of 124 FRs and 46 of 46 NFRs keep an active
+  story; FR-23, FR-60, FR-61, FR-74 and FR-124 and OQ-GF-5 are edited for the
+  order of the sites; no trace is removed
+- **Hardening.** S36.7, S36.8, S36.10 to S36.12, S36.44, S19.4, S19.8a, S19.8b, S19.10 to
+  S19.13 and S20.2 keep their ids and are marked "after the website first
+  serve"; none of them blocks S19.6
+
+Findings of this step:
+
+- **IR-115 (MAJOR).** The first list of 58 stories was not closed: S36.9 (edge
+  protections) and S7.8 (the `HTTPRoute` and runtime-config init container of
+  S19.5) were missing. Where: epics.md S19.5, S36.9; milestone section.
+  Resolution: **Fixed.** Both stories are in M-WEB (60 stories, 124
+  engineer-days) and S7.8 is a dependency of S19.5 and S18.1.
+- **IR-116 (MAJOR).** The website is public from its first serve while the
+  hardening stories are not done (R71). Where: ADR-51; R71; S36.9; S19.6.
+  Resolution: **Mitigated.** S36.9 is in M-WEB and gains T36.9.4 and a criterion
+  for the Cloudflare Free managed ruleset, with Always HTTPS and the TLS floor;
+  the other hardening follows the first serve. Open for the owner to accept the
+  window.
+- **IR-117 (MAJOR).** The phase critical paths change: P1 grows from 28 to 30
+  (S1.6 follows S39.8), P2 from 22 to 28, P4 falls from 17 to 15, P0 from 12 to
+  11; the chain of M-WEB is 29 engineer-days to S39.8 and 30 with S19.6, not
+  about 26, because S1.8 now depends on S1.5 (the R2 buckets and the lane
+  order). Where: epics.md critical-path table; strategy 10.8. Resolution:
+  **Fixed in the text and open for the owner.** The promotion chain alone is 26;
+  the owner accepts the 3-week P2 window or moves the lane stories into P0 as in
+  IR-94.
+- **IR-118 (MINOR).** The website proves the library chart and the promotion
+  path before the pilots (E16 and E17), so a defect that only an API shows is
+  found later (R72). Where: ADR-51; R72; E7; E16; E17. Resolution: **Accepted.**
+  The pilots stay in P2 and cover the API and stateful paths; the chart tests of
+  E7 cover both kinds.
+- **IR-119 (MINOR).** S1.8 required S1.6, which would have pulled S1.6 and its
+  dependencies into M-WEB. Where: S1.8; S1.6. Resolution: **Fixed.** S1.8
+  depends on S1.5, S1.9, S4.2 and S38.1; S1.6 follows S39.8 and is a cut after
+  M-WEB.
+- **IR-120 (MINOR).** After the amendment the pair (S1.6, S19.6) is the only
+  unordered pair among the tagged Pulumi-lane stories. Where: epics.md queue;
+  S36.13. Resolution: **Accepted.** S1.6 (P1) cannot depend on S19.6 (P2), so
+  the queue orders them by rule; S36.13 depends on both.
+- **IR-121 (MINOR).** S19.14 to S19.16 are named in the website bundle but do
+  not exist in the org epics; they are proposed stories of that bundle. Where:
+  website bundle; epics.md E19. Resolution: **Accepted.** They follow the first
+  serve in the website bundle and have no org id.
+- **IR-122 (MINOR).** The text still said that a holding page covers P1 to P4
+  and that the first serve of the real sites is P4 (OQ-GF-5, FR-74, FR-124,
+  strategy 5.5 to 5.6, 7 and 8). Where: prd.md; architecture.md; strategy.
+  Resolution: **Fixed.** The text now says that the website replaces the holding
+  page in P2 and crm in P4; OQ-GF-5 is recorded as decided.
+- **IR-123 (MINOR).** S19.6 still named an old origin, an asset check against S3
+  and a frozen stack. Where: S19.6. Resolution: **Fixed.** S19.6 is the website
+  first serve on prod with no old origin and depends only on the stories of
+  M-WEB.
+
 ## Maintainer Decisions after the Review (2026-12-06)
 
 The maintainer (product owner) decided the items that the repository bundles had left open. None of them was a numbered finding of this review, so the finding counts above do not change. The decisions are recorded in `epics.md` (epic headers and acceptance criteria) and in `run-summary.md` (D-2 to D-10).
@@ -441,8 +517,21 @@ The maintainer (product owner) decided the items that the repository bundles had
 13. IR-41: closed in the review round (the Pulumi-lane list is complete).
 14. OQ-HOST-3 and OQ-HOST-4 (IR-65): closed by the owner on 2026-12-12 (VAT 20 percent; no AWS payments in the plan). OQ-HOST-1 and OQ-HOST-2 were decided on 2026-12-12.
 15. IR-94: confirm that the holding page lands at about week 8 to 9 (one session; S39.6 and S39.7 cannot start in P0), or move the P1 gate so that the lane stories start inside P0 (about week 6) before P1; a second session cannot shorten the serial lane.
-16. OQ-GF-2 to OQ-GF-5 (auto-answered with the recommended option, overridable): CI authentication by scoped tokens, a free-tier SMTP relay, no AWS resource, no pulling the website forward. OQ-DATA-1, OQ-DOMAIN-1, OQ-IAC-1 and OQ-GF-1 are owner decisions. The licence question Q-LICENCE of `research.md` stays open and is checked separately.
+16. OQ-GF-2 to OQ-GF-4 (auto-answered with the recommended option, overridable):
+    CI authentication by scoped tokens, a free-tier SMTP relay, no AWS resource.
+    OQ-GF-5 was decided by the product owner on 2026-12-12: the website is
+    pulled forward (ADR-51). OQ-DATA-1, OQ-DOMAIN-1, OQ-IAC-1 and OQ-GF-1 are
+    owner decisions. The licence question Q-LICENCE of `research.md` stays open
+    and is checked separately.
+17. IR-116 and IR-117 (website-first round, step 11): accept that the website
+    is public before its hardening (mitigated by S36.9), and accept the longer
+    P2 critical path of 28 engineer-days (29 to 30 to the first serve).
 
 ## Verdict
 
 **READY WITH CONDITIONS** (unchanged by the greenfield-round self-check of 2026-12-12, which closes IR-93 and leaves IR-94, IR-98 and IR-99 open as conditions: the owner confirms the holding-page timing, and the spikes S39.4 and S39.5 verify the state limits and the mail relay in P0; unchanged by the hosting-round self-check of 2026-12-12, whose new conditions are the owner answers to OQ-HOST-3 and OQ-HOST-4 (IR-65); unchanged by the self-check of 2026-12-08, whose new conditions are the owner answers of IR-39 and IR-40 and the open IR-44; unchanged by the parity re-check of 2026-12-07: zero open BLOCKING findings; the new conditions are IR-29, the P-D7 signatures and IR-32). There are zero open BLOCKING findings. P0 can start now. The conditions are product-owner acceptance of IR-15, IR-16, IR-17 and IR-94 at the P0 exit (S0.7), and the rulings on IR-24 and IR-25 before the phases that need them. The maintainer decisions of 2026-12-06 above settle the items that the repository bundles had left open (OQ-7, OQ-3, C-1, C1 to C4, the k6 harness owner and the 11-day gateway delta); they are not conditions of this verdict, and the conditions listed here remain.
+
+Amended by the website-first self-check of 2026-12-12 (step 11): the verdict
+stays READY WITH CONDITIONS with zero open BLOCKING findings. The new conditions
+are the owner acceptance of IR-116 (the website is public before its hardening,
+mitigated by S36.9) and of IR-117 (the longer P2 critical path).
