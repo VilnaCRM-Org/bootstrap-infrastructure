@@ -46,7 +46,14 @@ Counts per audit source (audit verdicts before the plan changes of 2026-12-07; t
 | infrastructure template (TPL) | 50      | 17     | 19     | 9      | 5       | 0                  |
 | **All sources**               | **295** | **98** | **93** | **68** | **36**  | **8**              |
 
-Where the work sits: the org-level stories are epic E36 (44 stories, 122 engineer-days) and, for section 13, epic E37 (22 stories, 72 engineer-days). Service-specific fixes sit in E12, E13, E14, E15, E16, E17, E18 and E19. The prod switches of the two frontends (S18.6, S19.6) and every flag step above 5 percent depend on the parity stories.
+Where the work sits: the org-level stories are epic E36 (44 stories, 122
+engineer-days) and, for section 13, epic E37 (22 stories, 72 engineer-days).
+Service-specific fixes sit in E12, E13, E14, E15, E16, E17, E18 and E19. The
+prod serve of crm (S18.6) and every flag step above 5 percent depend on the
+parity stories. The website first serve (S19.6) is the exception decided on
+2026-12-12 (ADR-51): it depends on the stories of milestone M-WEB only, with the
+Cloudflare Free protections of S36.9, and the other parity stories of the
+website follow its first serve.
 
 ### Hosting round (2026-12-12)
 
