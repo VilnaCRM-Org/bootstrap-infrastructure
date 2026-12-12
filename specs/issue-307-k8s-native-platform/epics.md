@@ -1,18 +1,18 @@
 # Epics and Stories: Kubernetes-native VilnaCRM platform (issue 307)
 
-| Field            | Value                                                                                                                                                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07); owner principles added (2026-12-08); hosting round added (2026-12-12)                                                               |
-| Date             | 2026-12-12                                                                                                                                                                                                                             |
-| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                                                  |
-| Source           | `migration-strategy.md` v1.3 (hosting on Contabo within $125 a month including VAT decided 2026-12-12; v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07; owner principles added 2026-12-08), sections 5 to 10 |
-| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-112, NFR-1 to NFR-42), `architecture.md` (ADR-1 to ADR-46, R1 to R63, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory                          |
-| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                                                        |
-| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                                          |
+| Field            | Value                                                                                                                                                                                                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Status           | Reviewed; repository-bundle findings folded in (2026-12-06); capability parity added (2026-12-07); owner principles added (2026-12-08); hosting round and greenfield round added (2026-12-12)                                                                                                        |
+| Date             | 2026-12-12                                                                                                                                                                                                                                                                                           |
+| BMAD phase       | 3. Solutioning (create-epics-stories)                                                                                                                                                                                                                                                                |
+| Source           | `migration-strategy.md` v1.4 (greenfield build on empty accounts, 2026-12-12, section 10.7; hosting on Contabo within $125 a month including VAT decided 2026-12-12; v1.0 approved by the product owner on 2026-12-06; parity added 2026-12-07; owner principles added 2026-12-08), sections 5 to 10 |
+| Inputs           | `migration-strategy.md`, `product-brief.md`, `prd.md` (FR-1 to FR-124, NFR-1 to NFR-46), `architecture.md` (ADR-1 to ADR-50, R1 to R70, phases P0 to P5), `research.md`, `parity-matrix.md` in this directory                                                                                        |
+| Format reference | `specs/autonomous/2026-11-29-devops-sdlc-k8s-rewrite/epics.md` in the claude-plugins repository                                                                                                                                                                                                      |
+| Next artifact    | implementation readiness review (`/implementation-readiness`)                                                                                                                                                                                                                                        |
 
 ## Overview
 
-This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07, the owner-principles epic E37 added on 2026-12-08 and the hosting epic E38 added on 2026-12-12, into **393 stories**. Every requirement of the PRD (112 FRs and 42 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07, the owner-principles epic E37 added on 2026-12-08, the hosting epic E38 and the greenfield epic E39 added on 2026-12-12, into **407 stories** (385 active and 22 superseded by the greenfield decision, ADR-47, which keep their ids and carry no work). Every requirement of the PRD (124 FRs and 46 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
 
 Conventions used by every story:
 
@@ -21,8 +21,8 @@ Conventions used by every story:
 - **Tasks:** stories added on 2026-12-07 and 2026-12-08 (epics E36 and E37 and the parity stories of E0 and E12 to E19) also list tasks `T<epic>.<story>.<n>`; older stories keep their tasks in the repository bundles.
 - **Acceptance criteria** use Given, When, Then and include at least one negative or edge case per story.
 - **Verification** names the test method: helm-unittest, Pulumi preview, kind or k3d CI, restore drill, k6, PHPUnit and Behat, cargo test, Playwright and so on. All commands run through `make` targets (repository rule); new helper code is Python under `scripts/` with 100 percent branch coverage, not new bash.
-- **Human-only** marks steps that the strategy keeps for a human: ownership-changing imports and state removals, prod apply approval, key creation and custody, the prod record switch approval (the Cloudflare record switch of FR-74), every teardown, spike acceptance, phase sign-off and protected-configuration changes. An agent prepares and verifies; a human runs and approves.
-- **Conditional stories:** stories of the A1-false branch (A1 is the strategy's assumption of section 2 that no backend runs on AWS today; it is unrelated to the planning assumptions PA1 to PA5 below) (S14.11, S16.12, S11.5) and of a found store (S15.7, S32.6, S33.12) are executed only if the P0 inventory (S30.3) records them as needed; otherwise they close as not applicable with the inventory record as evidence.
+- **Human-only** marks steps that the strategy keeps for a human: ownership-changing imports and state removals, prod apply approval, key creation and custody, the first-serve approval (the Cloudflare records of FR-74), the human steps H1 to H8 of strategy 10.7, spike acceptance, phase sign-off and protected-configuration changes. An agent prepares and verifies; a human runs and approves.
+- **Superseded stories:** stories marked "(superseded (greenfield, ADR-47))" assumed a live AWS estate (zone copy, Terraform freeze, IAM, data migration, teardown). They keep their ids, carry size 0 and no dependencies, and no active story depends on them. There are no conditional stories: the A1 branches are void by the owner decision of 2026-12-12 (no production data exists).
 
 Planning assumptions:
 
@@ -39,30 +39,33 @@ Planning assumptions:
 > Planning assumption PA6 (owner principles of 2026-12-08): the five principles of the product owner (run as much as possible on GitHub, shadow canaries with automatic rollback, A/B tests with rollback, QA agents that test test and prod in shadow, the fastest website) are planned as epic E37 and as amendments of existing stories. The logic of the QA agents belongs to the team-lead plugin and is out of scope; E37 provides only the hooks. Sizes of E37 are planning values; the runner-minute price is an estimate with the cap decision left to the owner (OQ-RUNNER). The open questions of E37 carry two names: OQ-RUNNER is PRD OQ-8, OQ-SHADOWAPI is OQ-9, OQ-ABSTATS is OQ-10 and OQ-VARIANT is OQ-11 (the PRD ids are the keys). Epic E37 is written directly in this file: the generator named in the validation section is not in this repository, so a later regeneration must start from this text.
 >
 > Planning assumption PA7 (hosting round of 2026-12-12): the product owner set a hard budget of $125 a month including VAT and moved the hosting to Contabo. Epics E1 and E3 keep their story identifiers and sizes but are re-scoped (Contabo nodes, Cloudflare, R2); epics E2, E5, E29, E30, E31 and E36 amend the affected stories in place; the new epic E38 adds the stories that have no earlier home. Stories that name an AWS service of the earlier design in a legacy or teardown context (the Terraform, CloudFront, S3 and EC2 resources of the old stacks) keep it on purpose. OQ-HOST-1 and OQ-HOST-2 were decided on 2026-12-12 with the recommended options; OQ-HOST-3 and OQ-HOST-4 stay open.
+>
+> Planning assumption PA8 (greenfield round of 2026-12-12): the AWS test and prod accounts are empty and the owner decided that no production data exists (ADR-47). Twenty-two stories that assumed a live estate are superseded in place with their ids kept; the new epic E39 builds everything from empty Contabo and Cloudflare accounts with one pipeline (ADR-48).
+> The IaC tool and the state home are decided in ADR-49 only, so the stories of E39 name them through that ADR. E39 is interleaved with E1 and E3 at story level (S39.2 feeds S1.4, S3.7 and S39.7 feed each other's neighbours); the P1 critical path is now 28 engineer-days because the pipeline chain joins the Pulumi lane, and the readiness report records it.
 
 ## Epic Index
 
 | Epic | Title                                                                                                 | Owning repository          | Phase                          | Depends on                                                                                     | FRs and NFRs covered                                                                                                    | GitHub issue                                      | Stories |
 | ---- | ----------------------------------------------------------------------------------------------------- | -------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------- |
-| E0   | Kubernetes-native platform migration (tracking)                                                       | `bootstrap-infrastructure` | P0 (tracks P0 to P5)           | none                                                                                           | FR-77, FR-79, FR-80, FR-90, NFR-33                                                                                      | `VilnaCRM-Org/bootstrap-infrastructure#312`       | 13      |
+| E0   | Kubernetes-native platform migration (tracking)                                                       | `bootstrap-infrastructure` | P0 (tracks P0 to P5)           | none                                                                                           | FR-77, FR-79, FR-80, FR-90, NFR-33                                                                                      | `VilnaCRM-Org/bootstrap-infrastructure#312`       | 12      |
 | E1   | Hosting layer: one Pulumi project, k3s on three Contabo nodes and a rehearsal node                    | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E0, E30                                                                                        | FR-1 to FR-8, FR-10, FR-11, FR-23, FR-38, FR-104, NFR-2, NFR-3, NFR-10, NFR-12, NFR-13, NFR-16, NFR-23, NFR-29          | `VilnaCRM-Org/bootstrap-infrastructure#313`       | 14      |
 | E2   | In-cluster databases: CloudNativePG cluster `pg` (PostgreSQL 19), Pooler, backups, PITR               | `bootstrap-infrastructure` | P1 (stories in P1, P2, P3)     | E4, E9, E25, E31                                                                               | FR-5, FR-12 to FR-18, NFR-6, NFR-7, NFR-12, NFR-15, NFR-22                                                              | `VilnaCRM-Org/bootstrap-infrastructure#314`       | 10      |
-| E3   | Edge and DNS: Cloudflare DNS with a zero-diff copy, the tunnel path, origin certificates              | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E9, E26, E30                                                                               | FR-6, FR-19 to FR-24, FR-70 to FR-72, FR-74, FR-107, NFR-4, NFR-16                                                      | `VilnaCRM-Org/bootstrap-infrastructure#315`       | 12      |
+| E3   | Edge and DNS: fresh Cloudflare DNS, the tunnel path, origin certificates                              | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E9, E26, E30                                                                               | FR-6, FR-19 to FR-24, FR-70 to FR-72, FR-74, FR-107, NFR-4, NFR-16                                                      | `VilnaCRM-Org/bootstrap-infrastructure#315`       | 4       |
 | E4   | In-cluster platform add-ons and version-pin policy                                                    | `bootstrap-infrastructure` | P1                             | E1, E26                                                                                        | FR-7, FR-9, FR-13, FR-20, FR-24, FR-26 to FR-29, FR-37, FR-38, NFR-11 to NFR-13, NFR-19, NFR-28, NFR-29, NFR-31, NFR-32 | `VilnaCRM-Org/bootstrap-infrastructure#316`       | 11      |
 | E5   | Kafka and Valkey platform contracts: topic and envelope conventions, ACL isolation, drills            | `bootstrap-infrastructure` | P1                             | E4, E27                                                                                        | FR-29 to FR-34, NFR-8, NFR-15                                                                                           | `VilnaCRM-Org/bootstrap-infrastructure#317`       | 6       |
 | E6   | Supply chain: multi-arch publish workflow, cosign, SBOM, policy-controller, admission policies        | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E4, E37 (S37.2 feeds S6.3; see PA2)                                                            | FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14                                                              | `VilnaCRM-Org/bootstrap-infrastructure#318`       | 8       |
 | E7   | Library chart `vilna-service` and umbrella chart `vilna-platform`                                     | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E4, E6                                                                                         | FR-29, FR-31, FR-41 to FR-43, FR-48, FR-49, FR-78, NFR-5, NFR-14, NFR-24, NFR-28                                        | `VilnaCRM-Org/bootstrap-infrastructure#319`       | 13      |
 | E8   | Argo CD discovery, `deploy/prod` promotion and rollback                                               | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E6, E7, E9, E37 (S37.2 feeds S8.4; see PA2)                                                    | FR-28, FR-37, FR-44 to FR-49, FR-53, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29                                      | `VilnaCRM-Org/bootstrap-infrastructure#320`       | 11      |
-| E9   | Observability, alerting and flag guardrails                                                           | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E4, E7, E28, E37 (S37.2 feeds S9.4; see PA2)                                                   | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27                   | `VilnaCRM-Org/bootstrap-infrastructure#321`       | 12      |
+| E9   | Observability, alerting and flag guardrails                                                           | `bootstrap-infrastructure` | P2 (stories in P1, P2)         | E4, E7, E28, E37 (S37.2 feeds S9.4; see PA2)                                                   | FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27                   | `VilnaCRM-Org/bootstrap-infrastructure#321`       | 11      |
 | E10  | Local whole-product k3d and Tilt                                                                      | `bootstrap-infrastructure` | P2                             | E4, E7, E17                                                                                    | FR-55                                                                                                                   | `VilnaCRM-Org/bootstrap-infrastructure#322`       | 5       |
-| E11  | Legacy decommission and archive of five repositories                                                  | `bootstrap-infrastructure` | P5 (stories in P4, P5)         | E3, E9, E14, E15, E16, E18, E19, E22, E30                                                      | FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, FR-79, NFR-10, NFR-17                                                        | `VilnaCRM-Org/bootstrap-infrastructure#323`       | 9       |
+| E11  | Legacy close-out and archive of five repositories                                                     | `bootstrap-infrastructure` | P5 (stories in P4, P5)         | E3, E9, E14, E15, E16, E18, E19, E22, E30                                                      | FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, FR-79, NFR-10, NFR-17                                                        | `VilnaCRM-Org/bootstrap-infrastructure#323`       | 5       |
 | E12  | Deploy contract in the Rust template                                                                  | `rust-service-template`    | P2 (stories in P1, P2)         | E5, E6, E7, E8                                                                                 | FR-32, FR-63, FR-81, FR-92, NFR-28                                                                                      | `VilnaCRM-Org/rust-service-template#13`           | 12      |
 | E13  | Deploy contract in the PHP template and shared Kafka Messenger transport                              | `php-service-template`     | P3                             | E5, E6, E7, E12, E36                                                                           | FR-32, FR-64, FR-81, FR-92, NFR-28                                                                                      | `VilnaCRM-Org/php-service-template#205`           | 7       |
-| E14  | Run user-service on Kubernetes                                                                        | `user-service`             | P3                             | E2, E8, E9, E13, E16, E28, E33, E36                                                            | FR-54, FR-58, FR-66, FR-73, FR-75, FR-81, FR-84, FR-85, FR-92, NFR-21                                                   | `VilnaCRM-Org/user-service#573`                   | 18      |
-| E15  | Run core-service on Kubernetes (after its security blockers)                                          | `core-service`             | P3                             | E13, E14, E32, E34, E36                                                                        | FR-54, FR-59, FR-67, FR-73, FR-75, FR-81, FR-92, NFR-21                                                                 | `VilnaCRM-Org/core-service#401`                   | 9       |
-| E16  | Run api-gateway-service on Kubernetes                                                                 | `api-gateway-service`      | P2 (stories in P2, P3)         | E2, E3, E5, E6, E7, E26, E36                                                                   | FR-21, FR-49, FR-57, FR-73, FR-81, FR-84, FR-85, FR-92, NFR-5, NFR-21                                                   | `VilnaCRM-Org/api-gateway-service#29`             | 18      |
+| E14  | Run user-service on Kubernetes                                                                        | `user-service`             | P3                             | E2, E8, E9, E13, E16, E28, E33, E36                                                            | FR-54, FR-58, FR-66, FR-73, FR-75, FR-81, FR-84, FR-85, FR-92, NFR-21                                                   | `VilnaCRM-Org/user-service#573`                   | 17      |
+| E15  | Run core-service on Kubernetes (after its security blockers)                                          | `core-service`             | P3                             | E13, E14, E32, E34, E36                                                                        | FR-54, FR-59, FR-67, FR-73, FR-75, FR-81, FR-92, NFR-21                                                                 | `VilnaCRM-Org/core-service#401`                   | 8       |
+| E16  | Run api-gateway-service on Kubernetes                                                                 | `api-gateway-service`      | P2 (stories in P2, P3)         | E2, E3, E5, E6, E7, E26, E36                                                                   | FR-21, FR-49, FR-57, FR-73, FR-81, FR-84, FR-85, FR-92, NFR-5, NFR-21                                                   | `VilnaCRM-Org/api-gateway-service#29`             | 17      |
 | E17  | Move notification-service onto the library chart and Rollouts                                         | `notification-service`     | P2                             | E5, E6, E7, E8, E12, E16, E36                                                                  | FR-25, FR-43, FR-56, FR-81, FR-92, NFR-5, NFR-21                                                                        | `not yet opened - coordinate with owning session` | 10      |
-| E18  | Serve crm from Kubernetes with static-web-server                                                      | `crm`                      | P4                             | E3, E7, E8, E14, E24, E28, E36                                                                 | FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91                                                           | `VilnaCRM-Org/crm#417`                            | 12      |
+| E18  | Serve crm from Kubernetes with static-web-server                                                      | `crm`                      | P4                             | E3, E7, E8, E14, E24, E28, E36                                                                 | FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91                                                           | `VilnaCRM-Org/crm#417`                            | 11      |
 | E19  | Serve website from Kubernetes with static-web-server                                                  | `website`                  | P4 (stories in P3, P4, P5)     | E3, E7, E18, E36                                                                               | FR-22, FR-54, FR-61, FR-74, FR-81, FR-83, FR-90, FR-91                                                                  | `VilnaCRM-Org/website#546`                        | 14      |
 | E20  | Sign ui-toolkit releases and automate consumer bumps                                                  | `ui-toolkit`               | P4                             | E6, E8                                                                                         | FR-62                                                                                                                   | `VilnaCRM-Org/ui-toolkit#211`                     | 4       |
 | E21  | P0 spike: Doctrine ORM on PostgreSQL                                                                  | `bootstrap-infrastructure` | P0                             | E0, E25                                                                                        | FR-14, FR-65, FR-80                                                                                                     | `VilnaCRM-Org/bootstrap-infrastructure#324`       | 6       |
@@ -74,17 +77,18 @@ Planning assumptions:
 | E27  | Kafka chart (plain StatefulSet) and `kafka-provision` Job                                             | `bootstrap-infrastructure` | P1                             | E4, E7                                                                                         | FR-30, FR-31, FR-33, NFR-8, NFR-15, NFR-32                                                                              | `VilnaCRM-Org/bootstrap-infrastructure#330`       | 5       |
 | E28  | P0 spike: GO Feature Flag and flags in the services                                                   | `bootstrap-infrastructure` | P0                             | E0                                                                                             | FR-52, FR-53, FR-80                                                                                                     | `VilnaCRM-Org/bootstrap-infrastructure#331`       | 5       |
 | E29  | k3s operations                                                                                        | `bootstrap-infrastructure` | P1 (stories in P1, P2)         | E1, E2, E4, E27                                                                                | FR-2, FR-8 to FR-11, FR-33, NFR-2, NFR-3, NFR-9, NFR-30                                                                 | `VilnaCRM-Org/bootstrap-infrastructure#332`       | 8       |
-| E30  | P0 inventory and cost baseline                                                                        | `bootstrap-infrastructure` | P0                             | E0, E25                                                                                        | FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23                                                                               | `VilnaCRM-Org/bootstrap-infrastructure#333`       | 6       |
+| E30  | P0 no-data record and cost baseline                                                                   | `bootstrap-infrastructure` | P0                             | E0, E25                                                                                        | FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23                                                                               | `VilnaCRM-Org/bootstrap-infrastructure#333`       | 4       |
 | E31  | P0 spike: pgBackRest CNPG-I plugin                                                                    | `bootstrap-infrastructure` | P0                             | E25                                                                                            | FR-15, FR-80, NFR-6, NFR-32                                                                                             | `VilnaCRM-Org/bootstrap-infrastructure#334`       | 5       |
-| E32  | Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL                                     | `core-service`             | P3                             | E21, E25, E34                                                                                  | FR-18, FR-67, FR-73                                                                                                     | `VilnaCRM-Org/core-service#398`                   | 6       |
-| E33  | Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL                                     | `user-service`             | P3                             | E21, E25, E30                                                                                  | FR-66, FR-73                                                                                                            | `VilnaCRM-Org/user-service#572`                   | 12      |
+| E32  | Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL                                     | `core-service`             | P3                             | E21, E25, E34                                                                                  | FR-18, FR-67, FR-73                                                                                                     | `VilnaCRM-Org/core-service#398`                   | 5       |
+| E33  | Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL                                     | `user-service`             | P3                             | E21, E25, E30                                                                                  | FR-66, FR-73                                                                                                            | `VilnaCRM-Org/user-service#572`                   | 11      |
 | E34  | Shard-ready rules and Citus CI guard                                                                  | `core-service`             | P3                             | E16, E21                                                                                       | FR-18, FR-67, NFR-22                                                                                                    | `VilnaCRM-Org/core-service#399`                   | 4       |
 | E35  | core-service roadmap: nested and dynamic per-tenant fields                                            | `core-service`             | roadmap                        | E32, E34                                                                                       | FR-68, NFR-22                                                                                                           | `VilnaCRM-Org/core-service#400`                   | 4       |
 | E36  | Capability parity with the legacy infrastructure                                                      | `bootstrap-infrastructure` | P2 (stories in P1, P2, P3, P4) | E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E30, E38 (interleaved with E12, E18 and E19; see PA2) | FR-24, FR-81 to FR-92, NFR-33 to NFR-35                                                                                 | `not yet opened - a maintainer opens it`          | 44      |
 | E37  | Owner principles: shadow canary, GitHub-first verification, experiments and QA hooks                  | `bootstrap-infrastructure` | P2 (stories in P1, P2, P3, P4) | E0, E3, E4, E7, E8, E9, E14, E16, E17, E18, E19, E26, E28 (interleaved with E36; see PA2)      | FR-93 to FR-103, FR-107, NFR-36 to NFR-38                                                                               | `not yet opened - a maintainer opens it`          | 22      |
 | E38  | Hosting on Contabo: provider guards, Cloudflare path, R2 backups, rehearsal node and acceptance tests | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E0, E1, E2, E3, E4, E5, E22, E27, E29, E30                                                     | FR-104 to FR-112, NFR-39 to NFR-42                                                                                      | `not yet opened - a maintainer opens it`          | 12      |
+| E39  | Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster        | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)                          | FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, NFR-10, NFR-16 through the amended stories)                        | `not yet opened - a maintainer opens it`          | 14      |
 
-Totals: 39 epics, 393 stories, 969 planned engineer-days (the hosting round adds E38 with 12 stories and 30 engineer-days; the amended stories of E1, E3, E29, E30, E31 and E36 keep their sizes).
+Totals: 40 epics, 407 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 385 active stories, 949 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
 
 ## Dependency Graph and Critical Paths
 
@@ -99,13 +103,13 @@ flowchart LR
     E25["E25 spike: CloudNativePG cluster pg on PostgreSQ..."]
     E26["E26 spike: edge gateway"]
     E28["E28 spike: GO Feature Flag and flags in the serv..."]
-    E30["E30 P0 inventory and cost baseline"]
+    E30["E30 P0 no-data record and cost baseline"]
     E31["E31 spike: pgBackRest CNPG-I plugin"]
   end
   subgraph P1G["P1"]
-    E1["E1 AWS layer: one Pulumi project, k3s test and ..."]
+    E1["E1 Hosting layer: one Pulumi project, k3s on Contabo..."]
     E2["E2 In-cluster databases"]
-    E3["E3 Edge and DNS: Route53 zone import with zero ..."]
+    E3["E3 Edge and DNS: fresh Cloudflare DNS, tunnel path..."]
     E4["E4 In-cluster platform add-ons and version-pin ..."]
     E5["E5 Kafka and Valkey platform contracts"]
     E6["E6 Supply chain: multi-arch publish workflow, c..."]
@@ -125,6 +129,7 @@ flowchart LR
     E36["E36 Capability parity with the legacy infrastructure"]
     E37["E37 Owner principles: shadow canary, GitHub-fi..."]
     E38["E38 Hosting on Contabo: guards, Cloudflare, R2, rehearsal"]
+    E39["E39 Greenfield build: one pipeline from empty accounts"]
   end
   subgraph P3G["P3"]
     E13["E13 Deploy contract in the PHP template and shar..."]
@@ -140,7 +145,7 @@ flowchart LR
     E20["E20 Sign ui-toolkit releases and automate consum..."]
   end
   subgraph P5G["P5"]
-    E11["E11 Legacy decommission and archive of five repo..."]
+    E11["E11 Legacy close-out and archive of five repo..."]
   end
   subgraph ROADMAPG["roadmap"]
     E35["E35 core-service roadmap"]
@@ -222,6 +227,20 @@ flowchart LR
   E22 --> E38
   E29 --> E38
   E30 --> E38
+  E38 --> E39
+  E14 --> E39
+  E22 --> E39
+  E30 --> E39
+  E36 --> E39
+  E39 -.->|S39.2 feeds S1.4| E1
+  E39 -.->|S39.6 feeds S1.14| E1
+  E39 -.->|S39.7 feeds S3.7| E3
+  E3 -.->|S3.7 feeds S39.8| E39
+  E1 -.->|S1.4 feeds S39.6| E39
+  E39 -.->|S39.12 feeds S18.6| E18
+  E39 -.->|S39.12 feeds S19.6| E19
+  E39 -.->|S39.7 feeds S36.12| E36
+  E39 -.->|S39.7 feeds S0.9| E0
   E38 -.->|S38.10 feeds S36.44| E36
   E38 -.->|S38.10 feeds S0.9| E0
   E8 --> E37
@@ -241,15 +260,15 @@ flowchart LR
 
 Critical path per phase (longest chain of dependent stories inside the phase, by planned engineer-days, computed from the story dependencies):
 
-| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                                                                                                               |
-| ------- | ------------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| P0      | 2 weeks                              | 12                            | S0.3 > S0.5 > S0.6 > S0.7                                                                                                                                           |
-| P1      | 3 weeks                              | 19                            | S4.1 > S7.1 > S27.1 > S27.2 > S27.3 > S27.4 > S23.2 > S0.9                                                                                                          |
-| P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10 (a second chain of equal length runs through E37: S9.4 > S9.7 > S37.13 > S37.12 > S37.21 > S0.10) |
-| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                                                                             |
-| P4      | 2 weeks plus a 14-day soak           | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12                                                                                                               |
-| P5      | 2 to 3 weeks, overlapping the soak   | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                                                                       |
-| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                                                                       |
+| Phase   | Calendar window (strategy section 8) | Critical path (engineer-days) | Chain                                                                                                                 |
+| ------- | ------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| P0      | 2 weeks                              | 12                            | S0.3 > S0.5 > S0.6 > S0.7                                                                                             |
+| P1      | 3 weeks                              | 28                            | S1.1 > S1.2 > S1.3 > S1.4 > S1.5 > S1.6 > S1.8 > S1.7 > S1.11 > S39.6 > S39.7 > S3.7 > S39.8 > S39.10 > S39.11 > S0.9 |
+| P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10                                                     |
+| P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                               |
+| P4      | about 2 weeks plus a 7-day window    | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12 (another chain of equal length exists)                          |
+| P5      | 1 week, GitHub side only             | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                         |
+| roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                         |
 
 A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
 
@@ -267,7 +286,7 @@ Capacity delta (decided by the product owner on 2026-12-06): the gateway slices 
 - **Depends on:** none
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#312`
 - **FR and NFR coverage:** FR-77, FR-79, FR-80, FR-90, NFR-33, FR-110
-- **Stories:** 13 (23 planned engineer-days)
+- **Stories:** 12 active, 1 superseded (21 planned engineer-days)
 - **Decision:** PR-1 (decided 2026-12-07): the product owner requires the Kubernetes platform to give the same or better capabilities than the AWS infrastructure it replaces. Epic E36, the service parity stories of E12 to E19 and `parity-matrix.md` are tracked here, every phase exit record names the parity stories of its phase (S0.1, S0.8, S0.9 to S0.12), and S0.13 is the parity sign-off.
 - **Decision:** C-1 (decided 2026-12-06): rust-service-template owns the Rust provider slice of S28.3 through the S12.9 seam, so every Rust service inherits it; S0.1 records it.
 
@@ -325,23 +344,22 @@ As a platform maintainer, I want the four unread backlogs triaged with the KEEP,
 
 **Traces:** FR-77
 
-### S0.4 Backups taken and verified restorable
+### S0.4 Backups taken and verified restorable (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a human verifies the restore and signs the record)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 0 days · **Human-only:** no
 
-As a product owner, I want state, zone and IAM backups taken before any change and one restore of each verified, so that every later ownership change has a known way back.
+As a platform maintainer, I note that this story is superseded: no backups of a live estate exist to verify, because the accounts are empty; the first backups are those of the new platform (E22, S39.13).
 
 **Acceptance criteria:**
 
-- **Given** the legacy stacks, **When** backups run (Terraform state copies, Pulumi stack exports, Route53 zone export, IAM credential report), **Then** each artefact exists in the locked R2 bucket `legacy-backups-locked` with a checksum
-- **Given** P0 has no Pulumi project yet, **When** the backups start, **Then** a human has made the bucket `legacy-backups-locked` with bucket lock (1-year retention) and a P0-only R2 token scoped to it in the Cloudflare dashboard, and S1.5 later imports the bucket with `protect` (no second bucket is created)
-- **Given** a backup artefact, **When** a restore check runs on a scratch copy, **Then** it restores, and a corrupt or empty artefact fails the check and blocks the P0 exit
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Restore check script plus recorded evidence
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S30.1
+**Depends on:** none
 
-**Traces:** FR-80, NFR-10
+**Traces:** FR-80, NFR-10 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S0.5 Merge the MERGE-FIRST pull requests one at a time
 
@@ -364,12 +382,12 @@ As a platform maintainer, I want the MERGE-FIRST pull requests merged serially b
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 5 days · **Human-only:** yes (closures and moves are approved per repository; notification-service items only with the owning session)
 
-As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or kept after the A1 decision, so that the real remaining work is visible and no closure precedes the inventory.
+As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or kept after the greenfield decision (no inventory), so that the real remaining work is visible and no closure precedes the no-data record.
 
 **Acceptance criteria:**
 
-- **Given** a recorded A1 decision per service, **When** clean-up of one repository starts, **Then** each closing comment links the strategy section and the epic
-- **Given** items that describe ECS, DocumentDB, SQS or VPC peering, **When** A1 is not yet recorded, **Then** they stay open, and the VPC-peering part of #83 closes only after A1
+- **Given** the no-data record of S30.3, **When** clean-up of one repository starts, **Then** each closing comment links the strategy section and the epic
+- **Given** items that describe ECS, DocumentDB, SQS or VPC peering, **When** the no-data record is not yet written, **Then** they stay open, and they close as obsolete (ADR-47) once it exists
 - **Given** the finished clean-up, **When** the counts are compared with section 9.2, **Then** the six infrastructure repositories reconcile or the delta is explained in the tracker
 - **Given** the legacy gateway infrastructure repository, **When** the clean-up starts, **Then** it targets `api-gateway-infrastructure` (it exists; IR-25 resolved)
 
@@ -383,17 +401,17 @@ As a platform maintainer, I want the legacy backlogs rewritten, moved, closed or
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P0 exit record with A1 per service, spike results and fallbacks, the ledger, restorable backups and App permissions, so that P1 starts only when the exit criteria of section 8 are met.
+As a product owner, I want a P0 exit record with the human steps done or scheduled, the no-data record, spike results and fallbacks, the ledger with no AWS line and App permissions, so that P1 starts only when the exit criteria of section 8 are met.
 
 **Acceptance criteria:**
 
-- **Given** the spike records of E21, E25, E26, E28 and E31, the A1 record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, node plan, Contabo provider guards) and attaches the evidence
-- **Given** a missing exit item (for example the ledger over the $125 cap per month including VAT, outside the legacy overlap), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
+- **Given** the spike records of E21, E25, E26, E28 and E31, the state spike of S39.4, the mail spike of S39.5, the no-data record and the ledger, **When** the exit review runs, **Then** the record lists the chosen fallbacks (ORM estimates, Pooler settings, pgBackRest or Barman, edge, flag providers, node plan, Contabo provider guards, state home, mail relay) and attaches the evidence
+- **Given** a missing exit item (for example the ledger over the $125 cap per month including VAT, or no owner and date for the name-server move), **When** the review runs, **Then** P1 is not started and the item is raised to the product owner
 - **Given** the repository bundles report sizes above the org estimates (E12, E16, E18, E19, E32, E33), **When** the exit review runs, **Then** the product owner is shown the reconciled totals and decides scope or schedule (IR-16 and IR-17)
 
 **Verification:** Exit checklist review; evidence links resolve
 
-**Depends on:** S0.2, S0.4, S0.6, S21.6, S25.6, S26.5, S28.5, S30.6, S31.5, S24.1, S38.1, S38.2
+**Depends on:** S0.2, S0.6, S21.6, S25.6, S26.5, S28.5, S30.6, S31.5, S24.1, S38.1, S38.2, S39.1, S39.2, S39.3, S39.4, S39.5
 
 **Traces:** FR-80, FR-79
 
@@ -423,14 +441,14 @@ As a product owner, I want a P1 exit record with the evidence of every P1 exit c
 
 **Acceptance criteria:**
 
-- **Given** the evidence of S2.8, S5.4, S23.2, S29.2, S29.4, S6.4, S8.9, S3.4, S3.6, S3.10 and the first-week acceptance tests of S38.10, **When** the exit review runs, **Then** each P1 exit criterion links its record, and the test cluster shows 72 consecutive hours with every Application Healthy and no firing critical alert
+- **Given** the evidence of S2.8, S5.4, S23.2, S29.2, S29.4, S6.4, S8.9, S3.10, S39.7, S39.10, S39.11, S39.12 and the first-week acceptance tests of S38.10, **When** the exit review runs, **Then** each P1 exit criterion links its record, and the test cluster shows 72 consecutive hours with every Application Healthy and no firing critical alert
 - **Given** a criterion without evidence or a health gap inside the 72 hours, **When** the gate script of S0.8 runs, **Then** it exits non-zero, P2 stories stay blocked and the item is raised to the product owner
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
 - **Given** the first-week acceptance tests of S38.10, **When** the exit review runs, **Then** a failed test blocks the P1 exit and keeps the servers on the monthly term
 
 **Verification:** Gate script of S0.8; exit checklist review; evidence links resolve
 
-**Depends on:** S0.8, S2.8, S5.4, S23.1, S23.2, S29.2, S29.4, S6.4, S8.9, S3.4, S3.6, S3.10, S36.9, S36.26, S36.27, S36.31, S38.10
+**Depends on:** S0.8, S2.8, S5.4, S23.1, S23.2, S29.2, S29.4, S6.4, S8.9, S3.10, S36.9, S36.26, S36.27, S36.31, S38.10, S39.7, S39.10, S39.11, S39.12
 
 **Traces:** FR-80, FR-110
 
@@ -457,12 +475,12 @@ As a product owner, I want a P2 exit record covering git-only promotion of both 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P3 exit record covering green end-to-end suites in test, dark promotion of both PHP services, load, soak and memory within budget, both ORM moves with their data-migration evidence, the Citus guard, no SQS, EMF or AWS SDK left, egress tests, and the absence of temporary restore roles and Jobs, so that P4 and P5 start only on evidence.
+As a product owner, I want a P3 exit record covering green end-to-end suites in test, dark promotion of both PHP services, load, soak and memory within budget, both ORM moves on empty databases, the Citus guard, no SQS, EMF or AWS SDK left, egress tests, and the absence of temporary restore roles and Jobs, so that P4 and P5 start only on evidence.
 
 **Acceptance criteria:**
 
 - **Given** the evidence of S14.13, S15.8, S33.10, S32.4, S34.3, S14.5, S15.4, S22.3 and S2.9, **When** the exit review runs, **Then** each P3 exit criterion links its record, including the ledger checkpoint
-- **Given** a temporary restore role, Job or dump prefix still present after an A1-false switch, **When** the absence check runs, **Then** P4 and P5 stay blocked until it is removed
+- **Given** a temporary role or Job of a test rehearsal still present at the P3 exit, **When** the absence check runs, **Then** P4 and P5 stay blocked until it is removed
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
 
 **Verification:** Gate script of S0.8; absence check; exit checklist review
@@ -471,21 +489,21 @@ As a product owner, I want a P3 exit record covering green end-to-end suites in 
 
 **Traces:** FR-80, FR-79
 
-### S0.12 P4 exit record after the 14-day soak
+### S0.12 P4 exit record after the 7-day observation window
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (phase approval and exit sign-off)
 
-As a product owner, I want a P4 exit record that shows 14 days without an SLO breach after the website record switch at Cloudflare and the test-zone rehearsals of both switches, so that the day-14 teardown of S11.3 runs only after a clean soak.
+As a product owner, I want a P4 exit record that shows 7 days without an SLO breach after the first serve of crm and website, so that the programme closes only after a clean observation window (not a rollback guard: nothing old exists to roll back to).
 
 **Acceptance criteria:**
 
-- **Given** both switches and the soak window, **When** day 14 after the last switch passes with no SLO breach, **Then** the record is signed and S11.3 may start
-- **Given** an SLO breach inside the soak, **When** it is recorded, **Then** the soak restarts after the fix or rollback and S11.3 stays blocked
+- **Given** the first serve of both sites and the observation window, **When** day 7 after the last first serve passes with no SLO breach, **Then** the record is signed and S11.4 may start
+- **Given** an SLO breach inside the window, **When** it is recorded, **Then** the window restarts after the fix or the Rollouts abort and S11.4 stays blocked
 - **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
 
-**Verification:** Probe and burn-rate alert history for the soak window; exit checklist review
+**Verification:** Probe and burn-rate alert history for the observation window; exit checklist review
 
-**Depends on:** S0.11, S18.5, S18.6, S19.6, S36.5, S36.20, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.10, S19.11, S19.12, S19.13
+**Depends on:** S0.11, S18.6, S19.6, S36.5, S36.20, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S19.10, S19.11, S19.12, S19.13
 
 **Traces:** FR-80
 
@@ -498,8 +516,8 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 **Acceptance criteria:**
 
 - **Given** a matrix row that is weaker and has no merged story or signed exception, **When** the sign-off is prepared, **Then** it is blocked
-- **Given** the 16 rows of section 13 of the matrix (owner principles), **When** the matrix check runs, **Then** each names a merged story of E37
-- **Given** PM-199 to PM-201 (GuardDuty, Security Hub, AWS Config retired in P5), **When** the sign-off is prepared, **Then** the three losses are listed as accepted exceptions for the owner's signature and are not counted as parity
+- **Given** the 16 rows of section 13 of the matrix (owner principles) and the 6 rows of section 14 (greenfield), **When** the matrix check runs, **Then** each names a merged story of E37 or E39
+- **Given** PM-199 to PM-201 (GuardDuty, Security Hub, AWS Config, void with the empty accounts) and the greenfield exceptions PM-63, PM-179, PM-184, PM-192, PM-215, PM-275 and PM-277, **When** the sign-off is prepared, **Then** the losses are listed as accepted exceptions for the owner's signature and are not counted as parity
 - **Given** every row closed, **When** the owner signs, **Then** the record is stored in the repository
 
 **Tasks:**
@@ -516,7 +534,7 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 
 ## Epic E1: Hosting layer: one Pulumi project, k3s on three Contabo nodes and a rehearsal node
 
-**Goal:** Create the `pulumi/clusters` project with the `main` and `rehearsal` stacks (three Contabo Cloud VPS 8 NVMe nodes in the EU region and one in a second region, firewall, WireGuard, cloud-init with pinned k3s, R2 buckets, the remaining AWS resources) behind CrossGuard and the existing `/pulumi` plan and apply controller, and the idempotent first-boot script that hands the cluster to Argo CD. Amended on 2026-12-12 (hosting round): this epic replaces the earlier AWS design of the same stories (ADR-41, ADR-42).
+**Goal:** Create the `pulumi/clusters` project with the `main` and `rehearsal` stacks (three Contabo Cloud VPS 8 NVMe nodes in the EU region and one in a second region, firewall, WireGuard, cloud-init with pinned k3s, R2 buckets, no AWS resource) behind CrossGuard and the existing `/pulumi` plan and apply controller, and the idempotent first-boot script that hands the cluster to Argo CD. Amended on 2026-12-12 (hosting round): this epic replaces the earlier AWS design of the same stories (ADR-41, ADR-42). Amended on 2026-12-12 (greenfield round): the state home is that of ADR-49 and the stack is built by the pipeline of E39 from empty accounts (ADR-47).
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** none
@@ -524,13 +542,14 @@ As a product owner, I want every row of `parity-matrix.md` closed (better, parit
 - **Depends on:** E0, E30
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#313`
 - **FR and NFR coverage:** FR-1 to FR-8, FR-10, FR-11, FR-23, FR-38, FR-104, NFR-2, NFR-3, NFR-10, NFR-12, NFR-13, NFR-16, NFR-23, NFR-29
-- **Stories:** 14 (23 planned engineer-days)
+- **Stories:** 14 active (23 planned engineer-days)
 
 ### S1.1 Pulumi project `pulumi/clusters` skeleton
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a platform maintainer, I want a Python Pulumi project `pulumi/clusters` with `main` and `rehearsal` stacks, the Contabo (through the Terraform bridge), Cloudflare, GitHub and AWS providers pinned exactly, shared components and the tag contract, so that every later hosting story has one place to land and CI can preview it without live credentials.
+As a platform maintainer, I want a Python Pulumi project `pulumi/clusters` with `main` and `rehearsal` stacks, the Contabo (through the Terraform bridge), Cloudflare and GitHub providers pinned exactly (no AWS provider), shared components and the tag contract, so that every later hosting story has one place to land and CI can preview it without live credentials;
+the state home is the one of ADR-49.
 
 **Acceptance criteria:**
 
@@ -579,38 +598,38 @@ As a security reviewer, I want the Contabo firewall resource and an `nftables` p
 
 **Traces:** FR-3, NFR-13, NFR-16
 
-### S1.4 Credentials: Cloudflare, R2, Contabo API and the AWS remainder
+### S1.4 Credentials: Cloudflare, R2, Contabo API and the state token
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a security reviewer, I want a Cloudflare API token scoped to the zone, the tunnel and R2, R2 access keys per cluster and purpose, the Contabo API client credentials held as a Pulumi secret and OIDC roles for the remaining AWS resources, so that no application service has cloud access and no plaintext key is in state.
+As a security reviewer, I want a Cloudflare API token scoped to the zone, the tunnel and R2, R2 access keys per cluster and purpose, and the Contabo API client credentials and the owner's state token held in GitHub environment secrets (ADR-49), so that no application service has cloud access, no plaintext key is in state and no AWS credential exists.
 
 **Acceptance criteria:**
 
-- **Given** the token and role policies, **When** the review script lists the grants, **Then** they equal the list of FR-5 exactly
+- **Given** the token policies, **When** the review script lists the grants, **Then** they equal the list of FR-5 exactly
 - **Given** the Pulumi state export, **When** it is scanned, **Then** it contains no plaintext key material
-- **Given** the manual steps (Contabo account, payment and API credentials; Cloudflare account and token), **When** the runbook is read, **Then** each has an owner and a recorded date
+- **Given** the human steps H1 to H3 (Contabo account, payment and API credentials; Cloudflare account and token; the Pulumi account token), **When** the runbook is read, **Then** each has an owner and a recorded date
 
 **Verification:** Policy diff test; state-export scan
 
-**Depends on:** S1.3
+**Depends on:** S1.3, S39.2
 
 **Traces:** FR-5, NFR-16
 
-### S1.5 R2 buckets, protection and the state bucket
+### S1.5 R2 buckets and protection
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a platform maintainer, I want the R2 buckets (`backups-etcd` and `backups-pg`, their `-rehearsal` twins, a locked `log-archive` bucket, a locked `backups-copy-locked` bucket for the 30-day copy, and the import of the locked `legacy-backups-locked` bucket made by hand in S0.4), a one-year retention for copied Terraform state, `protect` and `retainOnDelete` on servers, zones, buckets
-and SES identities and the retained Pulumi state bucket, so that data survives an accidental stack change.
+As a platform maintainer, I want the R2 buckets (`backups-etcd` and `backups-pg`, their `-rehearsal` twins, a locked `log-archive` bucket, a locked `backups-copy-locked` bucket for the 30-day copy, `pulumi-state-backup` for the scheduled stack export and a locked `key-escrow` bucket), and `protect` and `retainOnDelete` on servers, zones and buckets,
+so that data survives an accidental stack change.
 
 **Acceptance criteria:**
 
-- **Given** a server, bucket, zone or SES identity, **When** the preview runs, **Then** each carries `protect` and `retainOnDelete`
+- **Given** a server, bucket or zone, **When** the preview runs, **Then** each carries `protect` and `retainOnDelete`
 - **Given** a PR that replaces a protected resource, **When** the policy pack runs, **Then** the preview fails
-- **Given** the hand-made bucket `legacy-backups-locked` of S0.4, **When** it is imported, **Then** the import preview shows zero changes with `protect` set, a restore check still passes, and the P0-only R2 token is revoked and recorded
+- **Given** the locked buckets `backups-copy-locked` and `key-escrow`, **When** the preview runs, **Then** each carries bucket lock and `protect`, and no P0-only token exists (S0.4 is superseded, greenfield, ADR-47)
 
-**Verification:** Policy-pack tests; preview with a forced replace fixture; import record
+**Verification:** Policy-pack tests; preview with a forced replace fixture; bucket-lock check
 
 **Depends on:** S1.4
 
@@ -661,11 +680,15 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 
 - **Given** a fresh node, **When** the script runs twice, **Then** the second run changes nothing and the root Application is Healthy
 - **Given** the sealing key differing from the installed key, **When** the script verifies, **Then** it stops with an error and applies nothing further
-- **Given** the user data, **When** it is scanned, **Then** it holds no plaintext secret
+- **Given** the user data, **When** it is scanned, **Then** it holds no plaintext secret, only a presigned R2 URL that expires within 1 hour and points to a per-node bootstrap object that the first-boot script deletes
+- **Given** the first server reinstalled, **When** cloud-init runs, **Then** it joins the existing cluster with `--server` and the current cluster version, and never runs `--cluster-init`
+- **Given** a change of the user data or the image id in code, **When** the preview runs, **Then** no server is replaced (`ignoreChanges` on `userData` and `imageId`) and upgrades go only through the system-upgrade-controller
+- **Given** a reinstall after the first boot, **When** the reinstall script runs, **Then** it mints a new URL and bootstrap object and the node joins with the current version
+- **Given** the rehearsal node reinstalled, **When** the reinstall script runs, **Then** it starts a new one-node cluster and does not try to join
 
 **Verification:** Script unit tests (Python helper, 100 percent branch coverage); rebuild of the rehearsal cluster
 
-**Depends on:** S1.6, S1.9, S4.2
+**Depends on:** S1.6, S1.9, S4.2, S38.1
 
 **Traces:** FR-7, FR-8, NFR-12
 
@@ -689,9 +712,9 @@ As a product owner, I want one bring-your-own sealing key per cluster generated 
 
 ### S1.10 Plan and apply through `/pulumi main` and `/pulumi rehearsal`
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (`main` apply approval in the `prod` environment)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (`main` apply approval in the `infra-main` environment)
 
-As a release manager, I want infrastructure changes to flow through the existing plan and apply controller, `rehearsal` on merge and `main` after human approval in the `prod` environment, so that no human runs `pulumi up` in CI.
+As a release manager, I want infrastructure changes to flow through the existing plan and apply controller, `rehearsal` on merge and `main` after human approval in the `infra-main` environment, so that no human runs `pulumi up` in CI.
 
 **Acceptance criteria:**
 
@@ -721,21 +744,21 @@ As an SRE, I want stack outputs for the tunnel and the Better Stack and k6 probe
 
 **Traces:** FR-23, FR-54
 
-### S1.12 Grow-rule dry run and the AWS remainder audit
+### S1.12 Grow-rule dry run and the no-AWS audit
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want the add, remove and move paths of a fourth main node (or a move to Cloud VPS 12) drilled in a k3d cluster and on the rehearsal node, never by ordering and cancelling Contabo servers (a cancelled VPS bills to the end of its term and a destroy can return 422, R59), and an audit of the AWS resource types against the remainder of ADR-41, so that capacity can grow without redesign and the AWS surface stays at SES and the state bucket.
+As an SRE, I want the add, remove and move paths of a fourth main node (or a move to Cloud VPS 12) drilled in a k3d cluster and on the rehearsal node, never by ordering and cancelling Contabo servers (a cancelled VPS bills to the end of its term and a destroy can return 422, R59), and an audit that no AWS provider or resource type exists in the projects, so that capacity can grow without redesign and the AWS surface stays at nothing (ADR-47).
 
 **Acceptance criteria:**
 
 - **Given** a k3d cluster built from the same join template and the grow flag, **When** a node is added and removed, **Then** it joins with the existing token and leaves cleanly, and the firewall peer list changes in the Pulumi preview
-- **Given** the rehearsal node, **When** its server is reinstalled and rejoined, **Then** the join path of the default image and cloud-init works without a new order or a cancellation; a real fourth VPS is ordered only when the grow rule triggers
-- **Given** an AWS resource type outside the remainder, **When** the audit runs, **Then** it is reported and the PR check fails
+- **Given** the rehearsal node, **When** its server is reinstalled through the reinstall script and rejoined, **Then** the join path of the default image and cloud-init works without a new order or a cancellation; a real fourth VPS is ordered only when the grow rule triggers
+- **Given** any AWS provider or resource type in a project, **When** the audit runs, **Then** it is reported and the PR check fails
 
 **Verification:** Dry run in k3d and on the rehearsal node; audit script tests
 
-**Depends on:** S1.11, S30.6, S3.7, S36.13
+**Depends on:** S1.11, S30.6, S3.7, S36.13, S39.8
 
 **Traces:** FR-11, FR-6, NFR-41
 
@@ -743,11 +766,11 @@ As an SRE, I want the add, remove and move paths of a fourth main node (or a mov
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want a rehearsal that rebuilds a cluster from git and R2 in k3d and on the rehearsal node after a reinstall of its image (no new order and no cancellation, R59), so that the loss of the cluster has a measured recovery time.
+As an SRE, I want a rehearsal that rebuilds a cluster from git and R2 in k3d and on the rehearsal node after a reinstall of its image through the reinstall script (no new order and no cancellation, R59), so that the loss of the cluster has a measured recovery time.
 
 **Acceptance criteria:**
 
-- **Given** the rehearsal stack, **When** it is rebuilt from a reinstalled node (and in k3d), **Then** Argo CD syncs the platform and the PITR restore completes, and the elapsed time is recorded (input to NFR-40)
+- **Given** the rehearsal stack, **When** it is rebuilt from a reinstalled node (a new one-node cluster started by the reinstall script from the latest etcd snapshot or from git, not a join) and in k3d, **Then** Argo CD syncs the platform and the PITR restore completes, and the elapsed time is recorded (input to NFR-40)
 - **Given** the sealing key absent, **When** the rebuild starts, **Then** the first-boot script fails early, never half-applying
 - **Given** a rehearsal node that was reinstalled, **When** the rebuild ends, **Then** the weekly copy of the R2 backups (OQ-HOST-2) is re-created and the next weekly job is checked
 
@@ -757,20 +780,20 @@ As an SRE, I want a rehearsal that rebuilds a cluster from git and R2 in k3d and
 
 **Traces:** NFR-3, NFR-12
 
-### S1.14 Pulumi state restore drill and Terraform state copy
+### S1.14 State export restore drill
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want a monthly restore drill of Pulumi state by `pulumi stack import` into a scratch stack, and the copy of Terraform state files to a locked R2 bucket, so that state is restorable before any backend is deleted.
+As an SRE, I want a monthly drill that imports the age-encrypted stack export from the R2 bucket `pulumi-state-backup` into a self-managed file or R2 backend with a passphrase secrets provider, never into a Pulumi Cloud scratch stack (ADR-49), so that the state is restorable if the owner's account or token is lost.
 
 **Acceptance criteria:**
 
-- **Given** the platform state backend, **When** the drill runs, **Then** a scratch stack imports the exported state and previews with no diff
-- **Given** a state file with a bad checksum, **When** the drill runs, **Then** it fails and raises an alert
+- **Given** the latest export in R2, **When** the drill runs, **Then** a file-backend stack imports it with a custodian key, `pulumi preview` shows no difference and every secret decrypts
+- **Given** an export older than 24 hours or with a bad checksum, **When** the drill runs, **Then** it fails and raises an alert
 
 **Verification:** Drill script tests; drill record
 
-**Depends on:** S1.13
+**Depends on:** S1.13, S39.6
 
 **Traces:** NFR-10
 
@@ -784,7 +807,7 @@ As an SRE, I want a monthly restore drill of Pulumi state by `pulumi stack impor
 - **Depends on:** E4, E9, E25, E31
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#314`
 - **FR and NFR coverage:** FR-5, FR-12 to FR-18, NFR-6, NFR-7, NFR-15, NFR-22, FR-108, FR-109, NFR-40
-- **Stories:** 10 (17 planned engineer-days)
+- **Stories:** 10 active (17 planned engineer-days)
 
 ### S2.1 `databases` add-on and CloudNativePG operator
 
@@ -960,9 +983,9 @@ As a platform maintainer, I want the documented scale-out path (replicas, read r
 
 **Traces:** FR-18, NFR-22
 
-## Epic E3: Edge and DNS: Cloudflare DNS with a zero-diff copy, the tunnel path, origin certificates
+## Epic E3: Edge and DNS: fresh Cloudflare DNS, the tunnel path, origin certificates
 
-**Goal:** Install the chosen edge behind the Cloudflare Tunnel, issue origin certificates by DNS-01, copy the Route53 zones and records to Cloudflare DNS with a zero-diff comparison (test first, human-run), freeze only the Terraspace infra pipeline, decide the Terraform IAM principals, and rehearse the record switch on the test zone. Amended on 2026-12-12 (hosting round): ADR-43 replaces the Route53, ServiceLB and HTTP-01 design.
+**Goal:** Install the chosen edge behind the Cloudflare Tunnel, issue origin certificates by DNS-01, create the Cloudflare zone, the records and the holding page fresh (nothing is copied from Route53), and rehearse the first serve on the test zone. Amended on 2026-12-12 (hosting round): ADR-43 replaces the Route53, ServiceLB and HTTP-01 design. Amended on 2026-12-12 (greenfield round): the zone copy, the Terraspace freeze and the IAM stories are superseded (ADR-47); the name servers are moved by the owner (S39.3).
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** `crm`, `website`
@@ -970,7 +993,7 @@ As a platform maintainer, I want the documented scale-out path (replicas, read r
 - **Depends on:** E1, E9, E26, E30
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#315`
 - **FR and NFR coverage:** FR-19 to FR-24, FR-70 to FR-72, FR-74, FR-107, NFR-4, NFR-16
-- **Stories:** 12 (26 planned engineer-days)
+- **Stories:** 4 active, 8 superseded (8 planned engineer-days)
 
 ### S3.1 Edge install from the ADR behind the tunnel
 
@@ -1008,129 +1031,126 @@ As a platform maintainer, I want certificates for origin hostnames issued by cer
 
 **Traces:** FR-24
 
-### S3.3 Route53 zone export and the Cloudflare record file
+### S3.3 Route53 zone export and the Cloudflare record file (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 0 days · **Human-only:** no
 
-As a platform maintainer, I want a generated record file from `terraform state pull` and a Route53 zone export to R2, with a comparison script that checks every record at both name servers, so that the copy is mechanical and reversible.
-
-**Acceptance criteria:**
-
-- **Given** the Terraform state, **When** the generator runs, **Then** the record file lists every zone and record
-- **Given** a record type that Cloudflare cannot hold, **When** the generator runs, **Then** it stops and lists the record
-
-**Verification:** Python helper tests with fixture state (100 percent branch coverage)
-
-**Depends on:** S1.5, S30.2
-
-**Traces:** FR-70, FR-23
-
-### S3.4 Test zone copy, comparison and name-server move
-
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (ownership-changing steps are run by a human) · **Lane:** Pulumi single writer
-
-As a platform maintainer, I want the test zone created in Cloudflare with `protect`, a zero-difference comparison and `dig` check against the Route53 answers, the name-server move by a human, and then, in one change, `terraform state rm` of the Route53 addresses with the zone and record blocks removed from the Terraform source, so that test DNS is owned by Pulumi and the frozen Terraform stack still plans cleanly.
+As a platform maintainer, I note that this story is superseded: there is no Route53 zone to export; the Cloudflare records are created fresh by the pipeline (S3.7, S39.7).
 
 **Acceptance criteria:**
 
-- **Given** the frozen infra pipeline of S3.5 and the copy, **When** the comparison runs, **Then** it shows zero differences by name, type, target and TTL, and `dig` answers are identical before and after the move for every non-proxied record that is not an alias (an alias is compared by its target name); the zero difference covers only records copied unchanged, and the tunnel records of
-  S3.7 and the automatic TTL of proxied records are listed as intended changes
-- **Given** a comparison showing a missing record, **When** it is evaluated, **Then** the name-server move is blocked
-- **Given** the `terraform state rm` change, **When** `terraform plan` runs on the test stacks, **Then** it shows zero creates and zero destroys, and a plan that recreates the zone stops the step until the references are replaced
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Comparison script; dig diff script; terraform plan output
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S3.3, S3.5, S1.10, S1.7, S1.11
+**Depends on:** none
 
-**Traces:** FR-70, FR-23, FR-71
+**Traces:** FR-70, FR-23 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S3.5 Freeze only the Terraspace infra pipeline before the first zone import
+### S3.4 Test zone copy, comparison and name-server move (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** yes (a human disables the legacy pipelines)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 0 days · **Human-only:** no
 
-As an SRE, I want the infra CodePipeline, its trigger role and `ci-cd-infra.yml` disabled, and the user-service-infrastructure controller and its scheduled drift run frozen, in both accounts, while the app deploy pipelines and their roles keep working, so that no infra pipeline run can recreate or change a zone while ownership moves, and the S3 feed keeps working until the DNS switch.
+As a platform maintainer, I note that this story is superseded: there is no zone copy to compare; the name servers are moved by the owner by hand (S39.3).
 
 **Acceptance criteria:**
 
-- **Given** the frozen infra pipeline, **When** a non-main push lands in a frontend infrastructure repository, **Then** no infra pipeline run starts
-- **Given** the freeze, **When** a frontend release runs, **Then** it still reaches S3, and an app deploy pipeline found disabled stops the zone import until it is restored
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Pipeline state export; a real frontend release reaching S3 after the freeze
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S3.3
+**Depends on:** none
 
-**Traces:** FR-71
+**Traces:** FR-70, FR-23, FR-71 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S3.6 Prod zone copy, comparison, name-server move and zone-block removal
+### S3.5 Freeze only the Terraspace infra pipeline before the first zone import (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (human runs the ownership change) · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 0 days · **Human-only:** no
 
-As a platform maintainer, I want the prod zone copied on the same sequence as S3.4, with TTLs lowered 24 hours earlier, followed by `terraform state rm` and the zone-block removal in one change, so that prod DNS is owned by Pulumi and the frozen Terraform stack still plans cleanly.
+As a platform maintainer, I note that this story is superseded: there is no Terraspace pipeline to freeze.
 
 **Acceptance criteria:**
 
-- **Given** the prod copy, **When** the comparison runs, **Then** it shows zero differences and the old name servers answer until the move
-- **Given** a record referenced by ACM validation, **When** the zone blocks are removed, **Then** the reference is replaced by a data source or literal and the record is not deleted
-- **Given** the state removal, **When** `terraform plan` runs and a real frontend release follows, **Then** the plan shows zero creates and zero destroys and the release still reaches S3 (P1 exit item)
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Comparison script; dig diff; terraform plan output; frontend release record
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S3.4
+**Depends on:** none
 
-**Traces:** FR-70, FR-23, FR-71, NFR-16
+**Traces:** FR-71 (kept for history; the active stories of the same requirement are in the coverage matrix)
+
+### S3.6 Prod zone copy, comparison, name-server move and zone-block removal (superseded (greenfield, ADR-47))
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 0 days · **Human-only:** no
+
+As a platform maintainer, I note that this story is superseded: there is no prod zone copy or zone block to remove; the name-server move is the human step S39.3.
+
+**Acceptance criteria:**
+
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
+
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
+
+**Depends on:** none
+
+**Traces:** FR-70, FR-23, FR-71, NFR-16 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S3.7 Proxied records at the tunnel
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 1 day · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want proxied records for `api`, `flags`, `shadow-api`, `app-k8s` and their test twins (all first-level names, covered by Universal SSL) that point at the tunnel, owned by Pulumi, while `app`, apex, `www` and their test twins keep their copied CloudFront records until the record switch of S18.6 and S19.6, so that clients reach the cluster through Cloudflare and a dead node
-needs no DNS change.
+As an SRE, I want fresh proxied records for `api`, `flags`, `shadow-api` and their test twins (all first-level names, covered by Universal SSL) that point at the tunnel, and the records of `app`, apex, `www` and their test twins pointing at the holding page until the first serve of S18.6 and S19.6,
+all owned by Pulumi and created by the pipeline of S39.7 (nothing is copied from Route53 and no `app-k8s` host exists), so that clients reach the cluster through Cloudflare and a dead node needs no DNS change.
 
 **Acceptance criteria:**
 
 - **Given** the records, **When** `dig` runs, **Then** Cloudflare answers for every proxied host
-- **Given** the frontend hosts `app`, apex and `www` (and their test twins), **When** S3.7 is applied, **Then** their records are unchanged and still point at CloudFront, and a plan that moves one of them to the tunnel before S18.6 or S19.6 (or the test-zone rehearsal of S3.11) is rejected
+- **Given** the frontend hosts `app`, apex and `www` (and their test twins), **When** S3.7 is applied, **Then** they serve the holding page of S39.12, and a plan that points one of them at the site Rollout before S18.6 or S19.6 is rejected
 - **Given** one main node stopped, **When** a client probe runs, **Then** no request fails and no record changes (NFR-4)
 
 **Verification:** dig and probe during the node-loss drill
 
-**Depends on:** S3.6, S1.11
+**Depends on:** S1.11, S39.7
 
-**Traces:** FR-23, NFR-4
+**Traces:** FR-23, FR-107, NFR-4
 
-### S3.8 IAM access inventory and principal disposition
+### S3.8 IAM access inventory and principal disposition (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 3 days · **Human-only:** yes (per-principal decisions)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 0 days · **Human-only:** no
 
-As a security reviewer, I want an access inventory per Terraform-managed IAM principal and each decided as rebuilt in bootstrap or retired, so that no human loses access at teardown.
-
-**Acceptance criteria:**
-
-- **Given** CloudTrail last-used data and the team list, **When** the inventory runs, **Then** each principal has an owner and a decision
-- **Given** a principal with unknown users, **When** the decision is recorded, **Then** it is kept until the inventory is complete
-
-**Verification:** Inventory report; `aws iam get-account-authorization-details` diff
-
-**Depends on:** S30.1
-
-**Traces:** FR-72, NFR-16
-
-### S3.9 Rebuild the kept IAM principals in bootstrap
-
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (human performs state removal) · **Lane:** Pulumi single writer
-
-As a platform maintainer, I want kept principals rebuilt with IAM Identity Center permission sets or Pulumi roles, then `terraform state rm`, so that humans keep working access while Terraform is retired.
+As a platform maintainer, I note that this story is superseded: there is no IAM estate to inventory (the owner removed it).
 
 **Acceptance criteria:**
 
-- **Given** a kept principal, **When** the replacement exists and works, **Then** it is removed from Terraform state without destroy
-- **Given** a principal removed before its replacement works, **When** the check runs, **Then** the step is reverted
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Sign-in checks per human; state list diff
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S3.8, S3.7, S1.14
+**Depends on:** none
 
-**Traces:** FR-72, NFR-16
+**Traces:** FR-72, NFR-16 (kept for history; the active stories of the same requirement are in the coverage matrix)
+
+### S3.9 Rebuild the kept IAM principals in bootstrap (superseded (greenfield, ADR-47))
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 0 days · **Human-only:** no
+
+As a platform maintainer, I note that this story is superseded: no IAM principals are rebuilt; human access is the provider accounts only (S36.24).
+
+**Acceptance criteria:**
+
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
+
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
+
+**Depends on:** none
+
+**Traces:** FR-72, NFR-16 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S3.10 Public hosts: app, apex, www and the restricted flags route
 
@@ -1150,40 +1170,39 @@ As a platform maintainer, I want HTTPRoutes for `app`, apex and `www` and the `f
 
 **Traces:** FR-22
 
-### S3.11 Record switch tooling and rollback rehearsal on a test-zone record
+### S3.11 Record switch tooling and rollback rehearsal on a test-zone record (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (the switch is approved and run by a human) · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As a release manager, I want one reviewed Pulumi switch change (the proxied record of a frontend host moved to the tunnel as in S36.12, the old deploy action disabled in the same change) with its reverse, the TTL drop 24 hours ahead and a k6 probe run, rehearsed on a test-zone record, so that the prod switch is rehearsed before it happens.
-
-**Acceptance criteria:**
-
-- **Given** a scratch record of the test zone that points at the old CloudFront name, **When** it is switched to the tunnel and reverted, **Then** k6 probes show zero failed requests and the record value returns exactly
-- **Given** a switch change that was not previewed or that does not disable the old deploy action in the same change, **When** it is reviewed, **Then** it is not approved
-- **Given** the cache rules of S36.12 on a scratch test-zone host, **When** the record is moved to the tunnel and back, **Then** k6 probes show zero failed requests and the old distribution is unchanged
-
-**Verification:** Rehearsal record; k6 report
-
-**Depends on:** S3.7, S7.8, S9.5, S36.24
-
-**Traces:** FR-74, FR-107
-
-### S3.12 SES identity and DKIM ownership
-
-**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (ownership change) · **Lane:** Pulumi single writer
-
-As a platform maintainer, I want the SES identity and three DKIM CNAMEs in the Cloudflare zone created by `pulumi/clusters` (D1 is decided as (a): SES stays), with the freeze, `state delete`, then import order, so that two stacks never manage the same record.
+As a platform maintainer, I note that this story is superseded: there is no old distribution to switch from; the first serve is S18.6 and S19.6, rehearsed on the test zone there.
 
 **Acceptance criteria:**
 
-- **Given** the user-service stack frozen, **When** the DKIM records are deleted from its state and imported, **Then** SES status stays verified
-- **Given** D1 is decided as (a), **When** the story is reached, **Then** it is executed and is never closed as not applicable
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Preview; SES status check
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S3.9, S30.6, S3.11
+**Depends on:** none
 
-**Traces:** FR-70, FR-6
+**Traces:** FR-74, FR-107 (kept for history; the active stories of the same requirement are in the coverage matrix)
+
+### S3.12 SES identity and DKIM ownership (superseded (greenfield, ADR-47))
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
+
+As a platform maintainer, I note that this story is superseded: SES is gone with the AWS accounts; mail goes through the SMTP relay of S39.14.
+
+**Acceptance criteria:**
+
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
+
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
+
+**Depends on:** none
+
+**Traces:** FR-70, FR-6 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ## Epic E4: In-cluster platform add-ons and version-pin policy
 
@@ -1195,7 +1214,7 @@ As a platform maintainer, I want the SES identity and three DKIM CNAMEs in the C
 - **Depends on:** E1, E26
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#316`
 - **FR and NFR coverage:** FR-7, FR-9, FR-13, FR-20, FR-24, FR-26 to FR-29, FR-37, FR-38, NFR-11 to NFR-13, NFR-19, NFR-28, NFR-29, NFR-31, NFR-32, FR-106
-- **Stories:** 11 (22 planned engineer-days)
+- **Stories:** 11 active (22 planned engineer-days)
 
 ### S4.1 `platform/versions.yaml` and its CI
 
@@ -1399,7 +1418,7 @@ client without Cloudflare needs no cloud credentials.
 - **Depends on:** E4, E27
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#317`
 - **FR and NFR coverage:** FR-29 to FR-34, NFR-8, NFR-15, FR-109
-- **Stories:** 6 (12 planned engineer-days)
+- **Stories:** 6 active (12 planned engineer-days)
 - **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (Epic 5 slices S5.1 to S5.6 of the gateway)
 
 ### S5.1 Valkey standalone and history instances
@@ -1516,7 +1535,7 @@ As a security reviewer, I want Kafka and Valkey isolation tests run in CI for ev
 - **Depends on:** E4
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#318`
 - **FR and NFR coverage:** FR-35 to FR-37, FR-39, FR-40, FR-45, FR-78, NFR-11, NFR-14
-- **Stories:** 8 (22 planned engineer-days)
+- **Stories:** 8 active (22 planned engineer-days)
 - **Repo bundle slices:** rust-service-template `specs/13-k8s-deploy-contract/` (S6.1, S6.2 template slices)
 
 ### S6.1 `service-publish.yml`: multi-arch build, SBOM, provenance
@@ -1670,7 +1689,7 @@ As a security reviewer, I want a documented key authority and custom trust root 
 - **Depends on:** E4, E6
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#319`
 - **FR and NFR coverage:** FR-29, FR-31, FR-41 to FR-43, FR-48, FR-49, FR-78, NFR-5, NFR-14, NFR-24, NFR-28
-- **Stories:** 13 (33 planned engineer-days)
+- **Stories:** 13 active (33 planned engineer-days)
 
 ### S7.1 `vilna-service` skeleton, schema and test harness
 
@@ -1916,7 +1935,7 @@ As a platform maintainer, I want `.templatesyncignore` covering `values-*.yaml`,
 - **Depends on:** E6, E7, E9
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#320`
 - **FR and NFR coverage:** FR-28, FR-44 to FR-49, NFR-1, NFR-17, NFR-18, NFR-20, NFR-27, NFR-29
-- **Stories:** 11 (28 planned engineer-days)
+- **Stories:** 11 active (28 planned engineer-days)
 
 ### S8.1 ApplicationSet discovery
 
@@ -2117,7 +2136,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 
 ## Epic E9: Observability, alerting and flag guardrails
 
-**Goal:** Run VictoriaMetrics, VictoriaLogs, Vector, vmalert and Alertmanager, deliver alert-bridge (Alertmanager to GitHub issue, and the dispatch of `flag-kill.yml`), the flag relay proxy and `flags-lint`, the external probes and the interim AWS alert path.
+**Goal:** Run VictoriaMetrics, VictoriaLogs, Vector, vmalert and Alertmanager, deliver alert-bridge (Alertmanager to GitHub issue, and the dispatch of `flag-kill.yml`), the flag relay proxy and `flags-lint`, the external probes (the interim AWS alert path is superseded, greenfield, ADR-47).
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** all service repositories
@@ -2125,7 +2144,7 @@ As an SRE, I want proof that a route to a path served only by the new revision a
 - **Depends on:** E4, E7, E28
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#321`
 - **FR and NFR coverage:** FR-6, FR-16, FR-22, FR-27, FR-46, FR-48, FR-50 to FR-54, FR-75, NFR-1, NFR-18, NFR-20, NFR-26, NFR-27, FR-111
-- **Stories:** 12 (28 planned engineer-days)
+- **Stories:** 11 active, 1 superseded (26 planned engineer-days)
 
 ### S9.1 VictoriaMetrics, vmagent and operator CRDs
 
@@ -2195,22 +2214,22 @@ As a service developer, I want a Rust service that receives the Alertmanager web
 
 **Traces:** FR-51, NFR-26
 
-### S9.5 Interim AWS alert path
+### S9.5 Interim AWS alert path (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 0 days · **Human-only:** no
 
-As an SRE, I want email for Budgets, Cost Anomaly Detection and GuardDuty and an EventBridge API destination to `repository_dispatch`, so that the bootstrap SQS queue can be removed.
+As a platform maintainer, I note that this story is superseded: no AWS alert source exists; the alert path is S9.4 with Better Stack and Cloudflare notifications.
 
 **Acceptance criteria:**
 
-- **Given** a test EventBridge event, **When** emitted, **Then** a GitHub workflow run starts
-- **Given** the queue still referenced by a workflow, **When** the removal check runs, **Then** it fails
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Test event; reference scan
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S30.6, S3.9
+**Depends on:** none
 
-**Traces:** FR-6, FR-51
+**Traces:** FR-6, FR-51 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S9.6 Flag relay proxy and `flags-lint`
 
@@ -2344,7 +2363,7 @@ As an SRE, I want retention, disk and memory alerts for the observability stack 
 - **Depends on:** E4, E7, E17
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#322`
 - **FR and NFR coverage:** FR-55
-- **Stories:** 5 (11 planned engineer-days)
+- **Stories:** 5 active (11 planned engineer-days)
 
 ### S10.1 Local k3d cluster and registry
 
@@ -2431,9 +2450,9 @@ As a service developer, I want a CI check that the local start needs no AWS cred
 
 **Traces:** FR-55
 
-## Epic E11: Legacy decommission and archive of five repositories
+## Epic E11: Legacy close-out and archive of five repositories
 
-**Goal:** Run the human-only, ordered teardown and the archive of the five legacy repositories after the soak, and prove that no human lost access, no `terraform` or ECR remains and the old cost lines are at zero.
+**Goal:** Run the human-only close-out and the archive of the five legacy repositories after the 7-day observation window (GitHub side only, greenfield, ADR-47), and prove that no `terraform` or AWS reference remains and the cost report has no AWS line. The teardown stories of frozen stacks, stores and state backends are superseded.
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** legacy infrastructure repositories, `crm`, `website`
@@ -2441,17 +2460,17 @@ As a service developer, I want a CI check that the local start needs no AWS cred
 - **Depends on:** E3, E9, E14, E15, E16, E18, E19, E22, E30
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#323`
 - **FR and NFR coverage:** FR-6, FR-40, FR-69 to FR-73, FR-76, FR-77, NFR-10, NFR-17
-- **Stories:** 9 (19 planned engineer-days)
+- **Stories:** 5 active, 4 superseded (11 planned engineer-days)
 
-### S11.1 Teardown runbook and closing-issue template
+### S11.1 Close-out runbook and closing-issue template
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
-As a platform maintainer, I want the ordered teardown runbook and a closing-issue template with one checkbox per step, so that each repository is torn down the same way and every step is recorded.
+As a platform maintainer, I want the ordered close-out runbook (disable the legacy workflows, remove stale AWS secrets and variables, close issues, archive) and a closing-issue template with one checkbox per step, so that each legacy repository is closed the same way and every step is recorded.
 
 **Acceptance criteria:**
 
-- **Given** a legacy repository, **When** its closing issue is created, **Then** it lists the 8 teardown steps in order with a second-reviewer field
+- **Given** a legacy repository, **When** its closing issue is created, **Then** it lists the close-out steps in order with a second-reviewer field
 - **Given** a step done out of order, **When** the checker reads the issue, **Then** it flags it
 
 **Verification:** Template lint
@@ -2464,109 +2483,109 @@ As a platform maintainer, I want the ordered teardown runbook and a closing-issu
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (disabling pipelines is human-only)
 
-As an SRE, I want the remaining old pipelines and triggers disabled with resources kept, so that nothing deploys to legacy while the rollback stays.
+As an SRE, I want the remaining legacy workflows and triggers disabled, so that nothing deploys from a legacy repository (there is no old resource to keep).
 
 **Acceptance criteria:**
 
-- **Given** the soak at 100 percent, **When** pipelines are disabled, **Then** no old deploy workflow can run and resources remain
+- **Given** the first serve of both sites, **When** the workflows are disabled, **Then** no legacy deploy workflow can run
 - **Given** a pipeline still referenced by a live workflow, **When** disabling, **Then** the step stops
 
 **Verification:** Pipeline state listing
 
-**Depends on:** S3.5, S18.6, S19.6
+**Depends on:** S18.6, S19.6
 
 **Traces:** FR-76, FR-71
 
-### S11.3 Destroy the frozen crm and website stacks at day 14
+### S11.3 Destroy the frozen crm and website stacks at day 14 (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (destroy by a human, second reviewer)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 0 days · **Human-only:** no
 
-As a product owner, I want the frozen Terraform stacks destroyed at day 14 after the origin switch after a second reviewer approves the plan, so that only non-imported resources remain at destroy time.
+As a platform maintainer, I note that this story is superseded: there is no frozen stack to destroy.
 
 **Acceptance criteria:**
 
-- **Given** day 14 with no SLO breach, **When** the plan is reviewed, **Then** it lists only the legacy CloudFront, ACM, WAF, S3, EC2, EBS and pipelines (Route53 zones were copied and the zones stay until the name servers have moved) and a second person approves
-- **Given** a plan that includes a Route53 zone, **When** reviewed, **Then** the destroy is stopped
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** terraform plan review
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S11.2, S0.12
+**Depends on:** none
 
-**Traces:** FR-76, FR-70, NFR-17
+**Traces:** FR-76, FR-70, NFR-17 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S11.4 IAM retirement and GitHub secrets removal
+### S11.4 GitHub secrets and variables clean-up (no IAM)
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (human sign-off)
 
-As a security reviewer, I want retired principals destroyed and `github_actions_secret` resources removed only after consuming workflows are gone, so that no human loses access and no workflow breaks.
+As a security reviewer, I want every stale AWS secret and variable and every `github_actions_secret` of the legacy repositories removed only after the consuming workflows are gone, so that no workflow breaks and no AWS credential remains in GitHub.
 
 **Acceptance criteria:**
 
-- **Given** each named human, **When** sign-in is checked, **Then** they have a working replacement or an agreed retirement
+- **Given** each named human, **When** sign-in to the provider accounts (Contabo, Cloudflare, GitHub) is checked, **Then** they have a working access or an agreed retirement
 - **Given** a secret still referenced by a workflow, **When** removal is attempted, **Then** it is blocked
 
 **Verification:** Sign-in checks; workflow grep
 
-**Depends on:** S3.9, S11.2
+**Depends on:** S11.2, S0.12
 
 **Traces:** FR-72, NFR-17
 
-### S11.5 A1-false store teardown
+### S11.5 A1-false store teardown (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (conditional human teardown)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 0 days · **Human-only:** no
 
-As a product owner, I want the old DocumentDB, RDS, SQS and ElastiCache torn down 7 days after the soak with deletion protection until a verified snapshot was restored once, so that legacy data cannot be lost by accident.
-
-**Acceptance criteria:**
-
-- **Given** a verified snapshot restored once, **When** the plan is reviewed by a second person, **Then** the stores are deleted
-- **Given** a stopped RDS or DocumentDB restarting after 7 days, **When** detected, **Then** the stop is renewed or the verified snapshot is relied on
-
-**Verification:** Plan review; restore record. Conditional on A1-false.
-
-**Depends on:** S11.3, S14.11, S16.12
-
-**Traces:** FR-73, FR-76
-
-### S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket
-
-**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (human-run deletions) · **Lane:** Pulumi single writer
-
-As a platform maintainer, I want the last images copied to GHCR by digest, then ECR repositories, the bootstrap SQS alert queue and triage workflow, the per-service governance resources and the gateway sample bucket removed, so that no ECR or SQS remains.
+As a platform maintainer, I note that this story is superseded: there is no A1-false store to tear down.
 
 **Acceptance criteria:**
 
-- **Given** a test EventBridge event reaching a workflow, **When** the queue is removed, **Then** the interim path still works
-- **Given** a workflow that references ECR, **When** the grep runs, **Then** the removal is blocked
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Reference grep; platform preview no-diff
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S9.5, S11.2, S6.7, S19.6
+**Depends on:** none
 
-**Traces:** FR-6, FR-40, FR-70
+**Traces:** FR-73, FR-76 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S11.7 Delete old state backends
+### S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 1 day · **Human-only:** yes (human deletion)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 0 days · **Human-only:** no
 
-As a platform maintainer, I want the Terraform state buckets and lock table deleted after a final copy to the `backups` bucket, so that state is not lost with the backend.
+As a platform maintainer, I note that this story is superseded: there is no ECR repository, SQS queue, governance stack or sample bucket to delete.
 
 **Acceptance criteria:**
 
-- **Given** the final copy, **When** `terraform state list` runs on each stack, **Then** it is empty and the copy checksum matches
-- **Given** a stack with remaining state, **When** deletion is attempted, **Then** it stops
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** State list; checksum
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S11.3, S1.14
+**Depends on:** none
 
-**Traces:** NFR-10, FR-76
+**Traces:** FR-6, FR-40, FR-70 (kept for history; the active stories of the same requirement are in the coverage matrix)
+
+### S11.7 Delete old state backends (superseded (greenfield, ADR-47))
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 0 days · **Human-only:** no
+
+As a platform maintainer, I note that this story is superseded: there is no old state backend to delete; the state home is that of ADR-49.
+
+**Acceptance criteria:**
+
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
+
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
+
+**Depends on:** none
+
+**Traces:** NFR-10, FR-76 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S11.8 Rotate secrets, close issues, archive five repositories
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (human archive)
 
-As a product owner, I want GitHub secrets and App installations rotated or deleted, remaining issues closed and the five legacy repositories archived, so that legacy is closed, not just forgotten.
+As a product owner, I want the App installations of the legacy repositories rotated or deleted, remaining issues closed and the five legacy repositories archived, so that legacy is closed, not just forgotten.
 
 **Acceptance criteria:**
 
@@ -2575,23 +2594,23 @@ As a product owner, I want GitHub secrets and App installations rotated or delet
 
 **Verification:** Closing issue complete
 
-**Depends on:** S11.4, S11.6, S11.7, S0.6
+**Depends on:** S11.4, S11.2, S0.6
 
 **Traces:** FR-76, FR-77
 
-### S11.9 P5 exit: no terraform, no ECR, cost at or under $125 including VAT
+### S11.9 P5 exit: no terraform, no AWS reference, cost at or under $125 including VAT
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (P5 exit sign-off)
 
-As a product owner, I want an exit check that `terraform` and ECR appear nowhere in the org, a post-teardown inventory matches the plan and the cost report shows old lines at 0 with a total under the $125 cap including VAT, so that the programme closes on evidence.
+As a product owner, I want an exit check that `terraform` and every AWS reference appear nowhere in the platform repositories and workflows, and the cost report shows no AWS line with a total under the $125 cap including VAT, so that the programme closes on evidence.
 
 **Acceptance criteria:**
 
-- **Given** the org, **When** the grep and inventory run, **Then** neither `terraform` nor ECR is found and the inventory diff matches the plan
-- **Given** the cost report over 125 dollars including VAT (the legacy overlap bill excluded until teardown, OQ-HOST-4), **When** reviewed, **Then** the exit is blocked and a plan or sizing action is raised
+- **Given** the platform repositories, **When** the grep runs, **Then** neither `terraform` nor an AWS reference is found (the domain registration is outside the repositories)
+- **Given** the cost report over 125 dollars including VAT, **When** reviewed, **Then** the exit is blocked and a plan or sizing action is raised
 - **Given** the parity sign-off S0.13 not recorded, **When** the exit is checked, **Then** it is refused
 
-**Verification:** Cost report; grep; inventory diff
+**Verification:** Cost report; grep
 
 **Depends on:** S11.8, S30.6, S0.13
 
@@ -2607,7 +2626,7 @@ As a product owner, I want an exit check that `terraform` and ECR appear nowhere
 - **Depends on:** E5, E6, E7, E8
 - **GitHub issue:** `VilnaCRM-Org/rust-service-template#13`
 - **FR and NFR coverage:** FR-32, FR-63, FR-81, FR-92, NFR-28
-- **Stories:** 12 (21 planned engineer-days)
+- **Stories:** 12 active (21 planned engineer-days)
 - **Repo bundle:** `specs/13-k8s-deploy-contract/` in VilnaCRM-Org/rust-service-template (PR VilnaCRM-Org/rust-service-template#14)
 - **Repo bundle finding:** Effort: 19 engineer-days (org E12 was 15 for six stories; plus S24.3). The extra days are the split of S12.2, the protected-configuration request and the two small seams.
 - **Open item:** Protected configuration: `scripts/check-invariants.sh` rejects reusable-workflow `uses:` pinned to a branch (AD-13). A maintainer either extends the script or approves the SHA-pin fallback; decided in S12.0.
@@ -2838,7 +2857,7 @@ As a service developer, I want the reference layout to declare the quality targe
 - **Depends on:** E5, E6, E7, E12, E36
 - **GitHub issue:** `VilnaCRM-Org/php-service-template#205`
 - **FR and NFR coverage:** FR-32, FR-64, FR-81, FR-92, NFR-28
-- **Stories:** 7 (23 planned engineer-days)
+- **Stories:** 7 active (23 planned engineer-days)
 - **Repo bundle:** `specs/205-k8s-deploy-contract/` in VilnaCRM-Org/php-service-template (PR VilnaCRM-Org/php-service-template#206)
 - **Repo bundle finding:** Effort: 22 engineer-days over 7 stories (the six org stories of 21 days plus S24.4). Four human or maintainer tasks (H1 to H4).
 - **Open item:** the split repository for the shared transport (assumed `VilnaCRM-Org/php-messenger-kafka`) is created by a human (S13.6).
@@ -2974,7 +2993,7 @@ As a service developer, I want the PHP template to declare the quality target an
 
 ## Epic E14: Run user-service on Kubernetes
 
-**Goal:** Make user-service production-ready, move it from SQS, EMF and AWS SDK to Kafka, Prometheus metrics and SMTP, add its chart, flags, route and exposure ladder, and run it behind the gateway with the A1-false branch ready if the inventory finds a live store.
+**Goal:** Make user-service production-ready, move it from SQS, EMF and AWS SDK to Kafka, Prometheus metrics and SMTP, add its chart, flags, route and exposure ladder, and run it behind the gateway on an empty database (the A1-false branch is void, ADR-47).
 
 - **Owning repository:** `user-service`
 - **Contributing repositories:** `bootstrap-infrastructure`, `php-service-template`, `api-gateway-service`, `crm`, `website`
@@ -2982,7 +3001,7 @@ As a service developer, I want the PHP template to declare the quality target an
 - **Depends on:** E2, E8, E9, E13, E16, E28, E33, E36
 - **GitHub issue:** `VilnaCRM-Org/user-service#573`
 - **FR and NFR coverage:** FR-54, FR-58, FR-66, FR-73, FR-75, FR-81, FR-84, FR-85, FR-92, NFR-21
-- **Stories:** 18 (51 planned engineer-days)
+- **Stories:** 17 active, 1 superseded (46 planned engineer-days)
 - **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR VilnaCRM-Org/user-service#577)
 - **Open item:** Maintainer task, not an agent edit: the stale repository steering of user-service (observability EMF guidance, ODM skills, `php-sdlc.yml`) is updated by a maintainer.
 - **Decision:** OQ-7 (decided 2026-12-06, option A): today's behaviour is kept; the ORM does not cascade-delete the tokens of a removed OAuth client and tokens are removed only when they expire. No behaviour change during the migration; the pinning test B19 stays as the guard of S33.5.
@@ -3056,11 +3075,11 @@ As a service developer, I want EMF replaced by Prometheus metrics (or OTLP), the
 
 **Traces:** FR-58, FR-54
 
-### S14.5 SMTP mail and AWS dependency removal
+### S14.5 SMTP relay mail and AWS dependency removal
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no
 
-As a service developer, I want mail through `MAILER_DSN` (SES over SMTP) and `aws/aws-sdk-php`, `amazon-sqs-messenger` and `amazon-mailer` removed, so that the service has no AWS SDK.
+As a service developer, I want mail through `MAILER_DSN` (the SMTP relay of ADR-50) and `aws/aws-sdk-php`, `amazon-sqs-messenger` and `amazon-mailer` removed, so that the service has no AWS SDK and no SES dependency.
 
 **Acceptance criteria:**
 
@@ -3146,35 +3165,35 @@ As a service developer, I want compose and CI running the suites on PostgreSQL 1
 
 **Repository:** `user-service` · **Phase:** P3 · **Size:** 1 day · **Human-only:** yes (a maintainer seals the secrets)
 
-As a product owner, I want JWT, OAuth and 2FA keys generated once per environment and sealed (A1-false: copied byte-for-byte from Secrets Manager), so that tokens survive any migration.
+As a product owner, I want JWT, OAuth and 2FA keys generated once per environment and sealed, so that tokens survive a rebuild of the cluster (there is no legacy secret store to copy from).
 
 **Acceptance criteria:**
 
 - **Given** sealed keys, **When** two pods validate a token issued by one, **Then** it validates
-- **Given** a regenerated key under A1-false, **When** detected, **Then** the process stops because tokens and 2FA would break
+- **Given** a key regenerated after the first issue, **When** detected, **Then** the process stops because tokens and 2FA would break
 
 **Verification:** Token validation test
 
 **Depends on:** S14.7, S1.9
 
-**Traces:** FR-58, FR-73
+**Traces:** FR-58
 
-### S14.11 A1-false dump, import and switch rehearsal
+### S14.11 A1-false dump, import and switch rehearsal (superseded (greenfield, ADR-47))
 
-**Repository:** `user-service` · **Phase:** P3 · **Size:** 5 days · **Human-only:** yes (freeze and switch are human)
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As an SRE, I want if A1 is false, a rehearsed snapshot, freeze, drain, dump, import, dual-read and switch with a freeze of 15 minutes or less, so that a live DocumentDB store moves without data loss.
+As a platform maintainer, I note that this story is superseded: there is no data to dump, import or rehearse (owner decision of 2026-12-12).
 
 **Acceptance criteria:**
 
-- **Given** a restored snapshot copy, **When** the rehearsal runs, **Then** counts and checksums match and the freeze is recorded
-- **Given** a freeze over 15 minutes, **When** measured, **Then** the route is rolled back and the plan is revised
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Rehearsal. Conditional on A1-false.
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S33.12, S14.10
+**Depends on:** none
 
-**Traces:** FR-73
+**Traces:** FR-73 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S14.12 Exposure ladder rehearsal
 
@@ -3340,7 +3359,7 @@ As a security engineer, I want sign-in, lockout, token and password-reset events
 - **Depends on:** E13, E14, E32, E34, E36
 - **GitHub issue:** `VilnaCRM-Org/core-service#401`
 - **FR and NFR coverage:** FR-54, FR-59, FR-67, FR-73, FR-75, FR-81, FR-92, NFR-21
-- **Stories:** 9 (26 planned engineer-days)
+- **Stories:** 8 active, 1 superseded (23 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Decision:** C1 (decided 2026-12-06): core-service worker metrics are exported by a sidecar exporter in the worker pods, which serves the worker `/metrics` on port 9464; S15.4 is no longer blocked.
 - **Decision:** C2 (decided 2026-12-06): S15.3 measures the two worker Deployments first; one Deployment serves both receivers if it fits the core-service 0.50 GB budget, and the budget is raised only if the measurement shows that one Deployment does not fit. The memory-budget item of the run summary is this same decision.
@@ -3452,22 +3471,22 @@ As a service developer, I want the thin chart, values, Tilt fragment and `deploy
 
 **Traces:** FR-59, FR-67
 
-### S15.7 Live store import (if found)
+### S15.7 Live store import (if found) (superseded (greenfield, ADR-47))
 
-**Repository:** `core-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch are human)
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As an SRE, I want a one-off export and import with dual-read verification if the inventory finds production data, so that no data is lost.
+As a platform maintainer, I note that this story is superseded: there is no live store to import (owner decision of 2026-12-12).
 
 **Acceptance criteria:**
 
-- **Given** a found store, **When** imported in the cut-over window with writes frozen, **Then** counts and checksums match
-- **Given** a mismatch, **When** verified, **Then** the old store stays authoritative
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Rehearsal. Conditional on a store found.
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S32.6, S15.6
+**Depends on:** none
 
-**Traces:** FR-73
+**Traces:** FR-73 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S15.8 Exposure ladder, dark promotion and budgets
 
@@ -3521,7 +3540,7 @@ As a release manager, I want the core-service smoke suite, Schemathesis and the 
 - **Depends on:** E2, E3, E5, E6, E7, E26, E36
 - **GitHub issue:** `VilnaCRM-Org/api-gateway-service#29`
 - **FR and NFR coverage:** FR-21, FR-49, FR-57, FR-73, FR-81, FR-84, FR-85, FR-92, NFR-5, NFR-21
-- **Stories:** 18 (57 planned engineer-days)
+- **Stories:** 17 active, 1 superseded (54 planned engineer-days)
 - **Repo bundle:** `specs/29-k8s-migration/` in VilnaCRM-Org/api-gateway-service (PR VilnaCRM-Org/api-gateway-service#31)
 - **Repo bundle finding:** Effort: 48 engineer-days against the org 37 (S16.1 +2, S16.4 +3, S16.5 +1, S16.6 +1, S16.7 +1, S16.8 +1, S16.13 +2). The gateway slices of E5, E25 and E26 add 11 engineer-days (E5 7, E25 1, E26 3) that are not in the estimates of those bootstrap-owned epics and are carried by the gateway lanes; the repository total is 59. The product owner accepted these 11 days on 2026-12-06 and they are recorded as a capacity delta on the timeline (see the note under the critical-path table).
 - **Repo bundle finding:** PROXY protocol v2 and certificate hot reload already exist in api-gateway-service, so S16.5, S16.6 and S26.5 verify and harden them; the gateway half of risk R25 is retired.
@@ -3721,23 +3740,22 @@ As an SRE, I want an end-to-end check on prod that `api.<domain>` reaches the ga
 
 **Traces:** FR-21, FR-57
 
-### S16.12 RDS dump and restore branch (A1-false)
+### S16.12 RDS dump and restore branch (A1-false) (superseded (greenfield, ADR-47))
 
-**Repository:** `api-gateway-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch are human)
+**Repository:** `api-gateway-service` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As an SRE, I want a rehearsed dump and restore for a found RDS store with counts and checksums, so that a live gateway store can move inside a short freeze.
+As a platform maintainer, I note that this story is superseded: there is no RDS instance to dump or restore.
 
 **Acceptance criteria:**
 
-- **Given** a restored snapshot copy, **When** `pg_dump` and `pg_restore` run, **Then** counts and checksums match and the freeze is 15 minutes or less
-- **Given** a freeze over 15 minutes, **When** measured, **Then** the route is rolled back
-- **Given** the gateway has no SQS queue, **When** the A1-false checklist runs, **Then** no queue-drain step applies to the gateway
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Rehearsal. Conditional on A1-false.
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S16.8, S30.3
+**Depends on:** none
 
-**Traces:** FR-73
+**Traces:** FR-73 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ### S16.13 Tilt fragment, local values, documentation and architecture model (added from repo bundle api-gateway-service)
 
@@ -3878,7 +3896,7 @@ As an SRE, I want the Kafka policy-state recovery drill re-run every quarter, so
 - **Depends on:** E5, E6, E7, E8, E12, E16, E36
 - **GitHub issue:** `not yet opened - coordinate with owning session`
 - **FR and NFR coverage:** FR-25, FR-43, FR-56, FR-81, FR-92, NFR-5, NFR-21
-- **Stories:** 10 (22 planned engineer-days)
+- **Stories:** 10 active (22 planned engineer-days)
 - **Repo bundle:** owned by the notification-service session
 
 ### S17.1 Coordination with the owning session
@@ -4060,7 +4078,7 @@ As a release manager, I want the notification-service smoke suite through `deplo
 
 ## Epic E18: Serve crm from Kubernetes with static-web-server
 
-**Goal:** Package the SPA as a read-only static-web-server image, move flags to OpenFeature, and switch the live site by DNS after the in-cluster canary and the asset check pass.
+**Goal:** Package the SPA as a read-only static-web-server image, move flags to OpenFeature, and serve the live site for the first time from the cluster after the in-cluster canary and the asset check pass (no record switch: the zone is fresh).
 
 - **Owning repository:** `crm`
 - **Contributing repositories:** `bootstrap-infrastructure`
@@ -4068,7 +4086,7 @@ As a release manager, I want the notification-service smoke suite through `deplo
 - **Depends on:** E3, E7, E8, E14, E24, E28, E36
 - **GitHub issue:** `VilnaCRM-Org/crm#417`
 - **FR and NFR coverage:** FR-22, FR-25, FR-60, FR-74, FR-75, FR-81, FR-83, FR-89, FR-91
-- **Stories:** 12 (32 planned engineer-days)
+- **Stories:** 11 active, 1 superseded (29 planned engineer-days)
 - **Repo bundle:** `specs/417-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/crm (PR VilnaCRM-Org/crm#418)
 - **Repo bundle finding:** Effort: 19 engineer-days against the org 15 (S18.1 +1, S18.2 +1, S18.3 +1, S18.4 +1).
 
@@ -4142,40 +4160,38 @@ As a service developer, I want the chart with an HTTPRoute for `app.<domain>`, a
 
 **Traces:** FR-22, FR-25
 
-### S18.5 Parallel host and asset check
+### S18.5 Parallel host and asset check (superseded (greenfield, ADR-47))
 
-**Repository:** `crm` · **Phase:** P4 · **Size:** 3 days · **Human-only:** yes (the test-zone switch is approved and run by a human) · **Lane:** Pulumi single writer
+**Repository:** `crm` · **Phase:** P4 · **Size:** 0 days · **Human-only:** no
 
-As a release manager, I want the in-cluster Rollout reachable on `app-k8s.<domain>` and an asset check that every hashed asset of the old `index.html` returns 200 from the in-cluster origin, with k6 probes, so that the switch has evidence.
-
-**Acceptance criteria:**
-
-- **Given** both origins, **When** the asset check runs, **Then** every asset returns 200 from the cluster
-- **Given** a missing hashed asset, **When** the check runs, **Then** the switch is blocked
-- **Given** the crm Rollout in test, **When** the test-zone `app` record is switched to the tunnel and back with the change of S3.11 before any prod switch, **Then** k6 probes show zero failed requests (FR-74 test-zone rehearsal)
-- **Given** a hashed asset URL that answers HTTP 200 with an HTML page instead of the file, **When** the asset check runs, **Then** it counts as missing and the switch is blocked
-
-**Verification:** Asset check script (Node `scripts/ci/check-asset-parity.mjs`, the crm toolchain); k6; test-zone switch record (human-only rehearsal T18.5.5)
-
-**Depends on:** S18.4, S3.11, S3.12, S36.12
-
-**Traces:** FR-74
-
-### S18.6 crm record switch and 14-day soak
-
-**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** yes (prod origin switch approval and run) · **Lane:** Pulumi single writer
-
-As a product owner, I want one previewed Pulumi change that points the proxied record at the tunnel with the Cloudflare cache rules of S36.12 and disables the old deploy action, with the old CloudFront distribution kept unchanged as rollback and the reverse change as the rollback, so that the live site moves with zero failed requests.
+As a platform maintainer, I note that this story is superseded: there is no parallel host; the first serve of crm is S18.6.
 
 **Acceptance criteria:**
 
-- **Given** the approved preview, **When** applied, **Then** k6 probes show no failures and the 14-day soak starts
-- **Given** an SLO breach in the soak, **When** detected, **Then** the same change in reverse moves the record back to the old distribution
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
+
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
+
+**Depends on:** none
+
+**Traces:** FR-74 (kept for history; the active stories of the same requirement are in the coverage matrix)
+
+### S18.6 crm first serve and 7-day observation window
+
+**Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
+
+As a product owner, I want one previewed Pulumi change that points the proxied record of crm at the tunnel with the Cloudflare cache rules of S36.12, so that the site is served for the first time by the new cluster with zero failed requests (there is no old distribution and the zone is fresh).
+
+**Acceptance criteria:**
+
+- **Given** the approved preview, **When** applied, **Then** k6 probes show no failures and the 7-day observation window starts
+- **Given** an SLO breach in the window, **When** detected, **Then** the Rollouts abort or a Git revert restores the holding page
 - **Given** any of the stories S36.7 to S36.12, S18.7 to S18.12 or S36.44 is not merged or signed, **When** the switch is attempted, **Then** it is blocked
 
-**Verification:** Pulumi preview; k6; rollback rehearsal of S3.11
+**Verification:** Pulumi preview; k6; the first serve on the test zone
 
-**Depends on:** S18.5, S3.11, S14.13, S36.7, S36.8, S36.9, S36.10, S36.11, S36.12, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S36.44
+**Depends on:** S18.4, S14.13, S36.7, S36.8, S36.9, S36.10, S36.11, S36.12, S18.7, S18.8, S18.9, S18.10, S18.11, S18.12, S36.44, S39.12, S39.14
 
 **Traces:** FR-74, FR-83, FR-91
 
@@ -4328,7 +4344,7 @@ As an SRE, I want a release and rollback runbook and a delivery diagram for crm,
 
 ## Epic E19: Serve website from Kubernetes with static-web-server
 
-**Goal:** Add the runtime-config seam, generate the static-web-server configuration from one source, re-point the header lints, and switch the live site by DNS on the crm pattern.
+**Goal:** Add the runtime-config seam, generate the static-web-server configuration from one source, re-point the header lints, and serve the live site for the first time from the cluster on the crm pattern.
 
 - **Owning repository:** `website`
 - **Contributing repositories:** `bootstrap-infrastructure`
@@ -4336,7 +4352,7 @@ As an SRE, I want a release and rollback runbook and a delivery diagram for crm,
 - **Depends on:** E3, E7, E18, E36
 - **GitHub issue:** `VilnaCRM-Org/website#546`
 - **FR and NFR coverage:** FR-22, FR-54, FR-61, FR-74, FR-81, FR-83, FR-90, FR-91
-- **Stories:** 14 (32 planned engineer-days)
+- **Stories:** 14 active (32 planned engineer-days)
 - **Repo bundle:** `specs/546-k8s-static-web-server/planning-artifacts/` in VilnaCRM-Org/website (PR VilnaCRM-Org/website#547)
 - **Repo bundle finding:** Effort: about 24 engineer-days against the org 10 (the six org stories grow by 5 and the proposed stories S19.7, S19.8a, S19.8b and S19.9 add 9); S20.2 adds 2 in E20.
 - **Open item:** OQ-1: does the `vilna-service` library chart support HTTPRoute filters (for the test `X-Robots-Tag`) and probe-path overrides? Answered by S7.2 and S7.8 before S19.5.
@@ -4351,7 +4367,7 @@ As a service developer, I want a runtime-config seam on the crm pattern, so that
 
 - **Given** one image, **When** run with test and prod config, **Then** it serves each correctly
 - **Given** a build-time environment variable in the bundle, **When** the check runs, **Then** it fails
-- **Given** an A1-false inventory, **When** the runtime block is rendered, **Then** it carries an optional legacy API origin, and it is absent under A1-true
+- **Given** the greenfield build (no legacy API origin exists), **When** the runtime block is rendered, **Then** it carries no legacy API origin
 
 **Verification:** Jest; Playwright
 
@@ -4380,7 +4396,7 @@ As a service developer, I want the website working on `*.localhost`, so that loc
 
 **Repository:** `website` · **Phase:** P4 · **Size:** 4 days · **Human-only:** no
 
-As a service developer, I want static-web-server configuration (redirects, rewrites, security headers, cache classes) generated from `config/routes.json` and `config/security-headers.json`, so that CloudFront Functions can be retired.
+As a service developer, I want static-web-server configuration (redirects, rewrites, security headers, cache classes) generated from `config/routes.json` and `config/security-headers.json`, so that the site rules live in one source and CloudFront Functions are never needed (void, ADR-47).
 
 **Acceptance criteria:**
 
@@ -4427,23 +4443,23 @@ As a service developer, I want the chart with HTTPRoutes for apex and `www` and 
 
 **Traces:** FR-22, FR-54
 
-### S19.6 website record switch
+### S19.6 website first serve
 
-**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (prod origin switch approval and run) · **Lane:** Pulumi single writer
+**Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
 
-As a product owner, I want the switch on the crm pattern (the proxied record pointed at the tunnel) with asset check, parallel host, rollback and 14-day frozen rollback, so that the second live site moves safely.
+As a product owner, I want the first serve on the crm pattern (the proxied record pointed at the tunnel) with an asset check, so that the second site is served safely from the new cluster.
 
 **Acceptance criteria:**
 
 - **Given** the approved preview, **When** applied, **Then** probes show no failures
 - **Given** a missing hashed asset, **When** checked, **Then** the switch is blocked
-- **Given** the website Rollout in test, **When** the test-zone apex and `www` records are switched and reverted before the prod switch, **Then** k6 probes show zero failed requests
-- **Given** the switch has run, **When** the rollback is needed, **Then** the CloudFront routing and header functions and `deploy.yml` are still on `main` and the reverse change works (they stay until S11.3)
+- **Given** the website Rollout in test, **When** the test-zone apex and `www` records are pointed at it, **Then** k6 probes show zero failed requests
+- **Given** the first serve has run, **When** a rollback is needed, **Then** a Rollouts abort or a Git revert restores the holding page
 - **Given** any of the stories S36.7 to S36.12, S19.10 to S19.13 or S36.44 is not merged or signed, **When** the switch is attempted, **Then** it is blocked
 
-**Verification:** Pulumi preview; k6; test-zone switch record
+**Verification:** Pulumi preview; k6; test-zone first-serve record
 
-**Depends on:** S19.4, S19.5, S18.6, S3.11, S36.7, S36.8, S36.9, S36.10, S36.11, S36.12, S19.10, S19.11, S19.12, S19.13, S36.44
+**Depends on:** S19.4, S19.5, S18.6, S36.7, S36.8, S36.9, S36.10, S36.11, S36.12, S19.10, S19.11, S19.12, S19.13, S36.44, S39.12
 
 **Traces:** FR-74, FR-83, FR-91
 
@@ -4476,7 +4492,7 @@ As a service developer, I want an OpenFeature web client in website, initialised
 
 - **Given** the flag on for the QA cohort, **When** the sign-up form submits, **Then** the Kubernetes route is called
 - **Given** the relay unreachable, **When** the site starts, **Then** defaults (off) apply and the page loads
-- **Given** the flag off, **When** the form submits, **Then** the Kubernetes route is not called and the A1 outcome applies (unavailable state under A1-true, legacy origin under A1-false)
+- **Given** the flag off, **When** the form submits, **Then** the Kubernetes route is not called and the unavailable state is shown (no legacy origin exists)
 
 **Verification:** Jest with a mocked provider; Playwright; make test-a11y
 
@@ -4501,19 +4517,19 @@ As a service developer, I want the flags endpoint moved from the build-time vari
 
 **Traces:** FR-61, FR-75
 
-### S19.9 Retire the AWS delivery path and re-point the guardrails (added from repo bundle website)
+### S19.9 Retire the AWS delivery path from the repository and re-point the guardrails (added from repo bundle website)
 
-**Repository:** `website` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (a human confirms the frozen stack is destroyed before the last task)
+**Repository:** `website` · **Phase:** P5 · **Size:** 3 days · **Human-only:** yes (a human confirms the last task)
 
 As a platform maintainer, I want the sandbox workflows, the CloudFront and CodePipeline delivery path and their guardrail assertions retired in the order that keeps every assertion armed (the sandbox-workflow task may start at the beginning of P4), so that no CloudFront or CodePipeline reference remains in website outside ADR history.
 
 **Acceptance criteria:**
 
 - **Given** the sandbox workflows are removed, **When** the guardrail suite runs, **Then** assertion G is inverted in the same pull request, because it fails closed once the workflows vanish
-- **Given** the origin switch of S19.6 has happened, **When** the old deploy action is disabled, **Then** `cloudfront_routing.js`, `security_headers.js` and `deploy.yml` stay on `main` until S11.3 destroys the frozen stack, and the rollback runbook records the re-enable step
+- **Given** the first serve of S19.6 has happened, **When** the old deploy action is removed, **Then** `cloudfront_routing.js`, `security_headers.js` and `deploy.yml` are deleted in the same pull request as their replacement guardrails (no frozen stack needs them)
 - **Given** each removal pull request, **When** `make lint` runs, **Then** no assertion was deleted without an equal replacement
 
-**Verification:** make lint; make test-bats; grep for CloudFront and CodePipeline. Task T19.9.6 runs after S11.3 and is deliberately not a story dependency, to keep E19 and E11 acyclic; E11 checks it
+**Verification:** make lint; make test-bats; grep for CloudFront and CodePipeline
 
 **Depends on:** S30.6, S19.6, S19.3
 
@@ -4622,7 +4638,7 @@ As an SRE, I want release and rollback runbooks and a stated availability target
 - **Depends on:** E6, E8
 - **GitHub issue:** `VilnaCRM-Org/ui-toolkit#211`
 - **FR and NFR coverage:** FR-62
-- **Stories:** 4 (8 planned engineer-days)
+- **Stories:** 4 active (8 planned engineer-days)
 - **Repo bundle:** `specs/211-signed-releases/` in VilnaCRM-Org/ui-toolkit (PR VilnaCRM-Org/ui-toolkit#212)
 - **Repo bundle slices:** crm `specs/417-k8s-static-web-server/planning-artifacts/` and website `specs/546-k8s-static-web-server/planning-artifacts/` (S20.2, S20.3 consumer parts)
 - **Repo bundle finding:** crm is already on React 19 and MUI 9, so the ui-toolkit release has no consumer blocker; the CONSUMING.md of ui-toolkit is stale and is corrected by the repository bundle (maintainer-reviewed document). Effort equals the org plan (8 engineer-days).
@@ -4706,7 +4722,7 @@ As a platform maintainer, I want a check that ui-toolkit has no chart or discove
 - **Depends on:** E0, E25
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#324`
 - **FR and NFR coverage:** FR-14, FR-65, FR-80
-- **Stories:** 6 (15 planned engineer-days)
+- **Stories:** 6 active (15 planned engineer-days)
 - **Repo bundle slices:** user-service `specs/573-k8s-migration-e14-e33/` (S21.1, S21.2, S21.3, S21.5) and core-service `specs/issue-401-k8s-migration/` (S21.4, S21.5)
 - **Decision:** C4 (decided 2026-12-06): PreSync migration Jobs connect directly to the CloudNativePG `-rw` service, not the PgBouncer Pooler, because session-level locks and DDL break under transaction pooling.
 - **Decision:** OQ-3 (decided 2026-12-06, option A): a malformed ULID cursor returns 400 with a clear error. The product owner confirmed the contract change; S21.4 updates the contract snapshots and the changelog.
@@ -4808,7 +4824,7 @@ As a product owner, I want a spike report that lists every case as pass or fail 
 
 - **Given** the stories S21.2 to S21.5, **When** the report is written, **Then** each case has a result and the revised estimates are stated
 - **Given** an estimate that grows beyond the 17 to 20 week plan, **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
-- **Given** the measured effort of T34.2.0 for E32, **When** it exceeds 3 weeks, **Then** S32.5 is deferred until the inventory finds a store (decision C3)
+- **Given** the measured effort of T34.2.0 for E32, **When** it exceeds 3 weeks, **Then** S32.5 is shortened to seed-data tooling only (decision C3; no live store exists)
 - **Given** the repository bundle sizes (E33 43 days against 3 to 4 weeks, E32 16 days plus the unsized T34.2.0 against 2 to 3 weeks), **When** the report is written, **Then** it reconciles them with the strategy and shows the gap to the product owner (IR-17, auto-answered, overridable)
 
 **Verification:** Review by maintainers and the product owner
@@ -4827,7 +4843,7 @@ As a product owner, I want a spike report that lists every case as pass or fail 
 - **Depends on:** E2, E9
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#325`
 - **FR and NFR coverage:** FR-16, NFR-7, NFR-30, FR-105, FR-110, FR-112, NFR-40
-- **Stories:** 4 (10 planned engineer-days)
+- **Stories:** 4 active (10 planned engineer-days)
 
 ### S22.1 Manual PostgreSQL restore drill and measured RTO
 
@@ -4886,7 +4902,7 @@ As an SRE, I want a weekly CronJob definition (`databases/restore-drill`) that r
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As an SRE, I want runbooks for node loss, etcd restore, sealing key custody and rotation, client install, PostgreSQL restore, site-loss restore onto the rehearsal node, Kafka restore, record switch rollback, teardown and break-glass access, so that runbooks exist and were exercised before they are needed.
+As an SRE, I want runbooks for node loss, etcd restore, sealing key custody and rotation, client install, PostgreSQL restore, site-loss restore onto the rehearsal node, Kafka restore, first-serve rollback, the close-out and break-glass access, so that runbooks exist and were exercised before they are needed.
 
 **Acceptance criteria:**
 
@@ -4910,7 +4926,7 @@ As an SRE, I want runbooks for node loss, etcd restore, sealing key custody and 
 - **Depends on:** E6, E7, E29
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#326`
 - **FR and NFR coverage:** FR-42, FR-78, NFR-24, NFR-30, NFR-31
-- **Stories:** 6 (13 planned engineer-days)
+- **Stories:** 6 active (13 planned engineer-days)
 
 ### S23.1 `platform-ci.yml` installs on kind and k3d
 
@@ -5024,7 +5040,7 @@ As a security reviewer, I want a guide and a test for offline verification with 
 - **Depends on:** E0, E10, E13
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#327`
 - **FR and NFR coverage:** FR-39, FR-63, FR-64, NFR-25
-- **Stories:** 5 (8 planned engineer-days)
+- **Stories:** 5 active (8 planned engineer-days)
 - **Repo bundle slices:** rust-service-template `specs/13-k8s-deploy-contract/` (S24.3) and php-service-template `specs/205-k8s-deploy-contract/` (S24.4)
 
 ### S24.1 arm64 verification of every base image (portability check, not a cluster gate)
@@ -5123,7 +5139,7 @@ As a service developer, I want the local environment to run on both host archite
 - **Depends on:** E0
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#328`
 - **FR and NFR coverage:** FR-12 to FR-14, FR-17, FR-80, NFR-15
-- **Stories:** 6 (11 planned engineer-days)
+- **Stories:** 6 active (11 planned engineer-days)
 - **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (S25.3 gateway part)
 
 ### S25.1 CloudNativePG cluster `pg` on PostgreSQL 19
@@ -5239,7 +5255,7 @@ As a maintainer, I want the E25 results and chosen settings recorded, so that P0
 - **Depends on:** E0
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#329`
 - **FR and NFR coverage:** FR-19, FR-21, FR-25, FR-80
-- **Stories:** 5 (11 planned engineer-days)
+- **Stories:** 5 active (11 planned engineer-days)
 - **Repo bundle slices:** api-gateway-service `specs/29-k8s-migration/` (S26.1, S26.2, S26.5 gateway parts)
 
 ### S26.1 agentgateway matrix: weights, trusted client address, tunnel origin
@@ -5337,7 +5353,7 @@ As a maintainer, I want an ADR with one result per criterion and the chosen edge
 - **Depends on:** E4, E7
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#330`
 - **FR and NFR coverage:** FR-30, FR-31, FR-33, NFR-8, NFR-15
-- **Stories:** 5 (13 planned engineer-days)
+- **Stories:** 5 active (13 planned engineer-days)
 
 ### S27.1 Kafka chart: KRaft combined broker
 
@@ -5434,7 +5450,7 @@ As an SRE, I want a Kafka failure drill (stop one broker with producers on `acks
 - **Depends on:** E0
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#331`
 - **FR and NFR coverage:** FR-52, FR-53, FR-80
-- **Stories:** 5 (10 planned engineer-days)
+- **Stories:** 5 active (10 planned engineer-days)
 - **Repo bundle slices:** user-service (S28.2), crm and website (S28.3 web slice) and core-service (consumer): see their bundles
 - **Decision:** C-1 (decided 2026-12-06): the Rust provider slice of S28.3 is owned by rust-service-template through the S12.9 seam (recorded by S0.1).
 
@@ -5533,7 +5549,7 @@ As a maintainer, I want a spike record that lists a provider per language and th
 - **Depends on:** E1, E2, E4, E27
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#332`
 - **FR and NFR coverage:** FR-2, FR-8 to FR-11, FR-33, NFR-2, NFR-3, NFR-9, NFR-30, FR-105, FR-112, NFR-39
-- **Stories:** 8 (15 planned engineer-days)
+- **Stories:** 8 active (15 planned engineer-days)
 
 ### S29.1 etcd snapshots to R2
 
@@ -5673,9 +5689,9 @@ As an SRE, I want a runbook for the restore of prod onto the rehearsal node from
 
 **Traces:** NFR-3, NFR-30, NFR-40, FR-112
 
-## Epic E30: P0 inventory and cost baseline
+## Epic E30: P0 no-data record and cost baseline
 
-**Goal:** Run the human read-only inventory, record the A1 decision per service, build the cost ledger (Contabo prices, R2, SES and the legacy bill; $125 cap including VAT) and measure the platform memory.
+**Goal:** Record the no-data decision per service (owner decision of 2026-12-12; the inventory stories are superseded), build the cost ledger (Contabo prices and R2; no AWS line; $125 cap including VAT) and measure the platform memory.
 
 - **Owning repository:** `bootstrap-infrastructure`
 - **Contributing repositories:** none
@@ -5683,75 +5699,75 @@ As an SRE, I want a runbook for the restore of prod onto the rehearsal node from
 - **Depends on:** E0, E25
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#333`
 - **FR and NFR coverage:** FR-6, FR-69, FR-79, FR-80, NFR-19, NFR-23, FR-111, NFR-41, NFR-42
-- **Stories:** 6 (12 planned engineer-days)
+- **Stories:** 4 active, 2 superseded (8 planned engineer-days)
 - **Decision:** k6 harness (decided 2026-12-06): E30 owns the AWS k6 harness `tests/Load/aws-*` of php-service-template and decides keep or drop with S30.3.
 
-### S30.1 Read-only inventory tooling and run
+### S30.1 Read-only inventory tooling and run (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (read-only inventory is run by a human (strategy P0 step 1))
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 0 days · **Human-only:** no
 
-As a platform maintainer, I want a read-only inventory of every Pulumi stack, Terraspace stack and AWS account, so that no import or teardown precedes knowledge of what exists.
+As a platform maintainer, I note that this story is superseded: there is no estate to inventory read-only.
 
 **Acceptance criteria:**
 
-- **Given** both AWS accounts, **When** a human runs `pulumi stack export` for every Pulumi stack, `terraform state list` for every Terraspace stack and AWS Resource Explorer, **Then** the outputs are stored without secret material in the inventory report
-- **Given** an export that contains `secure:` values, **When** the report builder reads it, **Then** the secret fields are dropped and the build fails if any remain
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Python helper unit tests with fixture exports; human run recorded
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
 **Depends on:** none
 
-**Traces:** FR-69
+**Traces:** FR-69 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S30.2 Legacy data-store and zone inventory
+### S30.2 Legacy data-store and zone inventory (superseded (greenfield, ADR-47))
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (human run)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 0 days · **Human-only:** no
 
-As a platform maintainer, I want an inventory of any DocumentDB, RDS, SQS, ElastiCache, the gateway sample bucket and the Route53 zone contents with sizes and counts, so that the A1 decision rests on facts.
+As a platform maintainer, I note that this story is superseded: there is no data store or zone to inventory.
 
 **Acceptance criteria:**
 
-- **Given** the legacy accounts, **When** the data stores are listed, **Then** each record has data size and collection or table counts, or an explicit statement that none exists
-- **Given** a store whose size cannot be read, **When** the inventory runs, **Then** it is marked unverified and A1 for that service stays open
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Inventory report review; Route53 zone export diff
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S30.1
+**Depends on:** none
 
-**Traces:** FR-69
+**Traces:** FR-69 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
-### S30.3 A1 decision per service
+### S30.3 No-data decision record per service
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (product owner decision, P0 exit item)
 
-As a product owner, I want A1 recorded as true or false for user-service and api-gateway-service, so that the data-migration branch of the plan is chosen before any clean-up.
+As a product owner, I want the owner decision of 2026-12-12 recorded for user-service and api-gateway-service (no production data exists, every service starts empty, the A1 branches are void), so that no clean-up or story assumes a store to restore.
 
 **Acceptance criteria:**
 
-- **Given** the inventory report, **When** the product owner decides, **Then** A1 is recorded per service and the A1-false branch of section 5.8 is added to P3 only if chosen
-- **Given** a service with a live store found, **When** A1 is recorded as true by mistake, **Then** the readiness check fails because the inventory shows data
-- **Given** the AWS k6 harness `tests/Load/aws-*` of php-service-template, owned by E30, **When** the inventory and cost baseline are reported, **Then** keep or drop is recorded together with the A1 decision (decision on the harness owner)
+- **Given** the owner decision, **When** the record is written, **Then** it names each service, the date and the statement that the service starts empty
+- **Given** a service that later claims data to restore, **When** the readiness check runs, **Then** it fails, because the record says none exists
+- **Given** the AWS k6 harness `tests/Load/aws-*` of php-service-template, owned by E30, **When** the cost baseline is reported, **Then** keep or drop is recorded together with the no-data record (decision on the harness owner)
 
-**Verification:** Decision record review; consistency check between the inventory and the A1 record
+**Verification:** Decision record review; consistency check against the readiness report
 
-**Depends on:** S30.2
+**Depends on:** none
 
-**Traces:** FR-69, FR-80
+**Traces:** FR-69, FR-73, FR-80
 
-### S30.4 Contabo prices, exchange rate and the legacy AWS bill
+### S30.4 Contabo prices and the exchange rate
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a human reads the Contabo order pages and Cost Explorer)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a human reads the Contabo order pages)
 
-As a product owner, I want the Contabo order prices (displayed and crossed-out), the VAT rate, the exchange rate and three months of Cost Explorer data for the legacy AWS bill, so that the ledger baseline is measured, not assumed.
+As a product owner, I want the Contabo order prices (displayed and crossed-out), the VAT rate (20 percent, owner decision), the exchange rate the second-region fee and any setup fee on the monthly term, so that the ledger baseline is measured, not assumed (there is no AWS bill in the plan).
 
 **Acceptance criteria:**
 
-- **Given** the Contabo order pages, **When** the prices are recorded, **Then** the displayed and crossed-out monthly prices and the second-region fee are in the ledger notes
+- **Given** the Contabo order pages, **When** the prices are recorded, **Then** the displayed and crossed-out monthly prices, the second-region fee and any setup fee on the monthly term are in the ledger notes
 - **Given** a total above $125 including VAT in any scenario, **When** the ledger is built, **Then** the scenario is flagged with the plan change (fewer nodes, a smaller plan or another provider)
 
 **Verification:** Cost export script tests; order-page record attached
 
-**Depends on:** S30.1
+**Depends on:** none
 
 **Traces:** FR-79, NFR-23, NFR-42
 
@@ -5777,12 +5793,12 @@ As a platform maintainer, I want the platform, PostgreSQL and PgBouncer memory m
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (D1 and D3 are product-owner decisions)
 
-As a product owner, I want the cost ledger file, budget alerts to email and the D1 and D3 decisions recorded, so that P0 exit can prove the ledger total is at or under $125 per month including VAT.
+As a product owner, I want the cost ledger file, budget alerts to email and the D1 and D3 decisions recorded, so that P0 exit can prove the ledger total is at or under $125 per month including VAT with no AWS line.
 
 **Acceptance criteria:**
 
-- **Given** the baseline and the section 10.2 lines, **When** the ledger script sums the Contabo servers, R2, SES and the state bucket, **Then** the total is printed for the three scenarios and the P0 gate passes only at or under $125 including VAT
-- **Given** D1 decided as (a) and D3 as (b), **When** the ledger is reviewed, **Then** the SES and state bucket lines are firm and the new lines are present: the log archive on R2, the previews in the shared cluster, Coraza and Perses memory, with Cloudflare on the free plan and AWS WAF marked not used
+- **Given** the baseline and the section 10.2 lines, **When** the ledger script sums the Contabo servers and R2, **Then** the total is printed for the three scenarios and the P0 gate passes only at or under $125 including VAT
+- **Given** D1 decided as (a) and D3 as (b), **When** the ledger is reviewed, **Then** the new lines are present: the log archive on R2, the previews in the shared cluster, Coraza and Perses memory, with Cloudflare on the free plan, the state at $0 and AWS WAF, SES and runner minutes marked not used
 
 **Verification:** Ledger script tests; budget alert test email received
 
@@ -5800,7 +5816,7 @@ As a product owner, I want the cost ledger file, budget alerts to email and the 
 - **Depends on:** E25
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#334`
 - **FR and NFR coverage:** FR-15, FR-80, NFR-6, NFR-32, FR-108, NFR-40
-- **Stories:** 5 (8 planned engineer-days)
+- **Stories:** 5 active (8 planned engineer-days)
 
 ### S31.1 pgBackRest plugin install and PITR to a timestamp
 
@@ -5891,7 +5907,7 @@ As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0
 
 ## Epic E32: Move core-service from Doctrine ODM to Doctrine ORM on PostgreSQL
 
-**Goal:** Move Customer, CustomerStatus and CustomerType and the `UlidRangeFilter` to the ORM with behaviour-pinning tests first and a verified one-off data migration if a store holds data.
+**Goal:** Move Customer, CustomerStatus and CustomerType and the `UlidRangeFilter` to the ORM with behaviour-pinning tests first; the data migration is void because no store holds data (owner decision of 2026-12-12).
 
 - **Owning repository:** `core-service`
 - **Contributing repositories:** `bootstrap-infrastructure`
@@ -5899,7 +5915,7 @@ As a maintainer, I want the chosen backup plugin recorded, so that E2 and the P0
 - **Depends on:** E21, E25, E34
 - **GitHub issue:** `VilnaCRM-Org/core-service#398`
 - **FR and NFR coverage:** FR-67, FR-73
-- **Stories:** 6 (18 planned engineer-days)
+- **Stories:** 5 active, 1 superseded (16 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Repo bundle finding:** Effort: 16 engineer-days against the strategy's 2 to 3 engineer-weeks, with T34.2.0 (ORM packages and migration setup, in S34.2) not yet sized; reconciled at S21.6 (IR-17, decision C3).
 - **Decision:** C3 (decided 2026-12-06): if the measured effort of T34.2.0 for E32 exceeds 3 weeks, S32.5 is deferred until the inventory finds a store.
@@ -5983,7 +5999,7 @@ As a service developer, I want a one-off export and import through the ORM mappi
 
 - **Given** a fixture store, **When** exported and imported, **Then** counts and checksums match
 - **Given** a changed record, **When** verified, **Then** it is reported
-- **Given** A1-true and no live store, **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data and its counts and checksums satisfy the data-migration exit criterion (IR-14, auto-answered, overridable)
+- **Given** the owner decision of 2026-12-12 (no live store, every service starts empty), **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data only and its counts and checksums satisfy the migration-test criterion (IR-14, auto-answered, overridable)
 
 **Verification:** PHPUnit; fixture store
 
@@ -5991,26 +6007,26 @@ As a service developer, I want a one-off export and import through the ORM mappi
 
 **Traces:** FR-73
 
-### S32.6 Data-migration rehearsal sign-off
+### S32.6 Data-migration rehearsal sign-off (superseded (greenfield, ADR-47))
 
-**Repository:** `core-service` · **Phase:** P3 · **Size:** 2 days · **Human-only:** yes (switch decision is human)
+**Repository:** `core-service` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As a product owner, I want a rehearsal on a snapshot copy and sign-off before exposure, so that no data is lost.
+As a platform maintainer, I note that this story is superseded: there is no data to rehearse a migration for (owner decision of 2026-12-12); the migration tests run on empty databases.
 
 **Acceptance criteria:**
 
-- **Given** the rehearsal, **When** it completes, **Then** the report lists counts, checksums and freeze duration
-- **Given** a mismatch, **When** found, **Then** the old store stays authoritative
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Rehearsal report. Conditional on a live store.
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S32.5, S30.3
+**Depends on:** none
 
-**Traces:** FR-73
+**Traces:** FR-73 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ## Epic E33: Move user-service from Doctrine ODM to Doctrine ORM on PostgreSQL
 
-**Goal:** Move 11 collections and one superclass, 5 custom types, 7 repositories and the 5 League OAuth adapters to the ORM, with behaviour-pinning tests first and a rehearsed one-off data migration.
+**Goal:** Move 11 collections and one superclass, 5 custom types, 7 repositories and the 5 League OAuth adapters to the ORM, with behaviour-pinning tests first; the data-migration rehearsal is void because no store holds data (owner decision of 2026-12-12).
 
 - **Owning repository:** `user-service`
 - **Contributing repositories:** `bootstrap-infrastructure`
@@ -6018,7 +6034,7 @@ As a product owner, I want a rehearsal on a snapshot copy and sign-off before ex
 - **Depends on:** E21, E25, E30
 - **GitHub issue:** `VilnaCRM-Org/user-service#572`
 - **FR and NFR coverage:** FR-66, FR-73
-- **Stories:** 12 (43 planned engineer-days)
+- **Stories:** 11 active, 1 superseded (40 planned engineer-days)
 - **Repo bundle:** `specs/573-k8s-migration-e14-e33/` in VilnaCRM-Org/user-service (PR VilnaCRM-Org/user-service#577)
 - **Repo bundle finding:** Effort: 43 engineer-days in this plan against the strategy's 3 to 4 engineer-weeks (the bundle sums S33.1 to S33.10 to 35 days and adds 8 for the A1-false tooling); the gap is reconciled at S21.6 (IR-17, auto-answered).
 - **Open item:** (IR-17): sizing reconciliation at S21.6 (auto-answered, overridable).
@@ -6204,7 +6220,7 @@ As a service developer, I want a one-off export through the ORM mapping and a du
 
 - **Given** a fixture store, **When** exported and imported, **Then** counts equal and the dual-read finds no difference
 - **Given** a changed record, **When** verified, **Then** the verifier reports it
-- **Given** A1-true and no live store, **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data and its counts and checksums satisfy the data-migration exit criterion (IR-14, auto-answered, overridable)
+- **Given** the owner decision of 2026-12-12 (no live store, every service starts empty), **When** the P3 exit rehearsal is run, **Then** the tool runs on seed data only and its counts and checksums satisfy the migration-test criterion (IR-14, auto-answered, overridable)
 
 **Verification:** PHPUnit; fixture store
 
@@ -6212,22 +6228,22 @@ As a service developer, I want a one-off export through the ORM mapping and a du
 
 **Traces:** FR-73
 
-### S33.12 Data-migration rehearsal in test
+### S33.12 Data-migration rehearsal in test (superseded (greenfield, ADR-47))
 
-**Repository:** `user-service` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (freeze and switch decisions are human)
+**Repository:** `user-service` · **Phase:** P3 · **Size:** 0 days · **Human-only:** no
 
-As a product owner, I want a rehearsal on a restored snapshot copy with checksums, then sign-off, so that R36 is closed before prod data moves.
+As a platform maintainer, I note that this story is superseded: there is no data to rehearse a migration for (owner decision of 2026-12-12); the migration tests run on empty databases.
 
 **Acceptance criteria:**
 
-- **Given** the copy, **When** the rehearsal runs, **Then** counts, indexes and checksums match and the freeze duration is recorded
-- **Given** a mismatch, **When** verified, **Then** the rehearsal fails and the old store stays authoritative
+- **Given** the greenfield plan, **When** the story list of a phase is read, **Then** this story carries no work and no engineer-days, and its id stays for traceability
+- **Given** a later story that still lists this story as a dependency, **When** the dependency check runs, **Then** the check fails and names the story, because no active story depends on a superseded one
 
-**Verification:** Rehearsal report. Conditional on a live store.
+**Verification:** Dependency check of the sequencing plan (no active story depends on a superseded story)
 
-**Depends on:** S33.11, S30.3, S14.7
+**Depends on:** none
 
-**Traces:** FR-73
+**Traces:** FR-73 (kept for history; the active stories of the same requirement are in the coverage matrix)
 
 ## Epic E34: Shard-ready rules and Citus CI guard
 
@@ -6239,7 +6255,7 @@ As a product owner, I want a rehearsal on a restored snapshot copy with checksum
 - **Depends on:** E16, E21
 - **GitHub issue:** `VilnaCRM-Org/core-service#399`
 - **FR and NFR coverage:** FR-18, FR-67, NFR-22
-- **Stories:** 4 (9 planned engineer-days)
+- **Stories:** 4 active (9 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 - **Open item:** OQ-1: core-service has no tenant concept today; the tenant comes from the gateway identity context, so S34.2 needs api-gateway-service identity (E16) first.
 
@@ -6322,7 +6338,7 @@ As a tech writer, I want the documented scale-out path with measured thresholds 
 - **Depends on:** E32, E34
 - **GitHub issue:** `VilnaCRM-Org/core-service#400`
 - **FR and NFR coverage:** FR-68
-- **Stories:** 4 (13 planned engineer-days)
+- **Stories:** 4 active (13 planned engineer-days)
 - **Repo bundle:** `specs/issue-401-k8s-migration/` in VilnaCRM-Org/core-service (PR VilnaCRM-Org/core-service#402)
 
 ### S35.1 Roadmap brief and acceptance
@@ -6403,7 +6419,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Depends on:** E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E30 (interleaved with E12, E18 and E19; see PA2)
 - **GitHub issue:** `not yet opened - a maintainer opens it`
 - **FR and NFR coverage:** FR-24, FR-81 to FR-92, NFR-33 to NFR-35
-- **Stories:** 44 (122 planned engineer-days)
+- **Stories:** 44 active (122 planned engineer-days)
 - **Decision:** P-D1 (decided 2026-12-07): the in-cluster edge protects every host with Coraza and the OWASP Core Rule Set, a per-IP rate limit and the GeoIP block; Cloudflare caching in front of crm and website is a Pulumi value (`edge.cdn`), on for VilnaCRM prod and off on-prem (ADR-27, ADR-43).
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
@@ -6698,20 +6714,20 @@ As a release manager, I want a Pulumi value `edge.cdn` that, when `cloudflare` (
 
 - **Given** `edge.cdn=cloudflare`, **When** the plan is previewed, **Then** it shows the cache rules, the records and no AWS resource
 - **Given** `edge.cdn=none`, **When** the plan is previewed, **Then** no Cloudflare cache resource is planned
-- **Given** the cutover, **When** it runs, **Then** the proxied records move to the tunnel in one change, the old CloudFront distribution stays unchanged as rollback and the reverse change is rehearsed on a test-zone host first
+- **Given** the first serve, **When** it runs, **Then** the proxied records point at the tunnel in one change and the Git revert of that change is rehearsed on a test-zone host first (no old distribution exists)
 - **Given** the origin is down, **When** a cached asset is requested inside the stale window, **Then** the cached asset is served and the degraded page is documented for HTML that is not cached
 
 **Tasks:**
 
 - **T36.12.1** Add the value and the component
 - **T36.12.2** Define the cache rules, stale serving and compression
-- **T36.12.3** Write the record move and its reverse
+- **T36.12.3** Write the record change and its Git revert
 - **T36.12.4** Rehearse on a test-zone host
 - **T36.12.5** Add the policy check that forbids a CloudFront resource in the new stack
 
-**Verification:** Pulumi preview; test-zone record rehearsal with k6; origin outage drill
+**Verification:** Pulumi preview; test-zone first-serve rehearsal with k6; origin outage drill
 
-**Depends on:** S3.11, S3.12, S36.7, S36.9, S36.10
+**Depends on:** S36.7, S36.9, S36.10, S39.7, S36.16
 
 **Traces:** FR-83, FR-107
 
@@ -6735,7 +6751,7 @@ As a platform maintainer, I want R2 buckets with bucket lock (access and WAF log
 
 **Verification:** Pulumi preview; delete attempt in test
 
-**Depends on:** S1.5, S3.7
+**Depends on:** S1.5, S3.7, S39.8
 
 **Traces:** FR-84, NFR-34, NFR-35
 
@@ -6808,7 +6824,7 @@ As a security engineer, I want an API server audit policy (secret reads and ever
 
 **Verification:** k3d test; first-boot idempotence test
 
-**Depends on:** S36.13, S9.5, S1.8, S9.3
+**Depends on:** S36.13, S9.4, S1.8, S9.3, S1.14
 
 **Traces:** FR-84, NFR-34
 
@@ -6909,17 +6925,17 @@ As a frontend developer, I want an Argo CD ApplicationSet pull-request generator
 
 **Traces:** FR-86
 
-### S36.21 Account baseline as code for the remaining accounts and its verification
+### S36.21 Account baseline as code for the provider accounts and its verification
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a security engineer, I want the baseline of the accounts that remain (Contabo 2FA and API credentials, Cloudflare 2FA, audit log, scoped tokens and Access policies, GitHub OIDC, and CloudTrail, MFA and Budgets for the AWS remainder) defined as code or as a checked list with a script that verifies it, so that the account baseline is kept and checked. GuardDuty, Config and Security Hub are retired in P5 (decided 2026-12-12).
+As a security engineer, I want the baseline of the accounts that remain (Contabo 2FA and API credentials, Cloudflare 2FA, audit log, scoped tokens and Access policies, GitHub branch protection and environment secrets, and the personal Pulumi Cloud account of the owner with 2FA and token rotation) defined as code or as a checked list with a script that verifies it, so that the account baseline is kept and checked. GuardDuty, Config and Security Hub do not exist in the empty accounts (decided 2026-12-12).
 
 **Acceptance criteria:**
 
 - **Given** the stack, **When** previewed, **Then** each item of the baseline is planned or already present
 - **Given** a Cloudflare token with a wider scope than the table, **When** the verify script runs, **Then** it fails
-- **Given** the retirement of GuardDuty, Config and Security Hub in P5, **When** the matrix check runs, **Then** PM-199 to PM-201 are listed as accepted exceptions with their verification step and are closed only by the owner's signature of S0.13
+- **Given** the empty AWS accounts, **When** the matrix check runs, **Then** PM-199 to PM-201 are listed as accepted exceptions with their verification step and are closed only by the owner's signature of S0.13
 - **Given** the cost line, **When** the ledger runs, **Then** the baseline lines are included
 
 **Tasks:**
@@ -6930,7 +6946,7 @@ As a security engineer, I want the baseline of the accounts that remain (Contabo
 
 **Verification:** Pulumi preview; verify script
 
-**Depends on:** S36.16, S1.4
+**Depends on:** S36.16, S1.4, S36.12
 
 **Traces:** FR-87
 
@@ -6938,11 +6954,11 @@ As a security engineer, I want the baseline of the accounts that remain (Contabo
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As a security engineer, I want the four old rules (KMS key risk, IAM and OIDC risk, state bucket control-plane risk, failed backup) rebuilt for the remaining services (EventBridge rules to email and a GitHub issue for AWS; Cloudflare and Better Stack notifications for token misuse, DNS record changes, R2 policy changes and failed backups), so that no control-plane alert is lost.
+As a security engineer, I want the control-plane alerts of the old design (key risk, identity risk, state control-plane risk, failed backup) rebuilt for the remaining services (Cloudflare and Better Stack notifications for token misuse, DNS record changes, R2 policy changes and failed backups, with email and a GitHub issue), so that no control-plane alert is lost.
 
 **Acceptance criteria:**
 
-- **Given** a KMS key disable event, **When** it is seen, **Then** an email and an issue exist
+- **Given** a Cloudflare token-misuse or DNS-change event, **When** it is seen, **Then** an email and an issue exist
 - **Given** a harmless read event, **When** it is seen, **Then** nothing is sent
 - **Given** a failed pgBackRest backup, **When** it is seen, **Then** the alert fires
 
@@ -6954,7 +6970,7 @@ As a security engineer, I want the four old rules (KMS key risk, IAM and OIDC ri
 
 **Verification:** Event replay test
 
-**Depends on:** S36.21, S9.5
+**Depends on:** S36.21, S9.4
 
 **Traces:** FR-87
 
@@ -6985,22 +7001,22 @@ As an SRE, I want a Better Stack uptime check and a heartbeat alert that do not 
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (identity changes are made by a human) · **Lane:** Pulumi single writer
 
-As a security engineer, I want human access through SSO with MFA and no static user keys, written as code where possible, so that the identity baseline of today is kept.
+As a security engineer, I want human access to the provider accounts (GitHub, Cloudflare, Contabo, Pulumi Cloud) with MFA and no static user keys, verified by a checked list, so that the identity baseline is kept.
 
 **Acceptance criteria:**
 
-- **Given** the account, **When** the verify script runs, **Then** it lists no human IAM user with an access key
+- **Given** the provider accounts, **When** the verify script runs, **Then** it lists no member without MFA and no long-lived personal key outside the documented tokens
 - **Given** a human sign-in without MFA, **When** attempted, **Then** it is refused
 
 **Tasks:**
 
-- **T36.24.1** Define the permission sets
-- **T36.24.2** Remove user keys
+- **T36.24.1** Write the checked list
+- **T36.24.2** Remove personal keys
 - **T36.24.3** Record the review
 
 **Verification:** Verify script; access review record
 
-**Depends on:** S36.23, S3.9
+**Depends on:** S36.23
 
 **Traces:** FR-87
 
@@ -7008,7 +7024,7 @@ As a security engineer, I want human access through SSO with MFA and no static u
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As a platform maintainer, I want the pull-request controller to route `pulumi/clusters` and a nightly `preview --refresh --expect-no-changes` per stack that never skips silently, so that AWS drift is found.
+As a platform maintainer, I want the pull-request controller to route `pulumi/clusters` and a nightly `preview --refresh --expect-no-changes` per stack that never skips silently, so that drift in the Contabo, Cloudflare and GitHub resources is found.
 
 **Acceptance criteria:**
 
@@ -7360,7 +7376,7 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 **Acceptance criteria:**
 
 - **Given** a pull request that adds a resource, **When** the preview runs, **Then** a comment shows the delta
-- **Given** a delta that lifts the monthly total over the $125 cap including VAT, **When** reviewed, **Then** the check fails, except for the documented legacy overlap, which the check lists separately and which a human signs off until the teardown ends it
+- **Given** a delta that lifts the monthly total over the $125 cap including VAT, **When** reviewed, **Then** the check fails (there is no legacy overlap line)
 
 **Tasks:**
 
@@ -7478,7 +7494,7 @@ As a product owner, I want per-service RTO and RPO, the remaining trade-offs (si
 - **Depends on:** E0, E3, E4, E7, E8, E9, E14, E16, E17, E18, E19, E26, E28 (interleaved with E36; the P1 and P2 stories need only the first group, see PA2)
 - **GitHub issue:** `not yet opened - a maintainer opens it`
 - **FR and NFR coverage:** FR-93 to FR-103, NFR-36 to NFR-38 (and FR-45, FR-48, FR-53, FR-75, FR-81 through the amended stories), FR-107
-- **Stories:** 22 (72 planned engineer-days)
+- **Stories:** 22 active (72 planned engineer-days)
 - **Decision:** PR-2 (decided 2026-12-08): the five principles bind every service and frontend bundle. The infrastructure provides the hooks; each repository adopts them in its own bundle (S37.22, section 10.5 of the strategy).
 - **Decision:** PR-3 (decided 2026-12-08): verification suites run on GitHub-hosted runners through `deployed-verify.yml`, dispatched by an Argo Rollouts metric provider plugin (the Job provider cannot return Inconclusive); a minimal smoke stays in the cluster; Inconclusive pauses the Rollout and never promotes (ADR-37).
 - **Decision:** PR-4 (decided 2026-12-08): every canary runs a shadow step before any user weight, with tokens per holder validated at the route guard of the edge or the gateway; mirroring stays rejected for services and is an optional GET-only capability check for static frontends (ADR-38, ADR-26).
@@ -8066,25 +8082,25 @@ As an author of QA agents (the team-lead plugin), I want a reusable workflow `qa
 
 **Traces:** FR-101
 
-### S37.20 Runner minutes in the cost ledger
+### S37.20 Runner minutes measurement (free, no ledger line)
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 2 days · **Human-only:** no
 
-As a product owner, I want the GitHub-hosted runner minutes of deployed verification, nightly suites and pull request checks measured per repository and shown as a line of the cost ledger with a monthly cap and an alert, so that moving the suites to GitHub shows its price.
+As a product owner, I want the GitHub-hosted runner minutes of deployed verification, nightly suites and pull request checks measured per repository as information, so that a change in the free plan or in repository visibility is noticed (the minutes are free on the public repositories, owner decision of 2026-12-12).
 
 **Acceptance criteria:**
 
-- **Given** a month of runs, **When** the report runs, **Then** it lists minutes per repository and per workflow, the cost at the list price and the total against the cap
-- **Given** 80 percent of the cap reached, **When** the check runs, **Then** an alert issue opens
-- **Given** the cap reached, **When** the check runs, **Then** a maintainer notice is posted and no run is blocked, because the owner decides (OQ-RUNNER)
+- **Given** a month of runs, **When** the report runs, **Then** it lists minutes per repository and per workflow and states that the cost is $0 on public repositories
+- **Given** a repository that becomes private, **When** the check runs, **Then** an alert issue opens because the free minutes no longer apply
+- **Given** a report, **When** it is read, **Then** it carries no cap and blocks no run (OQ-RUNNER is closed)
 - **Given** a repository without usage data, **When** the report runs, **Then** it is listed as unmeasured and never as zero
 
 **Tasks:**
 
 - **T37.20.1** Write the usage collector (Python helper with 100 percent branch coverage)
-- **T37.20.2** Add the ledger line to the cost report of S36.39
-- **T37.20.3** Add the cap alert
-- **T37.20.4** Record the planning estimate of section 10.2 of the strategy
+- **T37.20.2** Add the information section to the cost report of S36.39 (no ledger line)
+- **T37.20.3** Add the visibility alert
+- **T37.20.4** Record the owner decision in the report
 
 **Verification:** Collector unit tests; report on a sample month
 
@@ -8160,7 +8176,7 @@ As a platform maintainer, I want the cross-repo follow-up table of section 10.5 
 - **Depends on:** E0, E1, E2, E3, E4, E5, E22, E27, E29, E30
 - **GitHub issue:** `not yet opened - a maintainer opens it`
 - **FR and NFR coverage:** FR-104 to FR-112, NFR-39 to NFR-42 (and FR-5, FR-15, FR-16, FR-20, FR-79, NFR-23, NFR-41 through the amended stories)
-- **Stories:** 12 (30 planned engineer-days)
+- **Stories:** 12 active (30 planned engineer-days)
 
 ### S38.1 Contabo provider spike and guards
 
@@ -8172,6 +8188,7 @@ As a platform maintainer, I want the Contabo Terraform-bridge provider (exact pi
 
 - **Given** the scratch server, **When** each issue is tried, **Then** the result and the guard are recorded in the spike record
 - **Given** a provider version bump, **When** the pin guard runs, **Then** the change needs the spike record to be re-read and signed
+- **Given** a change of the user data or the image id on a scratch server, **When** the preview and the apply run, **Then** the record states whether the provider replaces or reinstalls the server, and `ignoreChanges` on `userData` and `imageId` is confirmed or replaced by a guard
 
 **Tasks:**
 
@@ -8385,11 +8402,12 @@ As an SRE, I want CPU steal, fsync latency and requests against capacity with on
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As a platform maintainer, I want a script that greps the charts, workflows and stacks for the earlier AWS design (EC2, EBS, Elastic IP, DLM, Spot, Route53, CloudFront, AWS WAF, ACM, SSM) and checks each hit against the replacement table of strategy section 3.2, and the ledger script run for the three price scenarios, so that nothing of the old design survives by accident and the cap holds.
+As a platform maintainer, I want a script that greps the charts, workflows and stacks for any AWS service or reference (EC2, EBS, Elastic IP, Route53, CloudFront, AWS WAF, ACM, SES, SQS, KMS, IAM) and checks each hit against the replacement table of strategy section 3.2, and the ledger script run for the three price scenarios,
+so that nothing of the old design survives by accident and the cap holds.
 
 **Acceptance criteria:**
 
-- **Given** a chart that names an AWS service of the earlier design, **When** the script runs, **Then** it fails unless the hit is in the legacy teardown stories
+- **Given** a chart, workflow or stack that names an AWS service, **When** the script runs, **Then** it fails unless the hit is in a superseded story or in history
 - **Given** the ledger script, **When** it runs for the displayed price, the crossed-out price and $1.30 per euro, **Then** each total is at or under $125 including VAT
 
 **Verification:** Script tests (100 percent branch coverage); ledger output
@@ -8398,29 +8416,331 @@ As a platform maintainer, I want a script that greps the charts, workflows and s
 
 **Traces:** FR-107, FR-79, NFR-42
 
+## Epic E39: Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster
+
+**Goal:** Deliver what the owner input of 2026-12-12 adds: the AWS accounts are empty, so the Contabo servers and the k3s cluster are built automatically, as code, from empty accounts (ADR-47 to ADR-50).
+The epic owns the human-steps runbook, the sweep of AWS references, the state home and its backup, the one pipeline with its approval gate, the GitHub secrets and variables, the sealing-key escrow, the idempotence gate, the destroy-and-recreate and disaster-rebuild drills, the holding page with the time to first serve, and the mail relay.
+The stories name the IaC tool and the state home only through ADR-49, so a change of either edits that ADR and its mechanical consequences.
+
+- **Owning repository:** `bootstrap-infrastructure`
+- **Contributing repositories:** none
+- **Phase:** P1 (stories in P0, P1, P2, P3)
+- **Depends on:** E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)
+- **GitHub issue:** `not yet opened - a maintainer opens it`
+- **FR and NFR coverage:** FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, FR-5, NFR-10, NFR-16 through the amended stories)
+- **Stories:** 14 active (33 planned engineer-days)
+
+### S39.1 Superseded-id register and AWS-reference sweep
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a register of every story, risk, requirement and decision that the greenfield decision supersedes, and a sweep of the platform repositories, workflows, variables and secrets for AWS references, so that nothing of the old estate survives by accident and every id stays stable.
+
+**Acceptance criteria:**
+
+- **Given** the planning bundle, **When** the register script runs, **Then** it lists every id marked "superseded (greenfield, ADR-47)" and fails if an id was deleted or renumbered
+- **Given** a platform repository, **When** the sweep runs, **Then** it lists each AWS reference with its file and classifies it as superseded, history or a defect
+- **Given** an AWS reference classified as a defect, **When** the guard runs in CI, **Then** the pull request fails and names the file
+
+**Tasks:**
+
+- **T39.1.1** Write the register script (Python helper, 100 percent branch coverage)
+- **T39.1.2** Write the sweep and the CI guard
+- **T39.1.3** Attach the first report to the P0 exit record
+
+**Verification:** Script tests; first sweep report attached
+
+**Depends on:** none
+
+**Traces:** FR-113, FR-6, FR-70, FR-71, FR-72, FR-121, NFR-45
+
+### S39.2 Human-steps runbook and root credential minting
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (accounts, payment, tokens and consent are human)
+
+As a product owner, I want one runbook with the human steps H1 to H8 of strategy 10.7, each with an owner, a reason and a recorded date, and the root credentials (Cloudflare, Contabo, GitHub and the owner's personal Pulumi Cloud access token) minted into GitHub environment secrets, so that the pipeline has everything it cannot create for itself and nothing else needs a person.
+
+**Acceptance criteria:**
+
+- **Given** the runbook, **When** it is read, **Then** it lists exactly H1 to H8 once each with the person, the reason and the date
+- **Given** a run that starts without the state token of H3, **When** the preflight runs, **Then** it stops with a message that names step H3 and creates nothing
+- **Given** the environments `infra-main` and `infra-rehearsal`, **When** the secrets are listed, **Then** the main environment has a required reviewer and no secret is printed in a log
+
+**Tasks:**
+
+- **T39.2.1** Write the runbook from the table of strategy 10.7
+- **T39.2.2** Mint the root credentials and the owner's state token into the environments
+- **T39.2.3** Add the preflight message per missing step
+
+**Verification:** Runbook review; preflight test with each credential removed in turn
+
+**Depends on:** S38.2
+
+**Traces:** FR-120, FR-5, NFR-16
+
+### S39.3 Domain registrar plan and the name-server move
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 1 day · **Human-only:** yes (the owner moves the name servers by hand)
+
+As a product owner, I want an owner and a date for moving the name servers of both `vilnacrm.com` and `vilnacrmtest.com` to Cloudflare by hand in the AWS Route53 Domains console, and a delegation gate in the pipeline, so that nothing resolves wrongly and the long propagation does not surprise the schedule.
+
+**Acceptance criteria:**
+
+- **Given** the first run, **When** the Cloudflare zone is created, **Then** the pipeline prints the two name servers and stops at the delegation gate until the zone is active
+- **Given** a zone that is not active, **When** a later stage is requested, **Then** the run stops with the message of FR-123 and creates no Contabo resource
+- **Given** a domain with a DS record at Route53 Domains, **When** the move is prepared, **Then** the DS record is removed before the name servers change, and Cloudflare DNSSEC is enabled and the new DS record added once the zone is active
+- **Given** the P0 exit review, **When** the record is read, **Then** it names the owner and the date of the move and allows up to 48 hours for propagation
+
+**Verification:** Gate test against a pending zone; P0 exit record
+
+**Depends on:** S39.2
+
+**Traces:** FR-123, FR-23, FR-120, NFR-46
+
+### S39.4 Spike: the state home of ADR-49
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a spike that proves the state home of ADR-49 from CI:
+login with the owner's token, a preview and an apply of a scratch stack, an export, an age-encrypted export with `--show-secrets` and its import into a file backend with a passphrase secrets provider, and the free limits written down and checked, so that the one decision that every stack depends on is measured, not assumed.
+
+**Acceptance criteria:**
+
+- **Given** the token in the environment secrets, **When** CI logs in and applies a scratch stack, **Then** the stack is created and a second run shows zero changes
+- **Given** only the R2 export of that stack and a custodian key, **When** the stack is imported into a file backend, **Then** `pulumi preview` shows no difference and every secret decrypts
+- **Given** the free limits (secrets, workflow minutes, API calls), **When** the spike ends, **Then** each limit and the planned use are recorded, and a use above 50 percent of a limit is flagged
+- **Given** a failed login or a hit limit, **When** the spike reports, **Then** the fallback backend of ADR-49 is named and the plan stops until the owner decides
+- **Given** the personal token, **When** the spike ends, **Then** its expiry, its rotation and whether the free tier offers a scoped alternative are recorded
+
+**Verification:** Spike record; scratch-stack runs in CI
+
+**Depends on:** S39.2
+
+**Traces:** FR-116, NFR-45
+
+### S39.5 Spike: mail relay choice and outbound port check
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Size:** 2 days · **Human-only:** yes (a maintainer creates the relay account)
+
+As a platform maintainer, I want the choice of the free-tier SMTP relay of ADR-50 verified (daily limit, DKIM and SPF support, API for the records) and an outbound port check from a scratch Contabo server, so that mail does not fail silently on a filtered port.
+
+**Acceptance criteria:**
+
+- **Given** the scratch server of S38.1, **When** a connection to the relay on the chosen port is tried, **Then** the result is recorded and a blocked port moves the choice to another port or relay
+- **Given** the daily limit of the free plan, **When** it is compared with the expected volume, **Then** the margin is recorded and the fallback relay is named
+- **Given** the relay account, **When** its key is stored, **Then** it is held in the environment secrets and never in the repository
+
+**Verification:** Spike record with the port check output
+
+**Depends on:** S38.1, S39.2
+
+**Traces:** FR-122, NFR-16
+
+### S39.6 State export, escrow bucket and the stage 0 login
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the two custodian keys of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
+
+**Acceptance criteria:**
+
+- **Given** the scheduled workflow, **When** it runs, **Then** an export of each stack is written to R2 and the newest object is at most 24 hours old
+- **Given** only the newest R2 export and a custodian key, **When** the monthly drill imports it into a file backend with a passphrase secrets provider, **Then** `pulumi preview` shows no difference and every secret decrypts
+- **Given** an export that fails, **When** the workflow ends, **Then** an alert issue opens and the next run is not skipped silently
+- **Given** the escrow bucket, **When** an object is deleted with the normal key, **Then** the deletion is refused by the lock
+
+**Tasks:**
+
+- **T39.6.1** Add the login stage and the export workflow
+- **T39.6.2** Add the staleness alert
+- **T39.6.3** Test the lock of the escrow bucket
+
+**Verification:** Workflow run; staleness test with a seeded old export
+
+**Depends on:** S39.4, S1.5, S1.4, S1.11
+
+**Traces:** FR-116, FR-117, NFR-10, NFR-45
+
+### S39.7 Pipeline workflow: stages, approval gate and outputs
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 5 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want one workflow that takes empty accounts to the holding page in stages (preflight, Cloudflare, delegation gate, Contabo, cluster, GitHub, escrow, first serve) with a GitHub environment approval before the first paid apply, so that one run builds everything and nothing paid is created without consent.
+
+**Acceptance criteria:**
+
+- **Given** empty rehearsal accounts and the secrets of H1 to H3, **When** the workflow runs, **Then** it reaches the holding page without a console step and prints each stage and its duration
+- **Given** the first run, **When** the Contabo stage is reached, **Then** it waits for the environment reviewer, and a rejection creates no server
+- **Given** a stage that fails, **When** the workflow is run again, **Then** it continues from the failed stage without repeating a paid create (R67)
+- **Given** the pipeline outputs, **When** they are read, **Then** they hold the server addresses, the tunnel id and the cluster endpoint, and no secret
+- **Given** a crashed run that left a pending create, **When** the workflow starts again, **Then** it stops and names the orphan; a human imports the orphan server by name and the pipeline never clears it automatically
+- **Given** the delegation gate and the approval passed, **When** a stage flag in the stack config turns the Contabo resources on, **Then** a later plain `up` shows zero differences
+
+**Tasks:**
+
+- **T39.7.1** Write the stage list and the shared preflight
+- **T39.7.2** Add the approval gate and the stage summaries
+- **T39.7.3** Add the outputs and the continue-from-stage path
+- **T39.7.4** Run it on the rehearsal accounts
+
+**Verification:** Run on the rehearsal accounts; failure injection per stage
+
+**Depends on:** S1.1, S1.4, S39.3, S39.4, S39.6
+
+**Traces:** FR-114, FR-120, FR-123, NFR-43, NFR-46
+
+### S39.8 GitHub secrets and variables as code
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As a platform maintainer, I want the repository and environment secrets and variables that later workflows need (cluster endpoints, tunnel ids, bucket names, tokens that can be minted) written by the pipeline, so that no workflow depends on a value that a person typed after the first run.
+
+**Acceptance criteria:**
+
+- **Given** the pipeline run, **When** it ends, **Then** a workflow of another repository reads a secret and a variable that the pipeline wrote
+- **Given** a secret that cannot be minted (a root credential), **When** the stage runs, **Then** it is left alone and listed as a human step
+- **Given** a secret value, **When** the logs are scanned, **Then** it appears nowhere
+- **Given** the existing GitHub-side resources of `github-ci-bootstrap` and `governance` whose S3 state is gone, **When** `pulumi import` runs into the new Pulumi Cloud stacks, **Then** the preview shows a zero diff, and the empty `pulumi/` project is retired
+
+**Verification:** Cross-repository workflow run; log scan
+
+**Depends on:** S39.7, S1.4, S3.7
+
+**Traces:** FR-117, FR-121, NFR-16
+
+### S39.9 Sealing-key escrow
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (two custodians generate keys and commit the public halves)
+
+As a product owner, I want the sealing key of each cluster backed up as an age-encrypted object in the locked `key-escrow` bucket for two custodians, in addition to the offline copy and the stack secret of S1.9, so that a rebuilt cluster opens existing SealedSecrets even if the state home is lost.
+
+**Acceptance criteria:**
+
+- **Given** the sealing key, **When** the escrow stage runs, **Then** the object in R2 decrypts only with the custodians' private keys and its fingerprint equals the offline copy
+- **Given** a rebuilt cluster and the escrow copy, **When** an existing SealedSecret is applied, **Then** it unseals
+- **Given** a key with the wrong fingerprint, **When** the escrow stage runs, **Then** it fails and writes nothing
+
+**Verification:** Fingerprint comparison; unseal check after the rebuild of S39.11
+
+**Depends on:** S1.9, S39.6, S39.7
+
+**Traces:** FR-117, NFR-12
+
+### S39.10 Idempotence gate and nightly drift check
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a platform maintainer, I want a gate that runs the pipeline preview a second time on an unchanged repository and fails on any change, and a nightly drift check that never skips silently, so that a re-run is always safe.
+
+**Acceptance criteria:**
+
+- **Given** a finished run, **When** the preview runs again with no code change, **Then** it shows zero changes
+- **Given** a provider that reorders a list, **When** the gate sees a change, **Then** it fails and names the resource
+- **Given** a skipped nightly run, **When** the next run starts, **Then** an issue is opened for the gap
+
+**Verification:** Gate run on the rehearsal stack; seeded-drift test
+
+**Depends on:** S39.7, S39.8
+
+**Traces:** FR-115, NFR-44
+
+### S39.11 Destroy-and-recreate drill on the rehearsal node
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 3 days · **Human-only:** yes (a human approves the destroy and signs the record)
+
+As an SRE, I want to reinstall the rehearsal server through the reinstall script and the Contabo API (no cancellation, `protect` stays), destroy and recreate every other unprotected resource of the rehearsal stack with the pipeline, and record the duration, so that the claim "everything comes from code" is proven on the cheap node before the main cluster is built.
+
+**Acceptance criteria:**
+
+- **Given** the rehearsal stack, **When** its server is reinstalled through the reinstall script and the Contabo API (no cancellation, `protect` stays), every other unprotected resource is destroyed and the pipeline runs again,
+  **Then** the same healthy state returns (the one-node rehearsal cluster restarts as a new single-server cluster from the latest etcd snapshot or git) and a smoke test passes
+- **Given** the recorded duration, **When** it is compared with NFR-43, **Then** a run over the planning value is raised to the owner
+- **Given** the sealing key missing from the new node, **When** the recreate runs, **Then** it fails early and restores the key from the escrow
+
+**Verification:** Drill record with timings; smoke test output
+
+**Depends on:** S39.7, S39.9, S39.10, S1.6, S1.8
+
+**Traces:** FR-118, NFR-43
+
+### S39.12 Holding page and time-to-first-serve record
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
+
+As a product owner, I want a holding page that serves every public host from the end of P1, and a record of the time to first serve (the pipeline time, the date of the first API, the date of the real sites), so that the downtime of the empty estate is short, visible and measured.
+
+**Acceptance criteria:**
+
+- **Given** the pipeline reaches the first serve, **When** the apex and `www` are requested, **Then** the holding page answers through the tunnel with a 200 and a stated purpose
+- **Given** the record, **When** it is read, **Then** it holds the measured pipeline time and the planned dates of the first API and the real sites
+- **Given** a pipeline time above 2 hours, **When** the record is written, **Then** the gap is flagged against NFR-43
+
+**Verification:** Probe of the holding page; record review
+
+**Depends on:** S39.7, S3.7
+
+**Traces:** FR-124, NFR-43
+
+### S39.13 Disaster rebuild drill with an RTO of 4 hours
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** yes (a human starts the drill and signs the record)
+
+As an SRE, I want a drill that rebuilds the whole cluster from the code and the R2 backups after a simulated loss of the main stack (main is not touched), and measures the time to a restored PostgreSQL, a Kafka restarted empty and the sites serving, so that the loss of the whole estate has a stated recovery time.
+
+**Acceptance criteria:**
+
+- **Given** the code, the R2 backups and the escrow key, **When** the main design is rebuilt on the rehearsal node or a scratch stack after the simulated loss (main is not touched), **Then** the cluster starts as a new single-server cluster (no server survives, so the reinstall script does not join), PostgreSQL is restored to the latest recovery point and the sites serve within 4 hours
+- **Given** a rebuild that exceeds 4 hours, **When** the record is reviewed, **Then** the step that cost the time is named and the owner decides on scope or a plan change
+- **Given** the drill, **When** it ends, **Then** the runbook of S29.8 is updated with the measured times
+
+**Verification:** Timed drill record
+
+**Depends on:** S39.11, S1.13, S22.1
+
+**Traces:** FR-119, NFR-43
+
+### S39.14 Mail relay provisioning and domain authentication
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** no · **Lane:** Pulumi single writer
+
+As an SRE, I want the SMTP relay of ADR-50 provisioned with the SPF, DKIM and DMARC records created by the pipeline, the relay key sealed for the services, and an alert on the daily limit, so that user-service mail is delivered and authenticated without SES (this replaces S3.12).
+
+**Acceptance criteria:**
+
+- **Given** the pipeline, **When** it runs, **Then** the SPF, DKIM and DMARC records exist on Cloudflare and a test mail passes all three checks
+- **Given** the sealed relay key, **When** user-service sends a mail in test, **Then** it is delivered
+- **Given** 80 percent of the daily limit, **When** the check runs, **Then** an alert issue opens and the fallback relay of ADR-50 is named
+
+**Verification:** Test mail with header check; seeded-limit alert test
+
+**Depends on:** S39.5, S39.7, S14.5, S30.6, S36.24
+
+**Traces:** FR-122, FR-6
+
 ## Sprint and Phase Sequencing Plan
 
 Each phase table lists the stories by wave and by repository lane. A wave is the dependency depth of a story inside its phase, so wave 2 starts when the wave 1 stories it needs are merged. Waves describe order, not duration; the calendar window of a phase is the one of strategy section 8. A dagger marks a story of the Pulumi single-writer queue.
+Superseded stories (greenfield, ADR-47) carry no work and are not listed.
 
 ### P0 Decide (2 weeks)
 
-Stories: 44; planned engineer-days: 92; critical path: 12 engineer-days.
+Stories: 45; planned engineer-days: 92; critical path: 12 engineer-days.
 
-| Wave | `bootstrap-infrastructure`                                 | `core-service` | `crm` | `user-service`      |
-| ---- | ---------------------------------------------------------- | -------------- | ----- | ------------------- |
-| 1    | S0.1, S0.2, S0.3, S24.1, S26.1, S28.1, S30.1, S38.1, S38.2 | -              | -     | S21.1               |
-| 2    | S0.4, S0.5, S3.8, S25.1, S26.2, S28.4, S30.2, S30.4        | S21.4          | S28.3 | S21.2, S21.3, S28.2 |
-| 3    | S25.2, S25.3, S25.5, S26.3, S28.5, S30.3, S30.5, S31.1     | -              | -     | -                   |
-| 4    | S0.6, S25.4, S26.4, S30.6, S31.2, S31.3                    | -              | -     | S21.5               |
-| 5    | S21.6, S25.6, S26.5, S31.4                                 | -              | -     | -                   |
-| 6    | S31.5                                                      | -              | -     | -                   |
-| 7    | S0.7                                                       | -              | -     | -                   |
+| Wave | `bootstrap-infrastructure`                                   | `core-service` | `crm` | `user-service`      |
+| ---- | ------------------------------------------------------------ | -------------- | ----- | ------------------- |
+| 1    | S0.1, S0.2, S0.3, S24.1, S26.1, S28.1, S30.3, S30.4, S39.1   | -              | -     | S21.1               |
+| 2    | S0.5, S25.1, S26.2, S28.4, S38.1, S38.2                      | S21.4          | S28.3 | S21.2, S21.3, S28.2 |
+| 3    | S0.6, S25.2, S25.3, S25.5, S26.3, S28.5, S30.5, S31.1, S39.2 | -              | -     | -                   |
+| 4    | S25.4, S26.4, S30.6, S31.2, S31.3, S39.3, S39.4, S39.5       | -              | -     | S21.5               |
+| 5    | S21.6, S25.6, S26.5, S31.4                                   | -              | -     | -                   |
+| 6    | S31.5                                                        | -              | -     | -                   |
+| 7    | S0.7                                                         | -              | -     | -                   |
 
-Human-only stories in this phase: S38.2, S0.2, S0.4, S0.5, S0.6, S0.7, S30.1, S30.2, S30.3, S30.4, S30.6, S25.6, S21.6, S31.5, S26.5, S28.5, S3.8.
+Human-only stories in this phase: S0.2, S30.3, S30.4, S0.5, S38.2, S0.6, S28.5, S39.2, S30.6, S39.3, S39.5, S21.6, S25.6, S26.5, S31.5, S0.7.
 
 ### P1 Clusters and platform (3 weeks)
 
-Stories: 101; planned engineer-days: 215; critical path: 19 engineer-days.
+Stories: 104; planned engineer-days: 226; critical path: 28 engineer-days.
 
 | Wave | `bootstrap-infrastructure`                                                                                            | `rust-service-template` |
 | ---- | --------------------------------------------------------------------------------------------------------------------- | ----------------------- |
@@ -8429,81 +8749,84 @@ Stories: 101; planned engineer-days: 215; critical path: 19 engineer-days.
 | 3    | S1.3†, S1.10, S4.3, S4.4, S4.5, S4.6, S6.2, S6.5, S6.7, S7.2, S7.6, S7.9, S7.13, S24.2, S27.1, S36.31                 | -                       |
 | 4    | S1.4†, S2.1, S4.9, S4.10, S4.11, S5.1, S5.3, S6.3, S6.4, S6.8, S7.3, S7.4, S7.5, S7.7, S7.8, S7.10, S9.1, S9.6, S27.2 | -                       |
 | 5    | S1.5†, S2.2, S2.6, S3.1, S5.5, S7.11, S9.2, S9.3, S23.1, S27.3, S36.26, S37.1                                         | -                       |
-| 6    | S1.6†, S2.3, S2.5, S3.2, S3.3, S8.9, S9.12, S27.4, S27.5, S36.27, S38.6, S38.12                                       | -                       |
-| 7    | S1.8†, S2.4, S2.7, S2.8, S3.5, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7, S36.9, S38.4                            | -                       |
+| 6    | S1.6†, S2.3, S2.5, S3.2, S8.9, S9.12, S27.4, S27.5, S36.27, S38.6, S38.12                                             | -                       |
+| 7    | S1.8†, S2.4, S2.7, S2.8, S3.10, S5.4, S5.6, S22.1, S22.2, S23.2, S29.7, S36.9, S38.4                                  | -                       |
 | 8    | S1.7†, S29.1, S38.3, S38.5, S38.7                                                                                     | -                       |
 | 9    | S1.11†, S29.2, S29.3, S38.10, S38.11                                                                                  | -                       |
-| 10   | S3.4†, S29.4                                                                                                          | -                       |
-| 11   | S3.6†                                                                                                                 | -                       |
-| 12   | S0.9, S3.7†                                                                                                           | -                       |
+| 10   | S29.4, S39.6†                                                                                                         | -                       |
+| 11   | S39.7†                                                                                                                | -                       |
+| 12   | S3.7†, S39.9                                                                                                          | -                       |
+| 13   | S39.8†, S39.12                                                                                                        | -                       |
+| 14   | S39.10                                                                                                                | -                       |
+| 15   | S39.11                                                                                                                | -                       |
+| 16   | S0.9                                                                                                                  | -                       |
 
-Human-only stories in this phase: S38.10, S0.9, S1.9, S1.10, S2.6, S2.8, S3.4, S3.5, S3.6, S6.2, S5.4, S22.1, S29.2, S29.4, S12.0, S37.2.
+Human-only stories in this phase: S1.9, S37.2, S12.0, S1.10, S6.2, S2.6, S2.8, S5.4, S22.1, S29.2, S38.10, S29.4, S39.9, S39.11, S0.9.
 
 ### P2 Pilot to prod (3 weeks)
 
-Stories: 122; planned engineer-days: 324; critical path: 22 engineer-days.
+Stories: 121; planned engineer-days: 322; critical path: 22 engineer-days.
 
-| Wave | `api-gateway-service`      | `bootstrap-infrastructure`                                                                                                                                                                                             | `notification-service` | `rust-service-template`            |
-| ---- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ---------------------------------- |
-| 1    | S16.1, S16.2               | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.13†, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43, S37.3, S37.5, S37.7, S37.11, S37.19 | S17.1                  | S12.1                              |
-| 2    | S16.3, S16.5, S16.6, S16.7 | S1.12†, S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.14, S36.19, S36.28, S36.29, S36.32, S36.35, S37.4, S37.8†, S37.10, S37.20, S37.22                                                     | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 |
-| 3    | S16.4, S16.8               | S1.13†, S8.4, S8.11, S10.3, S10.5, S29.6, S36.11, S36.15, S37.13, S37.15, S37.18                                                                                                                                       | S17.4                  | S12.5, S12.7, S12.8, S12.11        |
-| 4    | S16.9, S16.13              | S1.14†, S8.5, S10.4, S29.8, S36.3, S36.17, S37.12, S37.16                                                                                                                                                              | S17.5                  | S12.6, S24.3                       |
-| 5    | S16.10                     | S3.9†, S8.6, S8.7, S8.10, S36.25, S37.6, S38.9                                                                                                                                                                         | S17.6, S17.7           | -                                  |
-| 6    | -                          | S8.8, S9.5†, S36.2, S36.41                                                                                                                                                                                             | -                      | -                                  |
-| 7    | S16.14                     | S36.4, S36.16†, S36.34                                                                                                                                                                                                 | S17.10                 | -                                  |
-| 8    | S16.11                     | S17.9, S37.21                                                                                                                                                                                                          | S17.8                  | -                                  |
-| 9    | -                          | S0.10                                                                                                                                                                                                                  | -                      | -                                  |
+| Wave | `bootstrap-infrastructure`                                                                                                                                                                                             | `api-gateway-service`      | `notification-service` | `rust-service-template`            |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- |
+| 1    | S2.10, S6.6, S7.12, S8.1, S8.3, S9.4, S9.8, S9.9, S9.10, S10.1, S22.4, S23.3, S23.4, S23.6, S29.5, S36.7, S36.13†, S36.18, S36.30, S36.33, S36.38, S36.39, S36.40, S36.42, S36.43, S37.3, S37.5, S37.7, S37.11, S37.19 | S16.1, S16.2               | S17.1                  | S12.1                              |
+| 2    | S1.12†, S8.2, S9.7, S9.11, S10.2, S23.5, S24.5, S36.1, S36.6, S36.8, S36.10, S36.14, S36.19, S36.28, S36.29, S36.32, S36.35, S37.4, S37.8†, S37.10, S37.20, S37.22                                                     | S16.3, S16.5, S16.6, S16.7 | S17.2, S17.3           | S12.2, S12.3, S12.4, S12.9, S12.10 |
+| 3    | S1.13†, S8.4, S8.11, S10.3, S10.5, S29.6, S36.11, S36.15, S37.13, S37.15, S37.18                                                                                                                                       | S16.4, S16.8               | S17.4                  | S12.5, S12.7, S12.8, S12.11        |
+| 4    | S1.14†, S8.5, S10.4, S29.8, S36.3, S36.17, S37.12, S37.16, S39.13                                                                                                                                                      | S16.9, S16.13              | S17.5                  | S12.6, S24.3                       |
+| 5    | S8.6, S8.7, S8.10, S36.16†, S36.25, S37.6, S38.9                                                                                                                                                                       | S16.10                     | S17.6, S17.7           | -                                  |
+| 6    | S8.8, S36.2, S36.41                                                                                                                                                                                                    | -                          | -                      | -                                  |
+| 7    | S36.4, S36.34                                                                                                                                                                                                          | S16.14                     | S17.10                 | -                                  |
+| 8    | S17.9, S37.21                                                                                                                                                                                                          | S16.11                     | S17.8                  | -                                  |
+| 9    | S0.10                                                                                                                                                                                                                  | -                          | -                      | -                                  |
 
-Human-only stories in this phase: S0.10, S3.9, S23.3, S17.1, S17.2, S17.9, S37.5, S37.8, S37.21.
+Human-only stories in this phase: S23.3, S37.5, S17.1, S37.8, S17.2, S39.13, S17.9, S37.21, S0.10.
 
 ### P3 PHP services (7 to 9 weeks)
 
-Stories: 78; planned engineer-days: 223; critical path: 32 engineer-days.
+Stories: 72; planned engineer-days: 205; critical path: 32 engineer-days.
 
-| Wave | `api-gateway-service`                  | `bootstrap-infrastructure`                  | `core-service`                    | `php-service-template` | `user-service`                                            | `website` |
-| ---- | -------------------------------------- | ------------------------------------------- | --------------------------------- | ---------------------- | --------------------------------------------------------- | --------- |
-| 1    | S16.12, S16.15, S16.16, S16.17, S16.18 | S2.9, S22.3, S36.21†, S36.36, S36.44, S38.8 | S15.1, S32.1, S34.1               | S13.1, S13.2           | S14.16, S33.1                                             | S19.8a    |
-| 2    | -                                      | S36.22†, S36.37                             | S15.2, S34.2, S34.3               | S13.3, S13.4, S13.5    | S14.1, S33.2                                              | -         |
-| 3    | -                                      | S36.23†                                     | S15.4, S15.5, S15.6, S32.2, S34.4 | S13.6, S13.7, S24.4    | S14.4, S14.6, S14.7, S33.3                                | -         |
-| 4    | -                                      | S36.24†                                     | S15.9, S32.3                      | -                      | S14.2, S14.8, S14.10, S14.15, S14.18, S33.4, S33.6, S33.7 | -         |
-| 5    | -                                      | S3.11†                                      | S32.4, S32.5                      | -                      | S14.3, S14.14, S33.5, S33.8, S33.9, S33.11                | -         |
-| 6    | -                                      | S3.12†, S37.17                              | S15.3, S32.6                      | -                      | S14.5, S14.17, S33.10, S33.12                             | -         |
-| 7    | -                                      | S36.12†                                     | S15.7                             | -                      | S14.9, S14.11, S14.12                                     | -         |
-| 8    | -                                      | -                                           | S15.8                             | -                      | S14.13                                                    | -         |
-| 9    | -                                      | S0.11                                       | -                                 | -                      | -                                                         | -         |
+| Wave | `bootstrap-infrastructure`           | `api-gateway-service`          | `core-service`                    | `php-service-template` | `user-service`                                            | `website` |
+| ---- | ------------------------------------ | ------------------------------ | --------------------------------- | ---------------------- | --------------------------------------------------------- | --------- |
+| 1    | S2.9, S22.3, S36.12†, S36.36, S36.44 | S16.15, S16.16, S16.17, S16.18 | S15.1, S32.1, S34.1               | S13.1, S13.2           | S14.16, S33.1                                             | S19.8a    |
+| 2    | S36.21†, S38.8                       | -                              | S15.2, S34.2, S34.3               | S13.3, S13.4, S13.5    | S14.1, S33.2                                              | -         |
+| 3    | S36.22†, S36.37                      | -                              | S15.4, S15.5, S15.6, S32.2, S34.4 | S13.6, S13.7, S24.4    | S14.4, S14.6, S14.7, S33.3                                | -         |
+| 4    | S36.23†                              | -                              | S15.9, S32.3                      | -                      | S14.2, S14.8, S14.10, S14.15, S14.18, S33.4, S33.6, S33.7 | -         |
+| 5    | S36.24†                              | -                              | S32.4, S32.5                      | -                      | S14.3, S14.14, S33.5, S33.8, S33.9, S33.11                | -         |
+| 6    | S37.17                               | -                              | S15.3                             | -                      | S14.5, S14.17, S33.10                                     | -         |
+| 7    | S39.14†                              | -                              | -                                 | -                      | S14.9, S14.12                                             | -         |
+| 8    | -                                    | -                              | S15.8                             | -                      | S14.13                                                    | -         |
+| 9    | S0.11                                | -                              | -                                 | -                      | -                                                         | -         |
 
-Human-only stories in this phase: S0.11, S2.9, S3.11, S3.12, S13.6, S33.12, S32.6, S16.12, S14.10, S14.11, S14.13, S15.7, S36.12, S36.24, S36.44, S37.17.
+Human-only stories in this phase: S2.9, S36.12, S36.44, S13.6, S14.10, S36.24, S37.17, S14.13, S0.11.
 
-### P4 Static sites (2 weeks plus the 14-day soak)
+### P4 Static sites (about 2 weeks plus a 7-day observation window)
 
-Stories: 34; planned engineer-days: 81; critical path: 17 engineer-days.
+Stories: 33; planned engineer-days: 78; critical path: 17 engineer-days.
 
-| Wave | `bootstrap-infrastructure` | `crm`                                       | `ui-toolkit` | `website`                                            |
-| ---- | -------------------------- | ------------------------------------------- | ------------ | ---------------------------------------------------- |
-| 1    | S11.1                      | S18.1                                       | S20.1, S20.4 | -                                                    |
-| 2    | -                          | S18.2, S18.3, S18.4, S18.11                 | S20.3        | S19.1, S20.2                                         |
-| 3    | S36.20                     | S18.5†, S18.7, S18.8, S18.9, S18.10, S18.12 | -            | S19.2, S19.3, S19.8b, S19.10, S19.11, S19.12, S19.13 |
-| 4    | S36.5                      | S18.6†                                      | -            | S19.4, S19.7                                         |
-| 5    | -                          | -                                           | -            | S19.5                                                |
-| 6    | S37.9, S37.14              | -                                           | -            | S19.6†                                               |
-| 7    | S0.12                      | -                                           | -            | -                                                    |
+| Wave | `bootstrap-infrastructure` | `crm`                               | `ui-toolkit` | `website`                                            |
+| ---- | -------------------------- | ----------------------------------- | ------------ | ---------------------------------------------------- |
+| 1    | S11.1                      | S18.1                               | S20.1, S20.4 | -                                                    |
+| 2    | -                          | S18.2, S18.3, S18.4, S18.11         | S20.3        | S19.1, S20.2                                         |
+| 3    | S36.20                     | S18.7, S18.8, S18.9, S18.10, S18.12 | -            | S19.2, S19.3, S19.8b, S19.10, S19.11, S19.12, S19.13 |
+| 4    | S36.5                      | S18.6†                              | -            | S19.4, S19.7                                         |
+| 5    | -                          | -                                   | -            | S19.5                                                |
+| 6    | S37.9, S37.14              | -                                   | -            | S19.6†                                               |
+| 7    | S0.12                      | -                                   | -            | -                                                    |
 
-Human-only stories in this phase: S0.12, S18.5, S18.6, S19.6, S20.1.
+Human-only stories in this phase: S20.1, S18.6, S19.6, S0.12.
 
-### P5 Decommission (2 to 3 weeks, overlapping the soak)
+### P5 Close-out (1 week, GitHub side only)
 
-Stories: 10; planned engineer-days: 21; critical path: 9 engineer-days.
+Stories: 6; planned engineer-days: 13; critical path: 9 engineer-days.
 
 | Wave | `bootstrap-infrastructure` | `website` |
 | ---- | -------------------------- | --------- |
 | 1    | S0.13, S11.2               | S19.9     |
-| 2    | S11.3, S11.4, S11.6†       | -         |
-| 3    | S11.5, S11.7               | -         |
-| 4    | S11.8                      | -         |
-| 5    | S11.9                      | -         |
+| 2    | S11.4                      | -         |
+| 3    | S11.8                      | -         |
+| 4    | S11.9                      | -         |
 
-Human-only stories in this phase: S11.2, S11.3, S11.4, S11.5, S11.6, S11.7, S11.8, S11.9, S19.9, S0.13.
+Human-only stories in this phase: S0.13, S11.2, S19.9, S11.4, S11.8, S11.9.
 
 ### Roadmap (outside P0 to P5)
 
@@ -8520,11 +8843,11 @@ Human-only stories in this phase: S35.1.
 
 ### Serial constraints
 
-1. **Single writer for Pulumi state and IAM.** Stories marked with the Pulumi lane change the `pulumi/clusters` state, IAM or Cloudflare DNS and run strictly one after the other, in the order below, never in parallel, because `pulumi preview` and apply are saved-plan based and the governance runner allows one apply at a time. A human runs every ownership-changing step.
+1. **Single writer for the IaC state and Cloudflare DNS.** Stories marked with the Pulumi lane change the `pulumi/clusters` state or Cloudflare DNS and run strictly one after the other, in the order below, never in parallel, because `pulumi preview` and apply are saved-plan based and the governance runner allows one apply at a time. A human runs every ownership-changing step.
 2. **One pull request in CI at a time.** Per the product owner's rule, a pull request is driven to green and merged before the next one is pushed or updated, across all repositories, so GitHub Actions is not flooded. Lanes may prepare branches locally in parallel, but the PR queue is ordered by wave, then by the order of the lane table (bootstrap-infrastructure first), then by story id. MERGE-FIRST pull requests (S0.5) go through the same queue.
 3. **notification-service is a separate queue.** Its PRs belong to another session; E17 stories are queued only after the handshake of S17.1.
 4. **Platform and service promotions never overlap** (S8.10), and no service promotion runs while bootstrap `deploy/prod` is mid-change.
-5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the day-14 teardown needs the soak (S11.3).
+5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the close-out of S11.4 needs the 7-day observation window (S0.12).
 6. **Protected configuration** (for example the lint rule of S17.2) changes only through a maintainer under the approval label.
 7. **Schedule (IR-16, auto-answered with the recommended option, overridable by the product owner).** The 17 to 20 week plan is held by starting the 12 MERGE-FIRST pull requests on day 1, preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 and S19.1 to S19.5 in P3 as parallel preparation, pulling S7.1 and S27.1 forward, and filing the protected-configuration request S12.0 in P1; if that is not accepted the plan is restated as about 21 weeks.
 
@@ -8533,38 +8856,34 @@ Pulumi single-writer queue (topological order, ties by phase and epic):
 1. S1.1 Pulumi project `pulumi/clusters` skeleton (P1, human-run: plan reviewed and approved by a human)
 2. S1.2 Contabo provider guards and the CrossGuard forbidden-type rule (P1, human-run: plan reviewed and approved by a human)
 3. S1.3 Contabo firewall, nftables, WireGuard and Cloudflare Access for admin (P1, human-run: plan reviewed and approved by a human)
-4. S1.4 Credentials: Cloudflare, R2, Contabo API and the AWS remainder (P1, human-run: plan reviewed and approved by a human)
-5. S1.5 R2 buckets, protection and the state bucket (P1, human-run: plan reviewed and approved by a human)
+4. S1.4 Credentials: Cloudflare, R2, Contabo API and the state token (P1, human-run: plan reviewed and approved by a human)
+5. S1.5 R2 buckets and protection (P1, human-run: plan reviewed and approved by a human)
 6. S1.6 Rehearsal server in a second region (P1, human-run: plan reviewed and approved by a human)
-7. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
-8. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and approved by a human)
+7. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and approved by a human)
+8. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
 9. S1.11 Tunnel and probe outputs in place of Route53 health checks (P1, human-run: plan reviewed and approved by a human)
-10. S3.4 Test zone copy, comparison and name-server move (P1, human-run: yes)
-11. S3.6 Prod zone copy, comparison, name-server move and zone-block removal (P1, human-run: yes)
-12. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and approved by a human)
-13. S36.13 Locked R2 buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
-14. S1.12 Grow-rule dry run and the AWS remainder audit (P2, human-run: plan reviewed and approved by a human)
+10. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and approved by a human)
+11. S39.6 State export, escrow bucket and the stage 0 login (P1, human-run: plan reviewed and approved by a human)
+12. S39.7 Pipeline workflow: stages, approval gate and outputs (P1, human-run: plan reviewed and approved by a human)
+13. S39.8 GitHub secrets and variables as code (P1, human-run: plan reviewed and approved by a human)
+14. S1.12 Grow-rule dry run and the no-AWS audit (P2, human-run: plan reviewed and approved by a human)
 15. S1.13 Rebuild rehearsal from git and R2 (P2, human-run: plan reviewed and approved by a human)
-16. S1.14 Pulumi state restore drill and Terraform state copy (P2, human-run: plan reviewed and approved by a human)
-17. S3.9 Rebuild the kept IAM principals in bootstrap (P2, human-run: yes)
-18. S9.5 Interim AWS alert path (P2, human-run: plan reviewed and approved by a human)
-19. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and approved by a human)
-20. S37.8 Shadow path for the `api` host: record and certificate (P2, human-run: yes)
-21. S36.21 Account baseline as code for the remaining accounts and its verification (P3, human-run: plan reviewed and approved by a human)
+16. S1.14 State export restore drill (P2, human-run: plan reviewed and approved by a human)
+17. S36.13 Locked R2 buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
+18. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and approved by a human)
+19. S37.8 Shadow path for the `api` host (tunnel hostname and gateway guard) (P2, human-run: yes)
+20. S36.12 Cloudflare cache values switch for the frontends (P3, human-run: yes)
+21. S36.21 Account baseline as code for the provider accounts and its verification (P3, human-run: plan reviewed and approved by a human)
 22. S36.22 Control-plane alerts carried over to the remaining services (P3, human-run: plan reviewed and approved by a human)
 23. S36.23 Out-of-cluster watchdog (P3, human-run: plan reviewed and approved by a human)
 24. S36.24 Human access baseline: SSO, MFA and no static user keys (P3, human-run: yes)
-25. S3.11 Record switch tooling and rollback rehearsal on a test-zone record (P3, human-run: yes)
-26. S3.12 SES identity and DKIM ownership (P3, human-run: yes)
-27. S36.12 Cloudflare cache values switch for the frontends (P3, human-run: yes)
-28. S18.5 Parallel host and asset check (P4, human-run: yes)
-29. S18.6 crm origin switch and 14-day soak (P4, human-run: yes)
-30. S19.6 website origin switch (P4, human-run: yes)
-31. S11.6 Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket (P5, human-run: yes)
+25. S39.14 Mail relay provisioning and domain authentication (P3, human-run: plan reviewed and approved by a human)
+26. S18.6 crm first serve and 7-day observation window (P4, human-run: yes)
+27. S19.6 website first serve (P4, human-run: yes)
 
 ## Coverage Matrix
 
-Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics` column repeats the owning epics of the PRD traceability table.
+Every requirement of `prd.md` maps to the active stories that trace it (superseded stories are not counted). The `PRD epics` column repeats the owning epics of the PRD traceability table.
 
 ### Functional requirements
 
@@ -8574,8 +8893,8 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-2   | Hosting layer                             | E1, E29                                          | S1.6, S1.7, S29.4, S29.6                                                                                                     |
 | FR-3   | Hosting layer                             | E1                                               | S1.3                                                                                                                         |
 | FR-4   | Hosting layer                             | E1                                               | S1.2, S1.5, S1.10                                                                                                            |
-| FR-5   | Hosting layer                             | E1, E2                                           | S38.2, S1.4, S2.6                                                                                                            |
-| FR-6   | Hosting layer                             | E1, E9, E11, E30                                 | S30.6, S1.12, S9.5, S3.12, S11.6                                                                                             |
+| FR-5   | Hosting layer                             | E1, E2                                           | S38.2, S39.2, S1.4, S2.6                                                                                                     |
+| FR-6   | Hosting layer                             | E1, E30, E39                                     | S30.6, S39.1, S1.12, S39.14                                                                                                  |
 | FR-7   | Hosting layer                             | E1, E4                                           | S1.8, S4.2                                                                                                                   |
 | FR-8   | k3s clusters                              | E1, E29                                          | S1.8, S29.1, S29.2                                                                                                           |
 | FR-9   | k3s clusters                              | E4, E29                                          | S4.5, S38.7, S29.5                                                                                                           |
@@ -8584,7 +8903,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-12  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.1, S25.4, S2.1, S2.2                                                                                                     |
 | FR-13  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E4                                      | S25.2, S2.3, S4.4                                                                                                            |
 | FR-14  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21                                     | S21.5, S25.3, S2.4                                                                                                           |
-| FR-15  | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                          | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8, S38.4                                                                          |
+| FR-15  | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                          | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8, S38.4, S22.3                                                                   |
 | FR-16  | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9                                      | S2.8, S22.1, S22.2, S9.11, S22.3, S38.8                                                                                      |
 | FR-17  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.5, S2.1, S2.2, S12.10, S2.9                                                                                              |
 | FR-18  | CloudNativePG, PgBouncer, backup and PITR | E34, E2                                          | S2.10, S32.2, S34.1, S34.2, S34.3, S34.4                                                                                     |
@@ -8592,7 +8911,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-20  | Edge, DNS and TLS                         | E3, E4                                           | S3.1, S4.10, S4.11, S38.3                                                                                                    |
 | FR-21  | Edge, DNS and TLS                         | E26, E16, E3                                     | S26.1, S26.5, S3.1, S16.5, S16.6, S16.11                                                                                     |
 | FR-22  | Edge, DNS and TLS                         | E3, E9, E18, E19                                 | S3.10, S9.6, S18.4, S19.5                                                                                                    |
-| FR-23  | Edge, DNS and TLS                         | E3, E1                                           | S1.11, S3.3, S3.4, S3.6, S3.7                                                                                                |
+| FR-23  | Edge, DNS and TLS                         | E3, E1                                           | S39.3, S1.11, S3.7                                                                                                           |
 | FR-24  | Edge, DNS and TLS                         | E3, E4, E36                                      | S3.2, S4.3, S4.11, S36.9                                                                                                     |
 | FR-25  | Edge, DNS and TLS                         | E26, E17, E18                                    | S26.2, S17.7, S18.4                                                                                                          |
 | FR-26  | Add-ons, version pins, tenancy            | E4                                               | S4.1                                                                                                                         |
@@ -8609,7 +8928,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-37  | Supply chain                              | E6, E4                                           | S4.8, S6.5, S6.6, S8.3                                                                                                       |
 | FR-38  | Supply chain                              | E4, E1                                           | S1.9, S4.3                                                                                                                   |
 | FR-39  | Supply chain                              | E24, E6                                          | S24.1, S6.1, S24.2                                                                                                           |
-| FR-40  | Supply chain                              | E6, E11                                          | S6.7, S11.6                                                                                                                  |
+| FR-40  | Supply chain                              | E6                                               | S6.7                                                                                                                         |
 | FR-41  | Charts                                    | E7                                               | S7.1, S7.2, S7.4, S7.5, S7.6, S7.7, S7.8, S7.11                                                                              |
 | FR-42  | Charts                                    | E7, E23                                          | S7.9, S7.10, S23.4                                                                                                           |
 | FR-43  | Charts                                    | E7, E17                                          | S7.2, S7.5, S7.12, S17.2, S17.4, S17.5, S17.7                                                                                |
@@ -8620,7 +8939,7 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-48  | Argo CD discovery, promotion and rollback | E8, E9, E7                                       | S7.4, S8.9, S9.2, S9.9, S37.4                                                                                                |
 | FR-49  | Argo CD discovery, promotion and rollback | E16, E7, E8                                      | S7.7, S8.11, S16.7, S16.8                                                                                                    |
 | FR-50  | Observability, alerting and feature flags | E9                                               | S9.1, S9.3, S9.12, S12.3, S13.5                                                                                              |
-| FR-51  | Observability, alerting and feature flags | E9                                               | S9.4, S9.5                                                                                                                   |
+| FR-51  | Observability, alerting and feature flags | E9                                               | S9.4                                                                                                                         |
 | FR-52  | Observability, alerting and feature flags | E9, E28                                          | S28.1, S28.2, S28.3, S28.5, S9.6, S12.9, S14.6                                                                               |
 | FR-53  | Observability, alerting and feature flags | E9, E28, E37                                     | S28.4, S8.11, S9.7, S9.10, S37.10, S37.13                                                                                    |
 | FR-54  | Observability, alerting and feature flags | E9, E14, E15, E19                                | S1.11, S9.8, S14.4, S14.5, S15.4, S15.8, S19.5                                                                               |
@@ -8638,18 +8957,18 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-66  | ORM moves and shard-ready design          | E33, E14                                         | S14.9, S33.1, S33.2, S33.3, S33.4, S33.5, S33.6, S33.7, S33.8, S33.9, S33.10                                                 |
 | FR-67  | ORM moves and shard-ready design          | E32, E34, E15                                    | S15.6, S32.1, S32.2, S32.3, S32.4, S34.1, S34.2                                                                              |
 | FR-68  | ORM moves and shard-ready design          | E35                                              | S35.1, S35.2, S35.3, S35.4                                                                                                   |
-| FR-69  | Data and state migration                  | E30, E11                                         | S30.1, S30.2, S30.3, S11.9                                                                                                   |
-| FR-70  | Data and state migration                  | E3, E11                                          | S3.3, S3.4, S3.6, S3.12, S11.3, S11.6                                                                                        |
-| FR-71  | Data and state migration                  | E3, E11                                          | S3.4, S3.5, S3.6, S11.2                                                                                                      |
-| FR-72  | Data and state migration                  | E3, E11                                          | S3.8, S3.9, S11.4                                                                                                            |
-| FR-73  | Data and state migration                  | E14, E15, E16, E32, E33, E11                     | S14.10, S14.11, S15.7, S16.12, S32.5, S32.6, S33.11, S33.12, S11.5                                                           |
-| FR-74  | Cutover, decommission and clean-up        | E18, E19, E3                                     | S3.11, S18.5, S18.6, S19.6                                                                                                   |
+| FR-69  | Data and state migration                  | E30, E11                                         | S30.3, S11.9                                                                                                                 |
+| FR-70  | Data and state migration                  | E39                                              | S39.1                                                                                                                        |
+| FR-71  | Data and state migration                  | E11, E39                                         | S39.1, S11.2                                                                                                                 |
+| FR-72  | Data and state migration                  | E11, E39                                         | S39.1, S11.4                                                                                                                 |
+| FR-73  | Data and state migration                  | E30, E32, E33                                    | S30.3, S32.5, S33.11                                                                                                         |
+| FR-74  | Cutover, decommission and clean-up        | E18, E19                                         | S18.6, S19.6                                                                                                                 |
 | FR-75  | Cutover, decommission and clean-up        | E14, E15, E9, E18, E37                           | S9.10, S37.10, S14.6, S14.12, S14.13, S15.8, S19.8a, S18.3, S19.8b                                                           |
-| FR-76  | Cutover, decommission and clean-up        | E11                                              | S11.1, S11.2, S11.3, S11.5, S11.7, S11.8, S11.9                                                                              |
+| FR-76  | Cutover, decommission and clean-up        | E11                                              | S11.1, S11.2, S11.8, S11.9                                                                                                   |
 | FR-77  | Cutover, decommission and clean-up        | E0, E11                                          | S0.3, S0.5, S0.6, S11.8                                                                                                      |
 | FR-78  | Portability and client distribution       | E23, E7, E6                                      | S6.2, S6.8, S7.10, S23.1, S23.2, S23.3, S23.4, S23.5, S23.6                                                                  |
 | FR-79  | Cost, phases and programme control        | E30, E0                                          | S0.7, S30.4, S30.6, S0.8, S38.10, S38.12, S0.11, S11.9                                                                       |
-| FR-80  | Cost, phases and programme control        | E0, E30, E21, E25, E26, E28, E31                 | S0.1, S0.2, S0.4, S0.5, S0.7, S21.6, S25.6, S26.5, S28.5, S30.3, S31.5, S0.8, S0.9, S0.10, S0.11, S0.12                      |
+| FR-80  | Cost, phases and programme control        | E0, E30, E21, E25, E26, E28, E31                 | S0.1, S0.2, S0.5, S0.7, S21.6, S25.6, S26.5, S28.5, S30.3, S31.5, S0.8, S0.9, S0.10, S0.11, S0.12                            |
 | FR-81  | Capability parity                         | E36, E12, E13, E14, E15, E16, E17, E18, E19, E37 | S12.11, S16.14, S17.10, S36.1, S36.2, S36.3, S36.4, S36.6, S37.3, S13.7, S14.14, S15.9, S18.7, S18.9, S19.10, S19.11, S36.5  |
 | FR-82  | Capability parity                         | E36                                              | S36.9, S36.7, S36.8, S36.10, S36.11                                                                                          |
 | FR-83  | Capability parity                         | E36, E18, E19                                    | S36.12, S18.6, S18.11, S19.6                                                                                                 |
@@ -8676,114 +8995,133 @@ Every requirement of `prd.md` maps to the stories that trace it. The `PRD epics`
 | FR-104 | Hosting on Contabo                        | E38, E1                                          | S38.1, S38.2, S1.1, S1.2                                                                                                     |
 | FR-105 | Hosting on Contabo                        | E38, E29, E22                                    | S1.6, S38.7, S29.5, S22.3, S38.8                                                                                             |
 | FR-106 | Hosting on Contabo                        | E38, E4                                          | S4.9, S38.5                                                                                                                  |
-| FR-107 | Hosting on Contabo                        | E38, E3, E37                                     | S38.3, S38.12, S37.6, S3.11, S36.12                                                                                          |
+| FR-107 | Hosting on Contabo                        | E38, E3, E37                                     | S3.7, S38.3, S38.12, S37.6, S36.12                                                                                           |
 | FR-108 | Hosting on Contabo                        | E38, E2, E31                                     | S31.3, S2.6, S38.4                                                                                                           |
 | FR-109 | Hosting on Contabo                        | E38, E2, E5                                      | S2.4, S5.4, S29.7, S38.6                                                                                                     |
 | FR-110 | Hosting on Contabo                        | E38, E0, E22                                     | S0.9, S22.1, S38.10                                                                                                          |
 | FR-111 | Hosting on Contabo                        | E38, E30, E9                                     | S30.5, S38.11, S9.8                                                                                                          |
 | FR-112 | Hosting on Contabo                        | E38, E29, E22                                    | S22.4, S29.8, S38.9                                                                                                          |
+| FR-113 | Greenfield build                          | E39                                              | S39.1                                                                                                                        |
+| FR-114 | Greenfield build                          | E39                                              | S39.7                                                                                                                        |
+| FR-115 | Greenfield build                          | E39                                              | S39.10                                                                                                                       |
+| FR-116 | Greenfield build                          | E39                                              | S39.4, S39.6                                                                                                                 |
+| FR-117 | Greenfield build                          | E39                                              | S39.6, S39.8, S39.9                                                                                                          |
+| FR-118 | Greenfield build                          | E39                                              | S39.11                                                                                                                       |
+| FR-119 | Greenfield build                          | E39                                              | S39.13                                                                                                                       |
+| FR-120 | Greenfield build                          | E39                                              | S39.2, S39.3, S39.7                                                                                                          |
+| FR-121 | Greenfield build                          | E39                                              | S39.1, S39.8                                                                                                                 |
+| FR-122 | Greenfield build                          | E39                                              | S39.5, S39.14                                                                                                                |
+| FR-123 | Greenfield build                          | E39                                              | S39.3, S39.7                                                                                                                 |
+| FR-124 | Greenfield build                          | E39                                              | S39.12                                                                                                                       |
 
 ### Non-functional requirements
 
-| ID     | Requirement        | PRD epics          | Stories                                      |
-| ------ | ------------------ | ------------------ | -------------------------------------------- |
-| NFR-1  | E9, E8             | E9, E8             | S9.2, S8.8, S17.9                            |
-| NFR-2  | E29, E1            | E29, E1            | S1.7, S29.4                                  |
-| NFR-3  | E1, E29            | E1, E29            | S1.13, S29.8                                 |
-| NFR-4  | E3                 | E3                 | S3.7                                         |
-| NFR-5  | E7, E17, E16       | E7, E17, E16       | S7.12, S16.9, S17.5, S17.6                   |
-| NFR-6  | E2, E31            | E2, E31            | S31.1, S31.2, S2.5, S2.7                     |
-| NFR-7  | E2, E22            | E2, E22            | S2.8, S22.1                                  |
-| NFR-8  | E5, E27            | E5, E27            | S5.4, S27.5                                  |
-| NFR-9  | E29                | E29                | S29.1, S29.2, S29.7                          |
-| NFR-10 | E1, E11            | E1, E11            | S0.4, S1.5, S1.14, S11.7                     |
-| NFR-11 | E6, E4             | E6, E4             | S4.8, S6.4, S6.6                             |
-| NFR-12 | E4, E1             | E4, E1             | S1.8, S1.9, S2.6, S4.3, S1.13                |
-| NFR-13 | E4, E1             | E4, E1             | S1.3, S4.4, S38.3                            |
-| NFR-14 | E6, E7             | E6, E7             | S6.5, S6.7, S7.3, S7.11, S13.1               |
-| NFR-15 | E2, E5, E25, E27   | E2, E5, E25, E27   | S25.2, S2.3, S5.1, S5.6, S27.2, S27.4        |
-| NFR-16 | E1, E3             | E1, E3             | S3.8, S1.3, S1.4, S3.6, S3.9                 |
-| NFR-17 | E8, E11            | E8, E11            | S0.2, S8.3, S8.7, S17.9, S11.1, S11.3, S11.4 |
-| NFR-18 | E8, E9             | E8, E9             | S8.9, S9.2                                   |
-| NFR-19 | E4, E30            | E4, E30            | S30.5, S30.6, S4.9                           |
-| NFR-20 | E8, E9             | E8, E9             | S8.8, S9.7, S17.9                            |
-| NFR-21 | E16, E17, E14, E15 | E16, E17, E14, E15 | S16.10, S17.6, S14.13, S15.8                 |
-| NFR-22 | E34, E2            | E34, E2            | S2.10, S34.4, S35.4                          |
-| NFR-23 | E30, E1            | E30, E1            | S30.4, S30.6, S1.6, S1.7, S37.20             |
-| NFR-24 | E23, E7            | E23, E7            | S7.9, S23.1, S23.5                           |
-| NFR-25 | E24                | E24                | S24.1, S24.2, S24.5                          |
-| NFR-26 | E9                 | E9                 | S9.2, S9.12, S9.4                            |
-| NFR-27 | E8, E9             | E8, E9             | S8.9, S9.2, S8.4, S8.5, S8.6, S9.9           |
-| NFR-28 | E4, E7, E12, E13   | E4, E7, E12, E13   | S4.1, S4.9, S7.1, S7.13, S12.4, S13.4        |
-| NFR-29 | E1, E4, E8         | E1, E4, E8         | S1.1, S1.10, S4.1, S8.5                      |
-| NFR-30 | E22, E29, E23      | E22, E29, E23      | S22.1, S29.2, S29.3, S22.4, S23.5, S29.8     |
-| NFR-31 | E4, E23            | E4, E23            | S4.7, S23.3                                  |
-| NFR-32 | E4, E31            | E4, E31            | S31.4, S4.7, S27.3                           |
-| NFR-33 | E36, E0, E11, E30  | E36, E0, E11, E30  | S30.6, S36.44, S0.13, S11.9                  |
-| NFR-34 | E36                | E36                | S36.13, S36.15, S36.16                       |
-| NFR-35 | E36                | E36                | S36.27, S36.13, S36.14                       |
-| NFR-36 | E37, E9            | E37, E9            | S9.7, S37.13                                 |
-| NFR-37 | E37                | E37                | S37.2, S37.5, S37.15                         |
-| NFR-38 | E37                | E37                | S37.20                                       |
-| NFR-39 | E38, E29           | E38, E29           | S29.3, S29.4, S38.6, S38.10, S36.44          |
-| NFR-40 | E38, E22, E31      | E38, E22, E31      | S31.2, S22.1, S38.10, S29.8, S38.9, S36.44   |
-| NFR-41 | E38, E30           | E38, E30           | S30.5, S30.5, S38.11, S1.12, S29.6           |
-| NFR-42 | E38, E30           | E38, E30           | S30.4, S38.2, S38.10, S38.12                 |
+| ID     | Requirement        | PRD epics          | Stories                                    |
+| ------ | ------------------ | ------------------ | ------------------------------------------ |
+| NFR-1  | E9, E8             | E9, E8             | S9.2, S8.8, S17.9                          |
+| NFR-2  | E29, E1            | E29, E1            | S1.7, S29.4                                |
+| NFR-3  | E1, E29            | E1, E29            | S1.13, S29.8                               |
+| NFR-4  | E3                 | E3                 | S3.7                                       |
+| NFR-5  | E7, E17, E16       | E7, E17, E16       | S7.12, S16.9, S17.5, S17.6                 |
+| NFR-6  | E2, E31            | E2, E31            | S31.1, S31.2, S2.5, S2.7                   |
+| NFR-7  | E2, E22            | E2, E22            | S2.8, S22.1                                |
+| NFR-8  | E5, E27            | E5, E27            | S5.4, S27.5                                |
+| NFR-9  | E29                | E29                | S29.1, S29.2, S29.7                        |
+| NFR-10 | E1, E11            | E1, E39            | S1.5, S39.6, S1.14                         |
+| NFR-11 | E6, E4             | E6, E4             | S4.8, S6.4, S6.6                           |
+| NFR-12 | E4, E1             | E4, E1             | S1.8, S1.9, S2.6, S4.3, S39.9, S1.13       |
+| NFR-13 | E4, E1             | E4, E1             | S1.3, S4.4, S38.3                          |
+| NFR-14 | E6, E7             | E6, E7             | S6.5, S6.7, S7.3, S7.11, S13.1             |
+| NFR-15 | E2, E5, E25, E27   | E2, E5, E25, E27   | S25.2, S2.3, S5.1, S5.6, S27.2, S27.4      |
+| NFR-16 | E1, E3             | E1, E39            | S39.2, S39.5, S1.3, S1.4, S39.8            |
+| NFR-17 | E8, E11            | E8, E11            | S0.2, S8.3, S8.7, S17.9, S11.1, S11.4      |
+| NFR-18 | E8, E9             | E8, E9             | S8.9, S9.2                                 |
+| NFR-19 | E4, E30            | E4, E30            | S30.5, S30.6, S4.9                         |
+| NFR-20 | E8, E9             | E8, E9             | S8.8, S9.7, S17.9                          |
+| NFR-21 | E16, E17, E14, E15 | E16, E17, E14, E15 | S16.10, S17.6, S14.13, S15.8               |
+| NFR-22 | E34, E2            | E34, E2            | S2.10, S34.4, S35.4                        |
+| NFR-23 | E30, E1            | E30, E1            | S30.4, S30.6, S1.6, S1.7, S37.20           |
+| NFR-24 | E23, E7            | E23, E7            | S7.9, S23.1, S23.5                         |
+| NFR-25 | E24                | E24                | S24.1, S24.2, S24.5                        |
+| NFR-26 | E9                 | E9                 | S9.2, S9.12, S9.4                          |
+| NFR-27 | E8, E9             | E8, E9             | S8.9, S9.2, S8.4, S8.5, S8.6, S9.9         |
+| NFR-28 | E4, E7, E12, E13   | E4, E7, E12, E13   | S4.1, S4.9, S7.1, S7.13, S12.4, S13.4      |
+| NFR-29 | E1, E4, E8         | E1, E4, E8         | S1.1, S1.10, S4.1, S8.5                    |
+| NFR-30 | E22, E29, E23      | E22, E29, E23      | S22.1, S29.2, S29.3, S22.4, S23.5, S29.8   |
+| NFR-31 | E4, E23            | E4, E23            | S4.7, S23.3                                |
+| NFR-32 | E4, E31            | E4, E31            | S31.4, S4.7, S27.3                         |
+| NFR-33 | E36, E0, E11, E30  | E36, E0, E11, E30  | S30.6, S36.44, S0.13, S11.9                |
+| NFR-34 | E36                | E36                | S36.13, S36.15, S36.16                     |
+| NFR-35 | E36                | E36                | S36.27, S36.13, S36.14                     |
+| NFR-36 | E37, E9            | E37, E9            | S9.7, S37.13                               |
+| NFR-37 | E37                | E37                | S37.2, S37.5, S37.15                       |
+| NFR-38 | E37                | E37                | S37.20                                     |
+| NFR-39 | E38, E29           | E38, E29           | S29.3, S29.4, S38.6, S38.10, S36.44        |
+| NFR-40 | E38, E22, E31      | E38, E22, E31      | S31.2, S22.1, S38.10, S29.8, S38.9, S36.44 |
+| NFR-41 | E38, E30           | E38, E30           | S30.5, S30.5, S38.11, S1.12, S29.6         |
+| NFR-42 | E38, E30           | E38, E30           | S30.4, S38.2, S38.10, S38.12               |
+| NFR-43 | E39, E22           | E39                | S39.7, S39.11, S39.12, S39.13              |
+| NFR-44 | E39, E1            | E39                | S39.10                                     |
+| NFR-45 | E39, E1, E11       | E39                | S39.1, S39.4, S39.6                        |
+| NFR-46 | E39, E30, E38      | E39                | S39.3, S39.7                               |
 
 ### Stories per epic
 
-| Epic | Stories | Story ids       | Planned engineer-days |
-| ---- | ------- | --------------- | --------------------- |
-| E0   | 13      | S0.1 to S0.13   | 23                    |
-| E1   | 14      | S1.1 to S1.14   | 23                    |
-| E2   | 10      | S2.1 to S2.10   | 17                    |
-| E3   | 12      | S3.1 to S3.12   | 26                    |
-| E4   | 11      | S4.1 to S4.11   | 22                    |
-| E5   | 6       | S5.1 to S5.6    | 12                    |
-| E6   | 8       | S6.1 to S6.8    | 22                    |
-| E7   | 13      | S7.1 to S7.13   | 33                    |
-| E8   | 11      | S8.1 to S8.11   | 28                    |
-| E9   | 12      | S9.1 to S9.12   | 28                    |
-| E10  | 5       | S10.1 to S10.5  | 11                    |
-| E11  | 9       | S11.1 to S11.9  | 19                    |
-| E12  | 12      | S12.0 to S12.11 | 21                    |
-| E13  | 7       | S13.1 to S13.7  | 23                    |
-| E14  | 18      | S14.1 to S14.18 | 51                    |
-| E15  | 9       | S15.1 to S15.9  | 26                    |
-| E16  | 18      | S16.1 to S16.18 | 57                    |
-| E17  | 10      | S17.1 to S17.10 | 22                    |
-| E18  | 12      | S18.1 to S18.12 | 32                    |
-| E19  | 14      | S19.1 to S19.13 | 32                    |
-| E20  | 4       | S20.1 to S20.4  | 8                     |
-| E21  | 6       | S21.1 to S21.6  | 15                    |
-| E22  | 4       | S22.1 to S22.4  | 10                    |
-| E23  | 6       | S23.1 to S23.6  | 13                    |
-| E24  | 5       | S24.1 to S24.5  | 8                     |
-| E25  | 6       | S25.1 to S25.6  | 11                    |
-| E26  | 5       | S26.1 to S26.5  | 11                    |
-| E27  | 5       | S27.1 to S27.5  | 13                    |
-| E28  | 5       | S28.1 to S28.5  | 10                    |
-| E29  | 8       | S29.1 to S29.8  | 15                    |
-| E30  | 6       | S30.1 to S30.6  | 12                    |
-| E31  | 5       | S31.1 to S31.5  | 8                     |
-| E32  | 6       | S32.1 to S32.6  | 18                    |
-| E33  | 12      | S33.1 to S33.12 | 43                    |
-| E34  | 4       | S34.1 to S34.4  | 9                     |
-| E35  | 4       | S35.1 to S35.4  | 13                    |
-| E36  | 44      | S36.1 to S36.44 | 122                   |
-| E37  | 22      | S37.1 to S37.22 | 72                    |
-| E38  | 12      | S38.1 to S38.12 | 30                    |
+| Epic | Stories | Superseded | Story ids       | Planned engineer-days |
+| ---- | ------- | ---------- | --------------- | --------------------- |
+| E0   | 12      | 1          | S0.1 to S0.13   | 21                    |
+| E1   | 14      | 0          | S1.1 to S1.14   | 23                    |
+| E2   | 10      | 0          | S2.1 to S2.10   | 17                    |
+| E3   | 4       | 8          | S3.1 to S3.12   | 8                     |
+| E4   | 11      | 0          | S4.1 to S4.11   | 22                    |
+| E5   | 6       | 0          | S5.1 to S5.6    | 12                    |
+| E6   | 8       | 0          | S6.1 to S6.8    | 22                    |
+| E7   | 13      | 0          | S7.1 to S7.13   | 33                    |
+| E8   | 11      | 0          | S8.1 to S8.11   | 28                    |
+| E9   | 11      | 1          | S9.1 to S9.12   | 26                    |
+| E10  | 5       | 0          | S10.1 to S10.5  | 11                    |
+| E11  | 5       | 4          | S11.1 to S11.9  | 11                    |
+| E12  | 12      | 0          | S12.0 to S12.11 | 21                    |
+| E13  | 7       | 0          | S13.1 to S13.7  | 23                    |
+| E14  | 17      | 1          | S14.1 to S14.18 | 46                    |
+| E15  | 8       | 1          | S15.1 to S15.9  | 23                    |
+| E16  | 17      | 1          | S16.1 to S16.18 | 54                    |
+| E17  | 10      | 0          | S17.1 to S17.10 | 22                    |
+| E18  | 11      | 1          | S18.1 to S18.12 | 29                    |
+| E19  | 14      | 0          | S19.1 to S19.13 | 32                    |
+| E20  | 4       | 0          | S20.1 to S20.4  | 8                     |
+| E21  | 6       | 0          | S21.1 to S21.6  | 15                    |
+| E22  | 4       | 0          | S22.1 to S22.4  | 10                    |
+| E23  | 6       | 0          | S23.1 to S23.6  | 13                    |
+| E24  | 5       | 0          | S24.1 to S24.5  | 8                     |
+| E25  | 6       | 0          | S25.1 to S25.6  | 11                    |
+| E26  | 5       | 0          | S26.1 to S26.5  | 11                    |
+| E27  | 5       | 0          | S27.1 to S27.5  | 13                    |
+| E28  | 5       | 0          | S28.1 to S28.5  | 10                    |
+| E29  | 8       | 0          | S29.1 to S29.8  | 15                    |
+| E30  | 4       | 2          | S30.1 to S30.6  | 8                     |
+| E31  | 5       | 0          | S31.1 to S31.5  | 8                     |
+| E32  | 5       | 1          | S32.1 to S32.6  | 16                    |
+| E33  | 11      | 1          | S33.1 to S33.12 | 40                    |
+| E34  | 4       | 0          | S34.1 to S34.4  | 9                     |
+| E35  | 4       | 0          | S35.1 to S35.4  | 13                    |
+| E36  | 44      | 0          | S36.1 to S36.44 | 122                   |
+| E37  | 22      | 0          | S37.1 to S37.22 | 72                    |
+| E38  | 12      | 0          | S38.1 to S38.12 | 30                    |
+| E39  | 14      | 0          | S39.1 to S39.14 | 33                    |
 
 ## Validation
 
 The document is generated and checked by a script that reads `prd.md` and this file's story data. The checks and their results at the date of this draft are:
 
-- Requirements parsed from `prd.md`: 112 FRs and 42 NFRs.
+- Requirements parsed from `prd.md`: 124 FRs and 46 NFRs.
 - Requirements with no story: 0.
 - Requirement and owning-epic pairs of the PRD without a story of that epic: 0.
-- Stories: 393; epics with stories: 39 of 39; planned engineer-days: 969; every story has at least 2 acceptance criteria with a negative or edge case.
-- Story dependency graph: acyclic; every dependency resolves; no story depends on a story of a later phase.
-- Pulumi-lane stories form a total order by dependency (31 lane stories; the hosting round re-scopes the E1 and E3 lane stories and keeps their order, and the queue above lists all 31).
+- Stories: 407 (385 active and 22 superseded, ADR-47); epics with stories: 40 of 40; planned engineer-days of the active stories: 949; every active story has at least 2 acceptance criteria with a negative or edge case.
+- Story dependency graph: acyclic; every dependency resolves; no active story depends on a superseded story; no story depends on a story of a later phase.
+- Pulumi-lane stories form a total order by dependency (26 tagged lane stories plus S37.8, as in the earlier plan: 27 queue entries above; the greenfield round removes 8 lane stories, adds S39.6, S39.7, S39.8 and S39.14 and adds ordering dependencies so that the order stays total).
 - Parity check: every weaker or missing row of `parity-matrix.md` has a merged-by story or a named accepted exception; every parity story has at least 2 acceptance criteria with a negative or edge case, tasks, a size and a phase; the prod switches S18.6 and S19.6 and every flag step above 5 percent depend on the parity stories.
-- Hosting round (2026-12-12): the generator was re-run after the E1, E3, E29, E30 and E36 amendments and the new epic E38; every PRD requirement and owning-epic pair has a story, the graph is acyclic, no story depends on a later phase, and the P1 chains through S38.10 are shorter than the P1 critical path of 19 engineer-days.
-- Open points for the readiness review: critical-path lengths against phase windows (see the table above), the human-only stories that gate each phase, and the conditional stories that close as not applicable if A1 is true.
+- Hosting round (2026-12-12): the generator was re-run after the E1, E3, E29, E30 and E36 amendments and the new epic E38; every PRD requirement and owning-epic pair has a story and the graph is acyclic.
+- Greenfield round (2026-12-12): the generator was re-run after the supersession of 22 stories, the amendments of the stories listed in PA8 and the new epic E39;
+  the counts, the waves, the critical paths and the coverage matrix above are regenerated, every requirement (FR-1 to FR-124, NFR-1 to NFR-46) has an active story, and every PRD requirement and owning-epic pair has an active story of that epic.
+- Open points for the readiness review: critical-path lengths against phase windows (see the table above; P1 is now 28 engineer-days against a 3-week window), and the human-only stories that gate each phase. There are no conditional stories any more.

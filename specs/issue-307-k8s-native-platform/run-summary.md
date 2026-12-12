@@ -2,6 +2,7 @@
 
 - Bundle directory: `specs/issue-307-k8s-native-platform/`.
 - Issue: VilnaCRM-Org/bootstrap-infrastructure#307; draft PR VilnaCRM-Org/bootstrap-infrastructure#311.
+- Revision of 2026-12-12 (greenfield round): the owner emptied the AWS accounts; ADR-47 to ADR-50, FR-113 to FR-124, NFR-43 to NFR-46, epic E39, R64 to R70, OQ-DATA-1, OQ-DOMAIN-1, OQ-IAC-1, OQ-GF-1 to OQ-GF-5; strategy version 1.4. The work was done by a planning worker and committed locally. Nothing was pushed or sent to GitHub.
 - Revision of 2026-12-12: the hosting round (Contabo within $125 a month including VAT; epic E38, FR-104 to FR-112, NFR-39 to NFR-42, ADR-41 to ADR-46, R53 to R63, OQ-HOST-1 to OQ-HOST-4; strategy version 1.3). The work was done by a planning worker and committed locally once. Nothing was pushed or sent to GitHub.
 - Revision of 2026-12-08: the owner principles of 2026-12-08 (epic E37, FR-93 to FR-103, NFR-36 to NFR-38, ADR-37 to ADR-40, decisions PR-2 to PR-4). The work was done by a planning worker and committed locally once. Nothing was pushed or sent to GitHub.
 - Revision of 2026-12-07: capability parity with the legacy infrastructure (E36, `parity-matrix.md`, decisions P-D1 to P-D10). The work was done by a planning worker; a maintainer commits it after an independent review. Nothing was pushed or sent to GitHub by the worker.
@@ -11,16 +12,16 @@
 
 ## Stages run
 
-| Stage                        | Result                                                                                                                                    |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Research                     | `research.md`                                                                                                                             |
-| Brief                        | `product-brief.md`                                                                                                                        |
-| PRD                          | `prd.md`, 103 FR and 38 NFR (area R and NFR-33 to NFR-35 on 2026-12-07; area S, FR-93 to FR-103 and NFR-36 to NFR-38 on 2026-12-08)       |
-| Architecture                 | `architecture.md`                                                                                                                         |
-| Epics and stories            | `epics.md` (38 epics, E0 to E37; E17 is owned by notification-service; E36 and the parity stories added on 2026-12-07, E37 on 2026-12-08) |
-| Independent readiness review | `implementation-readiness-report.md`, reviewed by an agent other than the author                                                          |
-| Repository bundle fan-out    | Eight repositories planned their slices (table below)                                                                                     |
-| Errata fold-in               | `ORG_ERRATA.md` applied to stories, PRD, architecture and strategy (this run)                                                             |
+| Stage                        | Result                                                                                                                                                                                               |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Research                     | `research.md`                                                                                                                                                                                        |
+| Brief                        | `product-brief.md`                                                                                                                                                                                   |
+| PRD                          | `prd.md`, 124 FR and 46 NFR (area U and NFR-43 to NFR-46 on 2026-12-12; area R and NFR-33 to NFR-35 on 2026-12-07; area S, FR-93 to FR-103 and NFR-36 to NFR-38 on 2026-12-08)                       |
+| Architecture                 | `architecture.md`                                                                                                                                                                                    |
+| Epics and stories            | `epics.md` (40 epics, E0 to E39, 407 stories of which 22 are superseded; E39 on 2026-12-12; E17 is owned by notification-service; E36 and the parity stories added on 2026-12-07, E37 on 2026-12-08) |
+| Independent readiness review | `implementation-readiness-report.md`, reviewed by an agent other than the author                                                                                                                     |
+| Repository bundle fan-out    | Eight repositories planned their slices (table below)                                                                                                                                                |
+| Errata fold-in               | `ORG_ERRATA.md` applied to stories, PRD, architecture and strategy (this run)                                                                                                                        |
 
 The story count went from 280 to 290 and the planned effort from 660 to 691 engineer-days. The parity round of 2026-12-07 added 69 stories (44 in E36, 24 in E12 to E19, S0.13) and 176 engineer-days: 359 stories and 867 engineer-days in total. The owner-principles round of 2026-12-08 added epic E37 (22 stories, 72 engineer-days): 381 stories and 939 engineer-days.
 
@@ -287,9 +288,45 @@ An independent review blocked the first fix commit of this round. Every point wa
 | 11    | none           | `epics.md` is edited directly; the generator inputs are not in the repository.                                                                                                                                                                                                                                                                                                            |
 | 12    | none           | "merged bundle" became "the bundle on this branch".                                                                                                                                                                                                                                                                                                                                       |
 
+## Greenfield round (2026-12-12)
+
+The product owner removed everything from the AWS test and prod accounts on 2026-12-11 and asked for the Contabo servers and a k3s cluster to be set up automatically as infrastructure as code (strategy version 1.4). The round was done by a planning worker and committed locally. Nothing was pushed or sent to GitHub.
+
+Owner decisions of 2026-12-12 (recorded as decisions, not as auto-answers): there is no production data and every service starts empty (OQ-DATA-1); the domain is registered with AWS Route53 Domains and the owner moves the name servers to Cloudflare by hand (OQ-DOMAIN-1, human step H4); VAT is 20 percent at the current exchange rate (OQ-HOST-3 closed);
+no remaining AWS payment belongs to the plan (OQ-HOST-4 closed); runner minutes are free on public repositories (OQ-RUNNER closed); Pulumi stays the only IaC tool (OQ-IAC-1) and its state moves to Pulumi Cloud Free under the owner's personal account (ADR-49); the licence question Q-LICENCE stays open and untouched; the earlier assumptions A1 and D1 are void (OQ-A1, OQ-D1).
+
+Auto-answered with the recommended option (OQ-GF-1 is an owner decision; OQ-GF-2 to OQ-GF-5 are auto-answers, overridable by the owner): CI authentication by scoped tokens in GitHub environment secrets (OQ-GF-2); a free SMTP relay, Brevo provisional, re-verified in P0 (OQ-GF-3); no AWS resource kept (OQ-GF-4); the website is not pulled forward and a holding page covers P1 to P4 (OQ-GF-5).
+
+New identifiers: ADR-47 (greenfield), ADR-48 (one pipeline), ADR-49 (IaC tool, state home, CI authentication), ADR-50 (SMTP relay); FR-113 to FR-124 (area U); NFR-43 to NFR-46; epic E39 with S39.1 to S39.14 (33 engineer-days); risks R64 to R70; PM-275 to PM-280; readiness findings IR-93 to IR-101.
+
+Superseded in place (greenfield, ADR-47; identifiers stay): 22 stories (S0.4, S3.3, S3.4, S3.5, S3.6, S3.8, S3.9, S3.11, S3.12, S9.5, S11.3, S11.5, S11.6, S11.7, S14.11, S15.7, S16.12, S18.5, S30.1, S30.2, S32.6, S33.12), risks R1, R2, R14, R29, R30, R31, R36 and R43 (R48 closed), FR-69 to FR-73.
+FR-74 and FR-76 were rewritten (first serve, a 7-day observation window, a GitHub-side close-out). About 35 further stories were amended.
+
+Checks run: the dependency check (every dependency resolves, acyclic, none on a later phase), the Pulumi lane total-order check, the requirement and epic pair coverage check, the coverage matrix regeneration, prettier `--write` then `--check`, line-length, forbidden-word and indentation checks, and the count and hash regeneration below.
+
+### Independent review of the greenfield round (2026-12-12)
+
+An independent review blocked the first form of the greenfield commit. Every finding was applied and the commit was amended; nothing was pushed.
+
+| Finding                             | Fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| B1 state read as R2 in live text    | Strategy 3.2, the ledger rows, the budget line, the version history and the bootstrap row now say the state is in Pulumi Cloud Free with a daily export to R2 (ADR-49)                                                                                                                                                                                                                                                                                                                     |
+| B2 stale ledger figures             | The worst case is about $106 in NFR-42, R60 and the strategy; the VAT is the owner decision of OQ-HOST-3; the ranges are about $94 to $97 (crossed-out) and about $78 to $97 overall                                                                                                                                                                                                                                                                                                       |
+| B3 no private network               | FR-114 and the strategy name the peer public-IP allowlist and flannel WireGuard                                                                                                                                                                                                                                                                                                                                                                                                            |
+| B4 bus factor 1                     | The export uses `--show-secrets`, is age-encrypted to the two custodian keys of H7 and goes to `pulumi-state-backup`; the monthly drill imports it into a self-managed file or R2 backend with a passphrase provider; ADR-49, FR-116, NFR-45, NFR-10, S39.4, S39.6 and S1.14 carry the new acceptance criterion                                                                                                                                                                            |
+| B5 destroy drills against `protect` | The rehearsal server is reinstalled through the Contabo API (no cancellation, `protect` stays) and every other rehearsal resource is destroyed and recreated; S39.13 simulates the loss of main without touching it                                                                                                                                                                                                                                                                        |
+| B6 k3s HA bootstrap                 | `ignoreChanges` on `userData` and `imageId`, a first-server reinstall that joins with `--server` and never `--cluster-init`, and user data that carries only a presigned R2 URL (1 hour, deleted by the first-boot script); S38.1 verifies the provider behaviour                                                                                                                                                                                                                          |
+| B7 approval environment             | S1.10 and the strategy use `infra-main` and `/pulumi main\|rehearsal`                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| B8 holding-page weeks               | About week 6 if the lane starts in P0, about week 8 to 9 if one session works it from the start of P1; the first API about week 10 to 11 or 12 to 14                                                                                                                                                                                                                                                                                                                                       |
+| B9 void dependencies                | PM-240 marks S9.5 superseded; S0.11 expects empty databases and drops the dump-prefix check                                                                                                                                                                                                                                                                                                                                                                                                |
+| Second re-review                    | The reinstall path got a reinstall script (fresh bootstrap object and presigned URL, current k3s version, `--server`) in FR-7, FR-10, FR-118, S1.8, S1.12, S1.13 and S39.11; the sealing-key step of the architecture diagram, ADR-49 item 2, the strategy project list, the week range and R58 were aligned                                                                                                                                                                               |
+| Third re-review                     | The reinstall script now says that a failed first-boot fetch is recovered only through it, that it joins a surviving main server or, for the one-node rehearsal cluster or a rebuild with no survivor, starts a new single-server cluster from the latest etcd snapshot or git (the no `--cluster-init` rule applies only while a main server survives); S1.8, S1.13, S39.11, S39.13 and FR-118 agree; no AWS provider in the architecture; the bootstrap diagram shows the reinstall path |
+| Non-blocking                        | Superseded alerts and stale wording marked; DS record and DNSSEC steps in H4 and S39.3; `pulumi import` of the GitHub-side stacks with a zero-diff check and the empty `pulumi/` project retired; orphan-server and stage-flag rules in S39.7; token expiry and rotation in R65 and R66; setup fee check in P0                                                                                                                                                                             |
+
 ## Still open (recorded, not answered)
 
-None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25, A1; H5 is void since 2026-12-12) and the open items in the epic headers stay open. D1 and D3 are decided (2026-12-07). New open items: IR-29 (schedule), IR-32 (reviewer gate), the P-D7 signature (S36.44) and the parity sign-off (S0.13).
+None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25; A1 is void and H5 is now the approval of the first apply since the greenfield round of 2026-12-12) and the open items in the epic headers stay open. D1 and D3 are decided (2026-12-07). New open items:
+IR-29 (schedule), IR-32 (reviewer gate), the P-D7 signature (S36.44) and the parity sign-off (S0.13).
 
 ## Decision round (2026-12-06)
 
@@ -331,6 +368,7 @@ The maintainer (product owner) answered the nine items that were open. What chan
 | parity generator checks (2026-12-07)                                                     | 359 stories, 867 engineer-days; every dependency resolves; acyclic; no dependency on a later phase; 30 Pulumi-lane stories in a total order; critical paths P0 12, P1 19, P2 22 (18 before fix round 1), P3 32, P4 17, P5 9, roadmap 13; 92 of 92 FRs and 35 of 35 NFRs traced                                                                                                |
 | owner-principles checks (2026-12-08)                                                     | 381 stories, 939 engineer-days, 22 stories of E37 (72 days); every dependency resolves; acyclic; no dependency on a later phase; every story has at least 2 Given criteria; critical paths P0 12, P1 19, P2 22, P3 32, P4 17, P5 9, roadmap 13; 103 of 103 FRs and 38 of 38 NFRs have a story; 0 requirement-epic gaps                                                        |
 | hosting-round checks (2026-12-12)                                                        | 393 stories, 969 engineer-days (P0 44 and 92, P1 101 and 215, P2 122 and 324, P3 78 and 223, P4 34 and 81, P5 10 and 21, roadmap 4 and 13); every dependency resolves; acyclic; no dependency on a later phase; 112 FRs and 42 NFRs each traced by a story; 335 PRD requirement and epic pairs, 0 without a story of that epic; table cell counts equal in every changed file |
+| greenfield-round checks (2026-12-12)                                                     | 407 stories (385 active, 22 superseded), 949 active engineer-days; every dependency resolves; acyclic; no dependency on a later phase; 27 Pulumi-lane stories in a total order; every FR and NFR has an active story; every PRD requirement and epic pair is covered; prettier passes                                                                                         |
 | `npx prettier@3 --check specs/issue-307-k8s-native-platform` (2026-12-07 and 2026-12-08) | passes. The first run failed for 7 of the 8 earlier files on table alignment only; `--write` was run, so the diff of those files contains whitespace changes in tables                                                                                                                                                                                                        |
 | review round 2 checks (2026-12-12)                                                       | every story identifier named in the fixes resolves in `epics.md`; no identifier renumbered; no story or requirement added; two tasks added to S7.6 (393 stories, 344 tasks, 112 FRs, 42 NFRs); the formatting check of the bundle passes; the counts and hashes below were recomputed last                                                                                    |
 | markdownlint                                                                             | not available in the repository and Docker was not used; the generator checks and prettier are the structural gate                                                                                                                                                                                                                                                            |
@@ -341,16 +379,16 @@ Computed last, after every edit and after prettier. The `**Given**` count covers
 
 | File                                 | `**Given**` lines | Lines |
 | ------------------------------------ | ----------------- | ----- |
-| `research.md`                        | 0                 | 367   |
-| `product-brief.md`                   | 0                 | 213   |
-| `prd.md`                             | 0                 | 836   |
-| `architecture.md`                    | 0                 | 1060  |
-| `epics.md`                           | 1080              | 8789  |
-| `parity-matrix.md`                   | 0                 | 444   |
-| `implementation-readiness-report.md` | 0                 | 405   |
-| `migration-strategy.md`              | 0                 | 1367  |
+| `research.md`                        | 0                 | 368   |
+| `product-brief.md`                   | 0                 | 214   |
+| `prd.md`                             | 0                 | 898   |
+| `architecture.md`                    | 0                 | 1121  |
+| `epics.md`                           | 1128              | 9127  |
+| `parity-matrix.md`                   | 0                 | 469   |
+| `implementation-readiness-report.md` | 0                 | 435   |
+| `migration-strategy.md`              | 0                 | 1445  |
 
-Totals: 1080 `**Given**` lines in the bundle; epics.md has 39 epics, 393 stories and 344 tasks (tasks are listed for the stories added on 2026-12-07, 2026-12-08 and 2026-12-12, and for S7.6); prd.md has 112 FRs and 42 NFRs; parity-matrix.md has 274 rows.
+Totals: 1128 `**Given**` lines in the bundle; epics.md has 40 epics, 407 stories (385 active, 22 superseded) and 357 tasks (tasks are listed for the stories added on 2026-12-07, 2026-12-08, 2026-12-12, for S7.6 and in the greenfield round); prd.md has 124 FRs and 46 NFRs; parity-matrix.md has 280 rows.
 
 ## Artifacts
 
@@ -358,11 +396,11 @@ Computed last, after every edit. The hash of this file is not listed (a file can
 
 | File                                 | Lines | sha256                                                             |
 | ------------------------------------ | ----- | ------------------------------------------------------------------ |
-| `research.md`                        | 367   | `f9672379fea1cfddd78326f1aabbd3ea6edbcba170edafdbe65ca15e7bda5e85` |
-| `product-brief.md`                   | 213   | `75ca26dac60bbc7dbc963ba68c920f0da97e63067947c709715efdc0fa7c8165` |
-| `prd.md`                             | 836   | `8bd654dd650abc60df4963608b935f8ebc784dc8e052bff1b31305fe0296d0df` |
-| `architecture.md`                    | 1060  | `627556286e6f875520934c69dc81f07d5c65b1245c6aa95b23c9d9a6717e43a7` |
-| `epics.md`                           | 8789  | `77fad906a5a615f065f46a073f936d38f5cb5f0863d4c5b07b62d82f42797eb9` |
-| `parity-matrix.md`                   | 444   | `cbfafe551df3f151b05be1001f3f8f597d4588018aede348d59abfd16f7cd01d` |
-| `implementation-readiness-report.md` | 405   | `caf68630ca15f2e5bdd38e79b578a4746194f432bb9875b7d0be3e32173d5549` |
-| `migration-strategy.md`              | 1367  | `22c6de6edae3fd6392fb4806554514cde21f629d7461e2a4d8a3b72df0e6eb56` |
+| `research.md`                        | 368   | `9bfd82e40c25b35ec16217333e2a382eb559701e3b738953ca5cb5d84ea27ed4` |
+| `product-brief.md`                   | 214   | `af81d9adcaaccddf9b3aff58de00ac2ed69a3c4e543803ca498cdb654239dbec` |
+| `prd.md`                             | 898   | `ef78443b557d77027648318e4d21584a8b2771cf4467d659f32677358eae471b` |
+| `architecture.md`                    | 1121  | `124e565c7462892dca31850009698baead1250819383290a09dfec106bdb4e3c` |
+| `epics.md`                           | 9127  | `f0bee12186f9797904040b8f301e721571e710da726ac51a1e8e1a270a9f3538` |
+| `parity-matrix.md`                   | 469   | `3ed2a16cbc9aad9c7d01491c66ee2811861c267276f9447c1fb39e018b81d069` |
+| `implementation-readiness-report.md` | 435   | `08a18b34c6e8cae42626c6010b0861b4318daa9c0a88c6c7e74341f1ea2b148c` |
+| `migration-strategy.md`              | 1445  | `d607b128bf6957747396c4db7d7243eb064e047580d1dbd9b0402649102c8c54` |
