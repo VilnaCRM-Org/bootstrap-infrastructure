@@ -12,7 +12,7 @@
 
 ## Overview
 
-This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07, the owner-principles epic E37 added on 2026-12-08, the hosting epic E38 and the greenfield epic E39 added on 2026-12-12, into **407 stories** (385 active and 22 superseded by the greenfield decision, ADR-47, which keep their ids and carry no work). Every requirement of the PRD (124 FRs and 46 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
+This document decomposes the 36 epics E0 to E35 of strategy section 9.3, the parity epic E36 added on 2026-12-07, the owner-principles epic E37 added on 2026-12-08, the hosting epic E38 and the greenfield epic E39 added on 2026-12-12, into **408 stories** (386 active and 22 superseded by the greenfield decision, ADR-47, which keep their ids and carry no work). Every requirement of the PRD (124 FRs and 46 NFRs) is traced to at least one story; the coverage matrix at the end is generated and checked by a script (see Validation).
 
 Conventions used by every story:
 
@@ -88,7 +88,7 @@ Planning assumptions:
 | E38  | Hosting on Contabo: provider guards, Cloudflare path, R2 backups, rehearsal node and acceptance tests | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E0, E1, E2, E3, E4, E5, E22, E27, E29, E30                                                     | FR-104 to FR-112, NFR-39 to NFR-42                                                                                      | `not yet opened - a maintainer opens it`          | 12      |
 | E39  | Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster        | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)                          | FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, NFR-10, NFR-16 through the amended stories)                        | `not yet opened - a maintainer opens it`          | 14      |
 
-Totals: 40 epics, 407 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 385 active stories, 949 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
+Totals: 40 epics, 408 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 386 active stories, 952 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
 
 ## Dependency Graph and Critical Paths
 
@@ -267,7 +267,7 @@ Critical path per phase (longest chain of dependent stories inside the phase, by
 | P2      | 3 weeks                              | 22                            | S8.1 > S8.2 > S8.4 > S8.5 > S8.7 > S36.2 > S16.14 > S17.9 > S0.10                                                     |
 | P3      | 7 to 9 weeks                         | 32                            | S33.1 > S33.2 > S33.3 > S33.4 > S33.5 > S33.10 > S14.9 > S14.13 > S0.11                                               |
 | P4      | about 2 weeks plus a 7-day window    | 17                            | S18.1 > S19.1 > S19.3 > S19.7 > S19.5 > S19.6 > S0.12 (another chain of equal length exists)                          |
-| P5      | 1 week, GitHub side only             | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                         |
+| P5      | about 2 weeks, GitHub side only      | 9                             | S11.2 > S11.4 > S11.8 > S11.9                                                                                         |
 | roadmap | outside P0 to P5 (3 to 4 weeks)      | 13                            | S35.1 > S35.2 > S35.3 > S35.4                                                                                         |
 
 A critical path in engineer-days longer than five days per calendar week of its window means that the phase can only meet its window if the chain is split or stories are worked in parallel by separate sessions; the readiness review should check these chains first.
@@ -753,7 +753,7 @@ As an SRE, I want the add, remove and move paths of a fourth main node (or a mov
 **Acceptance criteria:**
 
 - **Given** a k3d cluster built from the same join template and the grow flag, **When** a node is added and removed, **Then** it joins with the existing token and leaves cleanly, and the firewall peer list changes in the Pulumi preview
-- **Given** the rehearsal node, **When** its server is reinstalled through the reinstall script and rejoined, **Then** the join path of the default image and cloud-init works without a new order or a cancellation; a real fourth VPS is ordered only when the grow rule triggers
+- **Given** the rehearsal node, **When** its server is reinstalled through the reinstall script, **Then** it starts a new one-node cluster and does not join, without a new order or a cancellation; the join of a main node is tested only in the k3d cluster (first criterion), and a real fourth VPS is ordered only when the grow rule triggers
 - **Given** any AWS provider or resource type in a project, **When** the audit runs, **Then** it is reported and the PR check fails
 
 **Verification:** Dry run in k3d and on the rehearsal node; audit script tests
@@ -807,7 +807,7 @@ As an SRE, I want a monthly drill that imports the age-encrypted stack export fr
 - **Depends on:** E4, E9, E25, E31
 - **GitHub issue:** `VilnaCRM-Org/bootstrap-infrastructure#314`
 - **FR and NFR coverage:** FR-5, FR-12 to FR-18, NFR-6, NFR-7, NFR-15, NFR-22, FR-108, FR-109, NFR-40
-- **Stories:** 10 active (17 planned engineer-days)
+- **Stories:** 11 active (20 planned engineer-days)
 
 ### S2.1 `databases` add-on and CloudNativePG operator
 
@@ -958,7 +958,7 @@ As a product owner, I want the gate decision recorded at the start of P3 and an 
 **Acceptance criteria:**
 
 - **Given** 19.1 released and CloudNativePG 1.31 stable, **When** the gate is checked, **Then** prod uses PostgreSQL 19
-- **Given** a gate not met, **When** prod data moves, **Then** prod uses 18 and the `pg_upgrade` dry run is scheduled with a restore drill before and after
+- **Given** a gate not met, **When** prod data moves, **Then** prod uses 18, the `pg_upgrade` dry run on test is recorded here, and the production upgrade is the separate story S2.11 with a restore drill before and after
 
 **Verification:** Decision record; dry run on test
 
@@ -982,6 +982,25 @@ As a platform maintainer, I want the documented scale-out path (replicas, read r
 **Depends on:** S2.4
 
 **Traces:** FR-18, NFR-22
+
+### S2.11 Production upgrade from PostgreSQL 18 to 19 (only if the S2.9 gate failed)
+
+**Repository:** `bootstrap-infrastructure` · **Phase:** P3 · **Size:** 3 days · **Human-only:** yes (a human approves and runs the production upgrade)
+
+As a platform maintainer, I want the production in-place `pg_upgrade` from PostgreSQL 18 to 19 as its own story, run only when the gate of S2.9 (planning assumption PA1, R40) was not met at the start of P3 and prod therefore started on 18, with a restore drill before and after, so that prod reaches 19 once 19.1 and CloudNativePG 1.31 are stable, without a dump and restore,
+and the test dry run of S2.9 stays a separate record.
+
+**Acceptance criteria:**
+
+- **Given** the gate record of S2.9 says that prod runs PostgreSQL 19, **When** the P3 exit review runs, **Then** this story is recorded as not applicable with that record and no upgrade runs
+- **Given** prod on 18 and the gate now met, **When** the upgrade is approved, **Then** a restore drill passes before it (the procedure of S22.1), the in-place `pg_upgrade` runs with the runbook proved by the dry run of S2.9, and a second restore drill passes after it
+- **Given** a failed check after the upgrade, **When** it is detected, **Then** prod is restored from the pre-upgrade backup to 18 and the owner is told
+
+**Verification:** Both restore drill records; the upgrade record; the P3 exit record
+
+**Depends on:** S2.9, S22.3
+
+**Traces:** FR-17, FR-16, FR-15
 
 ## Epic E3: Edge and DNS: fresh Cloudflare DNS, the tunnel path, origin certificates
 
@@ -1109,7 +1128,7 @@ all owned by Pulumi and created by the pipeline of S39.7 (nothing is copied from
 **Acceptance criteria:**
 
 - **Given** the records, **When** `dig` runs, **Then** Cloudflare answers for every proxied host
-- **Given** the frontend hosts `app`, apex and `www` (and their test twins), **When** S3.7 is applied, **Then** they serve the holding page of S39.12, and a plan that points one of them at the site Rollout before S18.6 or S19.6 is rejected
+- **Given** the frontend hosts `app`, apex and `www` (and their test twins), **When** S3.7 is applied, **Then** they serve the holding page of S39.12, and a plan that promotes the route of one of them to the site Rollout before S18.6 or S19.6 is rejected
 - **Given** one main node stopped, **When** a client probe runs, **Then** no request fails and no record changes (NFR-4)
 
 **Verification:** dig and probe during the node-loss drill
@@ -2024,6 +2043,7 @@ As a release manager, I want a promotion workflow that picks the newest release 
 - **Given** an open `hold-prod` issue or a failed e2e, **When** it runs, **Then** nothing is promoted
 - **Given** the statuses it gates on (`deploy/test` and `deploy/prod` created by `vilna-status`; `deploy/verify`, `deploy/test-e2e` and any other gate created by the org App), **When** it reads them, **Then** it verifies that each was created by its expected App and refuses to promote when a creator is another actor
 - **Given** a status forged by another actor (a `deploy/test=success` created by a user or by `vilna-dispatch`), **When** it runs, **Then** the commit is not eligible and nothing is promoted
+- **Given** a `deploy/prod=failure` status created by a user or by `vilna-dispatch`, **When** it runs, **Then** it does not count as a failure, nothing is promoted and an alert issue asks a human to review the status
 
 **Verification:** Python helper tests (100 percent branch coverage) with fixture histories, including a forged-status fixture that blocks promotion
 
@@ -2075,6 +2095,7 @@ As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `servic
 
 - **Given** a failed prod analysis, **When** abort and rollback run, **Then** `deploy/prod` returns to the previous tag within one Argo sync (under 3 minutes)
 - **Given** the failure status on a commit, **When** the next scheduled run starts, **Then** that commit and every earlier one are excluded and nothing promotes while a hold is open
+- **Given** a `hold-prod` issue closed by a human after a failure on commit X, **When** the next run starts, **Then** X and every earlier commit stay excluded and a newer release commit that passes the gates still promotes
 
 **Verification:** Rehearsal in P2; unit tests
 
@@ -2598,15 +2619,15 @@ As a product owner, I want the App installations of the legacy repositories rota
 
 **Traces:** FR-76, FR-77
 
-### S11.9 P5 exit: no terraform, no AWS reference, cost at or under $125 including VAT
+### S11.9 P5 exit: no active AWS or Terraform-state reference, cost at or under $125 including VAT
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P5 · **Size:** 2 days · **Human-only:** yes (P5 exit sign-off)
 
-As a product owner, I want an exit check that `terraform` and every AWS reference appear nowhere in the platform repositories and workflows, and the cost report shows no AWS line with a total under the $125 cap including VAT, so that the programme closes on evidence.
+As a product owner, I want an exit check that no active resource, workflow, variable or secret of the platform repositories refers to AWS or to a Terraform state (documented retained-history references and the Contabo Terraform bridge are excluded), and the cost report shows no AWS line with a total under the $125 cap including VAT, so that the programme closes on evidence.
 
 **Acceptance criteria:**
 
-- **Given** the platform repositories, **When** the grep runs, **Then** neither `terraform` nor an AWS reference is found (the domain registration is outside the repositories)
+- **Given** the platform repositories, **When** the grep runs, **Then** no active AWS or Terraform-state reference is found, and every remaining mention is listed as retained history (the domain registration is outside the repositories)
 - **Given** the cost report over 125 dollars including VAT, **When** reviewed, **Then** the exit is blocked and a plan or sizing action is raised
 - **Given** the parity sign-off S0.13 not recorded, **When** the exit is checked, **Then** it is refused
 
@@ -4181,12 +4202,12 @@ As a platform maintainer, I note that this story is superseded: there is no para
 
 **Repository:** `crm` · **Phase:** P4 · **Size:** 2 days · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
 
-As a product owner, I want one previewed Pulumi change that points the proxied record of crm at the tunnel with the Cloudflare cache rules of S36.12, so that the site is served for the first time by the new cluster with zero failed requests (there is no old distribution and the zone is fresh).
+As a product owner, I want one previewed change set (the Cloudflare cache rules of S36.12 in Pulumi and the Git change that promotes the crm route over the holding-page route; the records already point at the tunnel since S3.7) so that the site is served for the first time by the new cluster with zero failed requests (there is no old distribution and the zone is fresh).
 
 **Acceptance criteria:**
 
-- **Given** the approved preview, **When** applied, **Then** k6 probes show no failures and the 7-day observation window starts
-- **Given** an SLO breach in the window, **When** detected, **Then** the Rollouts abort or a Git revert restores the holding page
+- **Given** the approved preview, **When** applied and the crm route is promoted over the holding page, **Then** k6 probes show no failures and the 7-day observation window starts
+- **Given** an SLO breach in the window, **When** detected, **Then** the Rollouts abort or a Git revert restores the holding-page route (the route promotion is reverted in Git)
 - **Given** any of the stories S36.7 to S36.12, S18.7 to S18.12 or S36.44 is not merged or signed, **When** the switch is attempted, **Then** it is blocked
 
 **Verification:** Pulumi preview; k6; the first serve on the test zone
@@ -4447,14 +4468,14 @@ As a service developer, I want the chart with HTTPRoutes for apex and `www` and 
 
 **Repository:** `website` · **Phase:** P4 · **Size:** 1 day · **Human-only:** yes (first-serve approval and run) · **Lane:** Pulumi single writer
 
-As a product owner, I want the first serve on the crm pattern (the proxied record pointed at the tunnel) with an asset check, so that the second site is served safely from the new cluster.
+As a product owner, I want the first serve on the crm pattern (the site route promoted over the holding-page route; the records already point at the tunnel) with an asset check, so that the second site is served safely from the new cluster.
 
 **Acceptance criteria:**
 
 - **Given** the approved preview, **When** applied, **Then** probes show no failures
 - **Given** a missing hashed asset, **When** checked, **Then** the switch is blocked
-- **Given** the website Rollout in test, **When** the test-zone apex and `www` records are pointed at it, **Then** k6 probes show zero failed requests
-- **Given** the first serve has run, **When** a rollback is needed, **Then** a Rollouts abort or a Git revert restores the holding page
+- **Given** the website Rollout in test, **When** the test-zone apex and `www` routes are promoted over the holding page to it, **Then** k6 probes show zero failed requests
+- **Given** the first serve has run, **When** a rollback is needed, **Then** a Rollouts abort or a Git revert restores the holding-page route (the route promotion is reverted in Git)
 - **Given** any of the stories S36.7 to S36.12, S19.10 to S19.13 or S36.44 is not merged or signed, **When** the switch is attempted, **Then** it is blocked
 
 **Verification:** Pulumi preview; k6; test-zone first-serve record
@@ -4823,7 +4844,7 @@ As a product owner, I want a spike report that lists every case as pass or fail 
 **Acceptance criteria:**
 
 - **Given** the stories S21.2 to S21.5, **When** the report is written, **Then** each case has a result and the revised estimates are stated
-- **Given** an estimate that grows beyond the 17 to 20 week plan, **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
+- **Given** an estimate that grows beyond the plan of about 20 to 22 weeks to the end of P5 (the real sites serve by about week 17 to 20), **When** the report is reviewed, **Then** the product owner is asked to decide scope or schedule
 - **Given** the measured effort of T34.2.0 for E32, **When** it exceeds 3 weeks, **Then** S32.5 is shortened to seed-data tooling only (decision C3; no live store exists)
 - **Given** the repository bundle sizes (E33 43 days against 3 to 4 weeks, E32 16 days plus the unsized T34.2.0 against 2 to 3 weeks), **When** the report is written, **Then** it reconciles them with the strategy and shows the gap to the product owner (IR-17, auto-answered, overridable)
 
@@ -5220,7 +5241,7 @@ As a platform maintainer, I want PostgreSQL 19 in local, CI and test, with the p
 **Acceptance criteria:**
 
 - **Given** compose and CI files of the services, **When** the spike is accepted, **Then** they reference PostgreSQL 19 and CloudNativePG 1.31
-- **Given** the gate not met at the start of P3, **When** the decision is recorded, **Then** prod starts on PostgreSQL 18 and the in-place `pg_upgrade` step is a listed later story
+- **Given** the gate not met at the start of P3, **When** the decision is recorded, **Then** prod starts on PostgreSQL 18 and the in-place `pg_upgrade` step is the story S2.11
 
 **Verification:** File grep gate in CI; decision record
 
@@ -7048,19 +7069,19 @@ As a platform maintainer, I want the pull-request controller to route `pulumi/cl
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** no
 
-As a platform maintainer, I want the eight existing policy-pack rules, reviewed complete IAM pins and an access-analyzer validation on every preview carried to `pulumi/clusters`, so that the guardrails are not weaker than today.
+As a platform maintainer, I want the eight existing policy-pack rules carried to `pulumi/clusters`, with the reviewed IAM pins and the access-analyzer validation recorded as void because no AWS IAM resource exists (accepted exceptions PM-197 and PM-215, ADR-47), so that the guardrails are not weaker than today for the resources that remain.
 
 **Acceptance criteria:**
 
 - **Given** a stack resource without mandatory tags, **When** previewed, **Then** the policy fails
-- **Given** a new IAM document, **When** previewed without a reviewed pin, **Then** the check fails
-- **Given** a policy that grants a wildcard, **When** validated, **Then** the finding blocks the preview
+- **Given** a new AWS IAM resource in a preview, **When** the policy pack runs, **Then** the forbidden-type rule of S1.2 fails the preview
+- **Given** the register of accepted exceptions, **When** it is read, **Then** PM-197 and PM-215 name the void analyzer step and the story that verifies it
 
 **Tasks:**
 
 - **T36.26.1** Port the eight rules
-- **T36.26.2** Add the pin list
-- **T36.26.3** Add the analyzer step
+- **T36.26.2** Record the void IAM pins
+- **T36.26.3** Record the void analyzer step and link it to the exceptions
 
 **Verification:** Policy tests
 
@@ -8569,7 +8590,7 @@ As a platform maintainer, I want one workflow that takes empty accounts to the h
 
 **Acceptance criteria:**
 
-- **Given** empty rehearsal accounts and the secrets of H1 to H3, **When** the workflow runs, **Then** it reaches the holding page without a console step and prints each stage and its duration
+- **Given** empty rehearsal accounts, the secrets of H1 to H3 and the name servers already moved by hand (H4; otherwise the run stops at the delegation gate of S39.3), **When** the workflow runs, **Then** it reaches the holding page without a console step and prints each stage and its duration
 - **Given** the first run, **When** the Contabo stage is reached, **Then** it waits for the environment reviewer, and a rejection creates no server
 - **Given** a stage that fails, **When** the workflow is run again, **Then** it continues from the failed stage without repeating a paid create (R67)
 - **Given** the pipeline outputs, **When** they are read, **Then** they hold the server addresses, the tunnel id and the cluster endpoint, and no secret
@@ -8783,12 +8804,12 @@ Human-only stories in this phase: S23.3, S37.5, S17.1, S37.8, S17.2, S39.13, S17
 
 ### P3 PHP services (7 to 9 weeks)
 
-Stories: 72; planned engineer-days: 205; critical path: 32 engineer-days.
+Stories: 73; planned engineer-days: 208; critical path: 32 engineer-days.
 
 | Wave | `bootstrap-infrastructure`           | `api-gateway-service`          | `core-service`                    | `php-service-template` | `user-service`                                            | `website` |
 | ---- | ------------------------------------ | ------------------------------ | --------------------------------- | ---------------------- | --------------------------------------------------------- | --------- |
 | 1    | S2.9, S22.3, S36.12†, S36.36, S36.44 | S16.15, S16.16, S16.17, S16.18 | S15.1, S32.1, S34.1               | S13.1, S13.2           | S14.16, S33.1                                             | S19.8a    |
-| 2    | S36.21†, S38.8                       | -                              | S15.2, S34.2, S34.3               | S13.3, S13.4, S13.5    | S14.1, S33.2                                              | -         |
+| 2    | S2.11, S36.21†, S38.8                | -                              | S15.2, S34.2, S34.3               | S13.3, S13.4, S13.5    | S14.1, S33.2                                              | -         |
 | 3    | S36.22†, S36.37                      | -                              | S15.4, S15.5, S15.6, S32.2, S34.4 | S13.6, S13.7, S24.4    | S14.4, S14.6, S14.7, S33.3                                | -         |
 | 4    | S36.23†                              | -                              | S15.9, S32.3                      | -                      | S14.2, S14.8, S14.10, S14.15, S14.18, S33.4, S33.6, S33.7 | -         |
 | 5    | S36.24†                              | -                              | S32.4, S32.5                      | -                      | S14.3, S14.14, S33.5, S33.8, S33.9, S33.11                | -         |
@@ -8797,7 +8818,7 @@ Stories: 72; planned engineer-days: 205; critical path: 32 engineer-days.
 | 8    | -                                    | -                              | S15.8                             | -                      | S14.13                                                    | -         |
 | 9    | S0.11                                | -                              | -                                 | -                      | -                                                         | -         |
 
-Human-only stories in this phase: S2.9, S36.12, S36.44, S13.6, S14.10, S36.24, S37.17, S14.13, S0.11.
+Human-only stories in this phase: S2.9, S36.12, S36.44, S2.11, S13.6, S14.10, S36.24, S37.17, S14.13, S0.11.
 
 ### P4 Static sites (about 2 weeks plus a 7-day observation window)
 
@@ -8815,7 +8836,7 @@ Stories: 33; planned engineer-days: 78; critical path: 17 engineer-days.
 
 Human-only stories in this phase: S20.1, S18.6, S19.6, S0.12.
 
-### P5 Close-out (1 week, GitHub side only)
+### P5 Close-out (about 2 weeks, GitHub side only)
 
 Stories: 6; planned engineer-days: 13; critical path: 9 engineer-days.
 
@@ -8849,7 +8870,7 @@ Human-only stories in this phase: S35.1.
 4. **Platform and service promotions never overlap** (S8.10), and no service promotion runs while bootstrap `deploy/prod` is mid-change.
 5. **Phases start on entry criteria, not on dates.** P1 needs the P0 exit record (S0.7); P2 needs the P1 exit evidence; P3 needs P2 exit; P4 and P5 need P3 exit, and the close-out of S11.4 needs the 7-day observation window (S0.12).
 6. **Protected configuration** (for example the lint rule of S17.2) changes only through a maintainer under the approval label.
-7. **Schedule (IR-16, auto-answered with the recommended option, overridable by the product owner).** The 17 to 20 week plan is held by starting the 12 MERGE-FIRST pull requests on day 1, preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 and S19.1 to S19.5 in P3 as parallel preparation, pulling S7.1 and S27.1 forward, and filing the protected-configuration request S12.0 in P1; if that is not accepted the plan is restated as about 21 weeks.
+7. **Schedule (IR-16, auto-answered with the recommended option, overridable by the product owner).** The plan of about 20 to 22 weeks to the end of P5 (the real sites serve by about week 17 to 20) is held by starting the 12 MERGE-FIRST pull requests on day 1, preparing S8.1 and S8.2 in late P1 and S18.1 to S18.4 and S19.1 to S19.5 in P3 as parallel preparation, pulling S7.1 and S27.1 forward, and filing the protected-configuration request S12.0 in P1; if that is not accepted the plan is restated as about 21 weeks.
 
 Pulumi single-writer queue (topological order, ties by phase and epic):
 
@@ -8859,17 +8880,17 @@ Pulumi single-writer queue (topological order, ties by phase and epic):
 4. S1.4 Credentials: Cloudflare, R2, Contabo API and the state token (P1, human-run: plan reviewed and approved by a human)
 5. S1.5 R2 buckets and protection (P1, human-run: plan reviewed and approved by a human)
 6. S1.6 Rehearsal server in a second region (P1, human-run: plan reviewed and approved by a human)
-7. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and approved by a human)
-8. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
+7. S1.8 Pinned k3s through cloud-init and the idempotent first-boot script (P1, human-run: plan reviewed and approved by a human)
+8. S1.7 Main nodes: three Cloud VPS 8 NVMe (P1, human-run: plan reviewed and approved by a human)
 9. S1.11 Tunnel and probe outputs in place of Route53 health checks (P1, human-run: plan reviewed and approved by a human)
-10. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and approved by a human)
-11. S39.6 State export, escrow bucket and the stage 0 login (P1, human-run: plan reviewed and approved by a human)
-12. S39.7 Pipeline workflow: stages, approval gate and outputs (P1, human-run: plan reviewed and approved by a human)
+10. S39.6 State export, escrow bucket and the stage 0 login (P1, human-run: plan reviewed and approved by a human)
+11. S39.7 Pipeline workflow: stages, approval gate and outputs (P1, human-run: plan reviewed and approved by a human)
+12. S3.7 Proxied records at the tunnel (P1, human-run: plan reviewed and approved by a human)
 13. S39.8 GitHub secrets and variables as code (P1, human-run: plan reviewed and approved by a human)
-14. S1.12 Grow-rule dry run and the no-AWS audit (P2, human-run: plan reviewed and approved by a human)
-15. S1.13 Rebuild rehearsal from git and R2 (P2, human-run: plan reviewed and approved by a human)
-16. S1.14 State export restore drill (P2, human-run: plan reviewed and approved by a human)
-17. S36.13 Locked R2 buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
+14. S36.13 Locked R2 buckets for the log archive and the backup copy (P2, human-run: plan reviewed and approved by a human)
+15. S1.12 Grow-rule dry run and the no-AWS audit (P2, human-run: plan reviewed and approved by a human)
+16. S1.13 Rebuild rehearsal from git and R2 (P2, human-run: plan reviewed and approved by a human)
+17. S1.14 State export restore drill (P2, human-run: plan reviewed and approved by a human)
 18. S36.16 k3s API server audit logging (P2, human-run: plan reviewed and approved by a human)
 19. S37.8 Shadow path for the `api` host (tunnel hostname and gateway guard) (P2, human-run: yes)
 20. S36.12 Cloudflare cache values switch for the frontends (P3, human-run: yes)
@@ -8903,9 +8924,9 @@ Every requirement of `prd.md` maps to the active stories that trace it (supersed
 | FR-12  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.1, S25.4, S2.1, S2.2                                                                                                     |
 | FR-13  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E4                                      | S25.2, S2.3, S4.4                                                                                                            |
 | FR-14  | CloudNativePG, PgBouncer, backup and PITR | E2, E25, E21                                     | S21.5, S25.3, S2.4                                                                                                           |
-| FR-15  | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                          | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8, S38.4, S22.3                                                                   |
-| FR-16  | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9                                      | S2.8, S22.1, S22.2, S9.11, S22.3, S38.8                                                                                      |
-| FR-17  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.5, S2.1, S2.2, S12.10, S2.9                                                                                              |
+| FR-15  | CloudNativePG, PgBouncer, backup and PITR | E2, E31                                          | S31.1, S31.3, S31.4, S31.5, S2.5, S2.7, S2.8, S38.4, S2.11, S22.3                                                            |
+| FR-16  | CloudNativePG, PgBouncer, backup and PITR | E22, E2, E9                                      | S2.8, S22.1, S22.2, S9.11, S2.11, S22.3, S38.8                                                                               |
+| FR-17  | CloudNativePG, PgBouncer, backup and PITR | E2, E25                                          | S25.5, S2.1, S2.2, S12.10, S2.9, S2.11                                                                                       |
 | FR-18  | CloudNativePG, PgBouncer, backup and PITR | E34, E2                                          | S2.10, S32.2, S34.1, S34.2, S34.3, S34.4                                                                                     |
 | FR-19  | Edge, DNS and TLS                         | E26, E3                                          | S26.1, S26.2, S26.3, S26.4, S26.5, S3.1                                                                                      |
 | FR-20  | Edge, DNS and TLS                         | E3, E4                                           | S3.1, S4.10, S4.11, S38.3                                                                                                    |
@@ -9071,7 +9092,7 @@ Every requirement of `prd.md` maps to the active stories that trace it (supersed
 | ---- | ------- | ---------- | --------------- | --------------------- |
 | E0   | 12      | 1          | S0.1 to S0.13   | 21                    |
 | E1   | 14      | 0          | S1.1 to S1.14   | 23                    |
-| E2   | 10      | 0          | S2.1 to S2.10   | 17                    |
+| E2   | 11      | 0          | S2.1 to S2.11   | 20                    |
 | E3   | 4       | 8          | S3.1 to S3.12   | 8                     |
 | E4   | 11      | 0          | S4.1 to S4.11   | 22                    |
 | E5   | 6       | 0          | S5.1 to S5.6    | 12                    |
@@ -9117,7 +9138,7 @@ The document is generated and checked by a script that reads `prd.md` and this f
 - Requirements parsed from `prd.md`: 124 FRs and 46 NFRs.
 - Requirements with no story: 0.
 - Requirement and owning-epic pairs of the PRD without a story of that epic: 0.
-- Stories: 407 (385 active and 22 superseded, ADR-47); epics with stories: 40 of 40; planned engineer-days of the active stories: 949; every active story has at least 2 acceptance criteria with a negative or edge case.
+- Stories: 408 (386 active and 22 superseded, ADR-47); epics with stories: 40 of 40; planned engineer-days of the active stories: 952; every active story has at least 2 acceptance criteria with a negative or edge case.
 - Story dependency graph: acyclic; every dependency resolves; no active story depends on a superseded story; no story depends on a story of a later phase.
 - Pulumi-lane stories form a total order by dependency (26 tagged lane stories plus S37.8, as in the earlier plan: 27 queue entries above; the greenfield round removes 8 lane stories, adds S39.6, S39.7, S39.8 and S39.14 and adds ordering dependencies so that the order stays total).
 - Parity check: every weaker or missing row of `parity-matrix.md` has a merged-by story or a named accepted exception; every parity story has at least 2 acceptance criteria with a negative or edge case, tasks, a size and a phase; the prod switches S18.6 and S19.6 and every flag step above 5 percent depend on the parity stories.
