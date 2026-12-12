@@ -2,6 +2,13 @@
 
 - Bundle directory: `specs/issue-307-k8s-native-platform/`.
 - Issue: VilnaCRM-Org/bootstrap-infrastructure#307; draft PR VilnaCRM-Org/bootstrap-infrastructure#311.
+- Revision of 2026-12-12 (website-first round): the product owner decided that
+  the website is the first service on the k3s cluster, on test and on prod
+  (decision WF-1, ADR-51, planning assumption PA9, R71 and R72, IR-115 to
+  IR-123, milestone M-WEB, strategy version 1.5, section 10.8). The work was
+  done by a planning worker. It adds no story and changes no total; it moves
+  five stories of E19 from P4 to P2 and amends dependency lines and phase text.
+  Nothing was pushed or sent to GitHub by the worker.
 - Revision of 2026-12-12 (greenfield round): the owner emptied the AWS accounts; ADR-47 to ADR-50, FR-113 to FR-124, NFR-43 to NFR-46, epic E39, R64 to R70, OQ-DATA-1, OQ-DOMAIN-1, OQ-IAC-1, OQ-GF-1 to OQ-GF-5; strategy version 1.4. The work was done by a planning worker and committed locally. Nothing was pushed or sent to GitHub.
 - Revision of 2026-12-12: the hosting round (Contabo within $125 a month including VAT; epic E38, FR-104 to FR-112, NFR-39 to NFR-42, ADR-41 to ADR-46, R53 to R63, OQ-HOST-1 to OQ-HOST-4; strategy version 1.3). The work was done by a planning worker and committed locally once. Nothing was pushed or sent to GitHub.
 - Revision of 2026-12-08: the owner principles of 2026-12-08 (epic E37, FR-93 to FR-103, NFR-36 to NFR-38, ADR-37 to ADR-40, decisions PR-2 to PR-4). The work was done by a planning worker and committed locally once. Nothing was pushed or sent to GitHub.
@@ -328,6 +335,43 @@ An independent review blocked the first form of the greenfield commit. Every fin
 A review of the pushed commit raised 17 findings, all valid except where noted in the reply on the thread. They are recorded as IR-102 to IR-114 in the readiness report. The fixes: the out-of-scope list of the brief; S1.12 and S11.9; the first serve as a route promotion (FR-74, S18.6, S19.6, S3.7); H4 in S39.7; a topological Pulumi queue;
 the new story S2.11 for the PostgreSQL 18 to 19 production upgrade; the IR-94 phase-gate correction; P5 after the P4 exit record; PM-116, PM-178, PM-186 and PM-197 with a complete accepted-exceptions register; and the creator rule for failed `deploy/prod` statuses (FR-46, FR-47, S8.5, S8.8).
 
+## Website-first round (2026-12-12)
+
+The product owner decided on 2026-12-12 that the website is the first service on
+the new k3s cluster, on test and on prod. The round amends the bundle in place
+(strategy version 1.5). It adds no story, no requirement and no epic, and it
+renumbers nothing.
+
+New identifiers: decision WF-1, ADR-51, planning assumption PA9, risks R71 and
+R72, findings IR-115 to IR-123 (step 11 of the readiness report), the milestone
+M-WEB and section 10.8 of the strategy. OQ-GF-5 is decided: the website is
+pulled forward.
+
+Milestone M-WEB: 60 stories and 124 engineer-days, 12 of the stories human-only
+(19 days). The first list of 58 stories and 121 days was re-counted from the
+Size fields; S36.9 (edge protections, 1 day) and S7.8 (the `HTTPRoute` and
+runtime-config init container of S19.5, 2 days) were added. S7.8 is a new
+dependency of S19.5 (OQ-1), and S36.9 is the mitigation of R71. The longest
+chain is 29 engineer-days to S39.8 and 30 with S19.6, because S1.8 now depends
+on S1.5; the promotion chain alone is 26.
+
+Moved and re-based: S19.1, S19.3, S19.5, S19.6 and S19.7 move from P4 to P2;
+S19.1 loses S18.1 and S18.1 reuses its seam; S19.6 becomes the website first
+serve on prod, depends only on M-WEB and keeps the human-only flag; S19.7
+publishes linux/amd64 only; S3.10 serves the app, apex and `www` without the
+flags route; S1.8 no longer requires S1.6; the S0.7 gate loses S0.6, S21.6,
+S24.1, S25.6, S28.5, S31.5, S39.1 and S39.5 (they move to S0.9). The hardening
+stories keep their ids and follow the first serve. The S0.10 exit gains S19.6
+and the S0.12 exit gains S19.4.
+
+Checks run: the dependency check (every dependency resolves, acyclic, none on a
+later phase, none on a superseded story), the M-WEB closure check (every
+Depends-on id of every M-WEB story is in M-WEB or a recorded cut), the Pulumi
+lane check (a total order except the pair S1.6 and S19.6, IR-120), the
+regeneration of the phase tables and critical paths, prettier `--write` then
+`--check`, and markdownlint compared with the baseline file by file and rule by
+rule (no new error).
+
 ## Still open (recorded, not answered)
 
 None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25; A1 is void and H5 is now the approval of the first apply since the greenfield round of 2026-12-12) and the open items in the epic headers stay open. D1 and D3 are decided (2026-12-07). New open items:
@@ -376,7 +420,14 @@ The maintainer (product owner) answered the nine items that were open. What chan
 | greenfield-round checks (2026-12-12)                                                     | 408 stories (386 active, 22 superseded), 952 active engineer-days; every dependency resolves; acyclic; no dependency on a later phase; 27 Pulumi-lane stories in a total order; every FR and NFR has an active story; every PRD requirement and epic pair is covered; prettier passes                                                                                         |
 | `npx prettier@3 --check specs/issue-307-k8s-native-platform` (2026-12-07 and 2026-12-08) | passes. The first run failed for 7 of the 8 earlier files on table alignment only; `--write` was run, so the diff of those files contains whitespace changes in tables                                                                                                                                                                                                        |
 | review round 2 checks (2026-12-12)                                                       | every story identifier named in the fixes resolves in `epics.md`; no identifier renumbered; no story or requirement added; two tasks added to S7.6 (393 stories, 344 tasks, 112 FRs, 42 NFRs); the formatting check of the bundle passes; the counts and hashes below were recomputed last                                                                                    |
-| markdownlint                                                                             | not available in the repository and Docker was not used; the generator checks and prettier are the structural gate                                                                                                                                                                                                                                                            |
+| markdownlint                                                                             | not available in the repository and Docker was not used in the earlier rounds; the generator checks and prettier are the structural gate. In the website-first round markdownlint-cli2 0.17.2 was run on the bundle and compared with the baseline of the unchanged files (MD013 at 80 characters): no file and no rule has more errors than the baseline                     |
+
+Website-first-round checks (2026-12-12): 408 stories (386 active, 22
+superseded), 952 active engineer-days; M-WEB 60 stories and 124 engineer-days,
+closed; every dependency resolves; acyclic; no dependency on a later phase;
+critical paths P0 11, P1 30, P2 28, P3 32, P4 15, P5 9; the sequencing tables
+are regenerated (P0 45 and 92, P1 104 and 226, P2 126 and 335, P3 73 and 208, P4
+28 and 65, P5 6 and 13, roadmap 4 and 13).
 
 ## Counts
 
@@ -387,13 +438,13 @@ Computed last, after every edit and after prettier. The `**Given**` count covers
 | `research.md`                        | 0                 | 368   |
 | `product-brief.md`                   | 0                 | 214   |
 | `prd.md`                             | 0                 | 898   |
-| `architecture.md`                    | 0                 | 1122  |
-| `epics.md`                           | 1133              | 9148  |
-| `parity-matrix.md`                   | 0                 | 477   |
-| `implementation-readiness-report.md` | 0                 | 448   |
-| `migration-strategy.md`              | 0                 | 1447  |
+| `architecture.md`                    | 0                 | 1169  |
+| `epics.md`                           | 1152              | 9532  |
+| `parity-matrix.md`                   | 0                 | 484   |
+| `implementation-readiness-report.md` | 0                 | 537   |
+| `migration-strategy.md`              | 0                 | 1515  |
 
-Totals: 1133 `**Given**` lines in the bundle; epics.md has 40 epics, 408 stories (386 active, 22 superseded) and 357 tasks (tasks are listed for the stories added on 2026-12-07, 2026-12-08, 2026-12-12, for S7.6 and in the greenfield round); prd.md has 124 FRs and 46 NFRs; parity-matrix.md has 280 rows.
+Totals: 1152 `**Given**` lines in the bundle; epics.md has 40 epics, 408 stories (386 active, 22 superseded) and 357 tasks (tasks are listed for the stories added on 2026-12-07, 2026-12-08, 2026-12-12, for S7.6 and in the greenfield round); prd.md has 124 FRs and 46 NFRs; parity-matrix.md has 280 rows.
 
 ## Artifacts
 
@@ -402,10 +453,10 @@ Computed last, after every edit. The hash of this file is not listed (a file can
 | File                                 | Lines | sha256                                                             |
 | ------------------------------------ | ----- | ------------------------------------------------------------------ |
 | `research.md`                        | 368   | `9bfd82e40c25b35ec16217333e2a382eb559701e3b738953ca5cb5d84ea27ed4` |
-| `product-brief.md`                   | 214   | `d7f7d2c79a6bb266033dad9f862c0bc6bea0a3a92b6beeae08cd574729edc52f` |
-| `prd.md`                             | 898   | `b660685a9fc6ee5b2d9d962304287dcfffab6a3231c1237d55fba4a937872889` |
-| `architecture.md`                    | 1122  | `c6fc9cc260d79b81d0691d104865a88d5bf15b60035441d79ce368994d2fefcb` |
-| `epics.md`                           | 9148  | `3f8209a054a98d41e6491bbcc65002363952c8b5ba2515ff6fa0901f9c8ecb5b` |
-| `parity-matrix.md`                   | 477   | `859107ee3ced102462f65111f68a93d5855702ec6e4767b61969c9833ebf7570` |
-| `implementation-readiness-report.md` | 448   | `97088224bc52ec63b42793d9d7d886f82e37fc313237f5c12af268c070cf3bf1` |
-| `migration-strategy.md`              | 1447  | `00de048f83095d97afbcb4f086b3ba49ab01a3369751f825717a77ce5dcf1d46` |
+| `product-brief.md`                   | 214   | `c51a75d20942c1e33e60221db965584e9ae4ef4adfcae5609ab777f56e24ac8e` |
+| `prd.md`                             | 898   | `61ad8de45beaf942735c97fc47206581d3ecba4c7340690db67aaf7fe2565fab` |
+| `architecture.md`                    | 1169  | `040ffab5ef5c1f78e902b5554fbd64fffa5af8e7fff6df9278f4bcd913ffd91c` |
+| `epics.md`                           | 9532  | `aaaa6ebae030b8d7ee883fccae15f9813b2587c294e93dd66f7e4b03306dcb9e` |
+| `parity-matrix.md`                   | 484   | `1f8799b7e9efacd35bead92f5b551cd98c0a70680e8dd792ebfca477a2e89479` |
+| `implementation-readiness-report.md` | 537   | `b201c0d95ec4f001962a47cc9bdd49f354c65aace0517d7bc33072bb62f6feba` |
+| `migration-strategy.md`              | 1515  | `31a64eee5b1334ec24181f6f874fde4da18df923de99de93ae594498e9a5731e` |
