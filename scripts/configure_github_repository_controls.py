@@ -107,6 +107,27 @@ def _command_environments(repo: str) -> tuple[str, ...]:
     return SERVICE_COMMAND_ENVIRONMENTS
 
 
+def _apply_command_environments(repo: str, reviewer_id: int) -> None:
+    """Protect the command environments a service repository still needs."""
+    for name in _command_environments(repo):
+        _run_gh_api(
+            [f"repos/{repo}/environments/{name}", "--method", "PUT"],
+            input_payload=protected_reviewer_environment_payload(reviewer_id),
+        )
+
+
+def _command_environment_payloads(repo: str, reviewer_id: int) -> dict[str, Any]:
+    """Return the command-environment payload entry, empty for the central repo."""
+    names = _command_environments(repo)
+    if not names:
+        return {}
+    return {
+        "additionalProtectedEnvironments": {
+            name: protected_reviewer_environment_payload(reviewer_id) for name in names
+        }
+    }
+
+
 def _run_gh_api(
     args: Sequence[str], *, input_payload: Mapping[str, Any] | None = None
 ) -> dict[str, Any] | list[Any]:
@@ -685,11 +706,7 @@ def configure(
             ],
             input_payload=payloads["governanceEnvironment"],
         )
-        for name in _command_environments(repo):
-            _run_gh_api(
-                [f"repos/{repo}/environments/{name}", "--method", "PUT"],
-                input_payload=protected_reviewer_environment_payload(reviewer_id),
-            )
+        _apply_command_environments(repo, reviewer_id)
         for name in (
             "prod",
             OPERATIONS_ALERT_RECONCILE_ENVIRONMENT,
@@ -723,11 +740,7 @@ def configure(
         )
     }
     payloads["promotionAppId"] = promotion_app_id
-    if _command_environments(repo):
-        payloads["additionalProtectedEnvironments"] = {
-            name: protected_reviewer_environment_payload(reviewer_id)
-            for name in _command_environments(repo)
-        }
+    payloads.update(_command_environment_payloads(repo, reviewer_id))
     print(json.dumps(payloads, indent=2, sort_keys=True))
 
 
