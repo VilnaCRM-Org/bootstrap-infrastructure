@@ -589,8 +589,6 @@ def test_proof_omits_untrusted_metadata_bodies(promotion, monkeypatch, capsys):
     assert captured.err == ""
 
 
-
-
 def worker_stage(promotion, account, stage):
     scope = promotion.state.scope
     name = next(

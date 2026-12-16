@@ -14,10 +14,6 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
-
-
-
-
 def test_retired_route_cannot_post_success(tmp_path):
     """Old dispatch fails without posting status, feedback or credentials."""
     document = workflow("pulumi-governance.yml")

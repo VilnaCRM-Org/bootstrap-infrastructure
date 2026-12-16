@@ -33,10 +33,6 @@ def _triggers(workflow: dict) -> dict:
     return workflow.get("on", workflow.get(True, {}))
 
 
-
-
-
-
 def test_security_scan_workflow_runs_repo_make_targets() -> None:
     """Keep the security-scan workflow easy to reproduce locally."""
     workflow = _workflow("security-scans.yml")
@@ -99,8 +95,6 @@ def test_codeql_workflow_covers_python_and_github_actions() -> None:
     assert matrix_languages == ["python", "actions"]
     assert any("github/codeql-action/init@" in uses for uses in uses_steps)
     assert any("github/codeql-action/analyze@" in uses for uses in uses_steps)
-
-
 
 
 def test_well_architected_data_workflow_is_unprivileged_and_advisory() -> None:

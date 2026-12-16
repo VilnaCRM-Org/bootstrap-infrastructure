@@ -43,7 +43,3 @@ def backup_message(receipt: str, state: str, status_message: object):
             }
         ),
     }
-
-
-
-

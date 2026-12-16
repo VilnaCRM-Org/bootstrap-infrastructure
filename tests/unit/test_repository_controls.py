@@ -347,8 +347,6 @@ def test_required_status_checks_keep_existing_contexts(
     )
 
 
-
-
 def test_existing_weak_review_rules_are_hardened(monkeypatch):
     controls = load_script_module(monkeypatch, "_github_repository_controls")
     existing = {
@@ -380,9 +378,7 @@ def test_existing_weak_review_rules_are_hardened(monkeypatch):
         parameters[flag] = True
 
 
-def test_dry_run_no_longer_provisions_removed_command_environments(
-    monkeypatch, capsys
-):
+def test_dry_run_no_longer_provisions_removed_command_environments(monkeypatch, capsys):
     module = load_script_module(monkeypatch, "configure_github_repository_controls")
     monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
     monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)

@@ -152,8 +152,6 @@ def test_mismatched_component_override_fails_before_registration_or_invokes(
         )
 
 
-
-
 @pytest.mark.parametrize("suffix", ["test", "prod-preview", "prod"])
 def test_reusable_worker_uses_existing_caller_trust_without_new_workflow_grants(suffix):
     condition = conditions(_settings(), suffix)

@@ -15,8 +15,6 @@ def workflow(name: str, *, service: bool = False) -> dict:
     return yaml.safe_load((base / ".github/workflows" / name).read_text())
 
 
-
-
 def test_advisory_evidence_executes_without_privileged_loader() -> None:
     """No PR-controlled local collector runs after a cloud credential request."""
     jobs = workflow("well-architected-evidence.yml")["jobs"]

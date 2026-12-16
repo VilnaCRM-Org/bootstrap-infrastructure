@@ -420,5 +420,3 @@ def test_cleanup_shell_boundary_rejects_invalid_boolean_before_inventory(
     assert result.returncode != 0
     assert "::error:: dry_run must be true or false" in result.stderr
     assert state == {}
-
-

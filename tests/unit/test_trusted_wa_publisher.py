@@ -517,8 +517,6 @@ def test_app_identity_scoped_token_and_revoke_without_exposure(tmp_path, monkeyp
             pytest.fail("must reject key")
 
 
-
-
 def test_cli_collect_failure_is_retained_and_bootstrap_does_not_claim_installed(
     monkeypatch, tmp_path, approved
 ):

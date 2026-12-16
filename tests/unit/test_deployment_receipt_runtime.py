@@ -166,8 +166,6 @@ def test_authenticates_selected_node_and_all_actual_jobs(receipt_data):
     assert any("/environments/" in path for path in paths)
 
 
-
-
 @pytest.mark.parametrize(
     "scope,environment",
     [
