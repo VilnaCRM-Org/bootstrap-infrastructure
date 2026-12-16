@@ -1048,12 +1048,9 @@ def test_prod_workflow_requires_successful_test_deploy_for_same_sha() -> None:
     test_apply_lines = "\n".join(_run_lines(test_workflow["jobs"]["apply"]["steps"]))
 
     assert prod_workflow["permissions"]["actions"] == "read"  # nosec B101
-    assert "concurrency" not in test_workflow  # nosec B101
-    for job_name in ("apply", "post_apply_drift"):
-        assert test_workflow["jobs"][job_name]["concurrency"] == {  # nosec B101
-            "group": "bootstrap-infrastructure-test-state",
-            "cancel-in-progress": False,
-        }
+    assert (  # nosec B101
+        test_workflow["concurrency"]["group"] == "bootstrap-infrastructure-test-state"
+    )
     assert (  # nosec B101
         prod_workflow["concurrency"]["group"] == "bootstrap-infrastructure-prod-state"
     )

@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: bootstrap-infrastructure-test-state
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
@@ -212,9 +216,6 @@ jobs:
       - preview
       - dispatch-guard
     if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
-    concurrency:
-      group: bootstrap-infrastructure-test-state
-      cancel-in-progress: false
     timeout-minutes: 30
     permissions:
       contents: read
@@ -280,9 +281,6 @@ jobs:
       - apply
       - dispatch-guard
     if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
-    concurrency:
-      group: bootstrap-infrastructure-test-state
-      cancel-in-progress: false
     timeout-minutes: 20
     permissions:
       contents: read

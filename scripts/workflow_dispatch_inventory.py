@@ -38,14 +38,14 @@ def _advance(char: str, depth: int, quote: str) -> tuple[int, str]:
     return depth + (char == "(") - (char == ")"), ""
 
 
-def _split_top_level_and(expr: str) -> list[str]:
-    """Split on `&&` outside parentheses and quoted strings."""
+def _split_top_level(expr: str, operator: str) -> list[str]:
+    """Split on an operator outside parentheses and quoted strings."""
     parts: list[str] = []
     depth, quote, start = 0, "", 0
     for index, char in enumerate(expr):
-        if depth == 0 and not quote and expr.startswith("&&", index):
+        if depth == 0 and not quote and expr.startswith(operator, index):
             parts.append(expr[start:index])
-            start = index + 2
+            start = index + len(operator)
         depth, quote = _advance(char, depth, quote)
     parts.append(expr[start:])
     return [part.strip() for part in parts]
@@ -64,9 +64,13 @@ def _is_wrapped(expr: str) -> bool:
 
 
 def _flatten_conjuncts(expr: str) -> list[str]:
-    parts = _split_top_level_and(expr)
-    if len(parts) == 1 and _is_wrapped(parts[0]):
-        return _flatten_conjuncts(parts[0][1:-1].strip())
+    """Return top-level conjuncts, honouring `&&` binding tighter than `||`."""
+    expr = expr.strip()
+    if _is_wrapped(expr):
+        return _flatten_conjuncts(expr[1:-1])
+    if len(_split_top_level(expr, "||")) > 1:
+        return [expr]
+    parts = _split_top_level(expr, "&&")
     if len(parts) == 1:
         return parts
     return list(itertools.chain.from_iterable(_flatten_conjuncts(p) for p in parts))
@@ -74,7 +78,7 @@ def _flatten_conjuncts(expr: str) -> list[str]:
 
 def _has_conjunct(condition: str, pattern: re.Pattern[str]) -> bool:
     """Return True when a top-level `&&` conjunct fully matches the pattern."""
-    cleaned = EXPRESSION_DELIMITERS.sub("", condition).strip()
+    cleaned = " ".join(EXPRESSION_DELIMITERS.sub("", condition).split())
     return any(pattern.fullmatch(part) for part in _flatten_conjuncts(cleaned))
 
 

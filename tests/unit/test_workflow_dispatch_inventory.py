@@ -548,3 +548,99 @@ def test_default_extra_workflow_is_staged_triage_template(
     results = inventory.inspect_workflows(Path("/nonexistent"), args.extra_workflow)
     assert results[0]["dispatchable"] is True  # nosec B101
     assert results[0]["problems"] == []  # nosec B101
+
+
+SUCCESS = "needs.dispatch-guard.result == 'success'"
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        f"always() || b && {SUCCESS}",
+        f"always() || b && ({SUCCESS})",
+        f"(a || b) || always() && {SUCCESS}",
+    ],
+)
+def test_or_binds_looser_than_and_for_success(
+    inventory: ModuleType, condition: str
+) -> None:
+    """`a || b && success` is a disjunction, so success is not a conjunct."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": f"{condition} && ({RERUN})"},
+    }
+    problems = inventory.guard_problems(jobs)
+    assert "job 'build' runs despite guard failure" in problems  # nosec B101
+
+
+def test_parenthesised_disjunction_with_success_conjunct_passes(
+    inventory: ModuleType,
+) -> None:
+    """`(a || b) && always() && success` keeps success as a conjunct."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {
+            "needs": "dispatch-guard",
+            "if": f"(a || b) && always() && {SUCCESS} && ({RERUN})",
+        },
+    }
+    assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        f"x && {RERUN}",
+        f"a || b && ({RERUN})",
+        f"x || {RERUN}",
+        f"{RERUN} && y || z",
+    ],
+)
+def test_rerun_must_be_whole_atom_or_parenthesised_conjunct(
+    inventory: ModuleType, condition: str
+) -> None:
+    """Unparenthesised or OR-combined re-run conditions fail closed."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": condition},
+    }
+    assert inventory.guard_problems(jobs) == [  # nosec B101
+        "job 'build' can be re-run by another actor without the guard"
+    ]
+
+
+@pytest.mark.parametrize("condition", [RERUN, f"({RERUN})", f"x && ({RERUN})"])
+def test_rerun_whole_or_parenthesised_passes(
+    inventory: ModuleType, condition: str
+) -> None:
+    """The whole `if:` or a parenthesised conjunct is accepted."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": condition},
+    }
+    assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+@pytest.mark.parametrize("style", [">-", "|"])
+def test_multiline_precedence_bypass_is_reported(
+    inventory: ModuleType, style: str
+) -> None:
+    """Folded and literal multi-line conditions are normalised before parsing."""
+    import yaml
+
+    document = f"""
+jobs:
+  dispatch-guard:
+    uses: {GUARD}
+  build:
+    needs: dispatch-guard
+    if: {style}
+      always() || true &&
+      needs.dispatch-guard.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' ||
+      github.triggering_actor == github.actor)
+"""
+    jobs = yaml.safe_load(document)["jobs"]
+    problems = inventory.guard_problems(jobs)
+    assert "job 'build' runs despite guard failure" in problems  # nosec B101
+    assert len(problems) == 2  # nosec B101 (re-run condition is also not top-level)
