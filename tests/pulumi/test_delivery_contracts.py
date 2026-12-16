@@ -826,8 +826,11 @@ def test_template_sync_workflows_keep_guardrails() -> None:
         )
         assert "schedule" in _triggers(workflow)
         assert "workflow_dispatch" in _triggers(workflow)
-        assert workflow["concurrency"]["cancel-in-progress"] is True
-        assert workflow["jobs"]["repo-sync"]["timeout-minutes"] == 20
+        # Job-level so a dispatch the guard rejects cannot cancel a running sync.
+        assert "concurrency" not in workflow
+        sync_job = workflow["jobs"]["repo-sync"]
+        assert sync_job["concurrency"]["cancel-in-progress"] is True
+        assert sync_job["timeout-minutes"] == 20
 
     assert app_workflow["jobs"]["repo-sync"]["permissions"] == {"contents": "read"}
     assert (
