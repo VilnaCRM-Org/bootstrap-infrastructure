@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import itertools
 import re
 import sys
 from pathlib import Path
@@ -14,15 +15,67 @@ from _script_support import repo_root
 
 ROOT_DIR = repo_root(__file__)
 WORKFLOWS_DIR = ROOT_DIR / ".github" / "workflows"
+EXTRA_WORKFLOWS = (ROOT_DIR / "docs" / "examples" / "operations-alert-triage-v2.yml",)
 BASELINE_PATH = ROOT_DIR / ".github" / "dispatch-input-run-baseline.txt"
 GUARD_USES = "./.github/workflows/dispatch-guard.yml"
 GUARD_WORKFLOW_NAME = "dispatch-guard.yml"
-STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
+STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled|success)\s*\(")
 RERUN_CONDITION = re.compile(
     r"github\.event_name\s*!=\s*(['\"])workflow_dispatch\1\s*\|\|\s*"
     r"github\.triggering_actor\s*==\s*github\.actor"
 )
-INPUT_EXPRESSION = re.compile(r"\$\{\{[^}]*?\binputs[.\[]")
+INPUT_EXPRESSION = re.compile(r"\$\{\{[^}]*?(?:\binputs\b|['\"]inputs['\"])")
+EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
+QUOTES = "'\""
+
+
+def _advance(char: str, depth: int, quote: str) -> tuple[int, str]:
+    """Track parenthesis depth and the open quote while scanning an expression."""
+    if quote:
+        return depth, "" if char == quote else quote
+    if char in QUOTES:
+        return depth, char
+    return depth + (char == "(") - (char == ")"), ""
+
+
+def _split_top_level_and(expr: str) -> list[str]:
+    """Split on `&&` outside parentheses and quoted strings."""
+    parts: list[str] = []
+    depth, quote, start = 0, "", 0
+    for index, char in enumerate(expr):
+        if depth == 0 and not quote and expr.startswith("&&", index):
+            parts.append(expr[start:index])
+            start = index + 2
+        depth, quote = _advance(char, depth, quote)
+    parts.append(expr[start:])
+    return [part.strip() for part in parts]
+
+
+def _is_wrapped(expr: str) -> bool:
+    """Return True when one pair of parentheses encloses the whole expression."""
+    if not (expr.startswith("(") and expr.endswith(")")):
+        return False
+    depth, quote = 0, ""
+    for index, char in enumerate(expr):
+        depth, quote = _advance(char, depth, quote)
+        if depth == 0 and index < len(expr) - 1:
+            return False
+    return True
+
+
+def _flatten_conjuncts(expr: str) -> list[str]:
+    parts = _split_top_level_and(expr)
+    if len(parts) == 1 and _is_wrapped(parts[0]):
+        return _flatten_conjuncts(parts[0][1:-1].strip())
+    if len(parts) == 1:
+        return parts
+    return list(itertools.chain.from_iterable(_flatten_conjuncts(p) for p in parts))
+
+
+def _has_conjunct(condition: str, pattern: re.Pattern[str]) -> bool:
+    """Return True when a top-level `&&` conjunct fully matches the pattern."""
+    cleaned = EXPRESSION_DELIMITERS.sub("", condition).strip()
+    return any(pattern.fullmatch(part) for part in _flatten_conjuncts(cleaned))
 
 
 def _triggers(workflow: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -68,20 +121,20 @@ def _transitive_needs(jobs: Mapping[str, Mapping[str, Any]], name: str) -> set[s
 
 
 def _runs_despite_guard(job: Mapping[str, Any], guard: str) -> bool:
-    """Return True when an if: status function can bypass a failed guard."""
+    """Return True when a status function can run the job after a failed guard."""
     condition = job.get("if")
     if not isinstance(condition, str) or not STATUS_FUNCTION.search(condition):
         return False
-    required = re.compile(
-        rf"needs\.{re.escape(guard)}\.result\s*==\s*['\"]success['\"]"
-    )
-    return required.search(condition) is None
+    success = re.compile(rf"needs\.{re.escape(guard)}\.result\s*==\s*(['\"])success\1")
+    return guard not in _needs(job) or not _has_conjunct(condition, success)
 
 
 def _lacks_rerun_condition(job: Mapping[str, Any]) -> bool:
     """Return True when a re-run by another actor would skip the guard."""
     condition = job.get("if")
-    return not isinstance(condition, str) or RERUN_CONDITION.search(condition) is None
+    return not isinstance(condition, str) or not _has_conjunct(
+        condition, RERUN_CONDITION
+    )
 
 
 def _job_problems(
@@ -157,10 +210,15 @@ def load_baseline(path: Path) -> set[str]:
     return entries
 
 
-def inspect_workflows(workflows_dir: Path) -> list[dict[str, Any]]:
+def inspect_workflows(
+    workflows_dir: Path, extra_files: Sequence[Path] = ()
+) -> list[dict[str, Any]]:
     """Collect dispatch and input-interpolation facts for every workflow."""
     results: list[dict[str, Any]] = []
-    for path in sorted(workflows_dir.glob("*.yml")):
+    discovered = itertools.chain(
+        workflows_dir.glob("*.yml"), workflows_dir.glob("*.yaml"), extra_files
+    )
+    for path in sorted(discovered):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(workflow, Mapping):
             continue
@@ -236,13 +294,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--format", choices=("text", "markdown"), default="text")
     parser.add_argument("--workflows-dir", type=Path, default=WORKFLOWS_DIR)
     parser.add_argument("--baseline", type=Path, default=BASELINE_PATH)
+    parser.add_argument(
+        "--extra-workflow",
+        nargs="*",
+        type=Path,
+        default=list(EXTRA_WORKFLOWS),
+        help="additional workflow files to check (staged templates)",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Print the inventory and optionally enforce the guard and input rules."""
     args = parse_args(argv)
-    results = inspect_workflows(args.workflows_dir)
+    results = inspect_workflows(args.workflows_dir, args.extra_workflow)
     if args.format == "markdown":
         print(render_markdown(results))
     else:

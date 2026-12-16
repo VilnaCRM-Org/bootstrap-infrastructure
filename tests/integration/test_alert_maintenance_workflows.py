@@ -228,8 +228,8 @@ def test_closed_duplicate_requires_exact_current_canonical_evidence(tmp_path, fa
 
 
 def test_reconcile_requires_main_branch():
-    assert workflow_job("operations-alert-reconcile.yml", "reconcile")["if"] == (
-        "github.ref == 'refs/heads/main'"
+    assert workflow_job("operations-alert-reconcile.yml", "reconcile")["if"].startswith(
+        "(github.ref == 'refs/heads/main') && ("
     )
 
 

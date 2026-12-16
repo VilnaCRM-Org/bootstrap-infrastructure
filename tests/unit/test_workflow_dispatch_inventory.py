@@ -70,6 +70,7 @@ def run_main(
             str(directory),
             "--baseline",
             str(tmp_path / "baseline.txt"),
+            "--extra-workflow",
             *extra,
         ]
     )
@@ -255,7 +256,14 @@ def test_input_in_run_fails_unless_baselined(
         "# comment\n\nbad.yml:build  # why\nbad.yml:legacy\n", encoding="utf-8"
     )
     code = inventory.main(
-        ["--check", "--workflows-dir", str(directory), "--baseline", str(baseline)]
+        [
+            "--check",
+            "--workflows-dir",
+            str(directory),
+            "--baseline",
+            str(baseline),
+            "--extra-workflow",
+        ]
     )
     assert code == 0  # nosec B101
     assert "(baselined)" in capsys.readouterr().err  # nosec B101
@@ -269,7 +277,14 @@ def test_stale_baseline_entry_fails(
     baseline = tmp_path / "baseline.txt"
     baseline.write_text("guarded.yml:build\n", encoding="utf-8")
     code = inventory.main(
-        ["--check", "--workflows-dir", str(directory), "--baseline", str(baseline)]
+        [
+            "--check",
+            "--workflows-dir",
+            str(directory),
+            "--baseline",
+            str(baseline),
+            "--extra-workflow",
+        ]
     )
     assert code == 1  # nosec B101
     assert "stale entry" in capsys.readouterr().err  # nosec B101
@@ -379,3 +394,157 @@ def test_missing_rerun_condition_fails(
     assert inventory.guard_problems(jobs) == [  # nosec B101
         "job 'build' can be re-run by another actor without the guard"
     ]
+
+
+def _guarded_jobs(condition: str, needs: object = "dispatch-guard") -> dict:
+    return {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": needs, "if": f"({condition}) && ({RERUN})"},
+    }
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "success() || github.event_name == 'workflow_dispatch'",
+        "success()",
+        "always() || needs.dispatch-guard.result == 'success'",
+        "always() && (needs.dispatch-guard.result == 'failure')",
+        "always() && github.ref == 'needs.dispatch-guard.result == \\'success\\''",
+        "always() && !(needs.dispatch-guard.result == 'success' && x)",
+    ],
+)
+def test_status_function_without_top_level_success_conjunct_fails(
+    inventory: ModuleType, condition: str
+) -> None:
+    """Status functions need a top-level guard-success conjunct."""
+    assert inventory.guard_problems(_guarded_jobs(condition)) == [  # nosec B101
+        "job 'build' runs despite guard failure"
+    ]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "always() && needs.dispatch-guard.result == 'success'",
+        "always() && ((needs.dispatch-guard.result=='success') && x)",
+        'success() && needs.dispatch-guard.result == "success" && y',
+        "${{ always() && needs.dispatch-guard.result == 'success' }}",
+    ],
+)
+def test_status_function_with_top_level_success_conjunct_passes(
+    inventory: ModuleType, condition: str
+) -> None:
+    """A top-level success conjunct, possibly parenthesised, is accepted."""
+    assert inventory.guard_problems(_guarded_jobs(condition)) == []  # nosec B101
+
+
+def test_status_function_requires_direct_guard_need(inventory: ModuleType) -> None:
+    """A transitive guard need does not satisfy status-function jobs."""
+    condition = "always() && needs.dispatch-guard.result == 'success'"
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "first": {"needs": "dispatch-guard", "if": RERUN},
+        "build": {"needs": ["first"], "if": f"({condition}) && ({RERUN})"},
+    }
+    assert inventory.guard_problems(jobs) == [  # nosec B101
+        "job 'build' runs despite guard failure"
+    ]
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        f"x || ({RERUN})",
+        f"!({RERUN})",
+        f"({RERUN}) || (x)",
+        f"y && ({RERUN} || z)",
+    ],
+)
+def test_rerun_condition_cannot_be_ored_away(
+    inventory: ModuleType, condition: str
+) -> None:
+    """The re-run condition must be a top-level conjunct."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": condition},
+    }
+    assert inventory.guard_problems(jobs) == [  # nosec B101
+        "job 'build' can be re-run by another actor without the guard"
+    ]
+
+
+def test_rerun_condition_in_nested_parentheses_passes(inventory: ModuleType) -> None:
+    """Nested parenthesised conjuncts and expression wrappers are flattened."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {
+            "needs": "dispatch-guard",
+            "if": f"${{{{ ((x) && (({RERUN}))) }}}}",
+        },
+    }
+    assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ github.event['inputs'].payload }}",
+        'echo ${{ github.event["inputs"]["x"] }}',
+        "echo ${{ inputs['x'] }}",
+        "echo ${{ toJSON(inputs) }}",
+        "echo ${{ toJSON(github.event.inputs) }}",
+    ],
+)
+def test_bracket_input_access_in_run_is_flagged(
+    inventory: ModuleType, run: str
+) -> None:
+    """Bracket and function access to inputs inside run is detected."""
+    jobs = {"a": {"steps": [{"run": run}]}}
+    assert inventory.input_run_violations(jobs) == ["a"]  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"run": "echo ${{ steps.prepare_inputs.outputs.x }}", "env": {}},
+        {"run": 'echo "$SHA"', "env": {"SHA": "${{ inputs.sha }}"}},
+        {"run": "echo ${{ github.event['pull_request'].number }}"},
+    ],
+)
+def test_env_and_unrelated_expressions_are_accepted(
+    inventory: ModuleType, step: dict
+) -> None:
+    """env: use and unrelated expressions are not flagged."""
+    assert inventory.input_run_violations({"a": {"steps": [step]}}) == []  # nosec B101
+
+
+def test_yaml_extension_and_extra_workflows_are_inventoried(
+    inventory: ModuleType, tmp_path: Path
+) -> None:
+    """Both .yml and .yaml files plus extra staged templates are checked."""
+    bare = "on:\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: x\n"
+    directory = tmp_path / "workflows"
+    directory.mkdir()
+    (directory / "one.yaml").write_text(bare, encoding="utf-8")
+    staged = tmp_path / "staged.yml"
+    staged.write_text(bare, encoding="utf-8")
+    results = inventory.inspect_workflows(directory, [staged])
+    assert sorted(i["workflow"] for i in results) == [  # nosec B101
+        "one.yaml",
+        "staged.yml",
+    ]
+    assert all(i["problems"] for i in results)  # nosec B101
+
+
+def test_default_extra_workflow_is_staged_triage_template(
+    inventory: ModuleType,
+) -> None:
+    """The staged triage template is checked by default and is guarded."""
+    args = inventory.parse_args([])
+    assert [p.name for p in args.extra_workflow] == [  # nosec B101
+        "operations-alert-triage-v2.yml"
+    ]
+    results = inventory.inspect_workflows(Path("/nonexistent"), args.extra_workflow)
+    assert results[0]["dispatchable"] is True  # nosec B101
+    assert results[0]["problems"] == []  # nosec B101

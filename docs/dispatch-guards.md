@@ -48,6 +48,31 @@ in its `if:` (combined as `(<existing>) && (<this>)`), which `github.actor`
 re-run must be done by the original dispatcher, or as a full workflow re-run,
 which re-runs the guard. The inventory lint enforces this condition.
 
+## What a green inventory promises
+
+`make test-dispatch-guards` (`--check`) covers `.github/workflows/*.yml` and
+`*.yaml` plus the staged template `docs/examples/operations-alert-triage-v2.yml`
+(extend with `--extra-workflow PATH...`). For every workflow with
+`workflow_dispatch` it promises:
+
+- a job using `dispatch-guard.yml` exists, is the first job, and has no `needs`;
+- every other job transitively needs it, and its `if:` has the re-run condition
+  as a top-level `&&` conjunct (`&&` split outside parentheses and quotes, so
+  `x || <condition>` does not count);
+- a job whose `if:` uses `always()`, `failure()`, `cancelled()` or `success()`
+  lists the guard as a direct `needs` entry and has
+  `needs.<guard>.result == 'success'` as a top-level conjunct;
+- no `run:` value reads inputs through `${{ inputs... }}`, `github.event.inputs`,
+  or bracket access such as `github.event['inputs']` (baseline aside).
+
+It does not promise: that the allowlist is correct, that the guard workflow
+itself is unmodified, that expressions are semantically equivalent beyond the
+conjunct rules (for example a condition made false elsewhere), that reusable
+or called workflows are guarded, or that GitHub honours the condition at
+runtime. Workflow-level `concurrency` also admits a dispatch to a queue before the
+guard decides, so deploy workflows put `concurrency` on the deploying jobs
+rather than at workflow level (see `pulumi-test-deploy.yml`).
+
 ## Allowlists
 
 The 12 existing dispatchable workflows use the maintainers `Kravalg,dmytrocraft`

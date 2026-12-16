@@ -276,7 +276,10 @@ represented as successful v2 queue delivery.
 Then open a reviewed source change that copies the exact staged template from
 `docs/examples/operations-alert-triage-v2.yml` to the live workflow, switches the
 v2 structural/integration tests to that live path, and replaces the legacy-byte
-preservation assertion with the actual cutover receipt contract. Re-run lint,
+preservation assertion with the actual cutover receipt contract. The staged template carries the same `dispatch-guard` job, `needs:` and re-run
+condition as the installed workflow (see `docs/dispatch-guards.md`); an exact
+copy must keep them, and `make test-dispatch-guards` checks the staged file too.
+Re-run lint,
 classification, acknowledgment and controller/security checks. Validate the
 expected SNS topic metadata, the applied exact `Operations Alert Issue Triage`
 workflow-name OIDC condition, current main-only trust and role scope. Both alert
