@@ -1,5 +1,7 @@
 # CI Guardrails
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This repository treats infrastructure pull requests as high-risk changes. The
 guardrail layer below is designed to catch the common failure modes of
 AI-generated Pulumi and AWS code before anyone merges or applies it.
@@ -56,7 +58,7 @@ For source installation, branch protection continues to require the existing
 and `Pulumi PR Guardrails / IAM Validation` jobs keep their names and behavior
 until the staged activation flag is enabled.
 
-The clean publisher in `.github/workflows/reviewed-pr-preview.yml` emits three
+The clean publisher in the removed Reviewed PR Preview workflow emits three
 additional contexts after exact-source admission and all real guardrails succeed:
 
 | Required evidence after cutover | Trusted workflow / job | Job ID | Published context |

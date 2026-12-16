@@ -1,5 +1,7 @@
 # SRE Operations Guide
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This guide covers the day-2 operating model for the template: validating local
 prerequisites, previewing changes safely, and handling common infrastructure
 maintenance flows.

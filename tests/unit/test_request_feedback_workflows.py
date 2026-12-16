@@ -1,6 +1,5 @@
 """Authenticated rejection feedback cannot satisfy privileged execution guards."""
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -15,52 +14,8 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
-def test_feedback_cannot_authorize_aws():
-    """Only admitted selected root calls can schedule credentialed workers."""
-    jobs = workflow("pulumi-pr-command-runner.yml")["jobs"]
-    preflight = jobs["preflight"]
-    for field in ("head_sha", "pull_request_number", "command", "target_environment"):
-        assert preflight["outputs"][field] == f"${{{{ steps.accept.outputs.{field} }}}}"
-    for field in ("head_sha", "pull_request_number", "display_command"):
-        assert (
-            preflight["outputs"][f"feedback_{field}"]
-            == f"${{{{ steps.accept.outputs.feedback_{field} }}}}"
-        )
-    assert "continue-on-error" not in json.dumps(preflight)
-    credential_jobs = {
-        name: job
-        for name, job in jobs.items()
-        if job.get("permissions", {}).get("id-token") == "write"
-    }
-    assert set(credential_jobs) == {
-        f"{scope}_{account}"
-        for scope in ("operator", "governance", "platform")
-        for account in ("test", "prod")
-    }
-    for name, job in credential_jobs.items():
-        assert "preflight" in job["needs"]
-        assert "feedback_" not in json.dumps(job)
-        assert "needs.preflight.result == 'success'" in job["if"]
-        assert "needs.preflight.outputs.execution_ready == 'true'" in job["if"]
-        scope = name.split("_")[0]
-        assert f"needs.preflight.outputs.{scope}_selected == 'true'" in job["if"]
-        assert job["uses"] == f"./.github/workflows/pulumi-{scope}-account.yml"
 
 
-def test_results_require_bound_feedback():
-    """No raw dispatch PR/head can become a status or comment target."""
-    comment = workflow("pulumi-pr-command-runner.yml")["jobs"]["comment_result"]
-    assert "always()" in comment["if"]
-    assert "needs.preflight.outputs.feedback_pull_request_number != ''" in comment["if"]
-    step = comment["steps"][0]
-    assert (
-        step["env"]["PR_NUMBER"]
-        == "${{ needs.preflight.outputs.feedback_pull_request_number }}"
-    )
-    assert step["env"]["HEAD_SHA"] == "${{ needs.preflight.outputs.feedback_head_sha }}"
-    assert "client_payload" not in json.dumps(comment)
-    assert 'outputs.published == "true"' in step["run"]
-    assert "/statuses/" not in step["run"]
 
 
 def test_retired_route_cannot_post_success(tmp_path):

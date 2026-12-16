@@ -15,7 +15,7 @@ from _script_support import repo_root
 
 ROOT_DIR = repo_root(__file__)
 WORKFLOWS_DIR = ROOT_DIR / ".github" / "workflows"
-EXTRA_WORKFLOWS = (ROOT_DIR / "docs" / "examples" / "operations-alert-triage-v2.yml",)
+EXTRA_WORKFLOWS: tuple[Path, ...] = ()
 BASELINE_PATH = ROOT_DIR / ".github" / "dispatch-input-run-baseline.txt"
 GUARD_USES = "./.github/workflows/dispatch-guard.yml"
 GUARD_WORKFLOW_NAME = "dispatch-guard.yml"

@@ -15,6 +15,11 @@ CENTRAL_PROMOTION_APP_ID = 4840884
 CENTRAL_RETIRED_STATUS_CHECKS = {
     INFRASTRUCTURE_PROMOTION_CONTEXT,
     "Test Account Evidence",
+    # Producers (Pulumi PR Guardrails, Reviewed PR Preview) were deleted with AWS
+    # on 2026-12-11; generated service repositories still produce these checks.
+    "Preview",
+    "Destructive Diff Gate",
+    "IAM Validation",
 }
 
 REQUIRED_STATUS_CHECKS = (

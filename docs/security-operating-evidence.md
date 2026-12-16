@@ -1,5 +1,7 @@
 # Security Operating Evidence
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This register records repository-owned security evidence for the bootstrap
 infrastructure Well-Architected review on 2026-05-09. It is intentionally
 non-secret: do not add IAM access keys, Pulumi stack exports, decrypted config,
@@ -15,8 +17,8 @@ Current vulnerability-review evidence is retained in
 
 | Principal | Current control | Evidence source | Owner | Cadence | Fallback |
 | --- | --- | --- | --- | --- | --- |
-| GitHub Actions preview and IAM validation | Environment-scoped OIDC trust using `repo:VilnaCRM-Org/bootstrap-infrastructure:environment:test` or `prod-preview`; no static AWS keys. | `.github/workflows/pulumi-pr-guardrails.yml`, `docs/github-actions-secrets.md`, `pulumi/infra/iam/github_oidc.py`. | Maintainer plus security reviewer | Per workflow or trust-policy change | Fail privileged jobs when OIDC variables are missing or account ID does not match. |
-| GitHub Actions apply | Separate apply role, protected `prod` environment for production, saved-plan manifest, and commit SHA checks. | `.github/workflows/pulumi-test-deploy.yml`, `.github/workflows/pulumi-prod.yml`, `scripts/run_pulumi_command.py`. | Maintainer plus SRE | Per deploy workflow change | Do not apply until the environment, SHA, manifest, destructive diff, and IAM validation evidence match. |
+| GitHub Actions preview and IAM validation | Environment-scoped OIDC trust using `repo:VilnaCRM-Org/bootstrap-infrastructure:environment:test` or `prod-preview`; no static AWS keys. | the removed Pulumi PR Guardrails workflow, `docs/github-actions-secrets.md`, `pulumi/infra/iam/github_oidc.py`. | Maintainer plus security reviewer | Per workflow or trust-policy change | Fail privileged jobs when OIDC variables are missing or account ID does not match. |
+| GitHub Actions apply | Separate apply role, protected `prod` environment for production, saved-plan manifest, and commit SHA checks. | the removed Pulumi Test Deploy workflow, the removed Pulumi Production workflow, `scripts/run_pulumi_command.py`. | Maintainer plus SRE | Per deploy workflow change | Do not apply until the environment, SHA, manifest, destructive diff, and IAM validation evidence match. |
 | Local maintainer AWS access | Local credentials are outside the repository and are passed only through explicit Docker environment flags. | `.env` is ignored; `.env.empty` is committed; `docs/security-baseline.md`. | Maintainer | Quarterly | Treat local static keys as an exception requiring external owner approval and rotation evidence. |
 | Human GitHub administration | Branch rulesets and environments require repository admin rights. | `scripts/configure_github_repository_controls.py` documents the desired state. | Repository admin | Per ruleset or environment change | Keep branch protection and production approval unresolved until GitHub metadata proves the controls. |
 

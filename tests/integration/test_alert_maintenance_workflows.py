@@ -422,15 +422,3 @@ def test_cleanup_shell_boundary_rejects_invalid_boolean_before_inventory(
     assert state == {}
 
 
-def test_alert_writers_share_installed_triage_concurrency():
-    live = yaml.safe_load(
-        (ROOT / ".github/workflows/operations-alert-triage.yml").read_text()
-    )
-    assert live["concurrency"]["group"] == "${{ github.workflow }}"
-    for path in (
-        ".github/workflows/operations-alert-backfill.yml",
-        "docs/examples/operations-alert-triage-v2.yml",
-    ):
-        workflow = yaml.safe_load((ROOT / path).read_text())
-        assert workflow["concurrency"]["group"] == live["name"]
-        assert workflow["concurrency"]["cancel-in-progress"] is False

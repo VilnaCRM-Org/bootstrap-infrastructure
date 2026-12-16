@@ -11,17 +11,14 @@ Docker-backed pull request checks use the same Docker workspace and the same
 - explicit isolation for slower suites such as mutation testing
 - safe defaults: least privilege, cancellable duplicates, bounded run time
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 ## Workflow Matrix
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
 | `pulumi-structural.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards` | Validates Pulumi metadata, workflow contracts, repository catalogs, static fanout, and Dockerfile safeguards |
 | `pulumi-policy.yml` | `make test-policy` | Validates the Pulumi policy pack and AWS guardrail coverage |
-| `pulumi-pr-guardrails.yml` | `make publish-pulumi-preview-summary`, `make test-preview-unprivileged`, `make test-destructive-diff`, `make test-iam-validation` | Generates the PR preview artifact and enforces destructive/IAM guardrails without giving fork PRs AWS credentials |
-| `pulumi-pr-commands.yml` | `scripts/pulumi_pr_comment.py`, `repository_dispatch` | Parses trusted PR comments, rejects forked PRs, and queues exact-SHA Pulumi operations |
-| `pulumi-pr-command-runner.yml` | `make pulumi-plan`, destructive diff, IAM validation, apply, drift | Executes PR-comment Pulumi commands with test-first production promotion gates |
-| `pulumi-test-deploy.yml` | `make pulumi-plan`, destructive diff, IAM validation, apply, drift | Applies the `test` stack after main merges or manual dispatch |
-| `pulumi-prod.yml` | test-deploy SHA check, `make pulumi-plan`, approval, apply | Previews with `prod-preview`, then applies through protected `prod` |
 | `security-scans.yml` | `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile` | Runs blocking security and repo-hygiene checks plus GitHub dependency review |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `python-quality.yml` | `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage` | Blocking Python quality, maintainability, architecture, dependency, and coverage gates |
@@ -31,7 +28,8 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `bats-tests.yml` | `make test-cli` | CLI contract tests for the Makefile interface |
 | `pulumi-local.yml` | `make ci-pr` | Non-mutation PR-equivalent battery inside Docker |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
-| `nightly-guardrails.yml` | `make test-drift` | Runs scheduled drift detection and repository-health checks |
+| `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
+| `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
 
 ## Multi-Account Environments
 

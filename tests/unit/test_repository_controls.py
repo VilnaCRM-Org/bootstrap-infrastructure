@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
@@ -348,25 +347,6 @@ def test_required_status_checks_keep_existing_contexts(
     )
 
 
-def test_retired_governance_has_no_status_authority() -> None:
-    """Old informational status cannot overwrite aggregate promotion evidence."""
-    legacy = yaml.safe_load(GOVERNANCE_WORKFLOW.read_text())
-    assert legacy["permissions"] == {}
-    assert set(legacy["jobs"]) == {"retired"}
-    retired = legacy["jobs"]["retired"]
-    assert retired["permissions"] == {}
-    assert "exit 1" in retired["steps"][0]["run"]
-    assert "statuses/" not in json.dumps(legacy)
-    root = yaml.safe_load(
-        (GOVERNANCE_WORKFLOW.parent / "pulumi-pr-command-runner.yml").read_text()
-    )
-    comment = root["jobs"]["comment_result"]
-    assert "feedback_pull_request_number" in comment["if"]
-    assert "statuses/" not in json.dumps(comment)
-    publisher = root["jobs"]["publish_promotion"]
-    assert publisher["environment"] == "governance-evidence"
-    assert "deployment_promotion_emitter.py" in json.dumps(publisher)
-    assert "prepare_promotion" in publisher["needs"]
 
 
 def test_existing_weak_review_rules_are_hardened(monkeypatch):
@@ -400,37 +380,20 @@ def test_existing_weak_review_rules_are_hardened(monkeypatch):
         parameters[flag] = True
 
 
-def test_dry_run_provisions_disjoint_protected_command_environments(
+def test_dry_run_no_longer_provisions_removed_command_environments(
     monkeypatch, capsys
 ):
     module = load_script_module(monkeypatch, "configure_github_repository_controls")
     monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
     monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
     module.configure("example/repo", "Kravalg", apply=False, promotion_app_id=12345)
-    environments = json.loads(capsys.readouterr().out)[
-        "additionalProtectedEnvironments"
-    ]
-    assert set(environments) == {
-        "test",
-        "test-preview",
-        "prod-preview",
-        "governance-preview",
-        "test-operator-preview",
-        "test-operator",
-        "test-operator-drift",
-        "prod-operator-preview",
-        "prod-operator",
-        "prod-operator-drift",
-        "test-governance-preview",
-        "test-governance",
-        "test-governance-drift",
-        "prod-governance-preview",
-        "prod-governance",
-        "prod-governance-drift",
+    payloads = json.loads(capsys.readouterr().out)
+    assert "additionalProtectedEnvironments" not in payloads
+    assert set(payloads["protectedEnvironmentBranchPolicies"]) == {
+        "prod",
+        "operations-alert-reconcile",
+        "governance",
     }
-    for payload in environments.values():
-        assert payload["prevent_self_review"] is True
-        assert payload["reviewers"] == [{"type": "User", "id": REVIEWER_ID}]
 
 
 def test_required_promotion_issuer_and_deployment_rules_are_preserved(monkeypatch):
@@ -536,9 +499,12 @@ def test_central_migration_preserves_actual_main_protections(monkeypatch):
     assert original == untouched
     contexts = {c["context"]: c for c in _central_checks(result)}
     assert set(contexts) == set(LEGACY_REQUIRED_STATUS_CHECKS) - {
-        "Test Account Evidence"
+        "Test Account Evidence",
+        "Preview",
+        "Destructive Diff Gate",
+        "IAM Validation",
     }
-    assert len(contexts) == 23
+    assert len(contexts) == 20
     preserved = [
         r
         for r in original
@@ -825,7 +791,7 @@ def test_central_verify_only_requires_completed_migration(monkeypatch):
     )
     assert "Infrastructure Promotion" not in result["requiredStatusChecks"]
     assert "Test Account Evidence" not in result["requiredStatusChecks"]
-    assert len(result["requiredStatusChecks"]) == 23
+    assert len(result["requiredStatusChecks"]) == 20
     assert "Governance Promotion" not in result["requiredStatusChecks"]
     classic["data"]["repository"]["ref"]["branchProtectionRule"] = {
         "requiredStatusCheckContexts": ["Governance Promotion"]
@@ -862,7 +828,7 @@ def test_central_configuration_preview_uses_repository_specific_migration(
     checks = _central_checks(result["ruleset"])
     assert "Infrastructure Promotion" not in {c["context"] for c in checks}
     assert "Test Account Evidence" not in {c["context"] for c in checks}
-    assert len(checks) == 23
+    assert len(checks) == 20
     assert "Governance Promotion" not in {c["context"] for c in checks}
     assert result["prodEnvironment"]["prevent_self_review"] is True
     assert result["prodEnvironment"]["can_admins_bypass"] is False

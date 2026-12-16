@@ -76,24 +76,9 @@ __all__ = (
 )
 
 DEFAULT_PROD_REVIEWER = "Kravalg"
-ADDITIONAL_PROTECTED_ENVIRONMENTS = (
-    "test",
-    "test-preview",
-    "prod-preview",
-    "governance-preview",
-    "test-operator-preview",
-    "test-operator",
-    "test-operator-drift",
-    "prod-operator-preview",
-    "prod-operator",
-    "prod-operator-drift",
-    "test-governance-preview",
-    "test-governance",
-    "test-governance-drift",
-    "prod-governance-preview",
-    "prod-governance",
-    "prod-governance-drift",
-)
+# Central command environments (test, *-preview, operator/governance account
+# scopes) were consumed only by AWS workflows deleted on 2026-12-11 and are no
+# longer provisioned or verified.
 SERVICE_PROTECTED_ENVIRONMENTS = ("test", "test-preview", "prod", "prod-preview")
 REVIEWED_SOURCE_ENVIRONMENTS = ("reviewed-source-publisher", "reviewed-pr-preview")
 
@@ -342,24 +327,9 @@ def _verify_applied_controls(
         reviewer_id=reviewer_id,
         blocker_fn=_governance_environment_verification_blockers,
     )
-    additional_blockers = []
-    for environment_name in ADDITIONAL_PROTECTED_ENVIRONMENTS:
-        additional_blockers.extend(
-            _environment_verification_blockers(
-                repo,
-                environment_name=environment_name,
-                reviewer_id=reviewer_id,
-                blocker_fn=lambda payload, reviewer: (
-                    _protected_environment_verification_blockers(
-                        payload, reviewer, label="Command environment"
-                    )
-                ),
-            )
-        )
     blockers = [
         *_central_classic_blockers(repo),
         *_evidence_environment_blockers(repo),
-        *additional_blockers,
         *_ruleset_verification_blockers(
             ruleset, promotion_app_id=promotion_app_id, repository=repo
         ),
@@ -664,16 +634,10 @@ def configure(
             ],
             input_payload=payloads["governanceEnvironment"],
         )
-        for name in ADDITIONAL_PROTECTED_ENVIRONMENTS:
-            _run_gh_api(
-                [f"repos/{repo}/environments/{name}", "--method", "PUT"],
-                input_payload=protected_reviewer_environment_payload(reviewer_id),
-            )
         for name in (
             "prod",
             OPERATIONS_ALERT_RECONCILE_ENVIRONMENT,
             GOVERNANCE_ENVIRONMENT,
-            *ADDITIONAL_PROTECTED_ENVIRONMENTS,
         ):
             _configure_main_branch_policy(f"repos/{repo}/environments/{name}")
         _configure_evidence_environment(repo)
@@ -698,14 +662,9 @@ def configure(
             "prod",
             OPERATIONS_ALERT_RECONCILE_ENVIRONMENT,
             GOVERNANCE_ENVIRONMENT,
-            *ADDITIONAL_PROTECTED_ENVIRONMENTS,
         )
     }
     payloads["promotionAppId"] = promotion_app_id
-    payloads["additionalProtectedEnvironments"] = {
-        name: protected_reviewer_environment_payload(reviewer_id)
-        for name in ADDITIONAL_PROTECTED_ENVIRONMENTS
-    }
     print(json.dumps(payloads, indent=2, sort_keys=True))
 
 

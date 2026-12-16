@@ -537,17 +537,9 @@ def test_yaml_extension_and_extra_workflows_are_inventoried(
     assert all(i["problems"] for i in results)  # nosec B101
 
 
-def test_default_extra_workflow_is_staged_triage_template(
-    inventory: ModuleType,
-) -> None:
-    """The staged triage template is checked by default and is guarded."""
-    args = inventory.parse_args([])
-    assert [p.name for p in args.extra_workflow] == [  # nosec B101
-        "operations-alert-triage-v2.yml"
-    ]
-    results = inventory.inspect_workflows(Path("/nonexistent"), args.extra_workflow)
-    assert results[0]["dispatchable"] is True  # nosec B101
-    assert results[0]["problems"] == []  # nosec B101
+def test_no_extra_workflows_by_default(inventory: ModuleType) -> None:
+    """No staged templates exist, so extras are empty unless requested."""
+    assert inventory.parse_args([]).extra_workflow == []  # nosec B101
 
 
 SUCCESS = "needs.dispatch-guard.result == 'success'"

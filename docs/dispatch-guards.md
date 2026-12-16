@@ -51,8 +51,7 @@ which re-runs the guard. The inventory lint enforces this condition.
 ## What a green inventory promises
 
 `make test-dispatch-guards` (`--check`) covers `.github/workflows/*.yml` and
-`*.yaml` plus the staged template `docs/examples/operations-alert-triage-v2.yml`
-(extend with `--extra-workflow PATH...`). For every workflow with
+`*.yaml` (extend with `--extra-workflow PATH...` for staged templates). For every workflow with
 `workflow_dispatch` it promises:
 
 - a job using `dispatch-guard.yml` exists, is the first job, and has no `needs`;
@@ -69,9 +68,9 @@ It does not promise: that the allowlist is correct, that the guard workflow
 itself is unmodified, that expressions are semantically equivalent beyond the
 conjunct rules (for example a condition made false elsewhere), that reusable
 or called workflows are guarded, or that GitHub honours the condition at
-runtime. Workflow-level `concurrency` also admits a dispatch to a queue before the
-guard decides, so deploy workflows put `concurrency` on the deploying jobs
-rather than at workflow level (see `pulumi-test-deploy.yml`).
+runtime. Workflow-level `concurrency` admits a dispatch to a queue before the guard
+decides, so a non-allowlisted dispatch can displace a pending run in a shared
+group before failing.
 
 ## Allowlists
 

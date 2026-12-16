@@ -8,7 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 from infra import automation, ci_bootstrap, ci_config, governance_automation
 from infra.bootstrap_settings import BootstrapSettings
 from infra.iam import github_oidc
@@ -417,19 +416,14 @@ def governance_conditions(account, purpose):
 
 def governance_token(account, purpose, immutable):
     """Model caller/callee claims from actual installed workflow declarations."""
-    root = Path(__file__).resolve().parents[2]
-    caller = yaml.safe_load(
-        (root / ".github/workflows/pulumi-pr-command-runner.yml").read_text()
-    )
+    # The reusable account workflow was removed with AWS; these constants pin the
+    # last installed caller name, callee path and per-purpose environments.
     worker_path = ".github/workflows/pulumi-governance-account.yml"
-    worker = yaml.safe_load((root / worker_path).read_text())
-    job_name = {"preview": "preview", "apply": "apply", "drift": "post_apply_drift"}[
-        purpose
-    ]
-    expression = worker["jobs"][job_name]["environment"]
-    prefix, suffix = "${{ format('", "', inputs.account) }}"
-    assert expression.startswith(prefix) and expression.endswith(suffix)
-    environment = expression[len(prefix) : -len(suffix)].format(account)
+    environment = {
+        "preview": "{0}-governance-preview",
+        "apply": "{0}-governance",
+        "drift": "{0}-governance-drift",
+    }[purpose].format(account)
     repository_subject = (
         f"VilnaCRM-Org@{IDS['owner_id']}/bootstrap-infrastructure@{IDS['repository_id']}"
         if immutable
@@ -442,7 +436,7 @@ def governance_token(account, purpose, immutable):
         prefix + "repository": REPO,
         prefix + "repository_id": IDS["repository_id"],
         prefix + "repository_owner_id": IDS["owner_id"],
-        prefix + "workflow": caller["name"],
+        prefix + "workflow": "Pulumi PR Command Runner",
         prefix + "ref": "refs/heads/main",
         prefix + "environment": environment,
         prefix + "job_workflow_ref": f"{REPO}/{worker_path}@refs/heads/main",

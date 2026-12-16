@@ -139,10 +139,6 @@ CI checks are split into focused workflows that run inside the Docker workspace:
 - `security-scans.yml` runs secrets, Bandit, dependency audit/review, workflow linting, YAML linting, and Hadolint.
 - `bats-tests.yml` validates the Makefile CLI surface.
 - `pulumi-local.yml` runs `make ci-pr`, the non-mutation pull-request battery inside Docker.
-- `pulumi-pr-commands.yml` accepts trusted same-repository PR comments for Pulumi plan/apply requests.
-- `pulumi-pr-command-runner.yml` revalidates the PR SHA, runs test account plan/guardrails/apply first, and gates production promotion behind the successful test sequence.
-- `pulumi-test-deploy.yml` plans, validates, applies, and drift-checks the test account on `main`.
-- `pulumi-prod.yml` requires a successful test deployment for the requested SHA before production preview, approval, saved-plan apply, and drift.
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 
 These checks do not require AWS or Pulumi credentials by default. They use
@@ -262,7 +258,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - `make pulumi-preview` to review planned resources before applying.
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
 - GitHub Actions mirrors `make ci-pr` through the `Pulumi Local Test Battery` workflow, while mutation remains isolated in `pulumi-mutation.yml`.
-- `Pulumi PR Guardrails` and `Security Scans` also expose their focused Make entrypoints as dedicated CI checks.
+- `Security Scans` exposes its focused Make entrypoints as dedicated CI checks.
 
 ## SRE Operations
 

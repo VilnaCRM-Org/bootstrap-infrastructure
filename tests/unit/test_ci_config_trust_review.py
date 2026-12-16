@@ -2,10 +2,8 @@
 
 import json
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
-import yaml
 from infra import ci_bootstrap, ci_config
 from test_secret_read_deny import _settings
 
@@ -154,55 +152,6 @@ def test_mismatched_component_override_fails_before_registration_or_invokes(
         )
 
 
-def test_current_loader_workflow_names_are_in_the_fixed_suffix_lists():
-    root = Path(__file__).resolve().parents[2]
-    checked = 0
-    for path in (root / ".github/workflows").glob("*.yml"):
-        workflow = yaml.safe_load(path.read_text())
-        loader_steps = [
-            step
-            for job in workflow.get("jobs", {}).values()
-            for step in job.get("steps", [])
-            if "load-aws-ci-env" in step.get("uses", "")
-        ]
-        if not loader_steps:
-            continue
-        workflow_name = workflow["name"]
-        suffix_options = {
-            "${{ steps.ci_config_target.outputs.environment }}": ["test-pr", "test"]
-        }
-        if path.name == "pulumi-pr-guardrails.yml":
-            suffix_options = {
-                "${{ steps.ci_config_target.outputs.environment }}": ["test"]
-            }
-        if path.name == "reviewed-pr-preview.yml":
-            suffix_options = {
-                "${{ steps.ci_config_target.outputs.environment }}": ["test-pr"]
-            }
-        if "workflow_call" in workflow.get("on", {}):
-            # Standard OIDC claims identify the caller; job_workflow_ref identifies
-            # the reusable worker. Its runtime authenticates this sole coordinator.
-            assert path.name == "pulumi-platform-account.yml"
-            assert set(workflow["on"]) == {"workflow_call"}
-            controller_path = root / ".github/workflows/pulumi-pr-command-runner.yml"
-            workflow_name = yaml.safe_load(controller_path.read_text())["name"]
-            suffix_options = {
-                "${{ needs.resolve.outputs.preview_config_suffix }}": [
-                    "test",
-                    "prod-preview",
-                ],
-                "${{ inputs.account }}": ["test", "prod"],
-            }
-        for step in loader_steps:
-            suffix = step["with"]["environment"]
-            for selected in suffix_options.get(suffix, [suffix]):
-                assert selected in WORKFLOWS
-                assert (
-                    workflow_name
-                    in conditions(_settings(), selected)[PREFIX + "workflow"]
-                )
-            checked += 1
-    assert checked > 0
 
 
 @pytest.mark.parametrize("suffix", ["test", "prod-preview", "prod"])

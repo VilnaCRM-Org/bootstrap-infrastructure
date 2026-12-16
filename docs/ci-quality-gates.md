@@ -1,5 +1,7 @@
 # CI Quality Gates
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This repository uses a layered CI model: fast PR-blocking checks for code,
 workflow, and infrastructure safety, plus scheduled checks that track longer-
 term drift in maintainability and supply-chain posture.
