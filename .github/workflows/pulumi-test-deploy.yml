@@ -18,8 +18,16 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   preview:
     name: Test Preview
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -126,6 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - preview
+      - dispatch-guard
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -149,6 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - preview
+      - dispatch-guard
     timeout-minutes: 15
     permissions:
       contents: read
@@ -201,6 +211,7 @@ jobs:
       - destructive_diff
       - iam_validation
       - preview
+      - dispatch-guard
     timeout-minutes: 30
     permissions:
       contents: read
@@ -264,6 +275,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - apply
+      - dispatch-guard
     timeout-minutes: 20
     permissions:
       contents: read

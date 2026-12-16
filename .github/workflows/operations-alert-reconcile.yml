@@ -29,7 +29,15 @@ permissions:
   issues: write
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   reconcile:
+    needs: dispatch-guard
     if: github.ref == 'refs/heads/main'
     name: Close Confirmed Legacy Duplicates
     runs-on: ubuntu-latest

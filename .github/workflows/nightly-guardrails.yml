@@ -17,8 +17,16 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   test_drift_detection:
     name: Test Drift Detection
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -104,6 +112,7 @@ jobs:
 
   prod_drift_detection:
     name: Prod Drift Detection
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -189,6 +198,7 @@ jobs:
 
   scorecard:
     name: Scorecard
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

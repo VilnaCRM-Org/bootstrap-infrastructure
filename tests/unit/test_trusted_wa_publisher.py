@@ -529,7 +529,9 @@ def test_workflow_never_executes_pr_checkout_and_keeps_separate_context():
         == "governance-evidence"
     )
     assert "environment" not in jobs["collect"]
-    for job in jobs.values():
+    for name, job in jobs.items():
+        if name == "dispatch-guard":
+            continue
         assert "refs/heads/main" in job["if"] and "run_attempt == 1" in job["if"]
         for step in job["steps"]:
             assert step.get("working-directory") != "pr-data"

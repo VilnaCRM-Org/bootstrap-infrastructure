@@ -71,6 +71,7 @@ assert_help_target() {
     test-deps-security
     test-dockerfile
     test-destructive-diff
+    test-dispatch-guards
     test-drift
     test-guardrails
     test-guardrails-unprivileged

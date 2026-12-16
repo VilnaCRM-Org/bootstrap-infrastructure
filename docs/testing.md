@@ -19,6 +19,7 @@ Run with:
 make test-pulumi
 make test-repository-catalogs
 make test-repository-fanout
+make test-dispatch-guards
 ```
 
 Coverage:

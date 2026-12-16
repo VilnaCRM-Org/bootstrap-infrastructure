@@ -162,12 +162,13 @@ def test_guard_precedes_checkout_and_existing_test_gate_remains():
         if s.get("uses") == "./.github/actions/load-aws-ci-env"
     )
     assert steps.index(test_gate) < loader_index
-    assert jobs["destructive_diff"]["needs"] == ["preview"]
+    assert jobs["destructive_diff"]["needs"] == ["preview", "dispatch-guard"]
     assert "if" not in jobs["destructive_diff"]
     assert jobs["apply"]["environment"] == "prod"
     assert set(jobs["apply"]["needs"]) == {
         "preview",
         "destructive_diff",
         "iam_validation",
+        "dispatch-guard",
     }
     assert data["permissions"] == {"actions": "read", "contents": "read"}

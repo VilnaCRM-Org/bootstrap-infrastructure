@@ -1,0 +1,41 @@
+name: Dispatch Guard
+
+on:
+  workflow_call:
+    inputs:
+      allowlist:
+        description: Comma-separated GitHub logins allowed to run workflow_dispatch (bots as name[bot])
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  guard:
+    name: Dispatch Guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Check dispatch actor against allowlist
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ALLOWLIST: ${{ inputs.allowlist }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" != "workflow_dispatch" ]; then
+            echo "Event ${EVENT_NAME} is not workflow_dispatch; guard passes."
+            exit 0
+          fi
+          actor="$(printf '%s' "${TRIGGERING_ACTOR}" | tr '[:upper:]' '[:lower:]')"
+          IFS=',' read -r -a entries <<< "${ALLOWLIST}"
+          for entry in "${entries[@]}"; do
+            entry="$(printf '%s' "${entry}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+            if [ -n "${entry}" ] && [ "${entry}" = "${actor}" ]; then
+              echo "Actor ${TRIGGERING_ACTOR} is allowed to dispatch this workflow."
+              exit 0
+            fi
+          done
+          echo "::error::Actor ${TRIGGERING_ACTOR} is not on the dispatch allowlist."
+          exit 1

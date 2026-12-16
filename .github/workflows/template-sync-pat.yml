@@ -10,7 +10,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   repo-sync:
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: ${{ github.repository != 'VilnaCRM-Org/infrastructure-template' }}

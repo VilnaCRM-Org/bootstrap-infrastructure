@@ -46,7 +46,15 @@ permissions:
   issues: write
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   backfill:
+    needs: dispatch-guard
     if: github.ref == 'refs/heads/main'
     name: Create Or Update Canonical Alert Issue
     runs-on: ubuntu-latest

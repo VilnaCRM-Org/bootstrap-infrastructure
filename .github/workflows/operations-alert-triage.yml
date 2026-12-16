@@ -18,8 +18,16 @@ permissions:
   issues: write
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   triage_operations_alerts:
     name: Triage Operations Alerts
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

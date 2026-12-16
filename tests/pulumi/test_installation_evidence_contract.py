@@ -40,7 +40,9 @@ def test_advisory_retirement_preserves_required_app_evidence_contract() -> None:
     )
     triggers = trusted.get("on", trusted.get(True))
     assert set(triggers) == {"workflow_dispatch"}
-    for job in trusted["jobs"].values():
+    for name, job in trusted["jobs"].items():
+        if name == "dispatch-guard":
+            continue
         assert job["if"] == "github.ref == 'refs/heads/main' && github.run_attempt == 1"
     collector = next(
         step

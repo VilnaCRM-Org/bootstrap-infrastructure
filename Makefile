@@ -100,6 +100,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         test-guardrails-unprivileged test-iam-validation \
         test-iam-validation-unprivileged test-preview test-preview-unprivileged \
         test-security test-secrets test-repo-hygiene test-repository-catalogs \
+        test-dispatch-guards \
         test-repository-fanout \
         test-unit test-integration test-integration-unprivileged test-pulumi test-policy \
         test-crossguard test-mutation test-battery test-cli test all clean
@@ -191,6 +192,9 @@ test-pulumi: ## Perform structural checks on Pulumi project configuration.
 
 test-repository-catalogs: ## Validate repository catalog JSON files against schema and loader rules.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py
+
+test-dispatch-guards: ## Verify workflow_dispatch workflows carry the dispatch guard and keep inputs out of run.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/workflow_dispatch_inventory.py --check --format markdown
 
 test-repository-fanout: ## Estimate repository catalog resource fanout against static quota thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py --fanout-report
@@ -586,6 +590,7 @@ test-battery:
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
 	$(MAKE) test-repository-fanout
+	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene
@@ -611,6 +616,7 @@ ci-pr-unprivileged: ## Run the PR battery without AWS-backed Pulumi credentials.
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
 	$(MAKE) test-repository-fanout
+	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene

@@ -11,8 +11,16 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   prepare:
     name: Authenticate protected evidence approval
+    needs: dispatch-guard
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1
     environment: governance-evidence
     runs-on: ubuntu-latest
@@ -56,7 +64,7 @@ jobs:
 
   collect:
     name: Collect trusted Well-Architected evidence
-    needs: prepare
+    needs: [prepare, dispatch-guard]
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -122,7 +130,7 @@ jobs:
 
   publish:
     name: Publish exact-head Well-Architected result
-    needs: [prepare, collect]
+    needs: [prepare, collect, dispatch-guard]
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1
     environment: governance-evidence
     runs-on: ubuntu-latest

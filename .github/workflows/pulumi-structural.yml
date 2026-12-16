@@ -42,3 +42,6 @@ jobs:
 
       - name: Estimate repository catalog fanout
         run: make test-repository-fanout
+
+      - name: Verify workflow dispatch guards
+        run: make test-dispatch-guards

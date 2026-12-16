@@ -1599,7 +1599,7 @@ def test_triage_cutover_preserves_existing_handler():
     )
 
     assert hashlib.sha256(source.encode()).hexdigest() == (
-        "7493923443846f089a7d9c21f1f881df9a36a567bdc7e297273b147aef86ae71"
+        "385496c4932e10f4d4a474e48e694a2e5a0fd16fc55d4713d12b89cfd34ea5c2"
     )
     staged = PROJECT_ROOT / "docs/examples/operations-alert-triage-v2.yml"
     assert staged.is_file()

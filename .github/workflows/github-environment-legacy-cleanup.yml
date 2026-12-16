@@ -21,7 +21,15 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   cleanup:
+    needs: dispatch-guard
     if: github.ref == 'refs/heads/main'
     environment: governance
     name: Remove Legacy Account Variables

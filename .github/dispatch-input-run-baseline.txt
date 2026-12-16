@@ -1,0 +1,4 @@
+# Known workflow_dispatch/workflow_call input interpolations inside `run:` values.
+# Format: <workflow-file>.yml:<job-id>  (one per line). Entries are reported as
+# warnings, not failures. Stale entries (no longer violating) fail the check.
+# Currently empty: every workflow passes inputs through env: only.

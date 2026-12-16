@@ -21,8 +21,16 @@ defaults:
     shell: bash
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   evidence_data:
     name: Well-Architected Data Validation (Advisory)
+    needs: dispatch-guard
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Inventory workflow_dispatch workflows and lint their dispatch guard."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+import yaml
+from _script_support import repo_root
+
+ROOT_DIR = repo_root(__file__)
+WORKFLOWS_DIR = ROOT_DIR / ".github" / "workflows"
+BASELINE_PATH = ROOT_DIR / ".github" / "dispatch-input-run-baseline.txt"
+GUARD_USES = "./.github/workflows/dispatch-guard.yml"
+GUARD_WORKFLOW_NAME = "dispatch-guard.yml"
+STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
+INPUT_EXPRESSION = re.compile(r"\$\{\{[^}]*?\binputs[.\[]")
+
+
+def _triggers(workflow: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the workflow trigger mapping (PyYAML parses `on` as True)."""
+    raw = workflow.get("on", workflow.get(True))
+    if isinstance(raw, str):
+        return {raw: None}
+    if isinstance(raw, list):
+        return {str(name): None for name in raw}
+    if isinstance(raw, Mapping):
+        return raw
+    return {}
+
+
+def _jobs(workflow: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    jobs = workflow.get("jobs")
+    return dict(jobs) if isinstance(jobs, Mapping) else {}
+
+
+def _needs(job: Mapping[str, Any]) -> list[str]:
+    needs = job.get("needs")
+    if isinstance(needs, str):
+        return [needs]
+    if isinstance(needs, list):
+        return [str(item) for item in needs]
+    return []
+
+
+def _is_guard_job(job: Mapping[str, Any]) -> bool:
+    return job.get("uses") == GUARD_USES
+
+
+def _transitive_needs(jobs: Mapping[str, Mapping[str, Any]], name: str) -> set[str]:
+    seen: set[str] = set()
+    pending = list(_needs(jobs[name]))
+    while pending:
+        current = pending.pop()
+        if current in seen or current not in jobs:
+            continue
+        seen.add(current)
+        pending.extend(_needs(jobs[current]))
+    return seen
+
+
+def _runs_despite_guard(job: Mapping[str, Any], guard: str) -> bool:
+    """Return True when an if: status function can bypass a failed guard."""
+    condition = job.get("if")
+    if not isinstance(condition, str) or not STATUS_FUNCTION.search(condition):
+        return False
+    required = re.compile(
+        rf"needs\.{re.escape(guard)}\.result\s*==\s*['\"]success['\"]"
+    )
+    return required.search(condition) is None
+
+
+def guard_problems(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Return reasons why the jobs do not carry a valid dispatch guard."""
+    guards = [name for name, job in jobs.items() if _is_guard_job(job)]
+    if not guards:
+        return ["no job uses dispatch-guard.yml"]
+    guard = guards[0]
+    problems: list[str] = []
+    if next(iter(jobs)) != guard:
+        problems.append(f"guard job '{guard}' is not the first job")
+    if _needs(jobs[guard]):
+        problems.append(f"guard job '{guard}' must not have needs")
+    for name in jobs:
+        if name != guard and guard not in _transitive_needs(jobs, name):
+            problems.append(f"job '{name}' does not need guard job '{guard}'")
+        if name != guard and _runs_despite_guard(jobs[name], guard):
+            problems.append(f"job '{name}' runs despite guard failure")
+    return problems
+
+
+def _run_values(job: Mapping[str, Any]) -> list[str]:
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return []
+    return [
+        step["run"]
+        for step in steps
+        if isinstance(step, Mapping) and isinstance(step.get("run"), str)
+    ]
+
+
+def input_run_violations(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Return job names whose run steps interpolate workflow inputs."""
+    return [
+        name
+        for name, job in jobs.items()
+        if any(INPUT_EXPRESSION.search(run) for run in _run_values(job))
+    ]
+
+
+def _has_inputs(triggers: Mapping[str, Any]) -> bool:
+    for trigger in ("workflow_dispatch", "workflow_call"):
+        config = triggers.get(trigger)
+        if isinstance(config, Mapping) and config.get("inputs"):
+            return True
+    return False
+
+
+def load_baseline(path: Path) -> set[str]:
+    """Read `workflow.yml:job` baseline entries, ignoring comments."""
+    if not path.exists():
+        return set()
+    entries = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        entry = line.split("#", 1)[0].strip()
+        if entry:
+            entries.add(entry)
+    return entries
+
+
+def inspect_workflows(workflows_dir: Path) -> list[dict[str, Any]]:
+    """Collect dispatch and input-interpolation facts for every workflow."""
+    results: list[dict[str, Any]] = []
+    for path in sorted(workflows_dir.glob("*.yml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(workflow, Mapping):
+            continue
+        triggers = _triggers(workflow)
+        jobs = _jobs(workflow)
+        dispatchable = "workflow_dispatch" in triggers
+        results.append(
+            {
+                "workflow": path.name,
+                "dispatchable": dispatchable,
+                "problems": guard_problems(jobs) if dispatchable else [],
+                "input_runs": (
+                    [f"{path.name}:{job}" for job in input_run_violations(jobs)]
+                    if _has_inputs(triggers)
+                    else []
+                ),
+            }
+        )
+    return results
+
+
+def evaluate(
+    results: Sequence[Mapping[str, Any]], baseline: set[str]
+) -> tuple[list[str], list[str]]:
+    """Return (failures, baselined warnings) for the inspected workflows."""
+    failures: list[str] = []
+    warnings: list[str] = []
+    found: set[str] = set()
+    for item in results:
+        for problem in item["problems"]:
+            failures.append(f"{item['workflow']}: {problem}")
+        for entry in item["input_runs"]:
+            found.add(entry)
+            if entry in baseline:
+                warnings.append(f"{entry}: inputs interpolated in run (baselined)")
+            else:
+                failures.append(f"{entry}: inputs interpolated in run; use env:")
+    for stale in sorted(baseline - found):
+        failures.append(f"{stale}: stale entry in dispatch input baseline")
+    return failures, warnings
+
+
+def render_markdown(results: Sequence[Mapping[str, Any]]) -> str:
+    """Render the dispatchable-workflow inventory as a markdown table."""
+    lines = ["| Workflow | Guarded | Problems |", "| --- | --- | --- |"]
+    for item in results:
+        if not item["dispatchable"]:
+            continue
+        guarded = "yes" if not item["problems"] else "no"
+        problems = "; ".join(item["problems"]) or "-"
+        lines.append(f"| `{item['workflow']}` | {guarded} | {problems} |")
+    return "\n".join(lines)
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="exit 1 on violations")
+    parser.add_argument("--format", choices=("text", "markdown"), default="text")
+    parser.add_argument("--workflows-dir", type=Path, default=WORKFLOWS_DIR)
+    parser.add_argument("--baseline", type=Path, default=BASELINE_PATH)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Print the inventory and optionally enforce the guard and input rules."""
+    args = parse_args(argv)
+    results = inspect_workflows(args.workflows_dir)
+    if args.format == "markdown":
+        print(render_markdown(results))
+    else:
+        for item in results:
+            if item["dispatchable"]:
+                state = "guarded" if not item["problems"] else "UNGUARDED"
+                print(f"{item['workflow']}: {state}")
+    failures, warnings = evaluate(results, load_baseline(args.baseline))
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    if args.check and failures:
+        for failure in failures:
+            print(f"error: {failure}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
