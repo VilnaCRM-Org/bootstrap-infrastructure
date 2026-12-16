@@ -31,6 +31,7 @@ jobs:
   preview:
     name: Prod Preview
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -202,6 +203,7 @@ jobs:
     needs:
       - preview
       - dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -227,6 +229,7 @@ jobs:
     needs:
       - preview
       - dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     timeout-minutes: 15
     permissions:
       contents: read
@@ -280,6 +283,7 @@ jobs:
       - iam_validation
       - preview
       - dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     timeout-minutes: 30
     environment: prod
     permissions:
@@ -361,6 +365,7 @@ jobs:
       - apply
       - preview
       - dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     timeout-minutes: 20
     permissions:
       contents: read

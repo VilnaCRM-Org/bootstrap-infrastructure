@@ -30,7 +30,7 @@ jobs:
 
   cleanup:
     needs: dispatch-guard
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main') && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     environment: governance
     name: Remove Legacy Account Variables
     runs-on: ubuntu-latest

@@ -43,7 +43,9 @@ def test_advisory_retirement_preserves_required_app_evidence_contract() -> None:
     for name, job in trusted["jobs"].items():
         if name == "dispatch-guard":
             continue
-        assert job["if"] == "github.ref == 'refs/heads/main' && github.run_attempt == 1"
+        assert job["if"].startswith(
+            "(github.ref == 'refs/heads/main' && github.run_attempt == 1) && ("
+        )
     collector = next(
         step
         for step in trusted["jobs"]["collect"]["steps"]

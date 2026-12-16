@@ -37,6 +37,17 @@ jobs:
 fails when a dispatchable workflow has no such job, the guard is not first, or
 any job does not transitively need it, or a job's `if:` uses `always()`, `failure()` or `cancelled()` without also requiring `needs.dispatch-guard.result == 'success'` (such a job would run even when the guard fails). `--format markdown` prints the inventory.
 
+## Re-runs
+
+"Re-run failed jobs" does not re-run a guard job that already succeeded, so a
+later job would run with `github.triggering_actor` set to whoever clicked
+re-run, unchecked. Every non-guard job in a dispatchable workflow therefore also
+carries `github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor`
+in its `if:` (combined as `(<existing>) && (<this>)`), which `github.actor`
+(the original dispatcher) keeps true only for the original dispatcher. A
+re-run must be done by the original dispatcher, or as a full workflow re-run,
+which re-runs the guard. The inventory lint enforces this condition.
+
 ## Allowlists
 
 The 12 existing dispatchable workflows use the maintainers `Kravalg,dmytrocraft`

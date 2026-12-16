@@ -27,6 +27,7 @@ jobs:
   maintainability_trends:
     name: Wily Maintainability Trends
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -51,6 +52,7 @@ jobs:
   dead_code:
     name: Vulture Dead Code
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -74,6 +76,7 @@ jobs:
   docstrings:
     name: Docstring Coverage
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -97,6 +100,7 @@ jobs:
   sbom:
     name: CycloneDX SBOM
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -38,7 +38,7 @@ jobs:
 
   reconcile:
     needs: dispatch-guard
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main') && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     name: Close Confirmed Legacy Duplicates
     runs-on: ubuntu-latest
     environment: operations-alert-reconcile

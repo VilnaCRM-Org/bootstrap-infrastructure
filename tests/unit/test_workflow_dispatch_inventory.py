@@ -12,6 +12,10 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
 GUARD = "./.github/workflows/dispatch-guard.yml"
+RERUN = (
+    "github.event_name != 'workflow_dispatch' "
+    "|| github.triggering_actor == github.actor"
+)
 
 GUARDED = f"""
 name: Guarded
@@ -24,13 +28,16 @@ jobs:
       allowlist: a
   build:
     needs: dispatch-guard
+    if: {RERUN}
     runs-on: ubuntu-latest
   deploy:
     needs: [build]
+    if: {RERUN}
     runs-on: ubuntu-latest
   other:
     needs:
       - build
+    if: (github.ref == 'x') && ({RERUN})
     runs-on: ubuntu-latest
 """
 
@@ -124,7 +131,7 @@ def test_job_without_needs_fails(inventory: ModuleType) -> None:
     """A job that does not need the guard is reported."""
     jobs = {
         "dispatch-guard": {"uses": GUARD},
-        "build": {"runs-on": "x"},
+        "build": {"runs-on": "x", "if": RERUN},
     }
     assert inventory.guard_problems(jobs) == [  # nosec B101
         "job 'build' does not need guard job 'dispatch-guard'"
@@ -198,6 +205,7 @@ jobs:
     uses: {GUARD}
   build:
     needs: dispatch-guard
+    if: {RERUN}
     runs-on: x
     steps:
       - uses: actions/checkout@abc
@@ -209,19 +217,23 @@ jobs:
         run: echo "$SHA"
   legacy:
     needs: dispatch-guard
+    if: {RERUN}
     runs-on: x
     steps:
       - run: echo ${{{{ github.event.inputs.sha }}}}
   none:
     needs: dispatch-guard
+    if: {RERUN}
     runs-on: x
   weird:
     needs: dispatch-guard
+    if: {RERUN}
     steps:
       - not-a-mapping
       - run: [1]
   fine:
     needs: dispatch-guard
+    if: {RERUN}
     runs-on: x
     steps:
       - run: echo ${{{{ steps.prepare_inputs.outputs.x }}}}
@@ -300,7 +312,7 @@ def test_status_function_condition_bypasses_guard(
     """Jobs with status functions run even when the guard fails."""
     jobs = {
         "dispatch-guard": {"uses": GUARD},
-        "build": {"needs": "dispatch-guard", "if": condition},
+        "build": {"needs": "dispatch-guard", "if": f"({condition}) && ({RERUN})"},
     }
     assert inventory.guard_problems(jobs) == [  # nosec B101
         "job 'build' runs despite guard failure"
@@ -320,6 +332,50 @@ def test_safe_conditions_are_allowed(inventory: ModuleType, condition: object) -
     """Success-gated and status-function-free conditions pass."""
     jobs = {
         "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": f"({condition}) && ({RERUN})"},
+    }
+    assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        RERUN,
+        "(github.ref == 'x') && (github.event_name!='workflow_dispatch'"
+        " || github.triggering_actor  ==  github.actor)",
+        'github.event_name != "workflow_dispatch" || '
+        "github.triggering_actor == github.actor",
+    ],
+)
+def test_rerun_condition_accepted(inventory: ModuleType, condition: str) -> None:
+    """The re-run condition is accepted with spacing and quote variants."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
         "build": {"needs": "dispatch-guard", "if": condition},
     }
     assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        None,
+        True,
+        "github.ref == 'refs/heads/main'",
+        "github.event_name != 'workflow_dispatch'",
+        "github.event_name != 'workflow_dispatch' || github.actor == github.actor",
+        "github.event_name != 'workflow_dispatch\" "
+        "|| github.triggering_actor == github.actor",
+    ],
+)
+def test_missing_rerun_condition_fails(
+    inventory: ModuleType, condition: object
+) -> None:
+    """Jobs without the re-run condition can be re-run by another actor."""
+    job: dict[str, object] = {"needs": "dispatch-guard"}
+    if condition is not None:
+        job["if"] = condition
+    jobs = {"dispatch-guard": {"uses": GUARD}, "build": job}
+    assert inventory.guard_problems(jobs) == [  # nosec B101
+        "job 'build' can be re-run by another actor without the guard"
+    ]

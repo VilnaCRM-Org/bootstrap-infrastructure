@@ -18,6 +18,10 @@ BASELINE_PATH = ROOT_DIR / ".github" / "dispatch-input-run-baseline.txt"
 GUARD_USES = "./.github/workflows/dispatch-guard.yml"
 GUARD_WORKFLOW_NAME = "dispatch-guard.yml"
 STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled)\s*\(")
+RERUN_CONDITION = re.compile(
+    r"github\.event_name\s*!=\s*(['\"])workflow_dispatch\1\s*\|\|\s*"
+    r"github\.triggering_actor\s*==\s*github\.actor"
+)
 INPUT_EXPRESSION = re.compile(r"\$\{\{[^}]*?\binputs[.\[]")
 
 
@@ -74,6 +78,28 @@ def _runs_despite_guard(job: Mapping[str, Any], guard: str) -> bool:
     return required.search(condition) is None
 
 
+def _lacks_rerun_condition(job: Mapping[str, Any]) -> bool:
+    """Return True when a re-run by another actor would skip the guard."""
+    condition = job.get("if")
+    return not isinstance(condition, str) or RERUN_CONDITION.search(condition) is None
+
+
+def _job_problems(
+    jobs: Mapping[str, Mapping[str, Any]], guard: str, name: str
+) -> list[str]:
+    """Return guard problems for one non-guard job."""
+    problems: list[str] = []
+    if guard not in _transitive_needs(jobs, name):
+        problems.append(f"job '{name}' does not need guard job '{guard}'")
+    if _runs_despite_guard(jobs[name], guard):
+        problems.append(f"job '{name}' runs despite guard failure")
+    if _lacks_rerun_condition(jobs[name]):
+        problems.append(
+            f"job '{name}' can be re-run by another actor without the guard"
+        )
+    return problems
+
+
 def guard_problems(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Return reasons why the jobs do not carry a valid dispatch guard."""
     guards = [name for name, job in jobs.items() if _is_guard_job(job)]
@@ -86,10 +112,8 @@ def guard_problems(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
     if _needs(jobs[guard]):
         problems.append(f"guard job '{guard}' must not have needs")
     for name in jobs:
-        if name != guard and guard not in _transitive_needs(jobs, name):
-            problems.append(f"job '{name}' does not need guard job '{guard}'")
-        if name != guard and _runs_despite_guard(jobs[name], guard):
-            problems.append(f"job '{name}' runs despite guard failure")
+        if name != guard:
+            problems.extend(_job_problems(jobs, guard, name))
     return problems
 
 
@@ -158,24 +182,39 @@ def inspect_workflows(workflows_dir: Path) -> list[dict[str, Any]]:
     return results
 
 
+def _input_findings(
+    entries: Sequence[str], baseline: set[str]
+) -> tuple[list[str], list[str]]:
+    """Split input-in-run entries into failures and baselined warnings."""
+    failures = [
+        f"{entry}: inputs interpolated in run; use env:"
+        for entry in entries
+        if entry not in baseline
+    ]
+    warnings = [
+        f"{entry}: inputs interpolated in run (baselined)"
+        for entry in entries
+        if entry in baseline
+    ]
+    return failures, warnings
+
+
 def evaluate(
     results: Sequence[Mapping[str, Any]], baseline: set[str]
 ) -> tuple[list[str], list[str]]:
     """Return (failures, baselined warnings) for the inspected workflows."""
-    failures: list[str] = []
-    warnings: list[str] = []
-    found: set[str] = set()
-    for item in results:
-        for problem in item["problems"]:
-            failures.append(f"{item['workflow']}: {problem}")
-        for entry in item["input_runs"]:
-            found.add(entry)
-            if entry in baseline:
-                warnings.append(f"{entry}: inputs interpolated in run (baselined)")
-            else:
-                failures.append(f"{entry}: inputs interpolated in run; use env:")
-    for stale in sorted(baseline - found):
-        failures.append(f"{stale}: stale entry in dispatch input baseline")
+    failures = [
+        f"{item['workflow']}: {problem}"
+        for item in results
+        for problem in item["problems"]
+    ]
+    found = [entry for item in results for entry in item["input_runs"]]
+    input_failures, warnings = _input_findings(found, baseline)
+    failures.extend(input_failures)
+    failures.extend(
+        f"{stale}: stale entry in dispatch input baseline"
+        for stale in sorted(baseline - set(found))
+    )
     return failures, warnings
 
 

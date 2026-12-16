@@ -21,7 +21,7 @@ jobs:
   prepare:
     name: Authenticate protected evidence approval
     needs: dispatch-guard
-    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' && github.run_attempt == 1) && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     environment: governance-evidence
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -65,7 +65,7 @@ jobs:
   collect:
     name: Collect trusted Well-Architected evidence
     needs: [prepare, dispatch-guard]
-    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' && github.run_attempt == 1) && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -131,7 +131,7 @@ jobs:
   publish:
     name: Publish exact-head Well-Architected result
     needs: [prepare, collect, dispatch-guard]
-    if: github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: (github.ref == 'refs/heads/main' && github.run_attempt == 1) && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     environment: governance-evidence
     runs-on: ubuntu-latest
     timeout-minutes: 10

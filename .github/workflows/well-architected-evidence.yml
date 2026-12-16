@@ -31,6 +31,7 @@ jobs:
   evidence_data:
     name: Well-Architected Data Validation (Advisory)
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -163,7 +163,10 @@ def test_guard_precedes_checkout_and_existing_test_gate_remains():
     )
     assert steps.index(test_gate) < loader_index
     assert jobs["destructive_diff"]["needs"] == ["preview", "dispatch-guard"]
-    assert "if" not in jobs["destructive_diff"]
+    assert jobs["destructive_diff"]["if"] == (
+        "github.event_name != 'workflow_dispatch' "
+        "|| github.triggering_actor == github.actor"
+    )
     assert jobs["apply"]["environment"] == "prod"
     assert set(jobs["apply"]["needs"]) == {
         "preview",
