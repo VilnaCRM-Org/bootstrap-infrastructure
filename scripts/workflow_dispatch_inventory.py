@@ -19,12 +19,14 @@ EXTRA_WORKFLOWS: tuple[Path, ...] = ()
 BASELINE_PATH = ROOT_DIR / ".github" / "dispatch-input-run-baseline.txt"
 GUARD_USES = "./.github/workflows/dispatch-guard.yml"
 GUARD_WORKFLOW_NAME = "dispatch-guard.yml"
-STATUS_FUNCTION = re.compile(r"\b(?:always|failure|cancelled|success)\s*\(")
+STATUS_FUNCTION = re.compile(
+    r"\b(?:always|failure|cancelled|success)\s*\(", re.IGNORECASE
+)
 RERUN_CONDITION = re.compile(
     r"github\.event_name\s*!=\s*(['\"])workflow_dispatch\1\s*\|\|\s*"
     r"github\.triggering_actor\s*==\s*github\.actor"
 )
-INPUT_EXPRESSION = re.compile(r"\$\{\{[^}]*?(?:\binputs\b|['\"]inputs['\"])")
+INPUT_REFERENCE = re.compile(r"\binputs\b", re.IGNORECASE)
 EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
 QUOTES = "'\""
 
@@ -185,12 +187,30 @@ def _run_values(job: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _expressions(text: str) -> list[str]:
+    """Return the bodies of `${{ ... }}` expressions, honouring quoted braces."""
+    bodies: list[str] = []
+    start = text.find("${{")
+    while start != -1:
+        body_start, quote, index = start + 3, "", start + 3
+        while index < len(text) and (quote or not text.startswith("}}", index)):
+            _, quote = _advance(text[index], 0, quote)
+            index += 1
+        bodies.append(text[body_start:index])
+        start = text.find("${{", index)
+    return bodies
+
+
+def _interpolates_inputs(run: str) -> bool:
+    return any(INPUT_REFERENCE.search(body) for body in _expressions(run))
+
+
 def input_run_violations(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """Return job names whose run steps interpolate workflow inputs."""
     return [
         name
         for name, job in jobs.items()
-        if any(INPUT_EXPRESSION.search(run) for run in _run_values(job))
+        if any(_interpolates_inputs(run) for run in _run_values(job))
     ]
 
 

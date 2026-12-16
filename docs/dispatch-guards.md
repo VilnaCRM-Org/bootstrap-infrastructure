@@ -44,9 +44,12 @@ later job would run with `github.triggering_actor` set to whoever clicked
 re-run, unchecked. Every non-guard job in a dispatchable workflow therefore also
 carries `github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor`
 in its `if:` (combined as `(<existing>) && (<this>)`), which `github.actor`
-(the original dispatcher) keeps true only for the original dispatcher. A
-re-run must be done by the original dispatcher, or as a full workflow re-run,
-which re-runs the guard. The inventory lint enforces this condition.
+(the original dispatcher) keeps true only for the original dispatcher. GitHub
+keeps `github.actor` on every re-run, so only the original dispatcher can
+re-run, either failed jobs or the full workflow. If another allowlisted
+maintainer takes over, they must start a new dispatch: a full re-run by them
+passes the guard but skips every later job. The inventory lint enforces this
+condition.
 
 ## What a green inventory promises
 
@@ -70,11 +73,13 @@ conjunct rules (for example a condition made false elsewhere), that reusable
 or called workflows are guarded, or that GitHub honours the condition at
 runtime. Workflow-level `concurrency` admits a dispatch to a queue before the guard
 decides, so a non-allowlisted dispatch can displace a pending run in a shared
-group before failing.
+group before failing. Put `concurrency` with `cancel-in-progress: true` on the
+guarded job instead, as the template-sync workflows do, so a rejected dispatch
+never cancels running work.
 
 ## Allowlists
 
-The 12 existing dispatchable workflows use the maintainers `Kravalg,dmytrocraft`
+The 8 existing dispatchable workflows use the maintainers `Kravalg,dmytrocraft`
 (see `AGENTS.md`).
 
 The org currently uses the single existing App `vilnacrm-app` (bot login

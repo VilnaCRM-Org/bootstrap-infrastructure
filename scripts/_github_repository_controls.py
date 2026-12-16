@@ -21,6 +21,13 @@ CENTRAL_RETIRED_STATUS_CHECKS = {
     "Destructive Diff Gate",
     "IAM Validation",
 }
+# Classic branch protection on the central main branch may still list these
+# checks; their producers were removed with the AWS workflows.
+CENTRAL_RETIRED_CLASSIC_CONTEXTS = CENTRAL_RETIRED_STATUS_CHECKS | {
+    "Preview Mode",
+    "Preview (Unprivileged)",
+    "IAM Validation (Unprivileged)",
+}
 
 REQUIRED_STATUS_CHECKS = (
     GOVERNANCE_PROMOTION_CONTEXT,

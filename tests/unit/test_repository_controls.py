@@ -378,11 +378,52 @@ def test_existing_weak_review_rules_are_hardened(monkeypatch):
         parameters[flag] = True
 
 
-def test_dry_run_no_longer_provisions_removed_command_environments(monkeypatch, capsys):
+SERVICE_COMMAND_ENVIRONMENTS = {
+    "test",
+    "test-preview",
+    "prod-preview",
+    "governance-preview",
+    "test-operator-preview",
+    "test-operator",
+    "test-operator-drift",
+    "prod-operator-preview",
+    "prod-operator",
+    "prod-operator-drift",
+    "test-governance-preview",
+    "test-governance",
+    "test-governance-drift",
+    "prod-governance-preview",
+    "prod-governance",
+    "prod-governance-drift",
+}
+
+
+def test_service_dry_run_keeps_protected_command_environments(monkeypatch, capsys):
     module = load_script_module(monkeypatch, "configure_github_repository_controls")
     monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
     monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
     module.configure("example/repo", "Kravalg", apply=False, promotion_app_id=12345)
+    payloads = json.loads(capsys.readouterr().out)
+    environments = payloads["additionalProtectedEnvironments"]
+    assert set(environments) == SERVICE_COMMAND_ENVIRONMENTS
+    for payload in environments.values():
+        assert payload["prevent_self_review"] is True
+        assert payload["reviewers"] == [{"type": "User", "id": REVIEWER_ID}]
+    assert SERVICE_COMMAND_ENVIRONMENTS < set(
+        payloads["protectedEnvironmentBranchPolicies"]
+    )
+
+
+def test_central_dry_run_retires_command_environments(monkeypatch, capsys):
+    module = load_script_module(monkeypatch, "configure_github_repository_controls")
+    monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
+    monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
+    module.configure(
+        "VilnaCRM-Org/bootstrap-infrastructure",
+        "Kravalg",
+        apply=False,
+        promotion_app_id=4840884,
+    )
     payloads = json.loads(capsys.readouterr().out)
     assert "additionalProtectedEnvironments" not in payloads
     assert set(payloads["protectedEnvironmentBranchPolicies"]) == {
@@ -390,6 +431,27 @@ def test_dry_run_no_longer_provisions_removed_command_environments(monkeypatch, 
         "operations-alert-reconcile",
         "governance",
     }
+
+
+def test_service_verify_only_reads_command_environments(monkeypatch):
+    module = load_script_module(monkeypatch, "configure_github_repository_controls")
+    read: list[str] = []
+
+    def blockers(repo, *, environment_name, reviewer_id, blocker_fn):
+        read.append(environment_name)
+        if environment_name == "test-preview":
+            return blocker_fn({}, reviewer_id)
+        return []
+
+    monkeypatch.setattr(module, "_environment_verification_blockers", blockers)
+    monkeypatch.setattr(module, "_evidence_environment_blockers", lambda repo: [])
+    monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
+    monkeypatch.setattr(module, "_ruleset_verification_blockers", lambda *a, **k: [])
+    with pytest.raises(RuntimeError, match="Command environment"):
+        module._verify_applied_controls(
+            "example/repo", REVIEWER_ID, promotion_app_id=12345
+        )
+    assert SERVICE_COMMAND_ENVIRONMENTS < set(read)
 
 
 def test_required_promotion_issuer_and_deployment_rules_are_preserved(monkeypatch):
@@ -793,6 +855,17 @@ def test_central_verify_only_requires_completed_migration(monkeypatch):
         "requiredStatusCheckContexts": ["Governance Promotion"]
     }
     with pytest.raises(RuntimeError, match="classic protection still requires"):
+        module._verify_applied_controls(
+            "VilnaCRM-Org/bootstrap-infrastructure",
+            REVIEWER_ID,
+            promotion_app_id=4840884,
+        )
+    classic["data"]["repository"]["ref"]["branchProtectionRule"] = {
+        "requiredStatusCheckContexts": ["Ruff", "Preview", "IAM Validation"]
+    }
+    with pytest.raises(
+        RuntimeError, match="retired checks: IAM Validation, Preview[.]"
+    ):
         module._verify_applied_controls(
             "VilnaCRM-Org/bootstrap-infrastructure",
             REVIEWER_ID,

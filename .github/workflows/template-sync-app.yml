@@ -5,10 +5,6 @@ on:
     - cron: '0 9 * * MON'
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   dispatch-guard:
     name: Dispatch Guard
@@ -20,6 +16,10 @@ jobs:
   repo-sync:
     needs: dispatch-guard
     if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    # Job-level concurrency: a dispatch the guard rejects never cancels a sync.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

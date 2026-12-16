@@ -76,11 +76,35 @@ __all__ = (
 )
 
 DEFAULT_PROD_REVIEWER = "Kravalg"
-# Central command environments (test, *-preview, operator/governance account
-# scopes) were consumed only by AWS workflows deleted on 2026-12-11 and are no
-# longer provisioned or verified.
+# Command environments stay protected in service repositories. The central
+# repository retired them with the AWS workflows deleted on 2026-12-11.
+SERVICE_COMMAND_ENVIRONMENTS = (
+    "test",
+    "test-preview",
+    "prod-preview",
+    "governance-preview",
+    "test-operator-preview",
+    "test-operator",
+    "test-operator-drift",
+    "prod-operator-preview",
+    "prod-operator",
+    "prod-operator-drift",
+    "test-governance-preview",
+    "test-governance",
+    "test-governance-drift",
+    "prod-governance-preview",
+    "prod-governance",
+    "prod-governance-drift",
+)
 SERVICE_PROTECTED_ENVIRONMENTS = ("test", "test-preview", "prod", "prod-preview")
 REVIEWED_SOURCE_ENVIRONMENTS = ("reviewed-source-publisher", "reviewed-pr-preview")
+
+
+def _command_environments(repo: str) -> tuple[str, ...]:
+    """Return the protected command environments the repository still needs."""
+    if repo == _repository_controls.CENTRAL_REPOSITORY:
+        return ()
+    return SERVICE_COMMAND_ENVIRONMENTS
 
 
 def _run_gh_api(
@@ -275,9 +299,21 @@ def _central_classic_blockers(repo: str) -> list[str]:
         ]
     )
     contexts = _classic_contexts(payload, repo)
+    blockers = []
     if _repository_controls.GOVERNANCE_PROMOTION_CONTEXT in contexts:
-        return ["Central classic protection still requires Governance Promotion."]
-    return []
+        blockers.append(
+            "Central classic protection still requires Governance Promotion."
+        )
+    retired = sorted(
+        set(contexts) & _repository_controls.CENTRAL_RETIRED_CLASSIC_CONTEXTS
+    )
+    if retired:
+        blockers.append(
+            "Central classic protection still requires retired checks: "
+            + ", ".join(retired)
+            + "."
+        )
+    return blockers
 
 
 def _classic_contexts(payload: Any, repo: str) -> list[str]:
@@ -327,9 +363,24 @@ def _verify_applied_controls(
         reviewer_id=reviewer_id,
         blocker_fn=_governance_environment_verification_blockers,
     )
+    command_blockers = []
+    for environment_name in _command_environments(repo):
+        command_blockers.extend(
+            _environment_verification_blockers(
+                repo,
+                environment_name=environment_name,
+                reviewer_id=reviewer_id,
+                blocker_fn=lambda payload, reviewer: (
+                    _protected_environment_verification_blockers(
+                        payload, reviewer, label="Command environment"
+                    )
+                ),
+            )
+        )
     blockers = [
         *_central_classic_blockers(repo),
         *_evidence_environment_blockers(repo),
+        *command_blockers,
         *_ruleset_verification_blockers(
             ruleset, promotion_app_id=promotion_app_id, repository=repo
         ),
@@ -634,10 +685,16 @@ def configure(
             ],
             input_payload=payloads["governanceEnvironment"],
         )
+        for name in _command_environments(repo):
+            _run_gh_api(
+                [f"repos/{repo}/environments/{name}", "--method", "PUT"],
+                input_payload=protected_reviewer_environment_payload(reviewer_id),
+            )
         for name in (
             "prod",
             OPERATIONS_ALERT_RECONCILE_ENVIRONMENT,
             GOVERNANCE_ENVIRONMENT,
+            *_command_environments(repo),
         ):
             _configure_main_branch_policy(f"repos/{repo}/environments/{name}")
         _configure_evidence_environment(repo)
@@ -662,9 +719,15 @@ def configure(
             "prod",
             OPERATIONS_ALERT_RECONCILE_ENVIRONMENT,
             GOVERNANCE_ENVIRONMENT,
+            *_command_environments(repo),
         )
     }
     payloads["promotionAppId"] = promotion_app_id
+    if _command_environments(repo):
+        payloads["additionalProtectedEnvironments"] = {
+            name: protected_reviewer_environment_payload(reviewer_id)
+            for name in _command_environments(repo)
+        }
     print(json.dumps(payloads, indent=2, sort_keys=True))
 
 

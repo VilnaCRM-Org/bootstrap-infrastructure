@@ -412,6 +412,8 @@ def _guarded_jobs(condition: str, needs: object = "dispatch-guard") -> dict:
         "always() && (needs.dispatch-guard.result == 'failure')",
         "always() && github.ref == 'needs.dispatch-guard.result == \\'success\\''",
         "always() && !(needs.dispatch-guard.result == 'success' && x)",
+        "ALWAYS() && x",
+        "Failure()",
     ],
 )
 def test_status_function_without_top_level_success_conjunct_fails(
@@ -430,6 +432,7 @@ def test_status_function_without_top_level_success_conjunct_fails(
         "always() && ((needs.dispatch-guard.result=='success') && x)",
         'success() && needs.dispatch-guard.result == "success" && y',
         "${{ always() && needs.dispatch-guard.result == 'success' }}",
+        "ALWAYS() && needs.dispatch-guard.result == 'success'",
     ],
 )
 def test_status_function_with_top_level_success_conjunct_passes(
@@ -494,6 +497,10 @@ def test_rerun_condition_in_nested_parentheses_passes(inventory: ModuleType) -> 
         "echo ${{ inputs['x'] }}",
         "echo ${{ toJSON(inputs) }}",
         "echo ${{ toJSON(github.event.inputs) }}",
+        "echo ${{ format('{0}', inputs.request) }}",
+        "echo ${{ format('}}', inputs.request) }}",
+        "echo ${{ format('{0}', \"}}\", INPUTS.request) }}",
+        "echo ${{ github.sha }} ${{ inputs.request }}",
     ],
 )
 def test_bracket_input_access_in_run_is_flagged(
@@ -510,6 +517,8 @@ def test_bracket_input_access_in_run_is_flagged(
         {"run": "echo ${{ steps.prepare_inputs.outputs.x }}", "env": {}},
         {"run": 'echo "$SHA"', "env": {"SHA": "${{ inputs.sha }}"}},
         {"run": "echo ${{ github.event['pull_request'].number }}"},
+        {"run": "echo ${{ format('{0}', github.sha) }} inputs"},
+        {"run": "echo ${{ github.sha"},
     ],
 )
 def test_env_and_unrelated_expressions_are_accepted(
