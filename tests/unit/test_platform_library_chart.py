@@ -167,7 +167,7 @@ def test_helm_commands_use_strict_lint_and_staged_consumer(
     ]
     assert lints[1][2:4] == ["--strict", str(consumer)]
     assert lints[1][-1].endswith("values/valid/minimal.yaml")
-    assert len(runner.helm_calls("template")) == 3 + 7
+    assert len(runner.helm_calls("template")) == 3 + 8
     assert runner.helm_calls("unittest") == [
         [str(out.resolve() / "tools/bin/helm"), "unittest", str(consumer)]
     ]
@@ -194,7 +194,7 @@ def test_kubeconform_uses_pinned_strict_arguments(
         "minimal.yaml",
         "no-serviceaccount.yaml",
     ]
-    assert set(kwargs["env"]) == {"PATH", "HOME"}
+    assert set(kwargs["env"]) - set(pv._PASSTHROUGH_ENV) == {"PATH", "HOME"}
     assert kwargs["check"] is False and kwargs["capture_output"] is True
 
 
@@ -205,7 +205,7 @@ def test_t16_every_helm_call_gets_exactly_the_isolated_environment(
     _, out = run(repo, runner)
     home = out.resolve() / "helm-home"
     helm_calls = [c for c in runner.calls if Path(c[0][0]).name == "helm"]
-    assert len(helm_calls) == 2 + 3 + 7 + 1
+    assert len(helm_calls) == 2 + 3 + 8 + 1
     for _, kwargs in helm_calls:
         env = kwargs["env"]
         assert set(env) == HELM_ENV_KEYS

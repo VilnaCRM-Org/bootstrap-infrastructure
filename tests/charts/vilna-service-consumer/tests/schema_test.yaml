@@ -52,3 +52,36 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/image/repository'"
+  - it: rejects a label value with a space (T6)
+    values:
+      - ../values/invalid/bad-label-value.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/commonLabels/team'"
+  - it: rejects a label value longer than 63 characters (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        team: a1234567890123456789012345678901234567890123456789012345678901bc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/commonLabels/team'"
+  - it: rejects a malformed label key (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "bad key": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'bad key'"
+  - it: rejects a malformed annotation key (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        "a/b/c": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'a/b/c'"

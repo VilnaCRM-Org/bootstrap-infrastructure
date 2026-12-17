@@ -91,3 +91,7 @@ order on this branch; an independent Opus reviewer checks the result.
 | S71-FR13 | D | D1 |
 | S71-NFR3 | A, C | A5, C2 |
 | S71-NFR6 | all | no credentials in any step |
+
+## Deferred to S7.2
+
+- T8 selectorLabels subset: once the Rollout exists, assert that `vilna-service.selectorLabels` is a subset of the pod template labels and equals `spec.selector.matchLabels` (accepted deferral, FR/NFR review of 11bbd3e).

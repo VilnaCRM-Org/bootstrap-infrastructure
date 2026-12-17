@@ -626,13 +626,33 @@ def test_kubeconform_run_is_bounded_by_a_timeout(tmp_path: Path) -> None:
     assert runner.calls[0]["timeout"] == pv.KUBECONFORM_TIMEOUT_SECONDS
 
 
-def test_kubeconform_gets_a_closed_environment(tmp_path: Path) -> None:
+def test_kubeconform_gets_a_closed_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in pv._PASSTHROUGH_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "do-not-pass")
     root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
     runner = FakeRunner()
     assert run_main(_kc_args(root, render, tools), runner=runner) == 0
     env = runner.calls[0]["env"]
     assert set(env) == {"PATH", "HOME"}
     assert env["HOME"] == str(tmp_path / "out" / "kubeconform-cache")
+
+
+def test_kubeconform_keeps_proxy_and_ca_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in pv._PASSTHROUGH_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.internal:3128")
+    monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/custom.pem")
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    runner = FakeRunner()
+    assert run_main(_kc_args(root, render, tools), runner=runner) == 0
+    env = runner.calls[0]["env"]
+    assert set(env) == {"PATH", "HOME", "HTTPS_PROXY", "SSL_CERT_FILE"}
+    assert env["HTTPS_PROXY"] == "http://proxy.internal:3128"
 
 
 def test_kubeconform_timeout_is_exit_3(

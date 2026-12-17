@@ -1118,9 +1118,23 @@ def run_bounded(
         raise ToolError(f"cannot run {name}: {exc}") from exc
 
 
+_PASSTHROUGH_ENV = (
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+
+
 def closed_env(home: Path) -> dict[str, str]:
-    """Return the closed {PATH, HOME} environment for a non-Helm tool."""
-    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+    """Return PATH, HOME and any proxy/CA settings for a downloading tool."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+    env.update({k: os.environ[k] for k in _PASSTHROUGH_ENV if k in os.environ})
+    return env
 
 
 def _render_env(

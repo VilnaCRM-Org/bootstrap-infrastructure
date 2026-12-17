@@ -34,8 +34,8 @@ Root and nested objects use `additionalProperties: false`. A typo such as
 | `image.repository` | string | yes | Registry path with no tag, for example `ghcr.io/vilnacrm-org/website`. |
 | `image.digest` | string | yes | `^sha256:[0-9a-f]{64}$` |
 | `image.tag` | string | no | `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` |
-| `commonLabels` | object | no | Values are strings. |
-| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings. |
+| `commonLabels` | object | no | Keys are Kubernetes qualified names; values are valid label values (at most 63 characters). |
+| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings with qualified-name keys. |
 | `global` | object | no | Injected by Helm. |
 
 The exact patterns live in `values.schema.json`. A key that a template uses must
@@ -97,9 +97,8 @@ the Rollout selector, that `selectorLabels` is a subset of `labels`.
 
 - A pod-level `automountServiceAccountToken` must not override `false` from the
   ServiceAccount. Add a helm-unittest case when a pod template exists.
-- `serviceAccount.annotations` accepts any string map. The cluster-side trust
+- `serviceAccount.annotations` values are any string. The cluster-side trust
   policy stays the real control, not this schema.
-- `commonLabels` values are not pattern-checked.
 
 ## Run the checks
 
@@ -116,7 +115,10 @@ library's `ci/` directory. Helm renders from that copy only.
 The helper downloads the pinned tools and checks their sha256 before it
 extracts them. It needs network access to `github.com` and `get.helm.sh`. Helm
 runs with its cache, config, data and plugin directories inside the output
-directory. It uses a closed environment and no shell.
+directory. It uses a closed environment and no shell. kubeconform gets only
+`PATH`, `HOME` and, when set, the proxy and CA variables (`HTTPS_PROXY`,
+`HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) it needs to fetch
+schemas.
 
 Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`
 and `render/` in the output directory and recreates them, so stale or planted

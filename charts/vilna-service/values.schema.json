@@ -3,7 +3,10 @@
   "title": "vilna-service values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["name", "image"],
+  "required": [
+    "name",
+    "image"
+  ],
   "properties": {
     "name": {
       "type": "string",
@@ -12,7 +15,10 @@
     "image": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["repository", "digest"],
+      "required": [
+        "repository",
+        "digest"
+      ],
       "properties": {
         "repository": {
           "type": "string",
@@ -30,19 +36,37 @@
     },
     "commonLabels": {
       "type": "object",
-      "additionalProperties": { "type": "string" }
+      "propertyNames": {
+        "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$",
+        "maxLength": 317
+      },
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^(([A-Za-z0-9][-A-Za-z0-9_.]{0,61})?[A-Za-z0-9])?$"
+      }
     },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "create": { "type": "boolean" },
+        "create": {
+          "type": "boolean"
+        },
         "annotations": {
           "type": "object",
-          "additionalProperties": { "type": "string" }
+          "propertyNames": {
+            "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$",
+            "maxLength": 317
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },
-    "global": { "type": "object" }
+    "global": {
+      "type": "object"
+    }
   }
 }
