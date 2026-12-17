@@ -203,6 +203,18 @@ def test_reviewed_pr276_exception_fails_back_on_revision_or_file_change(
         ("README.md", (), False, False, False),
         ("CHANGELOG.rst", (), False, False, False),
         ("pulumi/governance/README.md", (), False, False, False),
+        ("platform/versions.yaml", (), False, True, False),
+        ("charts/vilna-service/Chart.yaml", (), False, True, False),
+        ("spikes/contabo-provider/__main__.py", (), False, True, False),
+        ("scripts/platform_versions.py", (), False, True, False),
+        ("scripts/contabo_preapply_guard.py", (), False, True, False),
+        ("scripts/k8s_edge_harness.py", (), False, True, False),
+        (".github/workflows/platform-versions.yml", (), False, True, False),
+        (".github/workflows/contabo-provider-spike.yml", (), False, True, False),
+        (".github/workflows/k8s-edge.yml", (), False, True, False),
+        ("renovate.json", (), False, True, False),
+        (".github/renovate.json", (), False, True, False),
+        ("tests/k3d/edge-spike/backend.yaml", (), False, False, False),
     ],
 )
 def test_dependency_inventory(path, stacks, scaffold, execution, catalog) -> None:
@@ -325,6 +337,11 @@ def test_shared_rename_source_is_deduplicated_without_losing_destination() -> No
         "pulumi/other/Pulumi.prod.yaml",
         "docker-compose.extra/nested.yml",
         "nested/docker-compose.yml",
+        "scripts/nested/platform_versions.py",
+        "scripts/k8s_x/evil.py",
+        ".github/workflows/nested/k8s-x.yml",
+        "nested/renovate.json",
+        "Platform/versions.yaml",
     ],
 )
 def test_unknown_inputs_cannot_become_successful_empty_scopes(path) -> None:
