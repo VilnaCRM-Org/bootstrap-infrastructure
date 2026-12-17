@@ -27,7 +27,7 @@ Updated: 2026-12-18. Source: branch claude/s6-1-service-publish-5ab456 at 84a326
 - Local smoke 2026-12-18 (research.md): both acceptance paths reproduced against a disposable local registry; resources removed.
 
 ## Open items
-- AC1 against real GHCR deferred to first adoption (S16.2).
+- AC1 against real GHCR deferred to the first real main push (S24.2, then S16.2).
 
 Generated ledger state is never committed.
 
@@ -54,9 +54,9 @@ Generated ledger state is never committed.
 | Fork/non-main and bad-path negatives | SP-FR1/5 | contract tests (static/unit) | PASSED (static) |
 | Pin schema, PV014, scopes | SP-FR10-12 | platform_versions ci exit 0; 722 tests passed | PASSED |
 | All CI checks | SP-NFR1/2/6 | 32/32 pass on 56967fc | PASSED |
-| Real ghcr.io/vilnacrm-org/<svc>@sha256 from a service main push | AC1 real | none (no service adoption yet) | BLOCKED, deferred to S16.2 |
+| Real ghcr.io/vilnacrm-org/<svc>@sha256 from a service main push | AC1 real | none (no service adoption yet) | BLOCKED, deferred to S24.2, then S16.2 |
 
-QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: first service adoption, S16.2); all other cases PASSED.
+QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: first real main push, S24.2 then S16.2); all other cases PASSED.
 
 ## Final review gate (owner protocol, max 5 iterations)
 
@@ -64,5 +64,6 @@ QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: 
 | --- | --- | --- | --- | --- |
 | 1 | 6f5de5e24bbe3989c8b533d275708e7043d04d85 | PASS (first pass BLOCKED on evidence access only; re-run with captured `gh` evidence: self-test run 50163744913 green, 32/32 checks pass, `56967fc..6f5de5e` docs-only) | PASS: 0 correctness findings, 3 nits | Inputs doc now lists the leading-`-` segment rule; PV014 row moved after PV013. Nit 3 (PV014 says "missing" for a non-string pin such as `0.40`) skipped: fails closed, and every current pin is a string. |
 | 2 | afe9b49e1ee3ca10ac71d049a91bfc4b3dfc9c00 | BLOCKED only on S6.1 AC1 / SP-FR5 positive (real GHCR main push cannot run before merge); all other rows PASS with live CI (self-test run 50167555417, 32/32 checks). F2: deferral named S16.2, whose ACs do not check architectures or SBOM. F3: PRD SP-FR1 omitted the `-` segment rule. | PASS: 0 correctness findings, 1 nit (PV014 non-string message, skipped) | F2: AC1 follow-up re-pointed to S24.2 (this repository, workflow test repository run, both manifests under one digest), then S16.2, in prd, readiness, brief, epics-stories and docs/service-publish.md. F3: SP-FR1 negative case lists the `-` segment rule. Planning artifacts changed in wording only (deferral target, one negative case); scope and acceptance unchanged. AC1 escalated to the coordinating session for a decision. |
+| 3 | 40ef20a3b03780001cc9f2413afb9d3c8348981e | PASS: AC1 accepted on registry-substitution evidence (self-test run 50171126320 calls service-publish.yml with target local; (a) push by digest, (b) amd64+arm64 index, (c) SPDX SBOM + SLSA provenance per platform, (d) arm64-only failure pushes nothing, all proven; 32/32 checks). Literal GHCR main push: BLOCKED (external), follow-up S24.2 then S16.2, per coordinator decision. | PASS: 0 correctness findings, 1 nit (PV014 non-string message, skipped) | F4: run-summary lines 30, 57, 59 re-pointed to S24.2 then S16.2. Both reviews pass; loop stops. |
 
 AC1 on real GHCR stays open until the first real main push (S24.2, then S16.2). The PR body says "Refs #436", so the merge does not close #436.
