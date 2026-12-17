@@ -384,7 +384,9 @@ def _logical_commands(run: str) -> list[str]:
 
 
 PULUMI_RUN = re.compile(r"^pulumi\b.*\s(preview|up)(\s|$)")
-CONFIG_FILE_FLAG = '--config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"'
+CONFIG_FILE_FLAG = (
+    '--config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"'
+)
 
 
 def test_every_pulumi_preview_and_up_selects_the_same_config_file() -> None:

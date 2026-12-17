@@ -141,8 +141,9 @@ the repository and never in CI:
 
 1. The state-backend passphrase (prerequisite 3).
 2. An offline `pulumi stack export` of the bootstrap stack. Take it right
-   after `make state-backend-migrate` (and again after every later bootstrap
-   apply). Without `--show-secrets` the export holds secrets only as
+   after `make state-backend-migrate`. Later bootstrap applies run on the R2
+   backend, so a later export must use that backend (log in with the derived
+   R2 keys) instead of the local one. Without `--show-secrets` the export holds secrets only as
    ciphertext under the state-backend passphrase:
 
    ```bash
@@ -152,7 +153,12 @@ the repository and never in CI:
    ```
 
    Move `state-backend-export.json` into the offline store, then delete the
-   local copy and `~/.pulumi-bootstrap`. The export command reads only the
+   local copy and the stack files under `~/.pulumi-bootstrap`, but **keep
+   `~/.pulumi-bootstrap/migrated-to-r2`**: that marker stops a repeated
+   `make state-backend-init` and `up` from creating a second bootstrap stack
+   whose apply would overwrite the organization secret
+   `PULUMI_CONFIG_PASSPHRASE`. If the marker is ever lost, do not run `init`;
+   restore from the offline export instead. The export command reads only the
    local backend; set `PULUMI_CONFIG_PASSPHRASE` only if Pulumi asks for it.
 
 `contabo-state-backup.yml` keeps daily encrypted exports of `test` and `prod`
@@ -166,7 +172,9 @@ the stored passphrase.
 
 Nothing rotates the scoped R2 token on its own. The token is
 `protect=True`, so rotation is **unprotect, then replace**, previewed first,
-as a reviewed operator change against the R2-backed stack `state`:
+as a reviewed operator change against the R2-backed stack `state`. Use a
+separate, short-lived R2 credential for that session, because replacing the
+token deletes the token whose derived keys the state backend is using:
 
 1. Seed a fresh Cloudflare bootstrap token (prerequisite 2).
 2. `pulumi state unprotect` the token's URN in stack `state`.
