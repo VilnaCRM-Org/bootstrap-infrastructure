@@ -1,0 +1,16 @@
+schema_version: 1
+addons:
+  fixture-echo:
+    fixture: true
+    chart:
+      name: fixture-echo
+      source: local
+      path: tests/fixtures/platform/charts/fixture-echo
+      version: v1
+      digest: sha256:e8fe2f8976787f351b1826e055c30cb76a7156d720ab1b976a1617b9e81cf143
+    released: 2026-11-02
+    adopted: 2026-11-20
+    images:
+      - name: ghcr.io/vilnacrm-org/fixture-echo
+        tag: 1.0.0
+        digest: sha256:f19d7c07896f404c0a7fba6e52dc41866f69f542c00cac4c52fc9ec902b66983

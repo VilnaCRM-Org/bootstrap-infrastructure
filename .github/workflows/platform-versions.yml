@@ -1,0 +1,121 @@
+name: Platform Versions
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate pins and render diff
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      diff_ready: ${{ steps.summary.outputs.diff_ready }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Check out the base revision
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .artifacts/platform-base
+          persist-credentials: false
+
+      - name: Start development environment
+        run: make start
+
+      - name: Validate platform pins
+        env:
+          PLATFORM_VERSIONS_BASE_ROOT: ${{ github.event_name == 'pull_request' && '.artifacts/platform-base' || '' }}
+        run: make test-platform-versions
+
+      - name: Publish job summary
+        id: summary
+        if: always()
+        run: |
+          out=.artifacts/platform-versions
+          if [ -f "${out}/diff.md" ]; then
+            cat "${out}/diff.md" >> "${GITHUB_STEP_SUMMARY}"
+            echo "diff_ready=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "diff_ready=false" >> "${GITHUB_OUTPUT}"
+          fi
+          if [ -f "${out}/report.json" ]; then
+            jq -r '(.findings // [])[] | "- <code>\(.rule | @html)</code> \(.file | @html) \(.message | @html)"' \
+              "${out}/report.json" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Upload diff artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-versions-diff
+          path: |
+            .artifacts/platform-versions/diff.md
+            .artifacts/platform-versions/report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  comment:
+    name: Comment rendered diff
+    needs: validate
+    if: >-
+      always()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.validate.outputs.diff_ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MARKER: "<!-- platform-versions-diff -->"
+    steps:
+      - name: Download diff artifact
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: platform-versions-diff
+          path: platform-versions-diff
+
+      - name: Upsert pull request comment
+        run: |
+          set -euo pipefail
+          [[ "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "invalid PR number" >&2; exit 1; }
+          [[ "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid head SHA" >&2; exit 1; }
+          jq -n \
+            --rawfile diff platform-versions-diff/diff.md \
+            --arg marker "${MARKER}" \
+            --arg sha "${HEAD_SHA}" \
+            '{body: (($marker + "\nRendered from the merge result of head `" + $sha + "` onto base.\n\n" + $diff)[0:60000])}' \
+            > comment.json
+          existing="$(
+            gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
+              | jq -s --arg marker "${MARKER}" \
+                '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))] | first | .id // empty'
+          )"
+          if [ -n "${existing}" ]; then
+            [[ "${existing}" =~ ^[0-9]+$ ]] || { echo "invalid comment id" >&2; exit 1; }
+            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" --input comment.json
+          else
+            gh api --method POST "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --input comment.json
+          fi

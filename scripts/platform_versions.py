@@ -1,0 +1,1606 @@
+#!/usr/bin/env python3
+"""Validate platform/versions.yaml pins and diff rendered add-on output."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import difflib
+import hashlib
+import http.client
+import io
+import json
+import os
+import re
+import subprocess  # nosec B404
+import sys
+import tarfile
+import urllib.request
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+MINIMUM_RELEASE_AGE_DAYS = 14
+SCHEMA_VERSION = 1
+MAX_YAML_BYTES = 1024 * 1024
+MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
+MAX_MEMBER_BYTES = 256 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 60
+HELM_TIMEOUT_SECONDS = 120
+KUBECONFORM_TIMEOUT_SECONDS = 300
+MAX_DIFF_CHARS = 60_000
+MAX_TABLE_ROWS = 100
+ENVIRONMENTS = ("test", "prod")
+ARCHES = ("linux-amd64", "linux-arm64")
+TOOL_NAMES = ("helm", "kubeconform")
+SOURCES = ("local", "helm", "oci")
+FLOATING_TAGS = frozenset(
+    {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
+)
+PINS_PATH = "platform/versions.yaml"
+FIXTURE_PINS_PATH = "tests/fixtures/platform/versions.yaml"
+FIXTURE_POLICY_DIR = "tests/fixtures/platform/policy"
+RENOVATE_CONFIG_PATH = ".github/renovate.json"
+DEFAULT_OUTPUT_DIR = ".artifacts/platform-versions"
+REDACTED = "<redacted>"
+RENOVATE_GROUP_PREFIX = "platform addon "
+
+_CHART_VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+_IMAGE_TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?")
+_TOOL_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_KUBERNETES_VERSION = re.compile(r"1\.[0-9]+\.[0-9]+")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_ADDON_KEY = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+_SCHEMA_LOCATION = re.compile(
+    r"https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/"
+    r"[0-9a-f]{40}/(?P<suffix>[A-Za-z0-9._{}/-]+)"
+)
+_FIXTURE_NAME = re.compile(r"(PV[0-9]{3})-[A-Za-z0-9-]+\.yaml")
+_RENOVATE_UNSUPPORTED = re.compile(r"(?<!\\)\(\?(?!:|<[A-Za-z_][A-Za-z0-9_]*>)")
+_RENOVATE_NAMED_GROUP = re.compile(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>")
+_YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
+_CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
+_CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
+
+_TOOL_URLS = {
+    "helm": (
+        "https://get.helm.sh/helm-v{version}-{arch}.tar.gz",
+        "{arch}/helm",
+    ),
+    "kubeconform": (
+        "https://github.com/yannh/kubeconform/releases/download/"
+        "v{version}/kubeconform-{arch}.tar.gz",
+        "kubeconform",
+    ),
+}
+_MACHINE_ARCH = {
+    "x86_64": "linux-amd64",
+    "amd64": "linux-amd64",
+    "aarch64": "linux-arm64",
+    "arm64": "linux-arm64",
+}
+_SCHEMA_TOOL = {
+    "version": None,
+    "released": None,
+    "adopted": None,
+    "sha256": dict,
+}
+_SCHEMA_KUBECONFORM = {"kubernetes_version": None, "schema_location": None}
+_SCHEMA_ADDON = {"chart": dict, "released": None, "adopted": None, "images": list}
+_SCHEMA_CHART = {"name": str, "source": str, "version": None}
+_SCHEMA_CHART_OPTIONAL = {"digest": None, "repository": str, "path": str}
+_SCHEMA_IMAGE = {"name": str, "tag": None}
+_SOURCE_REQUIRES = {"local": "path", "helm": "repository", "oci": "repository"}
+
+Runner = Callable[..., Any]
+Opener = Callable[[str, int], bytes]
+Clock = Callable[[], dt.date]
+
+
+class UsageError(Exception):
+    """Usage or input error (exit code 2)."""
+
+
+class ToolError(Exception):
+    """Tool download, integrity or execution error (exit code 3)."""
+
+
+class PinSyntaxError(Exception):
+    """A pin file uses YAML that the loader refuses."""
+
+
+class DuplicateKeyError(PinSyntaxError):
+    """A YAML mapping repeated a key."""
+
+    def __init__(self, key: str, line: int) -> None:
+        super().__init__(f"duplicate key {key} at line {line}")
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One policy finding, printed as ``PVnnn <file> <yaml.path>: <message>``."""
+
+    rule: str
+    file: str
+    path: str
+    message: str
+
+    def render(self) -> str:
+        """Return the stderr line for this finding."""
+        return f"{self.rule} {self.file} {self.path}: {self.message}"
+
+
+@dataclass(frozen=True)
+class Context:
+    """Per-file validation settings."""
+
+    file: str
+    today: dt.date
+    root: Path
+    fixture_mode: bool
+
+
+@dataclass(frozen=True)
+class Deps:
+    """Injectable side effects."""
+
+    clock: Clock
+    runner: Runner
+    opener: Opener
+
+
+@dataclass
+class Report:
+    """Collected ``ci`` findings and stage counts."""
+
+    findings: list[Finding] = field(default_factory=list)
+    stages: list[dict[str, Any]] = field(default_factory=list)
+    error: str | None = None
+
+    def add(self, stage: str, found: Sequence[Finding]) -> None:
+        """Record one stage's findings."""
+        self.findings.extend(found)
+        self.stages.append({"stage": stage, "findings": len(found)})
+
+    def exit_code(self) -> int:
+        """Return 3 on a tool error, 1 on findings, otherwise 0."""
+        if self.error is not None:
+            return 3
+        return 1 if self.findings else 0
+
+    def to_json(self) -> str:
+        """Serialise the report deterministically."""
+        payload = {
+            "exit_code": self.exit_code(),
+            "error": self.error,
+            "stages": self.stages,
+            "findings": [asdict(item) for item in self.findings],
+        }
+        return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
+def _utc_today() -> dt.date:
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
+def _run_tool(
+    command: list[str],
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    check: bool = False,
+    capture_output: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """Run a pinned tool binary in text mode with a hard timeout."""
+    return subprocess.run(  # nosec B603
+        command,
+        env=env,
+        check=check,
+        capture_output=capture_output,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _machine() -> str:
+    return os.uname().machine
+
+
+def _https_open(url: str, timeout: int) -> bytes:
+    """Download an https URL with a timeout and a size cap."""
+    if not url.startswith("https://"):
+        raise ToolError(f"refusing non-https URL: {url}")
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:  # nosec B310
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except (OSError, http.client.HTTPException) as exc:
+        raise ToolError(f"download failed for {url}: {exc}") from exc
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise ToolError(f"download exceeds {MAX_DOWNLOAD_BYTES} bytes: {url}")
+    return data
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader that rejects duplicate keys, anchors, aliases and complex keys."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        event = self.peek_event()
+        if event.anchor is not None:
+            line = event.start_mark.line + 1
+            message = f"YAML anchors and aliases are not allowed (line {line})"
+            raise PinSyntaxError(message)
+        return super().compose_node(parent, index)
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        seen: set[str] = set()
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                line = key_node.start_mark.line + 1
+                raise PinSyntaxError(f"non-scalar mapping key at line {line}")
+            marker = repr(self.construct_object(key_node, deep=True))
+            if marker in seen:
+                raise DuplicateKeyError(marker, key_node.start_mark.line + 1)
+            seen.add(marker)
+        return super().construct_mapping(node, deep=deep)
+
+
+def _read_bounded(path: Path) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_YAML_BYTES + 1)
+    except OSError as exc:
+        raise UsageError(f"cannot read {path}: {exc}") from exc
+    if len(raw) > MAX_YAML_BYTES:
+        raise UsageError(f"{path} is larger than {MAX_YAML_BYTES} bytes")
+    return raw
+
+
+def _load_document(path: Path) -> Any:
+    raw = _read_bounded(path)
+    try:
+        return yaml.load(raw, Loader=_StrictLoader)  # nosec B506
+    except yaml.YAMLError as exc:
+        raise UsageError(f"{path}: invalid YAML: {exc}") from exc
+
+
+def load_pins(path: Path, label: str) -> tuple[Any, list[Finding]]:
+    """Load a pin file; a duplicate key is PV011, other refused YAML is PV001."""
+    try:
+        return _load_document(path), []
+    except DuplicateKeyError as exc:
+        return None, [Finding("PV011", label, "", str(exc))]
+    except PinSyntaxError as exc:
+        return None, [Finding("PV001", label, "", str(exc))]
+
+
+def _as_map(value: Any) -> dict[Any, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _join(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+def _finding(ctx: Context, rule: str, path: str, message: str) -> Finding:
+    return Finding(rule, ctx.file, path, message)
+
+
+def _check_keys(
+    ctx: Context,
+    path: str,
+    node: Any,
+    required: Mapping[str, Any],
+    optional: Mapping[str, Any],
+) -> list[Finding]:
+    """PV001: required keys, no unknown keys, simple types."""
+    if not isinstance(node, dict):
+        return [_finding(ctx, "PV001", path, "must be a mapping")]
+    allowed = {**required, **optional}
+    findings = [
+        _finding(ctx, "PV001", path, f"unknown key {key!r}")
+        for key in node
+        if key not in allowed
+    ]
+    for key, expected in allowed.items():
+        if key in node and expected is not None:
+            if not isinstance(node[key], expected):
+                message = f"must be of type {expected.__name__}"
+                findings.append(_finding(ctx, "PV001", _join(path, key), message))
+    findings.extend(
+        _finding(ctx, "PV001", _join(path, key), "required key is missing")
+        for key in required
+        if key not in node
+    )
+    return findings
+
+
+def _check_root(ctx: Context, data: Any) -> list[Finding]:
+    required: dict[str, Any] = {"schema_version": None, "addons": dict}
+    optional: dict[str, Any] = {"tools": dict}
+    findings = _check_keys(ctx, "", data, required, optional)
+    root = _as_map(data)
+    version = root.get("schema_version")
+    if "schema_version" in root and (
+        type(version) is not int or version != SCHEMA_VERSION
+    ):
+        message = f"schema_version must be {SCHEMA_VERSION}"
+        findings.append(_finding(ctx, "PV001", "schema_version", message))
+    if not ctx.fixture_mode and isinstance(data, dict) and "tools" not in data:
+        findings.append(_finding(ctx, "PV001", "tools", "required key is missing"))
+    return findings
+
+
+def _check_dates(ctx: Context, path: str, entry: Mapping[Any, Any]) -> list[Finding]:
+    """PV006 (real dates, ordering, not future) and PV007 (14-day age)."""
+    names = ("released", "adopted")
+    values = {name: entry[name] for name in names if name in entry}
+    invalid = [
+        _finding(ctx, "PV006", _join(path, name), "must be a YYYY-MM-DD date")
+        for name, value in values.items()
+        if type(value) is not dt.date
+    ]
+    if invalid or len(values) < len(names):
+        return invalid
+    released, adopted = values["released"], values["adopted"]
+    if released > adopted:
+        message = "released is after adopted"
+        return [_finding(ctx, "PV006", _join(path, "released"), message)]
+    if adopted > ctx.today:
+        message = f"adopted is in the future (today is {ctx.today.isoformat()} UTC)"
+        return [_finding(ctx, "PV006", _join(path, "adopted"), message)]
+    age = (adopted - released).days
+    if age < MINIMUM_RELEASE_AGE_DAYS:
+        message = f"age is {age} days; at least {MINIMUM_RELEASE_AGE_DAYS} required"
+        return [_finding(ctx, "PV007", _join(path, "adopted"), message)]
+    return []
+
+
+def _tool_version_ok(name: str, version: Any) -> bool:
+    if not isinstance(version, str) or not _TOOL_VERSION.fullmatch(version):
+        return False
+    return name != "helm" or version.startswith("3.")
+
+
+def _schema_location_ok(location: Any) -> bool:
+    match = _SCHEMA_LOCATION.fullmatch(location) if isinstance(location, str) else None
+    return match is not None and ".." not in match["suffix"].split("/")
+
+
+def _kubeconform_findings(
+    ctx: Context, path: str, tool: Mapping[Any, Any]
+) -> list[Finding]:
+    findings = []
+    version = tool.get("kubernetes_version")
+    if "kubernetes_version" in tool and not (
+        isinstance(version, str) and _KUBERNETES_VERSION.fullmatch(version)
+    ):
+        message = "kubernetes_version must look like 1.NN.0"
+        findings.append(
+            _finding(ctx, "PV030", _join(path, "kubernetes_version"), message)
+        )
+    if "schema_location" in tool and not _schema_location_ok(tool["schema_location"]):
+        message = (
+            "schema_location must be bound to a 40-hex kubernetes-json-schema commit "
+            "with a suffix of [A-Za-z0-9._{}/-] and no '..' segment"
+        )
+        findings.append(_finding(ctx, "PV030", _join(path, "schema_location"), message))
+    return findings
+
+
+def _sha256_findings(ctx: Context, path: str, tool: Mapping[Any, Any]) -> list[Finding]:
+    findings = []
+    shas = _as_map(tool.get("sha256"))
+    for arch in ARCHES if "sha256" in tool else ():
+        value = shas.get(arch)
+        if not (isinstance(value, str) and _SHA256_HEX.fullmatch(value)):
+            message = "sha256 must be 64 lowercase hex characters"
+            findings.append(_finding(ctx, "PV030", f"{path}.sha256.{arch}", message))
+    findings.extend(
+        _finding(ctx, "PV030", f"{path}.sha256.{arch}", "unsupported architecture key")
+        for arch in shas
+        if arch not in ARCHES
+    )
+    return findings
+
+
+def _tool_findings(ctx: Context, name: str, tool: Mapping[Any, Any]) -> list[Finding]:
+    path = f"tools.{name}"
+    findings = []
+    if "version" in tool and not _tool_version_ok(name, tool["version"]):
+        suffix = " on major 3" if name == "helm" else ""
+        message = f"version must be an exact MAJOR.MINOR.PATCH{suffix}"
+        findings.append(_finding(ctx, "PV030", _join(path, "version"), message))
+    findings.extend(_sha256_findings(ctx, path, tool))
+    if name == "kubeconform":
+        findings.extend(_kubeconform_findings(ctx, path, tool))
+    return findings
+
+
+def _check_tools(ctx: Context, tools: Any) -> list[Finding]:
+    required = {name: dict for name in TOOL_NAMES}
+    findings = _check_keys(ctx, "tools", tools, required, {})
+    for name in TOOL_NAMES:
+        tool = _as_map(_as_map(tools).get(name))
+        path = f"tools.{name}"
+        schema = {
+            **_SCHEMA_TOOL,
+            **(_SCHEMA_KUBECONFORM if name == "kubeconform" else {}),
+        }
+        if tool:
+            findings.extend(_check_keys(ctx, path, tool, schema, {}))
+        findings.extend(_tool_findings(ctx, name, tool))
+        findings.extend(_check_dates(ctx, path, tool))
+    return findings
+
+
+def _check_chart_schema(
+    ctx: Context, path: str, chart: Mapping[Any, Any]
+) -> list[Finding]:
+    findings = _check_keys(ctx, path, chart, _SCHEMA_CHART, _SCHEMA_CHART_OPTIONAL)
+    source = chart.get("source")
+    if not isinstance(source, str):
+        return findings
+    if source not in SOURCES:
+        message = f"source must be one of {', '.join(SOURCES)}"
+        findings.append(_finding(ctx, "PV001", _join(path, "source"), message))
+        return findings
+    needed = _SOURCE_REQUIRES[source]
+    if needed not in chart:
+        message = f"required for source {source}"
+        findings.append(_finding(ctx, "PV001", _join(path, needed), message))
+    return findings
+
+
+def _check_addon_schema(ctx: Context, path: str, addon: Any) -> list[Finding]:
+    findings = _check_keys(ctx, path, addon, _SCHEMA_ADDON, {"fixture": bool})
+    chart = _as_map(addon).get("chart")
+    if isinstance(chart, dict):
+        findings.extend(_check_chart_schema(ctx, _join(path, "chart"), chart))
+    for index, image in enumerate(_as_list(_as_map(addon).get("images"))):
+        image_path = f"{path}.images[{index}]"
+        findings.extend(
+            _check_keys(ctx, image_path, image, _SCHEMA_IMAGE, {"digest": None})
+        )
+    return findings
+
+
+def _digest_findings(
+    ctx: Context, path: str, owner: Mapping[Any, Any]
+) -> list[Finding]:
+    """PV005: a digest is present and is lowercase sha256."""
+    value = owner.get("digest")
+    if isinstance(value, str) and _DIGEST.fullmatch(value):
+        return []
+    state = "missing" if "digest" not in owner else "malformed"
+    message = f"digest is {state}; expected sha256:<64 lowercase hex>"
+    return [_finding(ctx, "PV005", _join(path, "digest"), message)]
+
+
+def _tree_digest(chart_dir: Path) -> str:
+    """Deterministic sha256 over a chart directory tree."""
+    entries = []
+    for item in chart_dir.rglob("*"):
+        if item.is_symlink():
+            raise UsageError(f"{item}: symlinks are not allowed in a pinned chart")
+        if item.is_file() and item.name != ".DS_Store":
+            entries.append((item.relative_to(chart_dir).as_posix(), item))
+    manifest = "".join(
+        f"{rel}\0{hashlib.sha256(item.read_bytes()).hexdigest()}\n"
+        for rel, item in sorted(entries)
+    )
+    return "sha256:" + hashlib.sha256(manifest.encode("utf-8")).hexdigest()
+
+
+def _local_chart_dir(root: Path, chart: Mapping[Any, Any]) -> tuple[Path | None, str]:
+    raw = chart.get("path")
+    if not isinstance(raw, str) or not raw:
+        return None, "path must be a non-empty string"
+    if Path(raw).is_absolute():
+        return None, "path must be relative to the repository root"
+    resolved_root = root.resolve()
+    resolved = (resolved_root / raw).resolve()
+    if not resolved.is_relative_to(resolved_root):
+        return None, "path escapes the repository root"
+    if not resolved.is_dir():
+        return None, "path is not a directory"
+    return resolved, ""
+
+
+def _local_findings(ctx: Context, path: str, chart: Mapping[Any, Any]) -> list[Finding]:
+    """PV010 path containment and PV008 tree digest for local charts."""
+    if chart.get("source") != "local" or "path" not in chart:
+        return []
+    chart_dir, problem = _local_chart_dir(ctx.root, chart)
+    path_key = _join(_join(path, "chart"), "path")
+    if chart_dir is None:
+        return [_finding(ctx, "PV010", path_key, problem)]
+    digest = chart.get("digest")
+    if not (isinstance(digest, str) and _DIGEST.fullmatch(digest)):
+        return []
+    expected = _tree_digest(chart_dir)
+    if digest != expected:
+        message = f"digest does not match the chart tree; expected {expected}"
+        return [_finding(ctx, "PV008", _join(_join(path, "chart"), "digest"), message)]
+    return []
+
+
+def _fixture_findings(
+    ctx: Context, path: str, addon: Mapping[Any, Any]
+) -> list[Finding]:
+    if ctx.fixture_mode and addon.get("fixture") is not True:
+        message = "entries in a fixture pin file must set fixture: true"
+        return [_finding(ctx, "PV010", path, message)]
+    if not ctx.fixture_mode and "fixture" in addon:
+        message = "fixture entries are forbidden in the real pin file"
+        return [_finding(ctx, "PV010", _join(path, "fixture"), message)]
+    return []
+
+
+def _chart_findings(ctx: Context, path: str, chart: Mapping[Any, Any]) -> list[Finding]:
+    chart_path = _join(path, "chart")
+    findings = []
+    version = chart.get("version")
+    if "version" in chart and not (
+        isinstance(version, str) and _CHART_VERSION.fullmatch(version)
+    ):
+        message = f"chart version {version!r} is not an exact MAJOR.MINOR.PATCH"
+        findings.append(_finding(ctx, "PV003", _join(chart_path, "version"), message))
+    findings.extend(_digest_findings(ctx, chart_path, chart))
+    findings.extend(_local_findings(ctx, path, chart))
+    return findings
+
+
+def _image_tag_findings(ctx: Context, path: str, tag: Any) -> list[Finding]:
+    if isinstance(tag, str) and tag.lower() in FLOATING_TAGS:
+        return [_finding(ctx, "PV004", path, f"floating image tag {tag!r}")]
+    if isinstance(tag, str) and _IMAGE_TAG.fullmatch(tag):
+        return []
+    message = f"image tag {tag!r} is not an exact MAJOR.MINOR.PATCH[-suffix]"
+    return [_finding(ctx, "PV004", path, message)]
+
+
+def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[Finding]:
+    findings = []
+    names: list[str] = []
+    for index, image in enumerate(_as_list(addon.get("images"))):
+        if not isinstance(image, dict):
+            continue
+        image_path = f"{path}.images[{index}]"
+        if "tag" in image:
+            findings.extend(
+                _image_tag_findings(ctx, _join(image_path, "tag"), image["tag"])
+            )
+        findings.extend(_digest_findings(ctx, image_path, image))
+        if isinstance(image.get("name"), str):
+            names.append(image["name"])
+    findings.extend(
+        _finding(ctx, "PV011", _join(path, "images"), f"duplicate image name {name!r}")
+        for name in sorted({name for name in names if names.count(name) > 1})
+    )
+    return findings
+
+
+def _image_index(addon: Mapping[Any, Any]) -> dict[str, Mapping[Any, Any]]:
+    return {
+        image["name"]: image
+        for image in _as_list(addon.get("images"))
+        if isinstance(image, dict) and isinstance(image.get("name"), str)
+    }
+
+
+def _chart_bump_findings(
+    ctx: Context, path: str, head: Mapping[Any, Any], base: Mapping[Any, Any]
+) -> list[Finding]:
+    head_chart, base_chart = _as_map(head.get("chart")), _as_map(base.get("chart"))
+    if head_chart.get("version") == base_chart.get("version"):
+        return []
+    fields = (
+        ("chart.digest", head_chart.get("digest"), base_chart.get("digest")),
+        ("released", head.get("released"), base.get("released")),
+        ("adopted", head.get("adopted"), base.get("adopted")),
+    )
+    return [
+        _finding(ctx, "PV009", path, f"chart version changed but {name} did not")
+        for name, new, old in fields
+        if new is not None and new == old
+    ]
+
+
+def _image_bump_findings(
+    ctx: Context, path: str, head: Mapping[Any, Any], base: Mapping[Any, Any]
+) -> list[Finding]:
+    base_images = _image_index(base)
+    findings = []
+    for name, image in _image_index(head).items():
+        old = base_images.get(name)
+        if old is None or old.get("tag") == image.get("tag"):
+            continue
+        if image.get("digest") is not None and image.get("digest") == old.get("digest"):
+            message = f"image {name!r} tag changed but digest did not"
+            findings.append(_finding(ctx, "PV009", path, message))
+    return findings
+
+
+def _check_addon(
+    ctx: Context, key: Any, addon: Any, base: Mapping[Any, Any] | None
+) -> list[Finding]:
+    path = f"addons.{key}"
+    findings = _check_addon_schema(ctx, path, addon)
+    if not (isinstance(key, str) and _ADDON_KEY.fullmatch(key)):
+        message = "add-on key must be a DNS label (lowercase, digits, '-', max 63)"
+        findings.append(_finding(ctx, "PV002", path, message))
+    if not isinstance(addon, dict):
+        return findings
+    entry = addon
+    if isinstance(entry.get("chart"), dict):
+        findings.extend(_chart_findings(ctx, path, entry["chart"]))
+    findings.extend(_image_findings(ctx, path, entry))
+    findings.extend(_check_dates(ctx, path, entry))
+    findings.extend(_fixture_findings(ctx, path, entry))
+    if base is not None:
+        findings.extend(_chart_bump_findings(ctx, path, entry, base))
+        findings.extend(_image_bump_findings(ctx, path, entry, base))
+    return findings
+
+
+def check_document(ctx: Context, data: Any, base: Any) -> list[Finding]:
+    """Run PV001-PV011 and PV030 on a loaded pin document."""
+    findings = _check_root(ctx, data)
+    if not isinstance(data, dict):
+        return findings
+    if "tools" in data:
+        findings.extend(_check_tools(ctx, data["tools"]))
+    base_addons = _as_map(_as_map(base).get("addons")) if base is not None else {}
+    for key, addon in _as_map(data.get("addons")).items():
+        base_addon = (
+            base_addons.get(key) if isinstance(base_addons.get(key), dict) else None
+        )
+        findings.extend(_check_addon(ctx, key, addon, base_addon))
+    return findings
+
+
+def _load_base(path: str | None) -> Any:
+    if path is None or not Path(path).is_file():
+        return None
+    try:
+        return _load_document(Path(path))
+    except PinSyntaxError as exc:
+        raise UsageError(f"{path}: {exc}") from exc
+
+
+def _restrict_codes(findings: Sequence[Finding]) -> set[str]:
+    return {item.rule for item in findings}
+
+
+def run_check(
+    pins: Path,
+    *,
+    root: Path,
+    deps: Deps,
+    base: str | None = None,
+    fixture_mode: bool = False,
+    renovate_config: str | None = None,
+    label: str | None = None,
+) -> list[Finding]:
+    """Check one pin file and return its findings."""
+    file_label = label or str(pins)
+    data, findings = load_pins(pins, file_label)
+    if findings:
+        return findings
+    ctx = Context(file_label, deps.clock(), root, fixture_mode)
+    findings = check_document(ctx, data, _load_base(base))
+    if renovate_config and not fixture_mode:
+        findings.extend(renovate_findings(ctx, pins, data, Path(renovate_config)))
+    return findings
+
+
+def _fixture_case_findings(path: Path, *, root: Path, deps: Deps) -> list[Finding]:
+    real = path.name.startswith("real-")
+    return run_check(path, root=root, deps=deps, fixture_mode=not real)
+
+
+def _fixture_expectation(
+    path: Path, found: Sequence[Finding], expect_pass: bool
+) -> list[Finding]:
+    label = str(path)
+    rules = _restrict_codes(found)
+    if expect_pass:
+        if not found:
+            return []
+        message = f"pass fixture produced {', '.join(sorted(rules))}"
+        return [Finding("FIXTURE", label, "", message)]
+    match = _FIXTURE_NAME.fullmatch(path.name)
+    if match and rules == {match.group(1)}:
+        return []
+    expected = match.group(1) if match else "a PVnnn- prefix"
+    message = (
+        f"fail fixture must yield exactly {expected}; got {sorted(rules) or 'nothing'}"
+    )
+    return [Finding("FIXTURE", label, "", message)]
+
+
+def run_fixtures(directory: Path, *, root: Path, deps: Deps) -> list[Finding]:
+    """Check every policy fixture in pass/ and fail/."""
+    findings: list[Finding] = []
+    for name, expect_pass in (("pass", True), ("fail", False)):
+        files = sorted((directory / name).glob("*.yaml"))
+        if not files:
+            message = f"no fixtures found in {directory / name}"
+            findings.append(Finding("FIXTURE", str(directory / name), "", message))
+        for path in files:
+            found = _fixture_case_findings(path, root=root, deps=deps)
+            findings.extend(_fixture_expectation(path, found, expect_pass))
+    return findings
+
+
+def _js_regex_to_python(pattern: str) -> re.Pattern[str]:
+    if _RENOVATE_UNSUPPORTED.search(pattern):
+        raise ValueError("only '(?:' and '(?<name>' groups are supported")
+    converted = _RENOVATE_NAMED_GROUP.sub(r"(?P<\1>", pattern)
+    try:
+        return re.compile(converted)
+    except re.error as exc:
+        raise ValueError(f"regex does not compile: {exc}") from exc
+
+
+def _extract_renovate_deps(
+    config: Mapping[str, Any], text: str
+) -> tuple[set[tuple[str, str, str, str]], list[str]]:
+    extracted: set[tuple[str, str, str, str]] = set()
+    problems: list[str] = []
+    for manager in _as_list(config.get("customManagers")):
+        for pattern in _as_list(_as_map(manager).get("matchStrings")):
+            try:
+                compiled = _js_regex_to_python(str(pattern))
+            except ValueError as exc:
+                problems.append(f"{exc}: {pattern}")
+                continue
+            for match in compiled.finditer(text):
+                group = match.groupdict()
+                extracted.add(
+                    (
+                        group.get("depName") or "",
+                        group.get("currentValue") or "",
+                        group.get("currentDigest") or "",
+                        group.get("depType") or "",
+                    )
+                )
+    return extracted, problems
+
+
+def _expected_renovate_deps(
+    addons: Mapping[Any, Any],
+) -> set[tuple[str, str, str, str]]:
+    expected = set()
+    for key, addon in addons.items():
+        entry = _as_map(addon)
+        chart = _as_map(entry.get("chart"))
+        expected.add((str(chart.get("name")), str(chart.get("version")), "", str(key)))
+        for image in _as_list(entry.get("images")):
+            item = _as_map(image)
+            expected.add(
+                (
+                    str(item.get("name")),
+                    str(item.get("tag")),
+                    str(item.get("digest")),
+                    str(key),
+                )
+            )
+    return expected
+
+
+def _package_rule_findings(
+    ctx: Context, config: Mapping[str, Any], keys: Sequence[str]
+) -> list[Finding]:
+    """PV013: exactly one per-add-on packageRule for every real add-on."""
+    seen: dict[str, int] = {}
+    findings = []
+    for rule in _as_list(config.get("packageRules")):
+        group = _as_map(rule).get("groupName")
+        if not (isinstance(group, str) and group.startswith(RENOVATE_GROUP_PREFIX)):
+            continue
+        key = group[len(RENOVATE_GROUP_PREFIX) :]
+        seen[key] = seen.get(key, 0) + 1
+        if _as_map(rule).get("matchDepTypes") != [key] or _as_map(rule).get(
+            "matchFileNames"
+        ) != [PINS_PATH]:
+            message = f"rule for {key!r} must match depType {key!r} in {PINS_PATH}"
+            findings.append(_finding(ctx, "PV013", "packageRules", message))
+    for key in sorted(set(keys) | set(seen)):
+        count = seen.get(key, 0)
+        if count != 1 or key not in keys:
+            message = f"expected one packageRule for {key!r}, found {count}"
+            findings.append(_finding(ctx, "PV013", "packageRules", message))
+    return findings
+
+
+def renovate_findings(
+    ctx: Context, pins: Path, data: Any, config_path: Path
+) -> list[Finding]:
+    """PV012 extraction parity and PV013 packageRule parity."""
+    try:
+        config = json.loads(_read_bounded(config_path))
+    except ValueError as exc:
+        raise UsageError(f"{config_path}: invalid JSON: {exc}") from exc
+    text = _read_bounded(pins).decode("utf-8", errors="replace")
+    addons = _as_map(_as_map(data).get("addons"))
+    extracted, problems = _extract_renovate_deps(_as_map(config), text)
+    expected = _expected_renovate_deps(addons)
+    findings = [_finding(ctx, "PV012", str(config_path), item) for item in problems]
+    for label, items in (
+        ("missing from Renovate extraction", expected - extracted),
+        ("unexpected Renovate extraction", extracted - expected),
+    ):
+        findings.extend(
+            _finding(ctx, "PV012", f"addons.{item[3]}", f"{label}: {item[:3]}")
+            for item in sorted(items)
+        )
+    keys = [str(key) for key in addons]
+    findings.extend(_package_rule_findings(ctx, _as_map(config), keys))
+    return findings
+
+
+def _tool_pins(pins: Path, deps: Deps) -> dict[str, Any]:
+    data, findings = load_pins(pins, str(pins))
+    ctx = Context(str(pins), deps.clock(), pins.parent, False)
+    if not findings:
+        findings = _check_tools(ctx, _as_map(data).get("tools"))
+    if findings:
+        detail = "; ".join(item.render() for item in findings[:3])
+        raise ToolError(f"tool pins in {pins} are invalid: {detail}")
+    return _as_map(data["tools"])
+
+
+def _write_executable(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(path.name + ".tmp")
+    staging.write_bytes(content)
+    staging.chmod(0o755)
+    staging.replace(path)
+
+
+def _extract_member(archive: bytes, member_name: str) -> bytes:
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
+            member = tar.getmember(member_name)
+            handle = tar.extractfile(member) if member.isreg() else None
+            if handle is None or member.size > MAX_MEMBER_BYTES:
+                raise ToolError(f"archive member {member_name} is not a usable file")
+            return handle.read()
+    except (KeyError, tarfile.TarError, EOFError, OSError) as exc:
+        raise ToolError(f"cannot read archive member {member_name}: {exc}") from exc
+
+
+def _arch_key(machine: str) -> str:
+    arch = _MACHINE_ARCH.get(machine)
+    if arch is None:
+        raise ToolError(f"unsupported architecture: {machine}")
+    return arch
+
+
+def install_tools(pins: Path, dest: Path, deps: Deps) -> None:
+    """Download helm and kubeconform, verify sha256 and install into dest/bin."""
+    tools = _tool_pins(pins, deps)
+    arch = _arch_key(_machine())
+    for name in TOOL_NAMES:
+        pin = _as_map(tools.get(name))
+        url_template, member_template = _TOOL_URLS[name]
+        url = url_template.format(version=pin["version"], arch=arch)
+        archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
+        actual = hashlib.sha256(archive).hexdigest()
+        if actual != pin["sha256"][arch]:
+            raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
+        binary = _extract_member(archive, member_template.format(arch=arch))
+        _write_executable(dest / "bin" / name, binary)
+
+
+def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:
+    kind = document.get("kind")
+    items = document.get("items")
+    if isinstance(kind, str) and kind.endswith("List") and isinstance(items, list):
+        return items
+    return None
+
+
+def _contains_secret(node: Any) -> bool:
+    if not isinstance(node, dict):
+        return False
+    if node.get("kind") == "Secret":
+        return True
+    return any(_contains_secret(item) for item in _list_items(node) or [])
+
+
+def _redact_secret(document: Mapping[Any, Any]) -> dict[Any, Any]:
+    redacted = dict(document)
+    items = _list_items(document)
+    if document.get("kind") == "Secret":
+        for key in ("data", "stringData"):
+            if isinstance(redacted.get(key), dict):
+                redacted[key] = {name: REDACTED for name in redacted[key]}
+    elif items is not None:
+        redacted["items"] = [
+            _redact_secret(item) if isinstance(item, dict) else item for item in items
+        ]
+    return redacted
+
+
+def _redact_segment(segment: str) -> str:
+    if "Secret" not in segment:
+        return segment
+    document = yaml.safe_load(segment)
+    if not _contains_secret(document):
+        return segment
+    source = re.search(r"(?m)^# Source: .*$", segment)
+    header = f"{source.group(0)}\n" if source else ""
+    body = yaml.safe_dump(_redact_secret(document), sort_keys=True)
+    return f"\n{header}{body}"
+
+
+def redact_secrets(rendered: str) -> str:
+    """Replace Secret data and stringData values with a placeholder."""
+    segments = _YAML_DOC_SEPARATOR.split(rendered)
+    return "---".join(_redact_segment(item) for item in segments)
+
+
+def _container_images(containers: Sequence[Any]) -> list[str]:
+    return [
+        item["image"]
+        for item in containers
+        if isinstance(item, dict) and isinstance(item.get("image"), str)
+    ]
+
+
+def _collect_images(node: Any) -> list[str]:
+    if isinstance(node, list):
+        return [image for item in node for image in _collect_images(item)]
+    if not isinstance(node, dict):
+        return []
+    found: list[str] = []
+    for key, value in node.items():
+        if key in _CONTAINER_KEYS and isinstance(value, list):
+            found.extend(_container_images(value))
+        found.extend(_collect_images(value))
+    return found
+
+
+def _pinned_image_refs(addon: Mapping[Any, Any]) -> set[str]:
+    return {
+        f"{item.get('name')}:{item.get('tag')}@{item.get('digest')}"
+        for item in map(_as_map, _as_list(addon.get("images")))
+    }
+
+
+def _rendered_image_findings(
+    label: str, rendered: str, addon: Mapping[Any, Any]
+) -> list[Finding]:
+    """PV020: every rendered image is digest-pinned and listed in the pins."""
+    allowed = _pinned_image_refs(addon)
+    findings = []
+    for document in yaml.safe_load_all(rendered):
+        for image in _collect_images(document):
+            if "@sha256:" not in image:
+                message = f"image {image!r} is not pinned by digest"
+            elif image not in allowed:
+                message = f"image {image!r} is not one of the pinned images"
+            else:
+                continue
+            findings.append(Finding("PV020", label, "", message))
+    return findings
+
+
+def _helm_env(helm_home: Path) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "HELM_CACHE_HOME": str(helm_home / "cache"),
+        "HELM_CONFIG_HOME": str(helm_home / "config"),
+        "HELM_DATA_HOME": str(helm_home / "data"),
+    }
+
+
+def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str]:
+    return [
+        str(helm),
+        "template",
+        key,
+        str(chart_dir),
+        "--namespace",
+        key,
+        "-f",
+        str(chart_dir / "values.yaml"),
+        "-f",
+        str(chart_dir / f"values-{env_name}.yaml"),
+    ]
+
+
+def _run_helm(argv: list[str], env: dict[str, str], runner: Runner) -> Any:
+    try:
+        return runner(
+            argv,
+            env=env,
+            check=False,
+            capture_output=True,
+            timeout=HELM_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"helm timed out after {HELM_TIMEOUT_SECONDS}s") from exc
+    except OSError as exc:
+        raise ToolError(f"cannot run helm: {exc}") from exc
+
+
+def _render_env(
+    *,
+    key: str,
+    chart_dir: Path,
+    env_name: str,
+    settings: Mapping[str, Any],
+) -> list[Finding]:
+    label = f"{key}/{env_name}"
+    argv = _helm_argv(settings["tools"] / "bin" / "helm", key, chart_dir, env_name)
+    result = _run_helm(argv, _helm_env(settings["helm_home"]), settings["runner"])
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-300:]
+        return [Finding("PV022", label, "", f"helm template failed: {tail}")]
+    try:
+        text = redact_secrets(result.stdout)
+        findings = (
+            _rendered_image_findings(label, text, settings["addon"])
+            if settings["check_images"]
+            else []
+        )
+    except yaml.YAMLError as exc:
+        return [Finding("PV022", label, "", f"rendered output is not YAML: {exc}")]
+    target = settings["out"] / key / f"{env_name}.yaml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+    return findings
+
+
+def _render_addon(key: Any, addon: Any, settings: dict[str, Any]) -> list[Finding]:
+    chart = _as_map(_as_map(addon).get("chart"))
+    if not (isinstance(key, str) and _ADDON_KEY.fullmatch(key)):
+        return [Finding("PV022", str(key), "", "invalid add-on key; cannot render")]
+    if chart.get("source") != "local":
+        message = f"source {chart.get('source')!r} is not supported yet (local only)"
+        return [Finding("PV022", key, "", message)]
+    chart_dir, problem = _local_chart_dir(settings["root"], chart)
+    if chart_dir is None:
+        return [Finding("PV022", key, "", problem)]
+    findings: list[Finding] = []
+    for env_name in ENVIRONMENTS:
+        findings.extend(
+            _render_env(
+                key=key,
+                chart_dir=chart_dir,
+                env_name=env_name,
+                settings={**settings, "addon": _as_map(addon)},
+            )
+        )
+    return findings
+
+
+def render_addons(
+    addons: Mapping[Any, Any],
+    *,
+    root: Path,
+    out: Path,
+    tools: Path,
+    helm_home: Path,
+    runner: Runner,
+    check_images: bool,
+) -> list[Finding]:
+    """Run helm template for every add-on and environment."""
+    settings: dict[str, Any] = {
+        "root": root,
+        "out": out,
+        "tools": tools,
+        "helm_home": helm_home,
+        "runner": runner,
+        "check_images": check_images,
+    }
+    findings: list[Finding] = []
+    for key in sorted(addons, key=str):
+        findings.extend(_render_addon(key, addons[key], settings))
+    return findings
+
+
+def load_addons(paths: Sequence[Path]) -> tuple[dict[Any, Any], list[Finding]]:
+    """Merge add-on maps from several pin files, flagging duplicate keys."""
+    merged: dict[Any, Any] = {}
+    findings: list[Finding] = []
+    for path in paths:
+        data, found = load_pins(path, str(path))
+        findings.extend(found)
+        for key, addon in _as_map(_as_map(data).get("addons")).items():
+            if key in merged:
+                message = f"add-on {key!r} is defined in more than one pin file"
+                findings.append(Finding("PV011", str(path), f"addons.{key}", message))
+            merged[key] = addon
+    return merged, findings
+
+
+def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list[str]:
+    return [
+        str(binary),
+        "-strict",
+        "-summary",
+        "-output",
+        "json",
+        "-kubernetes-version",
+        str(pin["kubernetes_version"]),
+        "-schema-location",
+        str(pin["schema_location"]),
+        "-cache",
+        str(cache),
+    ]
+
+
+def _kubeconform_failures(stdout: str) -> list[str]:
+    try:
+        resources = json.loads(stdout).get("resources", [])
+    except (ValueError, AttributeError):
+        return []
+    return [
+        f"{item.get('kind')}/{item.get('name')}: "
+        f"{item.get('msg') or item.get('status')}"
+        for item in resources
+        if isinstance(item, dict) and item.get("status") != "statusValid"
+    ]
+
+
+def run_kubeconform(
+    pins: Path, render_dir: Path, tools: Path, deps: Deps
+) -> list[Finding]:
+    """Validate rendered files with kubeconform -strict (PV021)."""
+    files = sorted(render_dir.glob("*/*.yaml"))
+    if not files:
+        return []
+    pin = _as_map(_tool_pins(pins, deps).get("kubeconform"))
+    cache = render_dir.parent / "kubeconform-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
+    try:
+        result = deps.runner(
+            [*argv, *map(str, files)],
+            check=False,
+            capture_output=True,
+            timeout=KUBECONFORM_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired as exc:
+        message = f"kubeconform timed out after {KUBECONFORM_TIMEOUT_SECONDS}s"
+        raise ToolError(message) from exc
+    except OSError as exc:
+        raise ToolError(f"cannot run kubeconform: {exc}") from exc
+    if result.returncode == 0:
+        return []
+    failures = _kubeconform_failures(result.stdout or "")
+    detail = "; ".join(failures) or (result.stderr or "").strip()[-300:]
+    return [Finding("PV021", str(render_dir), "", f"kubeconform failed: {detail}")]
+
+
+def _flatten_addon(addon: Any) -> dict[str, str]:
+    entry = _as_map(addon)
+    chart = _as_map(entry.get("chart"))
+    flat: dict[str, Any] = {
+        "chart.version": chart.get("version"),
+        "chart.digest": chart.get("digest"),
+        "released": entry.get("released"),
+        "adopted": entry.get("adopted"),
+    }
+    for image in map(_as_map, _as_list(entry.get("images"))):
+        flat[f"image {image.get('name')} tag"] = image.get("tag")
+        flat[f"image {image.get('name')} digest"] = image.get("digest")
+    return {name: str(value) for name, value in flat.items() if value is not None}
+
+
+def pin_rows(
+    base: Mapping[Any, Any], head: Mapping[Any, Any]
+) -> list[tuple[str, str, str, str]]:
+    """Rows of (add-on, field, base value, head value) for changed pins."""
+    rows = []
+    for key in sorted(set(base) | set(head), key=str):
+        before = _flatten_addon(base.get(key))
+        after = _flatten_addon(head.get(key))
+        rows.extend(
+            (str(key), name, before.get(name, "-"), after.get(name, "-"))
+            for name in sorted(set(before) | set(after))
+            if before.get(name) != after.get(name)
+        )
+    return rows
+
+
+def _cell(value: object, limit: int = 80) -> str:
+    text = _CELL_UNSAFE.sub("?", str(value))
+    return text[:limit] + ("..." if len(text) > limit else "")
+
+
+def _pin_table(rows: Sequence[tuple[str, str, str, str]]) -> str:
+    if not rows:
+        return "No pin changes.\n"
+    lines = ["| Add-on | Field | Base | Head |", "| --- | --- | --- | --- |"]
+    lines.extend(
+        "| " + " | ".join(_cell(part) for part in row) + " |"
+        for row in rows[:MAX_TABLE_ROWS]
+    )
+    if len(rows) > MAX_TABLE_ROWS:
+        lines.append(f"\n{len(rows) - MAX_TABLE_ROWS} more pin changes not shown.")
+    return "\n".join(lines) + "\n"
+
+
+def _fence(text: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _read_render(directory: Path, key: str, env_name: str) -> str:
+    target = directory / key / f"{env_name}.yaml"
+    return target.read_text(encoding="utf-8") if target.is_file() else ""
+
+
+def _unified_diff(base: str, head: str, label: str) -> list[str]:
+    return list(
+        difflib.unified_diff(
+            base.splitlines(),
+            head.splitlines(),
+            fromfile=f"base/{label}",
+            tofile=f"head/{label}",
+            lineterm="",
+        )
+    )
+
+
+def _details_block(title: str, lines: Sequence[str], limit: int) -> str | None:
+    added = sum(1 for line in lines[2:] if line.startswith("+"))
+    removed = sum(1 for line in lines[2:] if line.startswith("-"))
+    summary = f"{_cell(title)}: +{added} -{removed} lines"
+    overhead = len(summary) + 200
+    if limit <= overhead:
+        return None
+    body = "\n".join(lines)
+    note = ""
+    if len(body) > limit - overhead:
+        body = body[: limit - overhead - 40].rsplit("\n", 1)[0]
+        note = "\n... diff truncated ..."
+    fence = _fence(body)
+    return (
+        f"<details><summary>{summary}</summary>\n\n"
+        f"{fence}diff\n{body}{note}\n{fence}\n\n</details>\n"
+    )
+
+
+def _diffable_keys(base: Mapping[Any, Any], head: Mapping[Any, Any]) -> list[str]:
+    """Add-on keys safe to use as render path components."""
+    return sorted(
+        key
+        for key in set(base) | set(head)
+        if isinstance(key, str) and _ADDON_KEY.fullmatch(key)
+    )
+
+
+def build_diff(
+    base_pins: Mapping[Any, Any],
+    head_pins: Mapping[Any, Any],
+    base_dir: Path,
+    head_dir: Path,
+) -> str:
+    """Build diff.md: the pin-change table, then per add-on and env hunks."""
+    parts = [
+        "# Platform versions diff\n",
+        "## Pin changes\n",
+        _pin_table(pin_rows(base_pins, head_pins)),
+        "## Rendered changes\n",
+    ]
+    budget = MAX_DIFF_CHARS - 200 - sum(len(part) for part in parts)
+    blocks: list[str] = []
+    omitted = 0
+    for key in _diffable_keys(base_pins, head_pins):
+        for env_name in ENVIRONMENTS:
+            lines = _unified_diff(
+                _read_render(base_dir, key, env_name),
+                _read_render(head_dir, key, env_name),
+                f"{key}/{env_name}",
+            )
+            if not lines:
+                continue
+            block = _details_block(f"{key} / {env_name}", lines, budget)
+            if block is None:
+                omitted += 1
+                continue
+            blocks.append(block)
+            budget -= len(block)
+    if not blocks and not omitted:
+        blocks.append("No rendered change.\n")
+    if omitted:
+        blocks.append(f"\n{omitted} more diff section(s) omitted: size cap.\n")
+    return "\n".join([*parts, *blocks])
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _emit(findings: Sequence[Finding]) -> int:
+    for item in findings:
+        print(item.render(), file=sys.stderr)
+    return 1 if findings else 0
+
+
+def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
+    findings = run_check(
+        Path(args.pins),
+        root=Path(args.repo_root),
+        deps=deps,
+        base=args.base,
+        fixture_mode=args.fixture_mode,
+        renovate_config=args.renovate_config,
+    )
+    return _emit(findings)
+
+
+def _cmd_fixtures(args: argparse.Namespace, deps: Deps) -> int:
+    findings = run_fixtures(Path(args.dir), root=Path(args.repo_root), deps=deps)
+    return _emit(findings)
+
+
+def _cmd_digest(args: argparse.Namespace, deps: Deps) -> int:
+    chart_dir = Path(args.chart)
+    if not chart_dir.is_dir():
+        raise UsageError(f"{chart_dir} is not a directory")
+    print(_tree_digest(chart_dir))
+    return 0
+
+
+def _cmd_install_tools(args: argparse.Namespace, deps: Deps) -> int:
+    install_tools(Path(args.pins), Path(args.dest), deps)
+    return 0
+
+
+def _head_pins(args: argparse.Namespace) -> list[Path]:
+    return [Path(item) for item in args.pins]
+
+
+def _cmd_render(args: argparse.Namespace, deps: Deps) -> int:
+    addons, findings = load_addons(_head_pins(args))
+    out = Path(args.out)
+    findings.extend(
+        render_addons(
+            addons,
+            root=Path(args.repo_root),
+            out=out,
+            tools=Path(args.tools),
+            helm_home=Path(args.helm_home or out / ".helm-home"),
+            runner=deps.runner,
+            check_images=True,
+        )
+    )
+    return _emit(findings)
+
+
+def _cmd_kubeconform(args: argparse.Namespace, deps: Deps) -> int:
+    findings = run_kubeconform(
+        Path(args.pins), Path(args.render_dir), Path(args.tools), deps
+    )
+    return _emit(findings)
+
+
+def _cmd_diff(args: argparse.Namespace, deps: Deps) -> int:
+    base_pins, _ = load_addons([Path(item) for item in args.base_pins])
+    head_pins, _ = load_addons(_head_pins(args))
+    text = build_diff(base_pins, head_pins, Path(args.base_dir), Path(args.head_dir))
+    _write_text(Path(args.out), text)
+    return 0
+
+
+def _existing(paths: Sequence[Path]) -> list[Path]:
+    return [path for path in paths if path.is_file()]
+
+
+def _ci_base(base_root: str | None) -> Path | None:
+    if not base_root:
+        return None
+    base = Path(base_root)
+    if not base.is_dir():
+        raise UsageError(f"--base-root {base} is not a directory")
+    return base
+
+
+def _ci_checks(root: Path, base: Path | None, deps: Deps, report: Report) -> None:
+    real, fixture = root / PINS_PATH, root / FIXTURE_PINS_PATH
+    base_real = str(base / PINS_PATH) if base else None
+    base_fixture = str(base / FIXTURE_PINS_PATH) if base else None
+    report.add(
+        "check",
+        run_check(
+            real,
+            root=root,
+            deps=deps,
+            base=base_real,
+            renovate_config=str(root / RENOVATE_CONFIG_PATH),
+            label=PINS_PATH,
+        ),
+    )
+    report.add(
+        "check-fixture",
+        run_check(
+            fixture,
+            root=root,
+            deps=deps,
+            base=base_fixture,
+            fixture_mode=True,
+            label=FIXTURE_PINS_PATH,
+        ),
+    )
+    report.add(
+        "fixtures",
+        run_fixtures(root / FIXTURE_POLICY_DIR, root=root, deps=deps),
+    )
+
+
+def _tool_pins_usable(report: Report) -> bool:
+    blocking = {"PV001", "PV006", "PV007", "PV030"}
+    return not any(
+        item.rule in blocking and item.file == PINS_PATH for item in report.findings
+    )
+
+
+def _ci_render(
+    root: Path, base: Path | None, out: Path, deps: Deps, report: Report
+) -> None:
+    tools = out / "tools"
+    real, fixture = root / PINS_PATH, root / FIXTURE_PINS_PATH
+    install_tools(real, tools, deps)
+    helm_home = out / "helm-home"
+    head_addons, found = load_addons([real, fixture])
+    report.add(
+        "render-head",
+        found
+        + render_addons(
+            head_addons,
+            root=root,
+            out=out / "render" / "head",
+            tools=tools,
+            helm_home=helm_home,
+            runner=deps.runner,
+            check_images=True,
+        ),
+    )
+    base_paths = _existing([base / PINS_PATH, base / FIXTURE_PINS_PATH]) if base else []
+    base_addons, found = load_addons(base_paths)
+    report.add(
+        "render-base",
+        found
+        + render_addons(
+            base_addons,
+            root=base or root,
+            out=out / "render" / "base",
+            tools=tools,
+            helm_home=helm_home,
+            runner=deps.runner,
+            check_images=False,
+        ),
+    )
+    report.add(
+        "kubeconform",
+        run_kubeconform(real, out / "render" / "head", tools, deps),
+    )
+    text = build_diff(
+        base_addons, head_addons, out / "render" / "base", out / "render" / "head"
+    )
+    _write_text(out / "diff.md", text)
+    report.add("diff", [])
+
+
+def _cmd_ci(args: argparse.Namespace, deps: Deps) -> int:
+    root, out = Path(args.repo_root), Path(args.output_dir)
+    base = _ci_base(args.base_root)
+    report = Report()
+    _ci_checks(root, base, deps, report)
+    try:
+        if _tool_pins_usable(report):
+            _ci_render(root, base, out, deps, report)
+    except ToolError as exc:
+        report.error = str(exc)
+    _write_text(out / "report.json", report.to_json())
+    _emit(report.findings)
+    if report.error is not None:
+        print(f"error: {report.error}", file=sys.stderr)
+    return report.exit_code()
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="platform_versions")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def command(name: str, *flags: tuple[str, dict[str, Any]]) -> None:
+        item = sub.add_parser(name)
+        for flag, options in flags:
+            item.add_argument(flag, **options)
+
+    root = ("--repo-root", {"default": "."})
+    tools = ("--tools", {"default": f"{DEFAULT_OUTPUT_DIR}/tools"})
+    pins = ("--pins", {"action": "append", "required": True})
+    command(
+        "check",
+        ("--pins", {"default": PINS_PATH}),
+        ("--base", {"default": None}),
+        ("--fixture-mode", {"action": "store_true"}),
+        ("--renovate-config", {"default": None}),
+        root,
+    )
+    command("fixtures", ("--dir", {"default": FIXTURE_POLICY_DIR}), root)
+    command("digest", ("--chart", {"required": True}))
+    command(
+        "install-tools", ("--pins", {"required": True}), ("--dest", {"required": True})
+    )
+    command(
+        "render",
+        pins,
+        ("--out", {"required": True}),
+        ("--helm-home", {"default": None}),
+        tools,
+        root,
+    )
+    command(
+        "kubeconform",
+        ("--pins", {"required": True}),
+        ("--render-dir", {"required": True}),
+        tools,
+    )
+    command(
+        "diff",
+        pins,
+        ("--base-pins", {"action": "append", "default": []}),
+        ("--base-dir", {"required": True}),
+        ("--head-dir", {"required": True}),
+        ("--out", {"required": True}),
+    )
+    command(
+        "ci",
+        ("--repo-root", {"required": True}),
+        ("--base-root", {"default": None}),
+        ("--output-dir", {"default": DEFAULT_OUTPUT_DIR}),
+    )
+    return parser
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace, Deps], int]] = {
+    "check": _cmd_check,
+    "fixtures": _cmd_fixtures,
+    "digest": _cmd_digest,
+    "install-tools": _cmd_install_tools,
+    "render": _cmd_render,
+    "kubeconform": _cmd_kubeconform,
+    "diff": _cmd_diff,
+    "ci": _cmd_ci,
+}
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    clock: Clock = _utc_today,
+    runner: Runner = _run_tool,
+    opener: Opener = _https_open,
+) -> int:
+    """Run the CLI; side effects are injectable for tests."""
+    args = _build_parser().parse_args(argv)
+    try:
+        return _COMMANDS[args.command](args, Deps(clock, runner, opener))
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ToolError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
