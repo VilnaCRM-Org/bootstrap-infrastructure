@@ -39,9 +39,50 @@ tests (in the dev container unless noted):
 - Planning artifacts edited after readiness: adopted date 2026-12-18 -> 2026-12-17 (UTC clock; PV006), no requirement change.
 escalation: none.
 
+## Review (do-sdlc-review)
+- Round 1 at 2ef77a5: devops-sdlc:fr-nfr-reviewer (Opus) static PASS / overall BLOCKED on evidence (FRN-1..7); devops-sdlc:security-reviewer (Opus) PASS with SEC-1..8 (low/info). state-migration-reviewer not applicable: no backend, state, import or stack change.
+- Fixes: 250dd9c (deptry contract test), ddd8b02 (SEC-1..4, SEC-6, SEC-7, FRN-1, FRN-3 deferred to S7.2, FRN-4..6, qlty duplication). SEC-5 (urlopen redirect to non-https) deferred: pre-existing S4.1 code, sha256 still enforced. SEC-8 recorded as notes for later stories in docs/vilna-service-chart.md.
+- Round 2 at ddd8b02: claude-router:audit (Opus) REFUTED with RR-1 (P3), RR-2 (P4), RR-3 (P4). Fixed in f366858.
+- Round 3 at f366858: same auditor CONFIRMED, zero unresolved findings (414 targeted tests, 100% branch coverage of both helpers, end-to-end run rc=0 on a git archive copy).
+- Outcome PASSED at f366858.
+
+## QA (do-sdlc-qa)
+devops-sdlc:qa-infrastructure-tester at ddd8b02c6f01b36c5a4d79905c40f9cd2d03d48b; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa (local scratch, sha256 below).
+
+| check | command | exit | evidence sha256 | verdict |
+| --- | --- | --- | --- | --- |
+| start | make start | 0 | c039487b... | PASSED |
+| library chart | make test-library-chart | 0 | cad84b14... (report.json 688daa69...) | PASSED |
+| unit | make test-unit | 0 | 39773ad1... (6796 passed, TOTAL 100%) | PASSED |
+| quality | make test-quality | 0 | ef980ddb... | PASSED |
+| platform versions | make test-platform-versions | 0 | 0d566fef... | PASSED |
+| repo hygiene | make test-repo-hygiene | 0 | 876ece8b... | PASSED |
+| dispatch guards | make test-dispatch-guards | 0 | 6729855a... | PASSED |
+
+Black-box: AC1 PASS (minimal.yaml renders exactly one ServiceAccount, stderr empty); AC2 PASS (all 7 invalid fixtures exit 1 naming the key, e.g. `- at '/image': missing property 'digest'`; an ad-hoc fixture also names `digest`); helm unittest 14/14; helm lint --strict on the library PASS.
+f366858 changes after QA are limited to error handling, the plugin command match and the output-dir guard; re-verified by 414 targeted unit tests and the auditor's end-to-end run (rc=0). CI on the PR head is the final runtime gate.
+
+## Acceptance
+| item | evidence | status |
+| --- | --- | --- |
+| AC1 | LC006, serviceaccount_test.yaml T1, QA black-box | PASSED |
+| AC2 | LC008, schema_test.yaml T2-T6, QA black-box | PASSED |
+| S71-FR1..FR13 | fr-nfr-reviewer traceability (static PASS), QA runs | PASSED |
+| S71-NFR1 | sha256-first install, hook-free plugin, platformCommand check; T14 | PASSED |
+| S71-NFR2 | LC005, T12 | PASSED |
+| S71-NFR3 | make test-unit 100% line+branch, make test-quality exit 0 | PASSED |
+| S71-NFR4 | T15 workflow contract tests, actionlint/yamllint in test-repo-hygiene | PASSED |
+| S71-NFR5 | T16 + reset tests | PASSED |
+| S71-NFR6 | no credentials, cluster or registry in any step | PASSED |
+| S71-NFR7 | exit-code and report tests incl. RR-1 | PASSED |
+| T8 selectorLabels subset | deferred to S7.2 by prd.md | SKIPPED (justified) |
+| A1-A6, B1-B3, C1-C4, D1-D2 | QA table and unit tests above | PASSED |
+
 ## Counters (authority: specs/issue-444-vilna-service-chart/attempts.json)
 - do-sdlc-issue: 1/5, key [issue-444-vilna-service-chart,do-sdlc-issue,caller,target-1,<no-environment>], PASSED.
 - do-sdlc-plan: 1/5, key [issue-444-vilna-service-chart,do-sdlc-plan,caller,target-1,<no-environment>], PASSED.
 - do-sdlc-implement: 1/5, key [issue-444-vilna-service-chart,do-sdlc-implement,caller,target-1,<no-environment>], PASSED.
+- do-sdlc-review: 1/5, key [issue-444-vilna-service-chart,do-sdlc-review,caller,target-1,<no-environment>], PASSED at f366858 (three internal review rounds within one attempt).
+- do-sdlc-qa: 1/5, key [issue-444-vilna-service-chart,do-sdlc-qa,caller,target-1,<no-environment>], PASSED.
 
 Generated state (attempts.json, attempts.lock, initialization-evidence-*) is never committed.
