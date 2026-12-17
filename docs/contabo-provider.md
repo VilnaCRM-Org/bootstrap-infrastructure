@@ -203,14 +203,33 @@ on every `pulumi preview` and `pulumi up`.
 - Commands: `/pulumi test preview|up` uses the `rehearsal` stack and the
   `test` environment. `/pulumi prod preview|up` uses the `main` stack and the
   `prod` environment. This mapping is open question OQ-3.
+- Two workflows split intake from execution (fix-brief-4, a CodeQL
+  redesign): `.github/workflows/contabo-pr-commands.yml` (intake,
+  `issue_comment`) never checks out a pull request's own head and never
+  runs a line of PR-authored code. `.github/workflows/contabo-pulumi.yml`
+  (`workflow_dispatch` only) is the one workflow that runs the Contabo
+  Pulumi program.
 - Intake accepts only comments on open, unmerged pull requests whose head
   repository is this repository, from commenters with `write`, `maintain` or
   `admin` permission. `up` must come from a maintainer other than @Kravalg.
-  Intake pins the exact head SHA. A re-run by anyone other than the original
-  commenter is skipped.
-- Guards and helpers run from the trusted default-branch checkout
-  (`github.sha`). The PR-head checkout is used only as the Pulumi program
-  directory.
+  It pins the exact head SHA, validates the head branch name with a strict
+  regex (`contabo_stack.HEAD_BRANCH`, both in tested Python and again in the
+  dispatch step's shell, from an env var only) and dispatches
+  `contabo-pulumi.yml` on that branch. A re-run by anyone other than the
+  original commenter is skipped. Intake holds no secret of any kind and
+  comments "dispatched" on the PR once it starts the run.
+- `contabo-pulumi.yml`'s `dispatch-guard` job restricts manual dispatch to
+  @Kravalg, @dmytrocraft and `github-actions[bot]` (the intake workflow
+  dispatches with its own GitHub token). Its `verify` job then re-checks,
+  with a fresh API read and no checkout beyond its own ref, that
+  `github.sha` still equals the dispatched `sha` input (a push between
+  dispatch and this job's checkout fails closed), that the command/stack are
+  one of the declared choices, and that the pull request is still open,
+  same-repository and at that exact head SHA
+  (`contabo_stack.py verify-dispatch`).
+- There is exactly one checkout in every later job of the dispatched
+  workflow, always pinned to `github.sha`, never the branch tip, so the
+  guards and the Pulumi program both come from that one verified commit.
 - Credentialed jobs (`preview-run`, `apply-plan`, `apply-run`) run the
   Pulumi program. `preview-run` and `apply-plan` also run `discover` and the
   full `check` (including the live product and duplicate-server checks)
@@ -229,20 +248,45 @@ on every `pulumi preview` and `pulumi up`.
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
   plan. Its GitHub token is mapped on the artifact download step only.
   Apply concurrency never cancels a run in progress.
+- The `test` and `prod` GitHub Environments currently use a custom
+  deployment branch policy that allows only `main`. Because
+  `contabo-pulumi.yml` runs on the PR's own branch (it is dispatched with
+  `--ref`), a run dispatched on a PR branch cannot enter either environment
+  as currently configured, so `apply-plan`/`apply-run` fail closed at the
+  environment gate. The owner must add a branch pattern admitting PR
+  branches (or otherwise widen the policy) to the `test` and `prod`
+  environments before any `up` can succeed on a PR branch. This is a
+  separate, operator-owned GitHub Environment setting; no code change
+  enables it.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.
-- `issue_comment` workflows run only from the default branch, so this
-  workflow is inert until the owner merges it. Before merge, its acceptance
-  is static (YAML lint and the contract tests in
-  `tests/unit/test_contabo_workflow_contract.py`). All live evidence above is
-  PENDING-until-merge, or comes from a read-only operator preview (no `up`).
-- Residual risk: `preview` and `up` still execute the PR-head Pulumi program
-  with the Contabo and R2 credentials in that one credentialed step. A
-  malicious same-repository PR from a write-access maintainer could misuse
-  them. Intake limits commands to such maintainers, the guard refuses every
-  destructive or reinstall step, and `up` needs @Kravalg's two environment
-  approvals and a matching digest. Stronger isolation is a separate
+- `issue_comment` workflows run only from the default branch, so the intake
+  workflow is inert until the owner merges it; `workflow_dispatch` likewise
+  runs no code until `contabo-pulumi.yml` exists on the ref it dispatches.
+  Before merge, acceptance is static (YAML lint and the contract tests in
+  `tests/unit/test_contabo_workflow_contract.py`). All live evidence above
+  is PENDING-until-merge, or comes from a read-only operator preview (no
+  `up`).
+- Residual risk and threat model (accepted by the owner, 2026-12-17): the
+  dispatched run still executes the PR's own workflow file
+  (`contabo-pulumi.yml` at the PR head) and its own Pulumi program with the
+  Contabo and R2 credentials in one credentialed step, so it can read the
+  organization secrets like any workflow on a branch. Splitting intake from
+  execution and pinning every checkout to `github.sha` closes the specific
+  CodeQL finding that an `issue_comment` workflow checked out and ran PR
+  code directly; it does not remove credentialed PR-authored-code execution
+  itself. The guards now run from the same ref as the program, so they are a
+  safety net against mistakes, not a barrier against a malicious PR author
+  with write access: there is only one ref, so a tampered guard script
+  cannot be bypassed by pointing it at a different "trusted" checkout the
+  way the old design's two-checkout layout could, in principle, have been
+  confused about. The real controls are: intake limits commands to
+  same-repository maintainers with write access, the `dispatch-guard`
+  allowlist plus the re-run actor check, the PR head SHA binding
+  re-verified at both dispatch and run time, and @Kravalg's environment
+  approval for every `up`. Stronger isolation (for example running the
+  Pulumi program itself from a trusted, non-PR-authored copy) is a separate
   follow-up.
 
 ## Cost

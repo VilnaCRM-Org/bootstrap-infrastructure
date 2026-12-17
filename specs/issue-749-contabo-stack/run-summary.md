@@ -3,6 +3,207 @@
 This file keeps every implement attempt. The newest attempt comes first; the
 attempt 2/5 record below it is unchanged history.
 
+## Attempt 4/5 (CodeQL redesign: split intake from the Pulumi workflow, `fix-brief-4.md`)
+
+- Attempt: 4/5. Key
+  `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`,
+  owner `claude-session-local_ce30690e-749`, token
+  `a5dc682c25934eb99f6a15b06a0f64ed`.
+
+### Scope note
+
+Same sandbox rules as attempts 2 and 3: no network except the allowlist
+proxy, no credentials, fixtures only, foreground, no commits. Writable:
+`scripts/contabo_*.py`, `tests/unit/test_contabo_*.py`,
+`.github/workflows/contabo-*.yml`, `specs/issue-749-contabo-stack/*`.
+`docs/*` and the Makefile are host-owned; the exact replacement text is in
+`specs/issue-749-contabo-stack/host-todo-4.md`.
+
+### Changed paths
+
+- `scripts/contabo_stack.py`: `Decision`/`authorize` gained a validated
+  `head_ref` output (new `HEAD_BRANCH` regex, `^[A-Za-z0-9._/-]{1,200}$`,
+  checked in `_pull_request_reason` alongside the existing head-SHA check,
+  reason `head-ref-invalid`). New `verify_dispatch` function and
+  `verify-dispatch` CLI subcommand (`--operation`, `--environment`,
+  `--event-sha`, `--dispatch-sha`, `--pull-request`, `--repository`):
+  fails closed on a SHA replay (`event_sha != dispatch_sha`, checked before
+  anything else), an invalid command/stack, a closed/fork/merged PR, or a
+  PR head SHA that no longer matches the dispatch SHA, in that order.
+- `tests/unit/test_contabo_stack.py`: `_pull()` fixture now carries a
+  default valid `ref`; new negative cases for `head-ref-invalid` (missing
+  and malformed ref); `verify_dispatch`/CLI tests for every branch
+  (authorize both stacks, each of the four refusal reasons, the CLI's
+  malformed-JSON exit code). 86 tests, 100% branch coverage of
+  `scripts/contabo_stack.py` (461 statements, 122 branches).
+- `.github/workflows/contabo-pr-commands.yml`: rewritten to be INTAKE ONLY.
+  One job (`intake`) checks out only `github.sha`, runs `authorize` exactly
+  as before, then — only when authorized — dispatches
+  `contabo-pulumi.yml` with `gh workflow run ... --ref "${HEAD_REF}"
+  -f command=... -f stack=... -f sha=... -f pr=...` and comments
+  "dispatched" on the PR. The head branch name is re-validated in the
+  shell, from the `HEAD_REF` env var only (never `${{ }}` in `run:`), with
+  the same regex as the Python-side check, as a second, independent gate.
+  No checkout of a PR head, no secret of any kind, and no Pulumi CLI
+  anywhere in this file. The `reject` job is unchanged.
+- `.github/workflows/contabo-pulumi.yml` (new): `workflow_dispatch` only,
+  four required inputs (`command` choice preview/up, `stack` choice
+  test/prod, `sha` string, `pr` string). `dispatch-guard` (first job, no
+  `needs`) uses `dispatch-guard.yml` with allowlist
+  `Kravalg,dmytrocraft,github-actions[bot]`. `verify` (needs
+  `dispatch-guard`) checks out only its own ref (pinned to `github.sha`),
+  then runs `contabo_stack.py verify-dispatch` with `EVENT_SHA=github.sha`
+  and `DISPATCH_SHA=inputs.sha`. Every other job needs `verify`
+  (transitively reaching `dispatch-guard`) and keeps the `dispatch-guards.md`
+  re-run conjunct `(github.event_name != 'workflow_dispatch' ||
+  github.triggering_actor == github.actor)`; `report`, `preview-check` and
+  `apply-report` (the three `always()` jobs) additionally need
+  `dispatch-guard` directly and carry
+  `needs.dispatch-guard.result == 'success'`. `preview-run`, `preview-check`,
+  `apply-plan`, `apply-guard` and `apply-run` are otherwise the same H3/G1
+  split as attempt 3, with every `trusted/`/`head/` two-checkout path
+  collapsed to the single checkout every job now makes, always pinned to
+  `github.sha` (never the branch tip): `--config-file
+  "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`,
+  `PYTHONPATH=scripts`, `scripts/contabo_*.py` with no path prefix.
+- `tests/unit/test_contabo_workflow_contract.py`: rewritten for both
+  workflows. Intake: no `workflow_dispatch`/`pull_request_target` trigger,
+  exactly one checkout pinned to `github.sha`, no secret or Pulumi CLI
+  reference in any step, the dispatch step's `--ref`/`-f` arguments and its
+  shell-side regex check, the unchanged `reject` job. Pulumi: the dispatch
+  input schema, `dispatch-guard` is the first job and
+  `workflow_dispatch_inventory.guard_problems(PULUMI_JOBS) == []` (reusing
+  the shared, independently tested lint instead of re-implementing its
+  regex rules), every job's re-run conjunct, the three `always()` jobs'
+  direct guard need, exactly one `github.sha`-pinned checkout per job, and
+  every H3/G1 assertion carried over from attempt 3's contract (secrets only
+  on the three named steps, credential-free jobs hold none, artifacts carry
+  only the redacted preview and the gpg-encrypted plan, the shared
+  `--config-file` form, the GH token mapped on the download step only, the
+  R2 backend-URL consistency check, the environment-protection and
+  stale-head checks before `apply-plan`'s first secret, the plan-hash
+  re-verification before `up`). 49 tests.
+- `specs/issue-749-contabo-stack/host-todo-4.md` (new): exact replacement
+  text for the `docs/contabo-provider.md` "Workflow and availability"
+  section and the `docs/github-actions-secrets.md` "Contabo stack secrets
+  and environments" section — the two-workflow split, the dispatch-guard
+  plus `verify` gate, the single pinned checkout, the threat-model
+  paragraph the brief required verbatim in substance (the dispatched run
+  still executes the PR's own workflow file and Pulumi program with
+  credentials; the guards are a safety net against mistakes, not a barrier
+  against a malicious PR author; the real controls are intake's
+  write-permission check, the dispatch-guard allowlist plus actor check,
+  the PR head SHA binding, and @Kravalg's environment approval for `up`),
+  and the note that the `test`/`prod` environments' current deployment
+  branch policy (`main` only) blocks any `up` dispatched on a PR branch
+  until the owner adds a branch pattern.
+
+### Validation (exact results, this attempt)
+
+```
+pytest tests/unit/test_contabo_stack.py tests/unit/test_contabo_workflow_contract.py \
+  tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_state_backend.py \
+  tests/unit/test_contabo_state_backend_program.py \
+  tests/unit/test_contabo_state_backup_workflow_contract.py
+  -> 384 passed
+
+pytest tests/unit/test_contabo_stack.py --cov=contabo_stack --cov-branch
+  -> 86 passed; scripts/contabo_stack.py 461 stmts, 122 branches, 100% cover
+
+ruff check scripts/contabo_stack.py tests/unit/test_contabo_stack.py \
+  tests/unit/test_contabo_workflow_contract.py
+  -> All checks passed (after `ruff format` for line length)
+
+ty check --extra-search-path policy --extra-search-path scripts \
+  --extra-search-path pulumi --ignore missing-argument \
+  --ignore invalid-argument-type --ignore conflicting-declarations \
+  --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
+  -> 1 pre-existing warning in scripts/deployment_controller.py (unused
+     `type: ignore`), unrelated to this attempt's changed files; no error
+
+bandit -q -c pyproject.toml -r scripts
+  -> clean (only "test name in comment" scanner warnings)
+
+yamllint -c .yamllint.yml .github/workflows/contabo-pr-commands.yml \
+  .github/workflows/contabo-pulumi.yml
+  -> clean
+
+python scripts/workflow_dispatch_inventory.py --check --format markdown
+  -> contabo-pulumi.yml: guarded (and every pre-existing dispatchable
+     workflow stays guarded)
+```
+
+### Decisions and deviations the caller should review
+
+- **`verify-dispatch`'s CLI flag is `--operation`, not `--command`.** The
+  top-level argparse subparsers' `dest` is already `command` (it selects
+  which subcommand function runs); a `--command` flag on the
+  `verify-dispatch` subparser would silently overwrite that dispatch value
+  on the parsed namespace. `check` already uses `--operation` for the same
+  preview/up choice, so this follows existing precedent rather than
+  inventing a new name.
+- **The head branch name is validated twice, once in tested Python
+  (`authorize`/`_pull_request_reason`, fail-closed, reason
+  `head-ref-invalid`) and once more in the intake workflow's dispatch step,
+  from `HEAD_REF` (env only, never `${{ }}` in `run:`).** The brief's wording
+  ("pass through env only and validate with a strict regex ... reject
+  otherwise") reads as a control at the specific point of use (the `--ref`
+  argument), so both checks share the exact same pattern
+  (`^[A-Za-z0-9._/-]{1,200}$`) rather than relying on the Python-side check
+  alone.
+- **`report`/`apply-report`/`preview-check` need `dispatch-guard` directly,
+  not only transitively.** `scripts/workflow_dispatch_inventory.py`'s
+  `_runs_despite_guard` check requires this for every job whose `if:` calls
+  `always()`/`failure()`/`cancelled()`/`success()`, because a `needs:` chain
+  through a job that was itself skipped (not failed) would otherwise let an
+  `always()` job run past a guard failure it never directly observed. This
+  is the shared, already-reviewed lint's rule, not a new invention here.
+- **No `verify`-rejection comment job.** Unlike intake's `reject` job, a
+  failed `verify` (SHA replay, closed PR, stale head) posts no PR comment in
+  this attempt; the brief does not ask for one, and the dispatched run's own
+  (red) status in the Actions tab is the only signal. Adding parity with
+  `reject` would be a small, separate change if the caller wants it.
+- **`stack` naming carries two meanings across the two workflows, both
+  inherited from the brief's own wording.** The dispatch input `stack`
+  (test/prod) is what the old single-workflow design called `environment`
+  (the GitHub Environment name); `contabo_stack.ENVIRONMENT_STACKS` maps it
+  to the Pulumi stack id (`rehearsal`/`main`), which both workflows still
+  call `stack` internally (`--stack rehearsal|main` on `check`/`digest`,
+  `Pulumi.${STACK}.yaml`). `verify-dispatch`'s own CLI flag for the
+  dispatch input is named `--environment` to keep this distinction visible
+  in the one place both meanings exist side by side.
+- **Docs are not re-verified for matching line numbers.** `host-todo-4.md`
+  gives the exact section replacement text for `docs/contabo-provider.md`
+  and `docs/github-actions-secrets.md`, located by heading rather than by
+  line range, because this sandbox cannot write those files and the host
+  applies them against whatever the current tree looks like at apply time.
+
+### Not completed, blocked, or handed off
+
+- BLOCKED (tool missing): `actionlint` is not installed in this sandbox
+  (`which actionlint` exits 1, same as attempts 1–3); `make test-actionlint`
+  must cover `contabo-pr-commands.yml` and `contabo-pulumi.yml` in CI.
+- BLOCKED (host-owned path): both sections of `host-todo-4.md` —
+  `docs/contabo-provider.md` "Workflow and availability" and
+  `docs/github-actions-secrets.md` "Contabo stack secrets and environments".
+- PENDING-until-merge (by design, unchanged from attempt 1): any live
+  Contabo/Pulumi evidence; neither workflow runs anything until both exist
+  on the default branch (`issue_comment` is inert pre-merge; `contabo-pulumi.yml`
+  cannot be dispatched before it exists on some ref, and intake cannot
+  dispatch it before intake itself is merged).
+- PENDING-operator-action (new, by design): the `test`/`prod` GitHub
+  Environments' current deployment branch policy (`main` only) blocks every
+  `up` dispatched on a PR branch; see `host-todo-4.md` item 1. No `up` can
+  succeed on a PR branch until the owner widens this policy.
+- Not run, because Docker is unavailable (same as every prior attempt):
+  `make ci-pr`, `make test-coverage` (repo-wide combined coverage),
+  `make test-security`, `make test-guardrails`, `make test-dependency-hygiene`,
+  `make test-actionlint`. The narrower commands above were run directly
+  through `uv run` instead.
+- Caller action (carried over from attempt 1, unchanged): sign
+  `docs/contabo-provider.md` with `contabo_preapply_guard.py sign` after
+  review; `pin` still fails and blocks every `up` until then.
+
 ## Attempt 3/5 (second review round fixes, `fix-brief-3.md`)
 
 - Attempt: 3/5. Key

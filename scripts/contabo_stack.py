@@ -18,7 +18,13 @@ Subcommands:
   changed-property names, import id)``.
 * ``summarize`` renders the redacted PR comment of a preview.
 * ``authorize`` parses a ``/pulumi (test|prod) (preview|up)`` comment and
-  decides whether the commenter and the pull request may run it.
+  decides whether the commenter and the pull request may run it. The decision
+  also carries the validated head branch name (``head_ref``), the only
+  untrusted value the intake workflow passes to a ``--ref`` argument.
+* ``verify-dispatch`` re-checks a ``workflow_dispatch`` run of
+  ``contabo-pulumi.yml`` against a fresh pull-request read: the run's own ref
+  still matches the dispatched SHA, the command and stack are valid, and the
+  pull request is still open, same-repository and at that exact head SHA.
 
 Nothing here orders, changes or removes a Contabo resource. The API client only
 sends ``GET`` requests to the fixed API host and refuses redirects. The single
@@ -109,6 +115,10 @@ WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 # The sole environment approver may request previews but never an ``up``.
 SOLE_APPROVER = "kravalg"
 HEAD_SHA = re.compile(r"[0-9a-f]{40}")
+# fix-brief-4: the head branch name is untrusted data that reaches a `--ref`
+# argument, so it is validated here (fail closed) before it ever leaves
+# tested Python for a shell variable.
+HEAD_BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 
 
 class StackError(RuntimeError):
@@ -708,6 +718,7 @@ class Decision:
     stack: str = ""
     action: str = ""
     head_sha: str = ""
+    head_ref: str = ""
 
     def output_lines(self) -> list[str]:
         """Return ``key=value`` lines for ``GITHUB_OUTPUT``."""
@@ -719,6 +730,7 @@ class Decision:
             f"stack={self.stack}",
             f"action={self.action}",
             f"head_sha={self.head_sha}",
+            f"head_ref={self.head_ref}",
         ]
 
 
@@ -748,6 +760,9 @@ def _pull_request_reason(pull: Mapping[str, Any], repository: str) -> str | None
     sha = head.get("sha")
     if not isinstance(sha, str) or not HEAD_SHA.fullmatch(sha):
         return "head-sha-unresolved"
+    ref = head.get("ref")
+    if not isinstance(ref, str) or not HEAD_BRANCH.fullmatch(ref):
+        return "head-ref-invalid"
     return None
 
 
@@ -777,6 +792,49 @@ def authorize(
         stack=ENVIRONMENT_STACKS[environment],
         action=action,
         head_sha=str(pull["head"]["sha"]),
+        head_ref=str(pull["head"]["ref"]),
+    )
+
+
+def verify_dispatch(
+    command: str,
+    environment: str,
+    event_sha: str,
+    dispatch_sha: str,
+    pull: Mapping[str, Any],
+    repository: str,
+) -> Decision:
+    """Decide whether a dispatched Contabo Pulumi run may proceed (fix-brief-4).
+
+    ``contabo-pulumi.yml`` runs only through ``workflow_dispatch``; this is
+    the one place that re-checks, with a fresh API read, everything the
+    intake workflow already checked at dispatch time: the run's own ref
+    matches the dispatched SHA (a push between dispatch and this job's
+    checkout fails closed), the command and stack are one of the declared
+    choices, and the pull request is still open, same-repository, and at
+    that exact head SHA.
+    """
+    if event_sha != dispatch_sha:
+        return _refuse("sha-mismatch")
+    if command not in OPERATIONS:
+        return _refuse("unsupported-command")
+    if environment not in ENVIRONMENT_STACKS:
+        return _refuse("unsupported-stack")
+    reason = _pull_request_reason(pull, repository)
+    if reason is not None:
+        return _refuse(reason)
+    head_sha = str(pull["head"]["sha"])
+    if head_sha != dispatch_sha:
+        return _refuse("head-sha-mismatch")
+    return Decision(
+        skip=False,
+        authorized=True,
+        reason="authorized",
+        environment=environment,
+        stack=ENVIRONMENT_STACKS[environment],
+        action=command,
+        head_sha=head_sha,
+        head_ref=str(pull["head"]["ref"]),
     )
 
 
@@ -825,6 +883,18 @@ def _build_parser() -> argparse.ArgumentParser:
     allowed = commands.add_parser("authorize", help="parse and authorize a comment")
     allowed.add_argument("--pull-request", type=Path, required=True)
     allowed.add_argument("--repository", required=True)
+    verify = commands.add_parser(
+        "verify-dispatch",
+        help="verify a workflow_dispatch run's SHA, PR state and command/stack",
+    )
+    verify.add_argument("--pull-request", type=Path, required=True)
+    verify.add_argument("--repository", required=True)
+    verify.add_argument("--operation", choices=OPERATIONS, required=True)
+    verify.add_argument(
+        "--environment", choices=sorted(ENVIRONMENT_STACKS), required=True
+    )
+    verify.add_argument("--event-sha", required=True)
+    verify.add_argument("--dispatch-sha", required=True)
     return parser
 
 
@@ -934,6 +1004,23 @@ def _run_authorize(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK
 
 
+def _run_verify_dispatch(args: argparse.Namespace, _context: Context) -> int:
+    """Print the ``GITHUB_OUTPUT`` lines of a dispatch verification decision."""
+    pull = guard.read_json(args.pull_request)
+    if not isinstance(pull, Mapping):
+        raise StackError("the pull request input must be a JSON object")
+    decision = verify_dispatch(
+        args.operation,
+        args.environment,
+        args.event_sha,
+        args.dispatch_sha,
+        pull,
+        args.repository,
+    )
+    print("\n".join(decision.output_lines()))
+    return EXIT_OK
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "discover": _run_discover,
     "backend-url": _run_backend_url,
@@ -942,6 +1029,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "digest": _run_digest,
     "summarize": _run_summarize,
     "authorize": _run_authorize,
+    "verify-dispatch": _run_verify_dispatch,
 }
 
 

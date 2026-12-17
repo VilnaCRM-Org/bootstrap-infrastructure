@@ -1,8 +1,11 @@
-"""Contract tests for the Contabo PR-comment workflow (issue 749, S4, H3, G1).
+"""Contract tests for the Contabo workflows (issue 749, fix-brief-4).
 
-The workflow is inert until merged (issue_comment runs from the default
-branch), so its acceptance is static: these tests parse the YAML and assert
-the trigger, pins, permissions, intake, ordering, the credentialed/
+The intake workflow (`contabo-pr-commands.yml`, `issue_comment`) and the
+dispatched Pulumi workflow (`contabo-pulumi.yml`, `workflow_dispatch` only)
+are both inert until merged, so their acceptance is static: these tests
+parse the YAML and assert the trigger, pins, permissions, the intake/
+dispatch split (no PR-head checkout or secret ever reaches intake), the
+dispatch-guard/verify gate, the single pinned checkout, the credentialed/
 credential-free job split (H3) and the backend-URL consistency check (G1).
 """
 
@@ -19,12 +22,17 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import contabo_stack as stack  # noqa: E402
+import workflow_dispatch_inventory as inventory  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = ROOT / ".github" / "workflows" / "contabo-pr-commands.yml"
-WORKFLOW_TEXT = WORKFLOW_PATH.read_text(encoding="utf-8")
-WORKFLOW: dict[Any, Any] = yaml.safe_load(WORKFLOW_TEXT)
-JOBS: dict[str, dict[str, Any]] = WORKFLOW["jobs"]
+INTAKE_PATH = ROOT / ".github" / "workflows" / "contabo-pr-commands.yml"
+PULUMI_PATH = ROOT / ".github" / "workflows" / "contabo-pulumi.yml"
+INTAKE_TEXT = INTAKE_PATH.read_text(encoding="utf-8")
+PULUMI_TEXT = PULUMI_PATH.read_text(encoding="utf-8")
+INTAKE: dict[Any, Any] = yaml.safe_load(INTAKE_TEXT)
+PULUMI: dict[Any, Any] = yaml.safe_load(PULUMI_TEXT)
+INTAKE_JOBS: dict[str, dict[str, Any]] = INTAKE["jobs"]
+PULUMI_JOBS: dict[str, dict[str, Any]] = PULUMI["jobs"]
 PINNED_ACTIONS = {
     "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5",
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
@@ -53,24 +61,24 @@ R2_SECRETS = {
 }
 
 
-def _triggers() -> dict[str, Any]:
+def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
     """Return the ``on:`` mapping (PyYAML reads the bare key as True)."""
-    return WORKFLOW.get("on", WORKFLOW.get(True))
+    return workflow.get("on", workflow.get(True))
 
 
-def _steps(job: str) -> list[dict[str, Any]]:
+def _steps(jobs: dict[str, dict[str, Any]], job: str) -> list[dict[str, Any]]:
     """Return the steps of one job."""
-    return JOBS[job]["steps"]
+    return jobs[job]["steps"]
 
 
-def _index(job: str, predicate: Any) -> int:
+def _index(jobs: dict[str, dict[str, Any]], job: str, predicate: Any) -> int:
     """Return the index of the first step of a job matching a predicate."""
-    return next(i for i, step in enumerate(_steps(job)) if predicate(step))
+    return next(i for i, step in enumerate(_steps(jobs, job)) if predicate(step))
 
 
-def _all_steps() -> list[tuple[str, dict[str, Any]]]:
-    """Return every (job name, step) pair."""
-    return [(name, step) for name, job in JOBS.items() for step in job["steps"]]
+def _all_steps(jobs: dict[str, dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Return every (job name, step) pair; reusable-workflow-call jobs have none."""
+    return [(name, step) for name, job in jobs.items() for step in job.get("steps", [])]
 
 
 def _uses_secrets(step: dict[str, Any]) -> bool:
@@ -78,119 +86,305 @@ def _uses_secrets(step: dict[str, Any]) -> bool:
     return "secrets." in yaml.safe_dump(step)
 
 
-def test_trigger_is_issue_comment_only() -> None:
-    """issue_comment created is the only trigger; no workflow_dispatch exists."""
-    assert _triggers() == {"issue_comment": {"types": ["created"]}}
-    assert "workflow_dispatch" not in WORKFLOW_TEXT
-    assert "pull_request_target" not in WORKFLOW_TEXT
+# ------------------------------------------------------------------- intake
 
 
-def test_actions_are_pinned_to_the_reviewed_shas() -> None:
+def test_intake_trigger_is_issue_comment_only() -> None:
+    """issue_comment created is the only trigger; no dispatch, no PR-target."""
+    assert _triggers(INTAKE) == {"issue_comment": {"types": ["created"]}}
+
+
+def test_intake_holds_no_secret_and_no_pulumi_cli() -> None:
+    """fix-brief-4: intake never reads a secret and never installs Pulumi."""
+    assert "secrets." not in yaml.safe_dump(INTAKE_JOBS)
+    for _job, step in _all_steps(INTAKE_JOBS):
+        run = step.get("run", "")
+        assert "pulumi -C" not in run
+        assert "pulumi login" not in run
+        assert "pulumi --non-interactive" not in run
+        text = yaml.safe_dump(step)
+        assert "CNTB_OAUTH2" not in text
+        assert "PULUMI_CONFIG_PASSPHRASE" not in text
+
+
+def test_intake_checks_out_only_the_default_branch() -> None:
+    """fix-brief-4 (the CodeQL fix): intake never checks out a PR head."""
+    checkouts = [
+        step
+        for _job, step in _all_steps(INTAKE_JOBS)
+        if "checkout" in step.get("uses", "")
+    ]
+    assert len(checkouts) == 1
+    assert checkouts[0]["with"]["ref"] == "${{ github.sha }}"
+    assert checkouts[0]["with"]["persist-credentials"] is False
+    assert "needs.intake.outputs.head_sha" not in INTAKE_TEXT
+    assert "scripts/contabo_preapply_guard.py" not in INTAKE_TEXT
+
+
+def test_intake_actions_are_pinned() -> None:
+    """Every action intake uses is one of the reviewed full-SHA pins."""
+    uses = {step["uses"] for _job, step in _all_steps(INTAKE_JOBS) if "uses" in step}
+    assert uses <= PINNED_ACTIONS
+    assert uses
+
+
+def test_intake_run_scripts_never_interpolate_expressions() -> None:
+    """Untrusted input reaches shells only through env:, never ${{ }} in run."""
+    for job, step in _all_steps(INTAKE_JOBS):
+        assert "${{" not in step.get("run", ""), (job, step.get("name"))
+    authorize = _steps(INTAKE_JOBS, "intake")[
+        _index(INTAKE_JOBS, "intake", lambda s: s.get("id") == "authorize")
+    ]
+    assert authorize["env"]["COMMENT_BODY"] == "${{ github.event.comment.body }}"
+
+
+def test_intake_rejects_forks_closed_prs_and_re_runs() -> None:
+    """Intake runs only for open PR comments by the commenter and authorizes."""
+    condition = INTAKE_JOBS["intake"]["if"]
+    assert "github.event.issue.pull_request != null" in condition
+    assert "github.event.issue.state == 'open'" in condition
+    assert "github.triggering_actor == github.actor" in condition
+    run = _steps(INTAKE_JOBS, "intake")[
+        _index(INTAKE_JOBS, "intake", lambda s: s.get("id") == "authorize")
+    ]["run"]
+    assert "scripts/contabo_stack.py authorize" in run
+    assert '--repository "${GITHUB_REPOSITORY}"' in run
+    assert "/collaborators/${COMMENT_ACTOR}/permission" in run
+    assert "/pulls/${PR_NUMBER}" in run
+
+
+def test_intake_permissions_are_least_privilege() -> None:
+    """The workflow grants nothing; jobs grant only what dispatch/comment need."""
+    assert INTAKE["permissions"] == {}
+    assert INTAKE_JOBS["intake"]["permissions"] == {
+        "contents": "read",
+        "actions": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    }
+    assert INTAKE_JOBS["reject"]["permissions"] == {
+        "issues": "write",
+        "pull-requests": "write",
+    }
+    for job in INTAKE_JOBS.values():
+        assert (
+            "contents" not in job["permissions"]
+            or job["permissions"]["contents"] == "read"
+        )
+
+
+def test_intake_dispatches_the_pulumi_workflow_on_the_validated_branch() -> None:
+    """The dispatch step passes the regex-validated head ref only via env."""
+    steps = _steps(INTAKE_JOBS, "intake")
+    dispatch = next(
+        s for s in steps if s.get("name", "").startswith("Dispatch the Pulumi")
+    )
+    assert dispatch["if"] == "steps.authorize.outputs.authorized == 'true'"
+    assert dispatch["env"]["HEAD_REF"] == "${{ steps.authorize.outputs.head_ref }}"
+    assert dispatch["env"]["HEAD_SHA"] == "${{ steps.authorize.outputs.head_sha }}"
+    run = dispatch["run"]
+    assert "HEAD_REF" in run
+    assert re.search(r"\[\[\s*\"\$\{HEAD_REF\}\"\s*=~", run)
+    assert "gh workflow run contabo-pulumi.yml" in run
+    assert '--ref "${HEAD_REF}"' in run
+    assert '-f command="${ACTION}"' in run
+    assert '-f stack="${TARGET_ENVIRONMENT}"' in run
+    assert '-f sha="${HEAD_SHA}"' in run
+    assert '-f pr="${PR_NUMBER}"' in run
+    assert "gh pr comment" in run
+
+
+def test_intake_has_no_destructive_or_pulumi_state_reference() -> None:
+    """Intake cannot itself touch the backend, the record, or order anything."""
+    for forbidden in ("PROJECT_DIR", "RECORD_PATH", "R2_ACCOUNT_ID", "preview-run"):
+        assert forbidden not in INTAKE_TEXT
+
+
+def test_reject_job_unchanged() -> None:
+    """A rejected command still fails the job after commenting the reason."""
+    assert (
+        "needs.intake.outputs.skip == 'false'" in INTAKE_JOBS["reject"]["if"]
+        and "needs.intake.outputs.authorized != 'true'" in INTAKE_JOBS["reject"]["if"]
+    )
+    run = _steps(INTAKE_JOBS, "reject")[0]["run"]
+    assert "exit 1" in run
+    assert "${REASON}" in run
+
+
+# ------------------------------------------------------------------- pulumi
+
+
+def test_pulumi_trigger_is_workflow_dispatch_only() -> None:
+    """workflow_dispatch with the four declared inputs is the only trigger."""
+    triggers = _triggers(PULUMI)
+    assert set(triggers) == {"workflow_dispatch"}
+    inputs = triggers["workflow_dispatch"]["inputs"]
+    assert inputs["command"]["type"] == "choice"
+    assert inputs["command"]["options"] == ["preview", "up"]
+    assert inputs["stack"]["type"] == "choice"
+    assert inputs["stack"]["options"] == ["test", "prod"]
+    assert inputs["sha"]["type"] == "string"
+    assert inputs["pr"]["type"] == "string"
+    assert all(spec["required"] for spec in inputs.values())
+    assert "issue_comment" not in PULUMI_TEXT
+    assert "pull_request_target" not in PULUMI_TEXT
+
+
+def test_pulumi_dispatch_guard_is_first_and_satisfies_the_inventory_lint() -> None:
+    """The shared, independently tested dispatch-guard lint reports no problem."""
+    assert next(iter(PULUMI_JOBS)) == "dispatch-guard"
+    assert PULUMI_JOBS["dispatch-guard"]["uses"] == inventory.GUARD_USES
+    assert PULUMI_JOBS["dispatch-guard"]["with"]["allowlist"] == (
+        "Kravalg,dmytrocraft,github-actions[bot]"
+    )
+    assert inventory.guard_problems(PULUMI_JOBS) == []
+
+
+def test_pulumi_verify_job_checks_sha_pr_state_and_command_stack() -> None:
+    """verify runs first (after the guard) with one checkout of its own ref."""
+    assert PULUMI_JOBS["verify"]["needs"] == "dispatch-guard"
+    checkouts = [
+        s for s in _steps(PULUMI_JOBS, "verify") if "checkout" in s.get("uses", "")
+    ]
+    assert len(checkouts) == 1
+    assert checkouts[0]["with"]["ref"] == "${{ github.sha }}"
+    verify_step = next(
+        s for s in _steps(PULUMI_JOBS, "verify") if s.get("id") == "verify"
+    )
+    assert verify_step["env"]["EVENT_SHA"] == "${{ github.sha }}"
+    assert verify_step["env"]["DISPATCH_SHA"] == "${{ inputs.sha }}"
+    assert verify_step["env"]["COMMAND"] == "${{ inputs.command }}"
+    assert verify_step["env"]["STACK_INPUT"] == "${{ inputs.stack }}"
+    run = verify_step["run"]
+    assert "scripts/contabo_stack.py verify-dispatch" in run
+    assert "--event-sha" in run
+    assert "--dispatch-sha" in run
+    assert "--operation" in run
+    assert "--environment" in run
+    assert "/pulls/${PR_NUMBER}" in run
+
+
+def test_pulumi_every_job_carries_the_rerun_condition() -> None:
+    """Every non-guard job keeps the rerun actor check as a top-level conjunct."""
+    rerun = (
+        "(github.event_name != 'workflow_dispatch' || "
+        "github.triggering_actor == github.actor)"
+    )
+    for name, job in PULUMI_JOBS.items():
+        if name == "dispatch-guard":
+            continue
+        assert rerun in job["if"], name
+
+
+def test_pulumi_status_function_jobs_need_the_guard_directly() -> None:
+    """report and apply-report use always() and must not run past a failed guard."""
+    for name in ("report", "apply-report", "preview-check"):
+        job = PULUMI_JOBS[name]
+        assert "always()" in job["if"]
+        assert "dispatch-guard" in job["needs"]
+        assert "needs.dispatch-guard.result == 'success'" in job["if"]
+
+
+def test_pulumi_actions_are_pinned_to_the_reviewed_shas() -> None:
     """Every action is one of the three reviewed full-SHA pins."""
-    uses = {step["uses"] for _job, step in _all_steps() if "uses" in step}
+    uses = {
+        step["uses"]
+        for _job, step in _all_steps(PULUMI_JOBS)
+        if "uses" in step and "dispatch-guard.yml" not in step["uses"]
+    }
     assert uses == PINNED_ACTIONS
-    assert all("uses" not in job for job in JOBS.values())
 
 
-def test_concurrency_never_cancels_in_progress() -> None:
+def test_pulumi_concurrency_never_cancels_in_progress() -> None:
     """Every concurrency block keeps cancel-in-progress false; apply-run is serial."""
-    blocks = [WORKFLOW.get("concurrency")] + [
-        job.get("concurrency") for job in JOBS.values()
+    blocks = [PULUMI.get("concurrency")] + [
+        job.get("concurrency") for job in PULUMI_JOBS.values()
     ]
     present = [block for block in blocks if block is not None]
     assert present
     for block in present:
         assert block["cancel-in-progress"] is False
-    assert JOBS["apply-run"]["concurrency"] == {
+    assert PULUMI_JOBS["apply-run"]["concurrency"] == {
         "group": "contabo-apply",
         "cancel-in-progress": False,
     }
 
 
-def test_run_scripts_never_interpolate_expressions() -> None:
+def test_pulumi_run_scripts_never_interpolate_expressions() -> None:
     """Untrusted input reaches shells only through env:, never ${{ }} in run."""
-    for job, step in _all_steps():
+    for job, step in _all_steps(PULUMI_JOBS):
         assert "${{" not in step.get("run", ""), (job, step.get("name"))
-    authorize = _steps("intake")[_index("intake", lambda s: s.get("id") == "authorize")]
-    assert authorize["env"]["COMMENT_BODY"] == "${{ github.event.comment.body }}"
 
 
-def test_secrets_appear_only_on_named_steps() -> None:
+def test_pulumi_secrets_appear_only_on_named_steps() -> None:
     """Secrets are mapped on the three named credentialed steps and nowhere else."""
-    assert "secrets." not in yaml.safe_dump(WORKFLOW.get("env", {}))
-    for job in JOBS.values():
+    assert "secrets." not in yaml.safe_dump(PULUMI.get("env", {}))
+    for job in PULUMI_JOBS.values():
         assert "secrets." not in yaml.safe_dump(job.get("env", {}))
         assert "secrets." not in yaml.safe_dump(job.get("outputs", {}))
     secret_steps = {
-        (job, step.get("name")) for job, step in _all_steps() if _uses_secrets(step)
+        (job, step.get("name"))
+        for job, step in _all_steps(PULUMI_JOBS)
+        if _uses_secrets(step)
     }
     assert secret_steps == SECRET_STEPS
     for job, name in SECRET_STEPS:
-        step = next(s for s in _steps(job) if s.get("name") == name)
+        step = next(s for s in _steps(PULUMI_JOBS, job) if s.get("name") == name)
         assert set(step) <= {"name", "id", "env", "run"}
         for key, value in {**CONTABO_SECRETS, **R2_SECRETS}.items():
             assert step["env"][key] == value
 
 
-def test_credential_free_jobs_never_reference_a_secret() -> None:
+def test_pulumi_credential_free_jobs_never_reference_a_secret() -> None:
     """H3: preview-check and apply-guard hold no credential anywhere."""
     for job in CREDENTIAL_FREE_JOBS:
-        assert not any(_uses_secrets(step) for step in _steps(job))
-        assert "secrets." not in yaml.safe_dump(JOBS[job])
+        assert not any(_uses_secrets(step) for step in _steps(PULUMI_JOBS, job))
+        assert "secrets." not in yaml.safe_dump(PULUMI_JOBS[job])
 
 
-def test_permissions_are_least_privilege() -> None:
+def test_pulumi_permissions_are_least_privilege() -> None:
     """The workflow grants nothing; jobs grant read or comment scopes only."""
-    assert WORKFLOW["permissions"] == {}
-    allowed = {"contents": "read", "pull-requests": "read"}
-    assert JOBS["intake"]["permissions"] == allowed
-    assert JOBS["preview-run"]["permissions"] == {"contents": "read"}
-    assert JOBS["preview-check"]["permissions"] == {
+    assert PULUMI["permissions"] == {}
+    assert PULUMI_JOBS["verify"]["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+    }
+    assert PULUMI_JOBS["preview-run"]["permissions"] == {"contents": "read"}
+    assert PULUMI_JOBS["preview-check"]["permissions"] == {
         "contents": "read",
         "actions": "read",
     }
-    assert JOBS["apply-plan"]["permissions"] == allowed
-    assert JOBS["apply-guard"]["permissions"] == {
+    assert PULUMI_JOBS["apply-plan"]["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+    }
+    assert PULUMI_JOBS["apply-guard"]["permissions"] == {
         "contents": "read",
         "actions": "read",
     }
-    assert JOBS["apply-run"]["permissions"] == {"contents": "read", "actions": "read"}
-    for name in ("reject", "report", "apply-report"):
-        assert "contents" not in JOBS[name]["permissions"]
-        assert not any(_uses_secrets(step) for step in _steps(name))
-        assert not any("uses" in step for step in _steps(name))
+    assert PULUMI_JOBS["apply-run"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+    }
+    for name in ("report", "apply-report"):
+        assert "contents" not in PULUMI_JOBS[name]["permissions"]
+        assert not any(_uses_secrets(step) for step in _steps(PULUMI_JOBS, name))
+        assert not any("uses" in step for step in _steps(PULUMI_JOBS, name))
 
 
-def test_project_directory_comes_from_one_env_var() -> None:
+def test_pulumi_project_directory_comes_from_one_env_var() -> None:
     """PROJECT_DIR is the only spelling of the Pulumi project directory."""
-    assert WORKFLOW["env"]["PROJECT_DIR"] == stack.PROJECT_DIR
+    assert PULUMI["env"]["PROJECT_DIR"] == stack.PROJECT_DIR
     standalone = rf"(?<![\w/.-]){re.escape(stack.PROJECT_DIR)}(?![\w.-])"
-    assert len(re.findall(standalone, WORKFLOW_TEXT)) == 1
-    assert WORKFLOW["env"]["RECORD_PATH"] == stack.RECORD_PATH
-    assert WORKFLOW_TEXT.count(stack.RECORD_PATH) == 1
+    assert len(re.findall(standalone, PULUMI_TEXT)) == 1
+    assert PULUMI["env"]["RECORD_PATH"] == stack.RECORD_PATH
+    assert PULUMI_TEXT.count(stack.RECORD_PATH) == 1
 
 
-def test_intake_rejects_forks_closed_prs_and_re_runs() -> None:
-    """Intake runs only for open PR comments by the commenter and authorizes."""
-    condition = JOBS["intake"]["if"]
-    assert "github.event.issue.pull_request != null" in condition
-    assert "github.event.issue.state == 'open'" in condition
-    assert "github.triggering_actor == github.actor" in condition
-    run = _steps("intake")[_index("intake", lambda s: s.get("id") == "authorize")][
-        "run"
-    ]
-    assert "trusted/scripts/contabo_stack.py authorize" in run
-    assert '--repository "${GITHUB_REPOSITORY}"' in run
-    assert "/collaborators/${COMMENT_ACTOR}/permission" in run
-    assert "/pulls/${PR_NUMBER}" in run
-    for name in ("preview-run", "apply-plan"):
-        assert "github.triggering_actor == github.actor" in JOBS[name]["if"]
-    assert "needs.intake.outputs.authorized == 'true'" in JOBS["preview-run"]["if"]
-
-
-def test_double_checkout_keeps_guards_on_the_trusted_tree() -> None:
-    """Trusted github.sha supplies every guard; the PR head is only the program."""
+def test_pulumi_every_job_has_exactly_one_checkout_pinned_to_github_sha() -> None:
+    """fix-brief-4: one ref for guards and the Pulumi program, no PR-head checkout."""
     checkout_jobs = [
+        "verify",
         "preview-run",
         "preview-check",
         "apply-plan",
@@ -198,32 +392,39 @@ def test_double_checkout_keeps_guards_on_the_trusted_tree() -> None:
         "apply-run",
     ]
     for job in checkout_jobs:
-        checkouts = [s for s in _steps(job) if "checkout" in s.get("uses", "")]
-        assert [c["with"]["path"] for c in checkouts] == ["trusted", "head"]
+        checkouts = [
+            s for s in _steps(PULUMI_JOBS, job) if "checkout" in s.get("uses", "")
+        ]
+        assert len(checkouts) == 1, job
         assert checkouts[0]["with"]["ref"] == "${{ github.sha }}"
-        assert checkouts[1]["with"]["ref"] == "${{ needs.intake.outputs.head_sha }}"
-        assert all(c["with"]["persist-credentials"] is False for c in checkouts)
-    for _job, step in _all_steps():
-        if step.get("uses", "").startswith("actions/checkout@"):
-            assert step["with"]["persist-credentials"] is False
-    calls = re.findall(r"(\S*)scripts/contabo_\w+\.py", WORKFLOW_TEXT)
+        assert checkouts[0]["with"]["persist-credentials"] is False
+    assert "trusted" not in PULUMI_TEXT
+    assert "needs.intake" not in PULUMI_TEXT
+    calls = re.findall(r"(\S*)scripts/contabo_\w+\.py", PULUMI_TEXT)
     assert calls
-    assert set(calls) == {"trusted/"}
-    assert "PYTHONPATH=trusted/scripts" in WORKFLOW_TEXT
+    assert set(calls) == {""}
 
 
-def test_preview_is_split_into_a_credentialed_and_a_credential_free_job() -> None:
+def test_pulumi_preview_is_split_into_a_credentialed_and_a_credential_free_job() -> (
+    None
+):
     """H3: preview-run runs the program; preview-check holds no credential."""
-    assert JOBS["preview-run"]["needs"] == "intake"
-    assert JOBS["preview-check"]["needs"] == ["intake", "preview-run"]
-    assert "always()" in JOBS["preview-check"]["if"]
-    assert "needs.preview-run.result != 'skipped'" in JOBS["preview-check"]["if"]
-    run_step = next(s for s in _steps("preview-run") if s.get("id") == "preview")
+    assert PULUMI_JOBS["preview-run"]["needs"] == "verify"
+    assert PULUMI_JOBS["preview-check"]["needs"] == [
+        "dispatch-guard",
+        "verify",
+        "preview-run",
+    ]
+    assert "always()" in PULUMI_JOBS["preview-check"]["if"]
+    assert "needs.preview-run.result != 'skipped'" in PULUMI_JOBS["preview-check"]["if"]
+    run_step = next(
+        s for s in _steps(PULUMI_JOBS, "preview-run") if s.get("id") == "preview"
+    )
     for command in ("discover", "preview", "check"):
         assert command in run_step["run"]
     assert "digest" not in run_step["run"]
     assert "summarize" not in run_step["run"]
-    check_steps = _steps("preview-check")
+    check_steps = _steps(PULUMI_JOBS, "preview-check")
     download = next(s for s in check_steps if "gh run download" in s.get("run", ""))
     analyse = next(s for s in check_steps if s.get("id") == "analyse")
     assert check_steps.index(download) < check_steps.index(analyse)
@@ -234,22 +435,30 @@ def test_preview_is_split_into_a_credentialed_and_a_credential_free_job() -> Non
     assert "--instances" not in analyse["run"]
 
 
-def test_apply_is_split_into_plan_guard_and_run() -> None:
+def test_pulumi_apply_is_split_into_plan_guard_and_run() -> None:
     """H3: plan (credentialed) -> guard (credential-free) -> run (credentialed)."""
-    assert JOBS["apply-plan"]["needs"] == ["intake", "preview-run", "preview-check"]
-    assert JOBS["apply-guard"]["needs"] == ["intake", "preview-check", "apply-plan"]
-    assert JOBS["apply-run"]["needs"] == ["intake", "apply-plan", "apply-guard"]
-    assert JOBS["apply-guard"]["if"] == "needs.apply-plan.result == 'success'"
-    assert JOBS["apply-run"]["if"] == "needs.apply-guard.result == 'success'"
+    assert PULUMI_JOBS["apply-plan"]["needs"] == [
+        "verify",
+        "preview-run",
+        "preview-check",
+    ]
+    assert PULUMI_JOBS["apply-guard"]["needs"] == [
+        "verify",
+        "preview-check",
+        "apply-plan",
+    ]
+    assert PULUMI_JOBS["apply-run"]["needs"] == ["verify", "apply-plan", "apply-guard"]
+    assert "needs.apply-plan.result == 'success'" in PULUMI_JOBS["apply-guard"]["if"]
+    assert "needs.apply-guard.result == 'success'" in PULUMI_JOBS["apply-run"]["if"]
     plan_step = next(
         s
-        for s in _steps("apply-plan")
+        for s in _steps(PULUMI_JOBS, "apply-plan")
         if s.get("name")
         == "Log in, re-preview, check and save the plan with credentials"
     )
     assert "--save-plan" in plan_step["run"]
     assert "plan.json.gpg.sha256" in plan_step["run"]
-    guard_steps = _steps("apply-guard")
+    guard_steps = _steps(PULUMI_JOBS, "apply-guard")
     verify = next(s for s in guard_steps if s.get("id") == "verify")
     assert "sha256sum -c" in verify["run"]
     assert "plan_sha256" in verify["run"]
@@ -260,7 +469,7 @@ def test_apply_is_split_into_plan_guard_and_run() -> None:
         assert command in guard_run
     assert "--skip-product" in guard_run
     assert '"${digest}" != "${PREVIEW_DIGEST}"' in guard_run
-    run_steps = _steps("apply-run")
+    run_steps = _steps(PULUMI_JOBS, "apply-run")
     reverify = next(
         s for s in run_steps if "re-verify its SHA-256" in s.get("name", "")
     )
@@ -271,10 +480,10 @@ def test_apply_is_split_into_plan_guard_and_run() -> None:
     )
     assert '--plan "${RUNNER_TEMP}/contabo/plan.json"' in apply_step["run"]
     for forbidden in ("--target-dependents", "destroy", "--skip-preview", "--target"):
-        assert forbidden not in WORKFLOW_TEXT
+        assert forbidden not in PULUMI_TEXT
     up_lines = [
         line
-        for line in WORKFLOW_TEXT.splitlines()
+        for line in PULUMI_TEXT.splitlines()
         if re.search(r"--non-interactive up\b", line)
     ]
     assert len(up_lines) == 1
@@ -284,7 +493,9 @@ def test_apply_is_split_into_plan_guard_and_run() -> None:
 def _uploads() -> list[dict[str, Any]]:
     """Return every upload-artifact step."""
     return [
-        step for _job, step in _all_steps() if "upload-artifact" in step.get("uses", "")
+        step
+        for _job, step in _all_steps(PULUMI_JOBS)
+        if "upload-artifact" in step.get("uses", "")
     ]
 
 
@@ -297,10 +508,10 @@ def _upload_files(upload: dict[str, Any]) -> set[str]:
 def _secret_step(job: str) -> dict[str, Any]:
     """Return the one secret-bearing step of a credentialed job."""
     name = next(name for owner, name in SECRET_STEPS if owner == job)
-    return next(s for s in _steps(job) if s.get("name") == name)
+    return next(s for s in _steps(PULUMI_JOBS, job) if s.get("name") == name)
 
 
-def test_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> None:
+def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> None:
     """Fix 2/H3: never the raw preview, never plan.json in clear, never discover."""
     uploads = _uploads()
     assert len(uploads) == 3
@@ -327,16 +538,16 @@ def test_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> None:
             "summary.md"
         },
     }
-    assert (
-        WORKFLOW_TEXT.count("instances.json") == 4
-    )  # written and read, never uploaded
+    assert PULUMI_TEXT.count("instances.json") == 4  # written and read, never uploaded
 
 
 @pytest.mark.parametrize("job", ["preview-run", "apply-plan"])
-def test_credentialed_jobs_hash_only_the_trusted_redacted_preview(job: str) -> None:
+def test_pulumi_credentialed_jobs_hash_only_the_trusted_redacted_preview(
+    job: str,
+) -> None:
     """Fix 2: the trusted redact-preview runs before hashing; the raw is shredded."""
     run = _secret_step(job)["run"]
-    redact = run.index("trusted/scripts/contabo_stack.py redact-preview")
+    redact = run.index("scripts/contabo_stack.py redact-preview")
     hashed = run.index('sha256sum "${out}/preview.redacted.json"')
     assert redact < hashed
     assert '--input "${out}/preview.raw.json"' in run
@@ -346,7 +557,7 @@ def test_credentialed_jobs_hash_only_the_trusted_redacted_preview(job: str) -> N
     assert '"${out}/preview.json"' not in run
 
 
-def test_saved_plan_is_encrypted_before_upload_and_decrypted_only_in_apply_run() -> (
+def test_pulumi_saved_plan_is_encrypted_before_upload_and_decrypted_in_apply_run() -> (
     None
 ):
     """Fix 2: gpg AES256 through fd 3 (backup pattern); only the .gpg is hashed."""
@@ -365,11 +576,13 @@ def test_saved_plan_is_encrypted_before_upload_and_decrypted_only_in_apply_run()
     assert decrypt < apply_run.index("--non-interactive up")
     assert '3<<< "${PULUMI_CONFIG_PASSPHRASE}"' in apply_run
     assert 'shred -u "${RUNNER_TEMP}/contabo/plan.json"' in apply_run
-    for _job, step in _all_steps():
+    for _job, step in _all_steps(PULUMI_JOBS):
         run = step.get("run", "")
         assert "--passphrase " not in run
         assert "--passphrase=" not in run
-    verify = next(s for s in _steps("apply-guard") if s.get("id") == "verify")["run"]
+    verify = next(
+        s for s in _steps(PULUMI_JOBS, "apply-guard") if s.get("id") == "verify"
+    )["run"]
     assert '"${out}/plan.json.gpg")' in verify
     assert 'plan_sha256=$(cat "${out}/plan.json.gpg.sha256")' in verify
 
@@ -385,14 +598,14 @@ def _logical_commands(run: str) -> list[str]:
 
 PULUMI_RUN = re.compile(r"^pulumi\b.*\s(preview|up)(\s|$)")
 CONFIG_FILE_FLAG = (
-    '--config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"'
+    '--config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"'
 )
 
 
-def test_every_pulumi_preview_and_up_selects_the_same_config_file() -> None:
+def test_pulumi_every_preview_and_up_selects_the_same_config_file() -> None:
     """Fix 1: each preview/up carries the identical --config-file form."""
     found: list[tuple[str, str]] = []
-    for job, step in _all_steps():
+    for job, step in _all_steps(PULUMI_JOBS):
         for command in _logical_commands(step.get("run", "")):
             match = PULUMI_RUN.match(command)
             if match:
@@ -406,9 +619,9 @@ def test_every_pulumi_preview_and_up_selects_the_same_config_file() -> None:
     ]
 
 
-def test_apply_run_maps_the_github_token_on_the_download_step_only() -> None:
-    """Fix 1: the PR-head program in apply-run never sees GH_TOKEN."""
-    job = JOBS["apply-run"]
+def test_pulumi_apply_run_maps_the_github_token_on_the_download_step_only() -> None:
+    """Fix 1: the Pulumi program in apply-run never sees GH_TOKEN."""
+    job = PULUMI_JOBS["apply-run"]
     assert "GH_TOKEN" not in job.get("env", {})
     with_token = [s for s in job["steps"] if "GH_TOKEN" in s.get("env", {})]
     assert len(with_token) == 1
@@ -416,104 +629,116 @@ def test_apply_run_maps_the_github_token_on_the_download_step_only() -> None:
     assert "re-verify its SHA-256" in with_token[0]["name"]
     assert "GH_TOKEN" not in _secret_step("apply-run")["env"]
     for name in ("preview-run", "apply-plan"):
-        assert "GH_TOKEN" not in JOBS[name].get("env", {})
+        assert "GH_TOKEN" not in PULUMI_JOBS[name].get("env", {})
         assert "GH_TOKEN" not in _secret_step(name)["env"]
 
 
-def test_discover_output_is_never_uploaded_as_an_artifact() -> None:
+def test_pulumi_discover_output_is_never_uploaded_as_an_artifact() -> None:
     """L4: discover's --output file stays local to the credentialed job."""
     for job in CREDENTIALED_JOBS:
-        for step in _steps(job):
+        for step in _steps(PULUMI_JOBS, job):
             if "discover" in step.get("run", ""):
                 assert "instances.json" in step["run"]
-        uploads = [s for s in _steps(job) if "upload-artifact" in s.get("uses", "")]
+        uploads = [
+            s
+            for s in _steps(PULUMI_JOBS, job)
+            if "upload-artifact" in s.get("uses", "")
+        ]
         for upload in uploads:
             assert "instances.json" not in upload["with"]["path"]
 
 
-def test_backend_url_is_built_once_and_output_by_preview(tmp_path: Path) -> None:
+def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
     """G1: both jobs call the same backend-url command; preview-run outputs it."""
-    assert JOBS["preview-run"]["outputs"]["backend_url"] == (
+    assert PULUMI_JOBS["preview-run"]["outputs"]["backend_url"] == (
         "${{ steps.preview.outputs.backend_url }}"
     )
-    assert JOBS["apply-plan"]["outputs"]["backend_url"] == (
+    assert PULUMI_JOBS["apply-plan"]["outputs"]["backend_url"] == (
         "${{ steps.backend.outputs.backend_url }}"
     )
-    calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", WORKFLOW_TEXT)
+    calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", PULUMI_TEXT)
     assert len(calls) == 2
-    assert "vars.PULUMI_BACKEND_URL" not in WORKFLOW_TEXT
-    assert JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
-    assert JOBS["apply-plan"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
-    assert WORKFLOW_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 2
+    assert "vars.PULUMI_BACKEND_URL" not in PULUMI_TEXT
+    assert (
+        PULUMI_JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"]
+        == "${{ vars.R2_ACCOUNT_ID }}"
+    )
+    assert (
+        PULUMI_JOBS["apply-plan"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+    )
+    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 2
 
 
-def test_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
+def test_pulumi_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
     """G1: a changed vars.R2_ACCOUNT_ID between preview and apply fails closed."""
     step = next(
         s
-        for s in _steps("apply-plan")
+        for s in _steps(PULUMI_JOBS, "apply-plan")
         if s.get("name")
         == "Refuse up unless the backend URL still matches the reviewed preview"
     )
-    assert JOBS["apply-plan"]["env"]["PREVIEW_BACKEND_URL"] == (
+    assert PULUMI_JOBS["apply-plan"]["env"]["PREVIEW_BACKEND_URL"] == (
         "${{ needs.preview-run.outputs.backend_url }}"
     )
     assert '"${backend_url}" != "${PREVIEW_BACKEND_URL}"' in step["run"]
     assert step["id"] == "backend"
-    index = _steps("apply-plan").index(step)
-    first_secret = _index("apply-plan", _uses_secrets)
+    index = _steps(PULUMI_JOBS, "apply-plan").index(step)
+    first_secret = _index(PULUMI_JOBS, "apply-plan", _uses_secrets)
     assert index < first_secret
 
 
-def test_up_fails_closed_without_the_r2_account_id() -> None:
+def test_pulumi_up_fails_closed_without_the_r2_account_id() -> None:
     """An unset vars.R2_ACCOUNT_ID stops up before any credential, in both jobs."""
     preview_step = next(
         s
-        for s in _steps("preview-run")
+        for s in _steps(PULUMI_JOBS, "preview-run")
         if s.get("name") == "Refuse up without the durable R2 backend"
     )
     assert '[ "${ACTION}" = "up" ]' in preview_step["run"]
     assert '-z "${R2_ACCOUNT_ID}"' in preview_step["run"]
-    index = _steps("preview-run").index(preview_step)
-    assert index < _index("preview-run", _uses_secrets)
+    index = _steps(PULUMI_JOBS, "preview-run").index(preview_step)
+    assert index < _index(PULUMI_JOBS, "preview-run", _uses_secrets)
     plan_step = next(
         s
-        for s in _steps("apply-plan")
+        for s in _steps(PULUMI_JOBS, "apply-plan")
         if s.get("name")
         == "Refuse up unless the backend URL still matches the reviewed preview"
     )
     assert '-z "${R2_ACCOUNT_ID}"' in plan_step["run"]
 
 
-def test_apply_run_re_verifies_the_plan_hash_before_up() -> None:
+def test_pulumi_apply_run_re_verifies_the_plan_hash_before_up() -> None:
     """H3/G1: apply-run re-checks the plan's SHA-256 right before `up --plan`."""
-    steps = _steps("apply-run")
+    steps = _steps(PULUMI_JOBS, "apply-run")
     reverify = next(s for s in steps if "re-verify its SHA-256" in s.get("name", ""))
     apply_step = next(
         s for s in steps if s.get("name") == "Apply only the re-verified saved plan"
     )
     assert steps.index(reverify) < steps.index(apply_step)
-    assert JOBS["apply-run"]["env"]["PLAN_SHA256"] == (
+    assert PULUMI_JOBS["apply-run"]["env"]["PLAN_SHA256"] == (
         "${{ needs.apply-guard.outputs.plan_sha256 }}"
     )
 
 
-def test_apply_run_is_gated_by_environment_and_protection_check() -> None:
+def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None:
     """apply-plan needs preview; apply-run runs in the environment after the guard."""
-    apply_plan = JOBS["apply-plan"]
-    assert apply_plan["environment"] == "${{ needs.intake.outputs.environment }}"
-    assert "needs.intake.outputs.action == 'up'" in apply_plan["if"]
+    apply_plan = PULUMI_JOBS["apply-plan"]
+    assert apply_plan["environment"] == "${{ needs.verify.outputs.environment }}"
+    assert "needs.verify.outputs.action == 'up'" in apply_plan["if"]
     assert "needs.preview-run.result == 'success'" in apply_plan["if"]
     assert "needs.preview-check.result == 'success'" in apply_plan["if"]
-    assert JOBS["apply-run"]["environment"] == "${{ needs.intake.outputs.environment }}"
+    assert PULUMI_JOBS["apply-run"]["environment"] == (
+        "${{ needs.verify.outputs.environment }}"
+    )
     protection = _index(
+        PULUMI_JOBS,
         "apply-plan",
         lambda s: s.get("name") == "Verify environment protection without secrets",
     )
-    first_secret = _index("apply-plan", _uses_secrets)
+    first_secret = _index(PULUMI_JOBS, "apply-plan", _uses_secrets)
     assert protection == 0
     assert protection < first_secret
-    run = _steps("apply-plan")[protection]["run"]
+    run = _steps(PULUMI_JOBS, "apply-plan")[protection]["run"]
     assert "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" in run
     assert '== ["Kravalg"]' in run
     assert "prevent_self_review" in run
@@ -521,15 +746,29 @@ def test_apply_run_is_gated_by_environment_and_protection_check() -> None:
     assert "exit 1" in run
 
 
-def test_apply_plan_refuses_a_stale_head_and_uploads_only_preview_and_plan() -> None:
+def test_pulumi_apply_plan_refuses_a_stale_head_and_uploads_only_preview_and_plan() -> (
+    None
+):
     """The head SHA is rechecked before any secret in apply-plan."""
-    stale = _index("apply-plan", lambda s: s.get("name") == "Refuse a stale PR head")
-    assert stale < _index("apply-plan", _uses_secrets)
-    assert '"open false ${HEAD_SHA}"' in _steps("apply-plan")[stale]["run"]
+    stale = _index(
+        PULUMI_JOBS, "apply-plan", lambda s: s.get("name") == "Refuse a stale PR head"
+    )
+    assert stale < _index(PULUMI_JOBS, "apply-plan", _uses_secrets)
+    assert '"open false ${HEAD_SHA}"' in _steps(PULUMI_JOBS, "apply-plan")[stale]["run"]
 
 
-@pytest.mark.parametrize("job", sorted(JOBS))
-def test_every_job_has_a_timeout_and_no_inherited_secrets(job: str) -> None:
-    """Each job sets a timeout and never inherits all secrets."""
-    assert isinstance(JOBS[job]["timeout-minutes"], int)
-    assert JOBS[job].get("secrets") is None
+@pytest.mark.parametrize("job", sorted(PULUMI_JOBS))
+def test_pulumi_every_job_has_a_timeout_and_no_inherited_secrets(job: str) -> None:
+    """Each non-guard job sets a timeout and never inherits all secrets."""
+    if job == "dispatch-guard":
+        assert PULUMI_JOBS[job].get("secrets") is None
+        return
+    assert isinstance(PULUMI_JOBS[job]["timeout-minutes"], int)
+    assert PULUMI_JOBS[job].get("secrets") is None
+
+
+@pytest.mark.parametrize("job", sorted(INTAKE_JOBS))
+def test_intake_every_job_has_a_timeout_and_no_inherited_secrets(job: str) -> None:
+    """Each intake job sets a timeout and never inherits all secrets."""
+    assert isinstance(INTAKE_JOBS[job]["timeout-minutes"], int)
+    assert INTAKE_JOBS[job].get("secrets") is None

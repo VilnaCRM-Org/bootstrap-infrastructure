@@ -37,6 +37,7 @@ INSTANCE_TYPE = "contabo:index/instance:Instance"
 FIREWALL_TYPE = "contabo:index/firewall:Firewall"
 URN = "urn:pulumi:main::contabo-clusters::"
 SHA = "0123456789abcdef0123456789abcdef01234567"
+BRANCH = "feature/contabo-up"
 FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
 API_INSTANCE = {
     "instanceId": 100200300,
@@ -718,7 +719,7 @@ def _pull(**overrides: Any) -> dict[str, Any]:
     pull: dict[str, Any] = {
         "state": "open",
         "merged": False,
-        "head": {"sha": SHA, "repo": {"full_name": "org/repo"}},
+        "head": {"sha": SHA, "ref": BRANCH, "repo": {"full_name": "org/repo"}},
     }
     pull.update(overrides)
     return pull
@@ -745,6 +746,7 @@ def test_authorize_maps_commands_to_stacks(
         stack=stack_name,
         action=action,
         head_sha=SHA,
+        head_ref=BRANCH,
     )
 
 
@@ -795,6 +797,22 @@ def test_authorize_skips_non_commands() -> None:
             _pull(head={"sha": "main", "repo": {"full_name": "org/repo"}}),
             "head-sha-unresolved",
         ),
+        (
+            "/pulumi test up",
+            "a",
+            "write",
+            _pull(head={"sha": SHA, "repo": {"full_name": "org/repo"}}),
+            "head-ref-invalid",
+        ),
+        (
+            "/pulumi test up",
+            "a",
+            "write",
+            _pull(
+                head={"sha": SHA, "ref": "bad ref!", "repo": {"full_name": "org/repo"}}
+            ),
+            "head-ref-invalid",
+        ),
     ],
 )
 def test_authorize_rejects(
@@ -824,6 +842,7 @@ def test_decision_output_lines() -> None:
         "stack=",
         "action=",
         "head_sha=",
+        "head_ref=",
     ]
 
 
@@ -1043,11 +1062,135 @@ def test_main_authorize_prints_outputs(
     assert "authorized=true\n" in out
     assert "stack=rehearsal\n" in out
     assert f"head_sha={SHA}" in out
+    assert f"head_ref={BRANCH}" in out
     assert stack.main(argv, environ={}) == 0
     assert "skip=true" in capsys.readouterr().out
     not_object = _write(tmp_path / "list.json", [])
     argv = ["authorize", "--pull-request", str(not_object), "--repository", "o/r"]
     assert stack.main(argv, environ=environ) == 2
+
+
+# ------------------------------------------------------------- verify-dispatch
+
+
+@pytest.mark.parametrize(
+    ("environment", "stack_name", "action"),
+    [("test", "rehearsal", "preview"), ("prod", "main", "up")],
+)
+def test_verify_dispatch_authorizes_a_matching_run(
+    environment: str, stack_name: str, action: str
+) -> None:
+    """fix-brief-4: a run whose ref and PR head both match the dispatch SHA."""
+    decision = stack.verify_dispatch(action, environment, SHA, SHA, _pull(), "org/repo")
+    assert decision == stack.Decision(
+        skip=False,
+        authorized=True,
+        reason="authorized",
+        environment=environment,
+        stack=stack_name,
+        action=action,
+        head_sha=SHA,
+        head_ref=BRANCH,
+    )
+
+
+OTHER_SHA = "fedcba9876543210fedcba9876543210fedcba98"
+
+
+@pytest.mark.parametrize(
+    (
+        "command",
+        "environment",
+        "event_sha",
+        "dispatch_sha",
+        "pull",
+        "repository",
+        "reason",
+    ),
+    [
+        ("up", "test", OTHER_SHA, SHA, _pull(), "org/repo", "sha-mismatch"),
+        ("destroy", "test", SHA, SHA, _pull(), "org/repo", "unsupported-command"),
+        ("up", "stage", SHA, SHA, _pull(), "org/repo", "unsupported-stack"),
+        (
+            "up",
+            "test",
+            SHA,
+            SHA,
+            _pull(state="closed"),
+            "org/repo",
+            "pull-request-not-open",
+        ),
+        (
+            "up",
+            "test",
+            SHA,
+            SHA,
+            _pull(head={"sha": SHA, "ref": BRANCH, "repo": {"full_name": "fork/repo"}}),
+            "org/repo",
+            "fork-pull-request",
+        ),
+        (
+            "up",
+            "test",
+            SHA,
+            SHA,
+            _pull(
+                head={
+                    "sha": OTHER_SHA,
+                    "ref": BRANCH,
+                    "repo": {"full_name": "org/repo"},
+                }
+            ),
+            "org/repo",
+            "head-sha-mismatch",
+        ),
+    ],
+)
+def test_verify_dispatch_rejects(
+    command: str,
+    environment: str,
+    event_sha: str,
+    dispatch_sha: str,
+    pull: dict[str, Any],
+    repository: str,
+    reason: str,
+) -> None:
+    """Negative: SHA replay, bad command/stack, closed/fork PRs, stale head."""
+    decision = stack.verify_dispatch(
+        command, environment, event_sha, dispatch_sha, pull, repository
+    )
+    assert decision == stack.Decision(skip=False, authorized=False, reason=reason)
+
+
+def test_main_verify_dispatch_prints_outputs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The CLI prints the same GITHUB_OUTPUT shape as authorize."""
+    pull = _write(tmp_path / "pull.json", _pull())
+    argv = [
+        "verify-dispatch",
+        "--pull-request",
+        str(pull),
+        "--repository",
+        "org/repo",
+        "--operation",
+        "up",
+        "--environment",
+        "test",
+        "--event-sha",
+        SHA,
+        "--dispatch-sha",
+        SHA,
+    ]
+    assert stack.main(argv, environ={}) == 0
+    out = capsys.readouterr().out
+    assert "authorized=true\n" in out
+    assert "stack=rehearsal\n" in out
+    assert f"head_sha={SHA}" in out
+    assert f"head_ref={BRANCH}" in out
+    not_object = _write(tmp_path / "list.json", [])
+    bad_argv = [*argv[:2], str(not_object), *argv[3:]]
+    assert stack.main(bad_argv, environ={}) == 2
 
 
 # ----------------------------------------------------------------- redact-preview
