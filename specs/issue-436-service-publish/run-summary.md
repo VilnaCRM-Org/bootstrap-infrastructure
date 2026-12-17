@@ -36,3 +36,24 @@ Generated ledger state is never committed.
 - budget: do-sdlc-implement 1/5 used, 4 remaining, START_ONCE.
 - Lock proof: fcntl LOCK_EX|LOCK_NB on attempts.lock; history/count validated under lock by ledger_reference before count+1; caller stop false; breaker clear; no Ralph run; no other active owner.
 - driver_mapping: `bmalph run --driver claude-code` UNEXECUTED. Ralph blocked: no owner-attested sandbox exists for this session (prior stories ran Ralph only in owner-approved Coder CE sandboxes). Parent-owned handoff: implementation delegated to devops-sdlc infrastructure-implementer on Sonnet (coordinating session process: Sonnet implements, Opus reviews); independent Opus review follows.
+
+## Implementation and review (2026-12-18)
+- Commits: 4324200 (feature), 3620eb3 (review round 1 fixes: SEC-1..4, FR-1..2, trivy DS026), 56967fc (ASCII digits in image regex).
+- do-sdlc-implement 1/5 PASSED (parent handoff; Ralph unexecuted, no attested sandbox).
+- do-sdlc-review 1/5 PASSED: Opus fr-nfr-reviewer and security-reviewer at 4324200; fresh Opus audit CONFIRMED at 3620eb3; its P4 regex note fixed in 56967fc.
+
+## QA at 56967fc (do-sdlc-qa 1/5, independent Opus qa-infrastructure-tester)
+| Case | Requirement | Evidence | Verdict |
+| --- | --- | --- | --- |
+| Pinned buildx/syft sha256 check | SP-NFR4 | CI run 50161789500 job ok | PASSED |
+| ok fixture: index with linux/amd64+arm64, SPDX SBOM and SLSA provenance each | AC1 path, SP-FR3/4/6 | CI job ok, digest sha256:e957b0e5… | PASSED |
+| SPDX artifact with two files | SP-FR7 | artifact sbom-e957b0e51c96, two SPDX-2.3 files | PASSED |
+| Digest/image outputs | SP-FR8 | CI job assert | PASSED |
+| pull_request never logs in to GHCR | SP-FR5 | login/logout steps skipped | PASSED |
+| arm64-only failure pushes nothing | AC2, SP-FR9, SP-NFR3 | CI job arm64-fails, arm64 #12 ERROR, amd64 #10 DONE, catalog clean; green 3/3 heads | PASSED |
+| Fork/non-main and bad-path negatives | SP-FR1/5 | contract tests (static/unit) | PASSED (static) |
+| Pin schema, PV014, scopes | SP-FR10-12 | platform_versions ci exit 0; 722 tests passed | PASSED |
+| All CI checks | SP-NFR1/2/6 | 32/32 pass on 56967fc | PASSED |
+| Real ghcr.io/vilnacrm-org/<svc>@sha256 from a service main push | AC1 real | none (no service adoption yet) | BLOCKED, deferred to S16.2 |
+
+QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: first service adoption, S16.2); all other cases PASSED.
