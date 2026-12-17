@@ -156,12 +156,6 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
-      - name: Check out the exact PR head as the program directory
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ needs.intake.outputs.head_sha }}
-          path: head
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -172,6 +166,12 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
       - name: Refuse up without the durable R2 backend
         run: |
           if [ "${ACTION}" = "up" ] && [ -z "${R2_ACCOUNT_ID}" ]; then
@@ -291,12 +291,6 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
-      - name: Check out the exact PR head as the program directory
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ needs.intake.outputs.head_sha }}
-          path: head
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -307,6 +301,12 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
       - name: Download and verify the preview artifact (no credentials)
         run: |
           set -euo pipefail
@@ -444,12 +444,6 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
-      - name: Check out the exact PR head as the program directory
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ needs.intake.outputs.head_sha }}
-          path: head
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -460,6 +454,12 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
       - name: Refuse up unless the backend URL still matches the reviewed preview
         id: backend
         run: |
@@ -575,12 +575,6 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
-      - name: Check out the exact PR head as the program directory
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ needs.intake.outputs.head_sha }}
-          path: head
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -591,6 +585,12 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
       - name: Download and verify the plan artifact (no credentials)
         id: verify
         run: |
@@ -659,12 +659,6 @@ jobs:
           ref: ${{ github.sha }}
           path: trusted
           persist-credentials: false
-      - name: Check out the exact PR head as the program directory
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ needs.intake.outputs.head_sha }}
-          path: head
-          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.11'
@@ -675,6 +669,12 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
       - name: Download the encrypted plan and re-verify its SHA-256 before up
         env:
           GH_TOKEN: ${{ github.token }}
