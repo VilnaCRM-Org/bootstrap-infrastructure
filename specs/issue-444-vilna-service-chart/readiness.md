@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Story and AC adopted | PASS | Issue #444 equals epics.md S7.1 (run-summary). |
 | Design proven | PASS | research.md E1 to E7 with pinned helm 3.22.1 and helm-unittest 1.3.0. |
-| Pins meet S4.1 rules | PASS | helm-unittest 1.3.0 is 21 days old; sha256 equals upstream checksum file. |
+| Pins meet S4.1 rules | PASS | helm-unittest 1.3.0 is 20 days old at adoption; sha256 equals upstream checksum file. |
 | Path scopes | PASS | `charts/`, `scripts/platform_*.py`, `.github/workflows/platform-*.yml` already classified, no stack selected; `tests/charts/` under `tests/`. |
 | Repo guards known | PASS | SHA pins (test_delivery_contracts.py), dispatch guard inventory, actionlint, yamllint paths exclude charts/, 100 percent coverage via test-unit, help text rule. |
 | Requirements traced | PASS | epics-stories.md traceability table. |

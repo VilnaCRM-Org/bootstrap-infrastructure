@@ -94,7 +94,7 @@ ServiceAccount: `metadata.name: <name>`, `metadata.namespace:
   helm-unittest:
     version: 1.3.0
     released: 2026-11-27
-    adopted: 2026-12-18
+    adopted: 2026-12-17
     sha256:
       linux-amd64: 086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
       linux-arm64: 166bb056a03bd3d06bd7621157c01a3d386b17461a0a0f776311fe2670346e52

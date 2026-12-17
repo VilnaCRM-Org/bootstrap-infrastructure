@@ -35,7 +35,8 @@ MAX_DIFF_CHARS = 60_000
 MAX_TABLE_ROWS = 100
 ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
-TOOL_NAMES = ("helm", "kubeconform")
+TOOL_NAMES = ("helm", "kubeconform", "helm-unittest")
+CI_TOOL_NAMES = ("helm", "kubeconform")
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -66,17 +67,27 @@ _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
 _CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
 _CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
-_TOOL_URLS = {
+_ToolFile = tuple[str, str, int]
+_TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
     "helm": (
         "https://get.helm.sh/helm-v{version}-{arch}.tar.gz",
-        "{arch}/helm",
+        (("{arch}/helm", "bin/helm", 0o755),),
     ),
     "kubeconform": (
         "https://github.com/yannh/kubeconform/releases/download/"
         "v{version}/kubeconform-{arch}.tar.gz",
-        "kubeconform",
+        (("kubeconform", "bin/kubeconform", 0o755),),
+    ),
+    "helm-unittest": (
+        "https://github.com/helm-unittest/helm-unittest/releases/download/"
+        "v{version}/helm-unittest-{arch}-{version}.tgz",
+        (
+            ("plugin.yaml", "helm-plugins/unittest/plugin.yaml", 0o644),
+            ("untt-{arch}", "helm-plugins/unittest/untt-{arch}", 0o755),
+        ),
     ),
 }
+_PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
     "x86_64": "linux-amd64",
     "amd64": "linux-amd64",
@@ -859,11 +870,11 @@ def _tool_pins(pins: Path, deps: Deps) -> dict[str, Any]:
     return _as_map(data["tools"])
 
 
-def _write_executable(path: Path, content: bytes) -> None:
+def _write_file(path: Path, content: bytes, mode: int) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     staging = path.with_name(path.name + ".tmp")
     staging.write_bytes(content)
-    staging.chmod(0o755)
+    staging.chmod(mode)
     staging.replace(path)
 
 
@@ -886,20 +897,62 @@ def _arch_key(machine: str) -> str:
     return arch
 
 
-def install_tools(pins: Path, dest: Path, deps: Deps) -> None:
-    """Download helm and kubeconform, verify sha256 and install into dest/bin."""
+def _download_verified(
+    name: str, pin: Mapping[Any, Any], arch: str, deps: Deps
+) -> bytes:
+    """Download one tool archive and verify its pinned sha256."""
+    url = _TOOL_URLS[name][0].format(version=pin["version"], arch=arch)
+    archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
+    actual = hashlib.sha256(archive).hexdigest()
+    if actual != pin["sha256"][arch]:
+        raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
+    return archive
+
+
+def _check_plugin_manifest(content: bytes, version: str) -> None:
+    """Require the helm-unittest plugin.yaml version to equal the pin."""
+    try:
+        manifest = yaml.safe_load(content)
+    except yaml.YAMLError as exc:
+        raise ToolError(f"helm-unittest plugin.yaml is not valid YAML: {exc}") from exc
+    found = _as_map(manifest).get("version")
+    if found != version:
+        raise ToolError(
+            f"helm-unittest plugin.yaml version {found!r} does not match pin {version}"
+        )
+
+
+def _tool_files(
+    name: str, archive: bytes, pin: Mapping[Any, Any], arch: str
+) -> list[tuple[str, bytes, int]]:
+    """Extract a tool archive in memory into (relative path, bytes, mode)."""
+    files = [
+        (
+            relpath.format(arch=arch),
+            _extract_member(archive, member.format(arch=arch)),
+            mode,
+        )
+        for member, relpath, mode in _TOOL_URLS[name][1]
+    ]
+    for relpath, content, _mode in files:
+        if relpath == _PLUGIN_MANIFEST:
+            _check_plugin_manifest(content, pin["version"])
+    return files
+
+
+def install_tools(
+    pins: Path, dest: Path, deps: Deps, names: Sequence[str] = TOOL_NAMES
+) -> None:
+    """Verify every requested tool archive, then write the tools under dest."""
     tools = _tool_pins(pins, deps)
     arch = _arch_key(_machine())
-    for name in TOOL_NAMES:
+    pending = []
+    for name in names:
         pin = _as_map(tools.get(name))
-        url_template, member_template = _TOOL_URLS[name]
-        url = url_template.format(version=pin["version"], arch=arch)
-        archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
-        actual = hashlib.sha256(archive).hexdigest()
-        if actual != pin["sha256"][arch]:
-            raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
-        binary = _extract_member(archive, member_template.format(arch=arch))
-        _write_executable(dest / "bin" / name, binary)
+        archive = _download_verified(name, pin, arch, deps)
+        pending.extend(_tool_files(name, archive, pin, arch))
+    for relpath, content, mode in pending:
+        _write_file(dest / relpath, content, mode)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:
@@ -1456,7 +1509,7 @@ def _ci_render(
 ) -> None:
     tools = out / "tools"
     real, fixture = root / PINS_PATH, root / FIXTURE_PINS_PATH
-    install_tools(real, tools, deps)
+    install_tools(real, tools, deps, CI_TOOL_NAMES)
     helm_home = out / "helm-home"
     head_addons, found = load_addons([real, fixture])
     report.add(

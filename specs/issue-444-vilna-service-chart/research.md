@@ -32,7 +32,7 @@ All run in a scratch directory with isolated `HELM_*_HOME` paths.
 
 ## helm-unittest pin evidence
 
-- Release v1.3.0, published 2026-11-27 (21 days before adoption on 2026-12-18,
+- Release v1.3.0, published 2026-11-27 (20 days before adoption on 2026-12-17 UTC,
   above the 14-day rule).
 - sha256 computed from the official release assets and equal to the upstream
   `helm-unittest-checksum.sha`:

@@ -1,8 +1,8 @@
 # Platform versions
 
 `platform/versions.yaml` is the single reviewed source of truth for the versions
-of platform add-ons (Helm charts and the images they run) and for the two tools
-used to validate them (`helm` and `kubeconform`). Every pin is exact, carries a
+of platform add-ons (Helm charts and the images they run) and for the three tools
+used to validate them (`helm`, `kubeconform` and the `helm-unittest` plugin). Every pin is exact, carries a
 content digest, and records when it was released and when it was adopted.
 
 The `Platform Versions` workflow (`.github/workflows/platform-versions.yml`)
@@ -12,8 +12,8 @@ difference against the base revision as one sticky pull request comment.
 
 ## Status: tool pins
 
-The `tools` block holds the upstream-verified helm 3.22.1 and kubeconform 0.8.0 pins
-(checksums from the official release files, adopted 2026-12-17). The `addons`
+The `tools` block holds the upstream-verified helm 3.22.1, kubeconform 0.8.0 and helm-unittest 1.3.0
+pins (checksums from the official release files, adopted 2026-12-17). The `addons`
 block is empty until the first add-on lands. See "Refresh the tool pins" below.
 
 ## File layout
@@ -34,6 +34,13 @@ tools:
     adopted: 2026-01-20
     kubernetes_version: 1.33.0
     schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/<40 hex commit>/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+  helm-unittest:
+    version: 1.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
     sha256:
       linux-amd64: <64 hex>
       linux-arm64: <64 hex>
@@ -131,16 +138,33 @@ the upstream release page.
 
 Do this for each tool bump.
 
-1. Pick the `helm` 3.x and `kubeconform` releases and confirm each is at least
-   14 days old.
+1. Pick the `helm` 3.x, `kubeconform` and `helm-unittest` releases and confirm
+   each is at least 14 days old. `helm-unittest` has no major-version rule.
 2. For each tool and for `linux-amd64` and `linux-arm64`, take the sha256 of
    the release archive from the official release assets. Do not copy checksums
    from a third party. Quote any checksum that is all digits, since YAML reads
-   it as an integer.
+   it as an integer. For `helm-unittest` the archives are
+   `helm-unittest-linux-amd64-<version>.tgz` and
+   `helm-unittest-linux-arm64-<version>.tgz`; take both checksums from the
+   release asset `helm-unittest-checksum.sha`. The plugin's `plugin.yaml`
+   `version` must equal the pinned version, or installation fails.
 3. Record `released` (upstream date) and `adopted` (today, UTC).
 4. Set `kubernetes_version` and a `schema_location` pinned to a 40-character
    commit of the schema repository, not a branch.
 5. Run `make test-platform-versions` and attach the output to the pull request.
+
+## Tool installation layout
+
+`install-tools` installs all three tools; the `ci` command installs only `helm`
+and `kubeconform`, so the Platform Versions workflow never downloads the plugin.
+Every requested archive is downloaded and sha256-verified before anything is
+written, so a mismatch on any tool installs nothing.
+
+- `bin/helm` and `bin/kubeconform` (mode 0755) under the destination directory.
+- `helm-plugins/unittest/plugin.yaml` (0644) and
+  `helm-plugins/unittest/untt-<arch>` (0755) for `helm-unittest`. Point
+  `HELM_PLUGINS` at `<dest>/helm-plugins`. The plugin has no install hook, so
+  Helm needs no `helm plugin install` step.
 
 ## Network access
 

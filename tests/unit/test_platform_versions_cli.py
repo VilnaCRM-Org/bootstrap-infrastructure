@@ -31,6 +31,7 @@ pv = importlib.import_module("platform_versions")
 TODAY = dt.date(2026, 12, 17)
 HELM_VERSION = "3.19.0"
 KC_VERSION = "0.7.0"
+HU_VERSION = "1.3.0"
 IMAGE_REF = (
     "ghcr.io/vilnacrm-org/fixture-echo:1.0.0@sha256:"
     "f19d7c07896f404c0a7fba6e52dc41866f69f542c00cac4c52fc9ec902b66983"
@@ -45,6 +46,10 @@ HELM_URL = f"https://get.helm.sh/helm-v{HELM_VERSION}-linux-amd64.tar.gz"
 KC_URL = (
     "https://github.com/yannh/kubeconform/releases/download/"
     f"v{KC_VERSION}/kubeconform-linux-amd64.tar.gz"
+)
+HU_URL = (
+    "https://github.com/helm-unittest/helm-unittest/releases/download/"
+    f"v{HU_VERSION}/helm-unittest-linux-amd64-{HU_VERSION}.tgz"
 )
 
 
@@ -61,6 +66,22 @@ def make_tarball(
     return buffer.getvalue()
 
 
+def make_plugin_tarball(arch: str, *, version: str = HU_VERSION) -> bytes:
+    buffer = io.BytesIO()
+    members = {
+        "plugin.yaml": f"name: unittest\nversion: {version}\n".encode(),
+        f"untt-{arch}": f"untt-{arch}".encode(),
+        "README.md": b"readme",
+    }
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, payload in members.items():
+            info = tarfile.TarInfo(name)
+            info.mode = 0o644
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
 @functools.lru_cache(maxsize=None)
 def _archives() -> dict[str, bytes]:
     return {
@@ -70,6 +91,8 @@ def _archives() -> dict[str, bytes]:
         ),
         KC_URL: make_tarball("kubeconform", b"kc-amd64"),
         KC_URL.replace("amd64", "arm64"): make_tarball("kubeconform", b"kc-arm64"),
+        HU_URL: make_plugin_tarball("linux-amd64"),
+        HU_URL.replace("amd64", "arm64"): make_plugin_tarball("linux-arm64"),
     }
 
 
@@ -102,6 +125,15 @@ def tools_block(blobs: dict[str, bytes] | None = None) -> dict[str, Any]:
             "sha256": {
                 "linux-amd64": sha(blobs[KC_URL]),
                 "linux-arm64": sha(blobs[KC_URL.replace("amd64", "arm64")]),
+            },
+        },
+        "helm-unittest": {
+            "version": HU_VERSION,
+            "released": dt.date(2026, 11, 27),
+            "adopted": dt.date(2026, 12, 14),
+            "sha256": {
+                "linux-amd64": sha(blobs[HU_URL]),
+                "linux-arm64": sha(blobs[HU_URL.replace("amd64", "arm64")]),
             },
         },
     }
@@ -801,13 +833,78 @@ def test_u47_installs_verified_binaries_with_mode_0755(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     opener = FakeOpener()
     assert _install(tmp_path, root / "platform/versions.yaml", opener) == 0
-    assert [call[0] for call in opener.calls] == [HELM_URL, KC_URL]
+    assert [call[0] for call in opener.calls] == [HELM_URL, KC_URL, HU_URL]
     assert all(call[1] == pv.DOWNLOAD_TIMEOUT_SECONDS for call in opener.calls)
     helm = tmp_path / "tools/bin/helm"
     assert helm.read_bytes() == b"helm-amd64"
     assert stat.S_IMODE(helm.stat().st_mode) == 0o755
     assert (tmp_path / "tools/bin/kubeconform").read_bytes() == b"kc-amd64"
     assert not list((tmp_path / "tools/bin").glob("*.tmp"))
+    assert _plugin_files(tmp_path / "tools") == {
+        "plugin.yaml": 0o644,
+        "untt-linux-amd64": 0o755,
+    }
+
+
+def _plugin_files(dest: Path) -> dict[str, int]:
+    plugin = dest / "helm-plugins/unittest"
+    return {item.name: stat.S_IMODE(item.stat().st_mode) for item in plugin.iterdir()}
+
+
+def _install_names(
+    tmp_path: Path, blobs: dict[str, bytes], names: tuple[str, ...]
+) -> None:
+    root = make_repo(tmp_path)
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), FakeOpener(blobs))
+    pv.install_tools(root / "platform/versions.yaml", tmp_path / "tools", deps, names)
+
+
+def test_install_tools_names_limit_the_download_and_write_set(
+    tmp_path: Path,
+) -> None:
+    opener = FakeOpener()
+    root = make_repo(tmp_path)
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), opener)
+    pins = root / "platform/versions.yaml"
+    pv.install_tools(pins, tmp_path / "tools", deps, ("helm-unittest",))
+    assert [call[0] for call in opener.calls] == [HU_URL]
+    assert _plugin_files(tmp_path / "tools") == {
+        "plugin.yaml": 0o644,
+        "untt-linux-amd64": 0o755,
+    }
+    assert not (tmp_path / "tools/bin").exists()
+
+
+def test_install_tools_mismatch_on_a_later_tool_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    blobs = archives()
+    blobs[HU_URL] = make_plugin_tarball("linux-amd64", version="9.9.9")
+    with pytest.raises(pv.ToolError, match="sha256 mismatch"):
+        _install_names(tmp_path, blobs, pv.TOOL_NAMES)
+    assert not (tmp_path / "tools").exists()
+
+
+def test_install_tools_plugin_version_mismatch_is_a_tool_error(
+    tmp_path: Path,
+) -> None:
+    blobs = archives()
+    bad = make_plugin_tarball("linux-amd64", version="9.9.9")
+    blobs[HU_URL] = bad
+    root = make_repo(tmp_path)
+    pins = yaml.safe_load((root / "platform/versions.yaml").read_text())
+    pins["tools"]["helm-unittest"]["sha256"]["linux-amd64"] = sha(bad)
+    (root / "platform/versions.yaml").write_text(yaml.safe_dump(pins, sort_keys=False))
+    assert _install(tmp_path, root / "platform/versions.yaml", FakeOpener(blobs)) == 3
+    assert not (tmp_path / "tools").exists()
+
+
+@pytest.mark.parametrize("manifest", [b"version: [unclosed", b"- just\n- a list\n"])
+def test_install_tools_unusable_plugin_manifest_is_a_tool_error(
+    manifest: bytes,
+) -> None:
+    with pytest.raises(pv.ToolError, match="plugin.yaml"):
+        pv._check_plugin_manifest(manifest, HU_VERSION)
 
 
 def test_u47_sha_mismatch_exits_3_and_installs_nothing(tmp_path: Path) -> None:
@@ -1063,6 +1160,13 @@ def test_u48_ci_runs_every_stage_and_writes_the_report(tmp_path: Path) -> None:
     assert "# Platform versions diff" in text
     kc = [call for call in runner.calls if Path(call["argv"][0]).name == "kubeconform"]
     assert len(kc) == 1 and len(kc[0]["argv"]) == 11 + 2
+    assert not (out / "tools/helm-plugins").exists()
+
+
+def test_u48_ci_requests_only_helm_and_kubeconform_archives(tmp_path: Path) -> None:
+    root, out, opener = make_repo(tmp_path), tmp_path / "out", FakeOpener()
+    assert _ci(root, out, FakeRunner(), opener) == 0
+    assert [call[0] for call in opener.calls] == [HELM_URL, KC_URL]
 
 
 def test_u48_ci_collects_findings_and_exits_1(
