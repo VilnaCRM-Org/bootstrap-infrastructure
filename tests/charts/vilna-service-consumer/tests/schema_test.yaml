@@ -1,0 +1,54 @@
+suite: schema
+templates:
+  - templates/all.yaml
+tests:
+  - it: rejects a missing name (T2)
+    values:
+      - ../values/invalid/missing-name.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'name'"
+  - it: rejects a missing image (T2)
+    values:
+      - ../values/invalid/missing-image.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'image'"
+  - it: rejects a missing image digest (T3)
+    values:
+      - ../values/invalid/missing-image-digest.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'digest'"
+  - it: rejects unknown keys (T4)
+    values:
+      - ../values/invalid/unknown-key.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'replica' not allowed"
+  - it: rejects a 64 character name (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.name: a1234567890123456789012345678901234567890123456789012345678901bc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name'"
+  - it: rejects an uppercase name (T5)
+    values:
+      - ../values/invalid/bad-name.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name'"
+  - it: rejects a malformed digest (T6)
+    values:
+      - ../values/invalid/bad-digest.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/digest'"
+  - it: rejects a repository with a tag (T6)
+    values:
+      - ../values/invalid/repository-with-tag.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/repository'"

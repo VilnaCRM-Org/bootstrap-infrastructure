@@ -1,0 +1,5 @@
+# expect-error: at '/image': missing property 'digest'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website

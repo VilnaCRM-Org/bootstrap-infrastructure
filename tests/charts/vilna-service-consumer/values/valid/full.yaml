@@ -1,0 +1,14 @@
+global:
+  environment: test
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    tag: 1.2.3
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  commonLabels:
+    team: platform
+  serviceAccount:
+    create: true
+    annotations:
+      example.com/owner: platform

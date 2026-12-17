@@ -1,0 +1,7 @@
+# expect-error: additional properties 'replica' not allowed
+vilna-service:
+  name: website
+  replica: 2
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
