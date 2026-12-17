@@ -8,7 +8,6 @@ import json
 import os
 import re
 import shutil
-import subprocess  # nosec B404
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
@@ -26,6 +25,13 @@ RELEASE = "consumer"
 THIN_TEMPLATE = '{{ include "vilna-service.all" . }}'
 _EXPECT_HEADER = re.compile(r"# expect-error: (\S.*)")
 _MAX_LINE = 300
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def _safe(text: str) -> str:
+    """Strip control characters and defuse a leading GitHub workflow command."""
+    text = _CONTROL.sub("", text)
+    return ": :" + text[2:] if text.startswith("::") else text
 
 
 @dataclass(frozen=True)
@@ -48,16 +54,19 @@ class Report:
     findings: list[Finding] = field(default_factory=list)
     checks: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
+    error_exit: int = 3
 
     def add(self, check: str, found: Sequence[Finding]) -> None:
         """Record one check's findings."""
-        self.findings.extend(found)
+        self.findings.extend(
+            Finding(item.rule, _safe(item.file), _safe(item.message)) for item in found
+        )
         self.checks.append({"check": check, "findings": len(found)})
 
     def exit_code(self) -> int:
-        """Return 3 on a tool error, 1 on findings, otherwise 0."""
+        """Return the error's exit code, 1 on findings, otherwise 0."""
         if self.error is not None:
-            return 3
+            return self.error_exit
         return 1 if self.findings else 0
 
     def to_json(self) -> str:
@@ -128,30 +137,13 @@ def _first_line(result: Any) -> str:
     text = result.stderr or result.stdout or ""
     for line in text.splitlines():
         if line.strip():
-            return line.strip()[:_MAX_LINE]
+            return _safe(line.strip()[:_MAX_LINE])
     return "no output"
 
 
-def _exec(
-    argv: list[str],
-    env: dict[str, str],
-    ctx: Context,
-    timeout: int = pv.HELM_TIMEOUT_SECONDS,
-) -> Any:
-    """Run one argv without a shell; map timeouts and OS errors to ToolError."""
-    name = Path(argv[0]).name
-    try:
-        return ctx.deps.runner(
-            argv, env=env, check=False, capture_output=True, timeout=timeout
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise pv.ToolError(f"{name} timed out after {timeout}s") from exc
-    except OSError as exc:
-        raise pv.ToolError(f"cannot run {name}: {exc}") from exc
-
-
 def _helm(ctx: Context, *args: str) -> Any:
-    return _exec([str(ctx.helm), *args], ctx.env, ctx)
+    argv = [str(ctx.helm), *args]
+    return pv.run_bounded(argv, ctx.env, ctx.deps.runner, pv.HELM_TIMEOUT_SECONDS)
 
 
 def _failure(rule: str, file: str, result: Any, prefix: str) -> list[Finding]:
@@ -160,20 +152,47 @@ def _failure(rule: str, file: str, result: Any, prefix: str) -> list[Finding]:
     return [Finding(rule, file, f"{prefix}: {_first_line(result)}")]
 
 
+def _reset_dir(path: Path, out: Path) -> None:
+    """Recreate one output directory, refusing symlinks and escapes."""
+    if path.is_symlink():
+        raise pv.ToolError(f"{path} is a symlink; refusing to reset it")
+    if not path.resolve().is_relative_to(out) or path.resolve() == out:
+        raise pv.ToolError(f"{path} is outside the output directory {out}")
+    try:
+        if path.exists():
+            shutil.rmtree(path)
+        path.mkdir(parents=True)
+    except OSError as exc:
+        raise pv.ToolError(f"cannot reset {path}: {exc}") from exc
+
+
 def _install(ctx: Context) -> list[Finding]:
+    _reset_dir(ctx.tools, ctx.out)
+    _reset_dir(ctx.helm_home, ctx.out)
     pv.install_tools(ctx.root / pv.PINS_PATH, ctx.tools, ctx.deps)
     return []
 
 
+def _refuse_symlinks(tree: Path) -> None:
+    """Raise ToolError naming the first symlink in or at the root of a tree."""
+    if tree.is_symlink():
+        raise pv.ToolError(f"{tree} is a symlink; staging refuses symlinks")
+    for current, dirs, files in os.walk(tree):
+        for name in sorted([*dirs, *files]):
+            if (Path(current) / name).is_symlink():
+                found = Path(current) / name
+                raise pv.ToolError(f"{found} is a symlink; staging refuses symlinks")
+
+
 def _stage(ctx: Context) -> list[Finding]:
-    resolved = ctx.work.resolve()
-    if not resolved.is_relative_to(ctx.out):
-        raise pv.UsageError(f"work directory {resolved} is outside {ctx.out}")
-    shutil.rmtree(resolved, ignore_errors=True)
+    sources = (ctx.root / CONSUMER, ctx.root / LIBRARY)
+    for source in sources:
+        _refuse_symlinks(source)
+    _reset_dir(ctx.work, ctx.out)
     try:
-        shutil.copytree(ctx.root / CONSUMER, ctx.consumer)
+        shutil.copytree(sources[0], ctx.consumer)
         shutil.copytree(
-            ctx.root / LIBRARY,
+            sources[1],
             ctx.consumer / "charts" / "vilna-service",
             ignore=shutil.ignore_patterns("ci"),
         )
@@ -216,17 +235,24 @@ def _render_one(ctx: Context, values: Path) -> list[Finding]:
     result = _helm(ctx, "template", RELEASE, str(ctx.consumer), "-f", str(values))
     if result.returncode != 0:
         return _failure("LC006", label, result, "helm template failed")
-    (ctx.render / f"{values.stem}.yaml").write_text(result.stdout, encoding="utf-8")
+    pv._write_file(ctx.render / f"{values.stem}.yaml", result.stdout.encode(), 0o644)
     return []
 
 
 def _render_valid(ctx: Context) -> list[Finding]:
-    shutil.rmtree(ctx.render, ignore_errors=True)
-    ctx.render.mkdir(parents=True)
+    _reset_dir(ctx.render, ctx.out)
     files = _fixtures(ctx, "valid")
     if not files:
         return [Finding("LC006", f"{CONSUMER}/values/valid", "no valid fixtures")]
     return [item for values in files for item in _render_one(ctx, values)]
+
+
+def _kubeconform_file(ctx: Context, stdout: str) -> str:
+    """Name the single failing render file, else the render directory."""
+    names = {
+        str(i["filename"]) for i in pv._kubeconform_invalid(stdout) if "filename" in i
+    }
+    return names.pop() if len(names) == 1 else str(ctx.render)
 
 
 def _kubeconform(ctx: Context) -> list[Finding]:
@@ -237,15 +263,15 @@ def _kubeconform(ctx: Context) -> list[Finding]:
     cache = ctx.out / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = pv._kubeconform_argv(ctx.tools / "bin" / "kubeconform", pin, cache)
-    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(ctx.helm_home / "home")}
-    result = _exec(
-        [*argv, *map(str, renders)], env, ctx, pv.KUBECONFORM_TIMEOUT_SECONDS
-    )
+    env = pv.closed_env(ctx.helm_home / "home")
+    argv = [*argv, *map(str, renders)]
+    result = pv.run_bounded(argv, env, ctx.deps.runner, pv.KUBECONFORM_TIMEOUT_SECONDS)
     if result.returncode == 0:
         return []
-    failures = pv._kubeconform_failures(result.stdout or "")
-    detail = "; ".join(failures) or _first_line(result)
-    return [Finding("LC007", "render", f"kubeconform failed: {detail}")]
+    stdout = result.stdout or ""
+    detail = "; ".join(pv._kubeconform_failures(stdout)) or _first_line(result)
+    file = _kubeconform_file(ctx, stdout)
+    return [Finding("LC007", file, f"kubeconform failed: {detail}")]
 
 
 def _invalid_one(ctx: Context, values: Path) -> list[Finding]:
@@ -295,19 +321,28 @@ def _validate_root(root: Path) -> None:
             raise pv.UsageError(f"{root} has no {relative}")
 
 
-def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
-    """Run every check, write report.json and return the exit code."""
-    root = root.resolve()
-    _validate_root(root)
-    ctx = Context(root, out.resolve(), deps)
-    report = Report()
+def _run_steps(ctx: Context, report: Report) -> None:
     try:
         for code, step in STEPS:
             report.add(code, step(ctx))
     except pv.ToolError as exc:
-        report.error = str(exc)
+        report.error = _safe(str(exc))
+    except pv.UsageError as exc:
+        report.error, report.error_exit = _safe(str(exc)), 2
+
+
+def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
+    """Run every check, write report.json and return the exit code."""
+    root = root.resolve()
+    _validate_root(root)
+    out = out.resolve()
+    if root.is_relative_to(out):
+        raise pv.UsageError(f"output directory {out} must not contain the repo root")
+    ctx = Context(root, out, deps)
+    report = Report()
+    _run_steps(ctx, report)
     ctx.out.mkdir(parents=True, exist_ok=True)
-    (ctx.out / "report.json").write_text(report.to_json(), encoding="utf-8")
+    pv._write_file(ctx.out / "report.json", report.to_json().encode(), 0o644)
     for item in report.findings:
         print(item.render(), file=sys.stderr)
     if report.error is not None:
@@ -339,6 +374,9 @@ def main(
     except pv.UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except pv.ToolError as exc:
+        print(f"error: {_safe(str(exc))}", file=sys.stderr)
+        return 3
 
 
 if __name__ == "__main__":  # pragma: no cover

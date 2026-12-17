@@ -44,7 +44,7 @@ file, thin chart templates). Epic E7, issue #319. Depends on S4.1 (PR #781).
 | T5 | FR4 | boundary | name of 63 characters passes (unittest); 64 characters and `Web` fail with the `name` path. |
 | T6 | FR4 | negative | digest `sha256:ABC` and a repository with `:tag` fail with the key path. |
 | T7 | FR7 | positive | `serviceAccount.create: false` renders no document. |
-| T8 | FR6 | positive | `commonLabels` appear on the ServiceAccount; selector labels are a subset of labels. |
+| T8 | FR6 | positive | `commonLabels` appear on the ServiceAccount. The selector-labels subset clause (`selectorLabels` is a subset of `labels`) moves to S7.2, where the Rollout selector consumes it. |
 | T9 | FR2, E3 | positive | a consumer that sets `global: {foo: bar}` still renders. |
 | T10 | FR10 | lint | `helm lint --strict` passes on the library and on the consumer. |
 | T11 | FR10 | conformance | kubeconform strict passes on every valid render. |

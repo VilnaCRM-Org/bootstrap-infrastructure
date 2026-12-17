@@ -66,10 +66,24 @@ def make_tarball(
     return buffer.getvalue()
 
 
-def make_plugin_tarball(arch: str, *, version: str = HU_VERSION) -> bytes:
+def plugin_manifest(
+    arch: str, version: str = HU_VERSION, command: str | None = None
+) -> bytes:
+    machine = arch.split("-", 1)[1]
+    command = command or f"$HELM_PLUGIN_DIR/untt-{arch}"
+    return (
+        f"name: unittest\nversion: {version}\nplatformCommand:\n"
+        f"  - os: darwin\n    arch: {machine}\n    command: $HELM_PLUGIN_DIR/untt-mac\n"
+        f"  - os: linux\n    arch: {machine}\n    command: {command}\n"
+    ).encode()
+
+
+def make_plugin_tarball(
+    arch: str, *, version: str = HU_VERSION, command: str | None = None
+) -> bytes:
     buffer = io.BytesIO()
     members = {
-        "plugin.yaml": f"name: unittest\nversion: {version}\n".encode(),
+        "plugin.yaml": plugin_manifest(arch, version, command),
         f"untt-{arch}": f"untt-{arch}".encode(),
         "README.md": b"readme",
     }
@@ -612,6 +626,15 @@ def test_kubeconform_run_is_bounded_by_a_timeout(tmp_path: Path) -> None:
     assert runner.calls[0]["timeout"] == pv.KUBECONFORM_TIMEOUT_SECONDS
 
 
+def test_kubeconform_gets_a_closed_environment(tmp_path: Path) -> None:
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    runner = FakeRunner()
+    assert run_main(_kc_args(root, render, tools), runner=runner) == 0
+    env = runner.calls[0]["env"]
+    assert set(env) == {"PATH", "HOME"}
+    assert env["HOME"] == str(tmp_path / "out" / "kubeconform-cache")
+
+
 def test_kubeconform_timeout_is_exit_3(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -875,6 +898,16 @@ def test_install_tools_names_limit_the_download_and_write_set(
     assert not (tmp_path / "tools/bin").exists()
 
 
+def _install_repinned(tmp_path: Path, plugin: bytes) -> int:
+    blobs = archives()
+    blobs[HU_URL] = plugin
+    root = make_repo(tmp_path)
+    pins = yaml.safe_load((root / "platform/versions.yaml").read_text())
+    pins["tools"]["helm-unittest"]["sha256"]["linux-amd64"] = sha(plugin)
+    (root / "platform/versions.yaml").write_text(yaml.safe_dump(pins, sort_keys=False))
+    return _install(tmp_path, root / "platform/versions.yaml", FakeOpener(blobs))
+
+
 def test_install_tools_mismatch_on_a_later_tool_writes_nothing(
     tmp_path: Path,
 ) -> None:
@@ -888,14 +921,8 @@ def test_install_tools_mismatch_on_a_later_tool_writes_nothing(
 def test_install_tools_plugin_version_mismatch_is_a_tool_error(
     tmp_path: Path,
 ) -> None:
-    blobs = archives()
     bad = make_plugin_tarball("linux-amd64", version="9.9.9")
-    blobs[HU_URL] = bad
-    root = make_repo(tmp_path)
-    pins = yaml.safe_load((root / "platform/versions.yaml").read_text())
-    pins["tools"]["helm-unittest"]["sha256"]["linux-amd64"] = sha(bad)
-    (root / "platform/versions.yaml").write_text(yaml.safe_dump(pins, sort_keys=False))
-    assert _install(tmp_path, root / "platform/versions.yaml", FakeOpener(blobs)) == 3
+    assert _install_repinned(tmp_path, bad) == 3
     assert not (tmp_path / "tools").exists()
 
 
@@ -904,7 +931,52 @@ def test_install_tools_unusable_plugin_manifest_is_a_tool_error(
     manifest: bytes,
 ) -> None:
     with pytest.raises(pv.ToolError, match="plugin.yaml"):
-        pv._check_plugin_manifest(manifest, HU_VERSION)
+        pv._check_plugin_manifest(manifest, HU_VERSION, "linux-amd64")
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        plugin_manifest("linux-amd64", command="$HELM_PLUGIN_DIR/evil"),
+        plugin_manifest("linux-amd64", command="/bin/sh"),
+        b"name: u\nversion: 1.3.0\n",
+        plugin_manifest("linux-amd64") + b"command: /bin/sh\n",
+        plugin_manifest("linux-arm64"),
+        plugin_manifest("linux-amd64")
+        + b"  - os: linux\n    arch: amd64\n    command: $HELM_PLUGIN_DIR/x\n",
+    ],
+)
+def test_install_tools_plugin_command_must_be_the_extracted_binary(
+    tmp_path: Path, manifest: bytes
+) -> None:
+    with pytest.raises(pv.ToolError, match="must run"):
+        pv._check_plugin_manifest(manifest, HU_VERSION, "linux-amd64")
+
+
+def test_install_tools_rejects_a_plugin_command_naming_another_file(
+    tmp_path: Path,
+) -> None:
+    evil = make_plugin_tarball("linux-amd64", command="$HELM_PLUGIN_DIR/evil")
+    assert _install_repinned(tmp_path, evil) == 3
+    assert not (tmp_path / "tools").exists()
+
+
+def test_write_file_does_not_follow_a_preplaced_tmp_symlink(tmp_path: Path) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("original", encoding="utf-8")
+    target = tmp_path / "bin" / "helm"
+    target.parent.mkdir()
+    target.with_name("helm.tmp").symlink_to(victim)
+    pv._write_file(target, b"new", 0o755)
+    assert victim.read_text(encoding="utf-8") == "original"
+    assert target.read_bytes() == b"new" and not target.is_symlink()
+    assert not target.with_name("helm.tmp").exists()
+
+
+def test_write_file_os_errors_are_tool_errors(tmp_path: Path) -> None:
+    (tmp_path / "bin").write_text("a file, not a directory", encoding="utf-8")
+    with pytest.raises(pv.ToolError, match="cannot write"):
+        pv._write_file(tmp_path / "bin" / "helm", b"x", 0o755)
 
 
 def test_u47_sha_mismatch_exits_3_and_installs_nothing(tmp_path: Path) -> None:

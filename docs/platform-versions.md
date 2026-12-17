@@ -163,8 +163,14 @@ written, so a mismatch on any tool installs nothing.
 - `bin/helm` and `bin/kubeconform` (mode 0755) under the destination directory.
 - `helm-plugins/unittest/plugin.yaml` (0644) and
   `helm-plugins/unittest/untt-<arch>` (0755) for `helm-unittest`. Point
-  `HELM_PLUGINS` at `<dest>/helm-plugins`. The plugin has no install hook, so
-  Helm needs no `helm plugin install` step.
+  `HELM_PLUGINS` at `<dest>/helm-plugins`. The upstream `plugin.yaml` declares
+  install and update hooks (`install-binary.sh`), but they never run: only
+  `plugin.yaml` and the `untt-<arch>` binary are extracted, and no
+  `helm plugin install` or `helm plugin update` is used. Installation also
+  checks that the `platformCommand` entry for `os: linux` and the current
+  architecture is exactly `$HELM_PLUGIN_DIR/untt-<arch>`, the extracted binary,
+  and that no top-level `command` points elsewhere. Otherwise it exits 3 and
+  writes nothing.
 
 ## Network access
 

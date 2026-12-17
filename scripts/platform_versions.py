@@ -871,11 +871,18 @@ def _tool_pins(pins: Path, deps: Deps) -> dict[str, Any]:
 
 
 def _write_file(path: Path, content: bytes, mode: int) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write via an exclusive, non-following staging file, then rename."""
     staging = path.with_name(path.name + ".tmp")
-    staging.write_bytes(content)
-    staging.chmod(mode)
-    staging.replace(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staging.unlink(missing_ok=True)
+        with os.fdopen(os.open(staging, flags, 0o600), "wb") as handle:
+            handle.write(content)
+        staging.chmod(mode)
+        staging.replace(path)
+    except OSError as exc:
+        raise ToolError(f"cannot write {path}: {exc}") from exc
 
 
 def _extract_member(archive: bytes, member_name: str) -> bytes:
@@ -909,17 +916,35 @@ def _download_verified(
     return archive
 
 
-def _check_plugin_manifest(content: bytes, version: str) -> None:
-    """Require the helm-unittest plugin.yaml version to equal the pin."""
+def _check_plugin_command(manifest: Mapping[Any, Any], arch: str) -> None:
+    """Require the linux command for this arch to be the extracted binary."""
+    expected = f"$HELM_PLUGIN_DIR/untt-{arch}"
+    machine = arch.split("-", 1)[1]
+    commands = [
+        _as_map(entry).get("command")
+        for entry in _as_list(manifest.get("platformCommand"))
+        if _as_map(entry).get("os") == "linux" and _as_map(entry).get("arch") == machine
+    ]
+    top = manifest.get("command")
+    if commands != [expected] or top not in (None, expected):
+        raise ToolError(
+            f"helm-unittest plugin.yaml must run {expected} for {arch}; "
+            f"found platformCommand {commands!r} and command {top!r}"
+        )
+
+
+def _check_plugin_manifest(content: bytes, version: str, arch: str) -> None:
+    """Require the helm-unittest plugin.yaml version and command to be as pinned."""
     try:
-        manifest = yaml.safe_load(content)
+        manifest = _as_map(yaml.safe_load(content))
     except yaml.YAMLError as exc:
         raise ToolError(f"helm-unittest plugin.yaml is not valid YAML: {exc}") from exc
-    found = _as_map(manifest).get("version")
+    found = manifest.get("version")
     if found != version:
         raise ToolError(
             f"helm-unittest plugin.yaml version {found!r} does not match pin {version}"
         )
+    _check_plugin_command(manifest, arch)
 
 
 def _tool_files(
@@ -936,7 +961,7 @@ def _tool_files(
     ]
     for relpath, content, _mode in files:
         if relpath == _PLUGIN_MANIFEST:
-            _check_plugin_manifest(content, pin["version"])
+            _check_plugin_manifest(content, pin["version"], arch)
     return files
 
 
@@ -1073,19 +1098,22 @@ def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str
     ]
 
 
-def _run_helm(argv: list[str], env: dict[str, str], runner: Runner) -> Any:
+def run_bounded(
+    argv: list[str], env: dict[str, str], runner: Runner, timeout: int
+) -> Any:
+    """Run one argv without a shell; map timeouts and OS errors to ToolError."""
+    name = Path(argv[0]).name
     try:
-        return runner(
-            argv,
-            env=env,
-            check=False,
-            capture_output=True,
-            timeout=HELM_TIMEOUT_SECONDS,
-        )
+        return runner(argv, env=env, check=False, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(f"helm timed out after {HELM_TIMEOUT_SECONDS}s") from exc
+        raise ToolError(f"{name} timed out after {timeout}s") from exc
     except OSError as exc:
-        raise ToolError(f"cannot run helm: {exc}") from exc
+        raise ToolError(f"cannot run {name}: {exc}") from exc
+
+
+def closed_env(home: Path) -> dict[str, str]:
+    """Return the closed {PATH, HOME} environment for a non-Helm tool."""
+    return {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
 
 
 def _render_env(
@@ -1097,7 +1125,8 @@ def _render_env(
 ) -> list[Finding]:
     label = f"{key}/{env_name}"
     argv = _helm_argv(settings["tools"] / "bin" / "helm", key, chart_dir, env_name)
-    result = _run_helm(argv, _helm_env(settings["helm_home"]), settings["runner"])
+    env = _helm_env(settings["helm_home"])
+    result = run_bounded(argv, env, settings["runner"], HELM_TIMEOUT_SECONDS)
     if result.returncode != 0:
         tail = (result.stderr or "").strip()[-300:]
         return [Finding("PV022", label, "", f"helm template failed: {tail}")]
@@ -1195,16 +1224,23 @@ def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list
     ]
 
 
-def _kubeconform_failures(stdout: str) -> list[str]:
+def _kubeconform_invalid(stdout: str) -> list[dict[str, Any]]:
     try:
         resources = json.loads(stdout).get("resources", [])
     except (ValueError, AttributeError):
         return []
     return [
-        f"{item.get('kind')}/{item.get('name')}: "
-        f"{item.get('msg') or item.get('status')}"
+        item
         for item in resources
         if isinstance(item, dict) and item.get("status") != "statusValid"
+    ]
+
+
+def _kubeconform_failures(stdout: str) -> list[str]:
+    return [
+        f"{item.get('kind')}/{item.get('name')}: "
+        f"{item.get('msg') or item.get('status')}"
+        for item in _kubeconform_invalid(stdout)
     ]
 
 
@@ -1219,18 +1255,12 @@ def run_kubeconform(
     cache = render_dir.parent / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
-    try:
-        result = deps.runner(
-            [*argv, *map(str, files)],
-            check=False,
-            capture_output=True,
-            timeout=KUBECONFORM_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        message = f"kubeconform timed out after {KUBECONFORM_TIMEOUT_SECONDS}s"
-        raise ToolError(message) from exc
-    except OSError as exc:
-        raise ToolError(f"cannot run kubeconform: {exc}") from exc
+    result = run_bounded(
+        [*argv, *map(str, files)],
+        closed_env(cache),
+        deps.runner,
+        KUBECONFORM_TIMEOUT_SECONDS,
+    )
     if result.returncode == 0:
         return []
     failures = _kubeconform_failures(result.stdout or "")

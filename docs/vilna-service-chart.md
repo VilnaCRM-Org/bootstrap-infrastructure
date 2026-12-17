@@ -90,7 +90,16 @@ The helper checks the one-line rule for the test consumer (rule LC005).
    `# expect-error: <text>`. The text must appear in Helm's error.
 
 S7.2 extends the existing ServiceAccount component. It does not add a second
-one.
+one. S7.2 also owns the selector-labels subset check (T8): it must test, through
+the Rollout selector, that `selectorLabels` is a subset of `labels`.
+
+### Notes for later stories
+
+- A pod-level `automountServiceAccountToken` must not override `false` from the
+  ServiceAccount. Add a helm-unittest case when a pod template exists.
+- `serviceAccount.annotations` accepts any string map. The cluster-side trust
+  policy stays the real control, not this schema.
+- `commonLabels` values are not pattern-checked.
 
 ## Run the checks
 
@@ -108,6 +117,15 @@ The helper downloads the pinned tools and checks their sha256 before it
 extracts them. It needs network access to `github.com` and `get.helm.sh`. Helm
 runs with its cache, config, data and plugin directories inside the output
 directory. It uses a closed environment and no shell.
+
+Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`
+and `render/` in the output directory and recreates them, so stale or planted
+files cannot survive. It refuses a symlink at any of those paths, and it
+refuses symlinks anywhere in the consumer or library source trees (exit 3). The
+output directory must not be the repository root or one of its ancestors
+(exit 2). Tool-derived text in findings and `report.json` has control characters
+removed and a leading `::` defused, so it cannot become a GitHub workflow
+command.
 
 The unit tests of the helper (`tests/unit/test_platform_library_chart.py`) run
 without network or binaries.
@@ -149,7 +167,7 @@ after a finding, except when a tool fails.
 | LC004 | `helm lint --strict` on the staged consumer with `values/valid/minimal.yaml`. |
 | LC005 | The consumer `templates/` holds only `all.yaml`, with the one include line. |
 | LC006 | `helm template` succeeds for each `values/valid/*.yaml`. |
-| LC007 | `kubeconform -strict -summary` passes on every render, with the pinned Kubernetes version and schemas. |
+| LC007 | `kubeconform -strict -summary` passes on every render, with the pinned Kubernetes version and schemas. The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. |
 | LC009 | `helm unittest` passes on the staged consumer. |
 

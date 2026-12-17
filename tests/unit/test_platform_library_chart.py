@@ -238,19 +238,149 @@ def test_t16_stale_work_files_are_removed_and_no_shell_is_used(
     assert all("shell" not in kwargs for _, kwargs in runner.calls)
 
 
-def test_work_directory_outside_output_is_a_usage_error(
-    repo: Path, installs: list[tuple[Any, ...]], capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("name", ["work", "render", "tools", "helm-home"])
+def test_symlinked_output_directory_is_refused_and_victim_untouched(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    capsys: pytest.CaptureFixture[str],
+    name: str,
 ) -> None:
     out = repo.parent / "out"
     victim = repo.parent / "victim"
     victim.mkdir()
     (victim / "keep.txt").write_text("keep", encoding="utf-8")
     out.mkdir()
-    (out / "work").symlink_to(victim, target_is_directory=True)
+    (out / name).symlink_to(victim, target_is_directory=True)
     code, _ = run(repo, FakeRunner(), out)
-    assert code == 2
-    assert "outside" in capsys.readouterr().err
+    assert code == 3
+    assert "is a symlink" in capsys.readouterr().err
+    assert "is a symlink" in report_of(out)["error"]
+    assert [p.name for p in victim.iterdir()] == ["keep.txt"]
     assert (victim / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_render_path_that_is_a_regular_file_is_exit_3_with_a_report(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    out = repo.parent / "out"
+    out.mkdir()
+    (out / "render").write_text("not a directory", encoding="utf-8")
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    data = report_of(out)
+    assert data["exit_code"] == 3 and data["error"].startswith("cannot reset")
+
+
+def test_reset_dir_refuses_paths_outside_the_output_directory(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    with pytest.raises(pv.ToolError, match="outside"):
+        plc._reset_dir(tmp_path / "elsewhere", out)
+    with pytest.raises(pv.ToolError, match="outside"):
+        plc._reset_dir(out, out)
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_stale_tools_and_helm_home_are_removed_before_install(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    out = repo.parent / "out"
+    planted = [
+        out / "tools/helm-plugins/evil/plugin.yaml",
+        out / "tools/helm-plugins/unittest/stale",
+        out / "helm-home/stale",
+    ]
+    for item in planted:
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.write_text("planted", encoding="utf-8")
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 0
+    assert not any(item.exists() for item in planted)
+    assert not (out / "tools/helm-plugins/evil").exists()
+
+
+@pytest.mark.parametrize("where", ["consumer", "library"])
+def test_staging_refuses_symlinks_in_source_trees(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    capsys: pytest.CaptureFixture[str],
+    where: str,
+) -> None:
+    base = repo / (plc.CONSUMER if where == "consumer" else plc.LIBRARY)
+    (repo.parent / "secret.txt").write_text("secret", encoding="utf-8")
+    (base / "templates").joinpath("link.txt").symlink_to(repo.parent / "secret.txt")
+    out = repo.parent / "out"
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    assert "link.txt is a symlink" in capsys.readouterr().err
+    assert not (out / "work").exists()
+    assert report_of(out)["exit_code"] == 3
+
+
+def test_staging_refuses_a_symlinked_source_root(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    library = repo / plc.LIBRARY
+    moved = repo.parent / "moved-library"
+    library.rename(moved)
+    library.symlink_to(moved, target_is_directory=True)
+    code, out = run(repo, FakeRunner())
+    assert code == 3 and "staging refuses symlinks" in report_of(out)["error"]
+
+
+@pytest.mark.parametrize("relative", [".", ".."])
+def test_output_directory_equal_to_or_above_the_repo_root_is_a_usage_error(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    capsys: pytest.CaptureFixture[str],
+    relative: str,
+) -> None:
+    runner = FakeRunner()
+    code, _ = run(repo, runner, repo / relative)
+    assert code == 2
+    assert "must not contain the repo root" in capsys.readouterr().err
+    assert runner.calls == [] and not (repo / "report.json").exists()
+
+
+def test_usage_error_inside_a_step_still_writes_a_report(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise pv.UsageError("bad usage")
+
+    monkeypatch.setattr(plc.pv, "install_tools", fail)
+    code, out = run(repo, FakeRunner())
+    assert code == 2
+    data = report_of(out)
+    assert data["error"] == "bad usage" and data["exit_code"] == 2
+
+
+def test_tool_text_is_neutralised_against_workflow_commands(
+    repo: Path, installs: list[tuple[Any, ...]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner()
+    runner.when(helm("unittest"), result(1, stderr="::error::x\x1b[31m\n"))
+    code, out = run(repo, runner)
+    assert code == 1
+    assert report_of(out)["findings"][0]["message"] == (
+        "helm unittest failed: : :error::x[31m"
+    )
+    assert "::error::x" not in capsys.readouterr().err.replace(": :error::x", "")
+    assert plc._safe("::error::boom") == ": :error::boom"
+    assert plc._safe("a\nb\x07") == "ab"
+
+
+def test_error_text_is_neutralised(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise pv.ToolError("::error::injected\n::warning::more")
+
+    monkeypatch.setattr(plc.pv, "install_tools", fail)
+    code, out = run(repo, FakeRunner())
+    assert code == 3
+    assert report_of(out)["error"] == ": :error::injected::warning::more"
+    assert capsys.readouterr().err == "error: : :error::injected::warning::more\n"
 
 
 def test_lc003_library_lint_failure(
@@ -361,8 +491,34 @@ def test_lc007_kubeconform_failure_lists_invalid_resources(
     code, out = run(repo, runner)
     assert code == 1
     finding = report_of(out)["findings"][0]
-    assert finding["rule"] == "LC007" and finding["file"] == "render"
+    assert finding["rule"] == "LC007"
+    assert finding["file"] == str(out.resolve() / "render")
     assert finding["message"] == "kubeconform failed: ServiceAccount/x: bad"
+
+
+def test_lc007_names_the_single_failing_render_file(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    def invalid(name: str, filename: str) -> dict[str, str]:
+        return {
+            "kind": "K",
+            "name": name,
+            "status": "statusInvalid",
+            "filename": filename,
+        }
+
+    one = {
+        "resources": [invalid("a", "/x/minimal.yaml"), invalid("b", "/x/minimal.yaml")]
+    }
+    two = {"resources": [invalid("a", "/x/minimal.yaml"), invalid("b", "/x/full.yaml")]}
+    runner = FakeRunner()
+    runner.when(kubeconform, result(1, stdout=json.dumps(one)))
+    code, out = run(repo, runner)
+    assert code == 1 and report_of(out)["findings"][0]["file"] == "/x/minimal.yaml"
+    runner = FakeRunner()
+    runner.when(kubeconform, result(1, stdout=json.dumps(two)))
+    _, out = run(repo, runner)
+    assert report_of(out)["findings"][0]["file"] == str(out.resolve() / "render")
 
 
 def test_lc007_kubeconform_failure_falls_back_to_the_first_line(
@@ -550,3 +706,30 @@ def test_default_output_dir_and_finding_rendering() -> None:
     args = plc._build_parser().parse_args(["ci", "--repo-root", "."])
     assert args.output_dir == ".artifacts/platform-library-chart"
     assert plc.Finding("LC001", "f", "m").render() == "LC001 f: m"
+
+
+def test_report_json_symlink_is_not_followed(
+    repo: Path, installs: list[tuple[Any, ...]], tmp_path: Path
+) -> None:
+    """A planted report.json symlink is replaced, never written through."""
+    out = repo.parent / "out"
+    out.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (out / "report.json").symlink_to(victim)
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 0
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert not (out / "report.json").is_symlink()
+    assert report_of(out)["exit_code"] == 0
+
+
+def test_report_write_failure_exits_3(
+    repo: Path, installs: list[tuple[Any, ...]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unwritable report path is a tool error, not a traceback."""
+    out = repo.parent / "out"
+    (out / "report.json").mkdir(parents=True)
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    assert "cannot write" in capsys.readouterr().err
