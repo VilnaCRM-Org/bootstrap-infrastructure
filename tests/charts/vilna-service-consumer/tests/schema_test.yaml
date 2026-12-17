@@ -94,3 +94,12 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName"
+  - it: rejects a label key prefix segment longer than 63 characters (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com/x": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName"
