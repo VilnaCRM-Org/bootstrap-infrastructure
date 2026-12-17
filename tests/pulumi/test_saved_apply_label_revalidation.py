@@ -15,8 +15,6 @@ WORKFLOWS = [
     path
     for path in (
         ROOT / ".github/workflows/self-deploy.yml",
-        ROOT / ".github/workflows/pulumi-platform-account.yml",
-        ROOT / ".github/workflows/pulumi-governance-account.yml",
         ROOT / "pulumi/user-service-infrastructure/.github/workflows/self-deploy.yml",
     )
     if path.exists()

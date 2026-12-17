@@ -1,11 +1,6 @@
 # Alert Routing Evidence
 
-> **Staged activation:** The installed scheduled v1 workflow remains byte-for-byte
-> unchanged. The v2 consumer is staged at
-> [`docs/examples/operations-alert-triage-v2.yml`](examples/operations-alert-triage-v2.yml). GitHub does not execute workflows
-> from this documentation path. Local acknowledgment tests exercise that exact
-> template and do not attest to live v2 consumption. Backfill/reconcile are
-> protected manual preparation only; existing scheduling is not disabled.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
 
 This record captures the repository-owned observability and alert-routing
 evidence for the bootstrap workload as of 2026-05-09. It contains only
@@ -78,7 +73,7 @@ The following describes the successor source contract. Its merge alone does not
 prove deployed routing, successful live consumption, or SRE reconciliation.
 
 Operations alerts are consumed by the scheduled
-`.github/workflows/operations-alert-triage.yml` workflow. The workflow loads the
+Operations Alert Issue Triage workflow (removed). The workflow loads the
 fixed `/bootstrap-infrastructure/ci/test` AWS Secrets Manager CI secret, assumes the
 dedicated test account operations alert triage role through GitHub OIDC, reads
 metadata-only messages from `bootstrap-test-operations-alerts`, and writes

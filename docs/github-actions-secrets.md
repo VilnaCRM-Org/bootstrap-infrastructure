@@ -1,5 +1,7 @@
 # GitHub Actions Secrets and Variables
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 Privileged Pulumi workflows use GitHub OIDC and AWS Secrets Manager. Pulumi
 Cloud and Pulumi ESC are not used for CI configuration.
 

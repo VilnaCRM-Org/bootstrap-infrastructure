@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -165,19 +164,6 @@ def test_authenticates_selected_node_and_all_actual_jobs(receipt_data):
     assert ARTIFACT_PATH in paths
     assert f"{JOBS_PATH}?per_page=100&page=1" in paths
     assert any("/environments/" in path for path in paths)
-
-
-@pytest.mark.parametrize("scope", ["platform", "governance", "operator"])
-def test_fixed_job_names_and_outputs_match_installed_reusable_workers(scope):
-    workflow = yaml.safe_load(
-        (ROOT / f".github/workflows/pulumi-{scope}-account.yml").read_text()
-    )
-    for environment in ("test", "prod"):
-        assert runtime._worker_names(scope, environment) == {
-            f"{scope}_{environment} / {job['name']}": stage
-            for stage, job in workflow["jobs"].items()
-        }
-    assert set(workflow["on"]["workflow_call"]["outputs"]) == runtime.OUTPUT_FIELDS
 
 
 @pytest.mark.parametrize(

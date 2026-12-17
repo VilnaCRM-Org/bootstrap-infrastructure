@@ -68,7 +68,7 @@ GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID ?=
 GITHUB_REPOSITORY_CONTROLS_MODE ?= --dry-run
 DOCSTRING_PATHS          ?= pulumi/app policy scripts/pulumi_ci_guardrails.py
 WILY_TARGETS             ?= pulumi policy scripts
-YAML_LINT_PATHS          ?= docs/examples/operations-alert-triage-v2.yml .github/workflows .github/actionlint.yaml docker-compose.yml policy pulumi .hadolint.yaml .yamllint.yml
+YAML_LINT_PATHS          ?= .github/workflows .github/actionlint.yaml docker-compose.yml policy pulumi .hadolint.yaml .yamllint.yml
 MUTATION_TEST_TARGETS    ?= tests/unit/test_environment_component.py tests/unit/test_guardrails.py
 MUTATION_TESTS_DIR       ?= tests/unit
 INTEGRATION_COVERAGE_ENV  = -e COVERAGE_FILE=/workspace/.coverage.integration \
@@ -100,6 +100,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         test-guardrails-unprivileged test-iam-validation \
         test-iam-validation-unprivileged test-preview test-preview-unprivileged \
         test-security test-secrets test-repo-hygiene test-repository-catalogs \
+        test-dispatch-guards \
         test-repository-fanout \
         test-unit test-integration test-integration-unprivileged test-pulumi test-policy \
         test-crossguard test-mutation test-battery test-cli test all clean
@@ -192,6 +193,9 @@ test-pulumi: ## Perform structural checks on Pulumi project configuration.
 test-repository-catalogs: ## Validate repository catalog JSON files against schema and loader rules.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py
 
+test-dispatch-guards: ## Verify workflow_dispatch workflows carry the dispatch guard and keep inputs out of run.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/workflow_dispatch_inventory.py --check --format markdown
+
 test-repository-fanout: ## Estimate repository catalog resource fanout against static quota thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py --fanout-report
 
@@ -252,7 +256,6 @@ test-bandit: ## Lint Python sources for common security hazards.
 
 test-actionlint: ## Lint GitHub Actions workflows with actionlint.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) actionlint -color
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) actionlint -color docs/examples/operations-alert-triage-v2.yml
 
 test-yaml: ## Lint GitHub workflows, Pulumi stacks, and operational YAML.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run yamllint -c .yamllint.yml $(YAML_LINT_PATHS)
@@ -586,6 +589,7 @@ test-battery:
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
 	$(MAKE) test-repository-fanout
+	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene
@@ -611,6 +615,7 @@ ci-pr-unprivileged: ## Run the PR battery without AWS-backed Pulumi credentials.
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
 	$(MAKE) test-repository-fanout
+	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene

@@ -1,5 +1,7 @@
 # Testing and Validation
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This repository uses multiple test types so bootstrap-infrastructure changes are checked from configuration shape down to the developer CLI surface.
 
 Run `make doctor` first if you suspect the problem is your local Docker or
@@ -19,6 +21,7 @@ Run with:
 make test-pulumi
 make test-repository-catalogs
 make test-repository-fanout
+make test-dispatch-guards
 ```
 
 Coverage:

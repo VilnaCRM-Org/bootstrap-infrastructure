@@ -5,15 +5,23 @@ on:
     - cron: '0 0 1 * *'
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   repo-sync:
+    needs: dispatch-guard
+    # Job-level concurrency: a dispatch the guard rejects never cancels a sync.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    if: ${{ github.repository != 'VilnaCRM-Org/infrastructure-template' }}
+    if: (github.repository != 'VilnaCRM-Org/infrastructure-template') && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     permissions:
       contents: write
       pull-requests: write

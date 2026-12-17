@@ -50,8 +50,43 @@ def _receipt_bindings(payload, root):
         assert hashlib.sha256(path.read_bytes()).hexdigest() == digest, name
 
 
-def test_selected_question_data_is_consistent_without_claiming_acceptance():
+class _SnapshotClock:
+    """Pin `dt.datetime.now` to the moment a committed snapshot was taken.
+
+    The selected files are historical evidence, so judging their freshness
+    against the wall clock turns the test into a time bomb. Production code
+    still applies its age limits to live evidence.
+    """
+
+    def __init__(self, real_dt, at):
+        self._real_dt = real_dt
+        self._at = at
+
+    def __getattr__(self, name):
+        return getattr(self._real_dt, name)
+
+    @property
+    def datetime(self):
+        real_datetime = self._real_dt.datetime
+        at = self._at
+
+        class _Pinned(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return at if tz is None else at.astimezone(tz)
+
+        return _Pinned
+
+
+def test_selected_question_data_is_consistent_without_claiming_acceptance(
+    monkeypatch,
+):
     payload = _payload(SPEC / SELECTED[0])
+    checked_at = structured._parse_reviewed_at(
+        payload["frameworkSourceVerification"]["checkedAt"]
+    )
+    assert checked_at is not None
+    monkeypatch.setattr(structured, "dt", _SnapshotClock(structured.dt, checked_at))
     assert not structured._structured_evidence_payload_blockers(
         payload, structured.QUESTION_MATRIX_REQUIRED_FIELDS
     )

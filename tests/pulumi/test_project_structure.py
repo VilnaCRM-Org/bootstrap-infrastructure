@@ -199,9 +199,6 @@ def test_pulumi_workflows_cover_current_local_targets() -> None:
     mutation = (ROOT / ".github" / "workflows" / "pulumi-mutation.yml").read_text()
     bats = (ROOT / ".github" / "workflows" / "bats-tests.yml").read_text()
     policy = (ROOT / ".github" / "workflows" / "pulumi-policy.yml").read_text()
-    guardrails = (
-        ROOT / ".github" / "workflows" / "pulumi-pr-guardrails.yml"
-    ).read_text()
     local_battery = (ROOT / ".github" / "workflows" / "pulumi-local.yml").read_text()
 
     assert "make test-pulumi" in structural  # nosec B101
@@ -212,10 +209,6 @@ def test_pulumi_workflows_cover_current_local_targets() -> None:
     assert "make test-mutation" in mutation  # nosec B101
     assert "make test-cli" in bats  # nosec B101
     assert "make test-policy" in policy  # nosec B101
-    assert "make publish-pulumi-preview-summary" in guardrails  # nosec B101
-    assert "make test-destructive-diff" in guardrails  # nosec B101
-    assert "make test-cost-proxy" in guardrails  # nosec B101
-    assert "make test-iam-validation" in guardrails  # nosec B101
     assert "make ci-pr" in local_battery  # nosec B101
 
 
@@ -223,17 +216,14 @@ def test_nightly_workflows_cover_current_local_targets() -> None:
     nightly_quality = (
         ROOT / ".github" / "workflows" / "nightly-quality.yml"
     ).read_text()
-    nightly_guardrails = (
-        ROOT / ".github" / "workflows" / "nightly-guardrails.yml"
-    ).read_text()
+    scorecard = (ROOT / ".github" / "workflows" / "scorecard.yml").read_text()
     codeql = (ROOT / ".github" / "workflows" / "codeql.yml").read_text()
 
     assert "make report-maintainability-trends" in nightly_quality  # nosec B101
     assert "make report-dead-code" in nightly_quality  # nosec B101
     assert "make report-docstrings" in nightly_quality  # nosec B101
     assert "make report-sbom" in nightly_quality  # nosec B101
-    assert "make test-drift" in nightly_guardrails  # nosec B101
-    assert "scorecard-action" in nightly_guardrails  # nosec B101
+    assert "scorecard-action" in scorecard  # nosec B101
     assert "name: CodeQL" in codeql  # nosec B101
     assert "pull_request:" in codeql  # nosec B101
 

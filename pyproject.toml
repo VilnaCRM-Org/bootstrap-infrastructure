@@ -3,7 +3,7 @@ name = "bootstrap-infrastructure"
 version = "0.1.0"
 description = "Pulumi-based infrastructure template"
 readme = "README.md"
-requires-python = ">=3.10,<3.12"
+requires-python = ">=3.11,<3.12"
 authors = [
     { name = "Yaroslav Kravtsov", email = "kravtsov.yar@gmail.com" },
     { name = "Mykyta Mozghovoi", email = "n.mozgowoi2017@gmail.com" },

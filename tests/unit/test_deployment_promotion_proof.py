@@ -13,7 +13,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -588,19 +587,6 @@ def test_proof_omits_untrusted_metadata_bodies(promotion, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == promotion.output_path.read_text()
     assert captured.err == ""
-
-
-@pytest.mark.parametrize("scope", ["operator", "governance", "platform"])
-def test_timing_dependencies_match_installed_reusable_jobs(scope):
-    path = (
-        Path(__file__).resolve().parents[2]
-        / ".github/workflows"
-        / f"pulumi-{scope}-account.yml"
-    )
-    jobs = yaml.safe_load(path.read_text())["jobs"]
-    assert runtime._worker_dependencies(scope) == {
-        name: tuple(job.get("needs", ())) for name, job in jobs.items()
-    }
 
 
 def worker_stage(promotion, account, stage):
