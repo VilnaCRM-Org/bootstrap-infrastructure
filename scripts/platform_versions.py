@@ -57,7 +57,9 @@ _KUBERNETES_VERSION = re.compile(r"1\.[0-9]+\.[0-9]+")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _ADDON_KEY = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
-_IMAGE_REPOSITORY = re.compile(r"[a-z0-9][a-z0-9._-]*(:\d+)?(/[a-z0-9][a-z0-9._-]*)*")
+_IMAGE_REPOSITORY = re.compile(
+    r"[a-z0-9][a-z0-9._-]*(:\d+)?(/[a-z0-9][a-z0-9._-]*)*", re.ASCII
+)
 _SCHEMA_LOCATION = re.compile(
     r"https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/"
     r"[0-9a-f]{40}/(?P<suffix>[A-Za-z0-9._{}/-]+)"

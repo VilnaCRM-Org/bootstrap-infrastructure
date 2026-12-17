@@ -880,7 +880,13 @@ def test_missing_build_image_fields_fail_pv001(
 
 @pytest.mark.parametrize(
     "image",
-    ["moby/buildkit:v0.35.1", "moby/buildkit@sha256:" + "a" * 64, "Moby/BuildKit", ""],
+    [
+        "moby/buildkit:v0.35.1",
+        "moby/buildkit@sha256:" + "a" * 64,
+        "Moby/BuildKit",
+        "",
+        "ghcr.io:\u0661\u0662/x",
+    ],
 )
 def test_build_image_name_must_be_a_bare_repository(tmp_path: Path, image: str) -> None:
     assert run_publish(tmp_path, (*BUILD0, "image"), image) == ["PV001"]
