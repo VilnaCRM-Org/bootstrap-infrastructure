@@ -1,0 +1,1461 @@
+#!/usr/bin/env python3
+"""Check, bootstrap, vendor and end-to-end test the Argo CD platform tree.
+
+``bootstrap`` imports only the standard library, so the first-boot script can
+run it with ``python3 -I`` from a checkout of a pinned revision. ``check``,
+``vendor`` and ``e2e`` import PyYAML lazily.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess  # nosec B404
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
+REVISION = "main"
+ENVIRONMENTS = ("local", "test", "prod")
+ARGOCD_NAMESPACE = "argocd"
+FIELD_MANAGER = "argocd-bootstrap"
+PINS_PATH = "platform/versions.yaml"
+ADDONS_DIR = "platform/addons"
+PROJECTS_DIR = "platform/projects"
+APPSETS_DIR = "platform/applicationsets"
+ROOT_DIR = "platform/root"
+FIXTURE_DIR = "tests/fixtures/platform/argocd"
+ARTIFACT_DIR = ".artifacts/platform-tree"
+UPSTREAM_ANNOTATION = "vilnacrm.io/upstream-sha256"
+ROOT_PROJECT = "platform-root"
+ADDON_PROJECT_PREFIX = "addon-"
+SELF_ADDON = "argocd"
+MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 60
+HELM_TIMEOUT_SECONDS = 120
+DEFAULT_TIMEOUT_SECONDS = 300
+POLL_SECONDS = 5.0
+DAEMON_START_SECONDS = 30.0
+DEFAULT_ROOT = Path(__file__).resolve().parents[1]
+
+ARGOPROJ_KINDS = frozenset(
+    {
+        ("argoproj.io", "AppProject"),
+        ("argoproj.io", "Application"),
+        ("argoproj.io", "ApplicationSet"),
+    }
+)
+ROOT_PROJECT_KINDS = frozenset(
+    {("argoproj.io", "AppProject"), ("argoproj.io", "ApplicationSet")}
+)
+ARGOCD_CRDS = (
+    "applications.argoproj.io",
+    "applicationsets.argoproj.io",
+    "appprojects.argoproj.io",
+)
+ARGOCD_VALUES: dict[tuple[str, ...], object] = {
+    ("server", "enabled"): False,
+    ("dex", "enabled"): False,
+    ("notifications", "enabled"): True,
+    ("commitServer", "enabled"): False,
+    ("redis", "enabled"): True,
+    ("redis-ha", "enabled"): False,
+    ("controller", "replicas"): 1,
+    ("repoServer", "replicas"): 1,
+    ("applicationSet", "replicas"): 1,
+    ("crds", "install"): True,
+    ("crds", "keep"): True,
+    ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
+}
+ARGOCD_IMAGE_VALUES = (("global", "image"), ("redis", "image"))
+CORE_WORKLOADS = frozenset(
+    {
+        ("Deployment", "argocd-applicationset-controller"),
+        ("Deployment", "argocd-notifications-controller"),
+        ("Deployment", "argocd-redis"),
+        ("Deployment", "argocd-repo-server"),
+        ("StatefulSet", "argocd-application-controller"),
+    }
+)
+NEGATIVE_CASES = (
+    ("escape.yaml", "fixture-escape-tenant", "fixture-tenant"),
+    ("escape-platform.yaml", "fixture-escape-addon", "addon-argocd"),
+    ("escape-root.yaml", "fixture-escape-root", ROOT_PROJECT),
+)
+ESCAPE_CONFIGMAP = "fixture-escape"
+NAMESPACE_MANIFEST = json.dumps(
+    {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ARGOCD_NAMESPACE}}
+)
+APPLY = ("apply", "--server-side", "--field-manager", FIELD_MANAGER)
+DIAGNOSTICS = (
+    (
+        "applications.yaml",
+        (
+            "--namespace",
+            ARGOCD_NAMESPACE,
+            "get",
+            "applications.argoproj.io,applicationsets.argoproj.io,"
+            "appprojects.argoproj.io",
+            "-o",
+            "yaml",
+        ),
+    ),
+    ("events.txt", ("get", "events", "--all-namespaces", "--sort-by=.lastTimestamp")),
+    ("pods.txt", ("--namespace", ARGOCD_NAMESPACE, "get", "pods", "-o", "wide")),
+)
+
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+Opener = Callable[[str, int], bytes]
+
+
+class UsageError(Exception):
+    """Usage or input error (exit code 2)."""
+
+
+class ToolError(Exception):
+    """Tool, download, integrity or cluster error (exit code 3)."""
+
+
+class E2EError(Exception):
+    """An end-to-end assertion failed (exit code 1)."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    """One offline finding, printed as ``PTnnn <file> <path>: <message>``."""
+
+    rule: str
+    file: str
+    path: str
+    message: str
+
+    def render(self) -> str:
+        """Return the stderr line for this finding."""
+        return f"{self.rule} {self.file} {self.path}: {self.message}"
+
+
+def _yaml() -> Any:
+    """Import PyYAML on demand; ``bootstrap`` must stay standard-library only."""
+    import yaml
+
+    return yaml
+
+
+def _dig(node: Any, *keys: str) -> Any:
+    for key in keys:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(key)
+    return node
+
+
+def _walk(node: Any, path: str = "") -> Iterator[tuple[str, Any, Any]]:
+    """Yield ``(path, key, value)`` for every mapping entry below ``node``."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            child = f"{path}.{key}" if path else str(key)
+            yield child, key, value
+            yield from _walk(value, child)
+    elif isinstance(node, list):
+        for index, item in enumerate(node):
+            yield from _walk(item, f"{path}[{index}]")
+
+
+def _merge(base: Any, overlay: Any) -> Any:
+    if not (isinstance(base, dict) and isinstance(overlay, dict)):
+        return overlay
+    merged = dict(base)
+    for key, value in overlay.items():
+        merged[key] = _merge(base.get(key), value) if key in base else value
+    return merged
+
+
+def tree_digest(chart_dir: Path) -> str:
+    """Return the chart tree digest; identical to ``platform_versions`` PV008."""
+    entries = []
+    for item in chart_dir.rglob("*"):
+        if item.is_symlink():
+            raise UsageError(f"{item}: symlinks are not allowed in a pinned chart")
+        if item.is_file() and item.name != ".DS_Store":
+            entries.append((item.relative_to(chart_dir).as_posix(), item))
+    manifest = "".join(
+        f"{rel}\0{hashlib.sha256(item.read_bytes()).hexdigest()}\n"
+        for rel, item in sorted(entries)
+    )
+    return "sha256:" + hashlib.sha256(manifest.encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------- check
+
+
+@dataclass
+class Checker:
+    """Offline rule state: the tree root, a document cache and findings."""
+
+    root: Path
+    findings: list[Finding] = field(default_factory=list)
+    cache: dict[str, list[dict[Any, Any]] | None] = field(default_factory=dict)
+
+    def add(self, rule: str, file: str, path: str, message: str) -> None:
+        """Record one finding."""
+        self.findings.append(Finding(rule, file, path, message))
+
+    def docs(self, rel: str) -> list[dict[Any, Any]] | None:
+        """Return the YAML documents of ``rel``; PT010 when missing or invalid."""
+        if rel not in self.cache:
+            self.cache[rel] = self._load(rel)
+        return self.cache[rel]
+
+    def doc(self, rel: str) -> dict[Any, Any] | None:
+        """Return the single YAML document of ``rel``."""
+        docs = self.docs(rel)
+        if docs is None:
+            return None
+        if not docs:
+            return {}
+        if len(docs) != 1:
+            self.add("PT010", rel, "", "expected exactly one YAML document")
+            self.cache[rel] = None
+            return None
+        return docs[0]
+
+    def _load(self, rel: str) -> list[dict[Any, Any]] | None:
+        yaml = _yaml()
+        path = self.root / rel
+        if not path.is_file():
+            self.add("PT010", rel, "", "file is missing")
+            return None
+        try:
+            loaded = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            self.add("PT010", rel, "", f"cannot parse YAML: {exc}")
+            return None
+        docs = [item for item in loaded if item is not None]
+        if not all(isinstance(item, dict) for item in docs):
+            self.add("PT010", rel, "", "every YAML document must be a mapping")
+            return None
+        return docs
+
+
+def _addon_dirs(root: Path) -> list[str]:
+    base = root / ADDONS_DIR
+    if not base.is_dir():
+        return []
+    return sorted(item.name for item in base.iterdir() if item.is_dir())
+
+
+def _pins(ck: Checker) -> dict[Any, Any]:
+    data = ck.doc(PINS_PATH)
+    if data is None:
+        return {}
+    addons = data.get("addons")
+    if not isinstance(addons, dict):
+        ck.add("PT010", PINS_PATH, "addons", "addons must be a mapping")
+        return {}
+    return addons
+
+
+def _projects(ck: Checker) -> dict[str, tuple[str, dict[Any, Any]]]:
+    """Return the AppProjects listed in ``platform/projects/kustomization.yaml``."""
+    rel = f"{PROJECTS_DIR}/kustomization.yaml"
+    kustomization = ck.doc(rel)
+    resources = _dig(kustomization, "resources")
+    if kustomization is not None and not isinstance(resources, list):
+        ck.add("PT010", rel, "resources", "resources must be a list")
+    projects: dict[str, tuple[str, dict[Any, Any]]] = {}
+    for item in resources if isinstance(resources, list) else []:
+        if not isinstance(item, str) or "/" in item:
+            ck.add("PT010", rel, "resources", f"{item!r} is not a file in this dir")
+            continue
+        file = f"{PROJECTS_DIR}/{item}"
+        for doc in ck.docs(file) or []:
+            if doc.get("kind") == "AppProject":
+                projects[str(_dig(doc, "metadata", "name"))] = (file, doc)
+    return projects
+
+
+def _check_addon_pins(
+    ck: Checker,
+    dirs: Sequence[str],
+    pins: Mapping[Any, Any],
+    projects: Mapping[str, tuple[str, dict[Any, Any]]],
+) -> None:
+    """PT001 and PT002: dirs, pins and per-add-on projects correspond 1:1."""
+    for name in dirs:
+        rel = f"{ADDONS_DIR}/{name}"
+        pin = pins.get(name)
+        if not isinstance(pin, dict):
+            ck.add("PT001", rel, "", f"add-on dir has no pin addons.{name}")
+        elif _dig(pin, "chart", "path") != rel:
+            path = f"addons.{name}.chart.path"
+            ck.add("PT001", PINS_PATH, path, f"pin path must be {rel}")
+        if f"{ADDON_PROJECT_PREFIX}{name}" not in projects:
+            message = f"add-on dir {rel} has no AppProject addon-{name}"
+            ck.add("PT001", PROJECTS_DIR, "", message)
+    for key in pins:
+        if key not in dirs:
+            message = f"pin has no add-on dir {ADDONS_DIR}/{key}"
+            ck.add("PT002", PINS_PATH, f"addons.{key}", message)
+    for project, (file, _doc) in sorted(projects.items()):
+        prefixed = project.startswith(ADDON_PROJECT_PREFIX)
+        if prefixed and project[len(ADDON_PROJECT_PREFIX) :] not in dirs:
+            message = f"project {project} has no add-on dir"
+            ck.add("PT001", file, "metadata.name", message)
+
+
+def _check_values_files(ck: Checker, name: str) -> None:
+    """PT005: values.yaml and one values file per environment."""
+    for env in ("", *ENVIRONMENTS):
+        rel = f"{ADDONS_DIR}/{name}/values{'-' + env if env else ''}.yaml"
+        if not (ck.root / rel).is_file():
+            ck.add("PT005", rel, "", "values file is missing")
+        else:
+            ck.doc(rel)
+
+
+def _check_chart(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
+    """PT003: the umbrella dependency equals the pin; then PT004."""
+    rel = f"{ADDONS_DIR}/{name}/Chart.yaml"
+    chart = ck.doc(rel)
+    if chart is None:
+        return
+    deps = chart.get("dependencies")
+    if not (isinstance(deps, list) and len(deps) == 1 and isinstance(deps[0], dict)):
+        ck.add("PT003", rel, "dependencies", "expected exactly one dependency")
+        return
+    dep = deps[0]
+    want = (_dig(pin, "chart", "name"), str(_dig(pin, "chart", "version")))
+    got = (dep.get("name"), str(dep.get("version")))
+    if got != want:
+        message = f"dependency {got[0]} {got[1]} differs from pin {want[0]} {want[1]}"
+        ck.add("PT003", rel, "dependencies[0]", message)
+    repository = dep.get("repository")
+    if not (isinstance(repository, str) and repository.startswith("https://")):
+        message = "repository must be an https chart repository"
+        ck.add("PT003", rel, "dependencies[0].repository", message)
+    annotation = _dig(chart, "annotations", UPSTREAM_ANNOTATION)
+    _check_vendored(ck, name, f"{want[0]}-{want[1]}.tgz", annotation)
+
+
+def _check_vendored(ck: Checker, name: str, expected: str, annotation: Any) -> None:
+    """PT004: exactly the pinned .tgz is vendored and matches the annotation."""
+    rel = f"{ADDONS_DIR}/{name}/charts"
+    charts = ck.root / rel
+    present = sorted(item.name for item in charts.iterdir()) if charts.is_dir() else []
+    for extra in present:
+        if extra != expected:
+            ck.add("PT004", f"{rel}/{extra}", "", f"unexpected file; only {expected}")
+    target = charts / expected
+    if not target.is_file():
+        ck.add("PT004", f"{rel}/{expected}", "", "vendored chart is missing")
+        return
+    chart_rel = f"{ADDONS_DIR}/{name}/Chart.yaml"
+    if not (isinstance(annotation, str) and _SHA256_HEX.fullmatch(annotation)):
+        message = "annotation must be 64 lowercase hex characters"
+        ck.add("PT004", chart_rel, f"annotations.{UPSTREAM_ANNOTATION}", message)
+        return
+    data = target.read_bytes()
+    if not data:
+        ck.add("PT004", f"{rel}/{expected}", "", "vendored chart is empty")
+        return
+    actual = hashlib.sha256(data).hexdigest()
+    if actual != annotation:
+        message = f"sha256 {actual} differs from the annotation {annotation}"
+        ck.add("PT004", f"{rel}/{expected}", "", message)
+
+
+def _root_expectations(env: str) -> dict[tuple[str, ...], str]:
+    return {
+        ("kind",): "Application",
+        ("metadata", "name"): "root",
+        ("metadata", "namespace"): ARGOCD_NAMESPACE,
+        ("spec", "project"): ROOT_PROJECT,
+        ("spec", "source", "path"): f"{ROOT_DIR}/{env}",
+        ("spec", "destination", "namespace"): ARGOCD_NAMESPACE,
+    }
+
+
+def _check_root_application(ck: Checker, env: str) -> None:
+    """PT006: the root Application of one environment."""
+    rel = f"{ROOT_DIR}/{env}.yaml"
+    if not (ck.root / rel).is_file():
+        ck.add("PT006", rel, "", f"root Application for {env} is missing")
+        return
+    app = ck.doc(rel)
+    if app is None:
+        return
+    for keys, want in _root_expectations(env).items():
+        if _dig(app, *keys) != want:
+            ck.add("PT006", rel, ".".join(keys), f"must be {want}")
+    automated = _dig(app, "spec", "syncPolicy", "automated")
+    if _dig(automated, "prune") is not True or _dig(automated, "selfHeal") is not True:
+        message = "automated sync must prune and self-heal"
+        ck.add("PT006", rel, "spec.syncPolicy.automated", message)
+
+
+def _overlay_ops(patches: Any) -> Any:
+    yaml = _yaml()
+    if not (isinstance(patches, list) and len(patches) == 1):
+        return None
+    patch = patches[0] if isinstance(patches[0], dict) else {}
+    target = patch.get("target")
+    if target != {"group": "argoproj.io", "kind": "ApplicationSet", "name": "addons"}:
+        return None
+    try:
+        return yaml.safe_load(str(patch.get("patch")))
+    except yaml.YAMLError:
+        return None
+
+
+def _check_overlay(ck: Checker, env: str) -> None:
+    """PT006: the overlay includes projects and ApplicationSets and sets env."""
+    rel = f"{ROOT_DIR}/{env}/kustomization.yaml"
+    if not (ck.root / rel).is_file():
+        ck.add("PT006", rel, "", f"root overlay for {env} is missing")
+        return
+    overlay = ck.doc(rel)
+    if overlay is None:
+        return
+    resources = overlay.get("resources")
+    resources = resources if isinstance(resources, list) else []
+    for needed in ("../../projects", "../../applicationsets"):
+        if needed not in resources:
+            ck.add("PT006", rel, "resources", f"must include {needed}")
+    expected = [
+        {
+            "op": "replace",
+            "path": "/spec/template/spec/source/helm/valueFiles/1",
+            "value": f"values-{env}.yaml",
+        }
+    ]
+    if _overlay_ops(overlay.get("patches")) != expected:
+        message = f"must patch ApplicationSet addons valueFiles[1] to values-{env}.yaml"
+        ck.add("PT006", rel, "patches", message)
+
+
+def _manifest_files(root: Path) -> list[str]:
+    files: list[str] = []
+    for rel in (PROJECTS_DIR, APPSETS_DIR, ROOT_DIR):
+        base = root / rel
+        if base.is_dir():
+            files.extend(
+                item.relative_to(root).as_posix()
+                for item in base.rglob("*")
+                if item.is_file() and item.suffix in (".yaml", ".yml")
+            )
+    return sorted(files)
+
+
+def _check_sources(ck: Checker) -> None:
+    """PT007: only the canonical repository URL and the ``main`` revision."""
+    for rel in _manifest_files(ck.root):
+        for doc in ck.docs(rel) or []:
+            for path, key, value in _walk(doc):
+                if key == "repoURL" and value != CANONICAL_REPO:
+                    message = f"repoURL must be {CANONICAL_REPO}"
+                elif key == "sourceRepos" and value != [CANONICAL_REPO]:
+                    message = f"sourceRepos must be [{CANONICAL_REPO}]"
+                elif key in ("targetRevision", "revision") and value != REVISION:
+                    message = f"revision must be {REVISION}"
+                else:
+                    continue
+                ck.add("PT007", rel, path, message)
+
+
+def _kinds(items: Any) -> set[tuple[Any, Any]]:
+    if not isinstance(items, list):
+        return set()
+    return {
+        (item.get("group"), item.get("kind"))
+        for item in items
+        if isinstance(item, dict)
+    }
+
+
+def _check_addon_project(ck: Checker, name: str, file: str, spec: Any) -> None:
+    missing = ARGOPROJ_KINDS - _kinds(_dig(spec, "namespaceResourceBlacklist"))
+    if missing:
+        kinds = ", ".join(sorted(kind for _group, kind in missing))
+        message = f"must blacklist argoproj.io {kinds}"
+        ck.add("PT008", file, "spec.namespaceResourceBlacklist", message)
+    destinations = _dig(spec, "destinations")
+    namespaces = {
+        item.get("namespace")
+        for item in (destinations if isinstance(destinations, list) else [])
+        if isinstance(item, dict)
+    }
+    self_project = f"{ADDON_PROJECT_PREFIX}{SELF_ADDON}"
+    if name != self_project and ARGOCD_NAMESPACE in namespaces:
+        message = f"only addon-{SELF_ADDON} may deploy into {ARGOCD_NAMESPACE}"
+        ck.add("PT008", file, "spec.destinations", message)
+
+
+def _check_root_project(ck: Checker, file: str, spec: Any) -> None:
+    if _dig(spec, "clusterResourceWhitelist"):
+        message = "the root project may not manage cluster-scoped kinds"
+        ck.add("PT008", file, "spec.clusterResourceWhitelist", message)
+    allowed = _kinds(_dig(spec, "namespaceResourceWhitelist"))
+    if not allowed or not allowed <= ROOT_PROJECT_KINDS:
+        message = "must allow only argoproj.io AppProject and ApplicationSet"
+        ck.add("PT008", file, "spec.namespaceResourceWhitelist", message)
+
+
+def _check_projects(
+    ck: Checker, projects: Mapping[str, tuple[str, dict[Any, Any]]]
+) -> None:
+    """PT008: no wildcards; the blacklist in every add-on project; root limits."""
+    for name, (file, doc) in sorted(projects.items()):
+        spec = doc.get("spec")
+        for path, _key, value in _walk(spec, "spec"):
+            if isinstance(value, str) and "*" in value:
+                ck.add("PT008", file, path, "wildcards are not allowed")
+        if name.startswith(ADDON_PROJECT_PREFIX):
+            _check_addon_project(ck, name, file, spec)
+        elif name == ROOT_PROJECT:
+            _check_root_project(ck, file, spec)
+    if ROOT_PROJECT not in projects:
+        ck.add("PT008", PROJECTS_DIR, "", f"AppProject {ROOT_PROJECT} is missing")
+
+
+def _check_argocd_env(
+    ck: Checker, env: str, merged: Any, images: Sequence[Any]
+) -> None:
+    rel = f"{ADDONS_DIR}/{SELF_ADDON}/values-{env}.yaml"
+    values = _dig(merged, "argo-cd")
+    if not isinstance(values, dict):
+        ck.add("PT009", rel, "argo-cd", "argo-cd values must be a mapping")
+        return
+    for keys, want in ARGOCD_VALUES.items():
+        got = _dig(values, *keys)
+        if got != want or type(got) is not type(want):
+            path = "argo-cd." + ".".join(keys)
+            ck.add("PT009", rel, path, f"must be {want!r}, got {got!r}")
+    if _dig(values, "configs", "params", "application.namespaces") is not None:
+        path = "argo-cd.configs.params.application.namespaces"
+        ck.add("PT009", rel, path, "Applications must live only in argocd")
+    pinned = {
+        item.get("name"): f"{item.get('tag')}@{item.get('digest')}"
+        for item in images
+        if isinstance(item, dict)
+    }
+    for keys in ARGOCD_IMAGE_VALUES:
+        image = _dig(values, *keys)
+        repository, tag = _dig(image, "repository"), _dig(image, "tag")
+        if pinned.get(repository) != tag:
+            path = "argo-cd." + ".".join(keys)
+            message = f"image {repository}:{tag} must equal a pinned tag@digest"
+            ck.add("PT009", rel, path, message)
+
+
+def _check_argocd_values(ck: Checker, pin: Mapping[Any, Any]) -> None:
+    """PT009: the merged values of every environment keep strategy 3.3."""
+    base = ck.doc(f"{ADDONS_DIR}/{SELF_ADDON}/values.yaml")
+    if base is None:
+        return
+    images = pin.get("images")
+    images = images if isinstance(images, list) else []
+    for env in ENVIRONMENTS:
+        rel = f"{ADDONS_DIR}/{SELF_ADDON}/values-{env}.yaml"
+        overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
+        _check_argocd_env(ck, env, _merge(base, overlay or {}), images)
+
+
+def _check_root(ck: Checker) -> None:
+    for env in ENVIRONMENTS:
+        _check_root_application(ck, env)
+        _check_overlay(ck, env)
+
+
+def run_check(root: Path) -> list[Finding]:
+    """Run offline rules PT001-PT010 and return unique findings."""
+    ck = Checker(root)
+    pins = _pins(ck)
+    dirs = _addon_dirs(root)
+    projects = _projects(ck)
+    _check_addon_pins(ck, dirs, pins, projects)
+    for name in dirs:
+        _check_values_files(ck, name)
+        pin = pins.get(name)
+        if isinstance(pin, dict):
+            _check_chart(ck, name, pin)
+    if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
+        _check_argocd_values(ck, pins[SELF_ADDON])
+    _check_root(ck)
+    _check_sources(ck)
+    _check_projects(ck, projects)
+    return list(dict.fromkeys(ck.findings))
+
+
+# -------------------------------------------------------------------- vendor
+
+
+def _https_open(url: str, timeout: int) -> bytes:
+    """Download an https URL with a timeout and a size cap."""
+    if not url.startswith("https://"):
+        raise ToolError(f"refusing non-https URL: {url}")
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:  # nosec B310
+            data = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except (OSError, http.client.HTTPException) as exc:
+        raise ToolError(f"download failed for {url}: {exc}") from exc
+    if len(data) > MAX_DOWNLOAD_BYTES:
+        raise ToolError(f"download exceeds {MAX_DOWNLOAD_BYTES} bytes: {url}")
+    return data
+
+
+def _load_yaml_file(path: Path) -> dict[Any, Any]:
+    yaml = _yaml()
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise UsageError(f"cannot load {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise UsageError(f"{path} must be a YAML mapping")
+    return data
+
+
+def _vendor_pin(root: Path, key: str) -> tuple[str, str, list[Any]]:
+    pin = _dig(_load_yaml_file(root / PINS_PATH), "addons", key)
+    if not isinstance(pin, dict):
+        raise UsageError(f"{PINS_PATH} has no pin addons.{key}")
+    chart = pin.get("chart")
+    local = _dig(chart, "source") == "local"
+    if not local or _dig(chart, "path") != f"{ADDONS_DIR}/{key}":
+        raise UsageError(f"addons.{key} must be a local chart at {ADDONS_DIR}/{key}")
+    name, version = _dig(chart, "name"), _dig(chart, "version")
+    if not (isinstance(name, str) and isinstance(version, str)):
+        raise UsageError(f"addons.{key}.chart needs a string name and version")
+    images = pin.get("images")
+    return name, version, images if isinstance(images, list) else []
+
+
+def _index_entry(
+    opener: Opener, repository: str, name: str, version: str
+) -> tuple[str, str]:
+    """Return ``(sha256, url)`` of one chart version from the repository index."""
+    yaml = _yaml()
+    index_url = repository.rstrip("/") + "/index.yaml"
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    raw = opener(index_url, DOWNLOAD_TIMEOUT_SECONDS)
+    try:
+        index = yaml.load(raw, Loader=loader)  # nosec B506 - a SafeLoader
+    except yaml.YAMLError as exc:
+        raise ToolError(f"{index_url}: invalid YAML: {exc}") from exc
+    entries = _dig(index, "entries", name)
+    for entry in entries if isinstance(entries, list) else []:
+        if not (isinstance(entry, dict) and str(entry.get("version")) == version):
+            continue
+        digest, urls = entry.get("digest"), entry.get("urls")
+        if not (isinstance(digest, str) and _SHA256_HEX.fullmatch(digest)):
+            raise ToolError(f"{index_url}: {name} {version} has no sha256 digest")
+        if not (isinstance(urls, list) and urls and isinstance(urls[0], str)):
+            raise ToolError(f"{index_url}: {name} {version} has no download URL")
+        return digest, urllib.parse.urljoin(repository.rstrip("/") + "/", urls[0])
+    raise ToolError(f"{index_url}: {name} {version} is not listed")
+
+
+def _dump_chart(chart: Mapping[Any, Any]) -> str:
+    yaml = _yaml()
+
+    class _IndentDumper(yaml.SafeDumper):
+        def increase_indent(self, flow: bool = False, indentless: bool = False) -> Any:
+            return super().increase_indent(flow, False)
+
+    return yaml.dump(
+        dict(chart),
+        Dumper=_IndentDumper,
+        sort_keys=False,
+        default_flow_style=False,
+        width=1000,
+    )
+
+
+def _rewrite_image_tags(values: Path, images: Sequence[Any]) -> None:
+    """Set ``tag: <tag>@<digest>`` under each pinned ``repository:`` line."""
+    text = values.read_text(encoding="utf-8")
+    for image in images:
+        if not isinstance(image, dict):
+            continue
+        name = str(image.get("name"))
+        ref = f"{image.get('tag')}@{image.get('digest')}"
+        pattern = re.compile(
+            rf"(^[ \t]*repository:[ \t]*{re.escape(name)}[ \t]*\n[ \t]*tag:[ \t]*)\S+",
+            re.MULTILINE,
+        )
+        text, count = pattern.subn(lambda match: match.group(1) + ref, text)
+        if not count:
+            print(f"note: {values.name} sets no tag for {name}", file=sys.stderr)
+    values.write_text(text, encoding="utf-8")
+
+
+def vendor(root: Path, key: str, opener: Opener) -> str:
+    """Bring the vendored chart, Chart.yaml and values.yaml in line with the pin."""
+    name, version, images = _vendor_pin(root, key)
+    chart_dir = root / ADDONS_DIR / key
+    chart_file = chart_dir / "Chart.yaml"
+    chart = _load_yaml_file(chart_file)
+    deps = chart.get("dependencies")
+    if not (isinstance(deps, list) and len(deps) == 1 and isinstance(deps[0], dict)):
+        raise UsageError(f"{chart_file} must have exactly one dependency")
+    repository = deps[0].get("repository")
+    if not (isinstance(repository, str) and repository.startswith("https://")):
+        raise UsageError(f"{chart_file}: dependency repository must be https")
+    digest, url = _index_entry(opener, repository, name, version)
+    archive = opener(url, DOWNLOAD_TIMEOUT_SECONDS)
+    actual = hashlib.sha256(archive).hexdigest()
+    if actual != digest:
+        raise ToolError(f"{url}: sha256 {actual} differs from the index {digest}")
+    charts = chart_dir / "charts"
+    charts.mkdir(exist_ok=True)
+    for old in charts.glob("*.tgz"):
+        old.unlink()
+    (charts / f"{name}-{version}.tgz").write_bytes(archive)
+    deps[0]["version"] = version
+    chart["version"] = version
+    annotations = chart.get("annotations")
+    chart["annotations"] = {
+        **(annotations if isinstance(annotations, dict) else {}),
+        UPSTREAM_ANNOTATION: digest,
+    }
+    chart_file.write_text(_dump_chart(chart), encoding="utf-8")
+    _rewrite_image_tags(chart_dir / "values.yaml", images)
+    return tree_digest(chart_dir)
+
+
+# ----------------------------------------------------------------- bootstrap
+
+
+def _run(
+    argv: Sequence[str],
+    *,
+    timeout: float,
+    input_text: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a command in text mode with captured output and a hard timeout."""
+    return subprocess.run(  # nosec B603
+        list(argv),
+        input=input_text,
+        env=dict(env) if env is not None else None,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _show(argv: Sequence[str]) -> str:
+    return " ".join([Path(argv[0]).name, *argv[1:]])
+
+
+def _call(
+    runner: Runner,
+    argv: Sequence[str],
+    *,
+    timeout: float,
+    input_text: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        result = runner(list(argv), timeout=timeout, input_text=input_text, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolError(f"{_show(argv)} failed: {exc}") from exc
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-2000:]
+        raise ToolError(f"{_show(argv)} exited {result.returncode}: {tail}")
+    return result
+
+
+@dataclass(frozen=True)
+class Kube:
+    """kubectl bound to one kubeconfig and one wait timeout."""
+
+    kubectl: str
+    kubeconfig: str | None
+    runner: Runner
+    timeout: int
+
+    def run(self, *args: str, input_text: str | None = None) -> str:
+        """Run kubectl and return stdout; ToolError on failure."""
+        argv = [self.kubectl]
+        if self.kubeconfig:
+            argv += ["--kubeconfig", self.kubeconfig]
+        argv += list(args)
+        return _call(
+            self.runner, argv, timeout=self.timeout + 60, input_text=input_text
+        ).stdout
+
+    def json(self, *args: str) -> dict[Any, Any]:
+        """Run ``kubectl ... -o json`` and parse it."""
+        text = self.run(*args, "-o", "json")
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise ToolError(f"kubectl {' '.join(args)}: invalid JSON") from exc
+        if not isinstance(data, dict):
+            raise ToolError(f"kubectl {' '.join(args)}: expected a JSON object")
+        return data
+
+
+def _helm_env(home: Path) -> dict[str, str]:
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(home),
+        "HELM_CACHE_HOME": str(home / "cache"),
+        "HELM_CONFIG_HOME": str(home / "config"),
+        "HELM_DATA_HOME": str(home / "data"),
+    }
+
+
+def render_argocd(root: Path, env: str, helm: str, runner: Runner) -> str:
+    """Render the argocd add-on exactly as the Application ``argocd`` does."""
+    chart = root / ADDONS_DIR / SELF_ADDON
+    values = [chart / "values.yaml", chart / f"values-{env}.yaml"]
+    for item in values:
+        if not item.is_file():
+            raise UsageError(f"{item} is missing")
+    argv = [helm, "template", SELF_ADDON, str(chart), "--namespace", ARGOCD_NAMESPACE]
+    for item in values:
+        argv += ["--values", str(item)]
+    with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
+        env_vars = _helm_env(Path(home))
+        result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, env=env_vars)
+    return result.stdout
+
+
+def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
+    """Install Argo CD core, the AppProjects and the root Application."""
+    root_app = root / ROOT_DIR / f"{env}.yaml"
+    if not root_app.is_file():
+        raise UsageError(f"{root_app} is missing")
+    print(f"bootstrap: render {SELF_ADDON} for {env}", flush=True)
+    rendered = render_argocd(root, env, helm, kube.runner)
+    wait = f"--timeout={kube.timeout}s"
+    print("bootstrap: apply Argo CD (server-side)", flush=True)
+    kube.run(*APPLY, "-f", "-", input_text=NAMESPACE_MANIFEST)
+    kube.run(
+        *APPLY,
+        "--force-conflicts",
+        "--namespace",
+        ARGOCD_NAMESPACE,
+        "-f",
+        "-",
+        input_text=rendered,
+    )
+    crds = [f"crd/{name}" for name in ARGOCD_CRDS]
+    kube.run("wait", "--for=condition=Established", wait, *crds)
+    kinds = "deployments,statefulsets"
+    workloads = kube.run(
+        "--namespace", ARGOCD_NAMESPACE, "get", kinds, "-o", "name"
+    ).split()
+    if not workloads:
+        raise ToolError("no Argo CD Deployments or StatefulSets were found")
+    for workload in workloads:
+        print(f"bootstrap: wait for {workload}", flush=True)
+        kube.run("--namespace", ARGOCD_NAMESPACE, "rollout", "status", workload, wait)
+    print("bootstrap: apply AppProjects and the root Application", flush=True)
+    kube.run(*APPLY, "-k", str(root / PROJECTS_DIR))
+    kube.run(*APPLY, "-f", str(root_app))
+    print("bootstrap: done", flush=True)
+
+
+# ----------------------------------------------------------------------- e2e
+
+
+def _spawn(argv: Sequence[str], log: Path) -> subprocess.Popen[bytes]:
+    with log.open("wb") as handle:
+        return subprocess.Popen(  # nosec B603
+            list(argv), stdout=handle, stderr=subprocess.STDOUT, start_new_session=True
+        )
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("0.0.0.0", 0))  # nosec B104 - pods reach the host daemon
+        return int(sock.getsockname()[1])
+
+
+def _port_open(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _run_name() -> str:
+    return f"ptree-{os.getpid()}-{secrets.token_hex(2)}"
+
+
+def _workdir(name: str) -> Path:
+    return Path(tempfile.mkdtemp(prefix=f"platform-tree-{name}-"))
+
+
+@dataclass(frozen=True)
+class Deps:
+    """Injectable side effects."""
+
+    runner: Runner = _run
+    opener: Opener = _https_open
+    spawner: Callable[[Sequence[str], Path], Any] = _spawn
+    sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
+    free_port: Callable[[], int] = _free_port
+    port_open: Callable[[int], bool] = _port_open
+    run_name: Callable[[], str] = _run_name
+    workdir: Callable[[str], Path] = _workdir
+
+
+@dataclass(frozen=True)
+class E2EConfig:
+    """One e2e run: repository, cluster tool, unique name and work dir."""
+
+    repo: Path
+    cluster: str
+    name: str
+    work: Path
+    keep: bool
+    timeout: int
+
+    @property
+    def kubeconfig(self) -> Path:
+        """Kubeconfig of the disposable cluster, kept in the 0700 work dir."""
+        return self.work / "kubeconfig"
+
+    @property
+    def srv(self) -> Path:
+        """The snapshot repository served by git daemon."""
+        return self.work / "srv" / "platform.git"
+
+
+@dataclass
+class E2EState:
+    """Resources that teardown must release."""
+
+    tools: dict[str, str] = field(default_factory=dict)
+    cluster_started: bool = False
+    daemon: Any = None
+    kube: Kube | None = None
+
+
+def _install_tools(cfg: E2EConfig, deps: Deps) -> dict[str, str]:
+    dest = cfg.work / "tools"
+    names = ("helm", "kubectl", cfg.cluster)
+    argv = [
+        sys.executable,
+        str(cfg.repo / "scripts" / "platform_versions.py"),
+        "install-tools",
+        "--pins",
+        str(cfg.repo / PINS_PATH),
+        "--dest",
+        str(dest),
+        "--only",
+        ",".join(names),
+    ]
+    _call(deps.runner, argv, timeout=900)
+    return {name: str(dest / "bin" / name) for name in names}
+
+
+def _node_image(repo: Path, cluster: str) -> str:
+    image = _dig(_load_yaml_file(repo / PINS_PATH), "tools", cluster, "node_image")
+    parts = [_dig(image, key) for key in ("name", "tag", "digest")]
+    if not all(isinstance(part, str) and part for part in parts):
+        raise UsageError(f"{PINS_PATH}: tools.{cluster}.node_image is incomplete")
+    if not _DIGEST.fullmatch(parts[2]):
+        raise UsageError(f"{PINS_PATH}: tools.{cluster}.node_image.digest is malformed")
+    return f"{parts[0]}:{parts[1]}@{parts[2]}"
+
+
+def _pinned_refs(repo: Path) -> set[str]:
+    images = _dig(_load_yaml_file(repo / PINS_PATH), "addons", SELF_ADDON, "images")
+    return {
+        f"{item.get('name')}:{item.get('tag')}@{item.get('digest')}"
+        for item in (images if isinstance(images, list) else [])
+        if isinstance(item, dict)
+    }
+
+
+def _create_cluster(cfg: E2EConfig, deps: Deps, state: E2EState, image: str) -> None:
+    tool = state.tools[cfg.cluster]
+    state.cluster_started = True
+    wait = f"{cfg.timeout}s"
+    if cfg.cluster == "k3d":
+        _call(
+            deps.runner,
+            [
+                tool,
+                "cluster",
+                "create",
+                cfg.name,
+                "--image",
+                image,
+                "--k3s-arg=--disable=traefik@server:0",
+                "--kubeconfig-update-default=false",
+                "--kubeconfig-switch-context=false",
+                "--wait",
+                "--timeout",
+                wait,
+            ],
+            timeout=cfg.timeout + 120,
+        )
+        argv = [tool, "kubeconfig", "write", cfg.name, "--output", str(cfg.kubeconfig)]
+        _call(deps.runner, argv, timeout=60)
+    else:
+        argv = [tool, "create", "cluster", "--name", cfg.name, "--image", image]
+        argv += ["--kubeconfig", str(cfg.kubeconfig), "--wait", wait]
+        _call(deps.runner, argv, timeout=cfg.timeout + 120)
+    cfg.kubeconfig.chmod(0o600)
+
+
+def _pod_host(cfg: E2EConfig, deps: Deps) -> str:
+    """Return the host address that pods use to reach the git daemon."""
+    if cfg.cluster == "k3d":
+        return "host.k3d.internal"
+    argv = ["docker", "network", "inspect", "kind", "--format", "{{json .IPAM.Config}}"]
+    output = _call(deps.runner, argv, timeout=60).stdout
+    try:
+        config = json.loads(output)
+    except ValueError as exc:
+        raise ToolError("docker network inspect kind: invalid JSON") from exc
+    for item in config if isinstance(config, list) else []:
+        gateway = _dig(item, "Gateway")
+        if isinstance(gateway, str) and "." in gateway:
+            return gateway
+    raise ToolError("docker network kind has no IPv4 gateway")
+
+
+def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
+    """Copy platform/ and the fixture sources into a git repo; return HEAD."""
+    srv = cfg.srv
+    shutil.copytree(cfg.repo / "platform", srv / "platform")
+    shutil.copytree(cfg.repo / FIXTURE_DIR / "src", srv / "fixtures")
+    for path in sorted(srv.rglob("*.yaml")):
+        text = path.read_text(encoding="utf-8")
+        if CANONICAL_REPO in text:
+            path.write_text(text.replace(CANONICAL_REPO, url), encoding="utf-8")
+    git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
+    git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
+    git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
+    init = ["git", "init", "--quiet", "--initial-branch=main", str(srv)]
+    _call(deps.runner, init, timeout=60)
+    _call(deps.runner, [*git, "add", "--all"], timeout=60)
+    commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
+    _call(deps.runner, commit, timeout=60)
+    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ToolError(f"snapshot HEAD is not a commit SHA: {sha!r}")
+    return sha
+
+
+def _start_daemon(cfg: E2EConfig, deps: Deps, state: E2EState, port: int) -> None:
+    base = str(cfg.srv.parent)
+    argv = ["git", "daemon", "--reuseaddr", "--export-all", "--informative-errors"]
+    argv += [f"--port={port}", f"--base-path={base}", base]
+    state.daemon = deps.spawner(argv, cfg.work / "git-daemon.log")
+    deadline = deps.monotonic() + DAEMON_START_SECONDS
+    while not deps.port_open(port):
+        if state.daemon.poll() is not None:
+            raise ToolError("git daemon exited during start-up")
+        if deps.monotonic() >= deadline:
+            raise ToolError(f"git daemon did not listen on port {port}")
+        deps.sleep(0.5)
+
+
+def _run_bootstrap(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    argv = [
+        sys.executable,
+        "-I",
+        "-S",
+        str(cfg.repo / "scripts" / "platform_tree.py"),
+        "bootstrap",
+        "--env",
+        "local",
+        "--root",
+        str(cfg.srv),
+        "--helm",
+        state.tools["helm"],
+        "--kubectl",
+        state.tools["kubectl"],
+        "--kubeconfig",
+        str(cfg.kubeconfig),
+        "--timeout",
+        str(cfg.timeout),
+    ]
+    print(_call(deps.runner, argv, timeout=cfg.timeout * 8).stdout, end="", flush=True)
+
+
+def _applications(kube: Kube) -> dict[str, dict[Any, Any]]:
+    items = kube.json(
+        "--namespace", ARGOCD_NAMESPACE, "get", "applications.argoproj.io"
+    )
+    return {
+        str(_dig(item, "metadata", "name")): item
+        for item in (items.get("items") or [])
+        if isinstance(item, dict)
+    }
+
+
+def _ready(app: Any) -> bool:
+    return (
+        _dig(app, "status", "sync", "status") == "Synced"
+        and _dig(app, "status", "health", "status") == "Healthy"
+    )
+
+
+def _app_status(name: str, app: Any) -> str:
+    if app is None:
+        return f"{name}: missing"
+    conditions = _dig(app, "status", "conditions")
+    notes = [
+        f"{_dig(item, 'type')}={_dig(item, 'message')}"
+        for item in (conditions if isinstance(conditions, list) else [])
+    ]
+    return (
+        f"{name}: sync={_dig(app, 'status', 'sync', 'status')} "
+        f"health={_dig(app, 'status', 'health', 'status')} "
+        f"operation={_dig(app, 'status', 'operationState', 'phase')} "
+        f"message={_dig(app, 'status', 'operationState', 'message')} "
+        f"conditions={notes}"
+    )
+
+
+def _wait_applications(
+    kube: Kube, deps: Deps, names: Sequence[str], timeout: float
+) -> dict[str, dict[Any, Any]]:
+    deadline = deps.monotonic() + timeout
+    while True:
+        apps = _applications(kube)
+        pending = [name for name in names if not _ready(apps.get(name))]
+        if not pending:
+            return apps
+        if deps.monotonic() >= deadline:
+            detail = "; ".join(_app_status(name, apps.get(name)) for name in pending)
+            raise E2EError(f"Applications not Synced and Healthy: {detail}")
+        deps.sleep(POLL_SECONDS)
+
+
+def _assert_sources(
+    apps: Mapping[str, Any], names: Sequence[str], url: str, sha: str
+) -> None:
+    """Fail unless every Application synced the snapshot, not GitHub main."""
+    for name in names:
+        repo = _dig(apps[name], "spec", "source", "repoURL")
+        revision = _dig(apps[name], "status", "sync", "revision")
+        if repo != url or revision != sha:
+            message = f"{name} synced {repo}@{revision}, expected {url}@{sha}"
+            raise E2EError(message)
+
+
+def _container_images(item: Any) -> list[str]:
+    spec = _dig(item, "spec", "template", "spec")
+    images = []
+    for key in ("initContainers", "containers"):
+        containers = _dig(spec, key)
+        for container in containers if isinstance(containers, list) else []:
+            images.append(str(_dig(container, "image")))
+    return images
+
+
+def _assert_core_workloads(kube: Kube, pinned: set[str]) -> None:
+    """Live strategy 3.3 check: workload names, replicas and pinned images."""
+    data = kube.json("--namespace", ARGOCD_NAMESPACE, "get", "deployments,statefulsets")
+    items = [item for item in data.get("items") or [] if isinstance(item, dict)]
+    found = {(item.get("kind"), _dig(item, "metadata", "name")) for item in items}
+    if found != CORE_WORKLOADS:
+        expected = sorted(CORE_WORKLOADS)
+        raise E2EError(f"Argo CD workloads {sorted(found)} != {expected}")
+    for item in items:
+        name = _dig(item, "metadata", "name")
+        if _dig(item, "spec", "replicas") != 1:
+            raise E2EError(f"{name} must run exactly 1 replica")
+        stray = [image for image in _container_images(item) if image not in pinned]
+        if stray:
+            raise E2EError(f"{name} runs unpinned images {stray}")
+
+
+def _assert_no_argo_objects(apps: Mapping[str, Any], addons: Sequence[str]) -> None:
+    for name in addons:
+        resources = _dig(apps[name], "status", "resources")
+        for item in resources if isinstance(resources, list) else []:
+            if _dig(item, "group") == "argoproj.io":
+                kind, obj = _dig(item, "kind"), _dig(item, "name")
+                raise E2EError(f"add-on {name} owns argoproj.io {kind}/{obj}")
+
+
+def _rejection(app: Any, project: str) -> str | None:
+    conditions = _dig(app, "status", "conditions")
+    for item in conditions if isinstance(conditions, list) else []:
+        message = str(_dig(item, "message"))
+        if _dig(item, "type") == "InvalidSpecError" and project in message:
+            return message
+        if "not permitted" in message:
+            return message
+    results = _dig(app, "status", "operationState", "syncResult", "resources")
+    messages = [_dig(app, "status", "operationState", "message")]
+    messages += [
+        _dig(item, "message") for item in (results if isinstance(results, list) else [])
+    ]
+    for message in messages:
+        if isinstance(message, str) and "not permitted" in message:
+            return message
+    return None
+
+
+def _wait_rejected(
+    kube: Kube, deps: Deps, name: str, project: str, timeout: float
+) -> str:
+    deadline = deps.monotonic() + timeout
+    while True:
+        app = _applications(kube).get(name)
+        reason = _rejection(app, project)
+        if reason:
+            return reason
+        if _dig(app, "status", "sync", "status") == "Synced":
+            raise E2EError(f"{name} synced although project {project} forbids it")
+        if deps.monotonic() >= deadline:
+            raise E2EError(f"{name} was not rejected: {_app_status(name, app)}")
+        deps.sleep(POLL_SECONDS)
+
+
+def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
+    """Apply the three escape fixtures and require each to be rejected."""
+    for file, _name, _project in NEGATIVE_CASES:
+        text = (cfg.repo / FIXTURE_DIR / file).read_text(encoding="utf-8")
+        kube.run(*APPLY, "-f", "-", input_text=text.replace(CANONICAL_REPO, url))
+    for _file, name, project in NEGATIVE_CASES:
+        reason = _wait_rejected(kube, deps, name, project, cfg.timeout)
+        print(f"e2e: {name} rejected: {reason}", flush=True)
+    leftovers = kube.json(
+        "get",
+        "configmaps",
+        "--all-namespaces",
+        f"--field-selector=metadata.name={ESCAPE_CONFIGMAP}",
+    ).get("items")
+    if leftovers:
+        raise E2EError(f"ConfigMap {ESCAPE_CONFIGMAP} was created despite rejection")
+
+
+def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    state.tools = _install_tools(cfg, deps)
+    _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
+    port = deps.free_port()
+    url = f"git://{_pod_host(cfg, deps)}:{port}/platform.git"
+    sha = _snapshot(cfg, deps, url)
+    _start_daemon(cfg, deps, state, port)
+    kube = Kube(state.tools["kubectl"], str(cfg.kubeconfig), deps.runner, cfg.timeout)
+    state.kube = kube
+    addons = _addon_dirs(cfg.srv)
+    names = ["root", *addons]
+    apps: dict[str, dict[Any, Any]] = {}
+    for attempt in (1, 2):
+        print(f"e2e: bootstrap run {attempt}", flush=True)
+        _run_bootstrap(cfg, deps, state)
+        apps = _wait_applications(kube, deps, names, cfg.timeout * 2)
+    _assert_sources(apps, names, url, sha)
+    _assert_core_workloads(kube, _pinned_refs(cfg.srv))
+    _assert_no_argo_objects(apps, addons)
+    _negative_cases(cfg, deps, kube, url)
+    print(f"e2e: {cfg.cluster} passed at snapshot {sha}", flush=True)
+
+
+def _dump_diagnostics(cfg: E2EConfig, state: E2EState) -> None:
+    """Write Application, event and pod-log evidence; never Secrets."""
+    out = cfg.repo / ARTIFACT_DIR / cfg.name
+    out.mkdir(parents=True, exist_ok=True)
+    log = cfg.work / "git-daemon.log"
+    if log.is_file():
+        shutil.copyfile(log, out / "git-daemon.log")
+    kube = state.kube
+    if kube is None:
+        return
+    jobs = list(DIAGNOSTICS)
+    try:
+        pods = kube.run("--namespace", ARGOCD_NAMESPACE, "get", "pods", "-o", "name")
+    except ToolError as exc:
+        pods = ""
+        (out / "pods-error.txt").write_text(str(exc), encoding="utf-8")
+    for pod in pods.split():
+        args = ("--namespace", ARGOCD_NAMESPACE, "logs", pod, "--all-containers")
+        jobs.append((f"logs-{pod.rsplit('/', 1)[-1]}.txt", (*args, "--tail=500")))
+    for file, args in jobs:
+        try:
+            text = kube.run(*args)
+        except ToolError as exc:
+            text = f"error: {exc}\n"
+        (out / file).write_text(text, encoding="utf-8")
+    print(f"e2e: diagnostics written to {out}", file=sys.stderr)
+
+
+def _stop(process: Any) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=10)
+
+
+def _delete_argv(cfg: E2EConfig, tool: str) -> list[str]:
+    if cfg.cluster == "k3d":
+        return [tool, "cluster", "delete", cfg.name]
+    argv = [tool, "delete", "cluster", "--name", cfg.name]
+    return [*argv, "--kubeconfig", str(cfg.kubeconfig)]
+
+
+def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
+    """Delete the cluster, stop the daemon and remove the work dir."""
+    if cfg.keep:
+        pid = getattr(state.daemon, "pid", None)
+        print(
+            f"e2e: kept cluster {cfg.name}, kubeconfig {cfg.kubeconfig}, "
+            f"git daemon pid {pid}, work dir {cfg.work}",
+            file=sys.stderr,
+        )
+        return []
+    problems: list[str] = []
+    if state.cluster_started:
+        argv = _delete_argv(cfg, state.tools[cfg.cluster])
+        try:
+            _call(deps.runner, argv, timeout=300)
+        except ToolError as exc:
+            problems.append(str(exc))
+    if state.daemon is not None:
+        try:
+            _stop(state.daemon)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            problems.append(f"git daemon: {exc}")
+    shutil.rmtree(cfg.work, ignore_errors=True)
+    for problem in problems:
+        print(f"error: teardown: {problem}", file=sys.stderr)
+    return problems
+
+
+def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
+    """Run the disposable-cluster test; teardown runs on every exit path."""
+    state = E2EState()
+    problems: list[str] = []
+    try:
+        _e2e_body(cfg, deps, state)
+    except Exception:
+        _dump_diagnostics(cfg, state)
+        raise
+    finally:
+        problems = _teardown(cfg, deps, state)
+    if problems:
+        raise ToolError("teardown failed: " + "; ".join(problems))
+
+
+# ----------------------------------------------------------------------- CLI
+
+
+def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
+    findings = run_check(Path(args.root))
+    for item in findings:
+        print(item.render(), file=sys.stderr)
+    return 1 if findings else 0
+
+
+def _positive(value: int, flag: str) -> int:
+    if value <= 0:
+        raise UsageError(f"{flag} must be positive")
+    return value
+
+
+def _cmd_bootstrap(args: argparse.Namespace, deps: Deps) -> int:
+    for flag, path in (("--helm", args.helm), ("--kubectl", args.kubectl)):
+        if not Path(path).is_file():
+            raise UsageError(f"{flag} {path} is not a file")
+    timeout = _positive(args.timeout, "--timeout")
+    kube = Kube(args.kubectl, args.kubeconfig, deps.runner, timeout)
+    bootstrap(Path(args.root), args.env, args.helm, kube)
+    return 0
+
+
+def _cmd_vendor(args: argparse.Namespace, deps: Deps) -> int:
+    digest = vendor(Path(args.root), args.addon, deps.opener)
+    print(f"addons.{args.addon}.chart.digest: {digest}")
+    return 0
+
+
+def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
+    timeout = _positive(args.timeout, "--timeout")
+    name = deps.run_name()
+    repo = Path(args.root).resolve()
+    work = deps.workdir(name)
+    run_e2e(E2EConfig(repo, args.cluster, name, work, args.keep, timeout), deps)
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="platform_tree")
+    sub = parser.add_subparsers(dest="command", required=True)
+    root = ("--root", {"default": str(DEFAULT_ROOT)})
+    timeout = ("--timeout", {"type": int, "default": DEFAULT_TIMEOUT_SECONDS})
+    specs: dict[str, tuple[tuple[str, dict[str, Any]], ...]] = {
+        "check": (root,),
+        "bootstrap": (
+            ("--env", {"choices": ENVIRONMENTS, "required": True}),
+            ("--helm", {"required": True}),
+            ("--kubectl", {"required": True}),
+            ("--kubeconfig", {"default": None}),
+            root,
+            timeout,
+        ),
+        "vendor": (("--addon", {"required": True}), root),
+        "e2e": (
+            ("--cluster", {"choices": ("k3d", "kind"), "required": True}),
+            ("--keep", {"action": "store_true"}),
+            root,
+            timeout,
+        ),
+    }
+    for name, flags in specs.items():
+        item = sub.add_parser(name)
+        for flag, options in flags:
+            item.add_argument(flag, **options)
+    return parser
+
+
+_COMMANDS: dict[str, Callable[[argparse.Namespace, Deps], int]] = {
+    "check": _cmd_check,
+    "bootstrap": _cmd_bootstrap,
+    "vendor": _cmd_vendor,
+    "e2e": _cmd_e2e,
+}
+
+
+def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
+    """Run the CLI; side effects are injectable for tests."""
+    args = _build_parser().parse_args(argv)
+    try:
+        return _COMMANDS[args.command](args, deps or Deps())
+    except E2EError as exc:
+        print(f"e2e failed: {exc}", file=sys.stderr)
+        return 1
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except ToolError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

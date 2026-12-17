@@ -1,0 +1,899 @@
+"""Offline rules, vendor and CLI of scripts/platform_tree.py (T1-T3, T12, T13)."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import importlib
+import io
+import os
+import subprocess  # nosec B404
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_platform_tree_support import (
+    CHART_BYTES,
+    PINS,
+    ROOT,
+    load,
+    make_tree,
+    pt,
+    rules,
+    write,
+)
+
+ADDON = "platform/addons/argocd"
+REPO_URL = "https://argoproj.github.io/argo-helm"
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    return make_tree(tmp_path / "repo")
+
+
+def edit(root: Path, rel: str, change: Any) -> None:
+    data = load(root, rel)
+    change(data)
+    write(root, rel, data)
+
+
+def findings(root: Path, rule: str) -> list[str]:
+    return [item.render() for item in pt.run_check(root) if item.rule == rule]
+
+
+# ------------------------------------------------------------------ T1, base
+
+
+def test_t1_repository_tree_passes() -> None:
+    assert pt.run_check(ROOT) == []
+
+
+def test_synthetic_tree_passes(tree: Path) -> None:
+    assert rules(tree) == []
+
+
+def test_finding_render() -> None:
+    item = pt.Finding("PT001", "a.yaml", "x.y", "broken")
+    assert item.render() == "PT001 a.yaml x.y: broken"
+
+
+def test_module_import_is_stdlib_only() -> None:
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import platform_tree; "
+        "assert 'yaml' not in sys.modules"
+    )
+    script_dir = str(ROOT / "scripts")
+    result = subprocess.run(  # nosec B603
+        [sys.executable, "-I", "-S", "-c", code, script_dir],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+# ------------------------------------------------------------- PT001, PT002
+
+
+def test_t3_addon_dir_with_values_but_no_pin(tree: Path) -> None:
+    for env in ("", "-local", "-test", "-prod"):
+        write(tree, f"platform/addons/extra/values{env}.yaml", "{}\n")
+    found = findings(tree, "PT001")
+    assert any("platform/addons/extra : add-on dir has no pin" in f for f in found)
+    assert any("has no AppProject addon-extra" in f for f in found)
+
+
+def test_pt001_pin_path_outside_repo(tree: Path) -> None:
+    def change(data: Any) -> None:
+        data["addons"]["argocd"]["chart"]["path"] = "../outside/argocd"
+
+    edit(tree, "platform/versions.yaml", change)
+    assert findings(tree, "PT001") == [
+        "PT001 platform/versions.yaml addons.argocd.chart.path: "
+        "pin path must be platform/addons/argocd"
+    ]
+
+
+def test_pt001_missing_pin_skips_chart_and_values_rules(tree: Path) -> None:
+    edit(tree, "platform/versions.yaml", lambda data: data["addons"].clear())
+    assert rules(tree) == ["PT001"]
+
+
+def test_pt001_project_without_dir_and_unlisted_project(tree: Path) -> None:
+    ghost = load(tree, "platform/projects/addon-argocd.yaml")
+    ghost["metadata"]["name"] = "addon-ghost"
+    ghost["spec"]["destinations"] = [{"server": "x", "namespace": "ghost"}]
+    write(tree, "platform/projects/addon-ghost.yaml", ghost)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-ghost.yaml"),
+    )
+    assert findings(tree, "PT001") == [
+        "PT001 platform/projects/addon-ghost.yaml metadata.name: "
+        "project addon-ghost has no add-on dir"
+    ]
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data.update(resources=["platform-root.yaml"]),
+    )
+    assert any("has no AppProject addon-argocd" in f for f in findings(tree, "PT001"))
+
+
+def test_pt002_pin_without_dir(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(ghost={"chart": {}}),
+    )
+    assert findings(tree, "PT002") == [
+        "PT002 platform/versions.yaml addons.ghost: "
+        "pin has no add-on dir platform/addons/ghost"
+    ]
+
+
+def test_no_addons_dir_reports_pins_only(tmp_path: Path) -> None:
+    root = make_tree(tmp_path / "repo")
+    for path in sorted((root / ADDON).rglob("*"), reverse=True):
+        path.rmdir() if path.is_dir() else path.unlink()
+    (root / ADDON).rmdir()
+    (root / "platform/addons").rmdir()
+    assert "PT002" in rules(root)
+
+
+# ---------------------------------------------------------- PT003, PT004, T12
+
+
+def test_pt003_dependency_differs_from_pin(tree: Path) -> None:
+    edit(
+        tree,
+        f"{ADDON}/Chart.yaml",
+        lambda data: data["dependencies"][0].update(version="10.20.1"),
+    )
+    assert findings(tree, "PT003") == [
+        f"PT003 {ADDON}/Chart.yaml dependencies[0]: "
+        "dependency argo-cd 10.20.1 differs from pin argo-cd 10.20.2"
+    ]
+
+
+@pytest.mark.parametrize("deps", [None, [], ["argo-cd"], [{}, {}]])
+def test_pt003_dependency_shape(tree: Path, deps: Any) -> None:
+    edit(tree, f"{ADDON}/Chart.yaml", lambda data: data.update(dependencies=deps))
+    assert findings(tree, "PT003") == [
+        f"PT003 {ADDON}/Chart.yaml dependencies: expected exactly one dependency"
+    ]
+
+
+def test_pt003_repository_must_be_https(tree: Path) -> None:
+    edit(
+        tree,
+        f"{ADDON}/Chart.yaml",
+        lambda data: data["dependencies"][0].update(repository="http://x"),
+    )
+    assert findings(tree, "PT003") == [
+        f"PT003 {ADDON}/Chart.yaml dependencies[0].repository: "
+        "repository must be an https chart repository"
+    ]
+
+
+def test_pt004_missing_and_extra_tgz(tree: Path) -> None:
+    (tree / ADDON / "charts/argo-cd-10.20.2.tgz").rename(
+        tree / ADDON / "charts/argo-cd-10.20.1.tgz"
+    )
+    assert findings(tree, "PT004") == [
+        f"PT004 {ADDON}/charts/argo-cd-10.20.1.tgz : "
+        "unexpected file; only argo-cd-10.20.2.tgz",
+        f"PT004 {ADDON}/charts/argo-cd-10.20.2.tgz : vendored chart is missing",
+    ]
+
+
+def test_pt004_no_charts_dir(tree: Path) -> None:
+    (tree / ADDON / "charts/argo-cd-10.20.2.tgz").unlink()
+    (tree / ADDON / "charts").rmdir()
+    assert findings(tree, "PT004") == [
+        f"PT004 {ADDON}/charts/argo-cd-10.20.2.tgz : vendored chart is missing"
+    ]
+
+
+@pytest.mark.parametrize("annotation", [None, "ABC", 7])
+def test_pt004_annotation_malformed(tree: Path, annotation: Any) -> None:
+    def change(data: Any) -> None:
+        data["annotations"] = {"vilnacrm.io/upstream-sha256": annotation}
+
+    edit(tree, f"{ADDON}/Chart.yaml", change)
+    assert [f.split(":")[0] for f in findings(tree, "PT004")] == [
+        f"PT004 {ADDON}/Chart.yaml annotations.vilnacrm.io/upstream-sha256"
+    ]
+
+
+def test_t3_empty_tgz(tree: Path) -> None:
+    write(tree, f"{ADDON}/charts/argo-cd-10.20.2.tgz", b"")
+    assert findings(tree, "PT004") == [
+        f"PT004 {ADDON}/charts/argo-cd-10.20.2.tgz : vendored chart is empty"
+    ]
+
+
+def test_pt004_sha_mismatch(tree: Path) -> None:
+    write(tree, f"{ADDON}/charts/argo-cd-10.20.2.tgz", b"tampered")
+    found = findings(tree, "PT004")
+    assert len(found) == 1 and "differs from the annotation" in found[0]
+
+
+# ------------------------------------------------------------------- PT005
+
+
+def test_pt005_missing_values_file(tree: Path) -> None:
+    (tree / ADDON / "values-prod.yaml").unlink()
+    assert findings(tree, "PT005") == [
+        f"PT005 {ADDON}/values-prod.yaml : values file is missing"
+    ]
+
+
+def test_pt005_missing_base_values_skips_pt009(tree: Path) -> None:
+    (tree / ADDON / "values.yaml").unlink()
+    assert set(rules(tree)) == {"PT005", "PT010"}
+
+
+def test_empty_values_file_is_allowed(tree: Path) -> None:
+    write(tree, f"{ADDON}/values-local.yaml", "# nothing to override\n")
+    assert rules(tree) == []
+
+
+# ------------------------------------------------------------------- PT006
+
+
+def test_pt006_missing_root_application_and_overlay(tree: Path) -> None:
+    (tree / "platform/root/test.yaml").unlink()
+    (tree / "platform/root/prod/kustomization.yaml").unlink()
+    assert findings(tree, "PT006") == [
+        "PT006 platform/root/test.yaml : root Application for test is missing",
+        "PT006 platform/root/prod/kustomization.yaml : root overlay for prod "
+        "is missing",
+    ]
+
+
+def test_pt006_root_application_fields(tree: Path) -> None:
+    def change(data: Any) -> None:
+        data["spec"]["project"] = "addon-argocd"
+        data["spec"]["source"]["path"] = "platform/root/prod"
+        data["spec"]["syncPolicy"] = {"automated": {"prune": True}}
+
+    edit(tree, "platform/root/test.yaml", change)
+    assert findings(tree, "PT006") == [
+        "PT006 platform/root/test.yaml spec.project: must be platform-root",
+        "PT006 platform/root/test.yaml spec.source.path: must be platform/root/test",
+        "PT006 platform/root/test.yaml spec.syncPolicy.automated: "
+        "automated sync must prune and self-heal",
+    ]
+
+
+def test_pt006_invalid_root_application_is_pt010(tree: Path) -> None:
+    write(tree, "platform/root/local.yaml", "kind: [unclosed\n")
+    assert set(rules(tree)) == {"PT010"}
+
+
+def test_pt006_overlay_resources(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/root/local/kustomization.yaml",
+        lambda data: data.update(resources=None),
+    )
+    assert len(findings(tree, "PT006")) == 2
+
+
+def overlay_patch_cases() -> list[Any]:
+    good = {"group": "argoproj.io", "kind": "ApplicationSet", "name": "addons"}
+    return [
+        None,
+        [],
+        ["text"],
+        [{"target": {"kind": "Application"}, "patch": "[]"}],
+        [{"target": good, "patch": "- op: [unclosed"}],
+        [{"target": good, "patch": "- {op: add, path: /x}"}],
+        [
+            {
+                "target": good,
+                "patch": "- op: replace\n"
+                "  path: /spec/template/spec/source/helm/valueFiles/1\n"
+                "  value: values-prod.yaml\n",
+            }
+        ],
+    ]
+
+
+@pytest.mark.parametrize("patches", overlay_patch_cases())
+def test_pt006_overlay_patch(tree: Path, patches: Any) -> None:
+    edit(
+        tree,
+        "platform/root/local/kustomization.yaml",
+        lambda data: data.update(patches=patches),
+    )
+    assert findings(tree, "PT006") == [
+        "PT006 platform/root/local/kustomization.yaml patches: must patch "
+        "ApplicationSet addons valueFiles[1] to values-local.yaml"
+    ]
+
+
+def test_pt006_invalid_overlay_is_pt010(tree: Path) -> None:
+    write(tree, "platform/root/prod/kustomization.yaml", "- a list\n")
+    assert set(rules(tree)) == {"PT010"}
+
+
+# ------------------------------------------------------------------- PT007
+
+
+def test_pt007_repo_url_revision_and_source_repos(tree: Path) -> None:
+    def change(data: Any) -> None:
+        data["spec"]["source"]["repoURL"] = "https://example.com/fork.git"
+        data["spec"]["source"]["targetRevision"] = "feature"
+
+    edit(tree, "platform/root/prod.yaml", change)
+    edit(
+        tree,
+        "platform/projects/platform-root.yaml",
+        lambda data: data["spec"].update(sourceRepos=["https://example.com/x.git"]),
+    )
+    assert findings(tree, "PT007") == [
+        "PT007 platform/projects/platform-root.yaml spec.sourceRepos: "
+        f"sourceRepos must be [{pt.CANONICAL_REPO}]",
+        f"PT007 platform/root/prod.yaml spec.source.repoURL: repoURL must be "
+        f"{pt.CANONICAL_REPO}",
+        "PT007 platform/root/prod.yaml spec.source.targetRevision: "
+        "revision must be main",
+    ]
+
+
+def test_pt007_generator_revision(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/applicationsets/addons.yaml",
+        lambda data: data["spec"]["generators"][0]["git"].update(revision="dev"),
+    )
+    assert len(findings(tree, "PT007")) == 1
+
+
+def test_manifest_files_skip_absent_dirs(tree: Path) -> None:
+    for path in (tree / "platform/applicationsets").iterdir():
+        path.unlink()
+    (tree / "platform/applicationsets").rmdir()
+    assert "platform/applicationsets/addons.yaml" not in pt._manifest_files(tree)
+
+
+# -------------------------------------------------------------- PT008, T13
+
+
+def test_pt008_wildcards(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update(
+            destinations=[{"server": "*", "namespace": "argocd"}]
+        ),
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects/addon-argocd.yaml spec.destinations[0].server: "
+        "wildcards are not allowed"
+    ]
+
+
+def test_t13_addon_project_without_argoproj_blacklist(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update(
+            namespaceResourceBlacklist=[
+                {"group": "argoproj.io", "kind": "Application"},
+                "not-a-mapping",
+            ]
+        ),
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects/addon-argocd.yaml spec.namespaceResourceBlacklist: "
+        "must blacklist argoproj.io AppProject, ApplicationSet"
+    ]
+
+
+def test_pt008_other_addon_project_may_not_target_argocd(tree: Path) -> None:
+    for env in ("", "-local", "-test", "-prod"):
+        write(tree, f"platform/addons/other/values{env}.yaml", "{}\n")
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            other={"chart": {"path": "platform/addons/other"}}
+        ),
+    )
+    other = load(tree, "platform/projects/addon-argocd.yaml")
+    other["metadata"]["name"] = "addon-other"
+    other["spec"]["destinations"] = [{"namespace": "argocd"}, "bad"]
+    write(tree, "platform/projects/addon-other.yaml", other)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-other.yaml"),
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects/addon-other.yaml spec.destinations: "
+        "only addon-argocd may deploy into argocd"
+    ]
+
+
+def test_pt008_addon_project_without_destinations(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].pop("destinations"),
+    )
+    assert findings(tree, "PT008") == []
+
+
+def test_pt008_root_project_limits(tree: Path) -> None:
+    def change(data: Any) -> None:
+        data["spec"]["clusterResourceWhitelist"] = [{"group": "", "kind": "Namespace"}]
+        data["spec"]["namespaceResourceWhitelist"].append(
+            {"group": "", "kind": "ConfigMap"}
+        )
+
+    edit(tree, "platform/projects/platform-root.yaml", change)
+    assert len(findings(tree, "PT008")) == 2
+
+
+def test_pt008_root_project_whitelist_missing(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/platform-root.yaml",
+        lambda data: data["spec"].pop("namespaceResourceWhitelist"),
+    )
+    assert len(findings(tree, "PT008")) == 1
+
+
+def test_pt008_root_project_missing_and_other_projects_ignored(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/platform-root.yaml",
+        lambda data: data["metadata"].update(name="tenant"),
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects : AppProject platform-root is missing"
+    ]
+
+
+# ------------------------------------------------------------------- PT009
+
+
+def set_value(tree: Path, rel: str, path: tuple[str, ...], value: Any) -> None:
+    data = load(tree, rel) or {}
+    node = data.setdefault("argo-cd", {})
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = value
+    write(tree, rel, data)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("server", "enabled"), True),
+        (("controller", "replicas"), True),
+        (("crds", "keep"), False),
+        (("redis-ha", "enabled"), "false"),
+    ],
+)
+def test_pt009_core_mode_values(tree: Path, path: tuple[str, ...], value: Any) -> None:
+    set_value(tree, f"{ADDON}/values-prod.yaml", path, value)
+    found = findings(tree, "PT009")
+    assert len(found) == 1 and "values-prod.yaml" in found[0]
+
+
+def test_pt009_base_violation_reported_per_env(tree: Path) -> None:
+    set_value(tree, f"{ADDON}/values.yaml", ("dex", "enabled"), True)
+    assert len(findings(tree, "PT009")) == 3
+
+
+def test_pt009_application_namespaces(tree: Path) -> None:
+    set_value(
+        tree,
+        f"{ADDON}/values-test.yaml",
+        ("configs", "params", "application.namespaces"),
+        "*",
+    )
+    found = findings(tree, "PT009")
+    assert found == [
+        f"PT009 {ADDON}/values-test.yaml "
+        "argo-cd.configs.params.application.namespaces: "
+        "Applications must live only in argocd"
+    ]
+
+
+def test_pt009_image_must_equal_pin(tree: Path) -> None:
+    set_value(tree, f"{ADDON}/values-local.yaml", ("global", "image", "tag"), "v3.6.3")
+    found = findings(tree, "PT009")
+    assert len(found) == 1 and "argo-cd.global.image" in found[0]
+
+
+def test_pt009_pin_images_not_a_list(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"].update(images=["bad"]),
+    )
+    assert len(findings(tree, "PT009")) == 6
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"].update(images=None),
+    )
+    assert len(findings(tree, "PT009")) == 6
+
+
+def test_pt009_values_not_a_mapping(tree: Path) -> None:
+    write(tree, f"{ADDON}/values-prod.yaml", {"argo-cd": ["x"]})
+    assert findings(tree, "PT009") == [
+        f"PT009 {ADDON}/values-prod.yaml argo-cd: argo-cd values must be a mapping"
+    ]
+
+
+def test_pt009_missing_env_values_uses_base(tree: Path) -> None:
+    (tree / ADDON / "values-test.yaml").unlink()
+    assert rules(tree) == ["PT005"]
+
+
+# ------------------------------------------------------------------- PT010
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("platform/versions.yaml", "addons: [unclosed\n"),
+        ("platform/versions.yaml", "addons: []\n"),
+        ("platform/projects/kustomization.yaml", "resources: x\n"),
+        ("platform/projects/kustomization.yaml", "resources: [../x.yaml]\n"),
+        (f"{ADDON}/values-test.yaml", "a: 1\n---\nb: 2\n"),
+        (f"{ADDON}/values-test.yaml", "- 1\n"),
+        (f"{ADDON}/Chart.yaml", "- 1\n"),
+    ],
+)
+def test_pt010_parse_and_schema(tree: Path, rel: str, text: str) -> None:
+    write(tree, rel, text)
+    assert "PT010" in rules(tree)
+
+
+def test_pt010_missing_pin_file_and_invalid_utf8(tree: Path) -> None:
+    (tree / "platform/versions.yaml").unlink()
+    write(tree, f"{ADDON}/values-prod.yaml", b"\xff\xfe")
+    found = findings(tree, "PT010")
+    assert "PT010 platform/versions.yaml : file is missing" in found
+    prefix = f"PT010 {ADDON}/values-prod.yaml : cannot parse"
+    assert any(item.startswith(prefix) for item in found)
+
+
+def test_pt010_projects_kustomization_missing(tree: Path) -> None:
+    (tree / "platform/projects/kustomization.yaml").unlink()
+    write(tree, "platform/addons/README.md", "not an add-on dir\n")
+    assert set(rules(tree)) == {"PT001", "PT008", "PT010"}
+
+
+def test_pt010_listed_project_file_missing(tree: Path) -> None:
+    (tree / "platform/projects/addon-argocd.yaml").unlink()
+    found = findings(tree, "PT010")
+    assert found == ["PT010 platform/projects/addon-argocd.yaml : file is missing"]
+
+
+def test_projects_ignore_other_kinds(tree: Path) -> None:
+    text = (tree / "platform/projects/addon-argocd.yaml").read_text(encoding="utf-8")
+    extra = "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: x}\n"
+    write(tree, "platform/projects/addon-argocd.yaml", text + extra)
+    assert rules(tree) == []
+
+
+def test_findings_are_unique(tree: Path) -> None:
+    write(tree, "platform/root/local/kustomization.yaml", ": [\n")
+    result = pt.run_check(tree)
+    assert len(result) == len(set(result))
+
+
+# ----------------------------------------------------------------- helpers
+
+
+def test_walk_merge_and_dig() -> None:
+    assert list(pt._walk([{"a": [1, {"b": 2}]}])) == [
+        ("[0].a", "a", [1, {"b": 2}]),
+        ("[0].a[1].b", "b", 2),
+    ]
+    assert list(pt._walk("scalar")) == []
+    assert pt._merge({"a": {"b": 1}, "c": 1}, {"a": {"d": 2}, "e": 3}) == {
+        "a": {"b": 1, "d": 2},
+        "c": 1,
+        "e": 3,
+    }
+    assert pt._merge({"a": 1}, 2) == 2
+    assert pt._dig({"a": 1}, "a", "b") is None
+
+
+def test_tree_digest_matches_platform_versions(tree: Path) -> None:
+    pv = importlib.import_module("platform_versions")
+    write(tree, f"{ADDON}/.DS_Store", b"finder")
+    assert pt.tree_digest(tree / ADDON) == pv._tree_digest(tree / ADDON)
+
+
+def test_tree_digest_rejects_symlinks(tree: Path) -> None:
+    os.symlink(tree / ADDON / "values.yaml", tree / ADDON / "link.yaml")
+    with pytest.raises(pt.UsageError, match="symlinks"):
+        pt.tree_digest(tree / ADDON)
+
+
+# ------------------------------------------------------------------ vendor
+
+
+NEW_BYTES = b"argo-cd 10.20.3 archive"
+NEW_SHA = hashlib.sha256(NEW_BYTES).hexdigest()
+NEW_IMAGE = {
+    "name": "quay.io/argoproj/argocd",
+    "tag": "v3.6.4",
+    "digest": "sha256:" + "f" * 64,
+}
+
+
+def index_yaml(digest: str = NEW_SHA, url: Any = "argo-cd-10.20.3.tgz") -> bytes:
+    entries = {
+        "argo-cd": [
+            "junk",
+            {"version": "10.20.2", "digest": "0" * 64, "urls": ["old.tgz"]},
+            {"version": "10.20.3", "digest": digest, "urls": [url]},
+        ]
+    }
+    return yaml.safe_dump({"apiVersion": "v1", "entries": entries}).encode()
+
+
+class Opener:
+    def __init__(self, responses: dict[str, bytes]) -> None:
+        self.responses = responses
+        self.urls: list[str] = []
+
+    def __call__(self, url: str, timeout: int) -> bytes:
+        self.urls.append(url)
+        return self.responses[url]
+
+
+def bump_pin(tree: Path, version: str = "10.20.3") -> None:
+    def change(data: Any) -> None:
+        data["addons"]["argocd"]["chart"]["version"] = version
+        data["addons"]["argocd"]["images"][0] = dict(NEW_IMAGE)
+
+    edit(tree, "platform/versions.yaml", change)
+
+
+def test_t12_pin_only_bump_fails_until_vendored(tree: Path, capsys: Any) -> None:
+    bump_pin(tree)
+    assert {"PT003", "PT004", "PT009"} <= set(rules(tree))
+    opener = Opener(
+        {
+            f"{REPO_URL}/index.yaml": index_yaml(),
+            f"{REPO_URL}/argo-cd-10.20.3.tgz": NEW_BYTES,
+        }
+    )
+    deps = pt.Deps(opener=opener)
+    code = pt.main(["vendor", "--addon", "argocd", "--root", str(tree)], deps)
+    assert code == 0
+    digest = pt.tree_digest(tree / ADDON)
+    assert capsys.readouterr().out == f"addons.argocd.chart.digest: {digest}\n"
+    assert rules(tree) == []
+    chart = load(tree, f"{ADDON}/Chart.yaml")
+    assert chart["version"] == "10.20.3"
+    assert chart["dependencies"][0]["version"] == "10.20.3"
+    assert chart["annotations"]["vilnacrm.io/upstream-sha256"] == NEW_SHA
+    assert sorted(p.name for p in (tree / ADDON / "charts").iterdir()) == [
+        "argo-cd-10.20.3.tgz"
+    ]
+    text = (tree / ADDON / "values.yaml").read_text(encoding="utf-8")
+    assert text.startswith("# Argo CD core\n")
+    assert f"tag: v3.6.4@{NEW_IMAGE['digest']}" in text
+
+
+def test_vendor_absolute_url_no_annotations_and_unknown_image(
+    tree: Path, capsys: Any
+) -> None:
+    bump_pin(tree)
+
+    def change(data: Any) -> None:
+        data["addons"]["argocd"]["images"].append({"name": "x/y", "tag": "1"})
+        data["addons"]["argocd"]["images"].append("junk")
+
+    edit(tree, "platform/versions.yaml", change)
+    edit(tree, f"{ADDON}/Chart.yaml", lambda data: data.pop("annotations"))
+    url = "https://github.com/argoproj/argo-helm/releases/argo-cd-10.20.3.tgz"
+    opener = Opener({f"{REPO_URL}/index.yaml": index_yaml(url=url), url: NEW_BYTES})
+    pt.vendor(tree, "argocd", opener)
+    assert opener.urls[-1] == url
+    assert "sets no tag for x/y" in capsys.readouterr().err
+    assert load(tree, f"{ADDON}/Chart.yaml")["annotations"] == {
+        "vilnacrm.io/upstream-sha256": NEW_SHA
+    }
+
+
+def test_vendor_creates_charts_dir(tree: Path) -> None:
+    bump_pin(tree)
+    (tree / ADDON / "charts/argo-cd-10.20.2.tgz").unlink()
+    (tree / ADDON / "charts").rmdir()
+    opener = Opener(
+        {
+            f"{REPO_URL}/index.yaml": index_yaml(),
+            f"{REPO_URL}/argo-cd-10.20.3.tgz": NEW_BYTES,
+        }
+    )
+    pt.vendor(tree, "argocd", opener)
+    assert (tree / ADDON / "charts/argo-cd-10.20.3.tgz").read_bytes() == NEW_BYTES
+
+
+def test_vendor_sha_mismatch_changes_nothing(tree: Path) -> None:
+    bump_pin(tree)
+    opener = Opener(
+        {
+            f"{REPO_URL}/index.yaml": index_yaml(),
+            f"{REPO_URL}/argo-cd-10.20.3.tgz": b"tampered",
+        }
+    )
+    with pytest.raises(pt.ToolError, match="differs from the index"):
+        pt.vendor(tree, "argocd", opener)
+    assert (tree / ADDON / "charts/argo-cd-10.20.2.tgz").read_bytes() == CHART_BYTES
+
+
+@pytest.mark.parametrize(
+    ("index", "message"),
+    [
+        (b"entries: [unclosed", "invalid YAML"),
+        (b"entries: {}", "is not listed"),
+        (b"entries: {argo-cd: x}", "is not listed"),
+        (index_yaml(digest="nope"), "no sha256 digest"),
+        (index_yaml(url=None), "no download URL"),
+    ],
+)
+def test_vendor_index_errors(tree: Path, index: bytes, message: str) -> None:
+    bump_pin(tree)
+    opener = Opener({f"{REPO_URL}/index.yaml": index})
+    with pytest.raises(pt.ToolError, match=message):
+        pt.vendor(tree, "argocd", opener)
+
+
+def test_vendor_index_without_urls_list(tree: Path) -> None:
+    bump_pin(tree)
+    entries = {"argo-cd": [{"version": "10.20.3", "digest": NEW_SHA, "urls": []}]}
+    opener = Opener(
+        {f"{REPO_URL}/index.yaml": yaml.safe_dump({"entries": entries}).encode()}
+    )
+    with pytest.raises(pt.ToolError, match="no download URL"):
+        pt.vendor(tree, "argocd", opener)
+
+
+def pin_change(name: str) -> Any:
+    def change(data: Any) -> None:
+        pin = data["addons"]["argocd"]
+        if name == "missing":
+            data["addons"].pop("argocd")
+        elif name == "remote":
+            pin["chart"]["source"] = "helm"
+        elif name == "path":
+            pin["chart"]["path"] = "platform/addons/other"
+        elif name == "version":
+            pin["chart"]["version"] = 10
+        else:
+            pin["images"] = "none"
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("missing", "has no pin addons.argocd"),
+        ("remote", "must be a local chart"),
+        ("path", "must be a local chart"),
+        ("version", "string name and version"),
+    ],
+)
+def test_vendor_pin_errors(tree: Path, name: str, message: str) -> None:
+    edit(tree, "platform/versions.yaml", pin_change(name))
+    with pytest.raises(pt.UsageError, match=message):
+        pt.vendor(tree, "argocd", Opener({}))
+
+
+def test_vendor_pin_without_images_list(tree: Path) -> None:
+    edit(tree, "platform/versions.yaml", pin_change("images"))
+    assert pt._vendor_pin(tree, "argocd")[2] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data.update(dependencies=[]), "exactly one dependency"),
+        (
+            lambda data: data["dependencies"][0].update(repository="oci://x"),
+            "must be https",
+        ),
+    ],
+)
+def test_vendor_chart_errors(tree: Path, change: Any, message: str) -> None:
+    edit(tree, f"{ADDON}/Chart.yaml", change)
+    with pytest.raises(pt.UsageError, match=message):
+        pt.vendor(tree, "argocd", Opener({}))
+
+
+def test_load_yaml_file_errors(tmp_path: Path) -> None:
+    with pytest.raises(pt.UsageError, match="cannot load"):
+        pt._load_yaml_file(tmp_path / "absent.yaml")
+    write(tmp_path, "list.yaml", "- 1\n")
+    with pytest.raises(pt.UsageError, match="must be a YAML mapping"):
+        pt._load_yaml_file(tmp_path / "list.yaml")
+
+
+def test_dump_chart_indents_lists() -> None:
+    text = pt._dump_chart({"dependencies": [{"name": "a"}]})
+    assert text == "dependencies:\n  - name: a\n"
+
+
+# ------------------------------------------------------------- https open
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+
+def test_https_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(pt.ToolError, match="non-https"):
+        pt._https_open("http://x", 1)
+    monkeypatch.setattr(
+        pt.urllib.request, "urlopen", lambda url, timeout: FakeResponse(b"ok")
+    )
+    assert pt._https_open("https://x", 1) == b"ok"
+    monkeypatch.setattr(pt, "MAX_DOWNLOAD_BYTES", 1)
+    with pytest.raises(pt.ToolError, match="exceeds"):
+        pt._https_open("https://x", 1)
+
+    def fail(url: str, timeout: int) -> Any:
+        raise http.client.HTTPException("boom")
+
+    monkeypatch.setattr(pt.urllib.request, "urlopen", fail)
+    with pytest.raises(pt.ToolError, match="download failed"):
+        pt._https_open("https://x", 1)
+
+
+# --------------------------------------------------------------------- CLI
+
+
+def test_cli_check(tree: Path, capsys: Any) -> None:
+    assert pt.main(["check", "--root", str(tree)]) == 0
+    (tree / ADDON / "values-prod.yaml").unlink()
+    assert pt.main(["check", "--root", str(tree)]) == 1
+    assert "PT005" in capsys.readouterr().err
+
+
+def test_cli_vendor_usage_and_tool_errors(tree: Path, capsys: Any) -> None:
+    deps = pt.Deps(opener=Opener({}))
+    assert pt.main(["vendor", "--addon", "nope", "--root", str(tree)], deps) == 2
+    bump_pin(tree)
+
+    def broken(url: str, timeout: int) -> bytes:
+        raise pt.ToolError("offline")
+
+    code = pt.main(
+        ["vendor", "--addon", "argocd", "--root", str(tree)], pt.Deps(opener=broken)
+    )
+    assert code == 3
+    assert "error: offline" in capsys.readouterr().err
+
+
+def test_cli_requires_a_command() -> None:
+    with pytest.raises(SystemExit):
+        pt.main([])
+
+
+def test_pins_fixture_is_valid_input() -> None:
+    assert PINS["addons"]["argocd"]["chart"]["version"] == "10.20.2"

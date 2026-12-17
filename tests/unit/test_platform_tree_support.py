@@ -1,0 +1,254 @@
+"""Shared builders for the platform_tree unit tests (a synthetic valid tree)."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import importlib
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+pt = importlib.import_module("platform_tree")
+
+CANONICAL = pt.CANONICAL_REPO
+CHART_BYTES = b"fake argo-cd chart archive"
+CHART_SHA = hashlib.sha256(CHART_BYTES).hexdigest()
+ARGOCD_IMAGE = {
+    "name": "quay.io/argoproj/argocd",
+    "tag": "v3.6.3",
+    "digest": "sha256:" + "a" * 64,
+}
+REDIS_IMAGE = {
+    "name": "ecr-public.aws.com/docker/library/redis",
+    "tag": "8.6.4-alpine",
+    "digest": "sha256:" + "b" * 64,
+}
+K3D_NODE = {
+    "name": "rancher/k3s",
+    "tag": "v1.34.13-k3s1",
+    "digest": "sha256:" + "c" * 64,
+}
+KIND_NODE = {"name": "kindest/node", "tag": "v1.34.11", "digest": "sha256:" + "d" * 64}
+
+PINS: dict[str, Any] = {
+    "schema_version": 1,
+    "tools": {
+        "k3d": {"version": "5.9.0", "node_image": K3D_NODE},
+        "kind": {"version": "0.33.0", "node_image": KIND_NODE},
+    },
+    "addons": {
+        "argocd": {
+            "chart": {
+                "name": "argo-cd",
+                "source": "local",
+                "path": "platform/addons/argocd",
+                "version": "10.20.2",
+                "digest": "sha256:" + "e" * 64,
+            },
+            "images": [ARGOCD_IMAGE, REDIS_IMAGE],
+        }
+    },
+}
+CHART: dict[str, Any] = {
+    "apiVersion": "v2",
+    "name": "argocd",
+    "version": "10.20.2",
+    "annotations": {"vilnacrm.io/upstream-sha256": CHART_SHA},
+    "dependencies": [
+        {
+            "name": "argo-cd",
+            "version": "10.20.2",
+            "repository": "https://argoproj.github.io/argo-helm",
+        }
+    ],
+}
+VALUES_TEXT = f"""# Argo CD core
+argo-cd:
+  crds:
+    install: true
+    keep: true
+    annotations:
+      argocd.argoproj.io/sync-options: Delete=false
+  global:
+    image:
+      repository: {ARGOCD_IMAGE["name"]}
+      tag: {ARGOCD_IMAGE["tag"]}@{ARGOCD_IMAGE["digest"]}
+  server:
+    enabled: false
+  dex:
+    enabled: false
+  commitServer:
+    enabled: false
+  redis-ha:
+    enabled: false
+  redis:
+    enabled: true
+    image:
+      repository: {REDIS_IMAGE["name"]}
+      tag: {REDIS_IMAGE["tag"]}@{REDIS_IMAGE["digest"]}
+  controller:
+    replicas: 1
+  repoServer:
+    replicas: 1
+  applicationSet:
+    replicas: 1
+  notifications:
+    enabled: true
+"""
+DESTINATION = {"server": "https://kubernetes.default.svc", "namespace": "argocd"}
+BLACKLIST = [
+    {"group": "argoproj.io", "kind": "AppProject"},
+    {"group": "argoproj.io", "kind": "Application"},
+    {"group": "argoproj.io", "kind": "ApplicationSet"},
+]
+ROOT_PROJECT: dict[str, Any] = {
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "AppProject",
+    "metadata": {"name": "platform-root", "namespace": "argocd"},
+    "spec": {
+        "sourceRepos": [CANONICAL],
+        "destinations": [DESTINATION],
+        "clusterResourceWhitelist": [],
+        "namespaceResourceWhitelist": [
+            {"group": "argoproj.io", "kind": "AppProject"},
+            {"group": "argoproj.io", "kind": "ApplicationSet"},
+        ],
+    },
+}
+ADDON_PROJECT: dict[str, Any] = {
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "AppProject",
+    "metadata": {"name": "addon-argocd", "namespace": "argocd"},
+    "spec": {
+        "sourceRepos": [CANONICAL],
+        "destinations": [DESTINATION],
+        "clusterResourceWhitelist": [
+            {"group": "apiextensions.k8s.io", "kind": "CustomResourceDefinition"}
+        ],
+        "namespaceResourceBlacklist": BLACKLIST,
+    },
+}
+APPSET: dict[str, Any] = {
+    "apiVersion": "argoproj.io/v1alpha1",
+    "kind": "ApplicationSet",
+    "metadata": {"name": "addons", "namespace": "argocd"},
+    "spec": {
+        "generators": [
+            {
+                "git": {
+                    "repoURL": CANONICAL,
+                    "revision": "main",
+                    "directories": [{"path": "platform/addons/*"}],
+                }
+            }
+        ],
+        "template": {
+            "spec": {
+                "project": "addon-{{ .path.basename }}",
+                "source": {
+                    "repoURL": CANONICAL,
+                    "targetRevision": "main",
+                    "helm": {"valueFiles": ["values.yaml", "values-ENV.yaml"]},
+                },
+            }
+        },
+    },
+}
+
+
+def root_app(env: str) -> dict[str, Any]:
+    """Return a valid root Application for one environment."""
+    return {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "Application",
+        "metadata": {"name": "root", "namespace": "argocd"},
+        "spec": {
+            "project": "platform-root",
+            "source": {
+                "repoURL": CANONICAL,
+                "targetRevision": "main",
+                "path": f"platform/root/{env}",
+            },
+            "destination": {
+                "server": "https://kubernetes.default.svc",
+                "namespace": "argocd",
+            },
+            "syncPolicy": {"automated": {"prune": True, "selfHeal": True}},
+        },
+    }
+
+
+def overlay(env: str) -> dict[str, Any]:
+    """Return a valid root overlay kustomization for one environment."""
+    patch = (
+        "- op: replace\n"
+        "  path: /spec/template/spec/source/helm/valueFiles/1\n"
+        f"  value: values-{env}.yaml\n"
+    )
+    return {
+        "apiVersion": "kustomize.config.k8s.io/v1beta1",
+        "kind": "Kustomization",
+        "resources": ["../../projects", "../../applicationsets"],
+        "patches": [
+            {
+                "target": {
+                    "group": "argoproj.io",
+                    "kind": "ApplicationSet",
+                    "name": "addons",
+                },
+                "patch": patch,
+            }
+        ],
+    }
+
+
+def write(root: Path, rel: str, data: Any) -> Path:
+    """Write YAML (or raw text/bytes) under the tree root."""
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    elif isinstance(data, str):
+        path.write_text(data, encoding="utf-8")
+    else:
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def make_tree(root: Path) -> Path:
+    """Build a synthetic platform tree that passes every PT rule."""
+    addon = "platform/addons/argocd"
+    write(root, "platform/versions.yaml", copy.deepcopy(PINS))
+    write(root, f"{addon}/Chart.yaml", copy.deepcopy(CHART))
+    write(root, f"{addon}/charts/argo-cd-10.20.2.tgz", CHART_BYTES)
+    write(root, f"{addon}/values.yaml", VALUES_TEXT)
+    for env in ("local", "test", "prod"):
+        write(root, f"{addon}/values-{env}.yaml", "argo-cd: {}\n")
+        write(root, f"platform/root/{env}.yaml", root_app(env))
+        write(root, f"platform/root/{env}/kustomization.yaml", overlay(env))
+    write(
+        root,
+        "platform/projects/kustomization.yaml",
+        {"resources": ["platform-root.yaml", "addon-argocd.yaml"]},
+    )
+    write(root, "platform/projects/platform-root.yaml", copy.deepcopy(ROOT_PROJECT))
+    write(root, "platform/projects/addon-argocd.yaml", copy.deepcopy(ADDON_PROJECT))
+    appsets = {"resources": ["addons.yaml"]}
+    write(root, "platform/applicationsets/kustomization.yaml", appsets)
+    write(root, "platform/applicationsets/addons.yaml", copy.deepcopy(APPSET))
+    return root
+
+
+def load(root: Path, rel: str) -> Any:
+    """Load one YAML file of the tree."""
+    return yaml.safe_load((root / rel).read_text(encoding="utf-8"))
+
+
+def rules(root: Path) -> list[str]:
+    """Return the rule ids reported for the tree."""
+    return [item.rule for item in pt.run_check(root)]

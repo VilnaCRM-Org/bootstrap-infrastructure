@@ -215,6 +215,22 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py
+PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
+CLUSTER ?= k3d
+
+.PHONY: test-platform-tree test-platform-cluster
+test-platform-tree: ## Check the platform tree offline (PT001-PT010) and run its unit tests at 100% coverage.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
+	rm -f .coverage.platform-tree .coverage.platform-tree.*
+	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
+		$(COMPOSE_SERVICE) uv run pytest -q $(PLATFORM_TREE_TESTS)
+	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py' --fail-under=100
+
+test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind.
+	uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)
+
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi policy scripts tests
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi policy scripts tests
