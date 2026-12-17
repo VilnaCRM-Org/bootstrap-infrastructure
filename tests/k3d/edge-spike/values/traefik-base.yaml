@@ -1,0 +1,41 @@
+# Base Helm values for the harness Traefik release. Every exposure switch
+# (H9, H10) and the PROXY overlay (H7a) is applied as base plus exactly one
+# overlay from overlays/, with --reset-values, so every state is reproducible.
+image:
+  tag: "@{traefik.version}"
+providers:
+  kubernetesGateway:
+    enabled: true
+    gatewayClass: "@{traefik.gateway_class}"
+  kubernetesIngress:
+    enabled: false
+gatewayClass:
+  enabled: true
+  name: "@{traefik.gateway_class}"
+gateway:
+  enabled: false
+deployment:
+  replicas: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+service:
+  spec:
+    type: ClusterIP
+ports:
+  web:
+    port: 8000
+    exposedPort: 80
+    http:
+      aliasHeadersStrategy: delete
+  websecure:
+    port: 8443
+    exposedPort: 443
+    http:
+      aliasHeadersStrategy: delete
+  tlspass:
+    port: 8444
+    exposedPort: 8444
+    expose:
+      default: true
+    protocol: TCP

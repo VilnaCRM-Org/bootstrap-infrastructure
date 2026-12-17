@@ -1,0 +1,23 @@
+# TLS Secret fixtures. No key material is committed: the helper generates
+# throw-away self-signed certificates at run time and fills the runtime
+# placeholders in memory (applied through kubectl stdin). The same template is
+# applied three times for H12: valid, rotated and malformed edge-tls data.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: edge-tls
+  namespace: edge
+type: kubernetes.io/tls
+data:
+  tls.crt: "@{runtime.edge_tls_crt}"
+  tls.key: "@{runtime.edge_tls_key}"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: tls-backend-cert
+  namespace: apps
+type: kubernetes.io/tls
+data:
+  tls.crt: "@{runtime.backend_tls_crt}"
+  tls.key: "@{runtime.backend_tls_key}"

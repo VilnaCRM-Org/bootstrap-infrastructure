@@ -591,6 +591,21 @@ report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 nightly-quality: ## Alias for the scheduled quality-report battery.
 	$(MAKE) report-quality
 
+# k3d edge harness (issue #623). Runs on the host with `uv run` (honours
+# UV_PROJECT_ENVIRONMENT) because it needs the host Docker socket; it is
+# intentionally not part of test, ci, ci-pr, ci-pr-unprivileged or test-battery.
+EDGE_SPIKE_REPORT_DIR ?= .artifacts/edge-spike
+.PHONY: test-edge-spike edge-spike-render edge-spike-report
+
+test-edge-spike: ## Run the k3d edge harness on the host (Docker, k3d, kubectl, helm).
+	uv run python scripts/k8s_edge_spike.py run --report-dir $(EDGE_SPIKE_REPORT_DIR) --commit-sha "$${EDGE_SPIKE_COMMIT_SHA:-$$(git rev-parse HEAD)}"
+
+edge-spike-render: ## Validate edge harness pins and render its manifests.
+	uv run python scripts/k8s_edge_spike.py render
+
+edge-spike-report: ## Recompute the verdict of a saved edge harness report.
+	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
+
 test-battery:
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
