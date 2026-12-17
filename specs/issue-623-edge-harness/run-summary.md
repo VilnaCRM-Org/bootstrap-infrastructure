@@ -44,3 +44,7 @@ f07220df30d87484984492378e9950b0527a21ddc766e80cdf82a35410943156  prd.md
 QA weak spots, accepted as non-blocking: H4 evidence lists two summary lines, not each forged header variant (exercised in the helper, unit-tested); H2 abort evidence does not print the HTTPRoute canary weight (checked in the verdict logic); H7a evidence embeds raw response bytes (pod name and cluster IP only).
 
 Automation inventory (frozen before execution; each row one operation task): plan, implement, review, qa and finish-pr stages of this repository/target-1/no-environment, plus live harness run. Denominator 6, numerator 5 completed end to end with observed evidence at this point; finish-pr pending.
+
+## Plugin provenance
+
+Preflight values (TRUSTED_PYTHON=/usr/bin/python3, Python 3.14.4, and the sha256 of plugin.json, devops.py, agent_cli.py and automation_coverage.py) were verified against VilnaCRM-Org/claude-plugins@e65e760 by the coordinating session. They equal the hashes this run used from the installed cache, which supersedes the earlier cache-only check recorded as a deviation.
