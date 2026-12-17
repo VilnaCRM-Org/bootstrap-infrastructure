@@ -916,6 +916,13 @@ def _download_verified(
     return archive
 
 
+def _helm_platform_match(entry: Mapping[Any, Any], machine: str) -> bool:
+    """Mirror Helm's case-insensitive os/arch match, including an empty arch."""
+    os_name = str(entry.get("os") or "").casefold()
+    arch = str(entry.get("arch") or "").casefold()
+    return os_name == "linux" and arch in ("", machine)
+
+
 def _check_plugin_command(manifest: Mapping[Any, Any], arch: str) -> None:
     """Require the linux command for this arch to be the extracted binary."""
     expected = f"$HELM_PLUGIN_DIR/untt-{arch}"
@@ -923,10 +930,10 @@ def _check_plugin_command(manifest: Mapping[Any, Any], arch: str) -> None:
     commands = [
         _as_map(entry).get("command")
         for entry in _as_list(manifest.get("platformCommand"))
-        if _as_map(entry).get("os") == "linux" and _as_map(entry).get("arch") == machine
+        if _helm_platform_match(_as_map(entry), machine)
     ]
     top = manifest.get("command")
-    if commands != [expected] or top not in (None, expected):
+    if not commands or set(commands) != {expected} or top not in (None, expected):
         raise ToolError(
             f"helm-unittest plugin.yaml must run {expected} for {arch}; "
             f"found platformCommand {commands!r} and command {top!r}"

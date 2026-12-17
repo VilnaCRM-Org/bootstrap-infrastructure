@@ -944,6 +944,10 @@ def test_install_tools_unusable_plugin_manifest_is_a_tool_error(
         plugin_manifest("linux-arm64"),
         plugin_manifest("linux-amd64")
         + b"  - os: linux\n    arch: amd64\n    command: $HELM_PLUGIN_DIR/x\n",
+        plugin_manifest("linux-amd64")
+        + b"  - os: Linux\n    arch: AMD64\n    command: $HELM_PLUGIN_DIR/evil\n",
+        plugin_manifest("linux-amd64")
+        + b"  - os: LINUX\n    command: $HELM_PLUGIN_DIR/evil\n",
     ],
 )
 def test_install_tools_plugin_command_must_be_the_extracted_binary(
@@ -951,6 +955,15 @@ def test_install_tools_plugin_command_must_be_the_extracted_binary(
 ) -> None:
     with pytest.raises(pv.ToolError, match="must run"):
         pv._check_plugin_manifest(manifest, HU_VERSION, "linux-amd64")
+
+
+def test_plugin_command_match_ignores_case_like_helm() -> None:
+    manifest = (
+        b"version: 1.3.0\nplatformCommand:\n"
+        b"  - os: Linux\n    arch: AMD64\n"
+        b"    command: $HELM_PLUGIN_DIR/untt-linux-amd64\n"
+    )
+    pv._check_plugin_manifest(manifest, HU_VERSION, "linux-amd64")
 
 
 def test_install_tools_rejects_a_plugin_command_naming_another_file(

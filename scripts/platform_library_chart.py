@@ -323,21 +323,30 @@ def _validate_root(root: Path) -> None:
 
 def _run_steps(ctx: Context, report: Report) -> None:
     try:
+        _validate_root(ctx.root)
         for code, step in STEPS:
             report.add(code, step(ctx))
     except pv.ToolError as exc:
         report.error = _safe(str(exc))
     except pv.UsageError as exc:
         report.error, report.error_exit = _safe(str(exc)), 2
+    except (OSError, ValueError, RecursionError) as exc:
+        report.error = _safe(f"{type(exc).__name__}: {exc}")
+
+
+def _validate_out(root: Path, out: Path) -> None:
+    if root.is_relative_to(out):
+        raise pv.UsageError(f"output directory {out} must not contain the repo root")
+    for relative in (LIBRARY, CONSUMER):
+        if out.is_relative_to(root / relative):
+            raise pv.UsageError(f"output directory {out} must not be inside {relative}")
 
 
 def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
     """Run every check, write report.json and return the exit code."""
     root = root.resolve()
-    _validate_root(root)
     out = out.resolve()
-    if root.is_relative_to(out):
-        raise pv.UsageError(f"output directory {out} must not contain the repo root")
+    _validate_out(root, out)
     ctx = Context(root, out, deps)
     report = Report()
     _run_steps(ctx, report)

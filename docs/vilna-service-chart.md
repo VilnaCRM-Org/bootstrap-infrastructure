@@ -122,8 +122,11 @@ Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`
 and `render/` in the output directory and recreates them, so stale or planted
 files cannot survive. It refuses a symlink at any of those paths, and it
 refuses symlinks anywhere in the consumer or library source trees (exit 3). The
-output directory must not be the repository root or one of its ancestors
-(exit 2). Tool-derived text in findings and `report.json` has control characters
+output directory must not be the repository root, one of its ancestors, or
+inside the library or consumer chart (exit 2). An unreadable or non-UTF-8 chart
+file is a tool error (exit 3) with `report.json` written, never a traceback.
+The `platformCommand` check matches `os` and `arch` without regard to case, as
+Helm does. Tool-derived text in findings and `report.json` has control characters
 removed and a leading `::` defused, so it cannot become a GitHub workflow
 command.
 

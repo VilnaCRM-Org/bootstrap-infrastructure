@@ -342,6 +342,42 @@ def test_output_directory_equal_to_or_above_the_repo_root_is_a_usage_error(
     assert runner.calls == [] and not (repo / "report.json").exists()
 
 
+@pytest.mark.parametrize(
+    "relative", ["tests/charts/vilna-service-consumer/out", "charts/vilna-service/out"]
+)
+def test_output_directory_inside_a_chart_source_is_a_usage_error(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    capsys: pytest.CaptureFixture[str],
+    relative: str,
+) -> None:
+    runner = FakeRunner()
+    code, out = run(repo, runner, repo / relative)
+    assert code == 2
+    assert "must not be inside" in capsys.readouterr().err
+    assert runner.calls == [] and not out.exists()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "tests/charts/vilna-service-consumer/values/invalid/zz.yaml",
+        "tests/charts/vilna-service-consumer/templates/all.yaml",
+    ],
+)
+def test_undecodable_chart_file_is_a_tool_error_with_a_report(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    capsys: pytest.CaptureFixture[str],
+    relative: str,
+) -> None:
+    (repo / relative).write_bytes(b"# expect-error: x\n\xff\xfe\n")
+    code, out = run(repo, FakeRunner())
+    assert code == 3
+    assert "UnicodeDecodeError" in report_of(out)["error"]
+    assert "Traceback" not in capsys.readouterr().err
+
+
 def test_usage_error_inside_a_step_still_writes_a_report(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
