@@ -53,7 +53,7 @@ Files: `.github/workflows/service-publish.yml`,
 | expect-failure with a building fixture | negative | job fails (covered by contract test of the assertion step; not run in CI) |
 | GHCR target on `pull_request` | negative | effective target local, no `docker login` |
 | input `context: ../x` or `/abs` | negative | resolve step fails before build |
-| main push in a service repo | positive (AC1 real) | external evidence at first adoption (S16.2) |
+| main push in a service repo | positive (AC1 real) | external evidence after merge: S24.2 workflow test repository run, then S16.2 |
 
 ### T3 Scope classification and contract tests (SP-FR12, SP-NFR1, SP-NFR2)
 
@@ -70,7 +70,7 @@ Files: `scripts/deployment_scopes.py`, `tests/unit/test_deployment_scopes.py`,
 ### T4 Docs (SP-NFR7)
 
 Files: `docs/service-publish.md` (caller snippet pinned by SHA, inputs/outputs,
-targets, caller concurrency with `cancel-in-progress: false` on main, pin refresh, limitations (GHCR login and first-package creation by `GITHUB_TOKEN` are untested until S16.2 and can be blocked by an org package setting), follow-ups S6.2/S6.3/S24.2/S16.2), link from
+targets, caller concurrency with `cancel-in-progress: false` on main, pin refresh, limitations (GHCR login and first-package creation by `GITHUB_TOKEN` are untested until S24.2 and S16.2 and can be blocked by an org package setting), follow-ups S6.2/S6.3/S24.2/S16.2), link from
 `docs/platform-versions.md`.
 
 ## Validation commands (no cloud credentials)

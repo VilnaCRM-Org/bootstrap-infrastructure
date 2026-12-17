@@ -4,7 +4,7 @@
 
 | ID | Requirement | Acceptance (positive / negative / boundary) | Evidence |
 | --- | --- | --- | --- |
-| SP-FR1 | The workflow is reusable only (`on: workflow_call`) and takes inputs `context` (default `.`), `dockerfile` (default `Dockerfile`), `target` (`ghcr` default, or `local`) and `expect-build-failure` (default `false`). | P: caller with defaults runs. N: `context` or `dockerfile` absolute, containing `..`, empty, or with characters outside `[A-Za-z0-9._/-]` fails in the first step before any build. B: `context: .` accepted. | Contract test; self-test run. |
+| SP-FR1 | The workflow is reusable only (`on: workflow_call`) and takes inputs `context` (default `.`), `dockerfile` (default `Dockerfile`), `target` (`ghcr` default, or `local`) and `expect-build-failure` (default `false`). | P: caller with defaults runs. N: `context` or `dockerfile` absolute, containing `..` or a segment that starts with `-`, empty, or with characters outside `[A-Za-z0-9._/-]` fails in the first step before any build. B: `context: .` accepted. | Contract test; self-test run. |
 | SP-FR2 | The image name is `<registry>/<lowercased repository name>`; there is no service-name input. Registry is `ghcr.io/vilnacrm-org` for the GHCR target and `localhost:5000/vilnacrm-org` for the local target (host string `localhost:5000` everywhere). | P: repo `VilnaCRM-Org/Website` gives `ghcr.io/vilnacrm-org/website`. N: a caller cannot publish under another repository's name. B: repository names that are not valid image names fail closed. | Contract test of the name expression; self-test summary. |
 | SP-FR3 | One BuildKit build covers `linux/amd64,linux/arm64` and pushes an untagged index by digest (`push-by-digest=true,name-canonical=true`). | P: index lists both platforms. N: a build failure on either platform fails the step before export, nothing is pushed. | Self-test `ok` and `arm64-fails` jobs. |
 | SP-FR4 | Every platform image carries an SBOM attestation produced by the pinned `docker/buildkit-syft-scanner` and a SLSA provenance attestation (`mode=max`). | P: verify step finds both attestation types for both platforms. N: missing attestation fails the verify step. | Self-test verify step; contract test of build flags. |
@@ -35,5 +35,7 @@
   buildkitd config marking it `http = true` and uses `network=host`.
 - QEMU arm64 builds are slow for real services; S24.2 moves to native runners.
 - Verification "Workflow test repository" against real GHCR happens when the first
-  service adopts the workflow (S16.2); this PR proves the same code path against
+  real main push publishes through it: S24.2 (this repository, "Workflow test
+  repository run", both manifests under one digest) is the follow-up that records
+  it, and the gateway adoption S16.2 repeats it with signatures; this PR proves the same code path against
   the job-local registry. Recorded as an external follow-up, not claimed here.

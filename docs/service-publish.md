@@ -133,7 +133,8 @@ newer commit of this repository.
 
 - Only the job-local registry path is proven by this repository's CI. Logging in to
   GHCR with `GITHUB_TOKEN` and creating a first package in the organisation is
-  untested until the first real service adopts the workflow (S16.2). An organisation
+  untested until the first real main push: S24.2 in a workflow test repository,
+  then the gateway adoption S16.2. An organisation
   package setting can block the first publish; the first adoption must confirm the
   package settings.
 - The provenance and SBOM are unsigned. Signing and attestations are S6.2.

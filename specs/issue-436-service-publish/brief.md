@@ -32,7 +32,8 @@ S6.2 to sign and for S6.3/S6.4 to verify.
 
 ## Users
 
-- Service repositories (website first, S16.2 adopts it) call the workflow pinned
+- Service repositories (the gateway adopts it in S16.2; S24.2 first proves it in a
+  workflow test repository) call the workflow pinned
   by commit SHA.
 - S6.2 (signing, attestations), S6.3 (release PR), S6.4 (admission) and S24.2
   (native arch matrix with smoke tests) build on its outputs.

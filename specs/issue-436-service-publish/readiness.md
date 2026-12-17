@@ -33,7 +33,8 @@ Every SP-FR1–SP-FR12 and SP-NFR1–SP-NFR7 maps to tasks T1–T4 and test case
 ## Unresolved external prerequisites
 
 - AC1 against real GHCR (`ghcr.io/vilnacrm-org/<svc>@sha256` from a service main
-  push) is proven only at first adoption (S16.2). This PR proves the same code
+  push) is proven only after merge, by the first real main push: S24.2 records it in
+  the workflow test repository, and S16.2 repeats it for the gateway. This PR proves the same code
   path against the job-local registry. #436 must not be recorded as fully
   verified until that evidence exists.
 - No cloud credentials, state, IAM or Pulumi stack changes are involved.
