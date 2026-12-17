@@ -30,6 +30,7 @@ def test_governance_path_globs_cover_expanded_credential_surface() -> None:
         "/pulumi/infra/pulumi_secrets.py",
         "/pulumi/repositories.governance.json",
         "/policy/",
+        "/platform/",
         "/scripts/governance_paths.py",
         "/scripts/run_pulumi_command.py",
         "/scripts/_pulumi_command_support.py",

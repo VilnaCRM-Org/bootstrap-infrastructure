@@ -75,9 +75,14 @@ argo-cd:
     annotations:
       argocd.argoproj.io/sync-options: Delete=false
   global:
+    networkPolicy:
+      create: true
     image:
       repository: {ARGOCD_IMAGE["name"]}
       tag: {ARGOCD_IMAGE["tag"]}@{ARGOCD_IMAGE["digest"]}
+  configs:
+    cm:
+      admin.enabled: "false"
   server:
     enabled: false
   dex:
@@ -138,6 +143,7 @@ APPSET: dict[str, Any] = {
     "kind": "ApplicationSet",
     "metadata": {"name": "addons", "namespace": "argocd"},
     "spec": {
+        "syncPolicy": {"preserveResourcesOnDeletion": True},
         "generators": [
             {
                 "git": {

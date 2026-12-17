@@ -50,12 +50,12 @@ DEFAULT_OUTPUT_DIR = ".artifacts/platform-versions"
 REDACTED = "<redacted>"
 RENOVATE_GROUP_PREFIX = "platform addon "
 
-_CHART_VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-_IMAGE_TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?")
-_TOOL_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_KUBERNETES_VERSION = re.compile(r"1\.(?P<minor>[0-9]+)\.[0-9]+")
+_CHART_VERSION = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
+_IMAGE_TAG = re.compile(r"v?\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?", re.ASCII)
+_TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+", re.ASCII)
+_KUBERNETES_VERSION = re.compile(r"1\.(?P<minor>\d+)\.\d+", re.ASCII)
 _NODE_IMAGE_TAG = re.compile(
-    r"v?1\.(?P<minor>[0-9]+)\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?"
+    r"v?1\.(?P<minor>\d+)\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?", re.ASCII
 )
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
@@ -64,7 +64,7 @@ _SCHEMA_LOCATION = re.compile(
     r"https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/"
     r"[0-9a-f]{40}/(?P<suffix>[A-Za-z0-9._{}/-]+)"
 )
-_FIXTURE_NAME = re.compile(r"(PV[0-9]{3})-[A-Za-z0-9-]+\.yaml")
+_FIXTURE_NAME = re.compile(r"(PV\d{3})-[A-Za-z0-9-]+\.yaml", re.ASCII)
 _RENOVATE_UNSUPPORTED = re.compile(r"(?<!\\)\(\?(?!:|<[A-Za-z_][A-Za-z0-9_]*>)")
 _RENOVATE_NAMED_GROUP = re.compile(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>")
 _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
@@ -446,6 +446,20 @@ def _kubernetes_minor(tools: Mapping[Any, Any]) -> str | None:
     return match["minor"] if match else None
 
 
+def _node_tag_message(tag: Any, match: re.Match[str] | None, minor: str | None) -> str:
+    """Return the PV030 message for a node image tag, or ``""`` when it is fine."""
+    if match is None:
+        if isinstance(tag, str) and tag.lower() in FLOATING_TAGS:
+            return f"floating node image tag {tag!r}"
+        return f"node image tag {tag!r} is not an exact v1.MINOR.PATCH[-suffix]"
+    if minor is not None and match["minor"] != minor:
+        return (
+            f"node image Kubernetes minor 1.{match['minor']} differs from "
+            f"tools.kubeconform.kubernetes_version minor 1.{minor}"
+        )
+    return ""
+
+
 def _node_image_findings(
     ctx: Context, path: str, image: Mapping[Any, Any], minor: str | None
 ) -> list[Finding]:
@@ -453,19 +467,8 @@ def _node_image_findings(
     findings = []
     tag = image.get("tag")
     match = _NODE_IMAGE_TAG.fullmatch(tag) if isinstance(tag, str) else None
-    if "tag" in image and match is None:
-        floating = isinstance(tag, str) and tag.lower() in FLOATING_TAGS
-        message = (
-            f"floating node image tag {tag!r}"
-            if floating
-            else f"node image tag {tag!r} is not an exact v1.MINOR.PATCH[-suffix]"
-        )
-        findings.append(_finding(ctx, "PV030", _join(path, "tag"), message))
-    elif match is not None and minor is not None and match["minor"] != minor:
-        message = (
-            f"node image Kubernetes minor 1.{match['minor']} differs from "
-            f"tools.kubeconform.kubernetes_version minor 1.{minor}"
-        )
+    message = _node_tag_message(tag, match, minor) if "tag" in image else ""
+    if message:
         findings.append(_finding(ctx, "PV030", _join(path, "tag"), message))
     digest = image.get("digest")
     if "digest" in image and not (

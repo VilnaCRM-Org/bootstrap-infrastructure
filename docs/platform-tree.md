@@ -45,15 +45,27 @@ option), so deleting the `argocd` Application never deletes every Application.
 
 | Project | May deploy | Notes |
 | --- | --- | --- |
-| `platform-root` | `argoproj.io` `AppProject` and `ApplicationSet` in `argocd` | No cluster-scoped kinds. The root can't deploy workloads. A change under `platform/projects` can't widen this project. |
-| `addon-<dir>` | Only that add-on's namespaces and the cluster-scoped kinds it needs | Each blacklists `argoproj.io` `AppProject`, `Application` and `ApplicationSet`, so an add-on can't create projects or Applications to widen its own privileges. |
+| `platform-root` | `argoproj.io` `AppProject` and `ApplicationSet` in `argocd` | Destinations are exactly the in-cluster `argocd` namespace. No cluster-scoped kinds. The root can't deploy workloads. |
+| `addon-<dir>` | Only that add-on's namespaces and the cluster-scoped kinds in its reviewed allowlist | Each blacklists `argoproj.io` `AppProject`, `Application` and `ApplicationSet`, so an add-on can't create projects or Applications to widen its own privileges. |
 
-Only `addon-argocd` may deploy into `argocd` and manage `ClusterRole` and
-`ClusterRoleBinding`, because Argo CD manages itself. Other add-on projects
-must not list `argocd` as a destination, so `argocd-cm`, `argocd-rbac-cm` and
-repository Secrets are out of their reach. An add-on dir without its project is
-rejected at sync. Admission policies against `cluster-admin` bindings and
-wildcard ClusterRoles belong to the policies story (§3.10).
+No other project name is allowed in `platform/projects` (`default` included).
+The cluster-scoped kinds of each add-on are the explicit per-add-on allowlist
+`ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py`. Each add-on story appends
+its own entry in a reviewed pull request. `Namespace` and wildcards are never
+allowed in any project. Today only `argocd` has an entry
+(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`).
+
+`addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
+change to `platform/addons/argocd` can grant itself any permission. The control
+is CODEOWNERS review: `/platform/` is owned by `@Kravalg` like the other
+governance paths. PT008 rejects any widening of `platform-root` or of an
+add-on project beyond its allowlist, but changes still need CODEOWNERS review.
+Admission control (policy-controller and ValidatingAdmissionPolicy against
+`cluster-admin` bindings and wildcard ClusterRoles, §3.10) is a required
+follow-up and is not part of this story. Other add-on projects must not list
+`argocd` as a destination, so `argocd-cm`, `argocd-rbac-cm` and repository
+Secrets are out of their reach. An add-on dir without its project is rejected
+at sync.
 
 ## Ownership after first boot
 
@@ -78,7 +90,7 @@ The first-boot script on the first server runs, after k3s is Ready:
 python3 -I scripts/platform_tree.py bootstrap \
   --env <test|prod> \
   --helm /path/to/pinned/helm --kubectl /path/to/pinned/kubectl \
-  [--kubeconfig /etc/rancher/k3s/k3s.yaml] [--timeout 300]
+  --kubeconfig /etc/rancher/k3s/k3s.yaml [--timeout 300]
 ```
 
 - Run it from a checkout of a pinned revision of this repository. `--root`
@@ -86,11 +98,14 @@ python3 -I scripts/platform_tree.py bootstrap \
 - `bootstrap` imports only the Python standard library, so the system
   `python3 -I` is enough. Install `helm` and `kubectl` from the pins in
   `platform/versions.yaml` (sha256-verified) before running it.
-- It uses only the kube API of the local cluster (`--kubeconfig` or
-  `KUBECONFIG`). It reads and prints no secret.
+- `--kubeconfig` is required, so `bootstrap` never falls back to whatever
+  cluster `KUBECONFIG` or the default context points at. Before it applies
+  anything it prints the target API server from that kubeconfig. First boot
+  passes `/etc/rancher/k3s/k3s.yaml`. It reads and prints no secret.
 - Every apply is server-side (the Argo CD CRDs exceed the client-side
-  annotation limit). It waits for every Argo CD Deployment and StatefulSet to
-  roll out, with a bounded timeout. It exits 0 on success, 2 on a usage error
+  annotation limit). It waits for the CRDs and for every Argo CD Deployment and
+  StatefulSet to roll out. A wait that fails is retried every 2 seconds until
+  `--timeout` has passed, because a CRD has no status right after the apply. It exits 0 on success, 2 on a usage error
   and 3 on a tool or cluster error.
 
 ## Offline check
@@ -109,9 +124,10 @@ make test-platform-tree        # check + unit tests at 100% coverage, in Docker
 | PT005 | `values.yaml` or `values-{local,test,prod}.yaml` is missing. |
 | PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't set `values-<env>.yaml`. |
 | PT007 | A manifest names another repository URL or a revision other than `main`. |
-| PT008 | An AppProject uses a wildcard, or an `addon-*` project lacks the `argoproj.io` blacklist. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet`. |
-| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
+| PT008 | A project is not named `platform-root` or `addon-<dir>`, uses a wildcard or `Namespace`, or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
+| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
+| PT011 | `platform/applicationsets` does not hold exactly one ApplicationSet `addons` with one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. A `templatePatch` or a generator-level template also fails. |
 
 ## Local end-to-end run
 
@@ -132,10 +148,13 @@ The run:
    (k3d without traefik). Parallel runs don't collide.
 3. Copies the working tree's `platform/` and the fixture sources into a
    throwaway git repository. In that copy only, it replaces the canonical URL
-   with `git://<host>:<port>/platform.git`, then serves the copy with
-   `git daemon`. `<host>` is `host.k3d.internal` on k3d and the gateway of the
-   `kind` Docker network on kind. The daemon listens on all interfaces of the
-   host for the duration of the run.
+   with `git://<gateway>:<port>/platform.git`, then serves the copy with
+   `git daemon`. `<gateway>` is the IPv4 gateway of the cluster's Docker network
+   (`k3d-<cluster>` on k3d, `kind` on kind), read after the cluster exists. The
+   daemon listens on that address only, never on all interfaces, and the free
+   port is probed on that address. k3d publishes its API on `127.0.0.1` only.
+   Before bootstrap the run requires the daemon to be alive and `git ls-remote`
+   on that URL to return the snapshot SHA.
 4. Runs `bootstrap --env local` twice, under `python3 -I -S` to prove that it
    needs no third-party module. After each run it waits until `root` and every
    add-on Application are Synced and Healthy.
@@ -143,13 +162,15 @@ The run:
    SHA rather than GitHub `main`. It checks the live Argo CD workloads
    (names, one replica, pinned images, no server or Dex). It checks that no
    add-on Application owns an `argoproj.io` object.
-6. Applies the three escape fixtures from `tests/fixtures/platform/argocd/`:
+6. Applies the four escape fixtures from `tests/fixtures/platform/argocd/`:
    a tenant project targeting `kube-system`, the real `addon-argocd` project
-   targeting `kube-system`, and the real `platform-root` project syncing a
-   ConfigMap. Each must be rejected, and ConfigMap `fixture-escape` must exist
-   nowhere.
+   targeting `kube-system`, the real `platform-root` project syncing a
+   ConfigMap, and the real `addon-argocd` project syncing an AppProject. Each
+   must be rejected with a message that names the expected project (the last
+   two with "not permitted"). ConfigMap `fixture-escape` and AppProject
+   `fixture-injected` must exist nowhere.
 7. Deletes the cluster, stops the daemon and removes the temporary dir on every
-   exit path. With `--keep`, the cluster, kubeconfig and daemon stay, and their
+   exit path, including SIGTERM and SIGHUP. With `--keep`, the cluster, kubeconfig and daemon stay, and their
    names are printed.
 
 On failure, Application, ApplicationSet and AppProject YAML, events, pod
@@ -170,7 +191,9 @@ request and every push to `main`.
    rule.
 3. Add the AppProject `addon-<dir>` to `platform/projects/` and list it in
    `kustomization.yaml`. Allow only the add-on's own namespaces (never
-   `argocd`) and only the cluster-scoped kinds it needs. Keep the `argoproj.io`
+   `argocd`) and only the cluster-scoped kinds it needs. Add those kinds to
+   `ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py` in the same reviewed
+   pull request (never `Namespace`, never a wildcard). Keep the `argoproj.io`
    blacklist.
 4. Run `make test-platform-tree`, `make test-platform-versions` and the e2e.
 
@@ -186,19 +209,24 @@ generator over an `addon.yaml`, and decide how namespaces are created. Today
 
 Renovate edits only `platform/versions.yaml`: the chart version and the image
 tags and digests. That pin-only change fails `check` with PT003, PT004 and
-PT009, and fails `platform_versions.py check` with PV008 and PV020. To finish
-the bump:
+PT009, and fails `platform_versions.py check` with PV020 (the render still uses
+the old images). Once the chart tree changes, `platform_versions.py check`
+also fails with PV008 until the pin digest is updated. To finish the bump:
 
 ```bash
 uv run python scripts/platform_tree.py vendor --addon argocd
 ```
 
 `vendor` downloads `argo-cd-<version>.tgz` from the dependency repository in
-`Chart.yaml` over HTTPS and verifies it against that repository's
-`index.yaml` digest. It then replaces `charts/*.tgz`, rewrites the `Chart.yaml`
+`Chart.yaml` over HTTPS only. A redirect that leaves https is refused. It
+verifies the archive against that repository's `index.yaml` digest. That digest
+comes from the same host, so the bumper must also compare it with an
+independent source, the `argo-cd-<version>.tgz` asset of the matching argo-helm
+GitHub release, before merging. It then replaces `charts/*.tgz`, rewrites the `Chart.yaml`
 version, dependency version and `vilnacrm.io/upstream-sha256`, and rewrites the
-image tags in `values.yaml` to the pinned `tag@digest`. Finally it prints the
-new tree digest. Then:
+image tags in `values.yaml` to the pinned `tag@digest`. It exits 3 and
+changes nothing when a pinned image has no `tag:` line in `values.yaml`.
+Finally it prints the new tree digest. Then:
 
 1. Set `addons.argocd.chart.digest` in `platform/versions.yaml` to the printed
    digest.

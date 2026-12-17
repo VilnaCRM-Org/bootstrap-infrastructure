@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import http.client
 import importlib
@@ -410,6 +411,7 @@ def test_pt008_other_addon_project_may_not_target_argocd(tree: Path) -> None:
     other = load(tree, "platform/projects/addon-argocd.yaml")
     other["metadata"]["name"] = "addon-other"
     other["spec"]["destinations"] = [{"namespace": "argocd"}, "bad"]
+    other["spec"]["clusterResourceWhitelist"] = []
     write(tree, "platform/projects/addon-other.yaml", other)
     edit(
         tree,
@@ -439,7 +441,7 @@ def test_pt008_root_project_limits(tree: Path) -> None:
         )
 
     edit(tree, "platform/projects/platform-root.yaml", change)
-    assert len(findings(tree, "PT008")) == 2
+    assert len(findings(tree, "PT008")) == 3
 
 
 def test_pt008_root_project_whitelist_missing(tree: Path) -> None:
@@ -451,15 +453,155 @@ def test_pt008_root_project_whitelist_missing(tree: Path) -> None:
     assert len(findings(tree, "PT008")) == 1
 
 
-def test_pt008_root_project_missing_and_other_projects_ignored(tree: Path) -> None:
+def test_pt008_root_project_missing_and_unknown_project_name(tree: Path) -> None:
     edit(
         tree,
         "platform/projects/platform-root.yaml",
-        lambda data: data["metadata"].update(name="tenant"),
+        lambda data: data["metadata"].update(name="default"),
     )
     assert findings(tree, "PT008") == [
-        "PT008 platform/projects : AppProject platform-root is missing"
+        "PT008 platform/projects/platform-root.yaml metadata.name: "
+        "project default must be platform-root or addon-<dir>",
+        "PT008 platform/projects : AppProject platform-root is missing",
     ]
+
+
+def add_other_project(tree: Path, change: Any) -> None:
+    for env in ("", "-local", "-test", "-prod"):
+        write(tree, f"platform/addons/other/values{env}.yaml", "{}\n")
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            other={"chart": {"path": "platform/addons/other"}}
+        ),
+    )
+    other = load(tree, "platform/projects/addon-argocd.yaml")
+    other["metadata"]["name"] = "addon-other"
+    other["spec"]["clusterResourceWhitelist"] = []
+    other["spec"]["destinations"] = [{**pt.ROOT_DESTINATIONS[0], "namespace": "other"}]
+    change(other)
+    write(tree, "platform/projects/addon-other.yaml", other)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-other.yaml"),
+    )
+
+
+def test_pt008_cluster_kinds_follow_the_per_addon_allowlist(tree: Path) -> None:
+    role = {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"}
+    add_other_project(
+        tree, lambda data: data["spec"].update(clusterResourceWhitelist=[role, "bad"])
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects/addon-other.yaml spec.clusterResourceWhitelist: "
+        "cluster-scoped kinds rbac.authorization.k8s.io/ClusterRole are not in "
+        "the addon-other allowlist"
+    ]
+    pt.ADDON_CLUSTER_KINDS["other"] = frozenset({tuple(role.values())})
+    try:
+        assert findings(tree, "PT008") == []
+    finally:
+        del pt.ADDON_CLUSTER_KINDS["other"]
+
+
+def test_pt008_argocd_project_may_not_widen_beyond_its_allowlist(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"]["clusterResourceWhitelist"].append(
+            {
+                "group": "admissionregistration.k8s.io",
+                "kind": "MutatingWebhookConfiguration",
+            }
+        ),
+    )
+    assert len(findings(tree, "PT008")) == 1
+
+
+@pytest.mark.parametrize(
+    "key", ["clusterResourceWhitelist", "namespaceResourceWhitelist"]
+)
+def test_pt008_namespace_kind_is_never_allowed(tree: Path, key: str) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update({key: [{"group": "", "kind": "Namespace"}]}),
+    )
+    assert any("Namespace is not allowed" in item for item in findings(tree, "PT008"))
+    assert all(
+        kind != ("", "Namespace")
+        for kinds in pt.ADDON_CLUSTER_KINDS.values()
+        for kind in kinds
+    )
+
+
+def test_pt008_root_destinations_are_exact(tree: Path) -> None:
+    other = {"server": "https://kubernetes.default.svc", "namespace": "kube-system"}
+    for destinations in ([other], [pt.ROOT_DESTINATIONS[0], other], None):
+
+        def change(data: Any, value: Any = destinations) -> None:
+            data["spec"].update(destinations=value)
+
+        edit(tree, "platform/projects/platform-root.yaml", change)
+        assert len(findings(tree, "PT008")) == 1, destinations
+
+
+# ------------------------------------------------------------------- PT011
+
+
+def edit_appset(tree: Path, change: Any) -> None:
+    edit(tree, "platform/applicationsets/addons.yaml", change)
+
+
+def test_pt011_valid_appset_passes(tree: Path) -> None:
+    assert findings(tree, "PT011") == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d["spec"]["template"]["spec"].update(project="default"),
+        lambda d: d["spec"]["template"]["spec"].pop("project"),
+        lambda d: d["spec"].pop("syncPolicy"),
+        lambda d: d["spec"]["syncPolicy"].update(preserveResourcesOnDeletion=False),
+        lambda d: d["spec"].update(templatePatch="spec: {project: default}"),
+        lambda d: d["spec"].update(generators=[]),
+        lambda d: d["spec"].update(generators=d["spec"]["generators"] * 2),
+        lambda d: d["spec"].update(generators=[{"list": {"elements": []}}]),
+        lambda d: d["spec"].update(generators=[{"git": {}, "list": {}}]),
+        lambda d: d["spec"]["generators"][0]["git"].update(
+            directories=[{"path": "platform/*"}]
+        ),
+        lambda d: d["spec"]["generators"][0]["git"].update(
+            directories=[{"path": "platform/addons/*"}, {"path": "x"}]
+        ),
+        lambda d: d["spec"]["generators"][0]["git"].update(files=[{"path": "x"}]),
+        lambda d: d["spec"]["generators"][0]["git"].update(
+            template={"spec": {"project": "default"}}
+        ),
+        lambda d: d["spec"]["generators"][0].update(git="bad"),
+        lambda d: d["metadata"].update(name="other"),
+    ],
+)
+def test_pt011_appset_shape(tree: Path, change: Any) -> None:
+    edit_appset(tree, change)
+    assert findings(tree, "PT011")
+
+
+def test_pt011_exactly_one_appset(tree: Path) -> None:
+    edit(tree, "platform/applicationsets/kustomization.yaml", lambda d: None)
+    extra = load(tree, "platform/applicationsets/addons.yaml")
+    extra["metadata"]["name"] = "second"
+    write(tree, "platform/applicationsets/second.yaml", extra)
+    assert findings(tree, "PT011") == [
+        "PT011 platform/applicationsets : expected exactly one ApplicationSet "
+        "addons, got ['addons', 'second']"
+    ]
+    (tree / "platform/applicationsets/second.yaml").unlink()
+    (tree / "platform/applicationsets/addons.yaml").unlink()
+    assert len(findings(tree, "PT011")) == 1
 
 
 # ------------------------------------------------------------------- PT009
@@ -480,6 +622,8 @@ def set_value(tree: Path, rel: str, path: tuple[str, ...], value: Any) -> None:
         (("server", "enabled"), True),
         (("controller", "replicas"), True),
         (("crds", "keep"), False),
+        (("global", "networkPolicy", "create"), False),
+        (("configs", "cm", "admin.enabled"), "true"),
         (("redis-ha", "enabled"), "false"),
     ],
 )
@@ -667,7 +811,28 @@ def bump_pin(tree: Path, version: str = "10.20.3") -> None:
     edit(tree, "platform/versions.yaml", change)
 
 
+def pv_digest_findings(tree: Path) -> list[str]:
+    """PV008 findings of ``platform_versions check`` for the synthetic tree."""
+    pv = importlib.import_module("platform_versions")
+    deps = pv.Deps(
+        lambda: datetime.date(2026, 12, 18),
+        lambda *a, **k: None,
+        lambda *a, **k: None,
+    )
+    found = pv.run_check(tree / "platform/versions.yaml", root=tree, deps=deps)
+    return [item.rule for item in found if item.rule == "PV008"]
+
+
+def set_pin_digest(tree: Path, digest: str) -> None:
+    def change(data: Any) -> None:
+        data["addons"]["argocd"]["chart"]["digest"] = digest
+
+    edit(tree, "platform/versions.yaml", change)
+
+
 def test_t12_pin_only_bump_fails_until_vendored(tree: Path, capsys: Any) -> None:
+    set_pin_digest(tree, pt.tree_digest(tree / ADDON))
+    assert pv_digest_findings(tree) == []
     bump_pin(tree)
     assert {"PT003", "PT004", "PT009"} <= set(rules(tree))
     opener = Opener(
@@ -682,6 +847,10 @@ def test_t12_pin_only_bump_fails_until_vendored(tree: Path, capsys: Any) -> None
     digest = pt.tree_digest(tree / ADDON)
     assert capsys.readouterr().out == f"addons.argocd.chart.digest: {digest}\n"
     assert rules(tree) == []
+    assert pv_digest_findings(tree) == ["PV008"]
+    set_pin_digest(tree, digest)
+    assert pv_digest_findings(tree) == []
+    assert rules(tree) == []
     chart = load(tree, f"{ADDON}/Chart.yaml")
     assert chart["version"] == "10.20.3"
     assert chart["dependencies"][0]["version"] == "10.20.3"
@@ -694,25 +863,47 @@ def test_t12_pin_only_bump_fails_until_vendored(tree: Path, capsys: Any) -> None
     assert f"tag: v3.6.4@{NEW_IMAGE['digest']}" in text
 
 
-def test_vendor_absolute_url_no_annotations_and_unknown_image(
-    tree: Path, capsys: Any
-) -> None:
+def test_vendor_absolute_url_no_annotations_and_non_mapping_image(tree: Path) -> None:
     bump_pin(tree)
-
-    def change(data: Any) -> None:
-        data["addons"]["argocd"]["images"].append({"name": "x/y", "tag": "1"})
-        data["addons"]["argocd"]["images"].append("junk")
-
-    edit(tree, "platform/versions.yaml", change)
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"]["images"].append("junk"),
+    )
     edit(tree, f"{ADDON}/Chart.yaml", lambda data: data.pop("annotations"))
     url = "https://github.com/argoproj/argo-helm/releases/argo-cd-10.20.3.tgz"
     opener = Opener({f"{REPO_URL}/index.yaml": index_yaml(url=url), url: NEW_BYTES})
     pt.vendor(tree, "argocd", opener)
     assert opener.urls[-1] == url
-    assert "sets no tag for x/y" in capsys.readouterr().err
     assert load(tree, f"{ADDON}/Chart.yaml")["annotations"] == {
         "vilnacrm.io/upstream-sha256": NEW_SHA
     }
+
+
+def test_vendor_unrewritten_image_fails_and_changes_nothing(
+    tree: Path, capsys: Any
+) -> None:
+    bump_pin(tree)
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"]["images"].append(
+            {"name": "x/y", "tag": "1", "digest": "sha256:" + "1" * 64}
+        ),
+    )
+    before = pt.tree_digest(tree / ADDON)
+    opener = Opener(
+        {
+            f"{REPO_URL}/index.yaml": index_yaml(),
+            f"{REPO_URL}/argo-cd-10.20.3.tgz": NEW_BYTES,
+        }
+    )
+    code = pt.main(
+        ["vendor", "--addon", "argocd", "--root", str(tree)], pt.Deps(opener=opener)
+    )
+    assert code == 3
+    assert "sets no tag for pinned image x/y" in capsys.readouterr().err
+    assert pt.tree_digest(tree / ADDON) == before
 
 
 def test_vendor_creates_charts_dir(tree: Path) -> None:
@@ -846,23 +1037,60 @@ class FakeResponse(io.BytesIO):
         self.close()
 
 
+class FakeOpener:
+    def __init__(self, result: Any) -> None:
+        self.result = result
+
+    def open(self, url: str, timeout: int) -> Any:
+        if isinstance(self.result, BaseException):
+            raise self.result
+        return self.result
+
+
 def test_https_open(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(pt.ToolError, match="non-https"):
         pt._https_open("http://x", 1)
-    monkeypatch.setattr(
-        pt.urllib.request, "urlopen", lambda url, timeout: FakeResponse(b"ok")
-    )
+
+    def use(result: Any) -> None:
+        monkeypatch.setattr(
+            pt.urllib.request, "build_opener", lambda *handlers: FakeOpener(result)
+        )
+
+    use(FakeResponse(b"ok"))
     assert pt._https_open("https://x", 1) == b"ok"
     monkeypatch.setattr(pt, "MAX_DOWNLOAD_BYTES", 1)
+    use(FakeResponse(b"ok"))
     with pytest.raises(pt.ToolError, match="exceeds"):
         pt._https_open("https://x", 1)
-
-    def fail(url: str, timeout: int) -> Any:
-        raise http.client.HTTPException("boom")
-
-    monkeypatch.setattr(pt.urllib.request, "urlopen", fail)
+    use(http.client.HTTPException("boom"))
     with pytest.raises(pt.ToolError, match="download failed"):
         pt._https_open("https://x", 1)
+
+
+def test_https_open_installs_the_https_only_redirect_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[Any] = []
+
+    def build(*handlers: Any) -> FakeOpener:
+        seen.extend(handlers)
+        return FakeOpener(FakeResponse(b"ok"))
+
+    monkeypatch.setattr(pt.urllib.request, "build_opener", build)
+    pt._https_open("https://x", 1)
+    assert seen == [pt._HttpsOnlyRedirect]
+
+
+def test_redirects_may_not_leave_https() -> None:
+    handler = pt._HttpsOnlyRedirect()
+    request = pt.urllib.request.Request("https://a/x")
+    for target in ("http://evil/x", "ftp://evil/x", "file:///etc/passwd"):
+        with pytest.raises(pt.urllib.error.URLError, match="leaves https"):
+            handler.redirect_request(request, io.BytesIO(), 302, "Found", {}, target)
+    follow = handler.redirect_request(
+        request, io.BytesIO(), 302, "Found", {}, "https://b/y"
+    )
+    assert follow.full_url == "https://b/y"
 
 
 # --------------------------------------------------------------------- CLI

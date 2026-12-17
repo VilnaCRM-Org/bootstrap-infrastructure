@@ -38,6 +38,7 @@ GOVERNANCE_PATH_GLOBS: tuple[str, ...] = (
     "/pulumi/infra/pulumi_secrets.py",
     "/pulumi/repositories.governance.json",
     "/policy/",
+    "/platform/",
     "/scripts/",
     "/Makefile",
     "/Dockerfile",

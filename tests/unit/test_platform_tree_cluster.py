@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
+import signal
 import socket
 import subprocess  # nosec B404
 import sys
@@ -23,8 +25,8 @@ from test_platform_tree_support import (
 
 SHA = "f" * 40
 PORT = 9418
-K3D_URL = f"git://host.k3d.internal:{PORT}/platform.git"
-KIND_URL = f"git://172.18.0.1:{PORT}/platform.git"
+GATEWAY = "172.18.0.1"
+K3D_URL = KIND_URL = f"git://{GATEWAY}:{PORT}/platform.git"
 ARGOCD_REF = f"{ARGOCD_IMAGE['name']}:{ARGOCD_IMAGE['tag']}@{ARGOCD_IMAGE['digest']}"
 REDIS_REF = f"{REDIS_IMAGE['name']}:{REDIS_IMAGE['tag']}@{REDIS_IMAGE['digest']}"
 
@@ -69,6 +71,7 @@ class FakeCluster:
     def __init__(self, url: str) -> None:
         self.url = url
         self.sha = SHA
+        self.served = SHA
         self.calls: list[list[str]] = []
         self.inputs: list[str | None] = []
         self.envs: list[Any] = []
@@ -76,6 +79,7 @@ class FakeCluster:
         self.overrides: dict[str, Any] = {}
         self.workloads = default_workloads()
         self.configmaps: list[Any] = []
+        self.appprojects: list[Any] = []
         self.gateways: Any = [
             {"Subnet": "fc00:f853::/64", "Gateway": "fc00:f853::1"},
             {"Subnet": "172.18.0.0/16", "Gateway": "172.18.0.1"},
@@ -106,20 +110,35 @@ class FakeCluster:
             touch(argv, "--output")
         elif argv[1:3] == ["create", "cluster"]:
             touch(argv, "--kubeconfig")
-        elif "network inspect kind" in joined:
+        elif argv[0] == "git" or "network inspect" in joined:
+            return self.respond_git(argv, joined)
+        else:
+            return self.respond_kubectl(joined)
+        return done("ok\n")
+
+    def respond_git(self, argv: list[str], joined: str) -> Any:
+        if argv[:2] == ["git", "ls-remote"]:
+            return done(f"{self.served}\tHEAD\n" if self.served else "")
+        if "network inspect" in joined:
             return done(json.dumps(self.gateways))
-        elif argv[0] == "git" and "add" in argv:
+        if "add" in argv:
             root = Path(argv[2]) / "platform/root/local.yaml"
             self.snapshot_text = root.read_text(encoding="utf-8")
         elif "rev-parse" in argv:
             return done(self.sha + "\n")
-        elif "get applications.argoproj.io -o json" in joined:
-            return done(json.dumps({"items": self.applications()}))
-        elif "get deployments,statefulsets -o json" in joined:
-            return done(json.dumps({"items": self.workloads}))
-        elif "get configmaps" in joined:
-            return done(json.dumps({"items": self.configmaps}))
-        elif "get pods -o name" in joined:
+        return done("ok\n")
+
+    def respond_kubectl(self, joined: str) -> Any:
+        items = {
+            "get applications.argoproj.io -o json": self.applications,
+            "get deployments,statefulsets -o json": lambda: self.workloads,
+            "get appprojects": lambda: self.appprojects,
+            "get configmaps": lambda: self.configmaps,
+        }
+        for needle, make in items.items():
+            if needle in joined:
+                return done(json.dumps({"items": make()}))
+        if "get pods -o name" in joined:
             return done("pod/argocd-repo-server-1\n")
         return done("ok\n")
 
@@ -152,7 +171,22 @@ class FakeCluster:
             "fixture-escape-addon": {
                 "status": {
                     "conditions": [
-                        {"type": "SyncError", "message": "kube-system not permitted"}
+                        {
+                            "type": "SyncError",
+                            "message": "kube-system not permitted in project "
+                            "addon-argocd",
+                        }
+                    ]
+                }
+            },
+            "fixture-escape-appproject": {
+                "status": {
+                    "conditions": [
+                        {
+                            "type": "SyncError",
+                            "message": "resource argoproj.io:AppProject is not "
+                            "permitted in project addon-argocd",
+                        }
                     ]
                 }
             },
@@ -235,15 +269,20 @@ class Harness:
         self.clock = Clock()
         self.port_checks: list[bool] = [False, True]
         self.spawned: list[list[str]] = []
+        self.free_hosts: list[str] = []
 
     def spawner(self, argv: Any, log: Path) -> FakeProcess:
         self.spawned.append(list(argv))
         log.write_text("daemon log\n", encoding="utf-8")
         return self.process
 
-    def port_open(self, port: int) -> bool:
-        assert port == PORT
+    def port_open(self, host: str, port: int) -> bool:
+        assert (host, port) == (GATEWAY, PORT)
         return self.port_checks.pop(0) if self.port_checks else True
+
+    def free_port(self, host: str) -> int:
+        self.free_hosts.append(host)
+        return PORT
 
     def workdir(self, name: str) -> Path:
         assert name == "ptree-test"
@@ -256,7 +295,7 @@ class Harness:
             spawner=self.spawner,
             sleep=self.clock.sleep,
             monotonic=self.clock.monotonic,
-            free_port=lambda: PORT,
+            free_port=self.free_port,
             port_open=self.port_open,
             run_name=lambda: "ptree-test",
             workdir=self.workdir,
@@ -297,6 +336,11 @@ def test_e2e_k3d_passes_and_cleans_up(k3d: Harness, capsys: Any) -> None:
     node = f"{K3D_NODE['name']}:{K3D_NODE['tag']}@{K3D_NODE['digest']}"
     create = next(call for call in fake.calls if call[1:3] == ["cluster", "create"])
     assert node in create and "--k3s-arg=--disable=traefik@server:0" in create
+    assert create[create.index("--api-port") + 1] == f"127.0.0.1:{PORT}"
+    assert k3d.free_hosts == ["127.0.0.1", GATEWAY]
+    assert "docker network inspect k3d-ptree-test" in " ".join(
+        " ".join(call) for call in fake.calls
+    )
     install = next(call for call in fake.calls if "install-tools" in call)
     assert install[-2:] == ["--only", "helm,kubectl,k3d"]
     assert K3D_URL in fake.snapshot_text and pt.CANONICAL_REPO not in fake.snapshot_text
@@ -304,9 +348,11 @@ def test_e2e_k3d_passes_and_cleans_up(k3d: Harness, capsys: Any) -> None:
     bootstrap = next(call for call in fake.calls if "bootstrap" in call)
     assert bootstrap[1:3] == ["-I", "-S"]
     applied = [text for text in fake.inputs if text and "fixture-escape" in text]
-    assert len(applied) == 3
+    assert len(applied) == 4
     assert all(K3D_URL in t and pt.CANONICAL_REPO not in t for t in applied)
     assert k3d.spawned[0][:2] == ["git", "daemon"]
+    assert f"--listen={GATEWAY}" in k3d.spawned[0]
+    assert fake.ran(f"git ls-remote {K3D_URL} HEAD") == 1
     assert_cleaned(k3d)
     assert not k3d.artifacts.exists()
     out = capsys.readouterr().out
@@ -320,6 +366,23 @@ def test_e2e_kind_uses_network_gateway(kind: Harness) -> None:
         call for call in kind.fake.calls if call[1:3] == ["create", "cluster"]
     )
     assert node in create
+    assert "--api-port" not in create
+    assert create[1:] == [
+        "create",
+        "cluster",
+        "--name",
+        "ptree-test",
+        "--image",
+        node,
+        "--kubeconfig",
+        str(kind.work / "kubeconfig"),
+        "--wait",
+        "10s",
+    ]
+    assert kind.free_hosts == [GATEWAY]
+    assert "docker network inspect kind" in " ".join(
+        " ".join(c) for c in kind.fake.calls
+    )
     assert KIND_URL in kind.fake.snapshot_text
     assert_cleaned(kind)
 
@@ -443,12 +506,52 @@ def test_fixture_configmap_created_fails(k3d: Harness, capsys: Any) -> None:
     assert "was created despite rejection" in capsys.readouterr().err
 
 
+def test_fixture_appproject_created_fails(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.appprojects = [{"metadata": {"name": "fixture-injected"}}]
+    assert k3d.run() == 1
+    assert "AppProject fixture-injected was created" in capsys.readouterr().err
+
+
+def test_appproject_case_requires_not_permitted(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.overrides["fixture-escape-appproject"] = {
+        "status": {
+            "conditions": [
+                {"type": "InvalidSpecError", "message": "bad in project addon-argocd"}
+            ]
+        }
+    }
+    assert k3d.run() == 1
+    assert "rejected without 'not permitted'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "app",
+    [
+        {"status": {"conditions": [{"type": "InvalidSpecError", "message": "beta"}]}},
+        {"status": {"conditions": [{"message": "x is not permitted in project beta"}]}},
+        {"status": {"operationState": {"message": "not permitted in project beta"}}},
+        {
+            "status": {
+                "operationState": {
+                    "syncResult": {"resources": [{"message": "not permitted, beta"}]}
+                }
+            }
+        },
+    ],
+)
+def test_rejection_must_name_the_expected_project(app: Any) -> None:
+    assert pt._rejection(app, "alpha") is None
+    assert pt._rejection(app, "beta") is not None
+
+
 def test_rejection_helper_variants() -> None:
     assert pt._rejection(None, "p") is None
+    unrelated = {"status": {"conditions": [{"type": "Other", "message": "p fine"}]}}
+    assert pt._rejection(unrelated, "p") is None
     app = {"status": {"conditions": "bad", "operationState": {"message": "x"}}}
     assert pt._rejection(app, "p") is None
-    app["status"]["operationState"]["message"] = "resource not permitted"
-    assert pt._rejection(app, "p") == "resource not permitted"
+    app["status"]["operationState"]["message"] = "resource not permitted in p"
+    assert pt._rejection(app, "p") == "resource not permitted in p"
     assert pt._app_status("a", {"status": {"conditions": "bad"}}).startswith("a: sync=")
 
 
@@ -521,7 +624,31 @@ def test_daemon_exits_during_start(k3d: Harness, capsys: Any) -> None:
 def test_daemon_never_listens(k3d: Harness, capsys: Any) -> None:
     k3d.port_checks = [False] * 1000
     assert k3d.run() == 3
-    assert f"did not listen on port {PORT}" in capsys.readouterr().err
+    assert f"did not listen on {GATEWAY}:{PORT}" in capsys.readouterr().err
+
+
+def test_daemon_dead_after_port_opens(k3d: Harness, capsys: Any) -> None:
+    """Another process owns the port while our daemon already exited."""
+    k3d.port_checks = [True]
+    k3d.process.poll_result = 1
+    assert k3d.run() == 3
+    assert "another process owns the port" in capsys.readouterr().err
+    assert k3d.fake.ran("git ls-remote") == 0
+    assert_cleaned(k3d)
+
+
+def test_daemon_serves_a_different_snapshot(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.served = "0" * 40
+    assert k3d.run() == 3
+    assert "expected the snapshot" in capsys.readouterr().err
+    assert k3d.fake.ran("platform_tree.py bootstrap") == 0
+    assert_cleaned(k3d)
+
+
+def test_daemon_serves_nothing(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.served = ""
+    assert k3d.run() == 3
+    assert "serves []" in capsys.readouterr().err
 
 
 def test_diagnostics_survive_kubectl_failures(k3d: Harness) -> None:
@@ -586,16 +713,24 @@ def bootstrap_argv(root: Path, *extra: str) -> list[str]:
     helm.write_text("", encoding="utf-8")
     kubectl.write_text("", encoding="utf-8")
     argv = ["bootstrap", "--env", "test", "--root", str(root)]
-    return [*argv, "--helm", str(helm), "--kubectl", str(kubectl), *extra]
+    argv += ["--helm", str(helm), "--kubectl", str(kubectl)]
+    return [*argv, "--kubeconfig", "/k/config", *extra]
 
 
-def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path) -> None:
+def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> None:
     root = make_tree(tmp_path / "repo")
     fake = bootstrap_fake()
-    argv = bootstrap_argv(root, "--kubeconfig", "/k/config", "--timeout", "30")
+    argv = bootstrap_argv(root, "--timeout", "30")
     assert pt.main(argv, pt.Deps(runner=fake)) == 0
     assert pt.main(argv, pt.Deps(runner=fake)) == 0
-    calls = [call[1:] for call in fake.calls[:9]]
+    assert "bootstrap: target API server ok" in capsys.readouterr().out
+    calls = [call[1:] for call in fake.calls[1:10]]
+    server = ["--kubeconfig", "/k/config", "config", "view", "--minify"]
+    assert fake.calls[0][1:] == [
+        *server,
+        "-o",
+        "jsonpath={.clusters[0].cluster.server}",
+    ]
     chart = str(root / "platform/addons/argocd")
     assert calls[0] == [
         "template",
@@ -616,17 +751,66 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path) -> None:
     assert calls[6][-2:] == ["statefulset.apps/b", "--timeout=30s"]
     assert calls[7] == [*apply, "-k", str(root / "platform/projects")]
     assert calls[8] == [*apply, "-f", str(root / "platform/root/test.yaml")]
-    assert fake.inputs[1] == pt.NAMESPACE_MANIFEST
-    assert fake.inputs[2] == "rendered: yes\n"
-    assert fake.envs[0]["HELM_CACHE_HOME"].endswith("/cache")
+    assert fake.inputs[2] == pt.NAMESPACE_MANIFEST
+    assert fake.inputs[3] == "rendered: yes\n"
+    assert fake.envs[1]["HELM_CACHE_HOME"].endswith("/cache")
     assert all("--field-manager" in c for c in fake.calls if "apply" in c)
 
 
-def test_bootstrap_without_kubeconfig_uses_environment(tmp_path: Path) -> None:
+def test_bootstrap_requires_a_kubeconfig(tmp_path: Path, capsys: Any) -> None:
     root = make_tree(tmp_path / "repo")
     fake = bootstrap_fake()
-    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
-    assert "--kubeconfig" not in fake.calls[1]
+    with pytest.raises(SystemExit) as raised:
+        pt.main(bootstrap_argv(root)[:-2], pt.Deps(runner=fake))
+    assert raised.value.code == 2
+    assert "--kubeconfig" in capsys.readouterr().err
+    assert fake.calls == []
+
+
+def test_bootstrap_without_api_server_fails(tmp_path: Path, capsys: Any) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    fake.fail["config view"] = done("\n")
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 3
+    assert "no cluster API server" in capsys.readouterr().err
+    assert fake.ran("apply") == 0
+
+
+ACCESSOR = "error: .status.conditions accessor error: <nil> is of the type <nil>"
+
+
+def test_bootstrap_retries_the_crd_wait(tmp_path: Path) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    plain = fake.respond
+    attempts: list[int] = []
+
+    def respond(argv: list[str], joined: str) -> Any:
+        if argv[3:4] == ["wait"] and not attempts:
+            attempts.append(1)
+            return done(code=1, stderr=ACCESSOR)
+        return plain(argv, joined)
+
+    fake.respond = respond  # type: ignore[method-assign]
+    clock = Clock()
+    deps = pt.Deps(runner=fake, sleep=clock.sleep, monotonic=clock.monotonic)
+    assert pt.main(bootstrap_argv(root), deps) == 0
+    assert fake.ran("wait --for=condition=Established") == 2
+    assert clock.now == pt.RETRY_SECONDS
+
+
+def test_bootstrap_crd_wait_fails_at_the_deadline(tmp_path: Path, capsys: Any) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    fake.fail["wait --for=condition=Established"] = done(code=1, stderr=ACCESSOR)
+    clock = Clock()
+    argv = bootstrap_argv(root, "--timeout", "10")
+    deps = pt.Deps(runner=fake, sleep=clock.sleep, monotonic=clock.monotonic)
+    assert pt.main(argv, deps) == 3
+    assert "accessor error" in capsys.readouterr().err
+    assert fake.ran("wait --for=condition=Established") == 6
+    assert clock.now == 10
+    assert fake.ran("apply -k") == 0
 
 
 def test_bootstrap_without_workloads_fails(tmp_path: Path, capsys: Any) -> None:
@@ -686,13 +870,13 @@ def test_real_runner_and_process_helpers(tmp_path: Path) -> None:
 
 
 def test_port_helpers() -> None:
-    port = pt._free_port()
+    port = pt._free_port("127.0.0.1")
     assert 0 < port < 65536
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.bind(("127.0.0.1", 0))
         server.listen(1)
-        assert pt._port_open(server.getsockname()[1])
-    assert not pt._port_open(port)
+        assert pt._port_open("127.0.0.1", server.getsockname()[1])
+    assert not pt._port_open("127.0.0.1", port)
 
 
 def test_run_name_and_workdir() -> None:
@@ -709,3 +893,33 @@ def test_stop_kills_a_hanging_process() -> None:
     process = FakeProcess(hang=True)
     pt._stop(process)
     assert process.terminated and process.killed
+
+
+# ----------------------------------------------------------------- signals
+
+
+def test_signal_handler_raises_system_exit() -> None:
+    with pytest.raises(SystemExit) as raised:
+        pt._on_signal(signal.SIGTERM, None)
+    assert raised.value.code == 128 + signal.SIGTERM
+
+
+def test_signals_trigger_teardown_and_handlers_are_restored(k3d: Harness) -> None:
+    before = {sig: signal.getsignal(sig) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    seen: list[Any] = []
+    inner = k3d.fake
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(signal.getsignal(signal.SIGTERM))
+        if "get" in argv and "applications.argoproj.io" in argv:
+            signal.raise_signal(signal.SIGTERM)
+        return inner(argv, **kwargs)
+
+    deps = dataclasses.replace(k3d.deps(), runner=runner)
+    argv = ["e2e", "--cluster", "k3d", "--root", str(k3d.repo), "--timeout", "10"]
+    with pytest.raises(SystemExit) as raised:
+        pt.main(argv, deps)
+    assert raised.value.code == 128 + signal.SIGTERM
+    assert seen[0] is pt._on_signal
+    assert_cleaned(k3d)
+    assert {sig: signal.getsignal(sig) for sig in before} == before

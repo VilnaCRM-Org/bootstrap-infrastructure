@@ -8,9 +8,14 @@ argo-cd:
     annotations:
       argocd.argoproj.io/sync-options: Delete=false
   global:
+    networkPolicy:
+      create: true
     image:
       repository: quay.io/argoproj/argocd
       tag: v3.6.3@sha256:f2e45010dbd6aeff01b845d212b436b2d8e7f44d90d437274906c2ab21e59e0d
+  configs:
+    cm:
+      admin.enabled: "false"
   server:
     enabled: false
   dex:

@@ -1,0 +1,23 @@
+# Negative case (d): an Application in the real add-on project addon-argocd
+# whose source is an AppProject in argocd. addon-argocd is the most privileged
+# add-on project but blacklists argoproj.io AppProject, so the sync must fail
+# with "not permitted in project" and AppProject fixture-injected must not exist.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-escape-appproject
+  namespace: argocd
+spec:
+  project: addon-argocd
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/escape-appproject
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

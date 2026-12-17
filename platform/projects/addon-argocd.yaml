@@ -1,10 +1,11 @@
 # Project of the add-on Application `argocd` (Argo CD manages itself).
-# Every add-on dir platform/addons/<dir> has its own project addon-<dir>, which
-# allows only that add-on's namespace and the cluster-scoped kinds it needs; an
-# add-on without a project is rejected at sync. Only this project may manage
-# ClusterRole/ClusterRoleBinding for Argo CD itself. Argo CD's own objects are
-# blacklisted so the add-on cannot create projects or Applications and widen
-# its own privileges.
+# addon-argocd is effectively cluster-admin: it may write ClusterRole and
+# ClusterRoleBinding and Argo CD's own CRDs, so a change to platform/addons/argocd
+# can escalate. CODEOWNERS review (@Kravalg gates /platform/) is the control;
+# admission policies (strategy 3.10) are a required follow-up. PT008 pins the
+# cluster-scoped kinds of each add-on project to a reviewed allowlist. Argo CD's
+# own objects are blacklisted so the add-on cannot create projects or
+# Applications and widen its own privileges.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
