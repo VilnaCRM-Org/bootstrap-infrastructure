@@ -26,11 +26,15 @@ RERUN_CONDITION = re.compile(
     r"github\.event_name\s*!=\s*(['\"])workflow_dispatch\1\s*\|\|\s*"
     r"github\.triggering_actor\s*==\s*github\.actor"
 )
-# The inputs context itself (not a property such as env.inputs), or github.event.inputs.
-INPUT_REFERENCE = re.compile(
-    r"(?<![\w.\-\]])inputs\b|\bgithub\s*\.\s*event\s*\.\s*inputs\b", re.IGNORECASE
+# Any `inputs` token that is not part of a longer identifier.
+INPUT_TOKEN = re.compile(r"(?<![\w\-])inputs\b", re.IGNORECASE)
+INPUT_BRACKET = re.compile(r"\[\s*'inputs'\s*\]", re.IGNORECASE)
+# Bases whose `.inputs` member is not the workflow inputs context.
+SAFE_INPUTS_BASE = re.compile(
+    r"(?:\b(?:env|vars|matrix)|\b(?:steps|needs|jobs)\s*\.\s*[\w-]+\s*\.\s*outputs)"
+    r"\s*\.\s*$",
+    re.IGNORECASE,
 )
-INPUT_BRACKET = re.compile(r"\bgithub\s*\.\s*event\s*\[\s*'inputs'\s*\]", re.IGNORECASE)
 STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
 QUOTES = "'\""
@@ -214,9 +218,15 @@ def _expressions(text: str) -> list[str]:
 
 
 def _mentions_inputs(body: str) -> bool:
-    """Return True for an inputs context reference, not a string literal."""
-    return bool(
-        INPUT_BRACKET.search(body) or INPUT_REFERENCE.search(_strip_literals(body))
+    """Return True for an inputs reference; deny by default.
+
+    `['inputs']` is treated as `.inputs`, literals are ignored, and an
+    `inputs` member is safe only on env, vars, matrix or step/job outputs.
+    """
+    text = _strip_literals(INPUT_BRACKET.sub(".inputs", body))
+    return any(
+        not SAFE_INPUTS_BASE.search(text[: match.start()])
+        for match in INPUT_TOKEN.finditer(text)
     )
 
 

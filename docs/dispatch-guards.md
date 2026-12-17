@@ -111,7 +111,9 @@ interpolated into `run:`:
   run: ./scripts/do_something.py "${REQUESTED_SHA}"
 ```
 
-The inventory script flags `${{ inputs.` and `${{ github.event.inputs.`
+The inventory script flags any reference to the inputs context (`inputs.x`,
+`github.event.inputs`, `github['event']['inputs']`, or `.inputs` on any base other than
+`env`, `vars`, `matrix` or step/job outputs)
 inside any `run:` value of a workflow that declares such inputs, and `--check`
 fails on them. Known exceptions can be listed as `workflow.yml:job` lines (files in
 `.github/workflows/`) or `repo/relative/path.yml:job` lines (staged

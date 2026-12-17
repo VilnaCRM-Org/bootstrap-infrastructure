@@ -497,6 +497,11 @@ def test_rerun_condition_in_nested_parentheses_passes(inventory: ModuleType) -> 
         "echo ${{ inputs['x'] }}",
         "echo ${{ toJSON(inputs) }}",
         "echo ${{ toJSON(github.event.inputs) }}",
+        "echo ${{ github['event']['inputs'].x }}",
+        "echo ${{ github['event'].inputs.x }}",
+        "echo ${{ (github.event).inputs.x }}",
+        "echo ${{ fromJSON(toJSON(github.event)).inputs.x }}",
+        "echo ${{ env.inputs }} ${{ inputs.x }}",
         "echo ${{ format('{0}', inputs.request) }}",
         "echo ${{ format('}}', inputs.request) }}",
         "echo ${{ format('{0}', \"}}\", INPUTS.request) }}",
@@ -523,6 +528,9 @@ def test_bracket_input_access_in_run_is_flagged(
         {"run": "echo ${{ steps.prep.outputs.inputs }}"},
         {"run": "echo ${{ matrix.inputs-list }}"},
         {"run": "echo ${{ env['inputs'] }}"},
+        {"run": "echo ${{ vars.inputs }}"},
+        {"run": "echo ${{ needs.prep.outputs.inputs }}"},
+        {"run": "echo ${{ steps.prepare-inputs.outputs.x }}"},
     ],
 )
 def test_env_and_unrelated_expressions_are_accepted(
