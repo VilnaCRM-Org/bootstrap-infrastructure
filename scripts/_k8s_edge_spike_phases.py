@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from _edge_spike_cluster import (
+from _k8s_edge_spike_cluster import (
     EDGE_NAMESPACE,
     GATEWAY_LABEL,
     TLS_FIXTURES,
@@ -30,8 +30,8 @@ from _edge_spike_cluster import (
     svclb_pods,
     wait_rollout_phase,
 )
-from _edge_spike_pins import pin_int
-from _edge_spike_probes import (
+from _k8s_edge_spike_pins import pin_int
+from _k8s_edge_spike_probes import (
     certificate_probe,
     echo_probe,
     echo_version,
@@ -41,8 +41,8 @@ from _edge_spike_probes import (
     sample_versions,
     website_version,
 )
-from _edge_spike_report import CriterionResult, result_from_cases
-from _edge_spike_tls import (
+from _k8s_edge_spike_report import CriterionResult, result_from_cases
+from _k8s_edge_spike_tls import (
     BACKEND_ORGANIZATION,
     EDGE_HOSTS,
     dns_names,
@@ -53,7 +53,7 @@ from _edge_spike_tls import (
     secret_values,
     self_signed,
 )
-from _edge_spike_verdicts import (
+from _k8s_edge_spike_verdicts import (
     FAIL,
     INCONCLUSIVE,
     PASS,

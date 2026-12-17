@@ -16,9 +16,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-import _edge_spike_cluster as cluster  # noqa: E402
-from _edge_spike_pins import PinError  # noqa: E402
-from _edge_spike_runner import (  # noqa: E402
+import _k8s_edge_spike_cluster as cluster  # noqa: E402
+from _k8s_edge_spike_pins import PinError  # noqa: E402
+from _k8s_edge_spike_runner import (  # noqa: E402
     CONTEXT_NAME,
     CommandFailed,
     CommandRefused,

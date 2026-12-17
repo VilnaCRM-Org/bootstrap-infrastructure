@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from _edge_spike_pins import manifest_path, pin_text, render_file
-from _edge_spike_runner import (
+from _k8s_edge_spike_pins import manifest_path, pin_text, render_file
+from _k8s_edge_spike_runner import (
     CLUSTER_NAME,
     K3D_API_PORT,
     K3D_CREATE_FLAGS,

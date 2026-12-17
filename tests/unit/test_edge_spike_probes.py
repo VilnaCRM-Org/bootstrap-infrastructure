@@ -10,10 +10,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-import _edge_spike_phases as phases  # noqa: E402
-import _edge_spike_probes as probes  # noqa: E402
-from _edge_spike_runner import Completed  # noqa: E402
-from _edge_spike_verdicts import (  # noqa: E402
+import _k8s_edge_spike_phases as phases  # noqa: E402
+import _k8s_edge_spike_probes as probes  # noqa: E402
+from _k8s_edge_spike_runner import Completed  # noqa: E402
+from _k8s_edge_spike_verdicts import (  # noqa: E402
     FAIL,
     FINDING,
     FINDING_CERT_DROPPED,

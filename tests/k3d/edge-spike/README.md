@@ -9,11 +9,11 @@ variable and no secret.
 ## Commands
 
 ```bash
-uv run python scripts/edge_spike.py render                 # validate pins, render every manifest
-uv run python scripts/edge_spike.py render --output-dir /tmp/edge-render
-uv run python scripts/edge_spike.py run [--replace] [--keep-cluster] \
+uv run python scripts/k8s_edge_spike.py render                 # validate pins, render every manifest
+uv run python scripts/k8s_edge_spike.py render --output-dir /tmp/edge-render
+uv run python scripts/k8s_edge_spike.py run [--replace] [--keep-cluster] \
     [--report-dir .artifacts/edge-spike] [--commit-sha <sha>]
-uv run python scripts/edge_spike.py report --report-dir .artifacts/edge-spike
+uv run python scripts/k8s_edge_spike.py report --report-dir .artifacts/edge-spike
 ```
 
 `run` needs Docker and `git`, plus `k3d`, `kubectl` and `helm` on `PATH`. It runs on the

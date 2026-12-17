@@ -28,10 +28,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from _edge_spike_cluster import Harness  # noqa: E402
-from _edge_spike_phases import Certs, make_certs  # noqa: E402
-from _edge_spike_pins import HARNESS_ROOT, load_pins  # noqa: E402
-from _edge_spike_runner import Completed, KubeTarget  # noqa: E402
+from _k8s_edge_spike_cluster import Harness  # noqa: E402
+from _k8s_edge_spike_phases import Certs, make_certs  # noqa: E402
+from _k8s_edge_spike_pins import HARNESS_ROOT, load_pins  # noqa: E402
+from _k8s_edge_spike_runner import Completed, KubeTarget  # noqa: E402
 
 EDGE_IP = "10.43.0.10"
 NODE_IP = "172.18.0.2"

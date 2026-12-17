@@ -6,16 +6,16 @@ from pathlib import Path
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "edge-spike.yml"
+WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "k8s-edge-spike.yml"
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DOCS_DIR = PROJECT_ROOT / "docs"
 ACTION_SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr", "ci-pr-unprivileged")
 EXPECTED_PATHS = [
     "tests/k3d/edge-spike/**",
-    "scripts/edge_spike.py",
-    "scripts/_edge_spike_*.py",
-    ".github/workflows/edge-spike.yml",
+    "scripts/k8s_edge_spike.py",
+    "scripts/_k8s_edge_spike_*.py",
+    ".github/workflows/k8s-edge-spike.yml",
     "Makefile",
     "pyproject.toml",
     "uv.lock",
@@ -27,7 +27,7 @@ def _workflow() -> dict:
 
 
 def _steps() -> list[dict]:
-    return _workflow()["jobs"]["edge_spike"]["steps"]
+    return _workflow()["jobs"]["k8s_edge_spike"]["steps"]
 
 
 def _step(prefix: str) -> dict:
@@ -57,13 +57,13 @@ def test_edge_spike_workflow_runs_only_on_filtered_pull_requests() -> None:
 
 def test_edge_spike_workflow_keeps_the_hardened_workflow_contract() -> None:
     workflow = _workflow()
-    job = workflow["jobs"]["edge_spike"]
+    job = workflow["jobs"]["k8s_edge_spike"]
 
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["defaults"]["run"]["shell"] == "bash"
     assert workflow["concurrency"]["cancel-in-progress"] is True
     assert "${{ github.workflow }}" in workflow["concurrency"]["group"]
-    assert list(workflow["jobs"]) == ["edge_spike"]
+    assert list(workflow["jobs"]) == ["k8s_edge_spike"]
     assert job["timeout-minutes"] == 45
     assert "permissions" not in job
     assert "environment" not in job
@@ -113,7 +113,7 @@ def test_edge_spike_workflow_installs_verified_k3d_and_uploads_report() -> None:
 
 def test_edge_spike_workflow_installs_pinned_kubectl_and_helm_strictly() -> None:
     run_text = _run_text()
-    env = _workflow()["jobs"]["edge_spike"]["env"]
+    env = _workflow()["jobs"]["k8s_edge_spike"]["env"]
 
     assert '["tools"]' in run_text and 'tools["kubectl"]' in run_text
     assert 'tools["helm"]' in run_text
@@ -135,7 +135,7 @@ def test_edge_spike_make_target_passes_a_commit_sha() -> None:
 def test_edge_spike_make_target_runs_on_host_outside_batteries() -> None:
     recipe = _recipe("test-edge-spike")
 
-    assert "uv run python scripts/edge_spike.py run" in recipe
+    assert "uv run python scripts/k8s_edge_spike.py run" in recipe
     assert "--report-dir $(EDGE_SPIKE_REPORT_DIR)" in recipe
     assert "$(COMPOSE)" not in recipe
     for target in BATTERY_TARGETS:

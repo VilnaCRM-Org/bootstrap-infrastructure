@@ -9,9 +9,9 @@ on:
   pull_request:
     paths:
       - tests/k3d/edge-spike/**
-      - scripts/edge_spike.py
-      - scripts/_edge_spike_*.py
-      - .github/workflows/edge-spike.yml
+      - scripts/k8s_edge_spike.py
+      - scripts/_k8s_edge_spike_*.py
+      - .github/workflows/k8s-edge-spike.yml
       - Makefile
       - pyproject.toml
       - uv.lock
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  edge_spike:
+  k8s_edge_spike:
     name: Edge Spike
     runs-on: ubuntu-latest
     timeout-minutes: 45

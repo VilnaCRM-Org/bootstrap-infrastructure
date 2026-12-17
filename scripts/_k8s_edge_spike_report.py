@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from _edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS, CaseResult, aggregate
+from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS, CaseResult, aggregate
 
 REPORT_JSON = "report.json"
 REPORT_MD = "report.md"

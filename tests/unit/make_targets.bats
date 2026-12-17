@@ -345,7 +345,7 @@ EOF
 @test "make test-edge-spike runs the k3d edge harness on the host" {
   run make -n test-edge-spike
   [ "$status" -eq 0 ]
-  [[ "$output" == *"uv run python scripts/edge_spike.py run --report-dir .artifacts/edge-spike"* ]]
+  [[ "$output" == *"uv run python scripts/k8s_edge_spike.py run --report-dir .artifacts/edge-spike"* ]]
   [[ "$output" == *'--commit-sha "${EDGE_SPIKE_COMMIT_SHA:-$(git rev-parse HEAD)}"'* ]]
   [[ "$output" != *"docker compose"* ]]
 }
@@ -353,8 +353,8 @@ EOF
 @test "make edge-spike helpers render manifests and recompute the report" {
   run make -n edge-spike-render edge-spike-report
   [ "$status" -eq 0 ]
-  [[ "$output" == *"uv run python scripts/edge_spike.py render"* ]]
-  [[ "$output" == *"uv run python scripts/edge_spike.py report --report-dir .artifacts/edge-spike"* ]]
+  [[ "$output" == *"uv run python scripts/k8s_edge_spike.py render"* ]]
+  [[ "$output" == *"uv run python scripts/k8s_edge_spike.py report --report-dir .artifacts/edge-spike"* ]]
   [[ "$output" != *"docker compose"* ]]
 }
 

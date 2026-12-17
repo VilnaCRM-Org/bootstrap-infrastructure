@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from _edge_spike_report import (  # noqa: E402
+from _k8s_edge_spike_report import (  # noqa: E402
     CRITERIA,
     CriterionResult,
     edge_verdict,
@@ -21,7 +21,7 @@ from _edge_spike_report import (  # noqa: E402
     results_from_document,
     write_report,
 )
-from _edge_spike_verdicts import (  # noqa: E402
+from _k8s_edge_spike_verdicts import (  # noqa: E402
     FAIL,
     FINDING,
     FINDING_CERT_DROPPED,

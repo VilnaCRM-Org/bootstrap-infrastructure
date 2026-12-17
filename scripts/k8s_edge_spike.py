@@ -18,10 +18,10 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from _edge_spike_pins import HARNESS_ROOT, load_pins, render_all
-from _edge_spike_report import rerender
-from _edge_spike_run import Dependencies, RunOptions, default_dependencies, execute
-from _edge_spike_runner import allowlisted_env
+from _k8s_edge_spike_pins import HARNESS_ROOT, load_pins, render_all
+from _k8s_edge_spike_report import rerender
+from _k8s_edge_spike_run import Dependencies, RunOptions, default_dependencies, execute
+from _k8s_edge_spike_runner import allowlisted_env
 
 DESCRIPTION = "k3d edge harness for issue #623 (S26.1): render | run | report."
 DEFAULT_REPORT_DIR = Path(".artifacts") / "edge-spike"
@@ -36,7 +36,7 @@ HARNESS_PATHS = (
     "Makefile",
     "pyproject.toml",
     "uv.lock",
-    ".github/workflows/edge-spike.yml",
+    ".github/workflows/k8s-edge-spike.yml",
     "docs/edge-spike.md",
 )
 DIRTY_STATUS = ["status", "--porcelain", "--untracked-files=all", "--", *HARNESS_PATHS]

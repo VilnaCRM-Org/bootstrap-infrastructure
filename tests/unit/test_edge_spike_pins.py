@@ -17,9 +17,9 @@ from cryptography.x509.oid import NameOID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-import _edge_spike_pins as pins_module  # noqa: E402
-import _edge_spike_tls as tls  # noqa: E402
-from _edge_spike_pins import (  # noqa: E402
+import _k8s_edge_spike_pins as pins_module  # noqa: E402
+import _k8s_edge_spike_tls as tls  # noqa: E402
+from _k8s_edge_spike_pins import (  # noqa: E402
     HARNESS_ROOT,
     RUNTIME_REDACTED,
     PinError,

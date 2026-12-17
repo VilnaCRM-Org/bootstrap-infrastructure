@@ -83,7 +83,7 @@ make edge-spike-report   # recompute the verdict of a saved report
 socket. It passes `--commit-sha` from `EDGE_SPIKE_COMMIT_SHA` or, when that is
 unset, from `git rev-parse HEAD`, and the report records whether the worktree
 was dirty (`git status --porcelain`). The report goes to `.artifacts/edge-spike` (override with
-`EDGE_SPIKE_REPORT_DIR`). Use `uv run python scripts/edge_spike.py run
+`EDGE_SPIKE_REPORT_DIR`). Use `uv run python scripts/k8s_edge_spike.py run
 --replace` to replace a leftover `edge-spike` cluster; other clusters are never
 touched.
 
@@ -96,8 +96,8 @@ heavy test runs.
 
 ## CI job
 
-`.github/workflows/edge-spike.yml` runs on pull requests that change
-`tests/k3d/edge-spike/**`, `scripts/edge_spike.py`, `scripts/_edge_spike_*.py`,
+`.github/workflows/k8s-edge-spike.yml` runs on pull requests that change
+`tests/k3d/edge-spike/**`, `scripts/k8s_edge_spike.py`, `scripts/_k8s_edge_spike_*.py`,
 the workflow itself, `Makefile`, `pyproject.toml` or `uv.lock`. It is
 informational and **not a required check**. The job:
 

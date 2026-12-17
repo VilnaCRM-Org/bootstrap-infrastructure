@@ -15,16 +15,16 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import _edge_spike_run as run_module  # noqa: E402
-import edge_spike  # noqa: E402
-from _edge_spike_report import CriterionResult  # noqa: E402
-from _edge_spike_runner import (  # noqa: E402
+import _k8s_edge_spike_run as run_module  # noqa: E402
+import k8s_edge_spike  # noqa: E402
+from _k8s_edge_spike_report import CriterionResult  # noqa: E402
+from _k8s_edge_spike_runner import (  # noqa: E402
     RunInterrupted,
     SignalGuard,
     SubprocessRunner,
     validate_argv,
 )
-from _edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS  # noqa: E402
+from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS  # noqa: E402
 from edge_spike_fakes import (  # noqa: E402
     K3D_BINARY,
     Clock,
@@ -39,7 +39,7 @@ from edge_spike_fakes import (  # noqa: E402
 
 def harness_root(tmp_path: Path) -> Path:
     """A harness tree whose versions.json matches the fake downloads."""
-    source = edge_spike.HARNESS_ROOT
+    source = k8s_edge_spike.HARNESS_ROOT
     root = tmp_path / "edge-spike"
     (root / "manifests").mkdir(parents=True)
     for path in source.joinpath("manifests").rglob("*.yaml"):
@@ -383,9 +383,9 @@ def test_exit_code_and_default_dependencies(tmp_path):
 
 
 def test_cli_render_prints_and_writes(tmp_path, capsys):
-    assert edge_spike.main(["render"], environ={}) == 0
+    assert k8s_edge_spike.main(["render"], environ={}) == 0
     assert "60-rollout.yaml: 2 documents" in capsys.readouterr().out
-    assert edge_spike.main(["render", "--output-dir", str(tmp_path / "out")]) == 0
+    assert k8s_edge_spike.main(["render", "--output-dir", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "10-gateway.yaml").is_file()
 
 
@@ -394,7 +394,7 @@ def test_cli_render_names_a_missing_pin(tmp_path, capsys):
     pins = fake_pins()
     del pins["gatewayapi_plugin"]["sha256"]
     (root / "versions.json").write_text(json.dumps(pins), encoding="utf-8")
-    assert edge_spike.main(["--root", str(root), "render"], environ={}) == 2
+    assert k8s_edge_spike.main(["--root", str(root), "render"], environ={}) == 2
     assert "missing pin: gatewayapi_plugin.sha256" in capsys.readouterr().err
 
 
@@ -409,15 +409,17 @@ def test_cli_run_and_report(tmp_path, capsys):
     root = harness_root(tmp_path)
     report = tmp_path / "report"
     argv = ["--root", str(root), "run", "--report-dir", str(report)]
-    assert edge_spike.main(argv, environ=environ, deps=world.deps) == 0
+    assert k8s_edge_spike.main(argv, environ=environ, deps=world.deps) == 0
     assert "edge verdict: pass" in capsys.readouterr().out
     saved = json.loads((report / "report.json").read_text(encoding="utf-8"))
     assert saved["metadata"]["commit_sha"] == "deadbeef"
     assert saved["metadata"]["run_url"] == "https://github.com/org/repo/actions/runs/7"
-    assert edge_spike.main(["report", "--report-dir", str(report)], environ={}) == 0
+    assert k8s_edge_spike.main(["report", "--report-dir", str(report)], environ={}) == 0
     assert "edge verdict: pass" in capsys.readouterr().out
     assert (
-        edge_spike.main(["report", "--report-dir", str(tmp_path / "none")], environ={})
+        k8s_edge_spike.main(
+            ["report", "--report-dir", str(tmp_path / "none")], environ={}
+        )
         == 2
     )
 
@@ -425,7 +427,7 @@ def test_cli_run_and_report(tmp_path, capsys):
 def fake_git(head, status):
     def git(args):
         if args[0] == "status":
-            assert args == edge_spike.DIRTY_STATUS
+            assert args == k8s_edge_spike.DIRTY_STATUS
         return head if args[0] == "rev-parse" else status
 
     return git
@@ -433,20 +435,21 @@ def fake_git(head, status):
 
 def test_run_metadata_commit_sha_and_dirty_flag():
     clean = fake_git("abc123\n", "")
-    assert edge_spike.run_metadata({}, None, clean) == {
+    assert k8s_edge_spike.run_metadata({}, None, clean) == {
         "commit_sha": "abc123",
         "dirty": False,
     }
     dirty = fake_git("abc123\n", " M Makefile\n")
-    assert edge_spike.run_metadata({"GITHUB_SHA": "x"}, "y", dirty) == {
+    assert k8s_edge_spike.run_metadata({"GITHUB_SHA": "x"}, "y", dirty) == {
         "commit_sha": "y",
         "dirty": True,
     }
     assert (
-        edge_spike.run_metadata({"GITHUB_SHA": "x"}, None, dirty)["commit_sha"] == "x"
+        k8s_edge_spike.run_metadata({"GITHUB_SHA": "x"}, None, dirty)["commit_sha"]
+        == "x"
     )
     no_git = fake_git(None, None)
-    assert edge_spike.run_metadata({}, None, no_git) == {
+    assert k8s_edge_spike.run_metadata({}, None, no_git) == {
         "commit_sha": "unknown",
         "dirty": None,
     }
@@ -459,41 +462,41 @@ def test_run_git_runs_only_git_without_a_shell(monkeypatch):
         seen.update(kwargs, argv=argv)
         return subprocess.CompletedProcess(argv, 0, " M x\n", "")
 
-    monkeypatch.setattr(edge_spike.subprocess, "run", fake_run)
+    monkeypatch.setattr(k8s_edge_spike.subprocess, "run", fake_run)
     environ = {"PATH": "/bin", "HOME": "/h", "GIT_DIR": "/x", "AWS_PROFILE": "p"}
-    assert edge_spike.run_git(["status", "--porcelain"], environ) == " M x\n"
+    assert k8s_edge_spike.run_git(["status", "--porcelain"], environ) == " M x\n"
     assert seen["argv"] == ["git", "--no-optional-locks", "status", "--porcelain"]
-    assert seen["shell"] is False and seen["cwd"] == edge_spike.REPO_ROOT
+    assert seen["shell"] is False and seen["cwd"] == k8s_edge_spike.REPO_ROOT
     assert seen["env"] == {"PATH": "/bin", "HOME": "/h"}
     monkeypatch.setenv("GIT_INDEX_FILE", "/tmp/other-index")
-    edge_spike.run_git(["rev-parse", "HEAD"])
+    k8s_edge_spike.run_git(["rev-parse", "HEAD"])
     assert "GIT_INDEX_FILE" not in seen["env"] and "PATH" in seen["env"]
 
     def failing(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 128, "", "not a repo")
 
-    monkeypatch.setattr(edge_spike.subprocess, "run", failing)
-    assert edge_spike.run_git(["rev-parse", "HEAD"]) is None
+    monkeypatch.setattr(k8s_edge_spike.subprocess, "run", failing)
+    assert k8s_edge_spike.run_git(["rev-parse", "HEAD"]) is None
 
     def missing(argv, **kwargs):
         raise FileNotFoundError("git")
 
-    monkeypatch.setattr(edge_spike.subprocess, "run", missing)
-    assert edge_spike.run_git(["rev-parse", "HEAD"]) is None
+    monkeypatch.setattr(k8s_edge_spike.subprocess, "run", missing)
+    assert k8s_edge_spike.run_git(["rev-parse", "HEAD"]) is None
 
 
 def test_real_git_reports_the_checkout_head():
-    head = edge_spike.run_git(["rev-parse", "HEAD"])
+    head = k8s_edge_spike.run_git(["rev-parse", "HEAD"])
     assert head is not None and len(head.strip()) == 40
-    assert edge_spike.run_git(list(edge_spike.DIRTY_STATUS)) is not None
+    assert k8s_edge_spike.run_git(list(k8s_edge_spike.DIRTY_STATUS)) is not None
 
 
 def test_dirty_status_ignores_untracked_files_and_non_harness_paths():
-    status = edge_spike.DIRTY_STATUS
+    status = k8s_edge_spike.DIRTY_STATUS
     assert status[:3] == ["status", "--porcelain", "--untracked-files=all"]
     paths = status[status.index("--") + 1 :]
     assert "scripts" in paths and "tests/k3d" in paths and "uv.lock" in paths
-    assert ".github/workflows/edge-spike.yml" in paths and "." not in paths
+    assert ".github/workflows/k8s-edge-spike.yml" in paths and "." not in paths
 
 
 def test_cli_uses_default_dependencies_when_none_are_given(tmp_path, monkeypatch):
@@ -503,8 +506,8 @@ def test_cli_uses_default_dependencies_when_none_are_given(tmp_path, monkeypatch
         captured["deps"] = deps
         return {"edge_verdict": "inconclusive"}, 1
 
-    monkeypatch.setattr(edge_spike, "execute", fake_execute)
-    assert edge_spike.main(["run", "--report-dir", str(tmp_path)], environ={}) == 1
+    monkeypatch.setattr(k8s_edge_spike, "execute", fake_execute)
+    assert k8s_edge_spike.main(["run", "--report-dir", str(tmp_path)], environ={}) == 1
     assert isinstance(captured["deps"], run_module.Dependencies)
 
 
@@ -515,16 +518,16 @@ def test_cli_reads_strict_tools_from_the_environment(tmp_path, monkeypatch):
         seen.append(run_options.strict_tools)
         return {"edge_verdict": "inconclusive"}, 2
 
-    monkeypatch.setattr(edge_spike, "execute", fake_execute)
+    monkeypatch.setattr(k8s_edge_spike, "execute", fake_execute)
     argv = ["run", "--report-dir", str(tmp_path)]
-    assert edge_spike.main(argv, environ={"EDGE_SPIKE_STRICT_TOOLS": "1"}) == 2
-    assert edge_spike.main(argv, environ={"EDGE_SPIKE_STRICT_TOOLS": "0"}) == 2
+    assert k8s_edge_spike.main(argv, environ={"EDGE_SPIKE_STRICT_TOOLS": "1"}) == 2
+    assert k8s_edge_spike.main(argv, environ={"EDGE_SPIKE_STRICT_TOOLS": "0"}) == 2
     assert seen == [True, False]
 
 
 def test_module_entrypoint(monkeypatch, capsys):
-    monkeypatch.setattr(sys, "argv", ["edge_spike.py", "render"])
+    monkeypatch.setattr(sys, "argv", ["k8s_edge_spike.py", "render"])
     with pytest.raises(SystemExit) as raised:
-        runpy.run_path(str(SCRIPTS / "edge_spike.py"), run_name="__main__")
+        runpy.run_path(str(SCRIPTS / "k8s_edge_spike.py"), run_name="__main__")
     assert raised.value.code == 0
     assert "documents" in capsys.readouterr().out

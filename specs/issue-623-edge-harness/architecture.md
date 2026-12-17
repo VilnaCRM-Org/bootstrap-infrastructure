@@ -18,17 +18,17 @@ tests/k3d/edge-spike/
     80-gateway-params.yaml Gateway parameters (ClusterIP switch), PDB, replicas
     90-tls-fixtures.yaml   Terminate listener Secret fixtures (valid, rotated, malformed)
     95-backend-netpol.yaml backend NetworkPolicies (edge namespace only)
-scripts/edge_spike.py      CLI: render | run | report   (thin, argparse)
-scripts/_edge_spike_*.py   pure logic + runner (names registered in pyproject deptry list)
+scripts/k8s_edge_spike.py      CLI: render | run | report   (thin, argparse)
+scripts/_k8s_edge_spike_*.py   pure logic + runner (names registered in pyproject deptry list)
 tests/unit/test_edge_spike*.py   100% coverage, fake runner, no cluster
-.github/workflows/edge-spike.yml  new workflow, PR path filter, no AWS
+.github/workflows/k8s-edge-spike.yml  new workflow, PR path filter, no AWS
 Makefile: test-edge-spike, edge-spike-report
 docs/edge-spike.md
 ```
 
 ## Data flow
 
-1. `edge_spike run` loads `versions.json`, creates the k3d cluster `edge-spike` (`k3d cluster create --kubeconfig-update-default=false --kubeconfig-switch-context=false`, one server, no traefik; kubeconfig written to a temp file; fails if the cluster exists unless `--replace`; other clusters are never touched), installs charts with `helm` and manifests with `kubectl`, waiting on conditions.
+1. `k8s_edge_spike run` loads `versions.json`, creates the k3d cluster `edge-spike` (`k3d cluster create --kubeconfig-update-default=false --kubeconfig-switch-context=false`, one server, no traefik; kubeconfig written to a temp file; fails if the cluster exists unless `--replace`; other clusters are never touched), installs charts with `helm` and manifests with `kubectl`, waiting on conditions.
 2. Probes are executed in-cluster by short-lived pods (`kubectl run`/`exec` of a pinned curl image) in the namespace that matches the actor: `cloudflared` (tunnel stand-in), `other` (attacker). The helper reads the echo backend response (JSON with the headers it saw) and decides.
 3. Weight probing: while the Rollout is paused at each step, the helper reads the HTTPRoute weights and sends N requests; counts per `version` field are compared against the step with a binomial tolerance (for N=200 and p in {0.25,0.5}: within 3 sigma, that is 32..68 and 79..121 responses, so the bands do not overlap; for 100, exact).
 4. Results go to a `Report` dataclass, serialised to JSON and Markdown; derived verdict over blocking criteria with precedence `fail` > `inconclusive` > `pass`; non-blocking results never change it.

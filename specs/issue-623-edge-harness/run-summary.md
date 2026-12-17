@@ -25,7 +25,7 @@ f07220df30d87484984492378e9950b0527a21ddc766e80cdf82a35410943156  prd.md
 
 ### Implement record
 - Implementer: `devops-sdlc:infrastructure-implementer` (Sonnet) twice, under the caller's recorded attestation (worktree, SHA 94ab8123…, assigned paths, allowed argv). BMALPH/Ralph (`bmalph implement/run`) was NOT launched: it would create `_bmad/` and `.ralph/` state that AGENTS.md forbids committing, and the loop cannot safely drive k3d/Docker on the shared 4-core host. Recorded deviation; the parent (caller) delegated stories directly.
-- Files: tests/k3d/edge-spike/**, scripts/edge_spike.py, scripts/_edge_spike_*.py, tests/unit/{edge_spike_fakes,test_edge_spike_*}.py, tests/pulumi/test_edge_spike_workflow.py, .github/workflows/edge-spike.yml, docs/edge-spike.md, small additive edits to Makefile, pyproject.toml, docs/README.md, docs/testing.md, tests/unit/make_targets.bats, tests/pulumi/test_quality_contracts.py, scripts/deployment_scopes.py (+test: classifies the new files as validation-only, required by the scope check).
+- Files: tests/k3d/edge-spike/**, scripts/k8s_edge_spike.py, scripts/_k8s_edge_spike_*.py, tests/unit/{edge_spike_fakes,test_edge_spike_*}.py, tests/pulumi/test_edge_spike_workflow.py, .github/workflows/k8s-edge-spike.yml, docs/edge-spike.md, small additive edits to Makefile, pyproject.toml, docs/README.md, docs/testing.md, tests/unit/make_targets.bats, tests/pulumi/test_quality_contracts.py, scripts/deployment_scopes.py (+test: classifies the new files as validation-only, required by the scope check).
 - Tests: host `pytest tests/unit` with `--cov=./scripts --cov=./pulumi --cov-branch`: 6431 passed, 1 failed, coverage TOTAL 100% (16030 stmts, 4020 branches, 0 miss). The failure `test_well_architected_evidence_data::test_selected_question_data_is_consistent_without_claiming_acceptance` is date-based (framework verification older than 30 days) and unrelated to this change.
 
 | review | FAILED (loop-back) | review 1/5, key ["issue-623","review","caller","target-1","<no-environment>"] | audit REFUTED, fr-nfr CHANGES REQUIRED, security PASS (minor) |
@@ -44,6 +44,10 @@ f07220df30d87484984492378e9950b0527a21ddc766e80cdf82a35410943156  prd.md
 QA weak spots, accepted as non-blocking: H4 evidence lists two summary lines, not each forged header variant (exercised in the helper, unit-tested); H2 abort evidence does not print the HTTPRoute canary weight (checked in the verdict logic); H7a evidence embeds raw response bytes (pod name and cluster IP only).
 
 Automation inventory (frozen before execution; each row one operation task): plan, implement, review, qa and finish-pr stages of this repository/target-1/no-environment, plus live harness run. Denominator 6, numerator 5 completed end to end with observed evidence at this point; finish-pr pending.
+
+## Naming and scope dependency (attempt 4)
+
+The harness modules, the CLI and the workflow file use the `k8s_edge_spike` naming (`scripts/k8s_edge_spike.py`, `scripts/_k8s_edge_spike_*.py`, `.github/workflows/k8s-edge-spike.yml`); the workflow display name `Edge Spike (k3d)`, the make targets and `tests/k3d/edge-spike/` are unchanged. `scripts/deployment_scopes.py` and its test are reverted to `main`: PR #779 owns the scope mapping, and the scope check for the new names is covered by #779's k8s class. #780 therefore depends on #779 merging first; this change adds no harness paths to `VALIDATION_ONLY_FILES`.
 
 ## Plugin provenance
 

@@ -2,7 +2,7 @@
 
 Every probe runs ``curl`` (or busybox ``nc`` for PROXY v2) inside the probe pod
 of the actor namespace: ``cloudflared`` is the tunnel stand-in, ``other`` the
-attacker. Probe output is parsed here; verdicts live in ``_edge_spike_verdicts``.
+attacker. Probe output is parsed here; verdicts live in ``_k8s_edge_spike_verdicts``.
 """
 
 from __future__ import annotations
@@ -16,11 +16,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from _edge_spike_cluster import Harness
-from _edge_spike_pins import pin_int
-from _edge_spike_runner import Completed
-from _edge_spike_tls import first_certificate
-from _edge_spike_verdicts import Outcome
+from _k8s_edge_spike_cluster import Harness
+from _k8s_edge_spike_pins import pin_int
+from _k8s_edge_spike_runner import Completed
+from _k8s_edge_spike_tls import first_certificate
+from _k8s_edge_spike_verdicts import Outcome
 from cryptography import x509
 
 PROBE_POD = "probe"

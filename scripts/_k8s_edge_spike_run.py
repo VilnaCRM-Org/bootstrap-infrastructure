@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from _edge_spike_cluster import (
+from _k8s_edge_spike_cluster import (
     Harness,
     check_k3d,
     client_mismatches,
@@ -38,22 +38,22 @@ from _edge_spike_cluster import (
     prepare_cluster,
     write_private,
 )
-from _edge_spike_phases import PHASES, Certs, Phase, PhaseState, make_certs
-from _edge_spike_pins import load_pins, render_all
-from _edge_spike_report import (
+from _k8s_edge_spike_phases import PHASES, Certs, Phase, PhaseState, make_certs
+from _k8s_edge_spike_pins import load_pins, render_all
+from _k8s_edge_spike_report import (
     CriterionResult,
     report_document,
     write_report,
 )
-from _edge_spike_runner import (
+from _k8s_edge_spike_runner import (
     KubeTarget,
     RunInterrupted,
     Runner,
     SignalGuard,
     SubprocessRunner,
 )
-from _edge_spike_tls import secret_values
-from _edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS, worst
+from _k8s_edge_spike_tls import secret_values
+from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS, worst
 
 CLEAN_TEARDOWN = (
     "cluster deleted",
