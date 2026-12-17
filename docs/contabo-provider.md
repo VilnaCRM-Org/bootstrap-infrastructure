@@ -166,8 +166,10 @@ the owner on a monthly term. No second server is ordered for either.
    `main-2` and `main-3`. The `rehearsal` preview must show `import` for
    `rehearsal-1` and no `create` at all (the `rehearsal` create cap is 0).
    The guard refuses a `create` in place of an import, a `create` whose name
-   matches a live server, more creates than allowed, and any delete or
-   replace.
+   matches a live server, more creates than allowed, any delete or replace,
+   any step for a resource type outside the Instance/Firewall/Pulumi-stack/
+   provider allowlist, and a non-empty `existingInstanceId` on an Instance
+   step: servers are adopted only through the committed `importId`.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
    a maintainer other than @Kravalg. @Kravalg then approves the environment
    twice, once for `apply-plan` (re-preview and saved plan) and once for
@@ -244,7 +246,9 @@ on every `pulumi preview` and `pulumi up`.
   for `apply-plan` and one for `apply-run`. `apply-plan`, before any secret,
   checks the environment (required reviewer @Kravalg only,
   `prevent_self_review` true, admin bypass off) and that the PR is still open
-  at the previewed head, then re-previews and saves the plan. `apply-guard`
+  at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
+  re-preview summary and digest to the PR before the second approval is
+  requested, so the approver sees what will be applied. `apply-guard`
   requires the previewed digest. `apply-run` re-verifies the encrypted
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
   plan. Its GitHub token is mapped on the artifact download step only.
