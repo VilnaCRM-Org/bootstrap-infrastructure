@@ -1,0 +1,42 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "dependencyDashboard": true,
+  "minimumReleaseAge": "14 days",
+  "internalChecksFilter": "strict",
+  "automerge": false,
+  "prConcurrentLimit": 5,
+  "labels": ["dependencies", "platform"],
+  "semanticCommits": "disabled",
+  "commitMessagePrefix": "deps(platform):",
+  "timezone": "UTC",
+  "schedule": ["before 6am on monday"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^platform/versions\\.yaml$/"],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*# renovate: datasource=(?<datasource>helm)(?: registryUrl=(?<registryUrl>\\S+))? depName=(?<depName>\\S+) addon=(?<depType>\\S+)[ \\t]*\\n[ \\t]*version:[ \\t]*[\"']?(?<currentValue>[^\\s\"']+)[\"']?"
+      ],
+      "versioningTemplate": "helm"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^platform/versions\\.yaml$/"],
+      "matchStrings": [
+        "(?:^|\\n)[ \\t]*# renovate: datasource=(?<datasource>docker) depName=(?<depName>\\S+) addon=(?<depType>\\S+)[ \\t]*\\n[ \\t]*tag:[ \\t]*[\"']?(?<currentValue>[^\\s\"']+)[\"']?[ \\t]*\\n[ \\t]*digest:[ \\t]*[\"']?(?<currentDigest>sha256:[0-9a-f]{64})[\"']?"
+      ],
+      "versioningTemplate": "semver-coerced"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["custom.regex"],
+      "separateMajorMinor": false,
+      "separateMultipleMajor": false,
+      "separateMinorPatch": false,
+      "ignoreUnstable": true,
+      "pinDigests": true
+    }
+  ]
+}

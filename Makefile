@@ -211,6 +211,12 @@ test-policy: ## Execute Pulumi policy-pack tests and guardrail coverage.
 test-crossguard: ## Alias for the Pulumi CrossGuard policy-pack suite.
 	$(MAKE) test-policy
 
+.PHONY: test-platform-versions
+test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py ci \
+		--repo-root . --output-dir .artifacts/platform-versions \
+		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi policy scripts tests
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi policy scripts tests
