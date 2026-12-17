@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from _k8s_edge_spike_pins import manifest_path, pin_text, render_file
+from _k8s_edge_spike_pins import manifest_path, pin_text, render_file, render_values
 from _k8s_edge_spike_runner import (
     CLUSTER_NAME,
     K3D_API_PORT,
@@ -30,17 +30,14 @@ from _k8s_edge_spike_runner import (
     kubectl_argv,
 )
 
-GATEWAY_LABEL = "gateway.networking.k8s.io/gateway-name=edge"
+EDGE_SELECTOR = "app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik"
 EDGE_NAMESPACE = "edge"
 BASE_MANIFESTS = (
-    "00-namespaces.yaml",
     "90-tls-fixtures.yaml",
-    "80-gateway-params.yaml",
     "20-backends.yaml",
     "10-gateway.yaml",
     "25-probe-pods.yaml",
     "30-routes.yaml",
-    "40-policy.yaml",
     "60-rollout.yaml",
 )
 TLS_FIXTURES = "90-tls-fixtures.yaml"
@@ -325,14 +322,20 @@ def install_gateway_api(h: Harness) -> None:
 
 
 def pull_chart(h: Harness, key: str) -> Path:
-    """helm pull a chart into the run directory and verify its sha256."""
+    """helm pull a chart from its classic Helm repository, sha256 verified.
+
+    No ``helm repo add`` is used: ``--repo`` fetches straight from the
+    repository index, so the user's Helm config is never written.
+    """
     destination = h.workdir / "charts" / key.rsplit(".", 1)[-1]
     destination.mkdir(parents=True, exist_ok=True)
     h.helm(
         "pull",
-        pin_text(h.pins, f"{key}.ref"),
+        pin_text(h.pins, f"{key}.name"),
+        "--repo",
+        pin_text(h.pins, f"{key}.repo"),
         "--version",
-        pin_text(h.pins, "agentgateway.version"),
+        pin_text(h.pins, f"{key}.version"),
         "--destination",
         str(destination),
     )
@@ -345,27 +348,30 @@ def pull_chart(h: Harness, key: str) -> Path:
     return archives[0]
 
 
-def install_agentgateway(h: Harness) -> None:
-    """Install the pinned agentgateway CRD and controller charts."""
-    namespace = pin_text(h.pins, "agentgateway.namespace")
-    for release, key in (
-        ("agentgateway-crds", "agentgateway.crds_chart"),
-        ("agentgateway", "agentgateway.chart"),
-    ):
-        chart = pull_chart(h, key)
-        h.helm(
-            "upgrade",
-            "--install",
-            release,
-            str(chart),
-            "--namespace",
-            namespace,
-            "--create-namespace",
-            "--wait",
-            "--timeout",
-            "5m",
-        )
-    gateway_class = pin_text(h.pins, "agentgateway.gateway_class")
+def install_traefik(h: Harness) -> None:
+    """Install the pinned Traefik chart with the rendered base values."""
+    chart = pull_chart(h, "traefik.chart")
+    values_dir = h.workdir / "values"
+    values_dir.mkdir(parents=True, exist_ok=True)
+    base_values = values_dir / "traefik-base.yaml"
+    base_values.write_text(
+        render_values(h.root, h.pins, "traefik-base.yaml", None), encoding="utf-8"
+    )
+    h.helm(
+        "upgrade",
+        "--install",
+        pin_text(h.pins, "traefik.release"),
+        str(chart),
+        "--namespace",
+        pin_text(h.pins, "traefik.namespace"),
+        "--values",
+        str(base_values),
+        "--reset-values",
+        "--wait",
+        "--timeout",
+        "5m",
+    )
+    gateway_class = pin_text(h.pins, "traefik.gateway_class")
     h.kubectl(
         "wait",
         "--for=condition=Accepted",
@@ -428,8 +434,16 @@ def deploy_base(h: Harness, tls_runtime: Mapping[str, str]) -> None:
         "-n",
         EDGE_NAMESPACE,
         "wait",
-        "--for=condition=Programmed",
+        "--for=condition=Accepted",
         "gateway/edge",
+        "--timeout=300s",
+    )
+    h.kubectl(
+        "-n",
+        EDGE_NAMESPACE,
+        "rollout",
+        "status",
+        f"deployment/{pin_text(h.pins, 'traefik.release')}",
         "--timeout=300s",
     )
     for namespace in ("cloudflared", "other"):
@@ -452,19 +466,50 @@ def deploy_base(h: Harness, tls_runtime: Mapping[str, str]) -> None:
 
 
 def edge_service(h: Harness) -> dict[str, Any]:
-    """The Service generated for the edge Gateway."""
-    items = h.get_json("-n", EDGE_NAMESPACE, "svc", "-l", GATEWAY_LABEL)["items"]
+    """The Service of the Traefik release serving the edge Gateway."""
+    items = h.get_json("-n", EDGE_NAMESPACE, "svc", "-l", EDGE_SELECTOR)["items"]
     if not items:
         raise WaitTimeout("no Service generated for gateway edge")
     return items[0]
 
 
 def edge_deployment(h: Harness) -> dict[str, Any]:
-    """The proxy Deployment generated for the edge Gateway."""
-    items = h.get_json("-n", EDGE_NAMESPACE, "deployment", "-l", GATEWAY_LABEL)["items"]
+    """The Traefik Deployment serving the edge Gateway."""
+    items = h.get_json("-n", EDGE_NAMESPACE, "deployment", "-l", EDGE_SELECTOR)["items"]
     if not items:
         raise WaitTimeout("no Deployment generated for gateway edge")
     return items[0]
+
+
+def pod_ip(h: Harness, namespace: str, name: str) -> str:
+    """``status.podIP`` of one pod; raises a clear error when it is missing."""
+    pod = h.get_json("-n", namespace, f"pod/{name}")
+    address = pod.get("status", {}).get("podIP")
+    if not address:
+        raise WaitTimeout(f"pod {namespace}/{name} has no podIP")
+    return str(address)
+
+
+def edge_image_ids(h: Harness) -> list[str]:
+    """``imageID`` of every running Traefik proxy container."""
+    ids = []
+    for pod in edge_pods(h):
+        for status in pod.get("status", {}).get("containerStatuses", []):
+            image_id = status.get("imageID")
+            if image_id:
+                ids.append(str(image_id))
+    return ids
+
+
+def gateway_conditions(h: Harness) -> list[dict[str, Any]]:
+    """Gateway and per-listener conditions of ``gateway/edge`` (Programmed included)."""
+    gateway = h.get_json("-n", EDGE_NAMESPACE, "gateway/edge")
+    status = gateway.get("status", {})
+    conditions = list(status.get("conditions", []))
+    for listener in status.get("listeners", []):
+        for condition in listener.get("conditions", []):
+            conditions.append({**condition, "listener": listener.get("name")})
+    return conditions
 
 
 def svclb_pods(h: Harness) -> tuple[int, int]:
@@ -483,8 +528,8 @@ def pod_ready(pod: Mapping[str, Any]) -> bool:
 
 
 def edge_pods(h: Harness) -> list[dict[str, Any]]:
-    """The proxy pods of the edge Gateway."""
-    return list(h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", GATEWAY_LABEL)["items"])
+    """The Traefik proxy pods serving the edge Gateway."""
+    return list(h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", EDGE_SELECTOR)["items"])
 
 
 def pending_edge_pods(h: Harness) -> int:

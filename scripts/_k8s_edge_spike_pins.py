@@ -30,8 +30,10 @@ DIGEST_PIN_KEYS = (
     "images.website",
     "images.tls_backend",
 )
-IMAGE_PIN_KEYS = ("cluster.k3s_image", *DIGEST_PIN_KEYS)
+IMAGE_PIN_KEYS = ("cluster.k3s_image", "traefik.image", *DIGEST_PIN_KEYS)
 IMAGE_DIGEST = re.compile(r"^[^@\s]+:[^@:/\s]+@sha256:[0-9a-f]{64}$")
+STANDALONE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+PARAMETERS_REF_ERROR = "parametersRef is not supported by Traefik"
 
 
 class PinError(ValueError):
@@ -106,6 +108,9 @@ def check_pinned_images(pins: Mapping[str, Any]) -> None:
     for key in DIGEST_PIN_KEYS:
         if not IMAGE_DIGEST.match(pin_text(pins, key)):
             raise PinError(f"{key}: image must be pinned as <tag>@sha256:<digest>")
+    digest = pin_text(pins, "traefik.image_digest")
+    if not STANDALONE_DIGEST.match(digest):
+        raise PinError("traefik.image_digest: must be sha256:<64 hex characters>")
 
 
 def substitute(
@@ -163,6 +168,18 @@ def image_references(node: Any) -> list[str]:
     return found
 
 
+def assert_no_parameters_ref(document: Mapping[str, Any], source: str) -> None:
+    """Refuse a Gateway that still carries ``spec.infrastructure.parametersRef``."""
+    if document.get("kind") != "Gateway":
+        return
+    spec = document.get("spec")
+    if not isinstance(spec, Mapping):
+        return
+    infrastructure = spec.get("infrastructure")
+    if isinstance(infrastructure, Mapping) and "parametersRef" in infrastructure:
+        raise PinError(f"{source}: {PARAMETERS_REF_ERROR}")
+
+
 def render_file(
     path: Path, pins: Mapping[str, Any], runtime: Mapping[str, str] | None
 ) -> RenderedManifest:
@@ -170,6 +187,7 @@ def render_file(
     text = substitute(path.read_text(encoding="utf-8"), pins, runtime)
     documents = parse_documents(text, path.name)
     for document in documents:
+        assert_no_parameters_ref(document, path.name)
         for reference in image_references(document):
             assert_image_pinned(reference, path.name)
     return RenderedManifest(path.name, text, documents)
@@ -214,3 +232,38 @@ def render_all(
     check_pinned_images(pins)
     policy_variant_path(root, pins)
     return [render_file(path, pins, runtime) for path in template_paths(root)]
+
+
+def values_paths(root: Path) -> list[Path]:
+    """Every committed Helm values file, base plus overlays."""
+    values_dir = root / "values"
+    paths = sorted(values_dir.glob("*.yaml"))
+    paths += sorted((values_dir / "overlays").glob("*.yaml"))
+    if not paths:
+        raise PinError(f"no values files under {values_dir}")
+    return paths
+
+
+def render_values(
+    root: Path, pins: Mapping[str, Any], name: str, runtime: Mapping[str, str] | None
+) -> str:
+    """Render one Helm values file under ``values/`` as plain text.
+
+    ``name`` is relative to ``values/`` (for example ``traefik-base.yaml`` or
+    ``overlays/loadbalancer.yaml``). The rendered text must parse as a YAML
+    mapping; a values file has no ``apiVersion``/``kind``, so it cannot go
+    through ``parse_documents``.
+    """
+    path = root / "values" / name
+    if not path.is_file():
+        raise PinError(f"values file not found: {name}")
+    text = substitute(path.read_text(encoding="utf-8"), pins, runtime)
+    try:
+        parsed = yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise PinError(f"{name}: invalid YAML: {error}") from error
+    if not isinstance(parsed, Mapping):
+        raise PinError(f"{name}: values file must be a YAML mapping")
+    for reference in image_references(parsed):
+        assert_image_pinned(reference, name)
+    return text

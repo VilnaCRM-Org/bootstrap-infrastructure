@@ -37,11 +37,15 @@ from _k8s_edge_spike_runner import Completed, KubeTarget  # noqa: E402
 EDGE_IP = "10.43.0.10"
 NODE_IP = "172.18.0.2"
 FETCHED = {"gateway": b"kind: List\n", "argo": b"kind: List\n"}
-CHARTS = {"crds_chart": b"crds-chart", "chart": b"chart"}
+CHARTS = {"traefik_chart": b"traefik-chart"}
 K3D_BINARY = b"k3d-binary"
 KUBECTL_VERSION = "v1.32.13"
 HELM_VERSION = "v4.3.3+g0123456"
 WHOAMI_IMAGE = "docker.io/traefik/whoami:v1.12.0"
+TRAEFIK_IMAGE_ID = (
+    "docker.io/traefik:v3.8.3"
+    "@sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4"
+)
 LB_PARAMS = {"edge-loadbalancer", "edge-lb-local"}
 Response = tuple[int, str, str]
 Handler = Callable[[list[str], str | None], Response]
@@ -68,8 +72,7 @@ def fake_pins() -> dict[str, Any]:
     pins["gateway_api"]["sha256"] = sha(FETCHED["gateway"])
     pins["gateway_api"]["experimental_sha256"] = sha(FETCHED["gateway"])
     pins["argo_rollouts"]["sha256"] = sha(FETCHED["argo"])
-    pins["agentgateway"]["crds_chart"]["sha256"] = sha(CHARTS["crds_chart"])
-    pins["agentgateway"]["chart"]["sha256"] = sha(CHARTS["chart"])
+    pins["traefik"]["chart"]["sha256"] = sha(CHARTS["traefik_chart"])
     pins["tools"]["k3d"]["sha256"] = sha(K3D_BINARY)
     return pins
 
@@ -284,8 +287,7 @@ class ClusterSim:
     def helm(self, args: list[str]) -> Response:
         if args[0] == "pull":
             destination = Path(args[args.index("--destination") + 1])
-            key = "crds_chart" if args[1].endswith("-crds") else "chart"
-            (destination / f"{key}.tgz").write_bytes(CHARTS[key])
+            (destination / "traefik.tgz").write_bytes(CHARTS["traefik_chart"])
             return ok()
         if args[0] == "version":
             return ok(f"{HELM_VERSION}\n")
@@ -414,8 +416,13 @@ class ClusterSim:
             ports = [{**port, "hostPort": port["containerPort"]} for port in ports]
         pod = {
             "metadata": {"uid": "u1"},
-            "spec": {"containers": [{"name": "agentgateway", "ports": ports}]},
-            "status": {"phase": phase, "containerStatuses": [{"restartCount": 0}]},
+            "spec": {"containers": [{"name": "traefik", "ports": ports}]},
+            "status": {
+                "phase": phase,
+                "containerStatuses": [
+                    {"restartCount": 0, "imageID": TRAEFIK_IMAGE_ID}
+                ],
+            },
         }
         return {"items": [pod]}
 
@@ -433,7 +440,9 @@ class ClusterSim:
         if resource == "pods":
             return self.edge_pods()
         if resource == "deployment":
-            return {"items": [{"metadata": {"name": "edge"}, "spec": {"replicas": 2}}]}
+            return {
+                "items": [{"metadata": {"name": "traefik"}, "spec": {"replicas": 2}}]
+            }
         if resource == "pdb":
             return {"items": [{"spec": {"minAvailable": 1}}]}
         if resource == "gateway/edge":
@@ -546,10 +555,23 @@ class ClusterSim:
 
 def all_pods() -> dict[str, Any]:
     """``kubectl get pods -A``: containerd may report a bare image ID as image."""
-    spec = {"containers": [{"name": "whoami", "image": WHOAMI_IMAGE}]}
-    status = {"name": "whoami", "image": "sha256:0123", "imageID": "sha256:abc"}
-    pod = {"spec": spec, "status": {"containerStatuses": [status]}}
-    return {"items": [pod, {"status": {}}]}
+    whoami_spec = {"containers": [{"name": "whoami", "image": WHOAMI_IMAGE}]}
+    whoami_status = {"name": "whoami", "image": "sha256:0123", "imageID": "sha256:abc"}
+    whoami_pod = {
+        "spec": whoami_spec,
+        "status": {"containerStatuses": [whoami_status]},
+    }
+    traefik_spec = {"containers": [{"name": "traefik", "image": "traefik:v3.8.3"}]}
+    traefik_status = {
+        "name": "traefik",
+        "image": "sha256:4567",
+        "imageID": TRAEFIK_IMAGE_ID,
+    }
+    traefik_pod = {
+        "spec": traefik_spec,
+        "status": {"containerStatuses": [traefik_status]},
+    }
+    return {"items": [whoami_pod, traefik_pod, {"status": {}}]}
 
 
 def crd_document(backend_properties: dict[str, Any]) -> dict[str, Any]:

@@ -607,7 +607,7 @@ def test_switches_are_isolated_through_clusterip_and_wait_for_svclb(h, sim, stat
         "edge-clusterip",
     ]
     rollouts = [argv for argv in h.runner.argvs() if "rollout" in argv]
-    assert all("deployment/edge" in argv for argv in rollouts)
+    assert all("deployment/traefik" in argv for argv in rollouts)
 
 
 def test_switch_with_lingering_svclb_is_inconclusive_not_probed(h, sim, state):

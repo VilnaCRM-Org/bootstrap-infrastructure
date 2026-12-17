@@ -16,7 +16,7 @@ from typing import Any
 
 from _k8s_edge_spike_cluster import (
     EDGE_NAMESPACE,
-    GATEWAY_LABEL,
+    EDGE_SELECTOR,
     TLS_FIXTURES,
     Harness,
     WaitTimeout,
@@ -580,7 +580,7 @@ def served_fingerprint(h: Harness, state: PhaseState) -> tuple[str | None, list[
 
 def proxy_pod_ids(h: Harness) -> frozenset[str]:
     """Pod UIDs plus restart counts of the proxy (detects restarts)."""
-    pods = h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", GATEWAY_LABEL)["items"]
+    pods = h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", EDGE_SELECTOR)["items"]
     return frozenset(f"{pod['metadata']['uid']}:{restart_count(pod)}" for pod in pods)
 
 

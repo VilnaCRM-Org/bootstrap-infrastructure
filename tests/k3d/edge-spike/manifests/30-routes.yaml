@@ -14,7 +14,11 @@ spec:
   hostnames:
     - apps.edge-spike.test
   rules:
-    - backendRefs:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Forwarded]
+      backendRefs:
         - name: apps-stable
           port: 80
           weight: 100
@@ -39,7 +43,11 @@ spec:
     - edge-spike.test
     - www.edge-spike.test
   rules:
-    - backendRefs:
+    - filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            remove: [Forwarded]
+      backendRefs:
         - name: website-stable
           port: 80
           weight: 100

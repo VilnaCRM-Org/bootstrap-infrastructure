@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -21,9 +22,11 @@ import _k8s_edge_spike_pins as pins_module  # noqa: E402
 import _k8s_edge_spike_tls as tls  # noqa: E402
 from _k8s_edge_spike_pins import (  # noqa: E402
     HARNESS_ROOT,
+    PARAMETERS_REF_ERROR,
     RUNTIME_REDACTED,
     PinError,
     assert_image_pinned,
+    assert_no_parameters_ref,
     image_references,
     load_pins,
     manifest_path,
@@ -34,8 +37,10 @@ from _k8s_edge_spike_pins import (  # noqa: E402
     policy_variant_path,
     render_all,
     render_file,
+    render_values,
     substitute,
     template_paths,
+    values_paths,
 )
 from edge_spike_fakes import fake_pins, shared_certs  # noqa: E402
 
@@ -64,6 +69,177 @@ def test_committed_pins_render_every_manifest_with_pinned_images():
     assert "PRIVATE KEY" not in "".join(m.text for m in rendered)
 
 
+def test_committed_values_files_render_with_pinned_images():
+    pins = committed_pins()
+    for path in values_paths(HARNESS_ROOT):
+        name = str(path.relative_to(HARNESS_ROOT / "values"))
+        text = render_values(HARNESS_ROOT, pins, name, None)
+        assert "@{" not in text
+        assert ":latest" not in text
+
+
+def test_gateway_listener_ports_and_class():
+    rendered = render_file(
+        HARNESS_ROOT / "manifests" / "10-gateway.yaml", committed_pins(), None
+    )
+    gateway = rendered.documents[0]
+    assert gateway["spec"]["gatewayClassName"] == "traefik"
+    assert "infrastructure" not in gateway["spec"]
+    listeners = gateway["spec"]["listeners"]
+    ports = {listener["name"]: listener["port"] for listener in listeners}
+    assert ports == {"http": 8000, "https": 8443, "tls-passthrough": 8444}
+
+
+def test_routes_remove_forwarded_on_apps_and_website():
+    rendered = render_file(
+        HARNESS_ROOT / "manifests" / "30-routes.yaml", committed_pins(), None
+    )
+    by_name = {doc["metadata"]["name"]: doc for doc in rendered.documents}
+    for name in ("apps", "website"):
+        rule = by_name[name]["spec"]["rules"][0]
+        assert rule["filters"] == [
+            {
+                "type": "RequestHeaderModifier",
+                "requestHeaderModifier": {"remove": ["Forwarded"]},
+            }
+        ]
+    assert "filters" not in by_name["website-hijack"]["spec"]["rules"][0]
+
+
+def test_base_values_shape():
+    rendered = render_values(HARNESS_ROOT, committed_pins(), "traefik-base.yaml", None)
+    values = yaml.safe_load(rendered)
+    assert values["image"]["tag"] == "v3.8.3"
+    assert values["providers"]["kubernetesGateway"] == {
+        "enabled": True,
+        "gatewayClass": "traefik",
+    }
+    assert values["gatewayClass"] == {"enabled": True, "name": "traefik"}
+    assert values["gateway"]["enabled"] is False
+    assert values["service"]["spec"]["type"] == "ClusterIP"
+    assert values["deployment"]["replicas"] == 2
+    assert values["podDisruptionBudget"] == {"enabled": True, "minAvailable": 1}
+    assert values["ports"]["web"]["http"]["aliasHeadersStrategy"] == "delete"
+    assert values["ports"]["websecure"]["http"]["aliasHeadersStrategy"] == "delete"
+    assert values["ports"]["tlspass"]["port"] == 8444
+    assert "forwardedHeaders" not in values
+
+
+def test_overlays_exist_for_every_client_switch():
+    names = {
+        str(path.relative_to(HARNESS_ROOT / "values"))
+        for path in values_paths(HARNESS_ROOT)
+    }
+    assert names == {
+        "traefik-base.yaml",
+        "overlays/loadbalancer.yaml",
+        "overlays/lb-local.yaml",
+        "overlays/hostport.yaml",
+        "overlays/proxy-protocol.yaml",
+    }
+    hostport = yaml.safe_load(
+        render_values(HARNESS_ROOT, committed_pins(), "overlays/hostport.yaml", None)
+    )
+    assert hostport["updateStrategy"]["rollingUpdate"]["maxSurge"] == 0
+    lb_local = yaml.safe_load(
+        render_values(HARNESS_ROOT, committed_pins(), "overlays/lb-local.yaml", None)
+    )
+    assert lb_local["service"]["spec"]["externalTrafficPolicy"] == "Local"
+    proxy = render_values(
+        HARNESS_ROOT,
+        committed_pins(),
+        "overlays/proxy-protocol.yaml",
+        {"tunnel_cidr": "203.0.113.77/32"},
+    )
+    assert "203.0.113.77/32" in proxy
+    redacted = render_values(
+        HARNESS_ROOT, committed_pins(), "overlays/proxy-protocol.yaml", None
+    )
+    assert RUNTIME_REDACTED in redacted
+
+
+def test_render_values_rejects_missing_file_and_non_mapping(tmp_path):
+    (tmp_path / "values").mkdir()
+    with pytest.raises(PinError, match="values file not found"):
+        render_values(tmp_path, {}, "missing.yaml", None)
+    (tmp_path / "values" / "list.yaml").write_text("- 1\n- 2\n", encoding="utf-8")
+    with pytest.raises(PinError, match="must be a YAML mapping"):
+        render_values(tmp_path, {}, "list.yaml", None)
+    (tmp_path / "values" / "bad.yaml").write_text("a: [\n", encoding="utf-8")
+    with pytest.raises(PinError, match="invalid YAML"):
+        render_values(tmp_path, {}, "bad.yaml", None)
+
+
+def test_render_values_checks_image_fields(tmp_path):
+    (tmp_path / "values").mkdir()
+    path = tmp_path / "values" / "x.yaml"
+    path.write_text("extraContainers:\n  - image: nginx\n", encoding="utf-8")
+    with pytest.raises(PinError, match="x.yaml: image nginx has no tag"):
+        render_values(tmp_path, {}, "x.yaml", None)
+    path.write_text("extraContainers:\n  - image: nginx:1.2\n", encoding="utf-8")
+    assert "nginx:1.2" in render_values(tmp_path, {}, "x.yaml", None)
+
+
+def test_values_paths_requires_files(tmp_path):
+    (tmp_path / "values" / "overlays").mkdir(parents=True)
+    with pytest.raises(PinError, match="no values files"):
+        values_paths(tmp_path)
+
+
+def test_parameters_ref_is_refused_at_render_time(tmp_path):
+    document = {
+        "kind": "Gateway",
+        "spec": {"infrastructure": {"parametersRef": {"name": "x"}}},
+    }
+    with pytest.raises(PinError, match=PARAMETERS_REF_ERROR):
+        assert_no_parameters_ref(document, "fixture.yaml")
+    manifest = (
+        "apiVersion: gateway.networking.k8s.io/v1\n"
+        "kind: Gateway\n"
+        "metadata:\n  name: edge\n"
+        "spec:\n"
+        "  gatewayClassName: traefik\n"
+        "  infrastructure:\n"
+        "    parametersRef:\n"
+        "      group: x.dev\n      kind: X\n      name: edge-clusterip\n"
+        "  listeners: []\n"
+    )
+    path = tmp_path / "gateway.yaml"
+    path.write_text(manifest, encoding="utf-8")
+    with pytest.raises(PinError, match=PARAMETERS_REF_ERROR):
+        render_file(path, {}, None)
+    assert_no_parameters_ref({"kind": "AgentgatewayParameters"}, "f")
+    assert_no_parameters_ref({"kind": "Gateway", "spec": "not-a-mapping"}, "f")
+    assert_no_parameters_ref({"kind": "Gateway", "spec": {}}, "f")
+    assert_no_parameters_ref(
+        {"kind": "Gateway", "spec": {"infrastructure": {}}}, "f"
+    )
+
+
+def test_rewritten_gateway_passes_the_parameters_ref_guard():
+    rendered = render_file(
+        HARNESS_ROOT / "manifests" / "10-gateway.yaml", committed_pins(), None
+    )
+    assert rendered.documents
+
+
+def test_traefik_image_and_digest_pins_are_checked():
+    pins = fake_pins()
+    pins["traefik"]["image"] = "traefik:latest"
+    with pytest.raises(PinError, match="traefik.image"):
+        render_all(HARNESS_ROOT, pins)
+
+    pins = fake_pins()
+    pins["traefik"]["image_digest"] = "sha256:short"
+    with pytest.raises(PinError, match="traefik.image_digest"):
+        render_all(HARNESS_ROOT, pins)
+
+    pins = fake_pins()
+    pins["traefik"]["image_digest"] = "md5:" + "0" * 64
+    with pytest.raises(PinError, match="traefik.image_digest"):
+        render_all(HARNESS_ROOT, pins)
+
+
 def test_committed_pins_carry_a_sha256_for_every_download():
     pins = committed_pins()
     for key in (
@@ -72,10 +248,9 @@ def test_committed_pins_carry_a_sha256_for_every_download():
         "tools.helm.sha256",
         "gateway_api.sha256",
         "gateway_api.experimental_sha256",
-        "agentgateway.crds_chart.sha256",
-        "agentgateway.chart.sha256",
         "argo_rollouts.sha256",
         "gatewayapi_plugin.sha256",
+        "traefik.chart.sha256",
     ):
         value = pin_text(pins, key)
         assert len(value) == 64 and int(value, 16) >= 0
@@ -89,6 +264,12 @@ def test_committed_pins_carry_a_sha256_for_every_download():
     assert pins["probe"]["weight_sigma"] == 3
     for key in pins_module.DIGEST_PIN_KEYS:
         assert "@sha256:" in pin_text(pins, key)
+    assert pins["traefik"]["image_digest"].startswith("sha256:")
+    assert len(pins["traefik"]["image_digest"]) == len("sha256:") + 64
+    assert pins["traefik"]["chart"]["repo"] == "https://traefik.github.io/charts"
+    assert pins["traefik"]["chart"]["name"] == "traefik"
+    assert pins["traefik"]["chart"]["version"] == "43.3.1"
+    assert pins["traefik"]["gateway_class"] == "traefik"
 
 
 def test_plugin_configmap_and_rollout_steps_use_the_pins():

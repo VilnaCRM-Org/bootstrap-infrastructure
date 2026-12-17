@@ -34,17 +34,20 @@
     "experimental_sha256": "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53"
   },
   "agentgateway": {
-    "version": "v1.8.1",
-    "namespace": "agentgateway-system",
-    "gateway_class": "agentgateway",
-    "policy_variant": "default",
-    "crds_chart": {
-      "ref": "oci://cr.agentgateway.dev/charts/agentgateway-crds",
-      "sha256": "fa1ba556cf278242d8b17fe0b1f60d2fef605be973463b490ef325e573bdc106"
-    },
+    "policy_variant": "default"
+  },
+  "traefik": {
+    "version": "v3.8.3",
+    "namespace": "edge",
+    "release": "traefik",
+    "gateway_class": "traefik",
+    "image": "traefik:v3.8.3",
+    "image_digest": "sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4",
     "chart": {
-      "ref": "oci://cr.agentgateway.dev/charts/agentgateway",
-      "sha256": "0d7b7309a12d8b0791b5b1975a27efe8cb44d73a555c92fa1ae8889d677575e5"
+      "name": "traefik",
+      "repo": "https://traefik.github.io/charts",
+      "version": "43.3.1",
+      "sha256": "dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142"
     }
   },
   "argo_rollouts": {

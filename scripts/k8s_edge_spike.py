@@ -18,7 +18,13 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from _k8s_edge_spike_pins import HARNESS_ROOT, load_pins, render_all
+from _k8s_edge_spike_pins import (
+    HARNESS_ROOT,
+    load_pins,
+    render_all,
+    render_values,
+    values_paths,
+)
 from _k8s_edge_spike_report import ReportIncomplete, rerender
 from _k8s_edge_spike_run import Dependencies, RunOptions, default_dependencies, execute
 from _k8s_edge_spike_runner import allowlisted_env
@@ -116,13 +122,23 @@ def run_metadata(
 
 
 def command_render(root: Path, output_dir: Path | None) -> int:
-    """Render every template; optionally write the rendered files."""
-    rendered = render_all(root, load_pins(root / "versions.json"))
+    """Render every manifest and every values file; optionally write them out."""
+    pins = load_pins(root / "versions.json")
+    rendered = render_all(root, pins)
     for manifest in rendered:
         if output_dir is not None:
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / manifest.name).write_text(manifest.text, encoding="utf-8")
         print(f"{manifest.name}: {len(manifest.documents)} documents")
+    values_dir = root / "values"
+    for path in values_paths(root):
+        name = str(path.relative_to(values_dir))
+        text = render_values(root, pins, name, None)
+        if output_dir is not None:
+            target = output_dir / "values" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        print(f"values/{name}: rendered")
     return 0
 
 

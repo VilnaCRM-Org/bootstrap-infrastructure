@@ -15,8 +15,10 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import _k8s_edge_spike_cluster as cluster_module  # noqa: E402
 import _k8s_edge_spike_run as run_module  # noqa: E402
 import k8s_edge_spike  # noqa: E402
+from _k8s_edge_spike_pins import RUNTIME_REDACTED  # noqa: E402
 from _k8s_edge_spike_report import CriterionResult  # noqa: E402
 from _k8s_edge_spike_runner import (  # noqa: E402
     RunInterrupted,
@@ -28,6 +30,7 @@ from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS  # noqa: E402
 from edge_spike_fakes import (  # noqa: E402
     K3D_BINARY,
     NODE_IP,
+    TRAEFIK_IMAGE_ID,
     Clock,
     ClusterSim,
     FakeRunner,
@@ -44,10 +47,12 @@ def harness_root(tmp_path: Path) -> Path:
     source = k8s_edge_spike.HARNESS_ROOT
     root = tmp_path / "edge-spike"
     (root / "manifests").mkdir(parents=True)
-    for path in source.joinpath("manifests").rglob("*.yaml"):
-        target = root / path.relative_to(source)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "values").mkdir(parents=True)
+    for subdir in ("manifests", "values"):
+        for path in source.joinpath(subdir).rglob("*.yaml"):
+            target = root / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
     (root / "versions.json").write_text(json.dumps(fake_pins()), encoding="utf-8")
     return root
 
@@ -127,12 +132,14 @@ def test_full_run_passes_writes_report_and_deletes_cluster(tmp_path):
         "**Edge verdict: pass**" in markdown and "cloudflared is emulated" in markdown
     )
     assert document["image_digests"] == {
-        "docker.io/traefik/whoami:v1.12.0": "sha256:abc"
+        "docker.io/traefik/whoami:v1.12.0": "sha256:abc",
+        "traefik:v3.8.3": TRAEFIK_IMAGE_ID,
     }
     assert document["metadata"]["commit_sha"] == "abc"
     assert "PRIVATE KEY" not in json.dumps(document) + markdown
     h1 = document["criteria"][0]
     assert h1["findings"] == [] and "kubectl: v1.32.13" in h1["evidence"]
+    assert any(line.startswith("https: ") for line in h1["evidence"])
 
 
 def test_every_argv_of_a_full_run_passes_the_runner_allowlist(tmp_path):
@@ -172,6 +179,33 @@ def test_install_failure_still_deletes_the_cluster(tmp_path):
     assert code == 1 and statuses(document)["H1"] == FAIL
     assert world.k3d_calls()[-1] == ["cluster", "delete"]
     assert statuses(document)["H2"] == INCONCLUSIVE
+
+
+def test_image_digest_mismatch_fails_h1_with_a_named_finding(tmp_path):
+    world = World(tmp_path)
+    pods = {
+        "items": [
+            {
+                "metadata": {"uid": "u1"},
+                "spec": {"containers": [{"name": "traefik", "ports": []}]},
+                "status": {
+                    "phase": "Running",
+                    "containerStatuses": [
+                        {"restartCount": 0, "imageID": "docker.io/traefik:v3.8.3"}
+                    ],
+                },
+            }
+        ]
+    }
+    world.sim.overrides.insert(
+        0,
+        (has("pods", "-l", cluster_module.EDGE_SELECTOR), (0, json.dumps(pods), "")),
+    )
+    document, code = run_module.execute(options(tmp_path), world.deps)
+    assert code == 1 and statuses(document)["H1"] == FAIL
+    assert "image digest differs from pin" in " ".join(
+        document["criteria"][0]["evidence"]
+    )
 
 
 def test_keep_cluster_and_failed_delete(tmp_path):
@@ -392,6 +426,16 @@ def test_h10_failure_does_not_erase_an_already_computed_h9_fail(tmp_path):
     assert any("phase error: apiserver unreachable" in item for item in evidence)
 
 
+def test_describe_gateway_conditions_handles_a_missing_reason():
+    lines = run_module.describe_gateway_conditions(
+        [
+            {"type": "Accepted", "status": "True", "reason": "Accepted"},
+            {"type": "Programmed", "status": "True", "listener": "https"},
+        ]
+    )
+    assert lines == ["gateway: Accepted=True (Accepted)", "https: Programmed=True"]
+
+
 def test_run_phase_reraises_interrupts_and_merge_folds():
     results = {"H6": CriterionResult(PASS, ["a"], ["f"])}
 
@@ -424,9 +468,15 @@ def test_exit_code_and_default_dependencies(tmp_path):
 
 def test_cli_render_prints_and_writes(tmp_path, capsys):
     assert k8s_edge_spike.main(["render"], environ={}) == 0
-    assert "60-rollout.yaml: 2 documents" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "60-rollout.yaml: 2 documents" in out
+    assert "values/traefik-base.yaml: rendered" in out
+    assert "values/overlays/loadbalancer.yaml: rendered" in out
     assert k8s_edge_spike.main(["render", "--output-dir", str(tmp_path / "out")]) == 0
     assert (tmp_path / "out" / "10-gateway.yaml").is_file()
+    assert (tmp_path / "out" / "values" / "traefik-base.yaml").is_file()
+    overlay_path = tmp_path / "out" / "values" / "overlays" / "proxy-protocol.yaml"
+    assert RUNTIME_REDACTED in overlay_path.read_text(encoding="utf-8")
 
 
 def test_cli_render_names_a_missing_pin(tmp_path, capsys):
@@ -436,6 +486,15 @@ def test_cli_render_names_a_missing_pin(tmp_path, capsys):
     (root / "versions.json").write_text(json.dumps(pins), encoding="utf-8")
     assert k8s_edge_spike.main(["--root", str(root), "render"], environ={}) == 2
     assert "missing pin: gatewayapi_plugin.sha256" in capsys.readouterr().err
+
+
+def test_cli_render_names_a_missing_traefik_pin(tmp_path, capsys):
+    root = harness_root(tmp_path)
+    pins = fake_pins()
+    del pins["traefik"]["gateway_class"]
+    (root / "versions.json").write_text(json.dumps(pins), encoding="utf-8")
+    assert k8s_edge_spike.main(["--root", str(root), "render"], environ={}) == 2
+    assert "missing pin: traefik.gateway_class" in capsys.readouterr().err
 
 
 def test_cli_run_and_report(tmp_path, capsys):

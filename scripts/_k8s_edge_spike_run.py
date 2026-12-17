@@ -22,6 +22,7 @@ from typing import Any, Protocol
 
 from _k8s_edge_spike_cluster import (
     Harness,
+    apply_manifest,
     check_k3d,
     client_mismatches,
     client_versions,
@@ -30,16 +31,18 @@ from _k8s_edge_spike_cluster import (
     delete_cluster,
     deploy_base,
     edge_address,
+    edge_image_ids,
     fetch_https,
+    gateway_conditions,
     image_digests,
-    install_agentgateway,
     install_gateway_api,
     install_rollouts,
+    install_traefik,
     prepare_cluster,
     write_private,
 )
 from _k8s_edge_spike_phases import PHASES, Certs, Phase, PhaseState, make_certs
-from _k8s_edge_spike_pins import load_pins, render_all
+from _k8s_edge_spike_pins import load_pins, pin_text, render_all
 from _k8s_edge_spike_report import (
     CriterionResult,
     report_document,
@@ -130,6 +133,7 @@ class RunState:
     images: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     findings: list[str] = field(default_factory=list)
+    gateway_evidence: list[str] = field(default_factory=list)
     created: bool = False
     setup_ok: bool = False
     pin_mismatch: bool = False
@@ -176,9 +180,31 @@ def run_phase(
 def install_all(h: Harness, certs: Certs) -> None:
     """Install the pinned stack and the base manifests."""
     install_gateway_api(h)
-    install_agentgateway(h)
+    apply_manifest(h, "00-namespaces.yaml")
+    install_traefik(h)
     install_rollouts(h)
     deploy_base(h, secret_values(certs.edge_v1, certs.backend))
+
+
+def describe_gateway_conditions(conditions: list[dict[str, Any]]) -> list[str]:
+    """One evidence line per Gateway/listener condition (Programmed included)."""
+    lines = []
+    for condition in conditions:
+        line = f"{condition.get('listener', 'gateway')}: {condition.get('type')}="
+        line += str(condition.get("status"))
+        if condition.get("reason"):
+            line += f" ({condition['reason']})"
+        lines.append(line)
+    return lines
+
+
+def check_edge_image_digest(h: Harness) -> str | None:
+    """``None`` when every Traefik pod image ID carries the pinned digest."""
+    digest = pin_text(h.pins, "traefik.image_digest")
+    ids = edge_image_ids(h)
+    if ids and all(digest in image_id for image_id in ids):
+        return None
+    return "image digest differs from pin"
 
 
 def preflight(
@@ -208,6 +234,10 @@ def drive(h: Harness, options: RunOptions, deps: Dependencies, run: RunState) ->
     certs = deps.certs()
     install_all(h, certs)
     run.setup_ok = True
+    run.gateway_evidence = describe_gateway_conditions(gateway_conditions(h))
+    mismatch = check_edge_image_digest(h)
+    if mismatch is not None:
+        run.errors.append(mismatch)
     state = PhaseState(edge_address(h), certs)
     for criteria, phase in PHASES:
         run_phase(h, state, run.results, criteria, phase)
@@ -228,6 +258,7 @@ def teardown(h: Harness, run: RunState, keep_cluster: bool) -> str:
 def harness_result(run: RunState, cleanup: str) -> CriterionResult:
     """H1: setup worked, nothing crashed, and the teardown was clean."""
     evidence = [f"{key}: {value}" for key, value in sorted(run.tools.items())]
+    evidence += run.gateway_evidence
     evidence += run.errors + [f"cleanup: {cleanup}"]
     passed = run.setup_ok and not run.errors and cleanup in CLEAN_TEARDOWN
     return CriterionResult(PASS if passed else FAIL, evidence, list(run.findings))

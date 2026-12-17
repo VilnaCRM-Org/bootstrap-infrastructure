@@ -36,6 +36,7 @@ from _k8s_edge_spike_runner import (  # noqa: E402
 from edge_spike_fakes import (  # noqa: E402
     CHARTS,
     K3D_BINARY,
+    TRAEFIK_IMAGE_ID,
     ClusterSim,
     FakeRunner,
     fake_pins,
@@ -105,7 +106,29 @@ def test_every_harness_subcommand_and_short_flag_form_is_accepted():
     for args in (
         ("version", "--short"),
         ("pull", "oci://x/y", "--version", "1", "--destination", "/d"),
+        (
+            "pull",
+            "traefik",
+            "--repo",
+            "https://traefik.github.io/charts",
+            "--version",
+            "43.3.1",
+            "--destination",
+            "/d",
+        ),
         ("upgrade", "--install", "r", "c.tgz", "--namespace", "n", "--wait"),
+        (
+            "upgrade",
+            "--install",
+            "traefik",
+            "c.tgz",
+            "--namespace",
+            "edge",
+            "--values",
+            "/v.yaml",
+            "--reset-values",
+            "--wait",
+        ),
     ):
         validate_argv(helm_argv(TARGET, *args), TARGET)
 
@@ -210,6 +233,11 @@ def test_every_harness_subcommand_and_short_flag_form_is_accepted():
         ([*KUBECTL, "-n", "edge"], "subcommand not allowed: ''"),
         (KUBECTL, "subcommand not allowed: ''"),
         ([*HELM, "list"], "helm subcommand not allowed: 'list'"),
+        (
+            [*HELM, "repo", "add", "traefik", "https://traefik.github.io/charts"],
+            "helm subcommand not allowed: 'repo'",
+        ),
+        ([*HELM, "repo", "update"], "helm subcommand not allowed: 'repo'"),
         ([*HELM, "plugin", "install", "x"], "subcommand not allowed: 'plugin'"),
         ([*HELM, "registry", "login"], "subcommand not allowed: 'registry'"),
         # `--` is a passthrough only for exec
@@ -526,19 +554,36 @@ def test_install_stack_verifies_every_digest(tmp_path):
     runner = FakeRunner(sim)
     h = make_harness(runner, tmp_path)
     cluster.install_gateway_api(h)
-    cluster.install_agentgateway(h)
+    cluster.install_traefik(h)
     cluster.install_rollouts(h)
     versions = cluster.client_versions(h)
     assert versions == {"kubectl": "v1.32.13", "helm": "v4.3.3+g0123456"}
     assert cluster.client_mismatches(h, versions) == []
     installs = [argv for argv in runner.argvs() if "upgrade" in argv]
-    assert [argv[argv.index("--install") + 1] for argv in installs] == [
-        "agentgateway-crds",
-        "agentgateway",
-    ]
+    assert [argv[argv.index("--install") + 1] for argv in installs] == ["traefik"]
     assert all(argv[argv.index("--install") + 2].endswith(".tgz") for argv in installs)
+    assert all("--reset-values" in argv for argv in installs)
+    assert all("--values" in argv for argv in installs)
     applied = [text for argv, text in runner.calls if "apply" in argv]
     assert any("trafficRouterPlugins" in (text or "") for text in applied)
+
+
+def test_install_traefik_calls_in_order(tmp_path):
+    sim = ClusterSim(shared_certs())
+    runner = FakeRunner(sim)
+    h = make_harness(runner, tmp_path)
+    cluster.install_traefik(h)
+    pull = next(argv for argv in runner.argvs() if "pull" in argv)
+    assert pull[pull.index("pull") + 1] == "traefik"
+    assert pull[pull.index("--repo") + 1] == "https://traefik.github.io/charts"
+    assert pull[pull.index("--version") + 1] == "43.3.1"
+    upgrade = next(argv for argv in runner.argvs() if "upgrade" in argv)
+    assert upgrade[upgrade.index("--namespace") + 1] == "edge"
+    assert upgrade[-4:] == ["--reset-values", "--wait", "--timeout", "5m"]
+    wait = next(
+        argv for argv in runner.argvs() if "gatewayclass/traefik" in argv
+    )
+    assert "--for=condition=Accepted" in wait
 
 
 def test_gateway_api_experimental_channel_and_unknown_channel(tmp_path):
@@ -557,10 +602,21 @@ def test_tampered_downloads_and_charts_are_rejected(tmp_path):
     h = make_harness(FakeRunner(ClusterSim(shared_certs())), tmp_path, pins)
     with pytest.raises(cluster.IntegrityError, match="argo_rollouts.sha256"):
         cluster.install_rollouts(h)
-    pins["agentgateway"]["chart"]["sha256"] = "f" * 64
-    with pytest.raises(cluster.IntegrityError, match="agentgateway.chart.sha256"):
-        cluster.install_agentgateway(h)
-    assert CHARTS["chart"]
+    pins["traefik"]["chart"]["sha256"] = "f" * 64
+    with pytest.raises(cluster.IntegrityError, match="traefik.chart.sha256"):
+        cluster.install_traefik(h)
+    assert CHARTS["traefik_chart"]
+
+
+def test_wrong_chart_sha256_fails_before_any_helm_install(tmp_path):
+    pins = fake_pins()
+    pins["traefik"]["chart"]["sha256"] = "f" * 64
+    sim = ClusterSim(shared_certs())
+    runner = FakeRunner(sim)
+    h = make_harness(runner, tmp_path, pins)
+    with pytest.raises(cluster.IntegrityError, match="traefik.chart.sha256"):
+        cluster.install_traefik(h)
+    assert not any("upgrade" in argv for argv in runner.argvs())
 
 
 def test_pull_chart_requires_exactly_one_archive(tmp_path):
@@ -568,7 +624,7 @@ def test_pull_chart_requires_exactly_one_archive(tmp_path):
     sim.overrides.append((has("pull"), ok()))
     h = make_harness(FakeRunner(sim), tmp_path)
     with pytest.raises(cluster.IntegrityError, match="found 0"):
-        cluster.pull_chart(h, "agentgateway.chart")
+        cluster.pull_chart(h, "traefik.chart")
 
 
 def test_deploy_base_applies_fixtures_with_runtime_values(tmp_path):
@@ -597,7 +653,8 @@ def test_discovery_helpers_and_failures(tmp_path):
     assert cluster.node_address(h) == "172.18.0.2"
     assert "enabled" in cluster.netpol_controller_state(h)
     assert cluster.image_digests(h) == {
-        "docker.io/traefik/whoami:v1.12.0": "sha256:abc"
+        "docker.io/traefik/whoami:v1.12.0": "sha256:abc",
+        "traefik:v3.8.3": TRAEFIK_IMAGE_ID,
     }
     node = {
         "metadata": {
@@ -655,10 +712,69 @@ def test_exposure_helpers_read_svclb_and_pending_pods(tmp_path):
     pods = {"items": [{"status": {}}, {"status": {"conditions": [{"type": "Ready"}]}}]}
     sim.overrides.append((has("kube-system"), ok(json.dumps(pods))))
     assert cluster.svclb_pods(h) == (0, 2)
-    assert cluster.edge_deployment(h)["metadata"]["name"] == "edge"
+    assert cluster.edge_deployment(h)["metadata"]["name"] == "traefik"
     sim.overrides.append((has("deployment"), ok(json.dumps({"items": []}))))
     with pytest.raises(cluster.WaitTimeout, match="no Deployment"):
         cluster.edge_deployment(h)
+
+
+def test_pod_ip_reads_status_pod_ip_and_fails_closed(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    sim.overrides.append(
+        (has("pod/probe"), ok(json.dumps({"status": {"podIP": "203.0.113.20"}})))
+    )
+    assert cluster.pod_ip(h, "cloudflared", "probe") == "203.0.113.20"
+    sim.overrides.insert(0, (has("pod/probe"), ok(json.dumps({"status": {}}))))
+    with pytest.raises(cluster.WaitTimeout, match="no podIP"):
+        cluster.pod_ip(h, "cloudflared", "probe")
+
+
+def test_edge_image_ids_collect_every_container_status(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    assert cluster.edge_image_ids(h) == [TRAEFIK_IMAGE_ID]
+    pods = {
+        "items": [
+            {"status": {"containerStatuses": [{"imageID": "sha256:a"}, {}]}},
+            {"status": {}},
+        ]
+    }
+    selector_match = has("pods", "-l", cluster.EDGE_SELECTOR)
+    sim.overrides.insert(0, (selector_match, ok(json.dumps(pods))))
+    assert cluster.edge_image_ids(h) == ["sha256:a"]
+
+
+def test_gateway_conditions_lists_gateway_and_listener_conditions(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    conditions = cluster.gateway_conditions(h)
+    assert {
+        "type": "Accepted",
+        "status": "True",
+        "reason": "Accepted",
+        "listener": "https",
+    } in conditions
+    assert any(
+        c.get("type") == "Programmed" and c.get("listener") == "https"
+        for c in conditions
+    )
+    sim.overrides.append((has("gateway/edge"), ok(json.dumps({"status": {}}))))
+    assert cluster.gateway_conditions(h) == []
+
+
+def test_no_gateway_label_or_install_agentgateway_remains():
+    gateway_needle = "GATEWAY" + "_LABEL"
+    install_needle = "install_agentg" + "ateway"
+    sources = Path(__file__).resolve().parents[2] / "scripts"
+    tests_dir = Path(__file__).resolve().parent
+    for directory in (sources, tests_dir):
+        for path in directory.glob("*.py"):
+            if path == Path(__file__):
+                continue
+            text = path.read_text(encoding="utf-8")
+            assert gateway_needle not in text, path
+            assert install_needle not in text, path
 
 
 def test_wait_rollout_phase_checks_step(tmp_path):

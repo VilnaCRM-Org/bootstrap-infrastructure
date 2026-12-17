@@ -1,23 +1,17 @@
-# The edge Gateway. Its generated Service type comes from the referenced
-# AgentgatewayParameters (80-gateway-params.yaml); the helper switches
-# parametersRef between edge-clusterip, edge-loadbalancer, edge-lb-local and
-# edge-hostport for H9 and H10.
+# The edge Gateway. Listener ports are the Traefik entryPoint container
+# ports (web 8000, websecure 8443, tlspass 8444); exposure, replicas and PDB
+# come from the Helm values in values/, not from this Gateway.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
   name: edge
   namespace: edge
 spec:
-  gatewayClassName: "@{agentgateway.gateway_class}"
-  infrastructure:
-    parametersRef:
-      group: agentgateway.dev
-      kind: AgentgatewayParameters
-      name: edge-clusterip
+  gatewayClassName: "@{traefik.gateway_class}"
   listeners:
     - name: http
       protocol: HTTP
-      port: 80
+      port: 8000
       allowedRoutes:
         kinds:
           - kind: HTTPRoute
@@ -28,7 +22,7 @@ spec:
               edge-spike.vilnacrm.dev/routes: allowed
     - name: https
       protocol: HTTPS
-      port: 443
+      port: 8443
       tls:
         mode: Terminate
         certificateRefs:
@@ -44,7 +38,7 @@ spec:
               edge-spike.vilnacrm.dev/routes: allowed
     - name: tls-passthrough
       protocol: TLS
-      port: 8443
+      port: 8444
       hostname: tls.edge-spike.test
       tls:
         mode: Passthrough
