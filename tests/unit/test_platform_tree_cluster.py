@@ -24,6 +24,7 @@ from test_platform_tree_support import (
 )
 
 SHA = "f" * 40
+APPLICATIONS = "applications" + ".argoproj.io"
 PORT = 9418
 GATEWAY = "172.18.0.1"
 K3D_URL = KIND_URL = f"git://{GATEWAY}:{PORT}/platform.git"
@@ -172,9 +173,9 @@ class FakeCluster:
                 "status": {
                     "conditions": [
                         {
-                            "type": "SyncError",
-                            "message": "kube-system not permitted in project "
-                            "addon-argocd",
+                            "type": "InvalidSpecError",
+                            "message": "do not match any of the allowed "
+                            "destinations in project 'addon-argocd'",
                         }
                     ]
                 }
@@ -512,16 +513,41 @@ def test_fixture_appproject_created_fails(k3d: Harness, capsys: Any) -> None:
     assert "AppProject fixture-injected was created" in capsys.readouterr().err
 
 
-def test_appproject_case_requires_not_permitted(k3d: Harness, capsys: Any) -> None:
+@pytest.mark.parametrize(
+    "message",
+    [
+        "bad in project 'addon-argocd'",
+        "repository 'x' is not permitted in project 'addon-argocd'",
+        "resource :ConfigMap is not permitted in project 'addon-argocd'",
+        "resource argoproj.io:AppProject is not permitted in project addon-argocd-x",
+    ],
+)
+def test_appproject_case_needs_its_exact_message(
+    k3d: Harness, capsys: Any, message: str
+) -> None:
     k3d.fake.overrides["fixture-escape-appproject"] = {
-        "status": {
-            "conditions": [
-                {"type": "InvalidSpecError", "message": "bad in project addon-argocd"}
-            ]
-        }
+        "status": {"conditions": [{"type": "SyncError", "message": message}]}
     }
     assert k3d.run() == 1
-    assert "rejected without 'not permitted'" in capsys.readouterr().err
+    assert "fixture-escape-appproject was not rejected" in capsys.readouterr().err
+
+
+def test_quoted_project_in_the_message_is_accepted(k3d: Harness) -> None:
+    k3d.fake.overrides["fixture-escape-root"] = {
+        "status": {
+            "operationState": {
+                "syncResult": {
+                    "resources": [
+                        {
+                            "message": "resource :ConfigMap is not permitted "
+                            "in project 'platform-root'"
+                        }
+                    ]
+                }
+            }
+        }
+    }
+    assert k3d.run() == 0
 
 
 @pytest.mark.parametrize(
@@ -707,6 +733,12 @@ def bootstrap_fake(workloads: str = "deployment.apps/a\nstatefulset.apps/b\n") -
     return fake
 
 
+def kubeconfig(root: Path) -> Path:
+    path = root / "kubeconfig"
+    path.write_text("", encoding="utf-8")
+    return path
+
+
 def bootstrap_argv(root: Path, *extra: str) -> list[str]:
     helm = root / "helm"
     kubectl = root / "kubectl"
@@ -714,7 +746,7 @@ def bootstrap_argv(root: Path, *extra: str) -> list[str]:
     kubectl.write_text("", encoding="utf-8")
     argv = ["bootstrap", "--env", "test", "--root", str(root)]
     argv += ["--helm", str(helm), "--kubectl", str(kubectl)]
-    return [*argv, "--kubeconfig", "/k/config", *extra]
+    return [*argv, "--kubeconfig", str(kubeconfig(root)), *extra]
 
 
 def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> None:
@@ -725,7 +757,7 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> No
     assert pt.main(argv, pt.Deps(runner=fake)) == 0
     assert "bootstrap: target API server ok" in capsys.readouterr().out
     calls = [call[1:] for call in fake.calls[1:10]]
-    server = ["--kubeconfig", "/k/config", "config", "view", "--minify"]
+    server = ["--kubeconfig", str(kubeconfig(root)), "config", "view", "--minify"]
     assert fake.calls[0][1:] == [
         *server,
         "-o",
@@ -743,7 +775,7 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> No
         "--values",
         f"{chart}/values-test.yaml",
     ]
-    apply = ["--kubeconfig", "/k/config", *pt.APPLY]
+    apply = ["--kubeconfig", str(kubeconfig(root)), *pt.APPLY]
     assert calls[1] == [*apply, "-f", "-"]
     assert calls[2] == [*apply, "--force-conflicts", "--namespace", "argocd", "-f", "-"]
     assert calls[3][2:5] == ["wait", "--for=condition=Established", "--timeout=30s"]
@@ -764,6 +796,18 @@ def test_bootstrap_requires_a_kubeconfig(tmp_path: Path, capsys: Any) -> None:
         pt.main(bootstrap_argv(root)[:-2], pt.Deps(runner=fake))
     assert raised.value.code == 2
     assert "--kubeconfig" in capsys.readouterr().err
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("path", ["", "/nonexistent/kubeconfig"])
+def test_bootstrap_requires_an_existing_kubeconfig_file(
+    tmp_path: Path, capsys: Any, path: str
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    argv = bootstrap_argv(root)[:-2] + ["--kubeconfig", path]
+    assert pt.main(argv, pt.Deps(runner=fake)) == 2
+    assert "is not a file" in capsys.readouterr().err
     assert fake.calls == []
 
 
@@ -911,7 +955,7 @@ def test_signals_trigger_teardown_and_handlers_are_restored(k3d: Harness) -> Non
 
     def runner(argv: list[str], **kwargs: Any) -> Any:
         seen.append(signal.getsignal(signal.SIGTERM))
-        if "get" in argv and "applications.argoproj.io" in argv:
+        if argv.count("get") == 1 and argv.count(APPLICATIONS) == 1:
             signal.raise_signal(signal.SIGTERM)
         return inner(argv, **kwargs)
 
@@ -923,3 +967,21 @@ def test_signals_trigger_teardown_and_handlers_are_restored(k3d: Harness) -> Non
     assert seen[0] is pt._on_signal
     assert_cleaned(k3d)
     assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+def test_teardown_ignores_signals_and_restores_them(k3d: Harness) -> None:
+    names = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+    seen: list[Any] = []
+    inner = k3d.fake
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        if "delete" in argv:
+            seen.append([signal.getsignal(sig) for sig in names])
+        return inner(argv, **kwargs)
+
+    before = [signal.getsignal(sig) for sig in names]
+    deps = dataclasses.replace(k3d.deps(), runner=runner)
+    argv = ["e2e", "--cluster", "k3d", "--root", str(k3d.repo), "--timeout", "10"]
+    assert pt.main(argv, deps) == 0
+    assert seen == [[signal.SIG_IGN] * 3]
+    assert [signal.getsignal(sig) for sig in names] == before

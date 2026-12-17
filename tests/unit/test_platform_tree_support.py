@@ -156,9 +156,14 @@ APPSET: dict[str, Any] = {
         "template": {
             "spec": {
                 "project": "addon-{{ .path.basename }}",
+                "destination": {
+                    "server": "https://kubernetes.default.svc",
+                    "namespace": "{{ .path.basename }}",
+                },
                 "source": {
                     "repoURL": CANONICAL,
                     "targetRevision": "main",
+                    "path": "{{ .path.path }}",
                     "helm": {"valueFiles": ["values.yaml", "values-ENV.yaml"]},
                 },
             }

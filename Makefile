@@ -220,7 +220,7 @@ PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree
 CLUSTER ?= k3d
 
 .PHONY: test-platform-tree test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT010) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT012) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \

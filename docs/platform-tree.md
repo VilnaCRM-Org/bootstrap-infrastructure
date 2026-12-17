@@ -98,7 +98,7 @@ python3 -I scripts/platform_tree.py bootstrap \
 - `bootstrap` imports only the Python standard library, so the system
   `python3 -I` is enough. Install `helm` and `kubectl` from the pins in
   `platform/versions.yaml` (sha256-verified) before running it.
-- `--kubeconfig` is required, so `bootstrap` never falls back to whatever
+- `--kubeconfig` is required and must name an existing file (exit 2 otherwise), so `bootstrap` never falls back to whatever
   cluster `KUBECONFIG` or the default context points at. Before it applies
   anything it prints the target API server from that kubeconfig. First boot
   passes `/etc/rancher/k3s/k3s.yaml`. It reads and prints no secret.
@@ -124,10 +124,11 @@ make test-platform-tree        # check + unit tests at 100% coverage, in Docker
 | PT005 | `values.yaml` or `values-{local,test,prod}.yaml` is missing. |
 | PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't set `values-<env>.yaml`. |
 | PT007 | A manifest names another repository URL or a revision other than `main`. |
-| PT008 | A project is not named `platform-root` or `addon-<dir>`, uses a wildcard or `Namespace`, or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
+| PT008 | A project is not named `platform-root` or `addon-<dir>`, uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind, has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
 | PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
-| PT011 | `platform/applicationsets` does not hold exactly one ApplicationSet `addons` with one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. A `templatePatch` or a generator-level template also fails. |
+| PT011 | `platform/applicationsets` does not hold exactly one ApplicationSet `addons` with one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (chart `templates/` and `charts/` excepted) also fails. |
 
 ## Local end-to-end run
 
@@ -166,11 +167,13 @@ The run:
    a tenant project targeting `kube-system`, the real `addon-argocd` project
    targeting `kube-system`, the real `platform-root` project syncing a
    ConfigMap, and the real `addon-argocd` project syncing an AppProject. Each
-   must be rejected with a message that names the expected project (the last
-   two with "not permitted"). ConfigMap `fixture-escape` and AppProject
+   must be rejected with the real Argo CD message of its case, naming the
+   expected project ("do not match any of the allowed destinations in project"
+   for the first two, "resource :ConfigMap is not permitted" and "resource
+   argoproj.io:AppProject is not permitted" for the others). ConfigMap `fixture-escape` and AppProject
    `fixture-injected` must exist nowhere.
 7. Deletes the cluster, stops the daemon and removes the temporary dir on every
-   exit path, including SIGTERM and SIGHUP. With `--keep`, the cluster, kubeconfig and daemon stay, and their
+   exit path, including SIGTERM and SIGHUP. The teardown itself ignores SIGTERM, SIGHUP and SIGINT. With `--keep`, the cluster, kubeconfig and daemon stay, and their
    names are printed.
 
 On failure, Application, ApplicationSet and AppProject YAML, events, pod

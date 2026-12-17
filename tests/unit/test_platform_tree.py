@@ -375,10 +375,10 @@ def test_pt008_wildcards(tree: Path) -> None:
             destinations=[{"server": "*", "namespace": "argocd"}]
         ),
     )
-    assert findings(tree, "PT008") == [
+    assert findings(tree, "PT008")[0] == (
         "PT008 platform/projects/addon-argocd.yaml spec.destinations[0].server: "
         "wildcards are not allowed"
-    ]
+    )
 
 
 def test_t13_addon_project_without_argoproj_blacklist(tree: Path) -> None:
@@ -419,8 +419,9 @@ def test_pt008_other_addon_project_may_not_target_argocd(tree: Path) -> None:
         lambda data: data["resources"].append("addon-other.yaml"),
     )
     assert findings(tree, "PT008") == [
-        "PT008 platform/projects/addon-other.yaml spec.destinations: "
-        "only addon-argocd may deploy into argocd"
+        "PT008 platform/projects/addon-other.yaml spec.destinations: destinations "
+        "must be exactly [{'server': 'https://kubernetes.default.svc', "
+        "'namespace': 'other'}]"
     ]
 
 
@@ -430,7 +431,69 @@ def test_pt008_addon_project_without_destinations(tree: Path) -> None:
         "platform/projects/addon-argocd.yaml",
         lambda data: data["spec"].pop("destinations"),
     )
-    assert findings(tree, "PT008") == []
+    assert len(findings(tree, "PT008")) == 1
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        {"server": "https://kubernetes.default.svc", "namespace": "kube-system"},
+        {"server": "https://kubernetes.default.svc", "namespace": "argoc?"},
+        {"server": "https://evil:6443", "namespace": "argocd"},
+        {
+            "server": "https://kubernetes.default.svc",
+            "namespace": "argocd",
+            "name": "x",
+        },
+    ],
+)
+def test_pt008_addon_destinations_are_exact(tree: Path, destination: Any) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update(destinations=[destination]),
+    )
+    assert any("destinations must be exactly" in f for f in findings(tree, "PT008"))
+
+
+def test_pt008_extra_destination_namespace_needs_the_constant(tree: Path) -> None:
+    extra = {"server": pt.IN_CLUSTER, "namespace": "more"}
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"]["destinations"].append(extra),
+    )
+    assert len(findings(tree, "PT008")) == 1
+    pt.ADDON_EXTRA_NAMESPACES["argocd"] = ("more",)
+    try:
+        assert findings(tree, "PT008") == []
+    finally:
+        del pt.ADDON_EXTRA_NAMESPACES["argocd"]
+
+
+@pytest.mark.parametrize("char", list("*?[]{}!"))
+def test_pt008_glob_characters_are_rejected_everywhere(tree: Path, char: str) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update(
+            sourceNamespaces=[f"a{char}b"], description=f"fine {char}"
+        ),
+    )
+    assert [f.split()[2].rstrip(":") for f in findings(tree, "PT008")] == [
+        "spec.sourceNamespaces[0]"
+    ]
+
+
+def test_pt008_missing_group_means_the_core_group(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"].update(
+            namespaceResourceWhitelist=[{"kind": "Namespace"}]
+        ),
+    )
+    assert any("Namespace is not allowed" in f for f in findings(tree, "PT008"))
 
 
 def test_pt008_root_project_limits(tree: Path) -> None:
@@ -583,6 +646,15 @@ def test_pt011_valid_appset_passes(tree: Path) -> None:
         ),
         lambda d: d["spec"]["generators"][0].update(git="bad"),
         lambda d: d["metadata"].update(name="other"),
+        lambda d: d["spec"]["template"]["spec"].pop("destination"),
+        lambda d: d["spec"]["template"]["spec"]["destination"].update(
+            namespace="kube-system"
+        ),
+        lambda d: d["spec"]["template"]["spec"]["destination"].update(
+            server="https://evil:6443"
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"].update(path="platform"),
+        lambda d: d["spec"]["template"]["spec"]["source"].pop("repoURL"),
     ],
 )
 def test_pt011_appset_shape(tree: Path, change: Any) -> None:
@@ -602,6 +674,159 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
     assert len(findings(tree, "PT011")) == 1
+
+
+# ------------------------------------------------------------------- PT012
+
+
+def pt012(tree: Path) -> list[str]:
+    return findings(tree, "PT012")
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "platform/projects/kustomization.yaml",
+        "platform/applicationsets/kustomization.yaml",
+        "platform/root/test/kustomization.yaml",
+    ],
+)
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("namePrefix", "x-"),
+        ("components", ["../c"]),
+        ("replacements", [{"source": {}}]),
+        ("transformers", ["t.yaml"]),
+        ("configMapGenerator", [{"name": "x"}]),
+    ],
+)
+def test_pt012_kustomization_keys_are_allowlisted(
+    tree: Path, rel: str, key: str, value: Any
+) -> None:
+    edit(tree, rel, lambda data: data.update({key: value}))
+    assert pt012(tree) == [
+        f"PT012 {rel} {key}: key is not allowed in a platform kustomization"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rel", "resources"),
+    [
+        ("platform/projects/kustomization.yaml", ["platform-root.yaml"]),
+        (
+            "platform/projects/kustomization.yaml",
+            ["platform-root.yaml", "addon-argocd.yaml", "https://evil/x.yaml"],
+        ),
+        (
+            "platform/projects/kustomization.yaml",
+            ["platform-root.yaml", "addon-argocd.yaml", "../x"],
+        ),
+        (
+            "platform/projects/kustomization.yaml",
+            ["platform-root.yaml", "platform-root.yaml", "addon-argocd.yaml"],
+        ),
+        ("platform/applicationsets/kustomization.yaml", ["addons.yaml", "extra.yaml"]),
+        ("platform/applicationsets/kustomization.yaml", "addons.yaml"),
+        ("platform/root/test/kustomization.yaml", ["../../projects"]),
+        (
+            "platform/root/test/kustomization.yaml",
+            ["../../projects", "../../applicationsets", "github.com/x/y"],
+        ),
+    ],
+)
+def test_pt012_resources_are_exact(tree: Path, rel: str, resources: Any) -> None:
+    edit(tree, rel, lambda data: data.update(resources=resources))
+    assert [f.split()[2].rstrip(":") for f in pt012(tree)] == ["resources"]
+
+
+@pytest.mark.parametrize(
+    "patches",
+    [
+        [{"target": {}, "patch": "x", "path": "p.yaml"}],
+        ["bad"],
+        [],
+    ],
+)
+def test_pt012_overlay_patch_shape(tree: Path, patches: Any) -> None:
+    edit(
+        tree,
+        "platform/root/test/kustomization.yaml",
+        lambda data: data.update(patches=patches),
+    )
+    assert [f.split()[2].rstrip(":") for f in pt012(tree)] == ["patches"]
+
+
+def test_pt012_overlay_without_patches_key(tree: Path) -> None:
+    edit(tree, "platform/root/test/kustomization.yaml", lambda d: d.pop("patches"))
+    assert [f.split()[2].rstrip(":") for f in pt012(tree)] == ["patches"]
+
+
+def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
+    write(tree, "platform/applicationsets/evil.yaml", copy_of_project(tree))
+    assert pt012(tree) == [
+        "PT012 platform/applicationsets/evil.yaml kind: every document must be "
+        "a ApplicationSet",
+        "PT012 platform/applicationsets/kustomization.yaml resources: must list "
+        "exactly the local files ['addons.yaml', 'evil.yaml']",
+    ]
+
+
+def copy_of_project(tree: Path) -> Any:
+    return load(tree, "platform/projects/addon-argocd.yaml")
+
+
+def test_pt012_unlisted_project_file(tree: Path) -> None:
+    write(tree, "platform/projects/extra.yml", copy_of_project(tree))
+    assert [f.split()[2].rstrip(":") for f in pt012(tree)] == ["resources"]
+
+
+def test_pt012_nested_file_in_projects(tree: Path) -> None:
+    write(tree, "platform/projects/sub/x.yaml", copy_of_project(tree))
+    assert any("nested files" in f for f in pt012(tree))
+
+
+def test_pt012_other_kind_in_projects_dir(tree: Path) -> None:
+    write(tree, "platform/projects/cm.yaml", {"kind": "ConfigMap", "apiVersion": "v1"})
+    assert any("must be a AppProject" in f or "AppProject" in f for f in pt012(tree))
+
+
+def test_pt012_extra_file_under_root(tree: Path) -> None:
+    write(tree, "platform/root/test/extra.yaml", {"kind": "ConfigMap"})
+    assert pt012(tree) == [
+        "PT012 platform/root/test/extra.yaml : unexpected file under platform/root"
+    ]
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "platform/addons/argocd/extra.yaml",
+        "platform/misc/app.yml",
+        "platform/addons/argocd/values-local-extra.yaml",
+    ],
+)
+@pytest.mark.parametrize(
+    "doc",
+    [
+        {"apiVersion": "argoproj.io/v1alpha1", "kind": "Whatever"},
+        {"apiVersion": "v1", "kind": "Application"},
+        {"apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject"},
+    ],
+)
+def test_pt012_argoproj_objects_elsewhere(tree: Path, rel: str, doc: Any) -> None:
+    write(tree, rel, doc)
+    assert pt012(tree) == [f"PT012 {rel} : argoproj.io objects are not allowed here"]
+
+
+@pytest.mark.parametrize("sub", ["templates/app.yaml", "charts/x/app.yaml"])
+def test_pt012_chart_templates_and_charts_are_exempt(tree: Path, sub: str) -> None:
+    write(tree, f"platform/addons/argocd/{sub}", {"kind": "Application"})
+    assert pt012(tree) == []
+
+
+def test_pt012_without_a_platform_dir(tmp_path: Path) -> None:
+    assert [f for f in findings(tmp_path, "PT012")] == []
 
 
 # ------------------------------------------------------------------- PT009
@@ -630,7 +855,7 @@ def set_value(tree: Path, rel: str, path: tuple[str, ...], value: Any) -> None:
 def test_pt009_core_mode_values(tree: Path, path: tuple[str, ...], value: Any) -> None:
     set_value(tree, f"{ADDON}/values-prod.yaml", path, value)
     found = findings(tree, "PT009")
-    assert len(found) == 1 and "values-prod.yaml" in found[0]
+    assert [f.split()[1] for f in found] == [f"{ADDON}/values-prod.yaml"]
 
 
 def test_pt009_base_violation_reported_per_env(tree: Path) -> None:
@@ -656,7 +881,7 @@ def test_pt009_application_namespaces(tree: Path) -> None:
 def test_pt009_image_must_equal_pin(tree: Path) -> None:
     set_value(tree, f"{ADDON}/values-local.yaml", ("global", "image", "tag"), "v3.6.3")
     found = findings(tree, "PT009")
-    assert len(found) == 1 and "argo-cd.global.image" in found[0]
+    assert [f.split()[2].startswith("argo-cd.global.image") for f in found] == [True]
 
 
 def test_pt009_pin_images_not_a_list(tree: Path) -> None:
@@ -727,11 +952,11 @@ def test_pt010_listed_project_file_missing(tree: Path) -> None:
     assert found == ["PT010 platform/projects/addon-argocd.yaml : file is missing"]
 
 
-def test_projects_ignore_other_kinds(tree: Path) -> None:
+def test_projects_dir_holds_only_appprojects(tree: Path) -> None:
     text = (tree / "platform/projects/addon-argocd.yaml").read_text(encoding="utf-8")
     extra = "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: x}\n"
     write(tree, "platform/projects/addon-argocd.yaml", text + extra)
-    assert rules(tree) == []
+    assert rules(tree) == ["PT012"]
 
 
 def test_findings_are_unique(tree: Path) -> None:

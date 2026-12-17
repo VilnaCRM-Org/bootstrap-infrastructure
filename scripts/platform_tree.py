@@ -76,8 +76,17 @@ CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
 ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     SELF_ADDON: frozenset({CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
 }
+# Extra destination namespaces per add-on dir (reviewed policy); none for now.
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+GLOB_CHARS = re.compile(r"[*?\[\]{}!]")
+KUSTOMIZATION_KEYS = frozenset({"apiVersion", "kind", "resources"})
+OVERLAY_KEYS = KUSTOMIZATION_KEYS | {"patches"}
+OVERLAY_RESOURCES = ["../../projects", "../../applicationsets"]
+ARGO_KINDS = frozenset({"AppProject", "Application", "ApplicationSet"})
 FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
+APPSET_NAMESPACE = "{{ .path.basename }}"
+APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
 APPSET_DIRECTORIES = [{"path": f"{ADDONS_DIR}/*"}]
 APPSET_GIT_KEYS = frozenset({"repoURL", "revision", "directories"})
@@ -112,15 +121,33 @@ CORE_WORKLOADS = frozenset(
         ("StatefulSet", "argocd-application-controller"),
     }
 )
+# (fixture, Application, project, regex of the real Argo CD message); "<p>" is the
+# project, optionally quoted in the message.
+IN_PROJECT = "in project '?<p>'?(?![\\w-])"
 NEGATIVE_CASES = (
-    ("escape.yaml", "fixture-escape-tenant", "fixture-tenant", ""),
-    ("escape-platform.yaml", "fixture-escape-addon", "addon-argocd", ""),
-    ("escape-root.yaml", "fixture-escape-root", ROOT_PROJECT, "not permitted"),
+    (
+        "escape.yaml",
+        "fixture-escape-tenant",
+        "fixture-tenant",
+        f"do not match any of the allowed destinations {IN_PROJECT}",
+    ),
+    (
+        "escape-platform.yaml",
+        "fixture-escape-addon",
+        "addon-argocd",
+        f"do not match any of the allowed destinations {IN_PROJECT}",
+    ),
+    (
+        "escape-root.yaml",
+        "fixture-escape-root",
+        ROOT_PROJECT,
+        f"resource :ConfigMap is not permitted {IN_PROJECT}",
+    ),
     (
         "escape-appproject.yaml",
         "fixture-escape-appproject",
         "addon-argocd",
-        "not permitted",
+        f"resource argoproj\\.io:AppProject is not permitted {IN_PROJECT}",
     ),
 )
 ESCAPE_CONFIGMAP = "fixture-escape"
@@ -147,6 +174,7 @@ DIAGNOSTICS = (
 )
 
 _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+_TEARDOWN_SIGNALS = (*_EXIT_SIGNALS, signal.SIGINT)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
@@ -204,6 +232,8 @@ def _walk(node: Any, path: str = "") -> Iterator[tuple[str, Any, Any]]:
             yield from _walk(value, child)
     elif isinstance(node, list):
         for index, item in enumerate(node):
+            if isinstance(item, str):
+                yield f"{path}[{index}]", index, item
             yield from _walk(item, f"{path}[{index}]")
 
 
@@ -517,7 +547,7 @@ def _kinds(items: Any) -> set[tuple[Any, Any]]:
     if not isinstance(items, list):
         return set()
     return {
-        (item.get("group"), item.get("kind"))
+        (item.get("group") or "", item.get("kind"))
         for item in items
         if isinstance(item, dict)
     }
@@ -540,15 +570,11 @@ def _check_addon_project(ck: Checker, name: str, file: str, spec: Any) -> None:
         kinds = ", ".join(sorted(kind for _group, kind in missing))
         message = f"must blacklist argoproj.io {kinds}"
         ck.add("PT008", file, "spec.namespaceResourceBlacklist", message)
-    destinations = _dig(spec, "destinations")
-    namespaces = {
-        item.get("namespace")
-        for item in (destinations if isinstance(destinations, list) else [])
-        if isinstance(item, dict)
-    }
-    self_project = f"{ADDON_PROJECT_PREFIX}{SELF_ADDON}"
-    if name != self_project and ARGOCD_NAMESPACE in namespaces:
-        message = f"only addon-{SELF_ADDON} may deploy into {ARGOCD_NAMESPACE}"
+    directory = name[len(ADDON_PROJECT_PREFIX) :]
+    namespaces = (directory, *ADDON_EXTRA_NAMESPACES.get(directory, ()))
+    expected = [{"server": IN_CLUSTER, "namespace": item} for item in namespaces]
+    if _dig(spec, "destinations") != expected:
+        message = f"destinations must be exactly {expected}"
         ck.add("PT008", file, "spec.destinations", message)
 
 
@@ -568,7 +594,9 @@ def _check_root_project(ck: Checker, file: str, spec: Any) -> None:
 def _check_project_common(ck: Checker, name: str, file: str, spec: Any) -> None:
     """PT008 rules shared by every project: name, wildcards, Namespace."""
     for path, _key, value in _walk(spec, "spec"):
-        if isinstance(value, str) and "*" in value:
+        if path == "spec.description":
+            continue
+        if isinstance(value, str) and GLOB_CHARS.search(value):
             ck.add("PT008", file, path, "wildcards are not allowed")
     for key in ("clusterResourceWhitelist", "namespaceResourceWhitelist"):
         if _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS:
@@ -595,8 +623,29 @@ def _check_projects(
         ck.add("PT008", PROJECTS_DIR, "", f"AppProject {ROOT_PROJECT} is missing")
 
 
+def _appset_target_problems(spec: Any) -> list[tuple[str, str]]:
+    """PT011: the template destination and source are pinned."""
+    wanted = {
+        "spec.template.spec.destination": (
+            {"server": IN_CLUSTER, "namespace": APPSET_NAMESPACE},
+            _dig(spec, "template", "spec", "destination"),
+        ),
+        "spec.template.spec.source.path": (
+            APPSET_SOURCE_PATH,
+            _dig(spec, "template", "spec", "source", "path"),
+        ),
+        "spec.template.spec.source.repoURL": (
+            CANONICAL_REPO,
+            _dig(spec, "template", "spec", "source", "repoURL"),
+        ),
+    }
+    return [
+        (path, f"must be {want}") for path, (want, got) in wanted.items() if got != want
+    ]
+
+
 def _appset_template_problems(spec: Any) -> list[tuple[str, str]]:
-    problems = []
+    problems = _appset_target_problems(spec)
     if _dig(spec, "template", "spec", "project") != APPSET_PROJECT:
         problems.append(("spec.template.spec.project", f"must be {APPSET_PROJECT}"))
     if _dig(spec, "syncPolicy", "preserveResourcesOnDeletion") is not True:
@@ -646,6 +695,103 @@ def _check_applicationsets(ck: Checker) -> None:
         spec
     ):
         ck.add("PT011", rel, path, message)
+
+
+def _dir_files(ck: Checker, directory: str) -> list[str]:
+    prefix = f"{directory}/"
+    return [rel for rel in _manifest_files(ck.root) if rel.startswith(prefix)]
+
+
+def _check_manifest_kinds(
+    ck: Checker, directory: str, files: list[str], kind: str
+) -> None:
+    for item in files:
+        if "/" in item[len(directory) + 1 :]:
+            ck.add("PT012", item, "", "nested files are not allowed")
+        for doc in ck.docs(item) or []:
+            if doc.get("kind") != kind:
+                ck.add("PT012", item, "kind", f"every document must be a {kind}")
+
+
+def _check_dir_manifests(ck: Checker, directory: str, kind: str) -> None:
+    """PT012: a kustomization lists exactly the local ``kind`` files of its dir."""
+    rel = f"{directory}/kustomization.yaml"
+    files = [item for item in _dir_files(ck, directory) if item != rel]
+    _check_manifest_kinds(ck, directory, files, kind)
+    kustomization = ck.doc(rel)
+    if kustomization is None:
+        return
+    for key in sorted(set(kustomization) - KUSTOMIZATION_KEYS):
+        ck.add("PT012", rel, key, "key is not allowed in a platform kustomization")
+    wanted = sorted(item[len(directory) + 1 :] for item in files)
+    resources = kustomization.get("resources")
+    if not isinstance(resources, list) or sorted(map(str, resources)) != wanted:
+        ck.add("PT012", rel, "resources", f"must list exactly the local files {wanted}")
+
+
+def _check_overlay_shape(ck: Checker, env: str) -> None:
+    """PT012: a root overlay has only its resources and the one expected patch."""
+    rel = f"{ROOT_DIR}/{env}/kustomization.yaml"
+    overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
+    if overlay is None:
+        return
+    for key in sorted(set(overlay) - OVERLAY_KEYS):
+        ck.add("PT012", rel, key, "key is not allowed in a platform kustomization")
+    if overlay.get("resources") != OVERLAY_RESOURCES:
+        ck.add("PT012", rel, "resources", f"must be exactly {OVERLAY_RESOURCES}")
+    patches = overlay.get("patches")
+    patch = patches[0] if isinstance(patches, list) and patches else {}
+    if not isinstance(patch, dict) or set(patch) != {"target", "patch"}:
+        ck.add("PT012", rel, "patches", "a patch has only target and patch")
+
+
+def _check_root_files(ck: Checker) -> None:
+    """PT012: platform/root holds only the root Applications and overlays."""
+    allowed = {f"{ROOT_DIR}/{env}.yaml" for env in ENVIRONMENTS}
+    allowed |= {f"{ROOT_DIR}/{env}/kustomization.yaml" for env in ENVIRONMENTS}
+    for rel in _dir_files(ck, ROOT_DIR):
+        if rel not in allowed:
+            ck.add("PT012", rel, "", "unexpected file under platform/root")
+
+
+def _argo_object(doc: dict[Any, Any]) -> bool:
+    api = doc.get("apiVersion")
+    api_match = isinstance(api, str) and api.startswith(f"{ARGOPROJ}/")
+    return api_match or doc.get("kind") in ARGO_KINDS
+
+
+def _stray_candidates(ck: Checker) -> list[str]:
+    """YAML files under platform/ outside the dirs that may hold Argo CD objects."""
+    base = ck.root / "platform"
+    owned = tuple(f"{path}/" for path in (PROJECTS_DIR, APPSETS_DIR, ROOT_DIR))
+    found = []
+    for item in sorted(base.rglob("*")) if base.is_dir() else []:
+        rel = item.relative_to(ck.root).as_posix()
+        if rel.startswith(owned) or not item.is_file():
+            continue
+        if item.suffix in (".yaml", ".yml") and not _chart_internal(rel):
+            found.append(rel)
+    return found
+
+
+def _chart_internal(rel: str) -> bool:
+    return "/templates/" in rel or "/charts/" in rel
+
+
+def _check_stray_argo_objects(ck: Checker) -> None:
+    """PT012: argoproj.io objects live only in projects, applicationsets, root."""
+    for rel in _stray_candidates(ck):
+        if any(_argo_object(doc) for doc in ck.docs(rel) or []):
+            ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
+
+
+def _check_structure(ck: Checker) -> None:
+    _check_dir_manifests(ck, PROJECTS_DIR, "AppProject")
+    _check_dir_manifests(ck, APPSETS_DIR, "ApplicationSet")
+    for env in ENVIRONMENTS:
+        _check_overlay_shape(ck, env)
+    _check_root_files(ck)
+    _check_stray_argo_objects(ck)
 
 
 def _check_argocd_env(
@@ -698,7 +844,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT011 and return unique findings."""
+    """Run offline rules PT001-PT012 and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -715,6 +861,7 @@ def run_check(root: Path) -> list[Finding]:
     _check_sources(ck)
     _check_projects(ck, projects)
     _check_applicationsets(ck)
+    _check_structure(ck)
     return list(dict.fromkeys(ck.findings))
 
 
@@ -1404,21 +1551,26 @@ def _operation_messages(app: Any) -> list[str]:
     return [m for m in messages if isinstance(m, str) and "not permitted" in m]
 
 
-def _rejection(app: Any, project: str) -> str | None:
-    """Return a message that rejects ``app`` and names ``project``, else None."""
+def _rejection(app: Any, project: str, needle: str = "") -> str | None:
+    """Return a message of ``app`` that matches ``needle`` for ``project``, else None.
+
+    Without a ``needle`` the message only has to name the project.
+    """
+    pattern = (needle or "<p>").replace("<p>", re.escape(project))
     for message in [*_condition_messages(app), *_operation_messages(app)]:
-        if project in message:
+        if re.search(pattern, message):
             return message
     return None
 
 
 def _wait_rejected(
-    kube: Kube, deps: Deps, name: str, project: str, timeout: float
+    kube: Kube, deps: Deps, name: str, case: tuple[str, str], timeout: float
 ) -> str:
+    project, needle = case
     deadline = deps.monotonic() + timeout
     while True:
         app = _applications(kube).get(name)
-        reason = _rejection(app, project)
+        reason = _rejection(app, project, needle)
         if reason:
             return reason
         if _dig(app, "status", "sync", "status") == "Synced":
@@ -1434,9 +1586,7 @@ def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
         text = (cfg.repo / FIXTURE_DIR / file).read_text(encoding="utf-8")
         kube.run(*APPLY, "-f", "-", input_text=text.replace(CANONICAL_REPO, url))
     for _file, name, project, needle in NEGATIVE_CASES:
-        reason = _wait_rejected(kube, deps, name, project, cfg.timeout)
-        if needle not in reason:
-            raise E2EError(f"{name} was rejected without {needle!r}: {reason}")
+        reason = _wait_rejected(kube, deps, name, (project, needle), cfg.timeout)
         print(f"e2e: {name} rejected: {reason}", flush=True)
     leftovers = kube.json(
         "get",
@@ -1553,6 +1703,16 @@ def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
     return problems
 
 
+def _teardown_protected(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
+    """Run the teardown with SIGTERM, SIGHUP and SIGINT ignored."""
+    saved = {sig: signal.signal(sig, signal.SIG_IGN) for sig in _TEARDOWN_SIGNALS}
+    try:
+        return _teardown(cfg, deps, state)
+    finally:
+        for sig, handler in saved.items():
+            signal.signal(sig, handler)
+
+
 def _on_signal(signum: int, _frame: Any) -> None:
     """Turn SIGTERM/SIGHUP into an exit so the ``finally`` teardown runs."""
     raise SystemExit(128 + signum)
@@ -1569,7 +1729,7 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
         _dump_diagnostics(cfg, state)
         raise
     finally:
-        problems = _teardown(cfg, deps, state)
+        problems = _teardown_protected(cfg, deps, state)
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     if problems:
@@ -1596,6 +1756,8 @@ def _cmd_bootstrap(args: argparse.Namespace, deps: Deps) -> int:
     for flag, path in (("--helm", args.helm), ("--kubectl", args.kubectl)):
         if not Path(path).is_file():
             raise UsageError(f"{flag} {path} is not a file")
+    if not Path(args.kubeconfig).is_file():
+        raise UsageError(f"--kubeconfig {args.kubeconfig!r} is not a file")
     timeout = _positive(args.timeout, "--timeout")
     kube = Kube(args.kubectl, args.kubeconfig, deps.runner, timeout)
     kube = replace(kube, sleep=deps.sleep, monotonic=deps.monotonic)
