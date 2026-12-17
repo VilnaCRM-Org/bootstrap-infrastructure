@@ -1,5 +1,7 @@
 # CI Guardrails
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This repository treats infrastructure pull requests as high-risk changes. The
 guardrail layer below is designed to catch the common failure modes of
 AI-generated Pulumi and AWS code before anyone merges or applies it.
@@ -10,7 +12,12 @@ maintainability details behind these checks, use
 
 ## Required PR checks
 
-These checks are intended to be marked as required in branch protection:
+These checks are intended to be marked as required in branch protection.
+On this central repository, `Preview`, `Destructive Diff Gate` and
+`IAM Validation` are retired and must not be required: their producers were
+deleted with the AWS workflows, and `required_status_checks_for_repository`
+excludes them. Generated service repositories still require them.
+
 
 | Check | Local command | Purpose |
 | --- | --- | --- |
@@ -32,9 +39,9 @@ These checks are intended to be marked as required in branch protection:
 | `Actionlint` | `make test-actionlint` | Lints GitHub Actions workflow syntax and common security issues |
 | `Yamllint` | `make test-yaml` | Lints GitHub workflow, Pulumi stack, and operational YAML |
 | `Hadolint` | `make test-dockerfile` | Lints Dockerfile quality and safety rules |
-| `Preview` | `make test-preview` | Produces a non-destructive Pulumi preview artifact for every configured stack |
-| `Destructive Diff Gate` | `make test-destructive-diff` | Blocks deletes and replacements of critical infrastructure unless explicitly approved |
-| `IAM Validation` | `make test-iam-validation` | Validates previewed IAM policies with AWS IAM Access Analyzer |
+| `Preview` | `make test-preview` | Generated service repositories only; retired and not required on this repository. Produces a non-destructive Pulumi preview artifact for every configured stack |
+| `Destructive Diff Gate` | `make test-destructive-diff` | Generated service repositories only; retired and not required on this repository. Blocks deletes and replacements of critical infrastructure unless explicitly approved |
+| `IAM Validation` | `make test-iam-validation` | Generated service repositories only; retired and not required on this repository. Validates previewed IAM policies with AWS IAM Access Analyzer |
 | `Policy` | `make test-policy` | Enforces the custom Pulumi CrossGuard policy pack |
 | `CodeQL (python)` | GitHub-native | Scans Python code for security issues |
 | `CodeQL (actions)` | GitHub-native | Scans workflow code for insecure patterns |
@@ -50,13 +57,17 @@ keep the real preview path.
 
 ### Same-repo privileged check contract
 
-For source installation, branch protection continues to require the existing
-`Preview`, `Destructive Diff Gate`, and `IAM Validation` contexts. The legacy
-`Pulumi PR Guardrails / Preview`, `Pulumi PR Guardrails / Destructive Diff Gate`,
-and `Pulumi PR Guardrails / IAM Validation` jobs keep their names and behavior
-until the staged activation flag is enabled.
+> **Retired:** `Preview`, `Destructive Diff Gate` and `IAM Validation` are no
+> longer required centrally (see `CENTRAL_RETIRED_CLASSIC_CONTEXTS` in
+> `scripts/_github_repository_controls.py`); their producers were deleted with
+> the AWS workflows. The text below is historical.
 
-The clean publisher in `.github/workflows/reviewed-pr-preview.yml` emits three
+Historically, branch protection required the `Preview`, `Destructive Diff Gate`,
+and `IAM Validation` contexts, produced by the legacy
+`Pulumi PR Guardrails / Preview`, `Pulumi PR Guardrails / Destructive Diff Gate`,
+and `Pulumi PR Guardrails / IAM Validation` jobs.
+
+The clean publisher in the removed Reviewed PR Preview workflow emits three
 additional contexts after exact-source admission and all real guardrails succeed:
 
 | Required evidence after cutover | Trusted workflow / job | Job ID | Published context |
@@ -502,6 +513,18 @@ controls and then runs the same verification. Verification exits non-zero unless
 the required checks, pull-request review/thread-resolution rules,
 protected-branch deployment policy, self-review prevention, and configured
 production reviewer are visible in GitHub metadata.
+
+`--apply` updates the `main` ruleset and the protected environments; it never edits classic `main` branch
+protection. When `--verify-only` reports retired contexts in classic protection,
+a repository administrator must remove every context the blocker names (for
+example all three retired checks below), keeping all other classic requirements,
+then rerun `--verify-only`:
+
+```bash
+printf '%s' '["Preview","Destructive Diff Gate","IAM Validation"]' | gh api \
+  repos/OWNER/REPO/branches/main/protection/required_status_checks/contexts \
+  -X DELETE --input -
+```
 
 ## Current limitations
 

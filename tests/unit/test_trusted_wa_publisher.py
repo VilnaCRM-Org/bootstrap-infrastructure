@@ -14,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import _well_architected_publisher as host  # noqa: E402
@@ -516,49 +515,6 @@ def test_app_identity_scoped_token_and_revoke_without_exposure(tmp_path, monkeyp
     with pytest.raises(ValueError, match="private"):
         with app.installation_token(key, 12):
             pytest.fail("must reject key")
-
-
-def test_workflow_never_executes_pr_checkout_and_keeps_separate_context():
-    root = Path(__file__).resolve().parents[2]
-    workflow = yaml.safe_load((root / host.WORKFLOW).read_text())
-    assert set(workflow[True]) == {"workflow_dispatch"}
-    jobs = workflow["jobs"]
-    assert (
-        jobs["prepare"]["environment"]
-        == jobs["publish"]["environment"]
-        == "governance-evidence"
-    )
-    assert "environment" not in jobs["collect"]
-    for job in jobs.values():
-        assert "refs/heads/main" in job["if"] and "run_attempt == 1" in job["if"]
-        for step in job["steps"]:
-            assert step.get("working-directory") != "pr-data"
-            assert "pr-data/scripts" not in step.get("run", "")
-            if "uses" in step:
-                assert len(step["uses"].split("@")[-1]) == 40
-    collect_steps = jobs["collect"]["steps"]
-    verify = next(
-        i
-        for i, step in enumerate(collect_steps)
-        if "before AWS" in step.get("name", "")
-    )
-    creds = next(
-        i
-        for i, step in enumerate(collect_steps)
-        if "configure-aws-credentials" in step.get("uses", "")
-    )
-    assert verify < creds
-    assert all("load-aws-ci-env" not in step.get("uses", "") for step in collect_steps)
-    app_step = next(
-        step
-        for step in jobs["publish"]["steps"]
-        if "create-github-app-token" in step.get("uses", "")
-    )
-    assert app_step["with"]["app-id"] == str(host.APP_ID)
-    assert app_step["with"]["permission-deployments"] == "read"
-    assert jobs["collect"]["permissions"]["deployments"] == "read"
-    assert jobs["collect"]["permissions"]["statuses"] == "read"
-    assert (root / ".github/workflows/well-architected-evidence.yml").exists()
 
 
 def test_cli_collect_failure_is_retained_and_bootstrap_does_not_claim_installed(

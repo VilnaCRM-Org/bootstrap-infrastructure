@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
@@ -348,27 +347,6 @@ def test_required_status_checks_keep_existing_contexts(
     )
 
 
-def test_retired_governance_has_no_status_authority() -> None:
-    """Old informational status cannot overwrite aggregate promotion evidence."""
-    legacy = yaml.safe_load(GOVERNANCE_WORKFLOW.read_text())
-    assert legacy["permissions"] == {}
-    assert set(legacy["jobs"]) == {"retired"}
-    retired = legacy["jobs"]["retired"]
-    assert retired["permissions"] == {}
-    assert "exit 1" in retired["steps"][0]["run"]
-    assert "statuses/" not in json.dumps(legacy)
-    root = yaml.safe_load(
-        (GOVERNANCE_WORKFLOW.parent / "pulumi-pr-command-runner.yml").read_text()
-    )
-    comment = root["jobs"]["comment_result"]
-    assert "feedback_pull_request_number" in comment["if"]
-    assert "statuses/" not in json.dumps(comment)
-    publisher = root["jobs"]["publish_promotion"]
-    assert publisher["environment"] == "governance-evidence"
-    assert "deployment_promotion_emitter.py" in json.dumps(publisher)
-    assert "prepare_promotion" in publisher["needs"]
-
-
 def test_existing_weak_review_rules_are_hardened(monkeypatch):
     controls = load_script_module(monkeypatch, "_github_repository_controls")
     existing = {
@@ -400,37 +378,80 @@ def test_existing_weak_review_rules_are_hardened(monkeypatch):
         parameters[flag] = True
 
 
-def test_dry_run_provisions_disjoint_protected_command_environments(
-    monkeypatch, capsys
-):
+SERVICE_COMMAND_ENVIRONMENTS = {
+    "test",
+    "test-preview",
+    "prod-preview",
+    "governance-preview",
+    "test-operator-preview",
+    "test-operator",
+    "test-operator-drift",
+    "prod-operator-preview",
+    "prod-operator",
+    "prod-operator-drift",
+    "test-governance-preview",
+    "test-governance",
+    "test-governance-drift",
+    "prod-governance-preview",
+    "prod-governance",
+    "prod-governance-drift",
+}
+
+
+def test_service_dry_run_keeps_protected_command_environments(monkeypatch, capsys):
     module = load_script_module(monkeypatch, "configure_github_repository_controls")
     monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
     monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
     module.configure("example/repo", "Kravalg", apply=False, promotion_app_id=12345)
-    environments = json.loads(capsys.readouterr().out)[
-        "additionalProtectedEnvironments"
-    ]
-    assert set(environments) == {
-        "test",
-        "test-preview",
-        "prod-preview",
-        "governance-preview",
-        "test-operator-preview",
-        "test-operator",
-        "test-operator-drift",
-        "prod-operator-preview",
-        "prod-operator",
-        "prod-operator-drift",
-        "test-governance-preview",
-        "test-governance",
-        "test-governance-drift",
-        "prod-governance-preview",
-        "prod-governance",
-        "prod-governance-drift",
-    }
+    payloads = json.loads(capsys.readouterr().out)
+    environments = payloads["additionalProtectedEnvironments"]
+    assert set(environments) == SERVICE_COMMAND_ENVIRONMENTS
     for payload in environments.values():
         assert payload["prevent_self_review"] is True
         assert payload["reviewers"] == [{"type": "User", "id": REVIEWER_ID}]
+    assert SERVICE_COMMAND_ENVIRONMENTS < set(
+        payloads["protectedEnvironmentBranchPolicies"]
+    )
+
+
+def test_central_dry_run_retires_command_environments(monkeypatch, capsys):
+    module = load_script_module(monkeypatch, "configure_github_repository_controls")
+    monkeypatch.setattr(module, "_github_user_id", lambda login: REVIEWER_ID)
+    monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
+    module.configure(
+        "VilnaCRM-Org/bootstrap-infrastructure",
+        "Kravalg",
+        apply=False,
+        promotion_app_id=4840884,
+    )
+    payloads = json.loads(capsys.readouterr().out)
+    assert "additionalProtectedEnvironments" not in payloads
+    assert set(payloads["protectedEnvironmentBranchPolicies"]) == {
+        "prod",
+        "operations-alert-reconcile",
+        "governance",
+    }
+
+
+def test_service_verify_only_reads_command_environments(monkeypatch):
+    module = load_script_module(monkeypatch, "configure_github_repository_controls")
+    read: list[str] = []
+
+    def blockers(repo, *, environment_name, reviewer_id, blocker_fn):
+        read.append(environment_name)
+        if environment_name == "test-preview":
+            return blocker_fn({}, reviewer_id)
+        return []
+
+    monkeypatch.setattr(module, "_environment_verification_blockers", blockers)
+    monkeypatch.setattr(module, "_evidence_environment_blockers", lambda repo: [])
+    monkeypatch.setattr(module, "_main_ruleset", lambda repo: None)
+    monkeypatch.setattr(module, "_ruleset_verification_blockers", lambda *a, **k: [])
+    with pytest.raises(RuntimeError, match="Command environment"):
+        module._verify_applied_controls(
+            "example/repo", REVIEWER_ID, promotion_app_id=12345
+        )
+    assert SERVICE_COMMAND_ENVIRONMENTS < set(read)
 
 
 def test_required_promotion_issuer_and_deployment_rules_are_preserved(monkeypatch):
@@ -536,9 +557,12 @@ def test_central_migration_preserves_actual_main_protections(monkeypatch):
     assert original == untouched
     contexts = {c["context"]: c for c in _central_checks(result)}
     assert set(contexts) == set(LEGACY_REQUIRED_STATUS_CHECKS) - {
-        "Test Account Evidence"
+        "Test Account Evidence",
+        "Preview",
+        "Destructive Diff Gate",
+        "IAM Validation",
     }
-    assert len(contexts) == 23
+    assert len(contexts) == 20
     preserved = [
         r
         for r in original
@@ -773,6 +797,58 @@ def test_central_readback_rejects_partial_or_weakened_cutover(monkeypatch, kind)
     )
 
 
+CLASSIC_ONLY_CONTEXTS = (
+    "Preview Mode",
+    "Preview (Unprivileged)",
+    "IAM Validation (Unprivileged)",
+)
+
+
+def test_central_apply_removes_classic_only_retired_contexts(monkeypatch):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    rules = _live_central_rules()
+    _central_checks({"rules": rules}).extend(
+        {"context": context} for context in CLASSIC_ONLY_CONTEXTS
+    )
+    result = controls.ruleset_payload(
+        rules, promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    contexts = {check["context"] for check in _central_checks(result)}
+    assert contexts.isdisjoint(CLASSIC_ONLY_CONTEXTS)  # nosec B101
+    assert len(contexts) == 20  # nosec B101
+
+
+def test_central_apply_keeps_classic_only_contexts_for_other_repositories(
+    monkeypatch,
+):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    rules = _live_central_rules()
+    _central_checks({"rules": rules}).append({"context": "Preview Mode"})
+    result = controls.ruleset_payload(
+        rules, promotion_app_id=4840884, repository="VilnaCRM-Org/other"
+    )
+    contexts = {check["context"] for check in _central_checks(result)}
+    assert "Preview Mode" in contexts  # nosec B101
+
+
+def test_central_verify_reports_classic_only_contexts_in_ruleset(monkeypatch):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    ruleset = controls.ruleset_payload(
+        promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    _central_checks(ruleset).extend(
+        {"context": context} for context in CLASSIC_ONLY_CONTEXTS
+    )
+    blockers = controls.ruleset_verification_blockers(
+        ruleset, promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    assert any(  # nosec B101
+        "retire status check requirements" in blocker
+        and all(context in blocker for context in CLASSIC_ONLY_CONTEXTS)
+        for blocker in blockers
+    )
+
+
 def test_central_public_issuer_predicate_rejects_wrong_requested_app(monkeypatch):
     controls = load_script_module(monkeypatch, "_github_repository_controls")
     ruleset = controls.ruleset_payload(
@@ -825,12 +901,23 @@ def test_central_verify_only_requires_completed_migration(monkeypatch):
     )
     assert "Infrastructure Promotion" not in result["requiredStatusChecks"]
     assert "Test Account Evidence" not in result["requiredStatusChecks"]
-    assert len(result["requiredStatusChecks"]) == 23
+    assert len(result["requiredStatusChecks"]) == 20
     assert "Governance Promotion" not in result["requiredStatusChecks"]
     classic["data"]["repository"]["ref"]["branchProtectionRule"] = {
         "requiredStatusCheckContexts": ["Governance Promotion"]
     }
     with pytest.raises(RuntimeError, match="classic protection still requires"):
+        module._verify_applied_controls(
+            "VilnaCRM-Org/bootstrap-infrastructure",
+            REVIEWER_ID,
+            promotion_app_id=4840884,
+        )
+    classic["data"]["repository"]["ref"]["branchProtectionRule"] = {
+        "requiredStatusCheckContexts": ["Ruff", "Preview", "IAM Validation"]
+    }
+    with pytest.raises(
+        RuntimeError, match="retired checks: IAM Validation, Preview[.]"
+    ):
         module._verify_applied_controls(
             "VilnaCRM-Org/bootstrap-infrastructure",
             REVIEWER_ID,
@@ -862,7 +949,7 @@ def test_central_configuration_preview_uses_repository_specific_migration(
     checks = _central_checks(result["ruleset"])
     assert "Infrastructure Promotion" not in {c["context"] for c in checks}
     assert "Test Account Evidence" not in {c["context"] for c in checks}
-    assert len(checks) == 23
+    assert len(checks) == 20
     assert "Governance Promotion" not in {c["context"] for c in checks}
     assert result["prodEnvironment"]["prevent_self_review"] is True
     assert result["prodEnvironment"]["can_admins_bypass"] is False

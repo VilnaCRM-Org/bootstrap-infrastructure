@@ -1,5 +1,7 @@
 # Independently reviewed source admission (#185)
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 After activation, the central bootstrap repository runs ordinary PR guardrails
 without AWS credentials. Source installation preserves the existing same-repository
 PR checks until the operator completes the staged cutover below.

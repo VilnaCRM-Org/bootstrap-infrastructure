@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -17,8 +17,17 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   maintainability_trends:
     name: Wily Maintainability Trends
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -42,6 +51,8 @@ jobs:
 
   dead_code:
     name: Vulture Dead Code
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -64,6 +75,8 @@ jobs:
 
   docstrings:
     name: Docstring Coverage
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -86,6 +99,8 @@ jobs:
 
   sbom:
     name: CycloneDX SBOM
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

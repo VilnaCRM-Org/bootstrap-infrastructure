@@ -73,8 +73,9 @@ assert_help_target() {
     test-deps-security
     test-dockerfile
     test-destructive-diff
-    test-edge-spike
+    test-dispatch-guards
     test-drift
+    test-edge-spike
     test-guardrails
     test-guardrails-unprivileged
     test-iam-validation

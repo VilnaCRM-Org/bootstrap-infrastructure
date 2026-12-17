@@ -35,17 +35,3 @@ def test_advisory_retirement_preserves_required_app_evidence_contract() -> None:
     assert "Test Account Evidence" not in {
         job["name"] for job in legacy["jobs"].values()
     }
-    trusted = yaml.safe_load(
-        (PROJECT_ROOT / ".github/workflows/trusted-well-architected.yml").read_text()
-    )
-    triggers = trusted.get("on", trusted.get(True))
-    assert set(triggers) == {"workflow_dispatch"}
-    for job in trusted["jobs"].values():
-        assert job["if"] == "github.ref == 'refs/heads/main' && github.run_attempt == 1"
-    collector = next(
-        step
-        for step in trusted["jobs"]["collect"]["steps"]
-        if step.get("name") == "Execute the complete trusted collector"
-    )
-    assert "scripts/publish_well_architected.py collect" in collector["run"]
-    assert "--required-status-check" not in collector["run"]

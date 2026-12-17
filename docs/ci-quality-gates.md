@@ -1,5 +1,7 @@
 # CI Quality Gates
 
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+
 This repository uses a layered CI model: fast PR-blocking checks for code,
 workflow, and infrastructure safety, plus scheduled checks that track longer-
 term drift in maintainability and supply-chain posture.
@@ -33,18 +35,23 @@ These checks should be required in branch protection:
 | `Actionlint` | `make test-actionlint` | Workflow syntax and common GitHub Actions mistakes |
 | `Yamllint` | `make test-yaml` | GitHub workflow YAML, Pulumi stack YAML, and operational YAML hygiene |
 | `Hadolint` | `make test-dockerfile` | Dockerfile quality and safety linting |
-| `Preview` | `make test-preview` or `make test-preview-unprivileged` | Non-destructive Pulumi preview artifact generation, with an unprivileged artifact fallback when AWS variables are absent |
-| `Destructive Diff Gate` | `make test-destructive-diff` | Blocks risky deletes and replacements |
-| `IAM Validation` | `make test-iam-validation` or `make test-iam-validation-unprivileged` | AWS IAM Access Analyzer validation when credentials are configured; offline IAM-input extraction otherwise |
+| `Preview` | `make test-preview` or `make test-preview-unprivileged` | Non-destructive Pulumi preview artifact generation, with an unprivileged artifact fallback when AWS variables are absent (service repositories only; retired centrally) |
+| `Destructive Diff Gate` | `make test-destructive-diff` | Blocks risky deletes and replacements (service repositories only; retired centrally) |
+| `IAM Validation` | `make test-iam-validation` or `make test-iam-validation-unprivileged` | AWS IAM Access Analyzer validation when credentials are configured; offline IAM-input extraction otherwise (service repositories only; retired centrally) |
 | `Policy` | `make test-policy` | Custom Pulumi CrossGuard policy pack enforcement |
 | `CodeQL (python)` | GitHub-native | Static security/code scanning for Python |
 | `CodeQL (actions)` | GitHub-native | Static security/code scanning for workflows |
 | `Test Account Evidence` | Protected trusted publisher; complete live collector | App-pinned exact-head acceptance, separate from advisory PR data checks |
 
-For `VilnaCRM-Org/bootstrap-infrastructure`, the `main` ruleset requires the 23
-standard CI checks. `Infrastructure Promotion` and `Test Account Evidence` are
-not merge requirements; the repository-controls reconciler removes them if
-present. Other repositories retain their existing `Governance Promotion` and
+For `VilnaCRM-Org/bootstrap-infrastructure`, the `main` ruleset requires the 20
+standard CI checks. `Infrastructure Promotion`, `Test Account Evidence`,
+`Preview`, `Destructive Diff Gate`, and `IAM Validation` are not merge
+requirements; the repository-controls reconciler removes them from the ruleset
+if present. `--apply` does not edit classic `main` branch protection, so
+`--verify-only` keeps failing while classic protection still lists a retired
+check. An administrator must remove only the retired contexts the blocker
+names from classic protection (keeping every other classic requirement), then
+rerun `--verify-only`; see `docs/ci-guardrails.md`. Other repositories retain their existing `Governance Promotion` and
 evidence requirements. The trusted publishers and evidence audits remain unchanged.
 
 `make ci-pr` is the canonical local equivalent of the real non-mutation

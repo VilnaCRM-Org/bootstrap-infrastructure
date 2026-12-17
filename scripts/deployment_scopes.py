@@ -110,23 +110,47 @@ CENTRAL_EXECUTION_FILES = frozenset(
         "scripts/validate_ci_environment.py",
         "scripts/governance_paths.py",
         ".github/actions/load-aws-ci-env/action.yml",
-        ".github/workflows/pulumi-pr-commands.yml",
-        ".github/workflows/pulumi-pr-command-runner.yml",
-        ".github/workflows/pulumi-pr-guardrails.yml",
-        ".github/workflows/reviewed-pr-preview.yml",
         ".github/workflows/reviewed-source-signal.yml",
-        ".github/workflows/pulumi-platform-account.yml",
-        ".github/workflows/pulumi-operator-account.yml",
-        ".github/workflows/pulumi-governance-account.yml",
         ".github/workflows/pulumi-governance.yml",
         ".github/workflows/governance-promotion.yml",
     }
 )
 # These known non-runtime inputs still need their own checks/security review.
+# Kubernetes migration inputs (issue #312). They run on the Contabo k3s
+# platform, not on the retired AWS stacks, so they select no stack but keep
+# workflow/security execution validation.
+KUBERNETES_PLATFORM_PREFIXES = ("platform/", "charts/", "spikes/")
+KUBERNETES_PLATFORM_PATTERNS = (
+    "scripts/k8s_*.py",
+    "scripts/_k8s_*.py",
+    "scripts/platform_*.py",
+    "scripts/contabo_*.py",
+    ".github/workflows/k8s-*.yml",
+    ".github/workflows/k8s-*.yaml",
+    ".github/workflows/platform-*.yml",
+    ".github/workflows/platform-*.yaml",
+    ".github/workflows/contabo-*.yml",
+    ".github/workflows/contabo-*.yaml",
+    "renovate.json",
+    ".github/renovate.json",
+)
 VALIDATION_ONLY_FILES = frozenset(
     {
         ".github/CODEOWNERS",
         ".github/workflows/security-scans.yml",
+        # Workflows deleted with the AWS pipelines; removal still needs validation.
+        ".github/workflows/nightly-guardrails.yml",
+        ".github/workflows/operations-alert-triage.yml",
+        ".github/workflows/pulumi-governance-account.yml",
+        ".github/workflows/pulumi-operator-account.yml",
+        ".github/workflows/pulumi-platform-account.yml",
+        ".github/workflows/pulumi-pr-command-runner.yml",
+        ".github/workflows/pulumi-pr-commands.yml",
+        ".github/workflows/pulumi-pr-guardrails.yml",
+        ".github/workflows/pulumi-prod.yml",
+        ".github/workflows/pulumi-test-deploy.yml",
+        ".github/workflows/reviewed-pr-preview.yml",
+        ".github/workflows/trusted-well-architected.yml",
         "scripts/record_dependabot_exception.py",
     }
 )
@@ -323,8 +347,24 @@ def _path_impact(path: str) -> PathImpact:
     central = _central_impact(path)
     if central is not None:
         return central
+    if _is_kubernetes_platform_input(path):
+        return PathImpact(
+            path,
+            execution_validation=True,
+            reason="Kubernetes platform input; no AWS stack",
+        )
     raise ValueError(
         f"Unclassified changed path requires reviewed scope mapping: {path}"
+    )
+
+
+def _is_kubernetes_platform_input(path: str) -> bool:
+    """Match k8s migration paths; a pattern never spans extra directories."""
+    if path.startswith(KUBERNETES_PLATFORM_PREFIXES):
+        return True
+    return any(
+        path.count("/") == pattern.count("/") and fnmatchcase(path, pattern)
+        for pattern in KUBERNETES_PLATFORM_PATTERNS
     )
 
 

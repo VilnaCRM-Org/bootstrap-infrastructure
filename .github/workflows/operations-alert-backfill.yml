@@ -46,8 +46,16 @@ permissions:
   issues: write
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   backfill:
-    if: github.ref == 'refs/heads/main'
+    needs: dispatch-guard
+    if: (github.ref == 'refs/heads/main') && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     name: Create Or Update Canonical Alert Issue
     runs-on: ubuntu-latest
     environment: operations-alert-reconcile

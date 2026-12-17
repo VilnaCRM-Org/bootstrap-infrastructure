@@ -139,10 +139,6 @@ CI checks are split into focused workflows that run inside the Docker workspace:
 - `security-scans.yml` runs secrets, Bandit, dependency audit/review, workflow linting, YAML linting, and Hadolint.
 - `bats-tests.yml` validates the Makefile CLI surface.
 - `pulumi-local.yml` runs `make ci-pr`, the non-mutation pull-request battery inside Docker.
-- `pulumi-pr-commands.yml` accepts trusted same-repository PR comments for Pulumi plan/apply requests.
-- `pulumi-pr-command-runner.yml` revalidates the PR SHA, runs test account plan/guardrails/apply first, and gates production promotion behind the successful test sequence.
-- `pulumi-test-deploy.yml` plans, validates, applies, and drift-checks the test account on `main`.
-- `pulumi-prod.yml` requires a successful test deployment for the requested SHA before production preview, approval, saved-plan apply, and drift.
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
@@ -158,16 +154,18 @@ configuration-role assumption; all returned role/backend/KMS values must agree.
 The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
 `governance-preview`, and `operations-alert-reconcile` environments remain in use.
 Configuration suffixes do not replace approval or main-only branch restrictions.
-The installed trusted main controller validates original comments, current
-permissions, scope, fresh PR head and verified same-head deployment evidence.
-No apply/drift role fallback is permitted.
+Historically, the trusted main controller validated original comments, current
+permissions, scope, fresh PR head and verified same-head deployment evidence;
+that controller was removed with the AWS workflows. No apply/drift role
+fallback is permitted.
 
 See the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
 and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup,
 protected cleanup and operations-alert reconciliation.
-The PR-comment path accepts `/pulumi test plan`, `/pulumi test up`,
-`/pulumi prod plan`, and `/pulumi prod up`; production comments run the test
-account apply and post-apply drift gates successfully before production starts.
+The PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
+`/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
+deleted with AWS and these comments no longer start anything in this
+repository.
 
 ## CI Quality Gates
 
@@ -263,7 +261,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - `make pulumi-preview` to review planned resources before applying.
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
 - GitHub Actions mirrors `make ci-pr` through the `Pulumi Local Test Battery` workflow, while mutation remains isolated in `pulumi-mutation.yml`.
-- `Pulumi PR Guardrails` and `Security Scans` also expose their focused Make entrypoints as dedicated CI checks.
+- `Security Scans` exposes its focused Make entrypoints as dedicated CI checks.
 
 ## SRE Operations
 
@@ -310,7 +308,7 @@ You can organize content as it grows by creating subdirectories (e.g., `docs/pul
 
 See the [GitHub CI bootstrap operator guide](github-ci-bootstrap-stack.md) for
 account and repository pins, protected ownership, provider continuity, saved-plan
-replay and the distinction between operator receipts and comment deployments.
+replay and the distinction between operator receipts and (retired) comment deployments.
 
 The delegated governance program and service scaffold inputs are included.
 Generate the complete dependency closure with
