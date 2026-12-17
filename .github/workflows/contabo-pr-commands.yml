@@ -4,10 +4,25 @@ name: Contabo PR Commands
 # `/pulumi prod preview|up` the main stack of the Contabo project, on the exact
 # PR head SHA. `up` waits for @Kravalg in the protected `test` or `prod`
 # environment, re-previews the same head, requires the same operation digest
-# and applies only that previewed plan. Guards and helpers always run from the
-# trusted default-branch checkout; the PR-head checkout is only the Pulumi
-# program directory. issue_comment workflows run from the default branch, so
-# this workflow is inert until it is merged. There is no manual trigger.
+# and applies only that previewed plan.
+#
+# H3: the credentialed jobs (`preview-run`, `apply-plan`, `apply-run`) run the
+# Pulumi program and upload only `preview.json`/`plan.json` plus their
+# SHA-256; `preview-check` and `apply-guard` hold no credential and have only
+# the trusted checkout, and run every guard, `digest` and `summarize` against
+# the downloaded artifact. `apply-run` re-verifies the plan's SHA-256 against
+# `apply-guard`'s verified value immediately before `up --plan`. Residual
+# risk: `up`/`preview` still run the PR-head Pulumi program with Contabo and
+# R2 credentials in that one job's environment (see host-todo.md).
+#
+# G1: the R2 backend login URL is built once, by `contabo_stack.py
+# backend-url`, from `vars.R2_ACCOUNT_ID`. `preview-run` outputs the exact
+# URL it used; `apply-plan` recomputes its own from the same variable and
+# fails unless the two are equal, so a changed `vars.R2_ACCOUNT_ID` between
+# the reviewed preview and the apply cannot silently retarget state.
+#
+# issue_comment workflows run from the default branch, so this workflow is
+# inert until it is merged. There is no manual trigger.
 
 on:
   issue_comment:
@@ -110,8 +125,8 @@ jobs:
             "Contabo command rejected (${REASON}). Commands need write permission, an open same-repository pull request, and one of /pulumi test|prod preview|up; up must come from a maintainer other than the sole approver."
           exit 1
 
-  preview:
-    name: Contabo preview
+  preview-run:
+    name: Contabo preview (credentialed)
     needs: intake
     if: >-
       needs.intake.outputs.authorized == 'true' &&
@@ -121,13 +136,13 @@ jobs:
     permissions:
       contents: read
     outputs:
-      digest: ${{ steps.analyse.outputs.digest }}
+      backend_url: ${{ steps.preview.outputs.backend_url }}
     env:
       STACK: ${{ needs.intake.outputs.stack }}
       ACTION: ${{ needs.intake.outputs.action }}
       TARGET_ENVIRONMENT: ${{ needs.intake.outputs.environment }}
       HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
-      BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
       - name: Check out the trusted default branch
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -151,10 +166,10 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
-      - name: Refuse up without a durable backend
+      - name: Refuse up without the durable R2 backend
         run: |
-          if [ "${ACTION}" = "up" ] && [ -z "${BACKEND_URL}" ]; then
-            echo "::error::vars.PULUMI_BACKEND_URL is not set; up needs the durable backend"
+          if [ "${ACTION}" = "up" ] && [ -z "${R2_ACCOUNT_ID}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID is not set; up needs the durable R2 backend"
             exit 1
           fi
       - name: Install pinned Pulumi CLI with checksum verification
@@ -179,34 +194,117 @@ jobs:
             terraform-provider contabo/contabo "${provider_version}"
           pulumi -C "head/${PROJECT_DIR}" install
           git -C head diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
-      - name: Discover and preview with Contabo credentials
+      - name: Log in to the backend, discover, preview and check with credentials
+        id: preview
         env:
           CNTB_OAUTH2_CLIENT_ID: ${{ secrets.CONTABO_CLIENT_ID }}
           CNTB_OAUTH2_CLIENT_SECRET: ${{ secrets.CONTABO_CLIENT_SECRET }}
           CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
           CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
-          trusted/.venv/bin/python trusted/scripts/contabo_stack.py discover \
-            --output "${out}/instances.json"
-          if [ -n "${BACKEND_URL}" ]; then
-            export PULUMI_BACKEND_URL="${BACKEND_URL}"
-            echo "durable (vars.PULUMI_BACKEND_URL)" > "${out}/backend.txt"
-            pulumi -C "head/${PROJECT_DIR}" --non-interactive stack select "${STACK}"
+          config_file="head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          if [ -n "${R2_ACCOUNT_ID}" ]; then
+            backend_url="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py \
+              backend-url --account-id "${R2_ACCOUNT_ID}")"
+            pulumi login "${backend_url}"
+            echo "durable (R2)" > "${out}/backend.txt"
+            pulumi -C "head/${PROJECT_DIR}" --non-interactive \
+              stack select "${TARGET_ENVIRONMENT}"
           else
+            backend_url=""
             export PULUMI_BACKEND_URL="file://${RUNNER_TEMP}/contabo-state"
             PULUMI_CONFIG_PASSPHRASE="$(openssl rand -hex 32)"
             export PULUMI_CONFIG_PASSPHRASE
             mkdir -p "${RUNNER_TEMP}/contabo-state"
-            echo "local, non-authoritative (no durable backend configured)" > "${out}/backend.txt"
-            pulumi -C "head/${PROJECT_DIR}" --non-interactive stack init "${STACK}"
+            echo "local, non-authoritative (vars.R2_ACCOUNT_ID is not set)" \
+              > "${out}/backend.txt"
+            pulumi -C "head/${PROJECT_DIR}" --non-interactive \
+              stack init "${TARGET_ENVIRONMENT}"
           fi
+          echo "backend_url=${backend_url}" >> "${GITHUB_OUTPUT}"
+          trusted/.venv/bin/python trusted/scripts/contabo_stack.py discover \
+            --output "${out}/instances.json"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive preview \
-            --stack "${STACK}" --json --show-sames --show-replacement-steps \
+            --stack "${TARGET_ENVIRONMENT}" --config-file "${config_file}" \
+            --json --show-sames --show-replacement-steps \
             > "${out}/preview.json"
+          trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
+            --root head --stack "${STACK}" --operation "${ACTION}" \
+            --preview "${out}/preview.json" --instances "${out}/instances.json"
+          sha256sum "${out}/preview.json" | cut -d ' ' -f1 \
+            > "${out}/preview.json.sha256"
+      - name: Upload preview.json and its SHA-256 only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/contabo/preview.json
+            ${{ runner.temp }}/contabo/preview.json.sha256
+            ${{ runner.temp }}/contabo/backend.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  preview-check:
+    name: Contabo preview guard, digest and summary (no credentials)
+    needs: [intake, preview-run]
+    if: >-
+      always() &&
+      needs.intake.outputs.authorized == 'true' &&
+      needs.preview-run.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      digest: ${{ steps.analyse.outputs.digest }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STACK: ${{ needs.intake.outputs.stack }}
+      ACTION: ${{ needs.intake.outputs.action }}
+      TARGET_ENVIRONMENT: ${{ needs.intake.outputs.environment }}
+      HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
+      BACKEND_URL: ${{ needs.preview-run.outputs.backend_url }}
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies without credentials
+        working-directory: trusted
+        run: uv sync --frozen
+      - name: Download and verify the preview artifact (no credentials)
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          mkdir -p "${out}"
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "contabo-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "${out}"
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/preview.json.sha256")" "${out}/preview.json")
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse
         run: |
@@ -215,7 +313,7 @@ jobs:
           status=0
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation "${ACTION}" \
-            --preview "${out}/preview.json" --instances "${out}/instances.json" \
+            --preview "${out}/preview.json" --skip-product \
             --output "${out}/check.json" || status=$?
           digest="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py digest \
             --preview "${out}/preview.json")"
@@ -239,11 +337,11 @@ jobs:
 
   report:
     name: Comment the preview summary
-    needs: [intake, preview]
+    needs: [intake, preview-run, preview-check]
     if: >-
       always() &&
       needs.intake.outputs.authorized == 'true' &&
-      needs.preview.result != 'skipped'
+      needs.preview-check.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -256,7 +354,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
-          PREVIEW_RESULT: ${{ needs.preview.result }}
+          PREVIEW_RUN_RESULT: ${{ needs.preview-run.result }}
+          PREVIEW_CHECK_RESULT: ${{ needs.preview-check.result }}
           ARTIFACT: contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
@@ -265,35 +364,36 @@ jobs:
             --name "${ARTIFACT}" --dir "${RUNNER_TEMP}/summary"; then
             cp "${RUNNER_TEMP}/summary/summary.md" "${body}"
           else
-            printf 'Contabo preview of %s produced no summary (result: %s); see run %s.\n' \
-              "${HEAD_SHA}" "${PREVIEW_RESULT}" "${GITHUB_RUN_ID}" > "${body}"
+            printf 'Contabo preview of %s produced no summary (preview: %s, check: %s); see run %s.\n' \
+              "${HEAD_SHA}" "${PREVIEW_RUN_RESULT}" "${PREVIEW_CHECK_RESULT}" \
+              "${GITHUB_RUN_ID}" > "${body}"
           fi
-          printf '\nPreview job result: %s\n' "${PREVIEW_RESULT}" >> "${body}"
+          printf '\nPreview job results: run=%s check=%s\n' \
+            "${PREVIEW_RUN_RESULT}" "${PREVIEW_CHECK_RESULT}" >> "${body}"
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body-file "${body}"
 
-  apply:
-    name: Contabo apply
-    needs: [intake, preview]
+  apply-plan:
+    name: Contabo apply plan (credentialed)
+    needs: [intake, preview-run, preview-check]
     if: >-
       needs.intake.outputs.action == 'up' &&
-      needs.preview.result == 'success' &&
+      needs.preview-run.result == 'success' &&
+      needs.preview-check.result == 'success' &&
       github.triggering_actor == github.actor
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     environment: ${{ needs.intake.outputs.environment }}
-    concurrency:
-      group: contabo-apply
-      cancel-in-progress: false
     permissions:
-      actions: read
       contents: read
       pull-requests: read
+    outputs:
+      backend_url: ${{ steps.backend.outputs.backend_url }}
     env:
       STACK: ${{ needs.intake.outputs.stack }}
       TARGET_ENVIRONMENT: ${{ needs.intake.outputs.environment }}
       HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
-      PREVIEW_DIGEST: ${{ needs.preview.outputs.digest }}
-      BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+      PREVIEW_BACKEND_URL: ${{ needs.preview-run.outputs.backend_url }}
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
       - name: Verify environment protection without secrets
         env:
@@ -325,12 +425,6 @@ jobs:
             echo "::error::the PR is no longer open at the previewed head ${HEAD_SHA}"
             exit 1
           fi
-      - name: Refuse up without a durable backend
-        run: |
-          if [ -z "${BACKEND_URL}" ]; then
-            echo "::error::vars.PULUMI_BACKEND_URL is not set; up needs the durable backend"
-            exit 1
-          fi
       - name: Check out the trusted default branch
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -353,6 +447,21 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
+      - name: Refuse up unless the backend URL still matches the reviewed preview
+        id: backend
+        run: |
+          set -euo pipefail
+          if [ -z "${R2_ACCOUNT_ID}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID is not set; up needs the durable R2 backend"
+            exit 1
+          fi
+          backend_url="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py \
+            backend-url --account-id "${R2_ACCOUNT_ID}")"
+          echo "backend_url=${backend_url}" >> "${GITHUB_OUTPUT}"
+          if [ "${backend_url}" != "${PREVIEW_BACKEND_URL}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID changed since the reviewed preview; the backend URL no longer matches"
+            exit 1
+          fi
       - name: Install pinned Pulumi CLI with checksum verification
         run: |
           set -euo pipefail
@@ -375,24 +484,102 @@ jobs:
             terraform-provider contabo/contabo "${provider_version}"
           pulumi -C "head/${PROJECT_DIR}" install
           git -C head diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
-      - name: Re-preview and save the plan with Contabo credentials
+      - name: Log in, re-preview, check and save the plan with credentials
         env:
           CNTB_OAUTH2_CLIENT_ID: ${{ secrets.CONTABO_CLIENT_ID }}
           CNTB_OAUTH2_CLIENT_SECRET: ${{ secrets.CONTABO_CLIENT_SECRET }}
           CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
           CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
-          export PULUMI_BACKEND_URL="${BACKEND_URL}"
+          config_file="head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          pulumi login "${PREVIEW_BACKEND_URL}"
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
-          pulumi -C "head/${PROJECT_DIR}" --non-interactive stack select "${STACK}"
+          pulumi -C "head/${PROJECT_DIR}" --non-interactive \
+            stack select "${TARGET_ENVIRONMENT}"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive preview \
-            --stack "${STACK}" --json --show-sames --show-replacement-steps \
+            --stack "${TARGET_ENVIRONMENT}" --config-file "${config_file}" \
+            --json --show-sames --show-replacement-steps \
             --save-plan "${out}/plan.json" > "${out}/preview.json"
+          trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
+            --root head --stack "${STACK}" --operation up \
+            --preview "${out}/preview.json" --instances "${out}/instances.json"
+          sha256sum "${out}/preview.json" | cut -d ' ' -f1 \
+            > "${out}/preview.json.sha256"
+          sha256sum "${out}/plan.json" | cut -d ' ' -f1 \
+            > "${out}/plan.json.sha256"
+      - name: Upload preview.json, plan.json and their SHA-256 only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/contabo/preview.json
+            ${{ runner.temp }}/contabo/preview.json.sha256
+            ${{ runner.temp }}/contabo/plan.json
+            ${{ runner.temp }}/contabo/plan.json.sha256
+          if-no-files-found: ignore
+          retention-days: 7
+
+  apply-guard:
+    name: Contabo apply guard and digest (no credentials)
+    needs: [intake, preview-check, apply-plan]
+    if: needs.apply-plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      plan_sha256: ${{ steps.verify.outputs.plan_sha256 }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STACK: ${{ needs.intake.outputs.stack }}
+      HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
+      PREVIEW_DIGEST: ${{ needs.preview-check.outputs.digest }}
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies without credentials
+        working-directory: trusted
+        run: uv sync --frozen
+      - name: Download and verify the plan artifact (no credentials)
+        id: verify
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          mkdir -p "${out}"
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "${out}"
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/preview.json.sha256")" "${out}/preview.json")
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/plan.json.sha256")" "${out}/plan.json")
+          echo "plan_sha256=$(cat "${out}/plan.json.sha256")" >> "${GITHUB_OUTPUT}"
       - name: Run the pre-apply guards and require the previewed digest
         run: |
           set -euo pipefail
@@ -410,30 +597,111 @@ jobs:
           "${guard[@]}" unset --stack-config "${config}" --operation up
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation up \
-            --preview "${out}/preview.json" --instances "${out}/instances.json"
+            --preview "${out}/preview.json" --skip-product
           digest="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py digest \
             --preview "${out}/preview.json")"
           if [ -z "${PREVIEW_DIGEST}" ] || [ "${digest}" != "${PREVIEW_DIGEST}" ]; then
             echo "::error::the operations changed since the reviewed preview"
             exit 1
           fi
-      - name: Apply only the saved plan
+
+  apply-run:
+    name: Contabo apply (credentialed)
+    needs: [intake, apply-plan, apply-guard]
+    if: needs.apply-guard.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ needs.intake.outputs.environment }}
+    concurrency:
+      group: contabo-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STACK: ${{ needs.intake.outputs.stack }}
+      TARGET_ENVIRONMENT: ${{ needs.intake.outputs.environment }}
+      PLAN_SHA256: ${{ needs.apply-guard.outputs.plan_sha256 }}
+      BACKEND_URL: ${{ needs.apply-plan.outputs.backend_url }}
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: trusted
+          persist-credentials: false
+      - name: Check out the exact PR head as the program directory
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ needs.intake.outputs.head_sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies without credentials
+        working-directory: trusted
+        run: uv sync --frozen
+      - name: Download the plan and re-verify its SHA-256 before up
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          mkdir -p "${out}"
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --dir "${out}"
+          actual="$(sha256sum "${out}/plan.json" | cut -d ' ' -f1)"
+          if [ -z "${PLAN_SHA256}" ] || [ "${actual}" != "${PLAN_SHA256}" ]; then
+            echo "::error::the saved plan's SHA-256 no longer matches the guarded value"
+            exit 1
+          fi
+      - name: Install pinned Pulumi CLI with checksum verification
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/pulumi.tar.gz"
+          curl --fail --silent --show-error --location --retry 5 \
+            "https://get.pulumi.com/releases/sdk/pulumi-v${PULUMI_VERSION}-linux-x64.tar.gz" \
+            --output "${archive}"
+          echo "${PULUMI_SHA256}  ${archive}" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/pulumi"
+          tar --extract --gzip --file "${archive}" --strip-components=1 \
+            --directory "${RUNNER_TEMP}/pulumi"
+          echo "${RUNNER_TEMP}/pulumi" >> "${GITHUB_PATH}"
+      - name: Generate the bridged contabo SDK from the exact pin
+        run: |
+          set -euo pipefail
+          provider_version="$(PYTHONPATH=trusted/scripts trusted/.venv/bin/python -c \
+            'import pathlib, sys, contabo_preapply_guard as g; print(g.read_pinned_version(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")))' \
+            "head/${PROJECT_DIR}/Pulumi.yaml")"
+          pulumi -C "head/${PROJECT_DIR}" package add \
+            terraform-provider contabo/contabo "${provider_version}"
+          pulumi -C "head/${PROJECT_DIR}" install
+          git -C head diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
+      - name: Apply only the re-verified saved plan
         env:
           CNTB_OAUTH2_CLIENT_ID: ${{ secrets.CONTABO_CLIENT_ID }}
           CNTB_OAUTH2_CLIENT_SECRET: ${{ secrets.CONTABO_CLIENT_SECRET }}
           CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
           CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           set -euo pipefail
-          export PULUMI_BACKEND_URL="${BACKEND_URL}"
+          pulumi login "${BACKEND_URL}"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive up \
-            --stack "${STACK}" --yes --plan "${RUNNER_TEMP}/contabo/plan.json"
+            --stack "${TARGET_ENVIRONMENT}" --yes \
+            --plan "${RUNNER_TEMP}/contabo/plan.json"
 
   apply-report:
     name: Comment the apply result
-    needs: [intake, apply]
-    if: always() && needs.apply.result != 'skipped'
+    needs: [intake, apply-plan, apply-guard, apply-run]
+    if: always() && needs.apply-plan.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -446,8 +714,10 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number }}
           HEAD_SHA: ${{ needs.intake.outputs.head_sha }}
           STACK: ${{ needs.intake.outputs.stack }}
-          APPLY_RESULT: ${{ needs.apply.result }}
+          PLAN_RESULT: ${{ needs.apply-plan.result }}
+          GUARD_RESULT: ${{ needs.apply-guard.result }}
+          APPLY_RESULT: ${{ needs.apply-run.result }}
         run: |
           set -euo pipefail
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
-            "Contabo up of stack ${STACK} at ${HEAD_SHA}: ${APPLY_RESULT} (run ${GITHUB_RUN_ID})."
+            "Contabo up of stack ${STACK} at ${HEAD_SHA}: plan=${PLAN_RESULT} guard=${GUARD_RESULT} apply=${APPLY_RESULT} (run ${GITHUB_RUN_ID})."

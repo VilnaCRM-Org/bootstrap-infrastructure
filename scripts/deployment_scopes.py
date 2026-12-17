@@ -120,6 +120,7 @@ CENTRAL_EXECUTION_FILES = frozenset(
 # platform, not on the retired AWS stacks, so they select no stack but keep
 # workflow/security execution validation.
 KUBERNETES_PLATFORM_PREFIXES = (
+    "pulumi/state-backend/",
     "platform/",
     "charts/",
     "spikes/",

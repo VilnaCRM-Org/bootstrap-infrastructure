@@ -54,7 +54,7 @@ exclude_dirs = ["tests"]
 targets = ["pulumi", "policy", "scripts"]
 
 [tool.deptry]
-extend_exclude = [".artifacts", ".pulumi-backend", "pulumi/clusters"]
+extend_exclude = [".artifacts", ".pulumi-backend", "pulumi/clusters", "pulumi/state-backend"]
 ignore_notebooks = true
 known_first_party = [
     "_github_environment_controls",
@@ -66,6 +66,7 @@ known_first_party = [
     "deployment_contract_io",
     "contabo_preapply_guard",
     "contabo_stack",
+    "contabo_state_backend",
     "deployment_controller",
     "deployment_controller_runtime",
     "deployment_input_validation",

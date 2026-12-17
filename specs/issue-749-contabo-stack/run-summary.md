@@ -1,111 +1,285 @@
 # Run summary: do-sdlc-implement, issue 749 (S38.1 Contabo stack)
 
-- Attempt: 1/5 (`attempts.json` key `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`, owner `claude-session-local_ce30690e-749`, reservation token matches `.reservation-749.txt`). The implementer did not increment or close the reservation; the caller owns that.
-- Verdict: IMPLEMENTED with open items (below). Not committed.
-- Sandbox: `vilna-sbx-s38-1-contabo` (attestation `vilnacrm-sdlc-sandbox/v1`). No credentials, no Docker, network only through the allowlist proxy (used only for `uv sync --frozen` of the locked dependencies).
-- Source SHA: NOT BOUND. `/workspace` is not a git repository and the attestation names no source SHA. The host collect step must bind the result to its base SHA.
-- Evidence class: everything below is fixture/static evidence. There is no live Contabo, GitHub or Pulumi evidence (PENDING-until-merge by design).
+- Attempt: 2/5 (`attempts.json` key
+  `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`,
+  owner `claude-session-local_ce30690e-749`, reservation token matches
+  `.reservation-749.txt`). This run did not increment or close the
+  reservation; the caller owns that.
+- Verdict: IMPLEMENTED with host-owned follow-ups (below, full detail in
+  `specs/issue-749-contabo-stack/host-todo.md`). Not committed.
+- Sandbox: `vilna-sbx-s38-1-contabo` (attestation `vilnacrm-sdlc-sandbox/v1`).
+  No credentials, no Docker, network only through the allowlist proxy (used
+  only for `uv sync --frozen` of the locked dependencies). PyPI/package-index
+  access was not available, so the three new Pulumi provider pins in
+  `spikes/contabo-provider/state-backend/requirements.txt` are NOT verified
+  against the live index (flagged there and in the runbook).
+- Source SHA: NOT BOUND. `/workspace` is not a git repository and the
+  attestation names no source SHA. The host collect step must bind the
+  result to its base SHA.
+- Evidence class: everything below is fixture/static evidence. There is no
+  live Contabo, Cloudflare, GitHub or Pulumi evidence (PENDING-until-merge
+  and PENDING-until-first-apply by design).
+
+## Scope note
+
+Per `implement-brief.md`'s host rename, `pulumi/clusters/*` and `docs/*` are
+now host-owned in this attempt; only `scripts/contabo_*.py`,
+`tests/unit/test_contabo_*.py`, `.github/workflows/contabo-*.yml`,
+`specs/issue-749-contabo-stack/*` and the **new** staging path
+`spikes/contabo-provider/state-backend/**` were written. Every change that
+would otherwise touch a host-owned path is written as exact text in
+`specs/issue-749-contabo-stack/host-todo.md` instead.
 
 ## Changed paths
 
 Added:
 
-- `scripts/contabo_stack.py`
-- `tests/unit/test_contabo_stack.py`
-- `tests/unit/test_contabo_workflow_contract.py`
-- `.github/workflows/contabo-pr-commands.yml`
-- `spikes/contabo-provider/Pulumi.main.yaml`
-- `spikes/contabo-provider/Pulumi.rehearsal.yaml`
+- `scripts/contabo_state_backend.py`
+- `tests/unit/test_contabo_state_backend.py`
+- `tests/unit/test_contabo_state_backend_program.py`
+- `tests/unit/test_contabo_state_backup_workflow_contract.py`
+- `.github/workflows/contabo-state-backup.yml`
+- `spikes/contabo-provider/state-backend/Pulumi.yaml`
+- `spikes/contabo-provider/state-backend/Pulumi.state.yaml`
+- `spikes/contabo-provider/state-backend/requirements.txt`
+- `spikes/contabo-provider/state-backend/.gitignore`
+- `spikes/contabo-provider/state-backend/__main__.py`
+- `spikes/contabo-provider/state-backend/_token_digest.py`
+- `specs/issue-749-contabo-stack/host-todo.md`
+- `specs/issue-749-contabo-stack/state-backend-runbook.md`
 - `specs/issue-749-contabo-stack/run-summary.md` (this file)
 
 Modified:
 
-- `scripts/contabo_preapply_guard.py`
+- `scripts/contabo_preapply_guard.py` (H1 create caps, M1 instance
+  update allow-list, L1 `--allow-open-cidr` removed)
+- `scripts/contabo_stack.py` (L2 Markdown-cell escaping, L4 discover
+  counts-only, G1 `backend-url`, H3 `check --skip-product`)
 - `tests/unit/test_contabo_preapply_guard.py`
-- `spikes/contabo-provider/Pulumi.yaml`
-- `spikes/contabo-provider/__main__.py`
-- `spikes/contabo-provider/requirements.txt`
-- `spikes/contabo-provider/.gitignore`
-- `docs/spikes/contabo-provider.md`
+- `tests/unit/test_contabo_stack.py`
+- `tests/unit/test_contabo_workflow_contract.py`
+- `.github/workflows/contabo-pr-commands.yml` (H3 job split, G1 backend
+  consistency, item 7 R2 login/stack-naming)
 
-Deleted (exactly the three named):
+Deleted: none.
 
-- `scripts/contabo_spike_run.py`
-- `tests/unit/test_contabo_spike_run.py`
-- `.github/workflows/contabo-provider-spike.yml`
-
-Local artifacts outside the owned paths: `/workspace/.venv` (from `uv run --frozen`). It was left in place so validation can be re-run, and the host collect step ignores it. `.coverage` and the `__pycache__` directories were removed.
-
-## Validation (exact results)
+## Validation (exact results, this attempt)
 
 | Command | Result |
 | --- | --- |
-| `uv run --frozen pytest -p no:cacheprovider tests/unit/test_contabo_*.py --cov=scripts --cov-branch --cov-report=term-missing` | `248 passed`. `scripts/contabo_preapply_guard.py 561 stmts, 0 miss, 208 branches, 0 partial, 100%`. `scripts/contabo_stack.py 364 stmts, 0 miss, 84 branches, 0 partial, 100%` |
-| `uv run --frozen ruff check` (6 owned .py files) | `All checks passed!` (C90 mccabe max 10, line length 88 from pyproject) |
-| `uv run --frozen ruff format --check` (same 6 files) | `6 files already formatted` |
-| `uv run --frozen ty check --extra-search-path scripts` (both scripts and the 3 test files, default rules) | `All checks passed!` |
-| `uv run --frozen ty check` with the `make test-ty` flags, on both scripts | `All checks passed!` |
-| `uv run --frozen ty check` on `spikes/contabo-provider/__main__.py` | 1 diagnostic: `unresolved-import pulumi_contabo`. The SDK is generated in CI and never committed. See the open items. |
-| `uv run --frozen bandit -c pyproject.toml scripts/contabo_preapply_guard.py scripts/contabo_stack.py spikes/contabo-provider/__main__.py` | `No issues identified` (0 at every severity; the two `# nosec B310` fixed-URL annotations are kept from the reviewed spike client) |
-| `uv run --frozen yamllint -c .yamllint.yml` (workflow and 3 stack YAML files) | clean |
-| `uv run --frozen deptry .` | `Success! No dependency issues found.` |
-| `uv run --frozen vulture --min-confidence 80` (both scripts) | clean |
-| `uv run --frozen pytest tests/unit/test_deployment_scopes.py tests/pulumi/test_quality_contracts.py` (adjacent, not owned) | `269 passed` |
-| `contabo_preapply_guard.py nodes` / `firewall --stack-config` on the committed stack files | ok |
-| `contabo_preapply_guard.py unset --operation up` on `Pulumi.main.yaml` | exit 1 (`unset-import` and `unset-product` fire, as intended) |
-| `contabo_preapply_guard.py pin` on the committed record | exit 1: record unsigned (empty `reviewed_by`, `reviewed_on`, `content_sha256`). This is expected; the caller signs. |
-| `grep ack_manual_cancel\|ack-manual-cancel\|workflow_dispatch\|"PUT"\|"PATCH"\|"DELETE"` over `scripts/contabo_*.py` and `.github/workflows/contabo-*.yml` | no match |
-| actionlint, shellcheck | NOT RUN: neither is installed in the sandbox, and installing them is not authorized. `make test-actionlint` must cover the workflow in CI. |
+| `uv run --frozen pytest tests/unit/test_contabo_*.py --cov=scripts --cov-branch --cov-report=term-missing` | `304 passed`. `contabo_preapply_guard.py` 569 stmts/212 branches, 100%. `contabo_stack.py` 380 stmts/88 branches, 100%. `contabo_state_backend.py` 91 stmts/18 branches, 100%. |
+| `uv run --frozen ruff check` (11 owned .py files, scripts + tests + the new Pulumi program) | `All checks passed!` |
+| `uv run --frozen ruff format --check` (same 11 files) | `11 files already formatted` |
+| `uv run --frozen ty check --extra-search-path scripts --extra-search-path spikes/contabo-provider/state-backend` (all owned scripts and tests) | `All checks passed!` |
+| `uv run --frozen ty check` on `spikes/contabo-provider/state-backend/__main__.py` alone | 3 diagnostics: `unresolved-import pulumi_cloudflare`, `pulumi_github`, `pulumi_random`. Same class of expected finding as `pulumi_contabo` in attempt 1 (operator-installed SDKs, never committed). |
+| `uv run --frozen bandit -c pyproject.toml` (all 5 owned/new non-test .py files) | `No issues identified` (0 at every severity) |
+| `uv run --frozen yamllint -c .yamllint.yml` (both workflow files) | clean |
+| `uv run --frozen python scripts/workflow_dispatch_inventory.py --check` | all 9 dispatchable workflows (including the new `contabo-state-backup.yml`) report `guarded` |
+| `uv run --frozen deptry .` | **4 findings, all in `spikes/contabo-provider/state-backend/__main__.py`** (`pulumi_cloudflare`, `pulumi_github`, `pulumi_random`, `_token_digest` "missing from the dependency definitions"). Expected and host-blocked: this staging directory is not yet in `[tool.deptry] extend_exclude` (host-owned `pyproject.toml`); see host-todo.md item 5. The existing `pulumi/clusters` entry is the precedent. |
+| `uv run --frozen pytest tests/unit/test_deployment_scopes.py tests/pulumi/test_quality_contracts.py` (adjacent, not owned) | `269 passed`, unaffected |
+| `grep allow_open\|allow-open-cidr\|workflow_dispatch\|ack_manual_cancel\|"PUT"\|"PATCH"\|"DELETE"` over `scripts/contabo_*.py` and `.github/workflows/contabo-pr-commands.yml` | no match (the new `contabo-state-backup.yml` legitimately has `workflow_dispatch`, behind the dispatch guard, per FR-16) |
+| actionlint, shellcheck | NOT RUN: neither is installed in the sandbox, and installing them is not authorized (same as attempt 1). `make test-actionlint` must cover both workflow files in CI. |
+| `make ci-pr`, `make test-coverage` (repo-wide), `make test-security`, `make test-guardrails`, `make test-dependency-hygiene` | NOT RUN: Docker is unavailable in this sandbox (same as attempt 1). `test-dependency-hygiene` is expected red until host-todo item 5 lands. |
 
-## What was implemented
+## What was implemented (review findings A.1–A.6, B.7–B.12)
 
-1. Pulumi project (`spikes/contabo-provider/`):
-   - `Pulumi.yaml` (`contabo-clusters`, `packages.contabo` pinned to `terraform-provider [contabo/contabo, 0.1.44]`).
-   - `__main__.py`: a `contabo.Instance` per config node with `protect=True`, `retain_on_delete=True`, `ignore_changes` on the four reinstall fields and `import_` from `importId`, plus an unattached protected firewall in the block-list shape that refuses an empty source list.
-   - Stack files: main has 3 nodes, the first with `REPLACE_WITH_BENCHMARK_INSTANCE_ID`; rehearsal has 1 node.
-   - `requirements.txt` pins `pulumi==3.223.0`. `.gitignore` no longer ignores `Pulumi.*.yaml`.
-2. Guard:
-   - `ack_manual_cancel` and the override flag are removed.
-   - The preview check refuses delete, replace, create-replacement, delete-replaced, import-replacement, discard and discard-replaced on instances and firewalls. It refuses `userData`, `imageId`, `rootPassword` or `sshKeys` among the changed properties (`diffReasons`, `replaceReasons`, `diffs`, `detailedDiff`) on any step. It requires `protect` and `retainOnDelete`, and an exact four-name `ignoreChanges`.
-   - New: stack-config parsing (refuses `secure:` values), `nodes` (at most 4 in total, main 3, rehearsal 1, each stack exactly once, no instance imported twice), `creates` (creates at most the declared non-imported nodes; refuses a create in place of an import), and `unset-import`/`unset-product`, which fire only for `up`.
-   - The CLI now prints a JSON list of results.
-3. `scripts/contabo_stack.py`:
-   - `PROJECT_DIR` constant. `OAuthTokenSource` (password grant). `ContaboReadClient`: GET only, two allow-listed paths, fixed host, redirects refused, one token refresh on 401, full pagination.
-   - Redaction. Subcommands `discover`, `check`, `digest`, `summarize` and `authorize`.
-   - The AST and runtime tests assert that the client sends only GET and that the only POST is the token request to `AUTH_URL`.
-4. Workflow:
-   - Jobs: `intake`, `reject`, `preview`, `report`, `apply`, `apply-report`. `issue_comment: created` is the only trigger, and `permissions: {}` is set at workflow level.
-   - There are no `${{ }}` expressions in `run:` blocks. Secrets appear only on the three named credential steps.
-   - Trusted/head double checkout with `persist-credentials: false`.
-   - In `apply`, the protection check runs as step 0, before any secret. The stale-head check, the backend fail-closed check, every guard and the digest equality all run before `up --plan`.
-   - Apply concurrency is `contabo-apply` with `cancel-in-progress: false`. Re-runs by anyone but the commenter are skipped.
-5. Record: rewritten as the stack record with empty signature fields. It covers the pin and bump procedure, P1 to P5 (method and status), the wrapper-fallback decision, the import procedure, ADR-49 as OPEN, inert-until-merge and cost.
+1. **H1** (`contabo_preapply_guard.py`): `STACK_CREATE_LIMITS = {"main": 2,
+   "rehearsal": 0}`, enforced in `check_creates` as `min(declared-non-import-nodes,
+   cap)` regardless of the committed config. New test
+   `test_check_creates_refuses_any_create_for_rehearsal` reproduces "one create
+   step for rehearsal-1 is refused". `test_committed_stacks_refuse_up_until_import_is_set`
+   (renamed from the attempt-1 test that asserted the opposite) now asserts
+   `check_unset_import` on the committed rehearsal file with `up` returns a
+   finding, matching the committed `importId: REPLACE_WITH_UK_REHEARSAL_INSTANCE_ID`.
+2. **M1**: `INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})`;
+   an Instance `update` step whose changed properties (minus the four
+   reinstall properties, which already have their own, more specific
+   finding) are not a subset of that allow-list is refused. Test:
+   `test_check_preview_refuses_non_allowlisted_instance_update` (`defaultUser`).
+   The four-field reinstall refusal is unchanged and still single-fires
+   (verified by `test_check_preview_update_allow_list_does_not_duplicate_reinstall_finding`).
+3. **H3**: the workflow is split into credentialed jobs (`preview-run`,
+   `apply-plan`, `apply-run`) that run the Pulumi program and upload only
+   `preview.json`/`plan.json` plus their SHA-256, and credential-free jobs
+   (`preview-check`, `apply-guard`) that download, verify the SHA-256, and
+   run `check --skip-product`, `digest` and `summarize` from the trusted
+   checkout only. `apply-run` downloads the plan artifact a second time and
+   re-verifies its SHA-256 against `apply-guard`'s verified value
+   immediately before `up --plan`. The residual risk (the credentialed job
+   still runs the PR-head program with live credentials) is documented as
+   exact text for `docs/contabo-provider.md` in host-todo.md item 1, as the
+   brief requires.
+4. **L1 (firewall)**: `--allow-open-cidr` and `allow_open` are removed from
+   `check_firewall`, `_check_network`, `check_inbound_rule` and the CLI;
+   `0.0.0.0/0`/`::/0` are refused unconditionally, no override anywhere.
+   `test_firewall_command_has_no_allow_open_override` greps both owned
+   scripts for the string. **L2**: `summarize` escapes `|`, `` ` ``, `@`, `<`
+   and newlines in the untrusted resource name before it reaches the
+   Markdown table (`_escape_cell`); `test_summarize_escapes_untrusted_resource_names`
+   covers all five characters together. **L4**: `discover` now prints only
+   `"discovered N instances and M firewalls; ids are written only to
+   --output"` to the log; ids/names never reach stdout, and no workflow
+   artifact ever carries `instances.json` (`test_discover_output_is_never_uploaded_as_an_artifact`).
+   **L1(uv)**: already true before this attempt — every script invocation in
+   the workflow already calls `trusted/.venv/bin/python` directly, not
+   `uv run`; no change was needed.
+5. **G1**: `contabo_stack.py backend-url --account-id <id>` is the one place
+   the R2 login URL is built (`r2_backend_url`); `vars.PULUMI_BACKEND_URL` is
+   gone. `preview-run` outputs the exact URL it used
+   (`steps.preview.outputs.backend_url`); `apply-plan` recomputes its own
+   from the same `vars.R2_ACCOUNT_ID` and fails closed unless the two are
+   byte-equal (`test_apply_plan_fails_unless_its_backend_url_matches_preview`).
+6. **L5/G3**: the exact replacement text for `docs/github-actions-secrets.md`
+   (new R2/passphrase secrets and variable, `PULUMI_ACCESS_TOKEN` and
+   `vars.PULUMI_BACKEND_URL` retired) and an addition for `docs/README.md`
+   (disambiguating the new, narrower `/pulumi test|prod preview|up` path from
+   the already-retired AWS one, which used `plan` instead of `preview`) are
+   host-todo.md items 2 and 3.
+7. **Item 7** (R2 login, stack naming): `preview-run`/`apply-plan` compute
+   the backend URL, `pulumi login` to it, and map
+   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`PULUMI_CONFIG_PASSPHRASE`
+   only on the login/preview/up steps. The Pulumi *backend* stack is now
+   named `test`/`prod` (one per bucket-resident stack, matching the comment
+   environment 1:1); the committed config files keep the `rehearsal`/`main`
+   names and are selected with `--config-file`. `up` fails closed when
+   `vars.R2_ACCOUNT_ID` is empty, in both `preview-run` (for the `up`
+   action) and `apply-plan`.
+8. **Item 8**: `spikes/contabo-provider/state-backend/` is a thin Pulumi
+   Python program (`__main__.py`) creating the R2 bucket (`jurisdiction:
+   eu`, `protect`, `retain_on_delete`), a Cloudflare `ApiToken` scoped to
+   that bucket (permission groups looked up by name via the provider's
+   permission-groups data source, not hardcoded by id), a `RandomPassword`,
+   and the three `ActionsOrganizationSecret`/one `ActionsOrganizationVariable`
+   resources, every secret value wrapped in `pulumi.Output.secret`. The one
+   non-trivial piece of logic (the SHA-256 derivation for
+   `R2_SECRET_ACCESS_KEY`, and the placeholder-repository-id warning) is
+   factored into `_token_digest.py`, which imports no `pulumi*` package and
+   is unit-tested directly (`tests/unit/test_contabo_state_backend_program.py`,
+   3 tests, no pulumi mocks needed or attempted — the provider SDKs are not
+   installed in this sandbox). `__main__.py` itself is never imported by any
+   test; it is also outside every current quality-gate scan path (`ruff`/
+   `bandit`/`vulture`/`ty`/coverage all target `pulumi policy scripts
+   [tests]`, not `spikes/`), same as the attempt-1 `spikes/contabo-provider/
+   __main__.py` precedent.
+9. **Item 9**: `scripts/contabo_state_backend.py` — `preview`/`up`
+   subcommands; `secret-tool lookup`/`gh auth token` read through an
+   injectable, fixed-argv (`shell=False`) subprocess runner, each raising a
+   clear `StateBackendError` when missing/empty; both tokens are passed only
+   as `CLOUDFLARE_API_TOKEN`/`GITHUB_TOKEN` in the one `pulumi` subprocess
+   environment and are never printed, logged, or written to a file. `up`
+   always runs `pulumi preview --json` first and refuses (`EXIT_REFUSED`,
+   no override) if `destructive_findings` (reusing
+   `contabo_preapply_guard.DESTRUCTIVE_OPS`, not a re-copied set) finds any
+   delete/replace/discard step. 23 tests, 100% branch coverage, bandit
+   clean (after renaming `SECRET_SERVICE`/`SECRET_ACCOUNT` to
+   `KEYRING_SERVICE`/`KEYRING_ACCOUNT` to clear a B105 false positive).
+10. **Item 10**: `.github/workflows/contabo-state-backup.yml` —
+    `schedule: "17 2 * * *"` plus `workflow_dispatch` behind
+    `dispatch-guard.yml` with the standard `Kravalg,dmytrocraft` allowlist
+    (verified by `scripts/workflow_dispatch_inventory.py --check`). No
+    Contabo secret anywhere (verified by
+    `test_holds_no_contabo_credential`). A `test`/`prod` matrix runs
+    `pulumi stack export`, encrypts with `gpg --symmetric --cipher-algo
+    AES256` reading the shared `PULUMI_CONFIG_PASSPHRASE` only through fd 3
+    (never on the command line), shreds the plaintext export, and uploads
+    only the `.json.gpg` file with `retention-days: 90`. Contract test:
+    `tests/unit/test_contabo_state_backup_workflow_contract.py` (8 tests).
+11. **Item 11**: `specs/issue-749-contabo-stack/state-backend-runbook.md`
+    (host moves to `docs/state-backend.md`): root of trust, the keyring
+    seed command, the local-backend-first-apply-then-migrate procedure with
+    an explicit callout to verify the R2 query parameters against current
+    Pulumi docs at that first apply, token revocation, and the
+    `rehearsal`/`main` vs `test`/`prod` naming split.
+12. **Item 12**: `specs/issue-749-contabo-stack/host-todo.md` carries the
+    Makefile targets text, the `pyproject.toml`
+    `extend_exclude`/`known_first_party` additions (with the exact `deptry`
+    failure reproduced above as evidence), the mirrored
+    `tests/pulumi/test_quality_contracts.py` list addition, and the
+    CODEOWNERS/`governance_paths.py` glob additions for
+    `/pulumi/state-backend/` and `/docs/state-backend.md`.
 
 ## Decisions and deviations the caller should review
 
-- OAuth token POST. The delegation message said "no POST anywhere". The brief file says "GET only; OAuth password grant". The password grant requires a POST to the token endpoint (RFC 6749 sections 3.2 and 4.3). So there is exactly one POST, isolated in `OAuthTokenSource` and sent to the fixed `AUTH_URL`; every Contabo API request is GET. A unit test pins this. If a strict zero-POST rule is required, a pre-issued token flow is needed instead, which is a design change.
-- `productId` is a placeholder (`REPLACE_WITH_CLOUD_VPS_8_NVME_PRODUCT_ID`) in both stacks, because the real product id is unknown to this run. A new `unset-product` guard refuses `up` until it is set from `discover`. As a result, the rehearsal file is not fully placeholder-free.
-- The rehearsal region `UK` is a proposal (OQ-2).
-- The firewall source is `212.90.121.155/32`, on TCP 22 and 6443, and the firewall is not attached to any instance. Final sources and attachment are a separate reviewed change.
-- A placeholder `importId` is skipped by `__main__.py` with a warning, so previews still run and show a `create`, which the create cap allows. `up` is refused by `unset-import`.
-- A second renamed path, the record, is referenced through one constant `RECORD_PATH` in `contabo_stack.py` and one workflow env `RECORD_PATH`.
-- State backend: only `PULUMI_ACCESS_TOKEN` (option A) is mapped. Option B would need static `AWS_*`-named storage keys in a workflow, which AGENTS.md rule 13 forbids without an owner decision, so it is left as a documented follow-up. `up` fails closed without `vars.PULUMI_BACKEND_URL` in both the preview and apply jobs.
-- `check` reads the `discover --output` file instead of calling the API itself, so only `discover` touches the network.
-- The contract test lives in `tests/unit/` (per the brief) rather than `tests/pulumi/` (per epics-stories S4).
-- Residual GitHub behaviour: a newer pending run in the same concurrency group replaces an older pending one even with `cancel-in-progress: false`. A queued second `up` can supersede a first one that is waiting in the queue. A running apply is never cancelled.
+- **Unverified Pulumi provider pins.** `pulumi-cloudflare==5.49.0`,
+  `pulumi-github==6.7.0` and `pulumi-random==4.18.2` in
+  `spikes/contabo-provider/state-backend/requirements.txt` are last-known
+  versions, NOT confirmed against the live PyPI index (no package-index
+  network access in this sandbox). The file and the runbook both flag this;
+  the operator must confirm/bump before the first apply.
+- **Cloudflare/GitHub provider resource shapes are unverified.** The exact
+  Cloudflare permission-group names (`"Workers R2 Storage Bucket Item
+  Read"`/`"...Write"`) and the `github.ActionsOrganizationSecret`/
+  `ActionsOrganizationVariable` argument names (`secret_name`,
+  `plaintext_value`, `variable_name`, `selected_repository_ids`) are written
+  from training-time knowledge of the bridged Terraform providers, not
+  verified against current provider docs (same no-network constraint). This
+  is explicitly called out in `__main__.py`'s own module docstring and in
+  the runbook; the operator must confirm them at the first apply, the same
+  way `docs/contabo-provider.md` already treats the Contabo provider facts.
+- **Apply split into three jobs, not two.** H3 names one credentialed job
+  and one credential-free job per stage; for `apply` this attempt used three
+  (`apply-plan` credentialed → `apply-guard` credential-free → `apply-run`
+  credentialed) so that the job that actually runs `up --plan` is the one
+  that re-verifies the plan's SHA-256, literally satisfying "the apply job
+  re-verifies the plan hash before up --plan" rather than trusting a hash
+  computed by an earlier job. This likely means @Kravalg sees two separate
+  environment-approval prompts in the GitHub UI for one `/pulumi ... up`
+  request (`apply-plan` and `apply-run` both carry `environment:
+  ${{ needs.intake.outputs.environment }}`); this is a deliberate
+  stricter-than-asked trade-off, not a bug, but the caller should confirm it
+  is acceptable UX before merge.
+- **Live product check stays in the credentialed job.** `discover`'s output
+  (`instances.json`) must never be uploaded as an artifact (L4), but the
+  live product-drift check (FR-6) needs it. Rather than skip that check
+  entirely in the split design, `preview-run`/`apply-plan` run the *full*
+  `check` (including `product`) locally, right after `discover`+`preview`,
+  and fail the credentialed job outright on any finding (visible in that
+  job's own log); the credential-free job then runs `check --skip-product`
+  for the digest/summarize path. A product mismatch therefore produces a
+  generic "no summary" PR comment (pointing at the run) rather than the
+  mismatch text itself, which previously appeared in the comment. This is
+  intentional (findings that can only be computed from inventory data stay
+  out of the public comment) but is a visible behavior change from attempt 1
+  that the caller should confirm is the intended trade-off.
+- **Hyphenated job ids in `needs.<job-id>.outputs.*` expressions.** GitHub
+  Actions expressions do accept hyphenated context property names (widely
+  used in production workflows as `needs.build-and-test.outputs.x`); this
+  was not independently re-verified against GitHub's own expression grammar
+  documentation in this offline sandbox. If this is wrong, every
+  `needs.preview-run.outputs.backend_url`-shaped reference in the new
+  workflow would fail at the GitHub Actions parser level, caught the moment
+  CI first runs this workflow (which, being `issue_comment`-triggered, is
+  inert until merge — see "Not completed" below).
+- **`contabo_stack.py check`'s new `--skip-product`/`--instances` flags are
+  mutually exclusive** (argparse `add_mutually_exclusive_group`), not merely
+  independent optional flags, so a caller can never accidentally pass both.
 
 ## Not completed, blocked, or handed off
 
-- BLOCKED (tool missing): actionlint and shellcheck on the workflow. Required check not satisfied; run `make test-actionlint` in CI.
-- PENDING-until-merge (by design): the live import preview (P4), P2 drift evidence, and any `discover` output. No live claim is made.
-- Caller action: sign `docs/spikes/contabo-provider.md` with `contabo_preapply_guard.py sign` after review. Until then, `pin` fails and blocks every `up`.
-- Host handoff, outside the ownership boundary:
-  - `pyproject.toml` `known_first_party` still lists `contabo_spike_run` and lacks `contabo_stack`, and `tests/pulumi/test_quality_contracts.py` mirrors that list. Both pass today but are stale.
-  - CODEOWNERS and the governance globs (`scripts/governance_paths.py`).
-  - `docs/github-actions-secrets.md`: the new `PULUMI_ACCESS_TOKEN` secret, `vars.PULUMI_BACKEND_URL`, and the `test`/`prod` environment settings.
-- Host rename handoff: when moving `spikes/contabo-provider` to `pulumi/clusters` and the record to `docs/contabo-provider.md`, update:
-  - `PROJECT_DIR` and `RECORD_PATH` in `scripts/contabo_stack.py`;
-  - the workflow env `PROJECT_DIR` and `RECORD_PATH`;
-  - the path mentions in the record body and in the `Pulumi.yaml` description, then re-sign.
-- Host risk after the rename: `make test-ty` scans `pulumi/`, so the uncommitted generated `pulumi_contabo` import in `pulumi/clusters/__main__.py` will fail ty (`unresolved-import`). The repo bandit, vulture and coverage targets will also start including that program. A reviewed scope decision is needed (for example, an explicit exclude for the generated-SDK program). No suppression was added here.
-- Not run, because Docker is unavailable: `make ci-pr`, `make test-coverage` (repo-wide combined coverage), `make test-security`, `make test-guardrails`.
+- BLOCKED (tool missing): actionlint and shellcheck on both workflow files.
+  Required check not satisfied here; `make test-actionlint` must cover them
+  in CI.
+- BLOCKED (host-owned path): every item in host-todo.md — the
+  `docs/contabo-provider.md`/`docs/github-actions-secrets.md`/`docs/README.md`
+  text, the Makefile targets, the `pyproject.toml`
+  `extend_exclude`/`known_first_party` additions (needed for
+  `make test-dependency-hygiene` to pass — reproduced as red above), the
+  `tests/pulumi/test_quality_contracts.py` mirror, and the
+  CODEOWNERS/`governance_paths.py` globs.
+- PENDING-until-merge (by design, unchanged from attempt 1): any live
+  Contabo/Pulumi evidence; `contabo-pr-commands.yml` and
+  `contabo-state-backup.yml` are both inert until the owner merges them
+  (`issue_comment` and `schedule`/`workflow_dispatch` all require the
+  default branch).
+- PENDING-until-first-apply (new, by design): the Cloudflare R2
+  bucket/token/passphrase and the four GitHub organization
+  secrets/variable do not exist yet; `spikes/contabo-provider/state-backend/`
+  creates nothing in this sandbox and nothing in CI. The owner runs the
+  first apply locally per the runbook.
+- Not run, because Docker is unavailable: `make ci-pr`, `make test-coverage`
+  (repo-wide combined coverage), `make test-security`, `make test-guardrails`,
+  `make test-dependency-hygiene` (reproduced manually above instead, and
+  expected red until host-todo item 5 lands).
+- Caller action (carried over from attempt 1, unchanged): sign
+  `docs/contabo-provider.md` with `contabo_preapply_guard.py sign` after
+  review; `pin` still fails and blocks every `up` until then.

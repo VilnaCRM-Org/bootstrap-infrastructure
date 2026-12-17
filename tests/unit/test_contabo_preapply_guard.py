@@ -360,12 +360,6 @@ def test_check_firewall_accepts_block_list_shape_with_source() -> None:
     assert guard.check_firewall(spec).ok
 
 
-def test_check_firewall_allows_open_cidr_only_with_flag() -> None:
-    """The explicit allow flag accepts 0.0.0.0/0."""
-    spec = _firewall({"src_cidr": {"ipv4": ["0.0.0.0/0"]}})
-    assert guard.check_firewall(spec, allow_open=True).ok
-
-
 def test_check_firewall_reads_preview_steps() -> None:
     """Firewall steps are checked; deletes, non-firewalls and junk are skipped."""
     bad_rules = {"rules": [{"inbound": {"src_cidr": {"ipv4": []}}}, "junk"]}
@@ -653,14 +647,17 @@ def test_unset_product_fires_only_for_up() -> None:
     assert guard.check_unset_product(_config("main", MAIN_NODES), "up").ok
 
 
-def test_committed_main_stack_refuses_up_until_import_is_set() -> None:
-    """The committed main stack carries the benchmark import placeholder."""
+def test_committed_stacks_refuse_up_until_import_is_set() -> None:
+    """The committed main and rehearsal stacks carry unset import placeholders."""
     configs = stack.load_stack_configs(ROOT)
     main = configs["main"]
     assert main.nodes[0].import_id == "REPLACE_WITH_BENCHMARK_INSTANCE_ID"
     assert not guard.check_unset_import(main, "up").ok
     assert guard.check_unset_import(main, "preview").ok
-    assert guard.check_unset_import(configs["rehearsal"], "up").ok
+    rehearsal = configs["rehearsal"]
+    assert rehearsal.nodes[0].import_id == "REPLACE_WITH_UK_REHEARSAL_INSTANCE_ID"
+    assert not guard.check_unset_import(rehearsal, "up").ok
+    assert guard.check_unset_import(rehearsal, "preview").ok
 
 
 # ----------------------------------------------------------------------- preview
@@ -711,6 +708,32 @@ def test_check_preview_refuses_reinstall_properties_on_update(
     )
 
 
+def test_check_preview_refuses_non_allowlisted_instance_update() -> None:
+    """M1: an Instance update changing defaultUser is refused."""
+    step = _instance_step(op="update", diffReasons=["defaultUser"])
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        f"{INSTANCE_URN} update changes defaultUser; only ['displayName'] "
+        "may be updated",
+    )
+
+
+def test_check_preview_allows_display_name_update() -> None:
+    """M1: a displayName-only Instance update passes the allow-list."""
+    step = _instance_step(op="update", diffReasons=["displayName"])
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_check_preview_update_allow_list_does_not_duplicate_reinstall_finding() -> None:
+    """M1 and FR-3 together: a reinstall-property update reports once, not twice."""
+    step = _instance_step(op="update", diffReasons=["userData"])
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        f"{INSTANCE_URN} update changes userData; Contabo reinstalls the "
+        "server and wipes its disk",
+    )
+
+
 def test_check_preview_reads_detailed_diff_and_snake_case() -> None:
     """Nested and snake_case paths map to their top-level property."""
     step = _instance_step(
@@ -725,6 +748,7 @@ def test_check_preview_reads_detailed_diff_and_snake_case() -> None:
     assert findings == (
         "urn:state update changes userData, rootPassword, sshKeys; Contabo "
         "reinstalls the server and wipes its disk",
+        "urn:state update changes unrelated; only ['displayName'] may be updated",
     )
 
 
@@ -829,8 +853,8 @@ def test_check_creates_caps_creates_at_declared_nodes() -> None:
     findings = guard.check_creates({"steps": steps}, _config("main", MAIN_NODES))
     assert findings.findings == (
         f"{URN_PREFIX}{INSTANCE_TYPE}::main-9 is not a declared node of stack main",
-        "the preview creates 3 instances but stack main declares only 2 nodes "
-        "without an import",
+        "the preview creates 3 instances but stack main may create at most 2 "
+        "(declared nodes without an import, capped at 2)",
     )
 
 
@@ -839,6 +863,17 @@ def test_check_creates_counts_placeholder_imports_as_creates() -> None:
     nodes = [{"name": "main-1", "importId": "REPLACE_WITH_BENCHMARK_INSTANCE_ID"}]
     steps = [_instance_step("main-1", op="create")]
     assert guard.check_creates({"steps": steps}, _config("main", nodes)).ok
+
+
+def test_check_creates_refuses_any_create_for_rehearsal() -> None:
+    """H1: the rehearsal stack has a fixed create cap of zero."""
+    config = _config("rehearsal", [{"name": "rehearsal-1"}])
+    steps = [_instance_step("rehearsal-1", op="create")]
+    findings = guard.check_creates({"steps": steps}, config)
+    assert findings.findings == (
+        "the preview creates 1 instances but stack rehearsal may create at "
+        "most 0 (declared nodes without an import, capped at 0)",
+    )
 
 
 # --------------------------------------------------------------------------- CLI
@@ -890,8 +925,6 @@ def test_main_firewall_and_product(tmp_path: Path) -> None:
     assert guard.main(["firewall", "--input", str(firewall)]) == guard.EXIT_FINDINGS
     open_fw = _write(tmp_path, "open.json", _firewall({"srcCidr": {"ipv4": "0/0"}}))
     assert guard.main(["firewall", "--input", str(open_fw)]) == guard.EXIT_FINDINGS
-    allowed = ["firewall", "--input", str(open_fw), "--allow-open-cidr"]
-    assert guard.main(allowed) == guard.EXIT_FINDINGS  # "0/0" is not 0.0.0.0/0
     config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
     assert guard.main(["firewall", "--stack-config", str(config)]) == guard.EXIT_OK
     empty = _write(tmp_path, "Pulumi.x.yaml", _stack_yaml(MAIN_NODES, sources=[]))
@@ -951,6 +984,21 @@ def test_guard_has_no_override_flag(tmp_path: Path) -> None:
         text = path.read_text(encoding="utf-8")
         assert "ack_" + "manual_cancel" not in text
         assert flag not in text
+
+
+def test_firewall_command_has_no_allow_open_override(tmp_path: Path) -> None:
+    """L1: --allow-open-cidr is removed entirely, so no override exists."""
+    open_fw = _write(
+        tmp_path, "open.json", _firewall({"src_cidr": {"ipv4": ["0.0.0.0/0"]}})
+    )
+    argv = ["firewall", "--input", str(open_fw), "--allow-open-cidr"]
+    with pytest.raises(SystemExit) as raised:
+        guard.main(argv)
+    assert raised.value.code == 2
+    for path in (ROOT / "scripts").glob("contabo_*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "allow_open" not in text
+        assert "allow-open-cidr" not in text
 
 
 def test_main_input_errors_exit_3(

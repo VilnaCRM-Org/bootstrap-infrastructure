@@ -155,20 +155,25 @@ second server is ordered for it.
    preview still runs. `__main__.py` then skips the placeholder import with a
    warning, so `main-1` appears as a `create`.
 
-## State backend (ADR-49): OPEN, owner decision pending
+## State backend: Cloudflare R2 (owner decision 2026-12-17)
 
-| Option | Backend | Credentials | Notes |
-| --- | --- | --- | --- |
-| A (ADR-49, accepted earlier) | Pulumi Cloud Free under the owner's personal account | `PULUMI_ACCESS_TOKEN` secret | Service-managed state and secrets encryption. |
-| B (proposed 2026-12-17) | Contabo Object Storage, `s3://<bucket>?endpoint=...&region=...&s3ForcePathStyle=true` | Contabo storage access keys as `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, plus a passphrase secrets provider | Needs an age-encrypted stack export for backup (ADR-49 item 5). Conflicts with ADR-49 and with the AGENTS.md rule against static AWS-named credentials in workflows, so it needs an explicit owner decision. |
+Pulumi state lives in one Cloudflare R2 bucket, `vilnacrm-pulumi-state`,
+through Pulumi's S3 backend, with the stacks `test` and `prod` in it and a
+passphrase secrets provider. This supersedes ADR-49 (Pulumi Cloud Free) for
+the Contabo stacks. The bucket, its scoped token, the passphrase and the
+GitHub organization secrets and variable are created by the bootstrap project
+`pulumi/state-backend/`, never by hand. `docs/state-backend.md` is the
+runbook and owner setup. The workflow builds the login URL from the
+organization variable `R2_ACCOUNT_ID`, maps the R2 keys and the passphrase
+only on the login, preview and `up` steps, and refuses `up` while
+`R2_ACCOUNT_ID` is empty. The R2 query parameters must be re-verified against
+the Pulumi documentation at the first operator apply. A daily workflow
+exports both stacks, encrypts them and keeps them as a 90-day artifact
+(`.github/workflows/contabo-state-backup.yml`, no Contabo credentials).
 
-Status: OPEN. This PR creates no bucket and no Pulumi Cloud stack. The
-workflow reads `vars.PULUMI_BACKEND_URL`. It refuses `up` while that variable
-is empty, both in the preview job and in the apply job, before any
-credential is used. It maps only `PULUMI_ACCESS_TOKEN` (option A). Choosing
-option B needs a reviewed follow-up that maps the storage keys and the
-passphrase on the same named steps. Without a backend, a `preview` uses a
-local, non-authoritative file backend, and its PR comment says so.
+Backend stack names are `test` and `prod`. The committed config and guard
+vocabulary stays `rehearsal` (selected into `test`) and `main` (selected into
+`prod`) through `--config-file`.
 
 ## Workflow and availability
 
@@ -194,6 +199,14 @@ local, non-authoritative file backend, and its PR comment says so.
   is static (YAML lint and the contract tests in
   `tests/unit/test_contabo_workflow_contract.py`). All live evidence above is
   PENDING-until-merge, or comes from a read-only operator preview (no `up`).
+- Residual risk: the workflow is split into credentialed jobs (run the
+  Pulumi program) and credential-free jobs (`check`, `digest`, `summarize`),
+  but `preview` and `up` still execute the PR-head Pulumi program with the
+  Contabo and R2 credentials in that job. A malicious same-repository PR from
+  a write-access maintainer could misuse them. Intake limits commands to such
+  maintainers, the guard refuses every destructive or reinstall step, and
+  `up` needs @Kravalg's environment approval and a matching digest.
+  Stronger isolation is a separate follow-up.
 
 ## Cost
 
@@ -203,16 +216,21 @@ local, non-authoritative file backend, and its PR comment says so.
   3 in `main` (including the imported benchmark VPS) and 1 in `rehearsal`.
   The `nodes` guard enforces this on the committed config. The `creates`
   guard limits every preview to the declared, non-imported nodes.
-- Price: 12.70 EUR net a month per server plus 20 percent VAT (15.24 EUR).
+- Price (Cloud VPS 8 NVMe, EU): 12.70 EUR net a month per server plus 20 percent VAT (15.24 EUR).
   The steady state of 4 servers costs 60.96 EUR a month including VAT. The
-  3 servers still to order cost 45.72 EUR a month including VAT.
+  the 2 `main` servers still to order cost 30.48 EUR a month including VAT.
+  The `rehearsal` node is a UK VPS the owner ordered by hand on a monthly
+  term; it is imported, not ordered. The owner's note puts the UK region at
+  3.25 EUR, and it is unverified whether that is the region fee or the base
+  price. Confirm it against the Contabo order page or the API `discover`
+  output before the cost ledger (S30.4) records it.
 - Nothing is ordered by CI on its own. A server can be ordered only by an
   approved `/pulumi ... up` whose reviewed preview shows a `create` for a
   declared node. The PR that adds this stack orders nothing.
 
 ## Open questions
 
-- OQ-1: state backend (above).
+- OQ-1: resolved, Cloudflare R2 (above).
 - OQ-2: region of the `rehearsal` node. The committed value `UK` is a
   proposal until the owner confirms it.
 - OQ-3: the stack-to-environment mapping (`test` to `rehearsal`, `prod` to

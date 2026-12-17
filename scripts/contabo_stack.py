@@ -3,8 +3,11 @@
 Subcommands:
 
 * ``discover`` lists the account's instances and firewalls through the Contabo
-  API with GET requests only. It prints ids and names and can write a redacted
-  summary (id, name, product id, region, status, primary IPv4) for ``check``.
+  API with GET requests only. It prints counts only to the log; a redacted
+  summary (id, name, product id, region, status, primary IPv4) for ``check``
+  is written only to ``--output``, and no workflow uploads that file.
+* ``backend-url`` builds the fixed R2 state-backend login URL from one account
+  id (G1), so the preview and apply jobs never format it separately.
 * ``check`` runs every pre-apply guard against the committed stack files, a
   ``pulumi preview --json`` document and the ``discover`` summary.
 * ``digest`` hashes the sorted preview entries ``(op, type, urn, sorted
@@ -76,6 +79,10 @@ SENSITIVE_KEY_PARTS = (
     "apikey",
     "privatekey",
 )
+# G1: the one place the R2 state-backend login URL is built, so the preview
+# and apply jobs of the workflow always compute byte-identical strings from
+# the same ``vars.R2_ACCOUNT_ID`` input; neither job may format it inline.
+R2_BUCKET = "vilnacrm-pulumi-state"
 OPERATIONS = ("preview", "up")
 IMPORT_OPS = frozenset({"import", "import-replacement"})
 # ``/pulumi test ...`` runs the rehearsal stack, ``/pulumi prod ...`` the main one.
@@ -356,18 +363,6 @@ def discover(client: ContaboReadClient) -> dict[str, list[dict[str, Any]]]:
     }
 
 
-def discover_lines(summary: Mapping[str, list[dict[str, Any]]]) -> list[str]:
-    """Return one ``kind id name`` line per instance and firewall."""
-    lines = [
-        f"instance {item['instanceId']} {item['displayName']}"
-        for item in summary["data"]
-    ]
-    lines.extend(
-        f"firewall {item['firewallId']} {item['name']}" for item in summary["firewalls"]
-    )
-    return lines
-
-
 # -------------------------------------------------------------------------- check
 
 
@@ -444,15 +439,18 @@ def run_checks(
     operation: str,
     preview: object,
     instances: object | None,
+    *,
+    include_product: bool = True,
 ) -> list[guard.GuardResult]:
-    """Run every guard for one stack and operation."""
+    """Run every guard for one stack and operation.
+
+    ``include_product`` is False only for the credential-free workflow job
+    (H3): that job never receives ``discover`` output (L4), so it cannot run
+    the live product check, which the credentialed job already ran locally
+    with its own ``instances.json`` before uploading anything.
+    """
     config = configs[stack]
-    product = (
-        _missing_instances_result(operation)
-        if instances is None
-        else check_live_products(config, instances, operation)
-    )
-    return [
+    results = [
         guard.check_nodes(list(configs.values())),
         guard.check_firewall(guard.firewall_spec(config)),
         guard.check_firewall(preview),
@@ -460,8 +458,29 @@ def run_checks(
         guard.check_creates(preview, config),
         guard.check_unset_import(config, operation),
         guard.check_unset_product(config, operation),
-        product,
     ]
+    if include_product:
+        product = (
+            _missing_instances_result(operation)
+            if instances is None
+            else check_live_products(config, instances, operation)
+        )
+        results.append(product)
+    return results
+
+
+def r2_backend_url(account_id: str) -> str:
+    """Return the fixed Pulumi S3-backend login URL for one R2 account id.
+
+    Raises when ``account_id`` is empty so ``up`` fails closed instead of
+    logging in to a malformed or ambient backend.
+    """
+    if not account_id.strip():
+        raise StackError("R2_ACCOUNT_ID is empty; refusing to build a backend URL")
+    return (
+        f"s3://{R2_BUCKET}?endpoint={account_id}.r2.cloudflarestorage.com"
+        "&region=auto&s3ForcePathStyle=true"
+    )
 
 
 # ------------------------------------------------------------------------- digest
@@ -502,6 +521,26 @@ def preview_digest(document: object) -> str:
 
 # ---------------------------------------------------------------------- summarize
 
+# A resource name comes from the PR-head Pulumi program, which is untrusted
+# until merged (L2). Escape Markdown table and GitHub-mention syntax so it can
+# only ever render as inert text in the posted PR comment.
+_CELL_ESCAPES = (
+    ("\r\n", " "),
+    ("\n", " "),
+    ("\r", " "),
+    ("|", "\\|"),
+    ("`", "'"),
+    ("@", "&#64;"),
+    ("<", "&lt;"),
+)
+
+
+def _escape_cell(text: str) -> str:
+    """Escape one untrusted Markdown table cell; order matters for newlines."""
+    for needle, replacement in _CELL_ESCAPES:
+        text = text.replace(needle, replacement)
+    return text
+
 
 def _result_lines(results: Any) -> list[str]:
     """Render guard results from ``check --output`` JSON."""
@@ -539,9 +578,9 @@ def summarize(
     ]
     for op, type_token, urn, changed, import_id in digest_entries(preview):
         names = ", ".join(changed) or "-"
+        resource = _escape_cell(guard.resource_name(urn))
         lines.append(
-            f"| {op} | {type_token} | {guard.resource_name(urn)} | {names} "
-            f"| {import_id or '-'} |"
+            f"| {op} | {type_token} | {resource} | {names} | {import_id or '-'} |"
         )
     lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
@@ -643,6 +682,10 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     found = commands.add_parser("discover", help="list instances and firewalls")
     found.add_argument("--output", type=Path)
+    backend = commands.add_parser(
+        "backend-url", help="build the R2 state-backend login URL (G1)"
+    )
+    backend.add_argument("--account-id", required=True)
     check = commands.add_parser("check", help="run every guard for one stack")
     check.add_argument("--root", type=Path, default=Path())
     check.add_argument(
@@ -650,7 +693,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     check.add_argument("--operation", choices=OPERATIONS, required=True)
     check.add_argument("--preview", type=Path, required=True)
-    check.add_argument("--instances", type=Path)
+    instances_group = check.add_mutually_exclusive_group()
+    instances_group.add_argument("--instances", type=Path)
+    instances_group.add_argument(
+        "--skip-product",
+        action="store_true",
+        help="omit the live product check (H3); the credentialed job already "
+        "ran it with its own --instances before uploading anything",
+    )
     check.add_argument("--output", type=Path)
     digest = commands.add_parser("digest", help="hash the preview operations")
     digest.add_argument("--preview", type=Path, required=True)
@@ -691,8 +741,10 @@ def _run_discover(args: argparse.Namespace, context: Context) -> int:
     summary = discover(context.client_factory(credentials))
     if args.output is not None:
         _write_json(args.output, redact(summary, context.hidden))
-    for line in discover_lines(summary):
-        print(redact_text(line, context.hidden))
+    print(
+        f"discovered {len(summary['data'])} instances and "
+        f"{len(summary['firewalls'])} firewalls; ids are written only to --output"
+    )
     return EXIT_OK
 
 
@@ -701,12 +753,25 @@ def _run_check(args: argparse.Namespace, context: Context) -> int:
     preview = guard.read_json(args.preview)
     instances = None if args.instances is None else guard.read_json(args.instances)
     configs = load_stack_configs(args.root)
-    results = run_checks(configs, args.stack, args.operation, preview, instances)
+    results = run_checks(
+        configs,
+        args.stack,
+        args.operation,
+        preview,
+        instances,
+        include_product=not args.skip_product,
+    )
     document = redact([result.as_dict() for result in results], context.hidden)
     if args.output is not None:
         _write_json(args.output, document)
     print(json.dumps(document, indent=2))
     return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
+
+
+def _run_backend_url(args: argparse.Namespace, _context: Context) -> int:
+    """Print the R2 state-backend login URL for one account id."""
+    print(r2_backend_url(args.account_id))
+    return EXIT_OK
 
 
 def _run_digest(args: argparse.Namespace, _context: Context) -> int:
@@ -749,6 +814,7 @@ def _run_authorize(args: argparse.Namespace, context: Context) -> int:
 
 COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "discover": _run_discover,
+    "backend-url": _run_backend_url,
     "check": _run_check,
     "digest": _run_digest,
     "summarize": _run_summarize,

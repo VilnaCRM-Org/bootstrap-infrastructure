@@ -69,6 +69,14 @@ FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
 STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
+# Fixed in trusted code, independent of committed config (H1): `main` imports
+# the benchmark VPS and may create at most its two remaining nodes; the
+# rehearsal node is always adopted by hand and may never be created by CI.
+STACK_CREATE_LIMITS = {"main": 2, "rehearsal": 0}
+# For an Instance `update` step, only these properties may change; every
+# other changed property is refused (M1), even when it is not one of the
+# four reinstall properties below.
+INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})
 STACK_FILE = re.compile(r"Pulumi\.([a-z][a-z0-9-]*)\.yaml")
 NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 IMPORT_ID = re.compile(r"\d{1,20}")
@@ -361,10 +369,8 @@ def _inbound_rules(firewall: Mapping[str, Any]) -> list[Any]:
     return rules
 
 
-def _check_network(
-    label: str, family: str, value: object, allow_open: bool
-) -> list[str]:
-    """Validate one CIDR or IP of an inbound rule source."""
+def _check_network(label: str, family: str, value: object) -> list[str]:
+    """Validate one CIDR or IP of an inbound rule source; no override exists."""
     if not isinstance(value, str) or not value.strip():
         return [f"{label} has an empty {family} source"]
     try:
@@ -373,11 +379,8 @@ def _check_network(
         return [f"{label} has an invalid {family} source {value!r}"]
     if network.version != ADDRESS_FAMILIES[family]:
         return [f"{label} lists {value!r} under {family}"]
-    if network in OPEN_NETWORKS and not allow_open:
-        return [
-            f"{label} opens {value!r} to the internet; pass --allow-open-cidr "
-            "only for an explicitly reviewed rule"
-        ]
+    if network in OPEN_NETWORKS:
+        return [f"{label} opens {value!r} to the internet; no override is allowed"]
     return []
 
 
@@ -403,7 +406,7 @@ def _rule_source(rule: Mapping[str, Any]) -> object:
     return None
 
 
-def check_inbound_rule(label: str, rule: object, allow_open: bool) -> list[str]:
+def check_inbound_rule(label: str, rule: object) -> list[str]:
     """Require at least one valid source network on an inbound rule."""
     if not isinstance(rule, Mapping):
         return [f"{label} is not an object"]
@@ -417,17 +420,17 @@ def check_inbound_rule(label: str, rule: object, allow_open: bool) -> list[str]:
         return [f"{label} has an empty src_cidr; the provider is reported to panic"]
     findings: list[str] = []
     for family, value in entries:
-        findings.extend(_check_network(label, family, value, allow_open))
+        findings.extend(_check_network(label, family, value))
     return findings
 
 
-def check_firewall(document: object, *, allow_open: bool = False) -> GuardResult:
+def check_firewall(document: object) -> GuardResult:
     """Validate every inbound rule of every firewall in the input."""
     findings: list[str] = []
     for firewall_index, firewall in enumerate(extract_firewalls(document)):
         for rule_index, rule in enumerate(_inbound_rules(firewall)):
             label = f"firewall {firewall_index} inbound rule {rule_index}"
-            findings.extend(check_inbound_rule(label, rule, allow_open))
+            findings.extend(check_inbound_rule(label, rule))
     return GuardResult("firewall", tuple(findings))
 
 
@@ -809,14 +812,22 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
             "cannot be undone)"
         ]
     findings = _option_findings(step, kind, urn)
-    changed = [
-        name for name in REINSTALL_PROPERTIES if name in changed_properties(step)
-    ]
-    if changed:
+    changed = changed_properties(step)
+    reinstall_changed = [name for name in REINSTALL_PROPERTIES if name in changed]
+    if reinstall_changed:
         findings.append(
-            f"{urn} {op} changes {', '.join(changed)}; Contabo reinstalls the "
-            "server and wipes its disk"
+            f"{urn} {op} changes {', '.join(reinstall_changed)}; Contabo "
+            "reinstalls the server and wipes its disk"
         )
+    if kind == "Instance" and op == "update":
+        disallowed = sorted(
+            changed - INSTANCE_UPDATE_ALLOWED_PROPERTIES - set(REINSTALL_PROPERTIES)
+        )
+        if disallowed:
+            findings.append(
+                f"{urn} update changes {', '.join(disallowed)}; only "
+                f"{sorted(INSTANCE_UPDATE_ALLOWED_PROPERTIES)} may be updated"
+            )
     return findings
 
 
@@ -849,9 +860,16 @@ def _create_step_findings(
 
 
 def check_creates(document: object, config: StackConfig) -> GuardResult:
-    """Cap instance creates at the declared nodes that are not imported."""
+    """Cap instance creates at the declared non-imported nodes and the fixed cap.
+
+    ``STACK_CREATE_LIMITS`` is enforced in trusted code regardless of what the
+    committed config declares (H1): it can only lower the cap below what the
+    config would otherwise allow, never raise it.
+    """
     nodes = {node.name: node for node in config.nodes}
-    allowed = sum(1 for node in config.nodes if not node.imports)
+    declared = sum(1 for node in config.nodes if not node.imports)
+    cap = STACK_CREATE_LIMITS.get(config.stack, 0)
+    allowed = min(declared, cap)
     findings: list[str] = []
     creates = 0
     for step in preview_steps(document):
@@ -862,7 +880,8 @@ def check_creates(document: object, config: StackConfig) -> GuardResult:
     if creates > allowed:
         findings.append(
             f"the preview creates {creates} instances but stack {config.stack} "
-            f"declares only {allowed} nodes without an import"
+            f"may create at most {allowed} (declared nodes without an import, "
+            f"capped at {cap})"
         )
     return GuardResult("creates", tuple(findings))
 
@@ -901,7 +920,6 @@ def _build_parser() -> argparse.ArgumentParser:
     source = firewall.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path)
     source.add_argument("--stack-config", type=Path)
-    firewall.add_argument("--allow-open-cidr", action="store_true")
     product = commands.add_parser("product", help="compare desired and live product")
     product.add_argument("--desired", type=Path, required=True)
     product.add_argument("--live", type=Path, required=True)
@@ -938,7 +956,7 @@ def _run_firewall(args: argparse.Namespace) -> list[GuardResult]:
         document: object = firewall_spec(load_stack_config(args.stack_config))
     else:
         document = read_json(args.input)
-    return [check_firewall(document, allow_open=args.allow_open_cidr)]
+    return [check_firewall(document)]
 
 
 def _run_product(args: argparse.Namespace) -> list[GuardResult]:

@@ -57,6 +57,8 @@ GOVERNANCE_PATH_GLOBS: tuple[str, ...] = (
     "/.github/CODEOWNERS",
     "/pulumi/clusters/",
     "/docs/contabo-provider.md",
+    "/pulumi/state-backend/",
+    "/docs/state-backend.md",
     "/.github/workflows/pulumi-governance.yml",
     "/.github/workflows/governance-promotion.yml",
     "/.github/workflows/pulumi-pr-command-runner.yml",

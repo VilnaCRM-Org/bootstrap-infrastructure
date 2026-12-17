@@ -72,12 +72,23 @@ reads four secrets: `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
 `CNTB_OAUTH2_*` environment variables on the discover, preview, check and
 apply steps only.
 
-The four credentials are organization secrets with visibility limited to
-`VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this repository can
-read them from any branch without an approval, and fork pull requests do not
-receive them. The owner accepted this risk on 2026-12-17, because only
-maintainers with write access can push. No environment secrets and no migration
-are planned.
+The four Contabo credentials are organization secrets with visibility
+limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
+repository can read them from any branch without an approval, and fork pull
+requests do not receive them. The owner accepted this risk on 2026-12-17,
+because only maintainers with write access can push. No environment secrets
+and no migration are planned.
+
+The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
+risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
+The bootstrap project `pulumi/state-backend/` writes them; nobody pastes a
+value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`PULUMI_CONFIG_PASSPHRASE` only on the login, preview and `up` steps of
+`contabo-pr-commands.yml` and on the export step of
+`contabo-state-backup.yml`; `check`, `digest` and `summarize` never see them.
+`PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
+`docs/state-backend.md`.
 
 `issue_comment` workflows always run from the default branch, so a deployment
 branch policy gates nothing. The approval for `up` is the required reviewer of
@@ -86,9 +97,8 @@ environments: required reviewer `@Kravalg` only, prevent self-review on, admin
 bypass off. The apply job reads `GET /repos/{repo}/environments/{env}` before
 any secret-bearing step and fails closed unless those settings hold. The
 environments do not protect the secrets. The workflow touches no AWS account
-and writes no secret into evidence or state. The durable Pulumi backend comes
-from the repository variable `PULUMI_BACKEND_URL` (open owner decision, see
-`docs/contabo-provider.md`). The workflow does nothing until the owner merges it.
+and writes no secret into evidence or state. The workflow does nothing until
+the owner merges it.
 
 ## Runtime Contract
 

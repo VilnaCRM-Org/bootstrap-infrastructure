@@ -1,8 +1,9 @@
-"""Contract tests for the Contabo PR-comment workflow (issue 749, S4).
+"""Contract tests for the Contabo PR-comment workflow (issue 749, S4, H3, G1).
 
 The workflow is inert until merged (issue_comment runs from the default
 branch), so its acceptance is static: these tests parse the YAML and assert
-the trigger, pins, permissions, intake, ordering and secret placement.
+the trigger, pins, permissions, intake, ordering, the credentialed/
+credential-free job split (H3) and the backend-URL consistency check (G1).
 """
 
 from __future__ import annotations
@@ -29,16 +30,26 @@ PINNED_ACTIONS = {
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
 }
+CREDENTIALED_JOBS = {"preview-run", "apply-plan", "apply-run"}
+CREDENTIAL_FREE_JOBS = {"preview-check", "apply-guard"}
 SECRET_STEPS = {
-    ("preview", "Discover and preview with Contabo credentials"),
-    ("apply", "Re-preview and save the plan with Contabo credentials"),
-    ("apply", "Apply only the saved plan"),
+    (
+        "preview-run",
+        "Log in to the backend, discover, preview and check with credentials",
+    ),
+    ("apply-plan", "Log in, re-preview, check and save the plan with credentials"),
+    ("apply-run", "Apply only the re-verified saved plan"),
 }
 CONTABO_SECRETS = {
     "CNTB_OAUTH2_CLIENT_ID": "${{ secrets.CONTABO_CLIENT_ID }}",
     "CNTB_OAUTH2_CLIENT_SECRET": "${{ secrets.CONTABO_CLIENT_SECRET }}",
     "CNTB_OAUTH2_USER": "${{ secrets.CONTABO_API_USER }}",
     "CNTB_OAUTH2_PASS": "${{ secrets.CONTABO_API_PASSWORD }}",
+}
+R2_SECRETS = {
+    "AWS_ACCESS_KEY_ID": "${{ secrets.R2_ACCESS_KEY_ID }}",
+    "AWS_SECRET_ACCESS_KEY": "${{ secrets.R2_SECRET_ACCESS_KEY }}",
+    "PULUMI_CONFIG_PASSPHRASE": "${{ secrets.PULUMI_CONFIG_PASSPHRASE }}",
 }
 
 
@@ -82,7 +93,7 @@ def test_actions_are_pinned_to_the_reviewed_shas() -> None:
 
 
 def test_concurrency_never_cancels_in_progress() -> None:
-    """Every concurrency block keeps cancel-in-progress false; apply is serial."""
+    """Every concurrency block keeps cancel-in-progress false; apply-run is serial."""
     blocks = [WORKFLOW.get("concurrency")] + [
         job.get("concurrency") for job in JOBS.values()
     ]
@@ -90,7 +101,7 @@ def test_concurrency_never_cancels_in_progress() -> None:
     assert present
     for block in present:
         assert block["cancel-in-progress"] is False
-    assert JOBS["apply"]["concurrency"] == {
+    assert JOBS["apply-run"]["concurrency"] == {
         "group": "contabo-apply",
         "cancel-in-progress": False,
     }
@@ -105,7 +116,7 @@ def test_run_scripts_never_interpolate_expressions() -> None:
 
 
 def test_secrets_appear_only_on_named_steps() -> None:
-    """Secrets are mapped on the three named steps and nowhere else."""
+    """Secrets are mapped on the three named credentialed steps and nowhere else."""
     assert "secrets." not in yaml.safe_dump(WORKFLOW.get("env", {}))
     for job in JOBS.values():
         assert "secrets." not in yaml.safe_dump(job.get("env", {}))
@@ -116,9 +127,16 @@ def test_secrets_appear_only_on_named_steps() -> None:
     assert secret_steps == SECRET_STEPS
     for job, name in SECRET_STEPS:
         step = next(s for s in _steps(job) if s.get("name") == name)
-        assert set(step) == {"name", "env", "run"}
-        for key, value in CONTABO_SECRETS.items():
+        assert set(step) <= {"name", "id", "env", "run"}
+        for key, value in {**CONTABO_SECRETS, **R2_SECRETS}.items():
             assert step["env"][key] == value
+
+
+def test_credential_free_jobs_never_reference_a_secret() -> None:
+    """H3: preview-check and apply-guard hold no credential anywhere."""
+    for job in CREDENTIAL_FREE_JOBS:
+        assert not any(_uses_secrets(step) for step in _steps(job))
+        assert "secrets." not in yaml.safe_dump(JOBS[job])
 
 
 def test_permissions_are_least_privilege() -> None:
@@ -126,8 +144,17 @@ def test_permissions_are_least_privilege() -> None:
     assert WORKFLOW["permissions"] == {}
     allowed = {"contents": "read", "pull-requests": "read"}
     assert JOBS["intake"]["permissions"] == allowed
-    assert JOBS["preview"]["permissions"] == {"contents": "read"}
-    assert JOBS["apply"]["permissions"] == {**allowed, "actions": "read"}
+    assert JOBS["preview-run"]["permissions"] == {"contents": "read"}
+    assert JOBS["preview-check"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+    }
+    assert JOBS["apply-plan"]["permissions"] == allowed
+    assert JOBS["apply-guard"]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+    }
+    assert JOBS["apply-run"]["permissions"] == {"contents": "read", "actions": "read"}
     for name in ("reject", "report", "apply-report"):
         assert "contents" not in JOBS[name]["permissions"]
         assert not any(_uses_secrets(step) for step in _steps(name))
@@ -156,14 +183,21 @@ def test_intake_rejects_forks_closed_prs_and_re_runs() -> None:
     assert '--repository "${GITHUB_REPOSITORY}"' in run
     assert "/collaborators/${COMMENT_ACTOR}/permission" in run
     assert "/pulls/${PR_NUMBER}" in run
-    for name in ("preview", "apply"):
+    for name in ("preview-run", "apply-plan"):
         assert "github.triggering_actor == github.actor" in JOBS[name]["if"]
-    assert "needs.intake.outputs.authorized == 'true'" in JOBS["preview"]["if"]
+    assert "needs.intake.outputs.authorized == 'true'" in JOBS["preview-run"]["if"]
 
 
 def test_double_checkout_keeps_guards_on_the_trusted_tree() -> None:
     """Trusted github.sha supplies every guard; the PR head is only the program."""
-    for job in ("preview", "apply"):
+    checkout_jobs = [
+        "preview-run",
+        "preview-check",
+        "apply-plan",
+        "apply-guard",
+        "apply-run",
+    ]
+    for job in checkout_jobs:
         checkouts = [s for s in _steps(job) if "checkout" in s.get("uses", "")]
         assert [c["with"]["path"] for c in checkouts] == ["trusted", "head"]
         assert checkouts[0]["with"]["ref"] == "${{ github.sha }}"
@@ -178,47 +212,64 @@ def test_double_checkout_keeps_guards_on_the_trusted_tree() -> None:
     assert "PYTHONPATH=trusted/scripts" in WORKFLOW_TEXT
 
 
-def test_apply_is_gated_by_environment_and_protection_check() -> None:
-    """apply needs preview, runs in the environment, checks protection first."""
-    apply = JOBS["apply"]
-    assert apply["needs"] == ["intake", "preview"]
-    assert apply["environment"] == "${{ needs.intake.outputs.environment }}"
-    assert "needs.intake.outputs.action == 'up'" in apply["if"]
-    assert "needs.preview.result == 'success'" in apply["if"]
-    protection = _index(
-        "apply",
-        lambda s: s.get("name") == "Verify environment protection without secrets",
-    )
-    first_secret = _index("apply", _uses_secrets)
-    assert protection == 0
-    assert protection < first_secret
-    run = _steps("apply")[protection]["run"]
-    assert "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" in run
-    assert '== ["Kravalg"]' in run
-    assert "prevent_self_review" in run
-    assert ".can_admins_bypass == false" in run
-    assert "exit 1" in run
+def test_preview_is_split_into_a_credentialed_and_a_credential_free_job() -> None:
+    """H3: preview-run runs the program; preview-check holds no credential."""
+    assert JOBS["preview-run"]["needs"] == "intake"
+    assert JOBS["preview-check"]["needs"] == ["intake", "preview-run"]
+    assert "always()" in JOBS["preview-check"]["if"]
+    assert "needs.preview-run.result != 'skipped'" in JOBS["preview-check"]["if"]
+    run_step = next(s for s in _steps("preview-run") if s.get("id") == "preview")
+    for command in ("discover", "preview", "check"):
+        assert command in run_step["run"]
+    assert "digest" not in run_step["run"]
+    assert "summarize" not in run_step["run"]
+    check_steps = _steps("preview-check")
+    download = next(s for s in check_steps if "gh run download" in s.get("run", ""))
+    analyse = next(s for s in check_steps if s.get("id") == "analyse")
+    assert check_steps.index(download) < check_steps.index(analyse)
+    assert "sha256sum -c" in download["run"]
+    for command in ("check", "digest", "summarize"):
+        assert command in analyse["run"]
+    assert "--skip-product" in analyse["run"]
+    assert "--instances" not in analyse["run"]
 
 
-def test_guard_runs_before_up_and_up_uses_the_saved_plan() -> None:
-    """The guard and digest check precede the only up, which replays the plan."""
-    guard_index = _index(
-        "apply", lambda s: "contabo_preapply_guard.py" in s.get("run", "")
+def test_apply_is_split_into_plan_guard_and_run() -> None:
+    """H3: plan (credentialed) -> guard (credential-free) -> run (credentialed)."""
+    assert JOBS["apply-plan"]["needs"] == ["intake", "preview-run", "preview-check"]
+    assert JOBS["apply-guard"]["needs"] == ["intake", "preview-check", "apply-plan"]
+    assert JOBS["apply-run"]["needs"] == ["intake", "apply-plan", "apply-guard"]
+    assert JOBS["apply-guard"]["if"] == "needs.apply-plan.result == 'success'"
+    assert JOBS["apply-run"]["if"] == "needs.apply-guard.result == 'success'"
+    plan_step = next(
+        s
+        for s in _steps("apply-plan")
+        if s.get("name")
+        == "Log in, re-preview, check and save the plan with credentials"
     )
-    up_index = _index(
-        "apply",
-        lambda s: (
-            re.search(r"\bup\b", s.get("run", "")) and ("--plan" in s.get("run", ""))
-        ),
-    )
-    assert guard_index < up_index
-    guard_run = _steps("apply")[guard_index]["run"]
+    assert "--save-plan" in plan_step["run"]
+    assert "plan.json.sha256" in plan_step["run"]
+    guard_steps = _steps("apply-guard")
+    verify = next(s for s in guard_steps if s.get("id") == "verify")
+    assert "sha256sum -c" in verify["run"]
+    assert "plan_sha256" in verify["run"]
+    guard_run = next(
+        s for s in guard_steps if "contabo_preapply_guard.py" in s.get("run", "")
+    )["run"]
     for command in (" pin ", " nodes", " firewall ", " preview ", " unset "):
         assert command in guard_run
-    assert "--operation up" in guard_run
+    assert "--skip-product" in guard_run
     assert '"${digest}" != "${PREVIEW_DIGEST}"' in guard_run
-    up_run = _steps("apply")[up_index]["run"]
-    assert '--plan "${RUNNER_TEMP}/contabo/plan.json"' in up_run
+    run_steps = _steps("apply-run")
+    reverify = next(
+        s for s in run_steps if "re-verify its SHA-256" in s.get("name", "")
+    )
+    assert "PLAN_SHA256" not in reverify.get("env", {})
+    assert '"${actual}" != "${PLAN_SHA256}"' in reverify["run"]
+    apply_step = next(
+        s for s in run_steps if s.get("name") == "Apply only the re-verified saved plan"
+    )
+    assert '--plan "${RUNNER_TEMP}/contabo/plan.json"' in apply_step["run"]
     for forbidden in ("--target-dependents", "destroy", "--skip-preview", "--target"):
         assert forbidden not in WORKFLOW_TEXT
     up_lines = [
@@ -227,42 +278,140 @@ def test_guard_runs_before_up_and_up_uses_the_saved_plan() -> None:
         if re.search(r"--non-interactive up\b", line)
     ]
     assert len(up_lines) == 1
-    preview_run = _steps("apply")[up_index - 2]["run"]
-    assert "--save-plan" in preview_run
+    assert run_steps.index(reverify) < run_steps.index(apply_step)
 
 
-def test_up_fails_closed_without_a_durable_backend() -> None:
-    """An unset vars.PULUMI_BACKEND_URL stops up before any credential."""
-    for job in ("preview", "apply"):
-        assert JOBS[job]["env"]["BACKEND_URL"] == "${{ vars.PULUMI_BACKEND_URL }}"
-        index = _index(
-            job, lambda s: s.get("name") == "Refuse up without a durable backend"
-        )
-        assert index < _index(job, _uses_secrets)
-        run = _steps(job)[index]["run"]
-        assert '-z "${BACKEND_URL}"' in run
-        assert "exit 1" in run
-    assert (
-        '[ "${ACTION}" = "up" ]'
-        in _steps("preview")[
-            _index(
-                "preview",
-                lambda s: s.get("name") == "Refuse up without a durable backend",
-            )
-        ]["run"]
-    )
-
-
-def test_apply_refuses_a_stale_head_and_uploads_only_the_summary() -> None:
-    """The head SHA is rechecked; only the redacted summary is uploaded."""
-    stale = _index("apply", lambda s: s.get("name") == "Refuse a stale PR head")
-    assert stale < _index("apply", _uses_secrets)
-    assert '"open false ${HEAD_SHA}"' in _steps("apply")[stale]["run"]
+def test_artifacts_carry_only_preview_and_plan_json_plus_their_sha256() -> None:
+    """H3: uploaded artifacts never carry discover output or raw secrets."""
     uploads = [
         step for _job, step in _all_steps() if "upload-artifact" in step.get("uses", "")
     ]
-    assert len(uploads) == 1
-    assert uploads[0]["with"]["path"].endswith("/contabo/summary/summary.md")
+    assert len(uploads) == 3
+    names = {upload["with"]["name"] for upload in uploads}
+    assert names == {
+        "contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}",
+        "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}",
+        "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}",
+    }
+    preview_upload = next(u for u in uploads if "contabo-preview-" in u["with"]["name"])
+    assert "instances.json" not in preview_upload["with"]["path"]
+    assert "preview.json" in preview_upload["with"]["path"]
+    assert "preview.json.sha256" in preview_upload["with"]["path"]
+    plan_upload = next(u for u in uploads if "contabo-apply-plan-" in u["with"]["name"])
+    assert "instances.json" not in plan_upload["with"]["path"]
+    assert "plan.json" in plan_upload["with"]["path"]
+    assert "plan.json.sha256" in plan_upload["with"]["path"]
+    assert (
+        WORKFLOW_TEXT.count("instances.json") == 4
+    )  # written and read, never uploaded
+
+
+def test_discover_output_is_never_uploaded_as_an_artifact() -> None:
+    """L4: discover's --output file stays local to the credentialed job."""
+    for job in CREDENTIALED_JOBS:
+        for step in _steps(job):
+            if "discover" in step.get("run", ""):
+                assert "instances.json" in step["run"]
+        uploads = [s for s in _steps(job) if "upload-artifact" in s.get("uses", "")]
+        for upload in uploads:
+            assert "instances.json" not in upload["with"]["path"]
+
+
+def test_backend_url_is_built_once_and_output_by_preview(tmp_path: Path) -> None:
+    """G1: both jobs call the same backend-url command; preview-run outputs it."""
+    assert JOBS["preview-run"]["outputs"]["backend_url"] == (
+        "${{ steps.preview.outputs.backend_url }}"
+    )
+    assert JOBS["apply-plan"]["outputs"]["backend_url"] == (
+        "${{ steps.backend.outputs.backend_url }}"
+    )
+    calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", WORKFLOW_TEXT)
+    assert len(calls) == 2
+    assert "vars.PULUMI_BACKEND_URL" not in WORKFLOW_TEXT
+    assert JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+    assert JOBS["apply-plan"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+    assert WORKFLOW_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 2
+
+
+def test_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
+    """G1: a changed vars.R2_ACCOUNT_ID between preview and apply fails closed."""
+    step = next(
+        s
+        for s in _steps("apply-plan")
+        if s.get("name")
+        == "Refuse up unless the backend URL still matches the reviewed preview"
+    )
+    assert JOBS["apply-plan"]["env"]["PREVIEW_BACKEND_URL"] == (
+        "${{ needs.preview-run.outputs.backend_url }}"
+    )
+    assert '"${backend_url}" != "${PREVIEW_BACKEND_URL}"' in step["run"]
+    assert step["id"] == "backend"
+    index = _steps("apply-plan").index(step)
+    first_secret = _index("apply-plan", _uses_secrets)
+    assert index < first_secret
+
+
+def test_up_fails_closed_without_the_r2_account_id() -> None:
+    """An unset vars.R2_ACCOUNT_ID stops up before any credential, in both jobs."""
+    preview_step = next(
+        s
+        for s in _steps("preview-run")
+        if s.get("name") == "Refuse up without the durable R2 backend"
+    )
+    assert '[ "${ACTION}" = "up" ]' in preview_step["run"]
+    assert '-z "${R2_ACCOUNT_ID}"' in preview_step["run"]
+    index = _steps("preview-run").index(preview_step)
+    assert index < _index("preview-run", _uses_secrets)
+    plan_step = next(
+        s
+        for s in _steps("apply-plan")
+        if s.get("name")
+        == "Refuse up unless the backend URL still matches the reviewed preview"
+    )
+    assert '-z "${R2_ACCOUNT_ID}"' in plan_step["run"]
+
+
+def test_apply_run_re_verifies_the_plan_hash_before_up() -> None:
+    """H3/G1: apply-run re-checks the plan's SHA-256 right before `up --plan`."""
+    steps = _steps("apply-run")
+    reverify = next(s for s in steps if "re-verify its SHA-256" in s.get("name", ""))
+    apply_step = next(
+        s for s in steps if s.get("name") == "Apply only the re-verified saved plan"
+    )
+    assert steps.index(reverify) < steps.index(apply_step)
+    assert JOBS["apply-run"]["env"]["PLAN_SHA256"] == (
+        "${{ needs.apply-guard.outputs.plan_sha256 }}"
+    )
+
+
+def test_apply_run_is_gated_by_environment_and_protection_check() -> None:
+    """apply-plan needs preview; apply-run runs in the environment after the guard."""
+    apply_plan = JOBS["apply-plan"]
+    assert apply_plan["environment"] == "${{ needs.intake.outputs.environment }}"
+    assert "needs.intake.outputs.action == 'up'" in apply_plan["if"]
+    assert "needs.preview-run.result == 'success'" in apply_plan["if"]
+    assert "needs.preview-check.result == 'success'" in apply_plan["if"]
+    assert JOBS["apply-run"]["environment"] == "${{ needs.intake.outputs.environment }}"
+    protection = _index(
+        "apply-plan",
+        lambda s: s.get("name") == "Verify environment protection without secrets",
+    )
+    first_secret = _index("apply-plan", _uses_secrets)
+    assert protection == 0
+    assert protection < first_secret
+    run = _steps("apply-plan")[protection]["run"]
+    assert "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" in run
+    assert '== ["Kravalg"]' in run
+    assert "prevent_self_review" in run
+    assert ".can_admins_bypass == false" in run
+    assert "exit 1" in run
+
+
+def test_apply_plan_refuses_a_stale_head_and_uploads_only_preview_and_plan() -> None:
+    """The head SHA is rechecked before any secret in apply-plan."""
+    stale = _index("apply-plan", lambda s: s.get("name") == "Refuse a stale PR head")
+    assert stale < _index("apply-plan", _uses_secrets)
+    assert '"open false ${HEAD_SHA}"' in _steps("apply-plan")[stale]["run"]
 
 
 @pytest.mark.parametrize("job", sorted(JOBS))

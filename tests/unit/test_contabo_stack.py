@@ -294,7 +294,7 @@ def test_default_opener_refuses_redirects() -> None:
 
 
 def test_discover_summarises_without_secret_fields() -> None:
-    """discover keeps identity fields only and prints ids and names."""
+    """discover keeps identity fields only; no credential or secret field."""
     client, _opener = _client(
         {
             TOKEN_PATH: [_token()],
@@ -313,11 +313,6 @@ def test_discover_summarises_without_secret_fields() -> None:
     }
     assert summary["data"][1]["ipv4"] is None
     assert summary["firewalls"] == [{"firewallId": "fw-1", "name": "c", "status": None}]
-    assert stack.discover_lines(summary) == [
-        "instance 100200300 vmi-bench",
-        "instance 5 None",
-        "firewall fw-1 c",
-    ]
 
 
 # -------------------------------------------------------------------------- check
@@ -465,6 +460,24 @@ def test_run_checks_requires_instances_only_for_up(tmp_path: Path) -> None:
     assert up[-1].findings == ("the up check needs --instances from discover",)
 
 
+def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
+    """H3: the credential-free job can run every guard except product."""
+    configs = stack.load_stack_configs(_root(tmp_path))
+    results = stack.run_checks(
+        configs, "main", "up", GOOD_PREVIEW, None, include_product=False
+    )
+    assert [result.check for result in results] == [
+        "nodes",
+        "firewall",
+        "firewall",
+        "preview",
+        "creates",
+        "unset-import",
+        "unset-product",
+    ]
+    assert all(result.ok for result in results), [r.findings for r in results]
+
+
 # ------------------------------------------------------------------------- digest
 
 
@@ -541,6 +554,21 @@ def test_summarize_renders_operations_digest_and_results() -> None:
     assert "- `preview`: ok" in text
     assert "- `creates`: FAILED\n  - too many" in text
     assert "- `odd`: FAILED" in text
+
+
+def test_summarize_escapes_untrusted_resource_names() -> None:
+    """L2: a resource name from the PR-head program cannot break the table.
+
+    The name comes straight from the untrusted preview JSON (the PR-head
+    Pulumi program), so it must never break out of its Markdown table cell,
+    inject an HTML tag, or ping a GitHub handle.
+    """
+    name = "a|b`c@d<e\nf"
+    document = {"steps": [_step(name, "create")]}
+    text = stack.summarize(document, [], HEADER)
+    assert "a\\|b'c&#64;d&lt;e f" in text
+    for forbidden in ("|b`", "@d<e", "\nf |"):
+        assert forbidden not in text
 
 
 def test_summarize_redacts_secret_values_and_handles_missing_results() -> None:
@@ -685,10 +713,10 @@ def _factory(routes: dict[str, list[tuple[int, object]]]) -> Any:
     return lambda credentials: stack.ContaboReadClient(credentials, opener=opener)
 
 
-def test_main_discover_prints_ids_and_writes_summary(
+def test_main_discover_prints_counts_and_writes_summary(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """discover prints ids and names and writes the redacted summary."""
+    """L4: discover prints counts only to the log; ids go only to --output."""
     factory = _factory(
         {
             TOKEN_PATH: [_token()],
@@ -699,7 +727,12 @@ def test_main_discover_prints_ids_and_writes_summary(
     output = tmp_path / "out" / "instances.json"
     argv = ["discover", "--output", str(output)]
     assert stack.main(argv, environ=FAKE_ENV, client_factory=factory) == 0
-    assert capsys.readouterr().out == "instance 100200300 vmi-bench\n"
+    out = capsys.readouterr().out
+    assert out == (
+        "discovered 1 instances and 0 firewalls; ids are written only to --output\n"
+    )
+    assert "100200300" not in out
+    assert "vmi-bench" not in out
     written = output.read_text(encoding="utf-8")
     assert "rootPassword" not in written
     assert "fake-" not in written
@@ -707,7 +740,7 @@ def test_main_discover_prints_ids_and_writes_summary(
 
 
 def test_main_discover_without_output(capsys: pytest.CaptureFixture[str]) -> None:
-    """discover can print without writing a file."""
+    """discover can print its count summary without writing a file."""
     factory = _factory(
         {
             TOKEN_PATH: [_token()],
@@ -716,7 +749,41 @@ def test_main_discover_without_output(capsys: pytest.CaptureFixture[str]) -> Non
         }
     )
     assert stack.main(["discover"], environ=FAKE_ENV, client_factory=factory) == 0
-    assert capsys.readouterr().out == "firewall f n\n"
+    assert capsys.readouterr().out == (
+        "discovered 0 instances and 1 firewalls; ids are written only to --output\n"
+    )
+
+
+# ------------------------------------------------------------------- backend url
+
+
+def test_r2_backend_url_builds_the_fixed_template() -> None:
+    """G1: the login URL is the fixed template over one account id."""
+    assert stack.r2_backend_url("fb15399f7f93bedd6ccff4e5b0f27f43") == (
+        "s3://vilnacrm-pulumi-state?endpoint="
+        "fb15399f7f93bedd6ccff4e5b0f27f43.r2.cloudflarestorage.com"
+        "&region=auto&s3ForcePathStyle=true"
+    )
+
+
+@pytest.mark.parametrize("account_id", ["", "   "])
+def test_r2_backend_url_refuses_empty_account_id(account_id: str) -> None:
+    """G1/up-fails-closed: an empty R2_ACCOUNT_ID refuses to build a URL."""
+    with pytest.raises(stack.StackError, match="R2_ACCOUNT_ID is empty"):
+        stack.r2_backend_url(account_id)
+
+
+def test_main_backend_url_prints_and_refuses_empty(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The CLI prints the URL and exits EXIT_REFUSED on an empty account id."""
+    assert stack.main(["backend-url", "--account-id", "abc123"]) == stack.EXIT_OK
+    assert capsys.readouterr().out == (
+        "s3://vilnacrm-pulumi-state?endpoint=abc123.r2.cloudflarestorage.com"
+        "&region=auto&s3ForcePathStyle=true\n"
+    )
+    assert stack.main(["backend-url", "--account-id", ""]) == stack.EXIT_REFUSED
+    assert "R2_ACCOUNT_ID is empty" in capsys.readouterr().err
 
 
 def test_main_refusals_are_redacted(capsys: pytest.CaptureFixture[str]) -> None:
@@ -752,6 +819,49 @@ def test_main_check_exit_codes(
     bad = _write(tmp_path / "bad.json", {"steps": [_step("main-2", "replace")]})
     argv = ["check", "--root", str(root), "--stack", "main", "--preview", str(bad)]
     assert stack.main([*argv, "--operation", "preview"], environ={}) == 1
+
+
+def test_main_check_skip_product_omits_the_product_result(tmp_path: Path) -> None:
+    """H3: --skip-product drops the product check without --instances."""
+    root = _root(tmp_path)
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    argv = [
+        "check",
+        "--root",
+        str(root),
+        "--stack",
+        "main",
+        "--operation",
+        "up",
+        "--preview",
+        str(preview),
+        "--skip-product",
+    ]
+    assert stack.main(argv, environ={}) == 0
+
+
+def test_main_check_skip_product_and_instances_are_exclusive(tmp_path: Path) -> None:
+    """--skip-product and --instances may never be combined."""
+    root = _root(tmp_path)
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    instances = _write(tmp_path / "instances.json", LIVE)
+    argv = [
+        "check",
+        "--root",
+        str(root),
+        "--stack",
+        "main",
+        "--operation",
+        "up",
+        "--preview",
+        str(preview),
+        "--instances",
+        str(instances),
+        "--skip-product",
+    ]
+    with pytest.raises(SystemExit) as raised:
+        stack.main(argv, environ={})
+    assert raised.value.code == 2
 
 
 def test_main_check_input_errors_exit_2(tmp_path: Path) -> None:
