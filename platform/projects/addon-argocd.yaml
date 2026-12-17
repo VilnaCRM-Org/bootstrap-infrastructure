@@ -1,14 +1,17 @@
-# Project of the add-on Applications (platform/applicationsets/addons.yaml).
-# Each add-on story appends its namespace and only the cluster-scoped kinds it
-# needs. Argo CD's own objects are blacklisted so an add-on cannot create
-# projects or Applications and widen its own privileges.
+# Project of the add-on Application `argocd` (Argo CD manages itself).
+# Every add-on dir platform/addons/<dir> has its own project addon-<dir>, which
+# allows only that add-on's namespace and the cluster-scoped kinds it needs; an
+# add-on without a project is rejected at sync. Only this project may manage
+# ClusterRole/ClusterRoleBinding for Argo CD itself. Argo CD's own objects are
+# blacklisted so the add-on cannot create projects or Applications and widen
+# its own privileges.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
-  name: platform
+  name: addon-argocd
   namespace: argocd
 spec:
-  description: Platform add-ons (platform/addons/*)
+  description: Add-on argocd (platform/addons/argocd)
   sourceRepos:
     - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
   destinations:

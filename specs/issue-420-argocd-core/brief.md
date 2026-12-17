@@ -15,7 +15,7 @@ After the bootstrap command runs once on a fresh k3s cluster, Argo CD core mode 
 ## In scope
 
 - `platform/addons/argocd/` umbrella chart with the vendored, pinned upstream `argo-cd` chart and core-mode values.
-- `platform/projects/` (AppProjects `platform-root` and `platform`), `platform/applicationsets/addons.yaml`, `platform/root/{local,test,prod}.yaml` with kustomize overlays.
+- `platform/projects/` (AppProjects `platform-root` and `addon-argocd`), `platform/applicationsets/addons.yaml`, `platform/root/{local,test,prod}.yaml` with kustomize overlays.
 - Pins in `platform/versions.yaml` for the Argo CD add-on, and new `kubectl`, `k3d`, `kind` tool pins with node images; matching S4.1 validator and Renovate changes.
 - `scripts/platform_tree.py`: offline tree check, idempotent bootstrap (the command that the S1.8 first-boot script runs), and a k3d/kind end-to-end check.
 - Make targets, `.github/workflows/platform-ci.yml` (static job plus k3d and kind install jobs), unit tests at 100% branch coverage, docs.

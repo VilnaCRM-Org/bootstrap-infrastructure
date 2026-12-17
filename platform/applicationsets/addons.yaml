@@ -1,5 +1,5 @@
-# One Application per platform/addons/<dir>, in project platform and namespace
-# <dir>. The root overlay (platform/root/<env>) replaces values-ENV.yaml with
+# One Application per platform/addons/<dir>, in project addon-<dir> and
+# namespace <dir>. The root overlay (platform/root/<env>) replaces values-ENV.yaml with
 # values-<env>.yaml.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
@@ -23,7 +23,7 @@ spec:
       name: '{{ .path.basename }}'
       namespace: argocd
     spec:
-      project: platform
+      project: 'addon-{{ .path.basename }}'
       source:
         repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
         targetRevision: main
