@@ -142,3 +142,20 @@ newer commit of this repository.
   S24.2.
 - Provenance `mode=max` records build arguments. The workflow passes none, and
   callers must not add secrets as build arguments.
+
+## Security notes
+
+- Input hardening: `context` and `dockerfile` may not contain a `..` segment or any
+  segment starting with `-`, so they cannot be read as `docker buildx` options.
+  After checkout, a step resolves both paths with `realpath -e` and fails unless they
+  are inside `$GITHUB_WORKSPACE`, which blocks symlink escapes.
+- GHCR credentials: the GHCR target logs in with `GITHUB_TOKEN` through stdin and a
+  final `always()` step runs `docker logout ghcr.io`.
+- The self-test jobs grant `packages: write` only because the called `publish` job
+  statically requests it, and a called workflow cannot exceed its caller's
+  permissions. Pull requests from forks get a read-only token, and the local target
+  never uses the token. This is an accepted risk.
+- The "nothing pushed" catalog check in the self-test trusts the fixture
+  Dockerfiles. Their `RUN` steps run in the BuildKit builder, which uses the host
+  network, and could in principle reach the job-local registry. Fixtures are
+  reviewed code in this repository.

@@ -85,9 +85,10 @@ jobs:
             [[ "$value" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
             [[ "$value" != /* ]] || return 1
             [[ "/$value/" != *"/../"* ]] || return 1
+            [[ "/$value" != *"/-"* ]] || return 1
           }
-          valid_path "$INPUT_CONTEXT" || fail "context must be a relative path of [A-Za-z0-9._/-] without '..'"
-          valid_path "$INPUT_DOCKERFILE" || fail "dockerfile must be a relative path of [A-Za-z0-9._/-] without '..'"
+          valid_path "$INPUT_CONTEXT" || fail "context must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          valid_path "$INPUT_DOCKERFILE" || fail "dockerfile must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
           case "$INPUT_TARGET" in
             ghcr | local) ;;
             *) fail "target must be ghcr or local" ;;
@@ -125,6 +126,22 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
+
+      - name: Confine the build context to the workspace
+        env:
+          CONTEXT: ${{ steps.resolve.outputs.context }}
+          DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          context_dir="$(realpath -e -- "$CONTEXT")"
+          dockerfile_path="$(realpath -e -- "${CONTEXT%/}/$DOCKERFILE")"
+          for resolved in "$context_dir" "$dockerfile_path"; do
+            if [[ "$resolved" != "$workspace" && "$resolved" != "$workspace"/* ]]; then
+              echo "::error::context and dockerfile must resolve inside the workspace"
+              exit 1
+            fi
+          done
 
       - name: Install buildx and syft
         run: |
@@ -350,3 +367,9 @@ jobs:
             echo
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always() && steps.resolve.outputs.target == 'ghcr'
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io

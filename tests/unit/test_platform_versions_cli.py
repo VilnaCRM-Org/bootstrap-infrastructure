@@ -28,8 +28,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 pv = importlib.import_module("platform_versions")
 
-TODAY = dt.date(2026, 12, 17)
 PUBLISH_WORKFLOW = ROOT / ".github/workflows/service-publish.yml"
+
+
+def _latest_real_adoption() -> dt.date:
+    """Newest `adopted` date of the real pins, so seeded copies never look future."""
+    data = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
+    dates = [tool["adopted"] for tool in data["tools"].values()]
+    dates += [image["adopted"] for image in data["build_images"].values()]
+    dates += [addon["adopted"] for addon in data["addons"].values()]
+    return max([dt.date(2026, 12, 17), *dates])
+
+
+TODAY = _latest_real_adoption()
 HELM_VERSION = "3.19.0"
 KC_VERSION = "0.7.0"
 IMAGE_REF = (
@@ -1480,3 +1491,15 @@ def test_install_tools_still_installs_only_helm_and_kubeconform(
         "kubeconform",
     ]
     assert all("syft" not in url and "buildx" not in url for url, _ in opener.calls)
+
+
+def test_ci_accepts_a_real_pin_adopted_after_the_old_frozen_date(
+    tmp_path: Path,
+) -> None:
+    root, out = make_repo(tmp_path), tmp_path / "out"
+    pins = root / "platform/versions.yaml"
+    data = yaml.safe_load(pins.read_text(encoding="utf-8"))
+    data["tools"]["syft"]["adopted"] = TODAY
+    pins.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert _ci(root, out, FakeRunner(), None) == 0
+    assert _report(out)["findings"] == []

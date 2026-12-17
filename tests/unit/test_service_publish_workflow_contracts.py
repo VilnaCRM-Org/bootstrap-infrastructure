@@ -359,9 +359,11 @@ def test_fixtures_pin_the_base_image_and_only_arm64_can_fail() -> None:
     assert ok[0] == BASE_IMAGE and "RUN uname -m > /arch" in ok
     failing = (FIXTURES / "arm64-fails/Dockerfile").read_text(encoding="utf-8")
     assert failing.splitlines()[0] == BASE_IMAGE
-    assert 'RUN sleep 5 && test "$(uname -m)" != aarch64' in failing
+    run = 'RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi'
+    assert run in failing.splitlines()
     for name in ("ok", "arm64-fails"):
-        assert "USER 65534" in (FIXTURES / name / "Dockerfile").read_text()
+        lines = (FIXTURES / name / "Dockerfile").read_text().splitlines()
+        assert lines[-2:] == ["USER 65534", "HEALTHCHECK NONE"]
 
 
 # --- behaviour of the resolve step ------------------------------------------------
@@ -447,6 +449,13 @@ def test_owner_comparison_is_case_insensitive(tmp_path: Path) -> None:
         {"INPUT_CONTEXT": "a b"},
         {"INPUT_CONTEXT": "a;b"},
         {"INPUT_CONTEXT": "$(id)"},
+        {"INPUT_CONTEXT": "-"},
+        {"INPUT_CONTEXT": "--no-cache"},
+        {"INPUT_CONTEXT": "-f"},
+        {"INPUT_CONTEXT": "a/-b"},
+        {"INPUT_DOCKERFILE": "-f"},
+        {"INPUT_DOCKERFILE": "--no-cache"},
+        {"INPUT_DOCKERFILE": "a/-b"},
         {"INPUT_DOCKERFILE": "../Dockerfile"},
         {"INPUT_DOCKERFILE": "/etc/passwd"},
         {"INPUT_DOCKERFILE": ""},
@@ -478,3 +487,66 @@ def test_valid_contexts_are_accepted(tmp_path: Path, context: str) -> None:
 def test_expect_failure_is_accepted_with_the_local_target(tmp_path: Path) -> None:
     code, out = run_resolve(tmp_path, INPUT_TARGET="local", INPUT_EXPECT_FAILURE="true")
     assert code == 0 and out["expect_failure"] == "true" and out["target"] == "local"
+
+
+def run_confine(workspace: Path, context: str, dockerfile: str = "Dockerfile") -> int:
+    bash = shutil.which("bash")
+    assert bash is not None
+    result = subprocess.run(  # nosec B603
+        [bash, "--noprofile", "--norc", "-c", step("Confine the build context")["run"]],
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_WORKSPACE": str(workspace),
+            "CONTEXT": context,
+            "DOCKERFILE": dockerfile,
+        },
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return result.returncode
+
+
+def test_confine_step_runs_right_after_checkout_and_reads_resolved_outputs() -> None:
+    names = [item.get("uses") or item["name"] for item in publish_steps()]
+    assert names.index("Confine the build context to the workspace") == (
+        names.index(CHECKOUT) + 1
+    )
+    env = step("Confine the build context")["env"]
+    assert env == {
+        "CONTEXT": "${{ steps.resolve.outputs.context }}",
+        "DOCKERFILE": "${{ steps.resolve.outputs.dockerfile }}",
+    }
+
+
+def test_confine_step_accepts_normal_paths(tmp_path: Path) -> None:
+    (tmp_path / "svc").mkdir()
+    (tmp_path / "svc/Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    assert run_confine(tmp_path, "svc") == 0
+    assert run_confine(tmp_path, ".") == 0
+
+
+def test_confine_step_rejects_symlink_escapes(tmp_path: Path) -> None:
+    workspace, outside = tmp_path / "ws", tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    (outside / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    (workspace / "link").symlink_to(outside)
+    assert run_confine(workspace, "link") == 1
+    (workspace / "svc").mkdir()
+    (workspace / "svc/Dockerfile").symlink_to(outside / "Dockerfile")
+    assert run_confine(workspace, "svc") == 1
+
+
+def test_confine_step_rejects_missing_paths(tmp_path: Path) -> None:
+    assert run_confine(tmp_path, "missing") != 0
+
+
+def test_ghcr_logout_is_the_last_step_and_always_runs_for_ghcr() -> None:
+    last = publish_steps()[-1]
+    assert last["name"] == "Log out of GHCR"
+    assert last["if"] == "always() && steps.resolve.outputs.target == 'ghcr'"
+    assert "docker logout ghcr.io" in last["run"]
