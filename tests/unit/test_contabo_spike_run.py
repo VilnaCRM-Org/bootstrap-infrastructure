@@ -5,6 +5,7 @@ from __future__ import annotations
 import email.message
 import io
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -33,6 +34,10 @@ PULUMI_YAML = (
     "    source: terraform-provider\n    parameters:\n"
     "      - contabo/contabo\n      - 0.1.44\n"
 )
+TOKEN = "0123abcd"
+OTHER_TOKEN = "fedc9876"
+OWN = spike.owner_prefix(TOKEN)
+LATER = spike.owner_prefix(OTHER_TOKEN)
 
 
 # ------------------------------------------------------------------------- fakes
@@ -45,9 +50,10 @@ class FakeApi:
         """Store the initial instances keyed by id."""
         self.instances = {str(item["instanceId"]): dict(item) for item in instances}
         self.cancel_calls: list[str] = []
-        self.cancel_status = 200
+        self.cancel_status: int | list[int] = 200
         self.firewalls: dict[str, dict[str, Any]] = {}
         self.firewall_deletes: list[str] = []
+        self.delete_status = 204
         self.images = [
             {"imageId": "img-win", "name": "Windows", "osType": "Windows"},
             {
@@ -88,10 +94,16 @@ class FakeApi:
         return dict(self.instances[instance_id])
 
     def cancel_instance(self, instance_id: str) -> int:
-        """Mark an instance cancelled and return the configured status."""
+        """Return the next configured status; only a 2xx sets cancelDate."""
         self.cancel_calls.append(instance_id)
-        self.instances[instance_id]["cancelDate"] = "2027-01-16"
-        return self.cancel_status
+        status = (
+            self.cancel_status.pop(0)
+            if isinstance(self.cancel_status, list)
+            else self.cancel_status
+        )
+        if 200 <= status < 300:
+            self.instances[instance_id]["cancelDate"] = "2027-01-16"
+        return status
 
     def list_images(self) -> list[dict[str, Any]]:
         """Return the standard images."""
@@ -110,10 +122,11 @@ class FakeApi:
         return [dict(item) for item in self.firewalls.values()]
 
     def delete_firewall(self, firewall_id: str) -> int:
-        """Remove a firewall and return 204."""
+        """Return the configured status; only a 2xx removes the firewall."""
         self.firewall_deletes.append(firewall_id)
-        self.firewalls.pop(firewall_id)
-        return 204
+        if 200 <= self.delete_status < 300:
+            self.firewalls.pop(firewall_id)
+        return self.delete_status
 
 
 Effect = Callable[[list[str]], spike.CommandResult]
@@ -132,6 +145,7 @@ class FakeDriver:
         self.outputs: list[str] = []
         self.destroy = spike.CommandResult(0)
         self.stack_init = spike.CommandResult(0)
+        self.display_name = ""
 
     def run(self, args: Sequence[str]) -> spike.CommandResult:
         """Record the call and return the scripted result."""
@@ -141,6 +155,9 @@ class FakeDriver:
         if command == "stack init":
             return self.stack_init
         if command == "preview":
+            for item in argv:
+                if item.startswith("spike:displayName="):
+                    self.display_name = item.split("=", 1)[1]
             return self.previews.pop(0)
         if command == "up":
             return self.ups.pop(0)(argv)
@@ -164,13 +181,20 @@ def _preview(*steps: dict[str, Any], code: int = 0) -> spike.CommandResult:
 
 
 def _order(
-    api: FakeApi, driver: FakeDriver, instance_id: str, name: str, code: int = 0
+    api: FakeApi,
+    driver: FakeDriver,
+    instance_id: str,
+    name: str | None = None,
+    code: int = 0,
 ) -> Effect:
-    """Return an up effect that provisions one instance."""
+    """Return an up effect that provisions one instance.
+
+    Without a name the instance gets the display name of the last preview.
+    """
 
     def effect(_argv: list[str]) -> spike.CommandResult:
         """Provision the instance and publish it as a stack output."""
-        api.add(instance_id, name)
+        api.add(instance_id, name or driver.display_name)
         if code == 0:
             driver.outputs = [instance_id]
         return spike.CommandResult(code, "", "error" if code else "")
@@ -190,7 +214,8 @@ def _run(
     driver: FakeDriver | None = None,
     **extra: Any,
 ) -> spike.SpikeRun:
-    """Build a SpikeRun with fakes."""
+    """Build a SpikeRun with fakes and the fixed test run token."""
+    extra.setdefault("run_token", TOKEN)
     return spike.SpikeRun(
         api=api or FakeApi(),
         driver=driver or FakeDriver(),
@@ -282,7 +307,7 @@ def test_benchmark_ip_is_never_cancelled(tmp_path: Path) -> None:
 
     def order_benchmark(_argv: list[str]) -> spike.CommandResult:
         """Provision an instance that reports the benchmark IP."""
-        api.add("77", "spike-749-1", ipConfig={"v4": {"ip": spike.BENCHMARK_IP}})
+        api.add("77", f"{OWN}1", ipConfig={"v4": {"ip": spike.BENCHMARK_IP}})
         driver.outputs = ["77"]
         return spike.CommandResult(0)
 
@@ -336,7 +361,7 @@ def test_listing_diff_adopts_only_this_runs_display_names(tmp_path: Path) -> Non
 
     def failed_order(_argv: list[str]) -> spike.CommandResult:
         """Provision ours and a foreign server, then fail like a broken up."""
-        api.add("31", "spike-749-2")
+        api.add("31", f"{OWN}2")
         api.add("98", "spike-749-foreign")
         return spike.CommandResult(1, "", "error")
 
@@ -361,8 +386,8 @@ def _interrupting_order(
     def effect(_argv: list[str]) -> spike.CommandResult:
         """Snapshot the on-disk evidence, provision, then raise like a timeout."""
         observed.update(_evidence(tmp_path))
-        api.add("61", "spike-749-2")
-        api.add("62", "spike-749-2", ipConfig={"v4": {"ip": spike.BENCHMARK_IP}})
+        api.add("61", f"{OWN}2")
+        api.add("62", f"{OWN}2", ipConfig={"v4": {"ip": spike.BENCHMARK_IP}})
         raise TimeoutError("pulumi up timed out")
 
     return effect
@@ -382,8 +407,9 @@ def test_interrupted_up_is_cancelled_by_planned_name(tmp_path: Path) -> None:
     driver.ups.append(_interrupting_order(api, tmp_path, observed))
     run = _run(tmp_path, "instance", api, driver)
     assert run.execute() == 1
-    assert observed["plannedDisplayNames"] == ["spike-749-2"]
+    assert observed["plannedDisplayNames"] == [f"{OWN}2"]
     assert observed["preRunInstanceIds"] == ["5"]
+    assert observed["runTag"] == TOKEN
     assert api.cancel_calls == ["61"]
     evidence = _evidence(tmp_path)
     messages = [item["message"] for item in evidence["errors"]]
@@ -410,7 +436,7 @@ def test_crashed_run_is_cleaned_up_from_evidence_by_planned_name(
     assert run.created == set()
     # A pre-existing server now carries the planned name; its pre-run id
     # still keeps it out of scope.
-    api.instances["5"]["displayName"] = "spike-749-2"
+    api.instances["5"]["displayName"] = f"{OWN}2"
     path = tmp_path / "evidence.json"
     assert spike.cleanup_from_evidence(api, path) == 1
     assert api.cancel_calls == ["61"]
@@ -426,6 +452,8 @@ def test_crashed_run_is_cleaned_up_from_evidence_by_planned_name(
     [
         ("spike-749-1", {"ipConfig": {"v4": {"ip": spike.BENCHMARK_IP}}}, "benchmark"),
         ("production-db", {}, "prefix"),
+        ("spike-749-1", {}, "token"),
+        (f"{LATER}1", {}, "token"),
     ],
 )
 def test_adopt_checks_scope_before_recording(
@@ -440,7 +468,7 @@ def test_adopt_checks_scope_before_recording(
         run.adopt(["88"])
     assert run.created == set()
     assert _evidence(tmp_path)["created_instance_ids"] == []
-    api.add("89", "spike-749-2")
+    api.add("89", f"{OWN}2")
     run.adopt(["89"])
     assert _evidence(tmp_path)["created_instance_ids"] == ["89"]
 
@@ -453,7 +481,7 @@ def test_ordered_product_mismatch_is_cancelled(tmp_path: Path) -> None:
 
     def order_other_product(_argv: list[str]) -> spike.CommandResult:
         """Provision a server whose API product differs from the request."""
-        api.add("71", "spike-749-1", productId="V99")
+        api.add("71", f"{OWN}1", productId="V99")
         driver.outputs = ["71"]
         return spike.CommandResult(0)
 
@@ -475,21 +503,81 @@ def test_firewall_cleanup_deletes_only_this_runs_firewall(tmp_path: Path) -> Non
     driver.previews.append(_preview(_step("create", FIREWALL_TYPE, urn="urn:fw")))
 
     def create_firewall(_argv: list[str]) -> spike.CommandResult:
-        """Create this run's firewall like the provider would."""
-        api.add_firewall("fw-1", "spike-749-fw")
+        """Create this run's firewall and a later run's, like the provider."""
+        api.add_firewall("fw-1", f"{OWN}fw")
+        api.add_firewall("fw-later", f"{LATER}fw")
         return spike.CommandResult(0)
 
     driver.ups.append(create_firewall)
     run = _run(tmp_path, "firewall", api, driver)
     assert run.execute() == 0
+    assert f"spike:firewallName={OWN}fw" in driver.calls[1]
     assert api.firewall_deletes == ["fw-1"]
     evidence = _evidence(tmp_path)
     assert evidence["phases"][0]["createdFirewallIds"] == ["fw-1"]
     assert evidence["preRunFirewallIds"] == ["fw-0", "fw-prod"]
     assert evidence["firewallDeletions"] == [{"firewallId": "fw-1", "httpStatus": 204}]
-    assert evidence["finalSpikeFirewalls"] == [
-        {"firewallId": "fw-0", "name": "spike-749-fw", "status": "active"}
+    # Pre-existing and later-run spike firewalls are only reported.
+    assert [item["firewallId"] for item in evidence["finalSpikeFirewalls"]] == [
+        "fw-0",
+        "fw-later",
     ]
+    assert evidence["finalCreatedFirewallIds"] == []
+
+
+def test_later_run_firewall_with_same_name_suffix_is_never_adopted(
+    tmp_path: Path,
+) -> None:
+    """A later run's firewall (other token) is neither adopted nor deleted."""
+    api = FakeApi()
+    api.add_firewall("fw-later", f"{LATER}fw")
+    run = _run(tmp_path, "firewall", api)
+    run.firewall_names = {f"{OWN}fw", f"{LATER}fw"}
+    run.adopt_firewalls()
+    assert run.created_firewalls == set()
+    run.created_firewalls = {"fw-later"}
+    run.delete_created_firewalls()
+    assert api.firewall_deletes == []
+    assert "token" in _evidence(tmp_path)["errors"][0]["message"]
+
+
+def test_rejected_firewall_delete_stays_pending_and_fails(tmp_path: Path) -> None:
+    """A non-2xx DELETE is retried by a later pass and fails the run."""
+    api = FakeApi()
+    api.delete_status = 409
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create", FIREWALL_TYPE, urn="urn:fw")))
+
+    def create_firewall(_argv: list[str]) -> spike.CommandResult:
+        """Create this run's firewall like the provider would."""
+        api.add_firewall("fw-1", f"{OWN}fw")
+        return spike.CommandResult(0)
+
+    driver.ups.append(create_firewall)
+    run = _run(tmp_path, "firewall", api, driver)
+    assert run.execute() == 1
+    evidence = _evidence(tmp_path)
+    assert evidence["errors"] == []
+    assert evidence["firewallDeletions"] == [{"firewallId": "fw-1", "httpStatus": 409}]
+    assert evidence["finalCreatedFirewallIds"] == ["fw-1"]
+    assert run.created_firewalls - run.deleted_firewalls == {"fw-1"}
+    api.delete_status = 204
+    run.delete_created_firewalls()
+    assert api.firewall_deletes == ["fw-1", "fw-1"]
+    assert run.deleted_firewalls == {"fw-1"}
+
+
+def test_created_firewall_still_listed_fails_cleanup(tmp_path: Path) -> None:
+    """A run firewall still listed after a 2xx DELETE fails the cleanup."""
+    api = FakeApi()
+    api.add_firewall("fw-1", f"{OWN}fw")
+    run = _run(tmp_path, "firewall", api)
+    run.firewall_names = {f"{OWN}fw"}
+    run.created_firewalls = {"fw-1"}
+    run.deleted_firewalls = {"fw-1"}
+    run.cleanup()
+    assert _evidence(tmp_path)["finalCreatedFirewallIds"] == ["fw-1"]
+    assert run.cleanup_incomplete()
 
 
 def test_firewall_deletion_scope_and_already_gone(tmp_path: Path) -> None:
@@ -513,10 +601,10 @@ def test_firewall_deletion_scope_and_already_gone(tmp_path: Path) -> None:
 def test_adopt_firewalls_refuses_malformed_ids(tmp_path: Path) -> None:
     """A planned-name firewall with a path-like id is refused, not adopted."""
     api = FakeApi()
-    api.add_firewall("../x", "spike-749-fw")
+    api.add_firewall("../x", f"{OWN}fw")
     run = _run(tmp_path, "firewall", api)
     run.adopt_firewalls()
-    run.firewall_names = {"spike-749-fw"}
+    run.firewall_names = {f"{OWN}fw"}
     with pytest.raises(spike.ScopeViolation, match="malformed firewall"):
         run.adopt_firewalls()
     assert run.created_firewalls == set()
@@ -549,7 +637,7 @@ def test_instance_scenario_orders_one_server_and_cancels_it(tmp_path: Path) -> N
     api = FakeApi()
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create"), {"op": "same"}))
-    driver.ups.append(_order(api, driver, "101", "spike-749-1"))
+    driver.ups.append(_order(api, driver, "101"))
     run = _run(tmp_path, "instance", api, driver)
     assert run.execute() == 0
     assert driver.commands() == [
@@ -561,7 +649,7 @@ def test_instance_scenario_orders_one_server_and_cancels_it(tmp_path: Path) -> N
     ]
     preview_call = driver.calls[1]
     assert "spike:productId=V91" in preview_call
-    assert "spike:displayName=spike-749-1" in preview_call
+    assert f"spike:displayName={OWN}1" in preview_call
     plan = preview_call[preview_call.index("--save-plan") + 1]
     assert driver.calls[2][:4] == ["up", "--yes", "--plan", plan]
     assert api.cancel_calls == ["101"]
@@ -619,13 +707,195 @@ def test_firewall_preview_panic_skips_up(tmp_path: Path) -> None:
 
 
 def test_firewall_failed_preview_with_json_skips_up(tmp_path: Path) -> None:
-    """A failed preview that still printed JSON saves no plan and skips up."""
+    """A failed preview without a panic marker skips up and is inconclusive."""
     driver = FakeDriver()
     driver.previews.append(_preview(code=1))
     run = _run(tmp_path, "firewall", driver=driver)
-    assert run.execute() == 0
-    assert _evidence(tmp_path)["phases"][0]["guardFindings"] == 0
+    assert run.execute() == 1
+    evidence = _evidence(tmp_path)
+    assert evidence["phases"][0]["guardFindings"] == 0
+    assert evidence["phases"][0]["previewExitCode"] == 1
+    assert evidence["errors"] == [
+        {
+            "class": "inconclusive",
+            "message": "firewall preview exited 1 without a panic marker",
+            "type": "InconclusiveProbe",
+        }
+    ]
     assert "up" not in driver.commands()
+
+
+def test_reinstall_up_failing_before_any_change_is_inconclusive(
+    tmp_path: Path,
+) -> None:
+    """A failed reinstall up that left the server unchanged fails the run."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.extend([_preview(_step("create"))])
+    driver.previews.extend([_preview(_step("same")) for _ in range(4)])
+    driver.ups.extend(
+        [_order(api, driver, "601"), _result(0), _result(1, "boom")]
+        + [_result(0), _result(0)]
+    )
+    run = _run(tmp_path, "reinstall", api, driver)
+    assert run.execute() == 1
+    evidence = _evidence(tmp_path)
+    reinstalls = [item for item in evidence["phases"] if item["phase"] == "reinstall"]
+    assert [item["upExitCode"] for item in reinstalls] == [0, 1, 0, 0]
+    assert reinstalls[1]["serverChanged"] is False
+    assert evidence["errors"] == [
+        {
+            "class": "inconclusive",
+            "message": "reinstall up for userData exited 1 before changing the server",
+            "type": "InconclusiveProbe",
+        }
+    ]
+    assert api.cancel_calls == ["601"]
+
+
+@pytest.mark.parametrize(
+    ("destroy", "inconclusive"),
+    [
+        (spike.CommandResult(0), False),
+        (spike.CommandResult(1, "", "HTTP 422"), False),
+        (spike.CommandResult(1, "", "connection reset"), True),
+    ],
+)
+def test_destroy_without_422_evidence_is_inconclusive(
+    tmp_path: Path, destroy: spike.CommandResult, inconclusive: bool
+) -> None:
+    """Destroy must succeed or show HTTP 422; anything else fails the run."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    driver.ups.append(_order(api, driver, "701"))
+    driver.destroy = destroy
+    run = _run(tmp_path, "destroy", api, driver)
+    assert run.execute() == int(inconclusive)
+    errors = _evidence(tmp_path)["errors"]
+    assert [item.get("class") for item in errors] == (
+        ["inconclusive"] if inconclusive else []
+    )
+    assert api.cancel_calls == ["701"]
+
+
+@pytest.mark.parametrize("rejected", [422, 503])
+def test_rejected_cancel_is_retried_by_the_cleanup_pass(
+    tmp_path: Path, rejected: int
+) -> None:
+    """A non-2xx cancel leaves the server active; cleanup retries it."""
+    api = FakeApi()
+    api.cancel_status = [rejected, 200]
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    driver.ups.append(_order(api, driver, "801"))
+    run = _run(tmp_path, "destroy", api, driver)
+
+    observed: list[str | None] = []
+    original = run.cleanup
+
+    def observe_then_cleanup() -> None:
+        """Record the server state left by the destroy phase, then clean up."""
+        observed.append(api.instances["801"].get("cancelDate"))
+        original()
+
+    run.cleanup = observe_then_cleanup  # type: ignore[method-assign]
+    assert run.execute() == 0
+    assert observed == [None]
+    assert api.cancel_calls == ["801", "801"]
+    assert _evidence(tmp_path)["cancellations"] == [
+        {"httpStatus": rejected, "instanceId": "801"},
+        {"httpStatus": 200, "instanceId": "801"},
+    ]
+
+
+def test_rejected_cancel_counts_when_a_read_shows_cancel_date(
+    tmp_path: Path,
+) -> None:
+    """A non-2xx cancel whose read-back shows cancelDate is not retried."""
+    api = FakeApi()
+    api.add("9", f"{OWN}1")
+    original = api.cancel_instance
+
+    def cancel_then_reject(instance_id: str) -> int:
+        """Cancel the server but answer like a timed-out gateway."""
+        original(instance_id)
+        return 504
+
+    api.cancel_instance = cancel_then_reject  # type: ignore[method-assign]
+    run = _run(tmp_path, "instance", api)
+    run.created = {"9"}
+    run.cancel_created()
+    run.cancel_created()
+    assert api.cancel_calls == ["9"]
+    assert run.cancelled == {"9"}
+
+
+def test_observation_hold_prints_ids_then_cleans_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hold prints instance ids only and cleanup cancels afterwards."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    driver.previews.extend([_preview(_step("same")) for _ in range(4)])
+    driver.ups.append(_order(api, driver, "901"))
+    driver.ups.extend([_result(0) for _ in range(4)])
+    events: list[str] = []
+
+    def fake_sleep(seconds: float) -> None:
+        """Record the hold instead of sleeping."""
+        events.append(f"sleep {seconds}")
+        assert api.cancel_calls == []
+
+    run = _run(tmp_path, "reinstall", api, driver, hold_seconds=900, sleep=fake_sleep)
+    assert run.execute() == 0
+    assert events == ["sleep 900"]
+    assert api.cancel_calls == ["901"]
+    out = capsys.readouterr().out
+    assert out == "observation hold: instance ids 901; cleanup starts in 900 s\n"
+    phases = {item["phase"]: item for item in _evidence(tmp_path)["phases"]}
+    assert phases["observation-hold"] == {
+        "instanceIds": ["901"],
+        "phase": "observation-hold",
+        "seconds": 900,
+    }
+
+
+def test_observation_hold_interrupt_still_cleans_up(tmp_path: Path) -> None:
+    """A hold cut short by an interrupt still runs cleanup."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    driver.previews.extend([_preview(_step("same")) for _ in range(4)])
+    driver.ups.append(_order(api, driver, "902"))
+    driver.ups.extend([_result(0) for _ in range(4)])
+
+    def interrupted(_seconds: float) -> None:
+        """Stop the hold like a cancelled workflow."""
+        raise KeyboardInterrupt
+
+    run = _run(tmp_path, "reinstall", api, driver, hold_seconds=5, sleep=interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        run.execute()
+    assert api.cancel_calls == ["902"]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "seconds", "fragment"),
+    [
+        ("instance", 60, "only to reinstall runs"),
+        ("reinstall", 1801, "0..1800"),
+        ("all", -1, "0..1800"),
+    ],
+)
+def test_observation_hold_is_bounded(
+    tmp_path: Path, scenario: str, seconds: int, fragment: str
+) -> None:
+    """The hold is 0..1800 s and applies only to scenarios with reinstall."""
+    with pytest.raises(spike.SpikeError, match=fragment):
+        _run(tmp_path, scenario, hold_seconds=seconds)
+    assert _run(tmp_path, "all", hold_seconds=1800).hold_seconds == 1800
 
 
 def test_product_preview_scenario_only_previews(tmp_path: Path) -> None:
@@ -650,8 +920,19 @@ def test_product_preview_needs_upgrade_product(tmp_path: Path) -> None:
     assert driver.calls == []
 
 
+def _reinstall_in_place(api: FakeApi, instance_id: str) -> Effect:
+    """Return an up effect that reinstalls the server under the same id."""
+
+    def effect(_argv: list[str]) -> spike.CommandResult:
+        """Move the server to the installing status like a reinstall."""
+        api.instances[instance_id]["status"] = "installing"
+        return spike.CommandResult(0)
+
+    return effect
+
+
 def test_all_scenario_covers_every_problem(tmp_path: Path) -> None:
-    """One server, product preview, reinstall twice, destroy 422, cancel."""
+    """One server, product preview, four reinstalls, destroy 422, cancel."""
     api = FakeApi()
     driver = FakeDriver()
     driver.previews.extend(
@@ -659,15 +940,23 @@ def test_all_scenario_covers_every_problem(tmp_path: Path) -> None:
             _preview(_step("create")),
             _preview(_step("same")),
             _preview(_step("same")),
+            _preview(_step("update", diffReasons=["userData"])),
+            _preview(_step("same")),
             _preview(
-                _step("replace", replaceReasons=["imageId", "userData"]),
+                _step("replace", replaceReasons=["imageId"]),
                 _step("create-replacement"),
             ),
         ]
     )
-    driver.ups.append(_order(api, driver, "201", "spike-749-1"))
-    driver.ups.append(_result(0))
-    driver.ups.append(_order(api, driver, "202", "spike-749-1"))
+    driver.ups.extend(
+        [
+            _order(api, driver, "201"),
+            _result(0),
+            _reinstall_in_place(api, "201"),
+            _result(0),
+            _order(api, driver, "202"),
+        ]
+    )
     driver.destroy = spike.CommandResult(1, "", "HTTP 422 Unprocessable Entity")
     api.cancel_status = 204
     run = _run(tmp_path, "all", api, driver, upgrade_product_id="V92")
@@ -681,8 +970,22 @@ def test_all_scenario_covers_every_problem(tmp_path: Path) -> None:
         "instanceId": "201",
     }
     reinstalls = [item for item in evidence["phases"] if item["phase"] == "reinstall"]
-    assert [item["instanceIdKept"] for item in reinstalls] == [True, False]
-    assert reinstalls[1]["preview"][0]["changed"] == ["imageId", "userData"]
+    assert [(item["field"], item["ignoreChanges"]) for item in reinstalls] == [
+        ("userData", True),
+        ("userData", False),
+        ("imageId", True),
+        ("imageId", False),
+    ]
+    assert [item["planOps"] for item in reinstalls] == [
+        ["same"],
+        ["update"],
+        ["same"],
+        ["replace", "create-replacement"],
+    ]
+    assert [item["instanceIdKept"] for item in reinstalls] == [True, True, True, False]
+    assert [item["serverChanged"] for item in reinstalls] == [False, True, False, True]
+    assert reinstalls[1]["instances"][0]["status"] == "installing"
+    assert reinstalls[3]["preview"][0]["changed"] == ["imageId"]
     assert phases["destroy"]["http422Seen"] is True
     assert sorted(api.cancel_calls) == ["201", "202"]
     assert phases["cancel-reversal"]["uncancelEndpoint"] is None
@@ -690,16 +993,55 @@ def test_all_scenario_covers_every_problem(tmp_path: Path) -> None:
     assert "not observed" in phases["cancel-reversal"]["note"]
     assert all(item["cancelDate"] for item in phases["cancel-reversal"]["instances"])
     assert reinstalls[0]["cloudInit"] == "not-observable-via-api"
-    assert reinstalls[1]["cloudInitPayloadMatches"] == [
+    assert reinstalls[3]["cloudInitPayloadMatches"] == [
         {"imageId": "img-ubuntu-24", "instanceId": "202", "matches": None}
     ]
-    reinstall_preview = next(
-        call for call in driver.calls if "spike:scenario=reinstall" in call
-    )
-    assert "spike:imageId=img-ubuntu-22" in reinstall_preview
-    assert "spike:ignoreChanges=true" in reinstall_preview
+    previews = [call for call in driver.calls if "spike:scenario=reinstall" in call]
+    user_data = f"spike:userData={spike.REINSTALL_USER_DATA}"
+    # userData attempts keep the current image; imageId attempts keep the
+    # userData that the unguarded userData attempt applied.
+    for call in previews[:2]:
+        assert user_data in call
+        assert "spike:imageId=img-ubuntu-24" in call
+    for call in previews[2:]:
+        assert user_data in call
+        assert "spike:imageId=img-ubuntu-22" in call
+    assert ["spike:ignoreChanges=true" in call for call in previews] == [
+        True,
+        False,
+        True,
+        False,
+    ]
     assert evidence["finalActiveSpikeInstances"] == []
+    assert "observation-hold" not in phases
     assert "user_data" not in json.dumps(evidence).lower()
+
+
+def test_reinstall_attempts_isolate_each_field(tmp_path: Path) -> None:
+    """A failed userData apply keeps the image-only attempt free of userData."""
+    api = FakeApi()
+    api.add("9", f"{OWN}1", imageId=None)
+    driver = FakeDriver()
+    driver.previews.extend([_preview(_step("same")) for _ in range(4)])
+    driver.outputs = ["9"]
+
+    def fail_after_change(_argv: list[str]) -> spike.CommandResult:
+        """Fail up after the server already moved to installing."""
+        api.instances["9"]["status"] = "installing"
+        return spike.CommandResult(1, "", "error")
+
+    driver.ups.extend([_result(0), fail_after_change, _result(0), _result(0)])
+    run = _run(tmp_path, "reinstall", api, driver)
+    run.created = {"9"}
+    run.instance_config = {"displayName": f"{OWN}1", "productId": "V91"}
+    run.phase_reinstall()
+    previews = [call for call in driver.calls if spike._command_name(call) == "preview"]
+    image_only = previews[2]
+    assert not any(item.startswith("spike:userData=") for item in image_only)
+    assert "spike:imageId=img-ubuntu-22" in image_only
+    assert not any(item.startswith("spike:imageId=") for item in previews[0])
+    # The failed up changed the server, so the attempt is conclusive.
+    assert _evidence(tmp_path)["errors"] == []
 
 
 def test_replacing_reinstall_verifies_the_new_product(tmp_path: Path) -> None:
@@ -716,13 +1058,13 @@ def test_replacing_reinstall_verifies_the_new_product(tmp_path: Path) -> None:
 
     def replace_with_other_product(_argv: list[str]) -> spike.CommandResult:
         """Replace the server with one that reports another product."""
-        api.add("302", "spike-749-1", productId="V99")
+        api.add("302", f"{OWN}1", productId="V99")
         driver.outputs = ["302"]
         return spike.CommandResult(0)
 
     driver.ups.extend(
         [
-            _order(api, driver, "301", "spike-749-1"),
+            _order(api, driver, "301"),
             _result(0),
             replace_with_other_product,
         ]
@@ -745,7 +1087,7 @@ def test_execute_fails_when_a_cancel_is_rejected(tmp_path: Path) -> None:
     api.cancel_status = 422
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create")))
-    driver.ups.append(_order(api, driver, "501", "spike-749-1"))
+    driver.ups.append(_order(api, driver, "501"))
     run = _run(tmp_path, "instance", api, driver)
     assert run.execute() == 1
     evidence = _evidence(tmp_path)
@@ -759,7 +1101,7 @@ def test_execute_fails_while_spike_instances_stay_active(tmp_path: Path) -> None
     api.add("99", "spike-749-1")
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create")))
-    driver.ups.append(_order(api, driver, "502", "spike-749-2"))
+    driver.ups.append(_order(api, driver, "502"))
     run = _run(tmp_path, "instance", api, driver)
     assert run.execute() == 1
     evidence = _evidence(tmp_path)
@@ -780,7 +1122,7 @@ def test_firewall_listing_failure_does_not_fail_instance_cleanup(
     api = FakeApi()
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create")))
-    driver.ups.append(_order(api, driver, "503", "spike-749-1"))
+    driver.ups.append(_order(api, driver, "503"))
     api.list_firewalls = _failing_firewall_listing  # type: ignore[method-assign]
     run = _run(tmp_path, "instance", api, driver)
     assert run.execute() == 0
@@ -798,7 +1140,7 @@ def test_firewall_listing_failure_fails_a_firewall_run(tmp_path: Path) -> None:
     """A run that may have created a firewall still fails on a listing error."""
     api = FakeApi()
     run = _run(tmp_path, "instance", api)
-    run.firewall_names = {spike.FIREWALL_NAME}
+    run.firewall_names = {run.firewall_name}
     run.pre_run_firewall_ids = set()
     api.list_firewalls = _failing_firewall_listing  # type: ignore[method-assign]
     run.cleanup()
@@ -815,7 +1157,7 @@ def test_reinstall_cap_is_checked_before_replacement(tmp_path: Path) -> None:
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create")))
     driver.previews.append(_preview(_step("replace"), _step("create-replacement")))
-    driver.ups.append(_order(api, driver, "301", "spike-749-4"))
+    driver.ups.append(_order(api, driver, "301"))
     run = _run(tmp_path, "reinstall", api, driver)
     assert run.execute() == 1
     assert driver.commands().count("up") == 1
@@ -884,6 +1226,15 @@ def test_output_instance_ids(stdout: str, expected: list[str], tmp_path: Path) -
     )
 
 
+def test_output_instance_ids_raises_on_failed_command(tmp_path: Path) -> None:
+    """A nonzero ``pulumi stack output`` raises instead of reading as empty."""
+    driver = FakeDriver()
+    driver.run = lambda args: spike.CommandResult(255, "", "no stack")  # type: ignore[method-assign]
+    run = _run(tmp_path, "instance", driver=driver)
+    with pytest.raises(spike.PulumiCommandError, match="exit 255"):
+        run.output_instance_ids("x")
+
+
 @pytest.mark.parametrize("stdout", ["nope", "[1]"])
 def test_output_instance_ids_rejects_non_objects(stdout: str, tmp_path: Path) -> None:
     """Non-JSON and non-object outputs raise."""
@@ -896,7 +1247,7 @@ def test_output_instance_ids_rejects_non_objects(stdout: str, tmp_path: Path) ->
 def test_cancel_records_already_cancelled(tmp_path: Path) -> None:
     """An instance cancelled by the provider is not cancelled again."""
     api = FakeApi()
-    api.add("8", "spike-749-1", cancelDate="2027-01-01")
+    api.add("8", f"{OWN}1", cancelDate="2027-01-01")
     run = _run(tmp_path, "instance", api)
     run.created = {"8"}
     run.cancel_created()
@@ -910,7 +1261,7 @@ def test_cancel_records_already_cancelled(tmp_path: Path) -> None:
 def test_cleanup_continues_after_unexpected_errors(tmp_path: Path) -> None:
     """Destroy, cancel and listing failures are recorded; cancel still runs."""
     api = FakeApi()
-    api.add("9", "spike-749-1")
+    api.add("9", f"{OWN}1")
     driver = FakeDriver()
 
     def broken(_args: Sequence[str]) -> spike.CommandResult:
@@ -933,6 +1284,107 @@ def test_cleanup_continues_after_unexpected_errors(tmp_path: Path) -> None:
     assert errors[0] == {"message": "unexpected error", "type": "OSError"}
     assert errors[1]["type"] == "ContaboApiError"
     assert errors[2]["message"] == "listing failed: HTTP 500"
+
+
+def _failing_writer(
+    run_ref: list[spike.SpikeRun], fail: Callable[[spike.SpikeRun], bool]
+) -> Callable[..., None]:
+    """Return an evidence writer that raises OSError when ``fail`` holds."""
+    real = spike.write_evidence
+
+    def writer(path: Path, evidence: Any, secret_values: Any = ()) -> None:
+        """Fail like a full disk, otherwise write normally."""
+        if fail(run_ref[0]):
+            raise OSError("No space left on device")
+        real(path, evidence, secret_values)
+
+    return writer
+
+
+def test_cleanup_evidence_writes_are_best_effort(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Cleanup continues when the evidence cannot be written; the run fails."""
+    api = FakeApi()
+    api.add("21", f"{OWN}1")
+    api.add("22", f"{OWN}2")
+    run = _run(tmp_path, "instance", api)
+    run.created = {"21", "22", "404"}
+    runs = [run]
+    monkeypatch.setattr(
+        spike, "write_evidence", _failing_writer(runs, lambda item: item.cleaning)
+    )
+    run.cleanup()
+    assert api.cancel_calls == ["21", "22"]
+    assert run.evidence_unsaved
+    assert run.cleanup_incomplete()
+    assert [item["type"] for item in run.evidence["errors"]] == ["ContaboApiError"]
+    assert "evidence write failed (OSError)" in capsys.readouterr().err
+    assert not (tmp_path / "evidence.json").exists()
+
+
+def test_cleanup_final_write_recovers_unsaved_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later successful write stores the errors kept in memory."""
+    api = FakeApi()
+    api.add("21", f"{OWN}1")
+    run = _run(tmp_path, "instance", api)
+    run.created = {"21"}
+    failures = [True]
+
+    def fail_once(_run: spike.SpikeRun) -> bool:
+        """Fail the first write only."""
+        return bool(failures) and failures.pop()
+
+    monkeypatch.setattr(spike, "write_evidence", _failing_writer([run], fail_once))
+    run.cleanup()
+    assert not run.evidence_unsaved
+    assert not run.cleanup_incomplete()
+    assert _evidence(tmp_path)["cancellations"] == [
+        {"httpStatus": 200, "instanceId": "21"}
+    ]
+
+
+def test_execute_exits_nonzero_when_cleanup_cannot_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """execute returns 1 when only the cleanup evidence writes failed."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    driver.ups.append(_order(api, driver, "23"))
+    run = _run(tmp_path, "instance", api, driver)
+    monkeypatch.setattr(
+        spike, "write_evidence", _failing_writer([run], lambda item: item.cleaning)
+    )
+    assert run.execute() == 1
+    assert api.cancel_calls == ["23"]
+    assert run.evidence["errors"] == []
+
+
+def test_pre_apply_evidence_write_stays_mandatory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the planned names on disk no up runs; cleanup still runs."""
+    api = FakeApi()
+    driver = FakeDriver()
+    driver.previews.append(_preview(_step("create")))
+    run = _run(tmp_path, "instance", api, driver)
+
+    def planned_and_not_cleaning(item: spike.SpikeRun) -> bool:
+        """Fail every pre-cleanup write that carries planned names."""
+        return bool(item.display_names) and not item.cleaning
+
+    monkeypatch.setattr(
+        spike, "write_evidence", _failing_writer([run], planned_and_not_cleaning)
+    )
+    with pytest.raises(OSError, match="No space"):
+        run.execute()
+    assert "up" not in driver.commands()
+    assert run.cleaning
 
 
 def test_execute_records_unexpected_errors_without_message(tmp_path: Path) -> None:
@@ -1340,7 +1792,7 @@ def test_main_run_executes_scenario_with_injected_clients(tmp_path: Path) -> Non
     api = FakeApi()
     driver = FakeDriver()
     driver.previews.append(_preview(_step("create")))
-    driver.ups.append(_order(api, driver, "401", "spike-749-1"))
+    driver.ups.append(_order(api, driver, "401"))
     factory_args: dict[str, Any] = {}
 
     def driver_factory(program: Path, state: Path, *, environ: Any) -> FakeDriver:
@@ -1374,17 +1826,95 @@ def test_main_run_executes_scenario_with_injected_clients(tmp_path: Path) -> Non
         str(plugins),
     ]
     code = spike.main(
-        argv, environ=ENV, api_factory=lambda _c: api, driver_factory=driver_factory
+        argv,
+        environ={**ENV, "GITHUB_RUN_ID": "4242"},
+        api_factory=lambda _c: api,
+        driver_factory=driver_factory,
     )
     assert code == 0
     assert factory_args["program"] == program
     evidence = _evidence(tmp_path)
+    token = evidence["runTag"]
+    assert spike.RUN_TOKEN.fullmatch(token)
+    assert token.startswith("4242-")
+    assert evidence["plannedDisplayNames"] == [f"spike-749-{token}-1"]
     assert evidence["providerVersion"] == "0.1.44"
     assert evidence["pulumiPlugins"] == [
         {"kind": "resource", "name": "terraform-provider", "version": "1"}
     ]
     text = json.dumps(evidence)
     assert not any(value in text for value in ENV.values())
+
+
+def test_new_run_token_shape() -> None:
+    """Tokens are 8 random hex, after a numeric GITHUB_RUN_ID when set."""
+    plain = spike.new_run_token({})
+    assert re.fullmatch(r"[0-9a-f]{8}", plain)
+    assert plain != spike.new_run_token({})
+    assert re.fullmatch(r"77-[0-9a-f]{8}", spike.new_run_token({"GITHUB_RUN_ID": "77"}))
+    assert re.fullmatch(r"[0-9a-f]{8}", spike.new_run_token({"GITHUB_RUN_ID": "x;y"}))
+
+
+def test_run_tag_survives_redaction(tmp_path: Path) -> None:
+    """The ownership tag is written; cleanup cannot be bound without it."""
+    _run(tmp_path, "instance").save()
+    assert _evidence(tmp_path)["runTag"] == TOKEN
+
+
+def test_spike_run_rejects_malformed_run_tokens(tmp_path: Path) -> None:
+    """A token that could widen the name prefix is refused."""
+    for token in ("", "abc", "0123ABCD", "1-0123abcd-x", "fw"):
+        with pytest.raises(spike.SpikeError, match="run token"):
+            _run(tmp_path, "instance", run_token=token)
+
+
+@pytest.mark.parametrize("value", ["-1", "1801", "ten"])
+def test_main_rejects_out_of_range_hold(
+    tmp_path: Path, value: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """--hold-seconds outside 0..1800 is an argparse usage error."""
+    argv = [
+        "run",
+        "--scenario",
+        "reinstall",
+        "--program-dir",
+        str(tmp_path),
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--evidence",
+        str(tmp_path / "evidence.json"),
+        "--hold-seconds",
+        value,
+    ]
+    with pytest.raises(SystemExit) as raised:
+        spike.main(argv, environ=ENV, api_factory=lambda _c: FakeApi())
+    assert raised.value.code == 2
+    assert "--hold-seconds" in capsys.readouterr().err
+
+
+def test_main_passes_hold_seconds_to_the_run(tmp_path: Path) -> None:
+    """A valid hold reaches the run; a non-reinstall scenario refuses it."""
+    argv = [
+        "run",
+        "--scenario",
+        "firewall",
+        "--program-dir",
+        str(_program(tmp_path)),
+        "--state-dir",
+        str(tmp_path / "state"),
+        "--evidence",
+        str(tmp_path / "evidence.json"),
+        "--hold-seconds",
+        "300",
+    ]
+    code = spike.main(
+        argv,
+        environ=ENV,
+        api_factory=lambda _c: FakeApi(),
+        driver_factory=lambda *_a, **_k: FakeDriver(),
+    )
+    assert code == 2
+    assert not (tmp_path / "evidence.json").exists()
 
 
 def test_main_refuses_order_without_confirmation(
@@ -1483,12 +2013,17 @@ def test_main_uses_process_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_cleanup_from_evidence_cancels_only_recorded_ids(tmp_path: Path) -> None:
     """The cleanup command cancels recorded ids and reports leftovers."""
     api = FakeApi()
-    api.add("11", "spike-749-1")
+    api.add("11", f"{OWN}1")
     api.add("12", "spike-749-2")
     path = tmp_path / "evidence.json"
     path.write_text(
         json.dumps(
-            {"scenario": "instance", "created_instance_ids": [11], "errors": []}
+            {
+                "scenario": "instance",
+                "runTag": TOKEN,
+                "created_instance_ids": [11],
+                "errors": [],
+            }
         ),
         encoding="utf-8",
     )
@@ -1504,54 +2039,109 @@ def test_cleanup_from_evidence_cancels_only_recorded_ids(tmp_path: Path) -> None
 def test_cleanup_from_evidence_reports_failures(tmp_path: Path) -> None:
     """A cancel failure during cleanup makes the command fail."""
     path = tmp_path / "evidence.json"
-    path.write_text(json.dumps({"created_instance_ids": ["13"]}), encoding="utf-8")
+    path.write_text(
+        json.dumps({"runTag": TOKEN, "created_instance_ids": ["13"]}),
+        encoding="utf-8",
+    )
     assert spike.cleanup_from_evidence(FakeApi(), path) == 1
 
 
 def test_cleanup_from_evidence_deletes_planned_firewalls(tmp_path: Path) -> None:
-    """N5: planned-name firewalls not in the pre-run ids are deleted later."""
+    """N5: planned-name firewalls not in the pre-run ids are deleted later.
+
+    A pre-existing spike firewall is only reported and does not fail cleanup.
+    """
     api = FakeApi()
-    api.add_firewall("fw-0", "spike-749-fw")
-    api.add_firewall("fw-1", "spike-749-fw")
+    api.add_firewall("fw-0", f"{OWN}fw")
+    api.add_firewall("fw-1", f"{OWN}fw")
     path = tmp_path / "evidence.json"
     path.write_text(
         json.dumps(
             {
                 "scenario": "firewall",
-                "plannedFirewallNames": ["spike-749-fw"],
+                "runTag": TOKEN,
+                "plannedFirewallNames": [f"{OWN}fw"],
                 "preRunFirewallIds": ["fw-0"],
             }
         ),
         encoding="utf-8",
     )
-    assert spike.cleanup_from_evidence(api, path) == 1
-    assert api.firewall_deletes == ["fw-1"]
-    leftovers = _evidence(tmp_path)["finalSpikeFirewalls"]
-    assert [item["firewallId"] for item in leftovers] == ["fw-0"]
-    api.firewalls.pop("fw-0")
     assert spike.cleanup_from_evidence(api, path) == 0
+    assert api.firewall_deletes == ["fw-1"]
+    evidence = _evidence(tmp_path)
+    assert [item["firewallId"] for item in evidence["finalSpikeFirewalls"]] == ["fw-0"]
+    assert evidence["finalCreatedFirewallIds"] == []
+
+
+def test_cleanup_from_evidence_ignores_a_later_runs_resources(
+    tmp_path: Path,
+) -> None:
+    """A later run's server and firewall with the same suffix stay untouched.
+
+    Both are absent from this evidence's pre-run lists and reuse its index,
+    but they carry another run token.
+    """
+    api = FakeApi()
+    api.add("5", "spike-749-1")
+    api.add("70", f"{LATER}2")
+    api.add_firewall("fw-later", f"{LATER}fw")
+    path = tmp_path / "evidence.json"
+    path.write_text(
+        json.dumps(
+            {
+                "scenario": "firewall",
+                "runTag": TOKEN,
+                "plannedDisplayNames": [f"{OWN}2"],
+                "preRunInstanceIds": ["5"],
+                "plannedFirewallNames": [f"{OWN}fw"],
+                "preRunFirewallIds": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert spike.cleanup_from_evidence(api, path) == 1
+    assert api.cancel_calls == []
+    assert api.firewall_deletes == []
+    evidence = _evidence(tmp_path)
+    assert evidence["created_instance_ids"] == []
+    assert evidence["createdFirewallIds"] == []
+    assert evidence["errors"] == []
+    assert evidence["finalCreatedFirewallIds"] == []
+    # The later run's server is still reported as an active spike server.
+    active = [item["instanceId"] for item in evidence["finalActiveSpikeInstances"]]
+    assert active == ["5", "70"]
+
+
+def _evidence_text(**fields: Any) -> str:
+    """Return an evidence document with this run's token plus the fields."""
+    return json.dumps({"runTag": TOKEN, **fields})
 
 
 @pytest.mark.parametrize(
     "content",
     [
         "[]",
-        '{"created_instance_ids": "13"}',
-        '{"errors": {}}',
-        '{"plannedDisplayNames": "spike-749-1"}',
-        '{"plannedDisplayNames": ["spike-749-1"]}',
-        '{"plannedFirewallNames": ["spike-749-fw"]}',
-        '{"plannedDisplayNames": ["spike-749-1"], "preRunInstanceIds": []}',
-        '{"created_instance_ids": ["5"], "preRunInstanceIds": [5, 6]}',
-        '{"createdFirewallIds": ["fw-1"], "preRunFirewallIds": ["fw-1"]}',
-        '{"scenario": "nope"}',
+        _evidence_text(created_instance_ids="13"),
+        _evidence_text(errors={}),
+        _evidence_text(plannedDisplayNames=f"{OWN}1"),
+        _evidence_text(plannedDisplayNames=[f"{OWN}1"]),
+        _evidence_text(plannedFirewallNames=[f"{OWN}fw"]),
+        _evidence_text(plannedDisplayNames=[f"{OWN}1"], preRunInstanceIds=[]),
+        _evidence_text(created_instance_ids=["5"], preRunInstanceIds=[5, 6]),
+        _evidence_text(createdFirewallIds=["fw-1"], preRunFirewallIds=["fw-1"]),
+        _evidence_text(scenario="nope"),
+        json.dumps({"created_instance_ids": ["5"]}),
+        json.dumps({"runTag": "../x"}),
+        json.dumps({"runTag": 5}),
+        _evidence_text(plannedDisplayNames=["spike-749-1"], preRunInstanceIds=["5"]),
+        _evidence_text(plannedFirewallNames=[f"{LATER}fw"], preRunFirewallIds=[]),
         "not json",
     ],
 )
 def test_cleanup_from_evidence_rejects_malformed_files(
     tmp_path: Path, content: str
 ) -> None:
-    """Malformed evidence files are refused with exit code 2."""
+    """Malformed or token-less evidence files are refused with exit code 2."""
     path = tmp_path / "evidence.json"
     path.write_text(content, encoding="utf-8")
     argv = ["cleanup", "--evidence", str(path)]
@@ -1564,6 +2154,7 @@ def test_cleanup_from_evidence_rejects_malformed_files(
         (
             {
                 "scenario": "instance",
+                "runTag": TOKEN,
                 "created_instance_ids": ["5", "61"],
                 "preRunInstanceIds": ["5"],
             },
@@ -1572,10 +2163,20 @@ def test_cleanup_from_evidence_rejects_malformed_files(
         (
             {
                 "scenario": "instance",
-                "plannedDisplayNames": ["spike-749-2"],
+                "runTag": TOKEN,
+                "plannedDisplayNames": [f"{OWN}2"],
                 "preRunInstanceIds": [],
             },
             "records plannedDisplayNames without preRunInstanceIds",
+        ),
+        (
+            {
+                "scenario": "instance",
+                "runTag": OTHER_TOKEN,
+                "plannedDisplayNames": [f"{OWN}2"],
+                "preRunInstanceIds": ["1"],
+            },
+            f"without its runTag {OTHER_TOKEN}",
         ),
     ],
 )
@@ -1587,8 +2188,8 @@ def test_cleanup_from_evidence_refuses_unbounded_scope(
 ) -> None:
     """L2: overlapping or missing pre-run ids are refused before any API call."""
     api = FakeApi()
-    api.add("5", "spike-749-2")
-    api.add("61", "spike-749-2")
+    api.add("5", f"{OWN}2")
+    api.add("61", f"{OWN}2")
     path = tmp_path / "evidence.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     argv = ["cleanup", "--evidence", str(path)]
@@ -1603,13 +2204,14 @@ def test_cleanup_from_evidence_allows_an_empty_pre_run_firewall_list(
 ) -> None:
     """An account may have had no firewall, so that pre-run list may be empty."""
     api = FakeApi()
-    api.add_firewall("fw-1", "spike-749-fw")
+    api.add_firewall("fw-1", f"{OWN}fw")
     path = tmp_path / "evidence.json"
     path.write_text(
         json.dumps(
             {
                 "scenario": "firewall",
-                "plannedFirewallNames": ["spike-749-fw"],
+                "runTag": TOKEN,
+                "plannedFirewallNames": [f"{OWN}fw"],
                 "preRunFirewallIds": [],
             }
         ),

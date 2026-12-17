@@ -3,8 +3,10 @@
 The scenario comes from ``spike:scenario`` and is driven only by
 ``scripts/contabo_spike_run.py`` against a local file backend. Tests never
 import this module. The ``pulumi_contabo`` SDK is generated in CI by
-``pulumi package add terraform-provider contabo/contabo 0.1.44`` and stays out
-of git. No AWS resources are declared.
+``pulumi package add terraform-provider contabo/contabo <version>`` with the
+exact version read from ``Pulumi.yaml``, and stays out of git. Display names
+and the firewall name carry the runner's per-run token. No AWS resources are
+declared.
 """
 
 from __future__ import annotations
@@ -59,24 +61,30 @@ def _instance() -> contabo.Instance:
 
 
 def _firewall() -> contabo.Firewall:
-    """Declare a firewall whose inbound rule has an empty source CIDR (P1)."""
+    """Declare a firewall whose inbound rule has an empty source CIDR (P1).
+
+    ``rules``, ``inbound`` and ``src_cidr`` are block lists in the 0.1.44
+    schema, so each is passed as a list of blocks.
+    """
     attach = json.loads(config.get("attachInstanceIds") or "[]")
     extra = {"instance_ids": attach} if attach else {}
     return contabo.Firewall(
         "spike-fw",
         name=config.require("firewallName"),
         status="active",
-        rules={
-            "inbounds": [
-                {
-                    "protocol": "tcp",
-                    "dest_ports": ["22"],
-                    "src_cidr": {"ipv4s": []},
-                    "action": "accept",
-                    "status": "active",
-                }
-            ]
-        },
+        rules=[
+            {
+                "inbound": [
+                    {
+                        "protocol": "tcp",
+                        "dest_ports": ["22"],
+                        "src_cidr": [{"ipv4": []}],
+                        "action": "accept",
+                        "status": "active",
+                    }
+                ]
+            }
+        ],
         **extra,
         opts=pulumi.ResourceOptions(protect=False),
     )

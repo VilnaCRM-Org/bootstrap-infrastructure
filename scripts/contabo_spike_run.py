@@ -9,6 +9,10 @@ Contabo API client and the Pulumi driver. The runner
 * cancels and attaches firewalls only for instance ids created by this run,
   with the display-name prefix as a secondary filter, and hard-refuses the
   shared benchmark server at 212.90.121.155;
+* names every planned server and firewall ``spike-749-<run token>-...``; the
+  per-run token (random hex, prefixed with ``GITHUB_RUN_ID`` when set) is
+  stored in the evidence, and adoption and cleanup act only on names that
+  carry this run's token;
 * persists the planned display names and the pre-run instance ids before any
   ``pulumi up``, so an interrupted run can still be cleaned up by name;
 * cancels an ordered server whose product differs from the requested one;
@@ -17,6 +21,10 @@ Contabo API client and the Pulumi driver. The runner
 * allows only ``pulumi preview`` (plus local ``stack init``) for the
   ``product-preview`` scenario and phase;
 * keeps scratch state in a local file backend and always attempts cleanup;
+  evidence writes during cleanup are best-effort, and an unsaved evidence
+  file still fails the run;
+* records probes whose outcome cannot be classified as ``inconclusive``
+  errors, so the run exits nonzero;
 * writes only a redacted evidence JSON. Credentials come from the
   ``CNTB_OAUTH2_*`` environment variables and are never printed or written.
 """
@@ -31,6 +39,7 @@ import secrets
 import shutil
 import subprocess  # nosec B404 - the Pulumi CLI is invoked with a fixed argv
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -65,7 +74,16 @@ FIREWALL_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 PRODUCT_ID = re.compile(r"[A-Za-z0-9-]{1,32}")
 PAGE_SIZE = 100
 REDACTED = "[redacted]"
-FIREWALL_NAME = f"{SPIKE_PREFIX}fw"
+# Per-run ownership token: 8 random hex digits, prefixed with GITHUB_RUN_ID.
+RUN_TOKEN = re.compile(r"(?:\d{1,20}-)?[0-9a-f]{8}")
+GITHUB_RUN_ID = re.compile(r"\d{1,20}")
+MAX_HOLD_SECONDS = 1800
+INCONCLUSIVE = "inconclusive"
+FINAL_LISTING_FIELDS = (
+    "finalActiveSpikeInstances",
+    "finalSpikeFirewalls",
+    "finalCreatedFirewallIds",
+)
 UNCANCEL_SOURCE = "documented"
 UNCANCEL_NOTE = (
     "documented API behaviour (source: Contabo API reference, no uncancel "
@@ -147,6 +165,10 @@ class ContaboApiError(SpikeError):
 
 class PulumiCommandError(SpikeError):
     """Raised when a Pulumi command fails or returns malformed output."""
+
+
+class InconclusiveProbe(SpikeError):
+    """Recorded when a probe ends without any of its expected outcomes."""
 
 
 # --------------------------------------------------------------------- protocols
@@ -625,6 +647,31 @@ def is_spike_instance(instance: Mapping[str, Any]) -> bool:
     return _has_spike_prefix(instance.get("displayName"))
 
 
+def new_run_token(environ: Mapping[str, str]) -> str:
+    """Return a fresh run token: 8 random hex, after GITHUB_RUN_ID when set."""
+    random_part = secrets.token_hex(4)
+    run_id = environ.get("GITHUB_RUN_ID", "")
+    return f"{run_id}-{random_part}" if GITHUB_RUN_ID.fullmatch(run_id) else random_part
+
+
+def owner_prefix(run_token: str) -> str:
+    """Return the name prefix that marks resources of one run."""
+    return f"{SPIKE_PREFIX}{run_token}-"
+
+
+def owns(name: object, run_token: str) -> bool:
+    """Return True for a string name that carries the run's token."""
+    return isinstance(name, str) and name.startswith(owner_prefix(run_token))
+
+
+def assert_owned(kind: str, item_id: str, name: object, run_token: str) -> None:
+    """Refuse a resource whose name does not carry this run's token."""
+    if not owns(name, run_token):
+        raise ScopeViolation(
+            f"{kind} {item_id} does not carry this run's token {run_token}"
+        )
+
+
 def spike_firewalls(firewalls: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Return every firewall whose name carries the spike prefix."""
     return [item for item in firewalls if _has_spike_prefix(item.get("name"))]
@@ -737,9 +784,34 @@ def _parse_json(result: CommandResult) -> dict[str, Any] | None:
 
 def _error_entry(error: BaseException) -> dict[str, str]:
     """Describe an error; only runner and guard messages are known to be safe."""
-    if isinstance(error, (SpikeError, guard.GuardInputError)):
-        return {"type": type(error).__name__, "message": str(error)}
-    return {"type": type(error).__name__, "message": "unexpected error"}
+    if not isinstance(error, (SpikeError, guard.GuardInputError)):
+        return {"type": type(error).__name__, "message": "unexpected error"}
+    entry = {"type": type(error).__name__, "message": str(error)}
+    if isinstance(error, InconclusiveProbe):
+        entry["class"] = INCONCLUSIVE
+    return entry
+
+
+def _is_2xx(status: int) -> bool:
+    """Return True for a successful HTTP status."""
+    return 200 <= status < 300
+
+
+def _probe_state(instances: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
+    """Return id, image and status of each instance to detect a change."""
+    return [
+        (str(item.get("instanceId")), item.get("imageId"), item.get("status"))
+        for item in instances
+    ]
+
+
+def _instance_ops(operations: Iterable[Mapping[str, Any]]) -> list[str]:
+    """Return the plan operations of the Contabo instance steps."""
+    return [
+        str(item["op"])
+        for item in operations
+        if guard.is_contabo_type(item["type"], "Instance")
+    ]
 
 
 # ------------------------------------------------------------------------- runner
@@ -757,6 +829,11 @@ class SpikeRun:
     plan_dir: Path
     upgrade_product_id: str = ""
     secret_values: tuple[str, ...] = ()
+    run_token: str = field(default_factory=lambda: secrets.token_hex(4))
+    hold_seconds: int = 0
+    sleep: Callable[[float], None] = time.sleep
+    cleaning: bool = False
+    evidence_unsaved: bool = False
     created: set[str] = field(default_factory=set)
     cancelled: set[str] = field(default_factory=set)
     pre_run_ids: set[str] = field(default_factory=set)
@@ -777,9 +854,17 @@ class SpikeRun:
             raise SpikeError(f"unknown scenario {self.scenario!r}")
         if not self.driver.backend_url.startswith("file://"):
             raise ScopeViolation("scratch state must use a local file backend")
+        if not RUN_TOKEN.fullmatch(self.run_token):
+            raise SpikeError("the run token must be 8 hex digits, after a run id")
+        if not 0 <= self.hold_seconds <= MAX_HOLD_SECONDS:
+            raise SpikeError(f"the observation hold must be 0..{MAX_HOLD_SECONDS} s")
+        if self.hold_seconds and "reinstall" not in SCENARIO_PHASES[self.scenario]:
+            raise SpikeError("the observation hold applies only to reinstall runs")
         self.evidence = {
             "schema": "contabo-spike-evidence/v1",
             "scenario": self.scenario,
+            # Not named "...token": the redaction drops keys containing that.
+            "runTag": self.run_token,
             "stack": STACK_NAME,
             "phases": [],
             "created_instance_ids": [],
@@ -790,8 +875,41 @@ class SpikeRun:
 
     # -- evidence ---------------------------------------------------------------
 
+    @property
+    def owner_prefix(self) -> str:
+        """Return the name prefix of resources this run plans."""
+        return owner_prefix(self.run_token)
+
+    @property
+    def firewall_name(self) -> str:
+        """Return the name of the firewall this run plans."""
+        return f"{self.owner_prefix}fw"
+
     def save(self) -> None:
-        """Persist the redacted evidence, including the cleanup keys, durably."""
+        """Persist the redacted evidence, including the cleanup keys, durably.
+
+        Before cleanup a failed write raises, so no ``up`` runs without its
+        cleanup keys on disk. During cleanup the write is best-effort: the
+        evidence stays in memory, the remaining cleanup actions continue, and
+        ``evidence_unsaved`` makes the run fail unless a later write succeeds.
+        """
+        if not self.cleaning:
+            self._write()
+            return
+        try:
+            self._write()
+        except Exception as error:  # noqa: BLE001 - cleanup must always continue
+            self.evidence_unsaved = True
+            print(
+                f"contabo spike evidence write failed ({type(error).__name__}); "
+                "cleanup continues",
+                file=sys.stderr,
+            )
+        else:
+            self.evidence_unsaved = False
+
+    def _write(self) -> None:
+        """Write the redacted evidence with the current cleanup keys."""
         self.evidence.update(
             {
                 "created_instance_ids": sorted(self.created),
@@ -873,6 +991,10 @@ class SpikeRun:
     def output_instance_ids(self, phase: str) -> list[str]:
         """Read the ``instanceIds`` stack output without secret values."""
         result = self.pulumi(phase, ["stack", "output", "--json"])
+        if result.returncode != 0:
+            raise PulumiCommandError(
+                f"pulumi stack output failed (exit {result.returncode})"
+            )
         outputs = _parse_json(CommandResult(0, result.stdout or "{}"))
         if outputs is None:
             raise PulumiCommandError("pulumi stack output returned no JSON object")
@@ -914,6 +1036,9 @@ class SpikeRun:
             _instance_path(instance_id)
             instance = self.api.get_instance(instance_id)
             assert_in_scope(instance_id, instance, {*self.created, instance_id})
+            assert_owned(
+                "instance", instance_id, instance.get("displayName"), self.run_token
+            )
             self.created.add(instance_id)
             self.save()
 
@@ -950,15 +1075,22 @@ class SpikeRun:
             ):
                 self._attempt(partial(self.adopt, [instance_id]))
 
+    def _is_run_firewall(self, firewall: Mapping[str, Any]) -> bool:
+        """Return True for a firewall named as planned by this run, not pre-run."""
+        name = firewall.get("name")
+        return (
+            name in self.firewall_names
+            and owns(name, self.run_token)
+            and str(firewall.get("firewallId")) not in self.pre_run_firewall_ids
+        )
+
     def adopt_firewalls(self) -> None:
         """Adopt firewalls named as planned that did not exist before the run."""
         if not self.firewall_names:
             return
         for item in self.api.list_firewalls():
-            firewall_id = str(item.get("firewallId"))
-            if item.get("name") in self.firewall_names and (
-                firewall_id not in self.pre_run_firewall_ids
-            ):
+            if self._is_run_firewall(item):
+                firewall_id = str(item.get("firewallId"))
                 _firewall_path(firewall_id)
                 self.created_firewalls.add(firewall_id)
         self.save()
@@ -966,15 +1098,23 @@ class SpikeRun:
     def delete_firewall(
         self, firewall_id: str, present: Mapping[str, Mapping[str, Any]]
     ) -> None:
-        """Delete one created firewall that is still listed, after scope checks."""
+        """Delete one created firewall that is still listed, after scope checks.
+
+        A rejected DELETE leaves the firewall pending, so a later pass retries
+        it and ``cleanup_incomplete`` reports it.
+        """
         entry: dict[str, Any] = {"firewallId": firewall_id}
         firewall = present.get(firewall_id)
         if firewall is None:
             entry["alreadyGone"] = True
+            self.deleted_firewalls.add(firewall_id)
         else:
             assert_firewall_in_scope(firewall_id, firewall, self.created_firewalls)
-            entry["httpStatus"] = self.api.delete_firewall(firewall_id)
-        self.deleted_firewalls.add(firewall_id)
+            assert_owned("firewall", firewall_id, firewall.get("name"), self.run_token)
+            status = self.api.delete_firewall(firewall_id)
+            entry["httpStatus"] = status
+            if _is_2xx(status):
+                self.deleted_firewalls.add(firewall_id)
         self.evidence["firewallDeletions"].append(entry)
         self.save()
 
@@ -1019,19 +1159,31 @@ class SpikeRun:
         return ids
 
     def cancel(self, instance_id: str) -> None:
-        """Cancel one created instance through the API after scope checks."""
+        """Cancel one created instance through the API after scope checks.
+
+        Every response is recorded. The id counts as cancelled only after a
+        2xx response or when a read shows a ``cancelDate``; otherwise a later
+        ``cancel_created`` in the same run retries it.
+        """
         if instance_id not in self.created:
             raise ScopeViolation(f"instance {instance_id} was not created by this run")
         instance = self.api.get_instance(instance_id)
         assert_in_scope(instance_id, instance, self.created)
+        assert_owned(
+            "instance", instance_id, instance.get("displayName"), self.run_token
+        )
         entry: dict[str, Any] = {"instanceId": instance_id}
-        if instance.get("cancelDate"):
+        done = bool(instance.get("cancelDate"))
+        if done:
             entry["alreadyCancelled"] = True
         else:
-            entry["httpStatus"] = self.api.cancel_instance(instance_id)
-        self.cancelled.add(instance_id)
+            status = self.api.cancel_instance(instance_id)
+            entry["httpStatus"] = status
+            done = _is_2xx(status)
         self.evidence["cancellations"].append(entry)
         self.save()
+        if done or self.api.get_instance(instance_id).get("cancelDate"):
+            self.cancelled.add(instance_id)
 
     def cancel_created(self) -> None:
         """Try to cancel every created instance; one failure does not stop others."""
@@ -1043,11 +1195,19 @@ class SpikeRun:
 
     # -- phases -----------------------------------------------------------------
 
+    def record_inconclusive(self, message: str) -> None:
+        """Record a probe without any expected outcome as a run error."""
+        self.record_error(InconclusiveProbe(message))
+
     def phase_firewall(self) -> None:
-        """Try the empty source CIDR firewall and record a provider panic."""
+        """Try the empty source CIDR firewall and record a provider panic.
+
+        Expected outcomes: the preview panics, or it succeeds and ``up`` is
+        tried. A failed preview without a panic marker is inconclusive.
+        """
         config = {
             "scenario": "firewall",
-            "firewallName": FIREWALL_NAME,
+            "firewallName": self.firewall_name,
             "attachInstanceIds": json.dumps(self.attach_ids()),
         }
         self.ensure_stack("firewall")
@@ -1060,7 +1220,7 @@ class SpikeRun:
             values["preview"] = preview_operations(document)
             values["guardFindings"] = len(guard.check_firewall(document).findings)
         if self.pending_plan is not None and document is not None:
-            self.firewall_names.add(FIREWALL_NAME)
+            self.firewall_names.add(self.firewall_name)
             self.save()
             applied = self.apply("firewall", document)
             values["upExitCode"] = applied.returncode
@@ -1068,11 +1228,15 @@ class SpikeRun:
             self.adopt_firewalls()
             values["createdFirewallIds"] = sorted(self.created_firewalls)
         self.record("firewall", **values)
+        if result.returncode != 0 and not values["previewPanicSeen"]:
+            self.record_inconclusive(
+                f"firewall preview exited {result.returncode} without a panic marker"
+            )
 
     def phase_instance(self) -> None:
         """Order one Cloud VPS 8 NVMe after the cumulative cap check."""
         existing = self.spike_count()
-        display_name = f"{SPIKE_PREFIX}{existing + 1}"
+        display_name = f"{self.owner_prefix}{existing + 1}"
         config = {**self.base_config("instance"), "displayName": display_name}
         self.ensure_stack("instance")
         document = self.preview("instance", config)
@@ -1129,7 +1293,7 @@ class SpikeRun:
         if not self.upgrade_product_id:
             raise SpikeError(f"{PRODUCT_PREVIEW} needs --upgrade-product-id")
         config = {
-            **(self.instance_config or {"displayName": f"{SPIKE_PREFIX}preview"}),
+            **(self.instance_config or {"displayName": f"{self.owner_prefix}preview"}),
             "scenario": PRODUCT_PREVIEW,
             "upgradeProductId": self.upgrade_product_id,
         }
@@ -1142,21 +1306,33 @@ class SpikeRun:
             comparisons=self._product_comparisons(),
         )
 
-    def _reinstall_attempt(self, config: Mapping[str, str], ignore: bool) -> None:
-        """Apply one userData/imageId change and record replace vs reinstall."""
+    def _reinstall_attempt(
+        self, config: Mapping[str, str], changed_field: str, ignore: bool
+    ) -> bool:
+        """Apply one single-field change and record replace versus reinstall.
+
+        Expected outcomes: ``up`` succeeds, or it fails after the server
+        changed (new id, other image or status). A failed ``up`` that left
+        the server unchanged is inconclusive. Returns True when ``up`` passed.
+        """
         attempt = {**config, "ignoreChanges": "true" if ignore else "false"}
         before = sorted(self.output_instance_ids("reinstall"))
+        before_live = [self.api.get_instance(i) for i in before]
         document = self.preview("reinstall", attempt)
         result = self.apply("reinstall", document)
         self.adopt_listing_diff()
         after = sorted(self.adopt_outputs("reinstall"))
         live = [self.api.get_instance(i) for i in after]
-        replaced = bool(set(after) - set(before))
+        changed = _probe_state(before_live) != _probe_state(live)
+        operations = preview_operations(document)
         self.record(
             "reinstall",
+            field=changed_field,
             ignoreChanges=ignore,
-            preview=preview_operations(document),
+            planOps=_instance_ops(operations),
+            preview=operations,
             upExitCode=result.returncode,
+            serverChanged=changed,
             instanceIdKept=bool(after) and before == after,
             instances=[instance_summary(item) for item in live],
             cloudInit=CLOUD_INIT_STATUS,
@@ -1169,34 +1345,73 @@ class SpikeRun:
                 for instance_id, item in zip(after, live, strict=True)
             ],
         )
-        if replaced:
+        if result.returncode != 0 and not changed:
+            self.record_inconclusive(
+                f"reinstall up for {changed_field} exited {result.returncode} "
+                "before changing the server"
+            )
+        if set(after) - set(before):
             # A replacement is a new order: the new server must report the
             # requested product too, or it is cancelled and the run fails.
             self.verify_ordered_products()
+        return result.returncode == 0
 
     def phase_reinstall(self) -> None:
-        """Change userData and imageId with and without ignoreChanges."""
+        """Change userData only, then imageId only, each with and without
+        ignoreChanges, so every field gets its own plan op and post-state.
+
+        The other field keeps the value last applied, so each attempt changes
+        exactly one field.
+        """
         ids = self._require_created("reinstall")
         current = self.api.get_instance(ids[0]).get("imageId")
         image = pick_alternative_image(self.api.list_images(), current)
-        config = {
-            **self.instance_config,
-            "scenario": "reinstall",
-            "userData": REINSTALL_USER_DATA,
-            "imageId": image,
-        }
-        for ignore in (True, False):
-            self._reinstall_attempt(config, ignore)
+        applied = {"imageId": current} if isinstance(current, str) else {}
+        for changed_field, value in (
+            ("userData", REINSTALL_USER_DATA),
+            ("imageId", image),
+        ):
+            desired = {**applied, changed_field: value}
+            config = {**self.instance_config, "scenario": "reinstall", **desired}
+            self._reinstall_attempt(config, changed_field, True)
+            if self._reinstall_attempt(config, changed_field, False):
+                applied = desired
+
+    def observation_hold(self) -> None:
+        """Print the instance ids and wait before anything cancels them.
+
+        The operator uses the hold to observe cloud-init (P5b) on the console.
+        Only instance ids are printed; cleanup always runs afterwards.
+        """
+        if not self.hold_seconds:
+            return
+        ids = sorted(self.created - self.cancelled)
+        print(
+            f"observation hold: instance ids {', '.join(ids) or '<none>'}; "
+            f"cleanup starts in {self.hold_seconds} s",
+            flush=True,
+        )
+        self.record("observation-hold", seconds=self.hold_seconds, instanceIds=ids)
+        self.sleep(self.hold_seconds)
 
     def phase_destroy(self) -> None:
-        """Run ``pulumi destroy`` then cancel created ids through the API."""
+        """Run ``pulumi destroy`` then cancel created ids through the API.
+
+        Expected outcomes: destroy succeeds, or it fails with HTTP 422
+        evidence. Any other failure is inconclusive.
+        """
         self._require_created("destroy")
         result = self.pulumi("destroy", ["destroy", "--yes", "--skip-preview"])
+        seen_422 = _mentions(result, "422")
         self.record(
             "destroy",
             destroyExitCode=result.returncode,
-            http422Seen=_mentions(result, "422"),
+            http422Seen=seen_422,
         )
+        if result.returncode != 0 and not seen_422:
+            self.record_inconclusive(
+                f"pulumi destroy exited {result.returncode} without HTTP 422 evidence"
+            )
         self.cancel_created()
 
     def phase_cancel_reversal(self) -> None:
@@ -1246,9 +1461,19 @@ class SpikeRun:
         self.save()
 
     def _final_firewall_listing(self) -> None:
-        """Record every ``spike-749-`` firewall that is still present."""
+        """Record every ``spike-749-`` firewall still present.
+
+        Pre-existing or foreign spike firewalls are only reported; one created
+        by this run that still exists goes to ``finalCreatedFirewallIds``.
+        """
         left = spike_firewalls(self.api.list_firewalls())
         self.evidence["finalSpikeFirewalls"] = [firewall_summary(i) for i in left]
+        self.evidence["finalCreatedFirewallIds"] = sorted(
+            str(item.get("firewallId"))
+            for item in left
+            if str(item.get("firewallId")) in self.created_firewalls
+            or self._is_run_firewall(item)
+        )
         self.save()
 
     def _attempt(self, action: Callable[[], None]) -> None:
@@ -1277,7 +1502,14 @@ class SpikeRun:
             self.save()
 
     def cleanup(self) -> None:
-        """Adopt planned leftovers, destroy, cancel and delete, list leftovers."""
+        """Adopt planned leftovers, destroy, cancel and delete, list leftovers.
+
+        Evidence writes are best-effort from here on; a final write stores
+        every error kept in memory when the disk recovers.
+        """
+        self.cleaning = True
+        for key in FINAL_LISTING_FIELDS:
+            self.evidence.pop(key, None)
         self._attempt(self.adopt_planned_leftovers)
         self._attempt(self.adopt_firewalls)
         self._attempt(self._cleanup_destroy)
@@ -1288,26 +1520,36 @@ class SpikeRun:
             self._attempt(self._final_firewall_listing)
         else:
             self._informational_firewall_listing()
+        self.save()
 
     def cleanup_incomplete(self) -> bool:
-        """Return True when a cancel was rejected or spike servers stay active."""
-        rejected = [
-            entry
-            for entry in self.evidence["cancellations"]
-            if "httpStatus" in entry and not 200 <= entry["httpStatus"] < 300
-        ]
-        return bool(rejected or self.evidence.get("finalActiveSpikeInstances"))
+        """Return True when cleanup left work undone or evidence unsaved.
+
+        That is: a created server is not confirmed cancelled, a created
+        firewall is not confirmed deleted or still listed, any spike server
+        stays active, or the evidence file could not be written.
+        """
+        return bool(
+            self.created - self.cancelled
+            or self.created_firewalls - self.deleted_firewalls
+            or self.evidence.get("finalActiveSpikeInstances")
+            or self.evidence.get("finalCreatedFirewallIds")
+            or self.evidence_unsaved
+        )
 
     def execute(self) -> int:
         """Run every phase of the scenario, then always clean up.
 
-        Returns 1 when any error was recorded, a cancel returned a non-2xx
-        status, or any ``spike-749-`` instance is still active after cleanup.
+        Returns 1 when any error (inconclusive probes included) was recorded
+        or ``cleanup_incomplete`` holds. An optional observation hold follows
+        the reinstall phase; cleanup still runs after it.
         """
         try:
             self.snapshot()
             for phase in SCENARIO_PHASES[self.scenario]:
                 self.run_phase(phase)
+                if phase == "reinstall":
+                    self.observation_hold()
         except Exception as error:  # noqa: BLE001 - record, then clean up
             self.record_error(error)
         finally:
@@ -1386,8 +1628,25 @@ def _load_evidence(evidence_path: Path) -> dict[str, Any]:
     for key in EVIDENCE_LIST_FIELDS:
         if not isinstance(evidence.get(key, []), list):
             raise SpikeError(f"the evidence file has a malformed {key}")
+    _validate_run_token(evidence)
     _validate_cleanup_scope(evidence)
     return evidence
+
+
+def _validate_run_token(evidence: Mapping[str, Any]) -> None:
+    """Bind cleanup to the evidence's run token and its planned names."""
+    token = evidence.get("runTag")
+    if not isinstance(token, str) or not RUN_TOKEN.fullmatch(token):
+        raise SpikeError("the evidence file has no valid runTag")
+    for key in ("plannedDisplayNames", "plannedFirewallNames"):
+        foreign = sorted(
+            name for name in _strings(evidence, key) if not owns(name, token)
+        )
+        if foreign:
+            raise SpikeError(
+                f"the evidence file lists {key} {', '.join(foreign)} without "
+                f"its runTag {token}"
+            )
 
 
 def _validate_cleanup_scope(evidence: Mapping[str, Any]) -> None:
@@ -1417,10 +1676,10 @@ def cleanup_from_evidence(
 
     Cancels recorded ids and any instance carrying a recorded planned display
     name that was not in the recorded pre-run ids; deletes recorded and
-    planned-name firewalls the same way. Every action passes the scope checks.
-    Use only the evidence file of the same run: display names repeat across
-    runs, so an older file would cancel a later run's server that reuses one
-    of its planned names and is absent from its pre-run ids.
+    planned-name firewalls the same way. Every action passes the scope checks
+    and acts only on names carrying the evidence's ``runTag``, so a later
+    run's servers and firewalls (another token) are never touched. A spike
+    firewall that this run did not create is only reported.
     """
     evidence = _load_evidence(evidence_path)
     run = SpikeRun(
@@ -1431,6 +1690,7 @@ def cleanup_from_evidence(
         evidence_path=evidence_path,
         plan_dir=evidence_path.parent,
         secret_values=secret_values,
+        run_token=str(evidence["runTag"]),
     )
     run.evidence.update(evidence)
     run.created = _strings(evidence, "created_instance_ids")
@@ -1442,10 +1702,18 @@ def cleanup_from_evidence(
     errors_before = len(run.evidence["errors"])
     run.cleanup()
     failed = len(run.evidence["errors"]) > errors_before
-    leftovers = run.evidence.get("finalActiveSpikeInstances") or run.evidence.get(
-        "finalSpikeFirewalls"
-    )
-    return 1 if failed or leftovers else 0
+    return 1 if failed or run.cleanup_incomplete() else 0
+
+
+def hold_seconds(text: str) -> int:
+    """Parse ``--hold-seconds``: an integer from 0 to ``MAX_HOLD_SECONDS``."""
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if not 0 <= value <= MAX_HOLD_SECONDS:
+        raise argparse.ArgumentTypeError(f"must be 0..{MAX_HOLD_SECONDS}")
+    return value
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1466,6 +1734,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="output of `pulumi plugin ls --json`, recorded as name/kind/version",
+    )
+    run.add_argument(
+        "--hold-seconds",
+        type=hold_seconds,
+        default=0,
+        help="reinstall runs only: print instance ids and wait before cleanup",
     )
     cleanup = commands.add_parser("cleanup", help="cancel ids from an evidence file")
     cleanup.add_argument("--evidence", type=Path, required=True)
@@ -1495,6 +1769,8 @@ def _run_scenario(
         evidence_path=args.evidence,
         plan_dir=args.state_dir,
         secret_values=secret_values,
+        run_token=new_run_token(environ),
+        hold_seconds=args.hold_seconds,
     )
     run.evidence["providerVersion"] = pinned
     run.evidence["pulumiPlugins"] = (

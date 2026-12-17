@@ -54,10 +54,13 @@ To bump the provider:
    later edit to the body or to `provider_version` invalidates the signature.
    This record is CODEOWNERS-reviewed.
 
-The generated SDK is not committed. CI runs
-`pulumi package add terraform-provider contabo/contabo 0.1.44` and
-`pulumi install` in the scratch program. It then fails if that step rewrote
-the pin in `Pulumi.yaml`.
+The generated SDK is not committed. CI reads the exact version from
+`Pulumi.yaml` with the guard's `read_pinned_version`, which rejects ranges
+and missing pins. It then runs
+`pulumi package add terraform-provider contabo/contabo <that version>` and
+`pulumi install` in the scratch program, so a bump needs only the
+`Pulumi.yaml` change. It fails if that step rewrote the pin in
+`Pulumi.yaml`.
 
 The `terraform-provider` bridge plugin is not pinned separately. It is the
 version that the pinned Pulumi CLI (3.223.0) resolves. The workflow saves
@@ -89,23 +92,39 @@ the live run: PENDING live run.
 
 | Id | Problem | Result | Evidence | Guard or manual step |
 | --- | --- | --- | --- | --- |
-| P1 | Empty firewall `src_cidr` is reported to panic the provider | PENDING live run | PENDING live run (`firewall` scenario: `previewPanicSeen`, `upPanicSeen`, `upExitCode`) | `contabo_preapply_guard.py firewall` rejects a missing `src_cidr`, empty lists or strings, invalid networks, and `0.0.0.0/0` or `::/0` without `--allow-open-cidr` |
+| P1 | Empty firewall `src_cidr` is reported to panic the provider | PENDING live run | PENDING live run (`firewall` scenario: `previewPanicSeen`, `upPanicSeen`, `upExitCode`; a failed preview without a panic marker is recorded as `inconclusive`) | `contabo_preapply_guard.py firewall` rejects a missing `src_cidr`, empty lists or strings, invalid networks, and `0.0.0.0/0` or `::/0` without `--allow-open-cidr`, in both the object and the block-list rule shape |
 | P2 | A `product_id` change is reported as silently ignored | PENDING live run (preview-only, never applied) | PENDING live run (`all` scenario: `product-preview` phase preview operation and API `productId`) | `contabo_preapply_guard.py product` fails when the desired product differs from the API product |
-| P3 | Destroy is reported to return HTTP 422 | PENDING live run | PENDING live run (`destroy` phase: `destroyExitCode`, `http422Seen`, cancellation HTTP codes) | `contabo_preapply_guard.py preview` rejects an instance delete or replace without `--ack-manual-cancel`; cancellation is a manual API step |
-| P4 | A `user_data`/`image_id` change is reported to reinstall the server | PENDING live run | PENDING live run (`reinstall` phase: plan op, `instanceIdKept`, status after apply, with and without `ignoreChanges`) | `contabo_preapply_guard.py preview` requires `userData` and `imageId` in `ignoreChanges` and rejects changes to `userData`, `imageId`, `rootPassword` or `sshKeys` |
+| P3 | Destroy is reported to return HTTP 422 | PENDING live run | PENDING live run (`destroy` phase: `destroyExitCode`, `http422Seen`, cancellation HTTP codes; a failed destroy without HTTP 422 evidence is recorded as `inconclusive`) | `contabo_preapply_guard.py preview` rejects an instance delete or replace without `--ack-manual-cancel`; cancellation is a manual API step |
+| P4 (`userData`) | A `user_data` change is reported to reinstall the server | Per-field verdict: PENDING live run | PENDING live run (`reinstall` phase entries with `field: "userData"`, once with and once without `ignoreChanges`: `planOps`, `instanceIdKept`, `serverChanged`, status after apply; `imageId` stays unchanged) | `contabo_preapply_guard.py preview` requires the whole entries `userData` and `imageId` in `ignoreChanges` (nested paths such as `userData[0]` do not count) and rejects changes to `userData`, `imageId`, `rootPassword` or `sshKeys` |
+| P4 (`imageId`) | An `image_id` change is reported to reinstall the server | Per-field verdict: PENDING live run | PENDING live run (`reinstall` phase entries with `field: "imageId"`, once with and once without `ignoreChanges`: `planOps`, `instanceIdKept`, `serverChanged`, status after apply; `userData` stays at its applied value) | Same `preview` guard as the `userData` row |
 | P5a | A cancellation cannot be reversed | PENDING live run for `cancelDate`. That no uncancel call exists is documented API behaviour (source: Contabo API reference, no uncancel operation), not observed | PENDING live run (`cancel-reversal` phase: `cancelDate` after cancel, `uncancelEndpoint: null`, `uncancelEndpointSource: "documented"`) | The runner cancels only ids it created; manual steps below |
-| P5b | cloud-init `user_data` works only on Contabo default images, not on custom images | Not observable through the API (`cloudInit: "not-observable-via-api"`). Default image: PENDING manual observation. Custom image: not tested, no custom image is ordered | PENDING live run (`reinstall` phase: `cloudInitPayloadMatches` per instance, which compares the API read-back `userData` with the request or is `null` when the API does not return it, plus `imageId`) | Manual observation below; custom images need a manual bootstrap |
+| P5b | cloud-init `user_data` works only on Contabo default images, not on custom images | Not observable through the API (`cloudInit: "not-observable-via-api"`). Default image: PENDING manual observation during the observation hold. Custom image: not tested, no custom image is ordered | PENDING live run (`reinstall` phase: `cloudInitPayloadMatches` per instance, which compares the API read-back `userData` with the request or is `null` when the API does not return it, plus `imageId`; `observation-hold` phase entry) | Manual observation runbook below; custom images need a manual bootstrap |
 
 ## Replace versus reinstall verdict
 
-- `userData` change: PENDING live run. Records the plan op (`replace` or
-  `update`), whether the instance id stayed the same, and whether the status
-  went to `installing` (reinstall) or a new id appeared (replace).
-- `imageId` change: PENDING live run. Recorded the same way.
-- `ignoreChanges` verdict: PENDING live run. The guard already requires
-  `ignoreChanges: [userData, imageId]` on every instance, and the scratch
-  program sets it by default. The verdict states whether the guarded attempt
-  produced no change.
+The `reinstall` phase runs four attempts, one field at a time, so each field
+gets its own verdict:
+
+1. `userData` only, with `ignoreChanges`.
+2. `userData` only, without `ignoreChanges`. `imageId` stays at the current
+   image.
+3. `imageId` only, with `ignoreChanges`.
+4. `imageId` only, without `ignoreChanges`. `userData` keeps the value that
+   attempt 2 applied. If attempt 2 failed, `userData` is left out.
+
+Each attempt records `field`, `ignoreChanges`, `planOps` (the instance plan
+operations, for example `update` or `replace`), `instanceIdKept`,
+`serverChanged` and the instance status after apply. `installing` with the
+same id means reinstall. A new id means replace. A failed `up` that left the
+server unchanged (same id, image and status) is recorded as `inconclusive`
+and fails the run.
+
+- `userData` verdict: PENDING live run (attempts 1 and 2).
+- `imageId` verdict: PENDING live run (attempts 3 and 4).
+- `ignoreChanges` verdict per field: PENDING live run. The verdict states
+  whether attempts 1 and 3 produced no change. The guard already requires
+  the whole entries `ignoreChanges: [userData, imageId]` on every instance,
+  and the scratch program sets them by default.
 
 ## Cost and cleanup record
 
@@ -125,18 +144,26 @@ the live run: PENDING live run.
   run must therefore be added to the cost ledger below, and the owner checks
   the ledger total before approving another order.
 - Price: 12.70 EUR net a month per server, plus 20 percent VAT, which is
-  15.24 EUR a month. The planned 2 servers cost 30.48 EUR including VAT. The
-  cap of 4 costs 60.96 EUR including VAT. Setup fee: PENDING live run.
+  15.24 EUR a month. The planned 2 servers cost 30.48 EUR including VAT. A
+  `reinstall` or `all` run orders up to 3 servers (45.72 EUR including VAT)
+  if both unguarded attempts replace the server. The cap of 4 costs
+  60.96 EUR including VAT. Setup fee: PENDING live run.
 - Servers ordered: PENDING live run (instance ids from the evidence artifact).
-- Cancellations: PENDING live run (HTTP status per instance id).
+- Cancellations: PENDING live run (HTTP status per instance id). Every
+  cancel response is recorded. A server counts as cancelled only after a
+  2xx response or when a read shows its `cancelDate`. Otherwise the next
+  cancel pass of the same run (the cleanup pass) retries it.
 - Final listing of active non-cancelled `spike-749-` instances: PENDING live
   run (must be empty).
 - Firewalls: the runner deletes only the `spike-749-` firewalls this run
-  created. A firewall counts as created by this run when it carries the
-  planned name and was not in the pre-run listing. The evidence reports
-  `createdFirewallIds`, `firewallDeletions` and `finalSpikeFirewalls`, and
-  `list` prints the remaining `spike-749-` firewalls. Result: PENDING live
-  run (must be empty).
+  created. A firewall counts as created by this run when it carries this
+  run's planned name (with the run tag) and was not in the pre-run listing.
+  A rejected DELETE leaves the firewall pending for a retry. The evidence
+  reports `createdFirewallIds`, `firewallDeletions`, `finalSpikeFirewalls`
+  (every spike firewall, reported only) and `finalCreatedFirewallIds`
+  (firewalls of this run that still exist, which fail the run). `list` prints
+  the remaining `spike-749-` firewalls. Result: PENDING live run (must be
+  empty).
 - A cancelled server bills to the end of its one-month term.
 
 ### Cost ledger
@@ -160,30 +187,65 @@ interrupted runs. The total across all rows must never exceed 4 servers.
   display name before cancelling.
 - cloud-init `user_data` works only on Contabo default images. Custom images
   need a manual bootstrap. The API does not report whether cloud-init ran, so
-  the runner records `cloudInit: "not-observable-via-api"`. Manual
-  observation: after the `reinstall` phase, and before cleanup cancels the
-  server, an owner or operator opens the Contabo console (VNC) or SSH for the
-  instance id in the evidence. They check that the probe comment
-  `# spike-749 reinstall probe` reached the cloud-init user data, for example
-  in `/var/lib/cloud/instance/user-data.txt`, and that
-  `cloud-init status` reports `done`. Record the result here: PENDING manual
-  observation.
+  the runner records `cloudInit: "not-observable-via-api"`. P5b observation
+  runbook:
+  1. Dispatch the workflow with scenario `reinstall` (or `all`) and
+     `observation_hold_minutes` set to 5, 15 or 30. The runner option is
+     `--hold-seconds` (0 to 1800, default 0). A nonzero hold is refused for
+     scenarios without the reinstall phase.
+  2. After the reinstall phase, the job log prints
+     `observation hold: instance ids <ids>; cleanup starts in <n> s`. It
+     prints instance ids only. The evidence gets an `observation-hold` phase
+     entry. For `all`, the hold comes before the destroy and cancel phases.
+  3. During the hold, an owner or operator opens the Contabo console (VNC)
+     or SSH for each printed id. They check that the probe comment
+     `# spike-749 reinstall probe` reached the cloud-init user data, for
+     example in `/var/lib/cloud/instance/user-data.txt`, and that
+     `cloud-init status` reports `done`.
+  4. When the hold ends, the remaining phases and cleanup run as usual.
+     Cleanup still runs if the hold is interrupted, for example when the
+     workflow is cancelled.
+
+  Record the result here: PENDING manual observation.
+- Ownership: each run generates a run tag once: 8 random hex digits,
+  prefixed with `GITHUB_RUN_ID` when that is set. The tag is stored in the
+  evidence as `runTag`. Planned display names are
+  `spike-749-<run tag>-<n>` and the planned firewall is
+  `spike-749-<run tag>-fw`. Adoption, cancellation and firewall deletion act
+  only on names that carry this run's tag. A later run's server or firewall
+  with the same index or suffix carries another tag, so it is never adopted,
+  cancelled or deleted. The cap still counts every `spike-749-` instance,
+  cancelled included, from any run.
 - Interrupted runs: before any `pulumi up`, the runner writes the planned
   display names (`plannedDisplayNames`) and the pre-run instance ids
   (`preRunInstanceIds`) to the evidence file. Cleanup, including the
   `cleanup --evidence` command after a crash, also cancels instances that
   carry a planned name and are not in the pre-run ids. The same scope checks
-  apply: the `spike-749-` prefix is required, and 212.90.121.155 is refused.
-  An id that fails these checks is never written to `created_instance_ids`.
-- Run `cleanup --evidence` only with the evidence file of the same run.
-  Display names such as `spike-749-2` repeat across runs. An older evidence
-  file would therefore cancel a later run's server that reuses one of its
-  planned names and is missing from its pre-run ids. Cleanup refuses an
-  evidence file that lists an id both as created and as pre-run, or that has
-  planned display names but an empty `preRunInstanceIds`.
-- Exit codes: `run` exits 1 when it records an error, when any cancel returns
-  a non-2xx HTTP status, or when any `spike-749-` instance is still active
-  after cleanup. `list` prints the instance lines first. If
+  apply: the `spike-749-` prefix and this run's tag are required, and
+  212.90.121.155 is refused. An id that fails these checks is never written
+  to `created_instance_ids`.
+- `cleanup --evidence` is bound to the evidence file's `runTag`. It refuses
+  an evidence file without a valid `runTag`, or one whose planned names lack
+  that tag. It also refuses a file that lists an id both as created and as
+  pre-run, or that has planned display names but an empty
+  `preRunInstanceIds`.
+- Evidence writes: the write before any `pulumi up` is mandatory. If it
+  fails, no `up` runs. During cleanup, writes are best-effort: errors stay in
+  memory, the remaining cleanup actions continue, and a final write is tried
+  at the end. If the evidence still cannot be saved, the run exits 1.
+- Inconclusive probes: a probe that ends without any of its expected
+  outcomes is recorded in `errors` with `class: "inconclusive"`, and the run
+  exits 1. This covers a firewall preview that fails without a panic marker,
+  a reinstall `up` that fails before changing the server, and a destroy that
+  fails without HTTP 422 evidence. Exit codes and the recognized markers are
+  still recorded.
+- Exit codes: `run` exits 1 when it records an error (inconclusive probes
+  included), when a created server is not confirmed cancelled, when a
+  created firewall is not confirmed deleted or is still listed, when any
+  `spike-749-` instance is still active after cleanup, or when the evidence
+  could not be saved. `cleanup --evidence` uses the same completeness rules.
+  A spike firewall that this run did not create is only reported. `list`
+  prints the instance lines first. If
   `GET /v1/firewalls` then fails, `list` reports the failure on stderr and
   exits 3. The cleanup step treats exit 3 as a warning, except for the
   `firewall` scenario. A run that cannot have created a firewall records a

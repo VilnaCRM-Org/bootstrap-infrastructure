@@ -11,10 +11,12 @@ when an input file is missing or malformed. Argparse usage errors exit with 2.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -36,6 +38,9 @@ EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
 FRONT_MATTER_OPEN = "---\n"
 FRONT_MATTER_CLOSE = "\n---\n"
 RECORD_KEYS = ("provider_version", "reviewed_by", "reviewed_on", "content_sha256")
+# ``sign`` rewrites the signed keys line by line, so it supports only
+# single-line scalars for them; block scalars such as ``|-`` are refused.
+BLOCK_SCALAR = re.compile(r"[|>][0-9+-]*\s*(?:#.*)?")
 REVIEW_KEYS = ("reviewed_by", "reviewed_on")
 IGNORED_PROPERTIES = ("userData", "imageId")
 REINSTALL_PROPERTIES = ("userData", "imageId", "rootPassword", "sshKeys")
@@ -47,10 +52,12 @@ OPEN_NETWORKS = frozenset(
 )
 ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
 # The Terraform bridge may pluralise list properties (``inbounds``, ``ipv4s``)
-# and camelCase nested names (``srcCidr``); accept both spellings.
+# and camelCase nested names (``srcCidr``); accept both spellings. The 0.1.44
+# schema declares ``rules``, ``inbound`` and ``src_cidr`` as block lists, so a
+# rule source may arrive as an object or as a list of blocks (``srcCidrs``).
 FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
 INBOUND_KEYS = ("inbound", "inbounds")
-SOURCE_KEYS = ("src_cidr", "srcCidr")
+SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
 
 
 class GuardInputError(ValueError):
@@ -189,6 +196,21 @@ def _validate_review(reviewed_by: str, reviewed_on: str) -> None:
         raise GuardInputError("reviewed_on must be an ISO date YYYY-MM-DD")
 
 
+def _reject_unsupported_forms(front_text: str) -> None:
+    """Refuse signed keys whose value is a block scalar or spans several lines."""
+    lines = front_text.split("\n")
+    for index, line in enumerate(lines):
+        key, separator, value = line.partition(":")
+        if not separator or key not in RECORD_KEYS:
+            continue
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        if BLOCK_SCALAR.fullmatch(value.strip()) or following[:1] in (" ", "\t"):
+            raise GuardInputError(
+                f"front matter {key} uses a block or multi-line value; sign "
+                "supports only single-line scalars, so the record was not written"
+            )
+
+
 def _rewrite_front_matter(front_text: str, values: Mapping[str, str]) -> str:
     """Replace or append the signed top-level keys; keep every other line."""
     pending = dict(values)
@@ -217,6 +239,7 @@ def sign_record(
         raise GuardInputError(
             "sign needs a new reviewed_by/reviewed_on pair; re-read the record first"
         )
+    _reject_unsupported_forms(front_text)
     values = {
         "provider_version": pinned_version,
         "reviewed_by": reviewed_by,
@@ -224,7 +247,26 @@ def sign_record(
         "content_sha256": content_sha256(pinned_version, body),
     }
     rewritten = _rewrite_front_matter(front_text, values)
-    return f"{FRONT_MATTER_OPEN}{rewritten}{FRONT_MATTER_CLOSE}{body}"
+    signed = f"{FRONT_MATTER_OPEN}{rewritten}{FRONT_MATTER_CLOSE}{body}"
+    _front, written, written_body = split_record(signed)
+    if written != values or written_body != body:
+        raise GuardInputError(
+            "sign would not produce the signed values (duplicate or unsupported "
+            "front-matter keys); the record was not written"
+        )
+    return signed
+
+
+def write_record(path: Path, text: str) -> None:
+    """Replace the record through a sibling temp file; keep it on failure."""
+    staging = path.with_name(f"{path.name}.sign.tmp")
+    try:
+        staging.write_text(text, encoding="utf-8")
+        os.replace(staging, path)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            staging.unlink(missing_ok=True)
+        raise GuardInputError(f"cannot write {path}; it was left unchanged") from error
 
 
 # ---------------------------------------------------------------------- firewall
@@ -454,12 +496,16 @@ def changed_properties(step: Mapping[str, Any]) -> set[str]:
 
 
 def _ignore_changes_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require ``userData`` and ``imageId`` in an instance's ``ignoreChanges``."""
+    """Require ``userData`` and ``imageId`` in an instance's ``ignoreChanges``.
+
+    Entries are compared whole: ``userData[0]`` or ``imageId.child`` only
+    ignore a nested path, so they do not cover the top-level property.
+    """
     state = step.get("newState")
     if not isinstance(state, Mapping):
         return []
     ignored = state.get("ignoreChanges")
-    names = {_top_level_property(name) for name in _as_list(ignored or [])}
+    names = {str(name) for name in _as_list(ignored or [])}
     missing = [name for name in IGNORED_PROPERTIES if name not in names]
     if not missing:
         return []
@@ -554,7 +600,7 @@ def _run_sign(args: argparse.Namespace) -> GuardResult:
     signed = sign_record(
         _read_text(args.record), pinned, args.reviewed_by, args.reviewed_on
     )
-    args.record.write_text(signed, encoding="utf-8")
+    write_record(args.record, signed)
     return GuardResult("sign", ())
 
 

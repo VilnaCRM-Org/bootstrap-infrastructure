@@ -38,6 +38,16 @@ on:
         required: false
         default: ''
         type: string
+      observation_hold_minutes:
+        description: reinstall and all only, hold before cleanup to observe cloud-init (P5b)
+        required: false
+        default: '0'
+        type: choice
+        options:
+          - '0'
+          - '5'
+          - '15'
+          - '30'
 
 permissions:
   contents: read
@@ -121,6 +131,7 @@ jobs:
       PRODUCT_ID: ${{ inputs.product_id }}
       UPGRADE_PRODUCT_ID: ${{ inputs.upgrade_product_id }}
       CONFIRM_ORDER: ${{ inputs.confirm_order }}
+      HOLD_MINUTES: ${{ inputs.observation_hold_minutes }}
       PULUMI_VERSION: 3.223.0
       PULUMI_SHA256: 4297489a17a71981d212c0e47db2b3f59e67fbaf0fddf52226def8b71538d519
     steps:
@@ -161,16 +172,23 @@ jobs:
           tar --extract --gzip --file "${archive}" --strip-components=1 \
             --directory "${RUNNER_TEMP}/pulumi"
           echo "${RUNNER_TEMP}/pulumi" >> "${GITHUB_PATH}"
-      # The contabo/contabo provider is pinned to exactly 0.1.44 here and in
-      # Pulumi.yaml. The terraform-provider bridge plugin is not pinned
-      # separately: it is whatever Pulumi 3.223.0 (PULUMI_VERSION) bundles. Its
-      # version is recorded in the evidence (`pulumiPlugins`) from
+      # The contabo/contabo version comes from the exact pin in Pulumi.yaml,
+      # validated by the guard's read_pinned_version (no secrets in this
+      # step). The terraform-provider bridge plugin is not pinned separately:
+      # it is whatever Pulumi 3.223.0 (PULUMI_VERSION) bundles. Its version is
+      # recorded in the evidence (`pulumiPlugins`) from
       # `pulumi plugin ls --json`.
       - name: Generate the bridged contabo SDK (not committed) and keep the pin
         if: inputs.scenario != 'list'
         run: |
+          provider_version="$(PYTHONPATH=scripts uv run --frozen --no-sync python -c \
+            'import pathlib, contabo_preapply_guard as g; print(g.read_pinned_version(pathlib.Path("spikes/contabo-provider/Pulumi.yaml").read_text(encoding="utf-8")))')"
+          if [[ ! "${provider_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Pulumi.yaml does not pin an exact contabo version"
+            exit 1
+          fi
           pulumi -C spikes/contabo-provider package add \
-            terraform-provider contabo/contabo 0.1.44
+            terraform-provider contabo/contabo "${provider_version}"
           pulumi -C spikes/contabo-provider install
           git diff --exit-code -- spikes/contabo-provider/Pulumi.yaml
           pulumi -C spikes/contabo-provider plugin ls --json \
@@ -188,6 +206,16 @@ jobs:
             uv run --frozen --no-sync python scripts/contabo_spike_run.py list
             exit 0
           fi
+          # Only the reviewed choices reach the arithmetic below.
+          case "${HOLD_MINUTES}" in
+            0|5|15|30) hold_seconds=$((HOLD_MINUTES * 60)) ;;
+            *)
+              echo "::error::observation_hold_minutes must be 0, 5, 15 or 30"
+              exit 1
+              ;;
+          esac
+          # The runner prints only instance ids before the hold and refuses a
+          # nonzero hold for scenarios without the reinstall phase.
           uv run --frozen --no-sync python scripts/contabo_spike_run.py run \
             --scenario "${SCENARIO}" \
             --product-id "${PRODUCT_ID}" \
@@ -196,7 +224,8 @@ jobs:
             --program-dir spikes/contabo-provider \
             --state-dir "${RUNNER_TEMP}/contabo-spike-state" \
             --evidence "${evidence_dir}/evidence.json" \
-            --plugin-listing "${RUNNER_TEMP}/pulumi-plugins.json"
+            --plugin-listing "${RUNNER_TEMP}/pulumi-plugins.json" \
+            --hold-seconds "${hold_seconds}"
       - name: Always cancel created ids and list active spike instances
         if: always() && inputs.scenario != 'list'
         env:
@@ -205,8 +234,8 @@ jobs:
           CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
           CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
         run: |
-          # Only this run's evidence file is passed to cleanup: display names
-          # repeat across runs, so another run's file must never be used.
+          # Only this run's evidence file is passed to cleanup. Cleanup is
+          # bound to its runToken and acts only on names carrying that token.
           evidence="${RUNNER_TEMP}/contabo-spike-evidence/evidence.json"
           status=0
           if [ -f "${evidence}" ]; then

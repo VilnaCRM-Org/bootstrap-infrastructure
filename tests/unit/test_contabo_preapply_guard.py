@@ -281,6 +281,36 @@ def test_check_firewall_rejects_bad_sources(rule: object, fragment: str) -> None
     assert fragment in findings[0]
 
 
+EMPTY_SOURCE = (
+    "firewall 0 inbound rule 0 has an empty src_cidr; the provider is reported to panic"
+)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        # Object shape from earlier rounds.
+        {"rules": {"inbounds": [{"srcCidr": {"ipv4s": []}}]}},
+        # Block-list shape of the 0.1.44 schema, as the scratch program sends it.
+        {"rules": [{"inbound": [{"src_cidr": [{"ipv4": []}]}]}]},
+        # Block-list shape with bridge pluralisation in preview JSON.
+        {"rules": [{"inbounds": [{"srcCidrs": [{"ipv4s": []}]}]}]},
+    ],
+)
+def test_check_firewall_detects_empty_cidr_in_both_shapes(
+    inputs: dict[str, Any],
+) -> None:
+    """An empty source is a finding in object and block-list preview shapes."""
+    step = {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": inputs}}
+    assert guard.check_firewall({"steps": [step]}).findings == (EMPTY_SOURCE,)
+
+
+def test_check_firewall_accepts_block_list_shape_with_source() -> None:
+    """A block-list rule with a valid source passes."""
+    spec = {"rules": [{"inbound": [{"src_cidr": [{"ipv4": ["10.0.0.0/8"]}]}]}]}
+    assert guard.check_firewall(spec).ok
+
+
 def test_check_firewall_allows_open_cidr_only_with_flag() -> None:
     """The explicit allow flag accepts 0.0.0.0/0."""
     spec = _firewall({"src_cidr": {"ipv4": ["0.0.0.0/0"]}})
@@ -418,12 +448,14 @@ def test_check_preview_uses_old_state_for_deletes() -> None:
     ("ignored", "missing"),
     [
         (None, "userData, imageId"),
-        (["user_data"], "imageId"),
+        (["user_data", "imageId"], "userData"),
         ("imageId", "userData"),
+        (["userData[0]", "imageId.child"], "userData, imageId"),
+        (["userData.x", "imageId"], "userData"),
     ],
 )
 def test_check_preview_requires_ignore_changes(ignored: object, missing: str) -> None:
-    """userData and imageId must both be in ignoreChanges (snake or camel)."""
+    """Whole userData and imageId entries are required; nested paths do not count."""
     step = _instance_step()
     step["newState"]["ignoreChanges"] = ignored
     findings = guard.check_preview({"steps": [step]}).findings
@@ -547,18 +579,75 @@ def test_main_input_errors_exit_3(
 
 
 def test_repository_pin_and_record_are_signable(tmp_path: Path) -> None:
-    """The committed pin is exact and a copy of the record signs cleanly."""
+    """A copy of the record signs for the current pin and pin accepts it."""
     root = Path(__file__).resolve().parents[2]
     pulumi_yaml = root / "spikes" / "contabo-provider" / "Pulumi.yaml"
     record = root / "docs" / "spikes" / "contabo-provider.md"
-    assert guard.read_pinned_version(pulumi_yaml.read_text(encoding="utf-8")) == (
-        "0.1.44"
-    )
+    pinned = guard.read_pinned_version(pulumi_yaml.read_text(encoding="utf-8"))
     copy = _write(tmp_path, "record.md", record.read_text(encoding="utf-8"))
     files = ["--pulumi-yaml", str(pulumi_yaml), "--record", str(copy)]
     review = ["--reviewed-by", "unit-test", "--reviewed-on", "2000-01-01"]
     assert guard.main(["sign", *files, *review]) == guard.EXIT_OK
     assert guard.main(["pin", *files]) == guard.EXIT_OK
+    _front, values, _body = guard.split_record(copy.read_text(encoding="utf-8"))
+    assert values["provider_version"] == pinned
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "provider_version: 0.1.44\nreviewed_by: |-\n  someone\nreviewed_on: ''\n",
+        "provider_version: 0.1.44\nreviewed_by: >\n  someone\n",
+        "reviewed_by: some\n  one\nprovider_version: 0.1.44\n",
+        "provider_version: 0.1.44\ncontent_sha256:\n  nested: abc\n",
+    ],
+)
+def test_sign_refuses_block_and_multiline_values(
+    tmp_path: Path, front: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Block scalars and multi-line signed values exit 3 and leave the file."""
+    pulumi_yaml = _write(tmp_path, "Pulumi.yaml", PULUMI_YAML)
+    original = f"---\n{front}---\n{BODY}"
+    record = _write(tmp_path, "record.md", original)
+    files = ["--pulumi-yaml", str(pulumi_yaml), "--record", str(record)]
+    review = ["--reviewed-by", "Kravalg", "--reviewed-on", "2026-12-18"]
+    assert guard.main(["sign", *files, *review]) == guard.EXIT_INPUT
+    assert "single-line scalars" in capsys.readouterr().err
+    assert record.read_text(encoding="utf-8") == original
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "Pulumi.yaml",
+        "record.md",
+    ]
+
+
+def test_sign_refuses_duplicate_signed_keys() -> None:
+    """A duplicate signed key would keep a stale value, so sign refuses."""
+    text = f"---\nreviewed_by: a\nreviewed_by: b\n---\n{BODY}"
+    with pytest.raises(guard.GuardInputError, match="duplicate"):
+        guard.sign_record(text, "0.1.44", "Kravalg", "2026-12-18")
+
+
+def test_sign_write_failure_keeps_the_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An OSError while replacing the record exits 3; the original stays."""
+    pulumi_yaml = _write(tmp_path, "Pulumi.yaml", PULUMI_YAML)
+    original = f"---\nprovider_version:\nreviewed_by:\nreviewed_on:\n---\n{BODY}"
+    record = _write(tmp_path, "record.md", original)
+
+    def failing_replace(_source: object, _target: object) -> None:
+        """Fail like a read-only directory or a full disk."""
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(guard.os, "replace", failing_replace)
+    files = ["--pulumi-yaml", str(pulumi_yaml), "--record", str(record)]
+    review = ["--reviewed-by", "Kravalg", "--reviewed-on", "2026-12-18"]
+    assert guard.main(["sign", *files, *review]) == guard.EXIT_INPUT
+    assert "left unchanged" in capsys.readouterr().err
+    assert record.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "record.md.sign.tmp").exists()
 
 
 def test_repository_pin_matches_committed_record() -> None:
