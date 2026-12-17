@@ -12,7 +12,8 @@ spec:
   terminationGracePeriodSeconds: 1
   securityContext:
     runAsNonRoot: true
-    runAsUser: 100
+    runAsUser: 10001
+    runAsGroup: 10001
     seccompProfile:
       type: RuntimeDefault
   containers:
@@ -29,6 +30,7 @@ spec:
           cpu: 10m
           memory: 16Mi
         limits:
+          cpu: 50m
           memory: 64Mi
 ---
 apiVersion: v1
@@ -43,7 +45,8 @@ spec:
   terminationGracePeriodSeconds: 1
   securityContext:
     runAsNonRoot: true
-    runAsUser: 100
+    runAsUser: 10001
+    runAsGroup: 10001
     seccompProfile:
       type: RuntimeDefault
   containers:
@@ -60,4 +63,5 @@ spec:
           cpu: 10m
           memory: 16Mi
         limits:
+          cpu: 50m
           memory: 64Mi

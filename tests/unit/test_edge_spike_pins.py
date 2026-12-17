@@ -126,6 +126,66 @@ def test_plugin_configmap_and_rollout_steps_use_the_pins():
         ]
 
 
+def _pod_specs(documents):
+    """Yield every pod template spec embedded in a rendered manifest's documents."""
+    for document in documents:
+        kind = document.get("kind")
+        if kind == "Pod":
+            yield document["spec"]
+        elif kind in ("Deployment", "Rollout"):
+            yield document["spec"]["template"]["spec"]
+        elif kind == "AgentgatewayParameters":
+            template = document["spec"]["deployment"]["spec"].get("template")
+            if template is not None:
+                yield template["spec"]
+
+
+def test_every_container_limit_sets_cpu_and_memory():
+    rendered = render_all(HARNESS_ROOT, committed_pins())
+    checked = []
+    for manifest in rendered:
+        for pod_spec in _pod_specs(manifest.documents):
+            for container in pod_spec.get("containers", []):
+                limits = container.get("resources", {}).get("limits")
+                if limits is None:
+                    continue
+                assert "cpu" in limits, (manifest.name, container["name"])
+                assert "memory" in limits, (manifest.name, container["name"])
+                checked.append((manifest.name, container["name"]))
+    assert ("20-backends.yaml", "whoami") in checked
+    assert ("60-rollout.yaml", "whoami") in checked
+    assert ("60-rollout.yaml", "nginx") in checked
+    assert ("25-probe-pods.yaml", "curl") in checked
+    assert len(checked) >= 6
+
+
+def test_pod_security_context_runasgroup_above_10000_when_runasuser_set():
+    rendered = render_all(HARNESS_ROOT, committed_pins())
+    checked = 0
+    for manifest in rendered:
+        for pod_spec in _pod_specs(manifest.documents):
+            security = pod_spec.get("securityContext")
+            if not security or "runAsUser" not in security:
+                continue
+            run_as_group = security.get("runAsGroup")
+            assert run_as_group is not None, manifest.name
+            assert run_as_group > 10000, (manifest.name, run_as_group)
+            checked += 1
+    assert checked >= 4
+
+
+def test_probe_pods_run_as_uid_and_gid_above_10000():
+    probes = render_file(
+        HARNESS_ROOT / "manifests" / "25-probe-pods.yaml", committed_pins(), None
+    )
+    pods = [doc for doc in probes.documents if doc["kind"] == "Pod"]
+    assert len(pods) == 2
+    for pod in pods:
+        security = pod["spec"]["securityContext"]
+        assert security["runAsUser"] > 10000
+        assert security["runAsGroup"] > 10000
+
+
 def test_load_pins_rejects_missing_invalid_and_non_object(tmp_path):
     with pytest.raises(PinError, match="not found"):
         load_pins(tmp_path / "missing.json")
