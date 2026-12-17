@@ -505,7 +505,7 @@ the required checks, pull-request review/thread-resolution rules,
 protected-branch deployment policy, self-review prevention, and configured
 production reviewer are visible in GitHub metadata.
 
-`--apply` updates the ruleset only; it never edits classic `main` branch
+`--apply` updates the `main` ruleset and the protected environments; it never edits classic `main` branch
 protection. When `--verify-only` reports retired contexts in classic protection,
 a repository administrator must remove only the contexts the blocker names,
 keeping all other classic requirements, then rerun `--verify-only`:
