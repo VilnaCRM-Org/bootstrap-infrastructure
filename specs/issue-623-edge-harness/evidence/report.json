@@ -2,10 +2,11 @@
   "schema_version": 1,
   "edge_verdict": "pass",
   "metadata": {
-    "commit_sha": "2524e8ca45e1af3cabebc66e026afd099258cf09",
+    "commit_sha": "330f1ebfcc8799a7890d52c9b34b7a36c33a2c80",
     "dirty": false,
-    "started_at": "2026-12-17T01:39:30+00:00",
-    "finished_at": "2026-12-17T01:46:41+00:00"
+    "run_url": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/49956490726",
+    "started_at": "2026-12-17T02:07:10+00:00",
+    "finished_at": "2026-12-17T02:10:26+00:00"
   },
   "versions": {
     "pins": {
@@ -85,8 +86,8 @@
     "tools": {
       "k3d": "v5.9.0",
       "k3d_sha256": "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0",
-      "kubectl": "v1.37.3",
-      "helm": "v4.3.2+g8346aaa"
+      "kubectl": "v1.32.13",
+      "helm": "v4.3.3+gcd79a89"
     }
   },
   "image_digests": {
@@ -112,16 +113,13 @@
       "blocking": false,
       "status": "PASS",
       "evidence": [
-        "helm: v4.3.2+g8346aaa",
+        "helm: v4.3.3+gcd79a89",
         "k3d: v5.9.0",
         "k3d_sha256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0",
-        "kubectl: v1.37.3",
+        "kubectl: v1.32.13",
         "cleanup: cluster deleted"
       ],
-      "findings": [
-        "client tool version differs from pin: kubectl v1.37.3 (pin v1.32.13)",
-        "client tool version differs from pin: helm v4.3.2+g8346aaa (pin v4.3.3)"
-      ],
+      "findings": [],
       "informs": "all"
     },
     {
@@ -130,8 +128,8 @@
       "blocking": true,
       "status": "PASS",
       "evidence": [
-        "weight 25: PASS (v2=58 of 200, accepted 32..68)",
-        "weight 50: PASS (v2=117 of 200, accepted 79..121)",
+        "weight 25: PASS (v2=61 of 200, accepted 32..68)",
+        "weight 50: PASS (v2=96 of 200, accepted 79..121)",
         "weight 100: PASS (v2=200 of 200, accepted 200..200)",
         "after promotion: PASS (v2=200 of 200, accepted 200..200)",
         "abort: PASS (v2=200 of 200; v3=0 after abort)"
@@ -207,8 +205,8 @@
         "host with port: PASS (HTTP 200)",
         "HEAD: PASS (HTTP 200)",
         "allowedRoutes: PASS (accepted=False hijacked=0 errors=0 website=20 of 20)",
-        "website weight 25: PASS (v2=50 of 200, accepted 32..68)",
-        "website weight 50: PASS (v2=93 of 200, accepted 79..121)",
+        "website weight 25: PASS (v2=44 of 200, accepted 32..68)",
+        "website weight 50: PASS (v2=105 of 200, accepted 79..121)",
         "website weight 100: PASS (v2=200 of 200, accepted 200..200)",
         "website after promotion: PASS (v2=200 of 200, accepted 200..200)"
       ],
@@ -221,7 +219,7 @@
       "blocking": false,
       "status": "PASS",
       "evidence": [
-        "proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Type: application/json\\nDate: Thu, 17 Dec 2026 01:45:22 GMT\\nContent-Length: 250\\nconnection: close\\n\\n{\"hostname\":\"apps-54f7684c56-46fc7\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.18\",\"fe80')",
+        "proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Type: application/json\\nDate: Thu, 17 Dec 2026 02:09:07 GMT\\nContent-Length: 250\\nconnection: close\\n\\n{\"hostname\":\"apps-54f7684c56-tmjdf\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.19\",\"fe80')",
         "strict without header: PASS (error: exit 56)"
       ],
       "findings": [],
@@ -305,7 +303,7 @@
       "blocking": false,
       "status": "FINDING",
       "evidence": [
-        "rotation: PASS (before 8a408398441cea70 after 83f81c3fa55e631e)",
+        "rotation: PASS (before 13505ea2347947fa after b2ccc19ed81f4b6b)",
         "malformed: FINDING (listener drops invalid certificate; previous certificate not kept; after malformed: tls_error: exit 35, fingerprint none; https listener: Accepted=True (Accepted), Conflicted=False (NoConflicts), Programmed=False (Invalid), ResolvedRefs=False (InvalidCertificateRef))",
         "hostname: PASS (certificate SAN covers www.edge-spike.test)"
       ],
