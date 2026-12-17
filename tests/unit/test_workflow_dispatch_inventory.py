@@ -519,6 +519,10 @@ def test_bracket_input_access_in_run_is_flagged(
         {"run": "echo ${{ github.event['pull_request'].number }}"},
         {"run": "echo ${{ format('{0}', github.sha) }} inputs"},
         {"run": "echo ${{ github.sha"},
+        {"run": "echo ${{ env.inputs }}"},
+        {"run": "echo ${{ steps.prep.outputs.inputs }}"},
+        {"run": "echo ${{ matrix.inputs-list }}"},
+        {"run": "echo ${{ env['inputs'] }}"},
     ],
 )
 def test_env_and_unrelated_expressions_are_accepted(
@@ -758,6 +762,25 @@ def test_baseline_for_root_workflow_does_not_exempt_same_named_extra(
     assert code == 0  # nosec B101
 
 
+def test_baseline_for_root_workflow_does_not_exempt_repo_root_extra(
+    inventory: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A repo-root extra file is ./name, so a bare baseline entry misses it."""
+    monkeypatch.setattr(inventory, "ROOT_DIR", tmp_path)
+    directory = write_workflows(tmp_path, same=STAGED_INPUT_RUN)
+    staged = tmp_path / "same.yml"
+    staged.write_text(STAGED_INPUT_RUN, encoding="utf-8")
+    baseline = tmp_path / "baseline.txt"
+    baseline.write_text("same.yml:build\n", encoding="utf-8")
+    args = ["--check", "--workflows-dir", str(directory), "--baseline"]
+    code = inventory.main([*args, str(baseline), "--extra-workflow", str(staged)])
+    assert code == 1  # nosec B101
+    assert "./same.yml:build: inputs interpolated" in capsys.readouterr().err  # nosec B101
+
+
 def test_workflow_identity_forms(
     inventory: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -769,5 +792,6 @@ def test_workflow_identity_forms(
     ident = inventory.workflow_identity
     assert ident(directory / "a.yml", directory) == "a.yml"  # nosec B101
     assert ident(root / "t" / "a.yml", directory) == "t/a.yml"  # nosec B101
+    assert ident(root / "a.yml", directory) == "./a.yml"  # nosec B101
     outside = tmp_path / "out" / "a.yml"
     assert ident(outside, directory) == outside.resolve().as_posix()  # nosec B101

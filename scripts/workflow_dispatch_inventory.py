@@ -26,8 +26,11 @@ RERUN_CONDITION = re.compile(
     r"github\.event_name\s*!=\s*(['\"])workflow_dispatch\1\s*\|\|\s*"
     r"github\.triggering_actor\s*==\s*github\.actor"
 )
-INPUT_REFERENCE = re.compile(r"\binputs\b", re.IGNORECASE)
-INPUT_BRACKET = re.compile(r"\[\s*'inputs'\s*\]", re.IGNORECASE)
+# The inputs context itself (not a property such as env.inputs), or github.event.inputs.
+INPUT_REFERENCE = re.compile(
+    r"(?<![\w.\-\]])inputs\b|\bgithub\s*\.\s*event\s*\.\s*inputs\b", re.IGNORECASE
+)
+INPUT_BRACKET = re.compile(r"\bgithub\s*\.\s*event\s*\[\s*'inputs'\s*\]", re.IGNORECASE)
 STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
 QUOTES = "'\""
@@ -244,9 +247,11 @@ def workflow_identity(path: Path, workflows_dir: Path) -> str:
     if resolved.parent == workflows_dir.resolve():
         return path.name
     try:
-        return resolved.relative_to(ROOT_DIR.resolve()).as_posix()
+        relative = resolved.relative_to(ROOT_DIR.resolve()).as_posix()
     except ValueError:
         return resolved.as_posix()
+    # A repo-root file gets "./" so it never collides with a workflows-dir name.
+    return relative if "/" in relative else f"./{relative}"
 
 
 def load_baseline(path: Path) -> set[str]:

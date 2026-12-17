@@ -115,7 +115,7 @@ The inventory script flags `${{ inputs.` and `${{ github.event.inputs.`
 inside any `run:` value of a workflow that declares such inputs, and `--check`
 fails on them. Known exceptions can be listed as `workflow.yml:job` lines (files in
 `.github/workflows/`) or `repo/relative/path.yml:job` lines (staged
-`--extra-workflow` files) in
+`--extra-workflow` files; a file at the repository root is `./name.yml:job`) in
 `.github/dispatch-input-run-baseline.txt`; they are reported as warnings
 instead of failures, and stale entries fail the check. The baseline is
 currently empty: no existing workflow violates the rule.
