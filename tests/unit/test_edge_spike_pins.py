@@ -211,9 +211,7 @@ def test_parameters_ref_is_refused_at_render_time(tmp_path):
     assert_no_parameters_ref({"kind": "AgentgatewayParameters"}, "f")
     assert_no_parameters_ref({"kind": "Gateway", "spec": "not-a-mapping"}, "f")
     assert_no_parameters_ref({"kind": "Gateway", "spec": {}}, "f")
-    assert_no_parameters_ref(
-        {"kind": "Gateway", "spec": {"infrastructure": {}}}, "f"
-    )
+    assert_no_parameters_ref({"kind": "Gateway", "spec": {"infrastructure": {}}}, "f")
 
 
 def test_rewritten_gateway_passes_the_parameters_ref_guard():
@@ -287,14 +285,6 @@ def test_plugin_configmap_and_rollout_steps_use_the_pins():
         "apps",
         "website",
     ]
-    params = render_file(
-        HARNESS_ROOT / "manifests" / "80-gateway-params.yaml", pins, None
-    )
-    replicas = {
-        doc["metadata"]["name"]: doc["spec"]["deployment"]["spec"]["replicas"]
-        for doc in params.documents
-    }
-    assert replicas["edge-hostport"] == 1 and replicas["edge-clusterip"] == 2
     rollout = render_file(HARNESS_ROOT / "manifests" / "60-rollout.yaml", pins, None)
     for document in rollout.documents:
         steps = document["spec"]["strategy"]["canary"]["steps"]
@@ -316,10 +306,6 @@ def _pod_specs(documents):
             yield document["spec"]
         elif kind in ("Deployment", "Rollout"):
             yield document["spec"]["template"]["spec"]
-        elif kind == "AgentgatewayParameters":
-            template = document["spec"]["deployment"]["spec"].get("template")
-            if template is not None:
-                yield template["spec"]
 
 
 def test_every_container_limit_sets_cpu_and_memory():

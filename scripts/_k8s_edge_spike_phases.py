@@ -25,6 +25,7 @@ from _k8s_edge_spike_cluster import (
     edge_deployment,
     edge_host_ports,
     edge_service,
+    helm_edge,
     netpol_controller_state,
     node_address,
     pending_edge_pods,
@@ -63,13 +64,16 @@ from _k8s_edge_spike_verdicts import (
     ExpectedShape,
     ExposureShape,
     HeaderCase,
+    Headers,
     Outcome,
     ProxyObservation,
     RotationEvidence,
     WeightSample,
     evaluate_abort,
+    evaluate_alias_case,
     evaluate_backend_netpol,
     evaluate_exposure,
+    evaluate_forged_source_blocked,
     evaluate_header_case,
     evaluate_hijack,
     evaluate_netpol,
@@ -103,6 +107,12 @@ FORGED = (
     ("Forwarded", "for=198.51.100.3"),
     ("FORWARDED", 'for="[2001:db8::bad]"'),
 )
+ALIAS_SENT = {"X_Real_IP": "198.51.100.7", "X_Forwarded_For": "198.51.100.8"}
+ALIAS_CASE = HeaderCase(
+    "forged alias headers", "203.0.113.21", tuple(ALIAS_SENT.items())
+)
+BACKEND_DIRECT_URL = "http://apps-stable.apps.svc.cluster.local/api"
+H4_CASE4_SOURCE = "203.0.113.23"
 HEADER_CASES = {
     "H3": (
         HeaderCase("IPv4", "203.0.113.10"),
@@ -114,6 +124,7 @@ HEADER_CASES = {
     "H4": (
         HeaderCase("forged with CF-Connecting-IP", "203.0.113.20", FORGED),
         HeaderCase("forged without CF-Connecting-IP", None, FORGED),
+        ALIAS_CASE,
     ),
 }
 WEBSITE_CHECKS = (
@@ -126,13 +137,11 @@ WEBSITE_CHECKS = (
     ("HEAD", WWW_HOST, "/", True, 200, False),
 )
 STEPS = ((1, 25), (3, 50), (5, 100))
-CLUSTERIP = "edge-clusterip"
-LOADBALANCER = "edge-loadbalancer"
+BASE_SHAPE = ExpectedShape("ClusterIP", None, svclb=False)
 SWITCH_SHAPES = {
-    CLUSTERIP: ExpectedShape("ClusterIP", None, svclb=False),
-    LOADBALANCER: ExpectedShape("LoadBalancer", "Cluster", svclb=True),
-    "edge-lb-local": ExpectedShape("LoadBalancer", "Local", svclb=True),
-    "edge-hostport": ExpectedShape(
+    "loadbalancer": ExpectedShape("LoadBalancer", "Cluster", svclb=True),
+    "lb-local": ExpectedShape("LoadBalancer", "Local", svclb=True),
+    "hostport": ExpectedShape(
         "ClusterIP", None, svclb=False, host_ports=frozenset({80, 443})
     ),
 }
@@ -168,6 +177,7 @@ class PhaseState:
 
     edge: str
     certs: Certs
+    peer_ip: str
 
 
 Phase = Callable[[Harness, PhaseState], dict[str, CriterionResult]]
@@ -240,27 +250,64 @@ def request_headers(case: HeaderCase) -> list[tuple[str, str]]:
     return source + list(case.forged)
 
 
-def header_case_result(h: Harness, state: PhaseState, case: HeaderCase) -> CaseResult:
-    """Send one header case and evaluate the echo."""
+def alias_control_echo(h: Harness) -> Headers | None:
+    """Direct positive control: aliases sent straight to apps-stable, no edge.
+
+    This runs before any backend policy exists, so it proves whether the
+    echo backend shows underscore headers at all.
+    """
+    headers = list(ALIAS_SENT.items())
+    outcome = http_probe(h, ATTACKER, BACKEND_DIRECT_URL, headers=headers)
+    if not outcome.http_ok:
+        return None
+    echo = parse_echo(outcome.body)
+    return echo.headers if echo is not None else None
+
+
+def header_case_result(
+    h: Harness, state: PhaseState, case: HeaderCase, control: Headers | None
+) -> CaseResult:
+    """Send one header case through the edge and evaluate the echo."""
     echo = echo_probe(h, TUNNEL, apps_url(state), APPS_HOST, request_headers(case))
-    return evaluate_header_case(case, echo.headers if echo is not None else None)
+    observed = echo.headers if echo is not None else None
+    if case is ALIAS_CASE:
+        return evaluate_alias_case(observed, control, ALIAS_SENT)
+    return evaluate_header_case(case, observed, state.peer_ip)
 
 
 def phase_headers(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H3 trusted client address and H4 forged headers."""
+    """H3 trusted client address and H4 forged headers.
+
+    The alias positive control runs first, from ``other`` directly to
+    ``apps-stable``, before any backend policy exists.
+    """
+    control = alias_control_echo(h)
     return {
         criterion: result_from_cases(
-            [header_case_result(h, state, case) for case in cases]
+            [header_case_result(h, state, case, control) for case in cases]
         )
         for criterion, cases in HEADER_CASES.items()
     }
+
+
+def phase_headers_recheck(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
+    """H4 case 5: repeat case 1 after the Rollouts, proving the filter held."""
+    case = replace(HEADER_CASES["H4"][0], name="forged after canary")
+    echo = echo_probe(h, TUNNEL, apps_url(state), APPS_HOST, request_headers(case))
+    observed = echo.headers if echo is not None else None
+    return _single("H4", [evaluate_header_case(case, observed, state.peer_ip)])
 
 
 # H5a / H13 / H5b NetworkPolicies --------------------------------------------
 
 
 def phase_netpol(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H5a three-probe NetworkPolicy evidence."""
+    """H5a three-probe NetworkPolicy evidence, plus H4 case 4.
+
+    Case 4 (a forged CF-Connecting-IP sent from ``other`` while the edge
+    NetworkPolicy is active) is meaningful only once the H5a controls (the
+    pre-policy probe and the own-namespace control) have passed.
+    """
     control_url = f"http://control.{ATTACKER}.svc.cluster.local/api"
     pre_edge = http_probe(h, ATTACKER, apps_url(state), host=APPS_HOST)
     apply_manifest(h, "50-networkpolicy.yaml")
@@ -268,11 +315,20 @@ def phase_netpol(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
     post_control = http_probe(h, ATTACKER, control_url)
     post_edge = http_probe(h, ATTACKER, apps_url(state), host=APPS_HOST)
     tunnel = http_probe(h, TUNNEL, apps_url(state), host=APPS_HOST)
-    result = result_from_cases(
+    forged = http_probe(
+        h,
+        ATTACKER,
+        apps_url(state),
+        host=APPS_HOST,
+        headers=[("CF-Connecting-IP", H4_CASE4_SOURCE)],
+    )
+    h5a = result_from_cases(
         [evaluate_netpol(pre_edge, post_control, post_edge, tunnel)]
     )
-    result.evidence.append(netpol_controller_state(h))
-    return {"H5a": result}
+    h5a.evidence.append(netpol_controller_state(h))
+    controls_ok = pre_edge.http_ok and post_control.http_ok
+    h4 = result_from_cases([evaluate_forged_source_blocked(forged, controls_ok)])
+    return {"H5a": h5a, "H4": h4}
 
 
 def phase_backend_netpol(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
@@ -426,9 +482,7 @@ def step_case(
     )
 
 
-def _guarded(
-    action: Callable[[], None], name: str, cases: list[CaseResult]
-) -> bool:
+def _guarded(action: Callable[[], None], name: str, cases: list[CaseResult]) -> bool:
     """Run ``action``; a non-signal error ends the drive early.
 
     An INCONCLUSIVE case records what was interrupted and every case already
@@ -465,8 +519,13 @@ def canary_cases(
         )
         if not _guarded(wait_action, f"weight {weight}", cases):
             return cases
-        sample = take_sample(h, state, spec, weight, canary_route_weight(h, spec))
-        cases.append(step_case(h, sample, canary, stable))
+
+        def sample_action(weight=weight) -> None:
+            sample = take_sample(h, state, spec, weight, canary_route_weight(h, spec))
+            cases.append(step_case(h, sample, canary, stable))
+
+        if not _guarded(sample_action, f"weight {weight}", cases):
+            return cases
         promote_action = functools.partial(promote, h, spec)
         if not _guarded(promote_action, next_name, cases):
             return cases
@@ -741,35 +800,6 @@ def phase_proxy(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
 # H9 / H10 exposure ------------------------------------------------------------------
 
 
-def patch_parameters(h: Harness, name: str) -> bool:
-    """Point the Gateway at another AgentgatewayParameters; False if refused."""
-    ref = {"group": "agentgateway.dev", "kind": "AgentgatewayParameters", "name": name}
-    patch = json.dumps({"spec": {"infrastructure": {"parametersRef": ref}}})
-    patched = h.kubectl(
-        "-n",
-        EDGE_NAMESPACE,
-        "patch",
-        "gateway",
-        "edge",
-        "--type=merge",
-        "-p",
-        patch,
-        check=False,
-    ).ok
-    if not patched:
-        return False
-    h.sleep(SETTLE_SECONDS * 2)
-    return h.kubectl(
-        "-n",
-        EDGE_NAMESPACE,
-        "wait",
-        "--for=condition=Programmed",
-        "gateway/edge",
-        "--timeout=180s",
-        check=False,
-    ).ok
-
-
 def settle_edge(h: Harness) -> bool:
     """Wait for the edge Deployment rollout and for no Pending proxy pods."""
     name = edge_deployment(h)["metadata"]["name"]
@@ -813,12 +843,17 @@ def observe_shape(h: Harness, rollout_ok: bool) -> ExposureShape:
     )
 
 
-def set_parameters(h: Harness, name: str) -> ExposureShape | None:
-    """Switch the Gateway parameters, settle and observe; None when refused."""
-    if not patch_parameters(h, name):
+def set_exposure(h: Harness, overlay: str | None) -> ExposureShape | None:
+    """Switch exposure through Helm, settle and observe; None when refused.
+
+    ``overlay=None`` is the base values (ClusterIP). ``--reset-values`` keeps
+    every state equal to base plus exactly one overlay.
+    """
+    if not helm_edge(h, overlay):
         return None
     rollout_ok = settle_edge(h)
-    wait_svclb(h, SWITCH_SHAPES[name])
+    expected = BASE_SHAPE if overlay is None else SWITCH_SHAPES[overlay]
+    wait_svclb(h, expected)
     return observe_shape(h, rollout_ok)
 
 
@@ -829,13 +864,13 @@ def node_probes(h: Harness, node: str) -> list[Outcome]:
     return [http, tls]
 
 
-def switch_case(h: Harness, node: str, label: str, parameters: str) -> CaseResult:
-    """One H10 client switch, isolated: back to ClusterIP first, then switch."""
-    set_parameters(h, CLUSTERIP)
-    shape = set_parameters(h, parameters)
+def switch_case(h: Harness, node: str, label: str, overlay: str) -> CaseResult:
+    """One H10 client switch, isolated: back to base first, then switch."""
+    set_exposure(h, None)
+    shape = set_exposure(h, overlay)
     if shape is None:
         return switch_result(label, False, [])
-    problems = shape_problems(shape, SWITCH_SHAPES[parameters])
+    problems = shape_problems(shape, SWITCH_SHAPES[overlay])
     probes = [] if problems else node_probes(h, node)
     result = switch_result(label, True, probes, problems)
     return replace(result, detail=f"{result.detail}; {shape.describe()}")
@@ -844,18 +879,18 @@ def switch_case(h: Harness, node: str, label: str, parameters: str) -> CaseResul
 def exposure_case(
     h: Harness, node: str
 ) -> tuple[CaseResult, ExposureShape | None, ExposureShape | None]:
-    """H9: ClusterIP gives no answer on the node; the LoadBalancer control does."""
-    closed_shape = set_parameters(h, CLUSTERIP)
+    """H9: no answer on the node for base ClusterIP; the LoadBalancer control does."""
+    closed_shape = set_exposure(h, None)
     closed = node_probes(h, node)
-    control_shape = set_parameters(h, LOADBALANCER)
+    control_shape = set_exposure(h, "loadbalancer")
     control = node_probes(h, node) if control_shape is not None else []
     problems = (
-        ["ClusterIP parameters not applied"]
+        ["base values not applied"]
         if closed_shape is None
-        else shape_problems(closed_shape, SWITCH_SHAPES[CLUSTERIP])
+        else shape_problems(closed_shape, BASE_SHAPE)
     )
     if control_shape is not None:
-        control_problems = shape_problems(control_shape, SWITCH_SHAPES[LOADBALANCER])
+        control_problems = shape_problems(control_shape, SWITCH_SHAPES["loadbalancer"])
         problems += [f"control {item}" for item in control_problems]
     case = evaluate_exposure("ClusterIP", closed, control, problems)
     return case, closed_shape, control_shape
@@ -881,21 +916,22 @@ def phase_h10(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
     """
     node = node_address(h)
     switches = [
-        switch_case(h, node, "hostPort", "edge-hostport"),
-        switch_case(h, node, "ServiceLB externalTrafficPolicy Local", "edge-lb-local"),
+        switch_case(h, node, "hostPort", "hostport"),
+        switch_case(h, node, "ServiceLB externalTrafficPolicy Local", "lb-local"),
     ]
-    set_parameters(h, CLUSTERIP)
+    set_exposure(h, None)
     return {"H10": result_from_cases(switches)}
 
 
 PHASES: tuple[tuple[tuple[str, ...], Phase], ...] = (
     (("H6",), phase_website),
     (("H3", "H4"), phase_headers),
-    (("H5a",), phase_netpol),
+    (("H5a", "H4"), phase_netpol),
     (("H13",), phase_backend_netpol),
     (("H5b",), phase_bypass),
     (("H2",), phase_apps_weights),
     (("H6",), phase_website_weights),
+    (("H4",), phase_headers_recheck),
     (("H11",), phase_restart),
     (("H12",), phase_tls),
     (("H7c",), phase_passthrough),

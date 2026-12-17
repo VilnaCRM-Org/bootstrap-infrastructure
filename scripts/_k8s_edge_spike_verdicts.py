@@ -24,9 +24,7 @@ CLIENT_HEADERS = ("x-real-ip", "x-forwarded-for", "forwarded", "cf-connecting-ip
 FINDING_NOT_VALIDATED = (
     "edge does not validate CF-Connecting-IP; Cloudflare guarantees a single IP"
 )
-FINDING_XFF_PEER = "XFF carries the peer"
-FINDING_FORWARDED_PEER = "Forwarded carries the peer"
-FINDING_CF_FORWARDED = "edge forwards CF-Connecting-IP to the backend"
+FINDING_PEER_MISMATCH = "peer address at the backend is not the stand-in pod IP"
 FINDING_NETPOL_ONLY = "NetworkPolicy is the only trust boundary"
 FINDING_CERT_DROPPED = (
     "listener drops invalid certificate; previous certificate not kept"
@@ -215,69 +213,152 @@ def forged_markers(value: str) -> list[str]:
     return addresses or [value]
 
 
-def forged_leaks(case: HeaderCase, observed: Headers) -> list[str]:
-    """Header values at the backend that carry any forged address."""
-    markers = [
-        marker for _name, value in case.forged for marker in forged_markers(value)
-    ]
+def normalize_header_name(name: str) -> str:
+    """Case-insensitive header name with underscores treated as hyphens."""
+    return name.lower().replace("_", "-")
+
+
+def forged_leaks(forged: Sequence[tuple[str, str]], observed: Headers) -> list[str]:
+    """Header values at the backend that carry any forged address.
+
+    Header names are compared after normalisation, so an alias spelling such
+    as ``X_Real_IP`` is checked against the same canonical name as
+    ``X-Real-IP``.
+    """
+    markers = [marker for _name, value in forged for marker in forged_markers(value)]
     return sorted(
         f"{header}={seen}"
-        for header in CLIENT_HEADERS
-        for seen in observed.get(header, ())
+        for header, values in observed.items()
+        if normalize_header_name(header) in CLIENT_HEADERS
+        for seen in values
         if any(marker in seen for marker in markers)
     )
 
 
-def _real_ip_status(case: HeaderCase, real: list[str]) -> tuple[str, str]:
+def _peer_finding(observed: Headers, peer_ip: str) -> tuple[str, ...]:
+    """Record a finding whenever X-Real-IP is not exactly the stand-in peer.
+
+    X-Real-IP and XFF are never trusted under the contract, so a mismatch is
+    recorded but never changes the case status.
+    """
+    real = list(observed.get("x-real-ip", ()))
+    return () if real == [peer_ip] else (FINDING_PEER_MISMATCH,)
+
+
+def _cf_status(case: HeaderCase, observed: Headers) -> tuple[str, str, tuple[str, ...]]:
+    """CF-Connecting-IP and Forwarded rules of the header contract.
+
+    ``Forwarded`` must never reach the backend. CF-Connecting-IP must equal
+    the value sent, or be absent when none was sent; the edge never creates
+    or drops it. A malformed value that passes through unchanged is a
+    non-blocking finding, never a failure.
+    """
+    if observed.get("forwarded"):
+        return FAIL, "Forwarded present at the backend", ()
+    seen = list(observed.get("cf-connecting-ip", ()))
     source = case.cf_connecting_ip
     if source is None:
-        if real:
-            return FAIL, f"X-Real-IP {real} set without CF-Connecting-IP"
-        return PASS, "X-Real-IP unset"
-    if real == [source]:
-        return PASS, "X-Real-IP equals CF-Connecting-IP"
-    if not real and not is_single_ip(source):
-        return PASS, "malformed CF-Connecting-IP was not copied"
-    return FAIL, f"X-Real-IP {real}, expected [{source!r}]"
+        if seen:
+            return FAIL, f"CF-Connecting-IP {seen} created without a client value", ()
+        return PASS, "no CF-Connecting-IP, no Forwarded", ()
+    if seen != [source]:
+        return FAIL, f"CF-Connecting-IP {seen}, expected [{source!r}]", ()
+    finding = () if is_single_ip(source) else (FINDING_NOT_VALIDATED,)
+    return PASS, "CF-Connecting-IP unchanged", finding
 
 
-def _header_findings(
-    case: HeaderCase, observed: Headers, real: list[str]
-) -> tuple[str, ...]:
-    findings: list[str] = []
-    source = case.cf_connecting_ip
-    if source is not None and not is_single_ip(source) and real == [source]:
-        findings.append(FINDING_NOT_VALIDATED)
-    if observed.get("x-forwarded-for"):
-        findings.append(FINDING_XFF_PEER)
-    if observed.get("forwarded"):
-        findings.append(FINDING_FORWARDED_PEER)
-    if observed.get("cf-connecting-ip"):
-        findings.append(FINDING_CF_FORWARDED)
-    return tuple(findings)
+def evaluate_header_case(
+    case: HeaderCase, observed: Headers | None, peer_ip: str
+) -> CaseResult:
+    """Apply the PRD header contract to what the echo backend saw.
 
-
-def evaluate_header_case(case: HeaderCase, observed: Headers | None) -> CaseResult:
-    """Apply the PRD header contract to what the echo backend saw."""
+    Used for H3 and H4 cases 1, 2 and 5: a leak of any forged value fails the
+    case outright; otherwise the CF-Connecting-IP/Forwarded rule decides the
+    status and the peer check is recorded as a finding that never changes it.
+    """
     if observed is None:
         return CaseResult(case.name, INCONCLUSIVE, "no echo response")
-    leaks = forged_leaks(case, observed)
+    leaks = forged_leaks(case.forged, observed)
     if leaks:
         return CaseResult(case.name, FAIL, f"forged value reached backend: {leaks}")
-    real = list(observed.get("x-real-ip", ()))
-    status, detail = _real_ip_status(case, real)
-    return CaseResult(case.name, status, detail, _header_findings(case, observed, real))
+    status, detail, findings = _cf_status(case, observed)
+    return CaseResult(
+        case.name, status, detail, findings + _peer_finding(observed, peer_ip)
+    )
+
+
+def _arrived_aliases(
+    control: Headers, sent: Mapping[str, str]
+) -> tuple[list[str], list[str]]:
+    """Alias names from ``sent`` that arrived in the control echo with their marker."""
+    arrived: list[str] = []
+    missing: list[str] = []
+    for name, marker in sent.items():
+        normalized = normalize_header_name(name)
+        values = [
+            value
+            for header, header_values in control.items()
+            for value in header_values
+            if normalize_header_name(header) == normalized
+        ]
+        (arrived if marker in values else missing).append(name)
+    return arrived, missing
+
+
+def evaluate_alias_case(
+    observed: Headers | None, control: Headers | None, sent: Mapping[str, str]
+) -> CaseResult:
+    """H4 case 3: alias headers stripped at the edge, demonstrable direct.
+
+    The positive control sends the same aliases directly, no edge involved.
+    A leak through the edge always fails the case; otherwise it is PASS only
+    when every alias arrived in the control, and a FINDING (never PASS) when
+    only some or none did.
+    """
+    name = "forged alias headers"
+    if observed is None:
+        return CaseResult(name, INCONCLUSIVE, "no echo response")
+    leaks = forged_leaks(list(sent.items()), observed)
+    if leaks:
+        return CaseResult(name, FAIL, f"forged value reached backend: {leaks}")
+    if control is None:
+        return CaseResult(name, INCONCLUSIVE, "no control echo")
+    _arrived, missing = _arrived_aliases(control, sent)
+    if missing:
+        detail = f"alias headers not demonstrable: {sorted(missing)}"
+        return CaseResult(name, FINDING, detail, (detail,))
+    return CaseResult(name, PASS, "every alias header arrived in the direct control")
+
+
+def evaluate_forged_source_blocked(main: Outcome, controls_ok: bool) -> CaseResult:
+    """H4 case 4: a forged CF-Connecting-IP from other must be blocked, not answered.
+
+    PASS needs both a block (refused or timeout) and the H5a controls to have
+    passed; any HTTP answer is a FAIL regardless of the controls.
+    """
+    name = "forged CF-Connecting-IP from other"
+    if main.kind == "ok":
+        return CaseResult(name, FAIL, f"answered: {main.describe()}")
+    if not controls_ok:
+        detail = f"H5a controls did not pass; {main.describe()}"
+        return CaseResult(name, INCONCLUSIVE, detail)
+    if main.kind in BLOCKED_KINDS:
+        return CaseResult(name, PASS, main.describe())
+    return CaseResult(name, INCONCLUSIVE, main.describe())
 
 
 def evaluate_netpol_bypass(forged_source: str, observed: Headers | None) -> CaseResult:
     """H5b: without the NetworkPolicy, is a forged CF-Connecting-IP trusted?"""
     if observed is None:
         return CaseResult("H5b", INCONCLUSIVE, "no echo response")
-    if list(observed.get("x-real-ip", ())) == [forged_source]:
+    if list(observed.get("cf-connecting-ip", ())) == [forged_source]:
         return CaseResult(
-            "H5b", FINDING, "forged CF-Connecting-IP copied", (FINDING_NETPOL_ONLY,)
+            "H5b",
+            FINDING,
+            "forged CF-Connecting-IP reached the backend",
+            (FINDING_NETPOL_ONLY,),
         )
-    return CaseResult("H5b", PASS, "edge ignored CF-Connecting-IP from other")
+    return CaseResult("H5b", PASS, "edge did not forward CF-Connecting-IP from other")
 
 
 def _probes(labelled: Sequence[tuple[str, Outcome]]) -> str:

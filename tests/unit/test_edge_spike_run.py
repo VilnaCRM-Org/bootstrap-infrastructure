@@ -144,7 +144,9 @@ def test_full_run_passes_writes_report_and_deletes_cluster(tmp_path):
 
 def test_every_argv_of_a_full_run_passes_the_runner_allowlist(tmp_path):
     world = World(tmp_path)
-    world.sim.overrides.append((has("patch", "gateway"), (1, "", "invalid")))
+    world.sim.overrides.append(
+        (lambda argv: argv.count("--values") > 1, (1, "", "invalid"))
+    )
     run_module.execute(options(tmp_path, replace=True), world.deps)
     (tmp_path / "second").mkdir()
     full = World(tmp_path / "second", existing=True)
@@ -377,6 +379,37 @@ def test_strict_tools_mismatch_stops_before_cluster_creation(tmp_path):
     assert document["criteria"][0]["status"] == FAIL
 
 
+def test_interrupt_after_phase_headers_folds_h4_inconclusive_not_pass(tmp_path):
+    """The H4 completeness check runs after execute_cluster, on every path.
+
+    An interrupted run that measured only H4 cases 1 to 3 (phase_headers)
+    must not show H4 PASS: the missing case 4 and case 5 names fold
+    INCONCLUSIVE in, even though every measured case was PASS.
+    """
+    world = World(tmp_path, signals=SignalGuard)
+
+    def terminate(_argv, _input):
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 0, "", ""
+
+    def at_phase_netpol_start(argv):
+        return (
+            "exec" in argv and "other" in argv and "apps-stable" not in " ".join(argv)
+        )
+
+    world.sim.overrides.append((at_phase_netpol_start, terminate))
+    document, code = run_module.execute(options(tmp_path), world.deps)
+    assert code == 128 + signal.SIGTERM
+    h4 = next(row for row in document["criteria"] if row["id"] == "H4")
+    assert h4["status"] == INCONCLUSIVE
+    evidence = " ".join(h4["evidence"])
+    assert "forged with CF-Connecting-IP: PASS" in evidence
+    assert "forged without CF-Connecting-IP: PASS" in evidence
+    assert "forged alias headers: PASS" in evidence
+    assert "missing case: forged CF-Connecting-IP from other" in evidence
+    assert "missing case: forged after canary" in evidence
+
+
 def test_a_failing_phase_is_inconclusive_and_the_run_continues(tmp_path):
     world = World(tmp_path)
     world.sim.overrides.append(
@@ -398,24 +431,14 @@ def test_h10_failure_does_not_erase_an_already_computed_h9_fail(tmp_path):
     )
     calls = {"n": 0}
 
-    def fail_second_clusterip_patch(argv, _input_text):
+    def fail_fourth_upgrade(argv, _input_text):
         calls["n"] += 1
-        if calls["n"] == 2:  # the first patch inside H10, an H10-boundary error
+        # 1: install, 2-3: H9 (base, loadbalancer), 4: H10's first reset to base.
+        if calls["n"] == 4:
             raise RuntimeError("apiserver unreachable")
-        rest = list(argv[5:])
-        index = rest.index("-n")
-        namespace = rest[index + 1]
-        del rest[index : index + 2]
-        return world.sim.patch(namespace, rest)
+        return world.sim.helm(list(argv[5:]))
 
-    world.sim.overrides.append(
-        (
-            lambda argv: "patch" in argv
-            and "gateway" in argv
-            and '"edge-clusterip"' in " ".join(argv),
-            fail_second_clusterip_patch,
-        )
-    )
+    world.sim.overrides.append((has("upgrade"), fail_fourth_upgrade))
     document, code = run_module.execute(options(tmp_path), world.deps)
     result = statuses(document)
     assert code == 0

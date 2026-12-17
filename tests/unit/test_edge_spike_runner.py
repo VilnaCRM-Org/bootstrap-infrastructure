@@ -580,9 +580,7 @@ def test_install_traefik_calls_in_order(tmp_path):
     upgrade = next(argv for argv in runner.argvs() if "upgrade" in argv)
     assert upgrade[upgrade.index("--namespace") + 1] == "edge"
     assert upgrade[-4:] == ["--reset-values", "--wait", "--timeout", "5m"]
-    wait = next(
-        argv for argv in runner.argvs() if "gatewayclass/traefik" in argv
-    )
+    wait = next(argv for argv in runner.argvs() if "gatewayclass/traefik" in argv)
     assert "--for=condition=Accepted" in wait
 
 
@@ -705,9 +703,9 @@ def test_exposure_helpers_read_svclb_and_pending_pods(tmp_path):
     assert cluster.svclb_pods(h) == (0, 0)
     assert cluster.pending_edge_pods(h) == 0
     assert cluster.edge_host_ports(h) == ()
-    sim.params = "edge-hostport"
+    sim.host_ports = True
     assert cluster.edge_host_ports(h) == (80, 443)
-    sim.params = "edge-loadbalancer"
+    sim.exposure_type = "LoadBalancer"
     assert cluster.svclb_pods(h) == (1, 1)
     pods = {"items": [{"status": {}}, {"status": {"conditions": [{"type": "Ready"}]}}]}
     sim.overrides.append((has("kube-system"), ok(json.dumps(pods))))

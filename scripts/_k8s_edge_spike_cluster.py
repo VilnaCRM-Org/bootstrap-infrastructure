@@ -30,7 +30,7 @@ from _k8s_edge_spike_runner import (
     kubectl_argv,
 )
 
-EDGE_SELECTOR = "app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik"
+EDGE_SELECTOR = "app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik-edge"
 EDGE_NAMESPACE = "edge"
 BASE_MANIFESTS = (
     "90-tls-fixtures.yaml",
@@ -88,10 +88,10 @@ class Harness:
         completed = self.runner.run(argv, input_text=input_text, timeout=timeout)
         return self._checked(completed, check)
 
-    def helm(self, *args: str, timeout: float = 600.0) -> Completed:
+    def helm(self, *args: str, timeout: float = 600.0, check: bool = True) -> Completed:
         """Run helm against the pinned kubeconfig and context."""
         completed = self.runner.run(helm_argv(self.target, *args), timeout=timeout)
-        return self._checked(completed, True)
+        return self._checked(completed, check)
 
     def k3d(self, *args: str, check: bool = True, timeout: float = 600.0) -> Completed:
         """Run k3d (restricted to the edge-spike cluster by the runner)."""
@@ -348,16 +348,25 @@ def pull_chart(h: Harness, key: str) -> Path:
     return archives[0]
 
 
-def install_traefik(h: Harness) -> None:
-    """Install the pinned Traefik chart with the rendered base values."""
+def helm_edge(
+    h: Harness, overlay: str | None, runtime: Mapping[str, str] | None = None
+) -> bool:
+    """One Helm upgrade: base values plus at most one overlay, ``--reset-values``.
+
+    Used for the initial install and for every exposure switch (H9, H10), so
+    every state is base plus exactly one overlay and is reproducible. The
+    chart archive is pulled and sha256-verified fresh each time, so this
+    needs no state carried over from a previous call. Returns False instead
+    of raising when Helm refuses the values.
+    """
     chart = pull_chart(h, "traefik.chart")
     values_dir = h.workdir / "values"
     values_dir.mkdir(parents=True, exist_ok=True)
     base_values = values_dir / "traefik-base.yaml"
     base_values.write_text(
-        render_values(h.root, h.pins, "traefik-base.yaml", None), encoding="utf-8"
+        render_values(h.root, h.pins, "traefik-base.yaml", runtime), encoding="utf-8"
     )
-    h.helm(
+    args = [
         "upgrade",
         "--install",
         pin_text(h.pins, "traefik.release"),
@@ -366,11 +375,22 @@ def install_traefik(h: Harness) -> None:
         pin_text(h.pins, "traefik.namespace"),
         "--values",
         str(base_values),
-        "--reset-values",
-        "--wait",
-        "--timeout",
-        "5m",
-    )
+    ]
+    if overlay is not None:
+        overlay_values = values_dir / "overlay.yaml"
+        overlay_values.write_text(
+            render_values(h.root, h.pins, f"overlays/{overlay}.yaml", runtime),
+            encoding="utf-8",
+        )
+        args += ["--values", str(overlay_values)]
+    args += ["--reset-values", "--wait", "--timeout", "5m"]
+    return h.helm(*args, check=False).ok
+
+
+def install_traefik(h: Harness) -> None:
+    """Install the pinned Traefik chart with the rendered base values."""
+    if not helm_edge(h, None):
+        raise IntegrityError("traefik: base install refused by Helm")
     gateway_class = pin_text(h.pins, "traefik.gateway_class")
     h.kubectl(
         "wait",

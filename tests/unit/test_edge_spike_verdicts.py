@@ -28,11 +28,9 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     FAIL,
     FINDING,
     FINDING_CERT_DROPPED,
-    FINDING_CF_FORWARDED,
-    FINDING_FORWARDED_PEER,
     FINDING_NETPOL_ONLY,
     FINDING_NOT_VALIDATED,
-    FINDING_XFF_PEER,
+    FINDING_PEER_MISMATCH,
     INCONCLUSIVE,
     NOT_TESTED,
     PASS,
@@ -47,8 +45,10 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     WeightSample,
     aggregate,
     evaluate_abort,
+    evaluate_alias_case,
     evaluate_backend_netpol,
     evaluate_exposure,
+    evaluate_forged_source_blocked,
     evaluate_header_case,
     evaluate_hijack,
     evaluate_netpol,
@@ -206,38 +206,74 @@ def headers(**values):
     return {key.replace("_", "-"): value for key, value in values.items()}
 
 
-def test_valid_cf_connecting_ip_ipv4_and_ipv6_become_x_real_ip():
+PEER = "10.42.0.7"
+
+
+def test_cf_connecting_ip_ipv4_and_ipv6_pass_through_unchanged():
     for source in ("203.0.113.10", "2001:db8::10"):
         case = HeaderCase("ip", source)
-        result = evaluate_header_case(case, headers(x_real_ip=[source]))
+        observed = headers(cf_connecting_ip=[source], x_real_ip=[PEER])
+        result = evaluate_header_case(case, observed, PEER)
         assert result.status == PASS and result.findings == ()
 
 
-def test_absent_cf_connecting_ip_leaves_x_real_ip_unset():
+def test_h3_missing_altered_or_two_valued_header_fails():
+    case = HeaderCase("ipv4", "203.0.113.10")
+    missing = evaluate_header_case(case, headers(x_real_ip=[PEER]), PEER)
+    assert missing.status == FAIL
+    altered = headers(cf_connecting_ip=["203.0.113.11"], x_real_ip=[PEER])
+    assert evaluate_header_case(case, altered, PEER).status == FAIL
+    duplicated = headers(
+        cf_connecting_ip=["203.0.113.10", "203.0.113.10"], x_real_ip=[PEER]
+    )
+    assert evaluate_header_case(case, duplicated, PEER).status == FAIL
+
+
+def test_absent_cf_connecting_ip_stays_absent():
     case = HeaderCase("absent", None)
-    assert evaluate_header_case(case, {}).status == PASS
-    stand_in = evaluate_header_case(case, headers(x_real_ip=["10.42.0.9"]))
-    assert stand_in.status == FAIL and "set without" in stand_in.detail
+    gone = evaluate_header_case(case, headers(x_real_ip=[PEER]), PEER)
+    assert gone.status == PASS
+    created = evaluate_header_case(
+        case, headers(cf_connecting_ip=["10.42.0.9"], x_real_ip=[PEER]), PEER
+    )
+    assert created.status == FAIL
+    assert "created without a client value" in created.detail
 
 
 @pytest.mark.parametrize(
     "source", ["not-an-ip", "203.0.113.11, 203.0.113.12", " 203.0.113.1"]
 )
-def test_malformed_cf_connecting_ip_copied_is_a_finding_not_a_failure(source):
+def test_malformed_cf_connecting_ip_unchanged_is_a_finding_not_a_failure(source):
     case = HeaderCase("malformed", source)
-    copied = evaluate_header_case(case, headers(x_real_ip=[source]))
-    assert copied.status == PASS and copied.findings == (FINDING_NOT_VALIDATED,)
-    dropped = evaluate_header_case(case, {})
-    assert dropped.status == PASS and dropped.findings == ()
-    other = evaluate_header_case(case, headers(x_real_ip=["10.42.0.9"]))
+    unchanged = evaluate_header_case(
+        case, headers(cf_connecting_ip=[source], x_real_ip=[PEER]), PEER
+    )
+    assert unchanged.status == PASS and unchanged.findings == (FINDING_NOT_VALIDATED,)
+    other = evaluate_header_case(
+        case, headers(cf_connecting_ip=["203.0.113.1"], x_real_ip=[PEER]), PEER
+    )
     assert other.status == FAIL
 
 
-def test_wrong_or_duplicated_x_real_ip_fails():
-    case = HeaderCase("ipv4", "203.0.113.10")
-    assert evaluate_header_case(case, {}).status == FAIL
-    duplicated = headers(x_real_ip=["203.0.113.10", "203.0.113.10"])
-    assert evaluate_header_case(case, duplicated).status == FAIL
+def test_forwarded_present_at_the_backend_always_fails():
+    case = HeaderCase("ip", "203.0.113.10")
+    observed = headers(
+        cf_connecting_ip=["203.0.113.10"], x_real_ip=[PEER], forwarded=["for=x"]
+    )
+    assert evaluate_header_case(case, observed, PEER).status == FAIL
+
+
+def test_peer_mismatch_is_a_finding_that_never_changes_the_status():
+    case = HeaderCase("ip", "203.0.113.10")
+    mismatched = evaluate_header_case(
+        case, headers(cf_connecting_ip=["203.0.113.10"], x_real_ip=["10.0.0.9"]), PEER
+    )
+    assert mismatched.status == PASS
+    assert mismatched.findings == (FINDING_PEER_MISMATCH,)
+    missing_real_ip = evaluate_header_case(
+        case, headers(cf_connecting_ip=["203.0.113.10"]), PEER
+    )
+    assert missing_real_ip.findings == (FINDING_PEER_MISMATCH,)
 
 
 FORGED = (
@@ -264,35 +300,27 @@ def test_forged_markers_extract_addresses():
         {"x-forwarded-for": ["10.0.0.1, 198.51.100.6"]},
         {"forwarded": ["for=[2001:db8::bad]"]},
         {"cf-connecting-ip": ["not-an-address"]},
+        {"x_real_ip": ["198.51.100.1"]},
     ],
 )
 def test_any_forged_value_reaching_the_backend_fails(leak):
     for source in ("203.0.113.20", None):
         case = HeaderCase("forged", source, FORGED)
-        result = evaluate_header_case(case, leak)
+        result = evaluate_header_case(case, leak, PEER)
         assert result.status == FAIL and "forged value reached backend" in result.detail
-        assert forged_leaks(case, leak)
+        assert forged_leaks(case.forged, leak)
 
 
-def test_forged_headers_removed_with_peer_findings():
+def test_forged_headers_stripped_leaves_only_cf_connecting_ip_and_peer():
     case = HeaderCase("forged", "203.0.113.20", FORGED)
-    observed = {
-        "x-real-ip": ["203.0.113.20"],
-        "x-forwarded-for": ["10.42.0.9"],
-        "forwarded": ["for=10.42.0.9"],
-        "cf-connecting-ip": ["203.0.113.20"],
-    }
-    result = evaluate_header_case(case, observed)
-    assert result.status == PASS
-    assert result.findings == (
-        FINDING_XFF_PEER,
-        FINDING_FORWARDED_PEER,
-        FINDING_CF_FORWARDED,
-    )
+    observed = headers(cf_connecting_ip=["203.0.113.20"], x_real_ip=[PEER])
+    result = evaluate_header_case(case, observed, PEER)
+    assert result.status == PASS and result.findings == ()
 
 
 def test_missing_echo_is_inconclusive():
-    assert evaluate_header_case(HeaderCase("x", None), None).status == INCONCLUSIVE
+    result = evaluate_header_case(HeaderCase("x", None), None, PEER)
+    assert result.status == INCONCLUSIVE
 
 
 def test_is_single_ip():
@@ -300,8 +328,70 @@ def test_is_single_ip():
     assert not is_single_ip("192.0.2.1, 192.0.2.2") and not is_single_ip("")
 
 
+ALIAS_SENT = {"X_Real_IP": "198.51.100.7", "X_Forwarded_For": "198.51.100.8"}
+
+
+def test_alias_case_leak_through_the_edge_fails():
+    observed = headers(x_real_ip=["198.51.100.7"])
+    result = evaluate_alias_case(observed, None, ALIAS_SENT)
+    assert result.status == FAIL and "forged value reached backend" in result.detail
+
+
+def test_alias_case_no_echo_is_inconclusive():
+    assert evaluate_alias_case(None, {}, ALIAS_SENT).status == INCONCLUSIVE
+
+
+def test_alias_case_control_none_is_inconclusive():
+    assert evaluate_alias_case({}, None, ALIAS_SENT).status == INCONCLUSIVE
+
+
+def test_alias_case_only_some_arriving_is_a_finding_naming_the_missing_one():
+    control = headers(x_real_ip=["198.51.100.7"])
+    result = evaluate_alias_case({}, control, ALIAS_SENT)
+    assert result.status == FINDING
+    assert "X_Forwarded_For" in result.detail
+    assert result.findings == (result.detail,)
+
+
+def test_alias_case_wrong_value_for_one_is_a_finding():
+    control = headers(x_real_ip=["198.51.100.7"], x_forwarded_for=["0.0.0.0"])
+    result = evaluate_alias_case({}, control, ALIAS_SENT)
+    assert result.status == FINDING and "X_Forwarded_For" in result.detail
+
+
+def test_alias_case_none_arriving_is_a_finding():
+    result = evaluate_alias_case({}, {}, ALIAS_SENT)
+    assert result.status == FINDING
+    assert "X_Real_IP" in result.detail and "X_Forwarded_For" in result.detail
+
+
+def test_alias_case_names_compared_case_insensitively_with_underscore_as_hyphen():
+    control = {"x-real-ip": ["198.51.100.7"], "X-Forwarded-For": ["198.51.100.8"]}
+    assert evaluate_alias_case({}, control, ALIAS_SENT).status == PASS
+
+
+def test_alias_case_all_arrive_and_no_leak_is_pass():
+    control = headers(x_real_ip=["198.51.100.7"], x_forwarded_for=["198.51.100.8"])
+    result = evaluate_alias_case({}, control, ALIAS_SENT)
+    assert result.status == PASS and result.findings == ()
+
+
+def test_forged_source_blocked_http_answer_is_fail():
+    assert evaluate_forged_source_blocked(OK, True).status == FAIL
+
+
+def test_forged_source_blocked_needs_passing_h5a_controls():
+    assert evaluate_forged_source_blocked(TIMEOUT, False).status == INCONCLUSIVE
+    assert evaluate_forged_source_blocked(REFUSED, True).status == PASS
+
+
+def test_forged_source_blocked_exec_error_is_inconclusive():
+    assert evaluate_forged_source_blocked(ERROR, True).status == INCONCLUSIVE
+
+
 def test_netpol_bypass_h5b():
-    finding = evaluate_netpol_bypass("192.0.2.66", headers(x_real_ip=["192.0.2.66"]))
+    sent = headers(cf_connecting_ip=["192.0.2.66"])
+    finding = evaluate_netpol_bypass("192.0.2.66", sent)
     assert finding.status == FINDING and finding.findings == (FINDING_NETPOL_ONLY,)
     assert evaluate_netpol_bypass("192.0.2.66", {}).status == PASS
     assert evaluate_netpol_bypass("192.0.2.66", None).status == INCONCLUSIVE

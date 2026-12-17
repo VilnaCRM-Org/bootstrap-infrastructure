@@ -38,11 +38,13 @@ from _k8s_edge_spike_cluster import (
     install_gateway_api,
     install_rollouts,
     install_traefik,
+    pod_ip,
     prepare_cluster,
     write_private,
 )
-from _k8s_edge_spike_phases import PHASES, Certs, Phase, PhaseState, make_certs
+from _k8s_edge_spike_phases import PHASES, TUNNEL, Certs, Phase, PhaseState, make_certs
 from _k8s_edge_spike_pins import load_pins, pin_text, render_all
+from _k8s_edge_spike_probes import PROBE_POD
 from _k8s_edge_spike_report import (
     CriterionResult,
     report_document,
@@ -64,6 +66,13 @@ CLEAN_TEARDOWN = (
     "no cluster left (delete found none)",
 )
 STRICT_EXIT = 2
+H4_CASE_NAMES = (
+    "forged with CF-Connecting-IP",
+    "forged without CF-Connecting-IP",
+    "forged alias headers",
+    "forged CF-Connecting-IP from other",
+    "forged after canary",
+)
 
 
 class ToolPinMismatch(RuntimeError):
@@ -157,6 +166,28 @@ def merge(
         )
 
 
+def finalise_results(results: dict[str, CriterionResult]) -> None:
+    """H4 completeness: every fixed case name must appear in its evidence.
+
+    This runs after ``execute_cluster`` returns, on every path including an
+    interrupted run, so a run that never reached every H4 case cannot show
+    H4 as PASS. A missing case folds INCONCLUSIVE into H4 with ``worst()``.
+    """
+    h4 = results.get("H4")
+    evidence = h4.evidence if h4 is not None else []
+    present = {line.split(":", 1)[0] for line in evidence}
+    missing = [name for name in H4_CASE_NAMES if name not in present]
+    if not missing:
+        return
+    missing_lines: list[str] = [f"missing case: {name}" for name in missing]
+    if h4 is None:
+        results["H4"] = CriterionResult(INCONCLUSIVE, missing_lines)
+        return
+    results["H4"] = CriterionResult(
+        worst([h4.status, INCONCLUSIVE]), h4.evidence + missing_lines, h4.findings
+    )
+
+
 def run_phase(
     h: Harness,
     state: PhaseState,
@@ -238,7 +269,7 @@ def drive(h: Harness, options: RunOptions, deps: Dependencies, run: RunState) ->
     mismatch = check_edge_image_digest(h)
     if mismatch is not None:
         run.errors.append(mismatch)
-    state = PhaseState(edge_address(h), certs)
+    state = PhaseState(edge_address(h), certs, pod_ip(h, TUNNEL, PROBE_POD))
     for criteria, phase in PHASES:
         run_phase(h, state, run.results, criteria, phase)
     run.images.update(image_digests(h))
@@ -351,6 +382,7 @@ def execute(options: RunOptions, deps: Dependencies) -> tuple[dict[str, Any], in
     started = utc_now()
     with deps.signals() as guard:
         execute_cluster(options, deps, pins, run, guard)
+        finalise_results(run.results)
         # The guard ignores SIGTERM/SIGINT from teardown until the report exists.
         run.results["H8"] = CriterionResult(PASS, ["report.json and report.md written"])
         metadata = {**options.metadata, "started_at": started, "finished_at": utc_now()}

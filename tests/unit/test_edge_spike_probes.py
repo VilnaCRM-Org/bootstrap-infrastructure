@@ -25,6 +25,7 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
 )
 from edge_spike_fakes import (  # noqa: E402
     EDGE_IP,
+    PEER_IPS,
     ClusterSim,
     FakeRunner,
     crd_document,
@@ -36,6 +37,8 @@ from edge_spike_fakes import (  # noqa: E402
     ok,
     shared_certs,
 )
+
+PEER_IP = PEER_IPS["cloudflared"]
 
 
 @pytest.fixture()
@@ -50,7 +53,7 @@ def h(sim, tmp_path):
 
 @pytest.fixture()
 def state():
-    return phases.PhaseState(EDGE_IP, shared_certs())
+    return phases.PhaseState(EDGE_IP, shared_certs(), PEER_IP)
 
 
 def explode(_argv, _input):
@@ -238,7 +241,7 @@ def test_happy_phases_pass(h, sim, state):
         "H13",
     ):
         assert set(statuses[criterion]) == {PASS}, (criterion, results[criterion])
-    assert sim.params == "edge-clusterip" and not sim.proxy
+    assert sim.exposure_type == "ClusterIP" and not sim.proxy
     assert "NetworkPolicy controller enabled" in " ".join(results["H5a"][0].evidence)
     h5a = results["H5a"][0].evidence[0]
     for probe in (
@@ -297,6 +300,16 @@ def test_missing_echo_responses_are_inconclusive(h, sim, state):
     assert phases.phase_bypass(h, state)["H5b"].status == INCONCLUSIVE
 
 
+def test_alias_control_probe_failure_is_inconclusive(h, sim, state):
+    sim.overrides.append((has(phases.BACKEND_DIRECT_URL), http("down", 503)))
+    result = phases.phase_headers(h, state)["H4"]
+    assert result.status == INCONCLUSIVE
+    assert any(
+        "forged alias headers: INCONCLUSIVE (no control echo)" in line
+        for line in result.evidence
+    )
+
+
 def test_canary_route_weight_lookup(h, sim):
     spec = phases.APPS_ROLLOUT
     assert phases.canary_route_weight(h, spec) == 0
@@ -353,6 +366,33 @@ def test_canary_cases_wait_failure_keeps_the_fail_case_and_adds_interrupted(
     assert cases[0].name == "weight 25" and cases[0].status == FAIL
     assert cases[-1].name == "weight 50" and cases[-1].status == INCONCLUSIVE
     assert "interrupted: apiserver unreachable" in cases[-1].detail
+    assert len(cases) == 2
+
+
+def test_canary_cases_sampling_failure_keeps_the_fail_case_and_adds_interrupted(
+    h, sim, state
+):
+    """The route lookup and the version sampling share the wait/promote boundary.
+
+    A ``ProbeError`` from the 50-step sampling must not crash the drive: the
+    already-measured 25 FAIL case is kept and an INCONCLUSIVE case is added
+    for the step that was interrupted.
+    """
+    route = {"spec": {"rules": [{"backendRefs": [{"name": "apps-stable"}]}]}}
+    sim.overrides.append((has("httproute/apps"), ok(json.dumps(route))))
+    calls = {"n": 0}
+
+    def fail_second_sample(argv, _input):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            return 137, "", "killed"
+        return sim.loop(argv[-1])
+
+    sim.overrides.append((has("sh"), fail_second_sample))
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    assert cases[0].name == "weight 25" and cases[0].status == FAIL
+    assert cases[-1].name == "weight 50" and cases[-1].status == INCONCLUSIVE
+    assert "interrupted: request loop failed: exit 137" in cases[-1].detail
     assert len(cases) == 2
 
 
@@ -565,14 +605,14 @@ def exposure_result(h, state):
 
 
 def test_exposure_when_switches_are_rejected(h, sim, state):
-    sim.overrides.append((has("patch", "gateway"), (1, "", "invalid")))
+    sim.overrides.append((has("upgrade"), (1, "", "invalid")))
     result = exposure_result(h, state)
     assert result["H9"].status == INCONCLUSIVE and result["H10"].status == UNSUPPORTED
 
 
-def test_set_parameters_waits_for_programmed(h, sim):
-    sim.overrides.append((has("wait", "gateway/edge"), (1, "", "timeout")))
-    assert phases.set_parameters(h, "edge-hostport") is None
+def test_set_exposure_returns_none_when_helm_refuses(h, sim):
+    sim.overrides.append((has("upgrade"), (1, "", "invalid")))
+    assert phases.set_exposure(h, "hostport") is None
 
 
 def h10_lines(result):
@@ -590,21 +630,14 @@ def test_switches_are_isolated_through_clusterip_and_wait_for_svclb(h, sim, stat
     local = lines["ServiceLB externalTrafficPolicy Local"]
     assert "externalTrafficPolicy Local, svclb 1/1 ready" in local
     assert local.endswith("hostPorts none)")
-    patched = [
-        json.loads(argv[argv.index("-p") + 1])["spec"]["infrastructure"][
-            "parametersRef"
-        ]["name"]
-        for argv in h.runner.argvs()
-        if "patch" in argv and "gateway" in argv
-    ]
-    assert patched == [
-        "edge-clusterip",
-        "edge-loadbalancer",
-        "edge-clusterip",
-        "edge-hostport",
-        "edge-clusterip",
-        "edge-lb-local",
-        "edge-clusterip",
+    assert sim.exposure_history == [
+        "base",
+        "loadbalancer",
+        "base",
+        "hostport",
+        "base",
+        "lb-local",
+        "base",
     ]
     rollouts = [argv for argv in h.runner.argvs() if "rollout" in argv]
     assert all("deployment/traefik" in argv for argv in rollouts)
@@ -648,24 +681,14 @@ def test_phase_h10_final_reset_failure_is_not_swallowed(h, sim, state):
     """H10's boundary (caught by run_phase) includes its final reset to base."""
     calls = {"n": 0}
 
-    def fail_third_clusterip_patch(argv, _input_text):
+    def fail_fifth_upgrade(argv, _input_text):
         calls["n"] += 1
-        if calls["n"] == 3:  # the final reset, after both switch cases
+        # 1-2: hostPort (reset, switch); 3-4: lb-local (reset, switch); 5: final reset.
+        if calls["n"] == 5:
             raise RuntimeError("apiserver unreachable")
-        rest = list(argv[5:])
-        index = rest.index("-n")
-        namespace = rest[index + 1]
-        del rest[index : index + 2]
-        return sim.patch(namespace, rest)
+        return sim.helm(list(argv[5:]))
 
-    sim.overrides.append(
-        (
-            lambda argv: "patch" in argv
-            and "gateway" in argv
-            and '"edge-clusterip"' in " ".join(argv),
-            fail_third_clusterip_patch,
-        )
-    )
+    sim.overrides.append((has("upgrade"), fail_fifth_upgrade))
     with pytest.raises(RuntimeError, match="apiserver unreachable"):
         phases.phase_h10(h, state)
 
@@ -673,7 +696,7 @@ def test_phase_h10_final_reset_failure_is_not_swallowed(h, sim, state):
 def test_h4_forged_with_cf_connecting_ip_sends_exact_header_pairs(h, state):
     case = phases.HEADER_CASES["H4"][0]
     assert case.name == "forged with CF-Connecting-IP"
-    phases.header_case_result(h, state, case)
+    phases.header_case_result(h, state, case, None)
     argv = h.runner.argvs()[-1]
     pairs = [argv[index + 1] for index, item in enumerate(argv[:-1]) if item == "-H"]
     assert pairs == [

@@ -46,7 +46,7 @@ TRAEFIK_IMAGE_ID = (
     "docker.io/traefik:v3.8.3"
     "@sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4"
 )
-LB_PARAMS = {"edge-loadbalancer", "edge-lb-local"}
+PEER_IPS = {"cloudflared": "10.42.0.7", "other": "10.42.0.9"}
 Response = tuple[int, str, str]
 Handler = Callable[[list[str], str | None], Response]
 Rule = tuple[Callable[[list[str]], bool], Response | Handler]
@@ -246,7 +246,10 @@ class ClusterSim:
         self.netpol = False
         self.backend_netpol = False
         self.proxy = False
-        self.params = "edge-clusterip"
+        self.exposure_type = "ClusterIP"
+        self.exposure_policy: str | None = None
+        self.host_ports = False
+        self.exposure_history: list[str] = []
         self.overrides: list[Rule] = []
         # live behaviours
         self.svclb_linger = 0  # svclb reads that still see pods after a switch
@@ -291,7 +294,44 @@ class ClusterSim:
             return ok()
         if args[0] == "version":
             return ok(f"{HELM_VERSION}\n")
+        if args[0] == "upgrade":
+            return self.helm_upgrade(args)
         return ok()
+
+    def helm_upgrade(self, args: list[str]) -> Response:
+        """Simulate the Helm release state from the rendered values files.
+
+        Reads the real values files at the paths Helm was given (base plus
+        at most one overlay) rather than trusting an overlay "name", exactly
+        like the real chart would.
+        """
+        values_paths = [
+            args[i + 1] for i, item in enumerate(args) if item == "--values"
+        ]
+        overlay: dict[str, Any] = {}
+        if len(values_paths) > 1:
+            overlay = yaml.safe_load(Path(values_paths[1]).read_text()) or {}
+        was_loadbalancer = self.exposure_type == "LoadBalancer"
+        service = (overlay.get("service") or {}).get("spec") or {}
+        self.exposure_type = service.get("type", "ClusterIP")
+        policy = service.get("externalTrafficPolicy")
+        if policy is None and self.exposure_type == "LoadBalancer":
+            policy = "Cluster"  # the Kubernetes API default when unset
+        self.exposure_policy = policy
+        ports = overlay.get("ports") or {}
+        self.host_ports = any("hostPort" in port for port in ports.values())
+        if was_loadbalancer and self.exposure_type != "LoadBalancer":
+            self.svclb_left = self.svclb_linger
+        self.exposure_history.append(self._exposure_label())
+        return ok()
+
+    def _exposure_label(self) -> str:
+        """A short name for the current exposure state (test evidence only)."""
+        if self.host_ports:
+            return "hostport"
+        if self.exposure_type == "LoadBalancer":
+            return "lb-local" if self.exposure_policy == "Local" else "loadbalancer"
+        return "base"
 
     def kubectl(self, args: list[str], input_text: str | None) -> Response:
         namespace = None
@@ -348,12 +388,6 @@ class ClusterSim:
 
     def patch(self, namespace: str, rest: list[str]) -> Response:
         payload = json.loads(rest[rest.index("-p") + 1])
-        if rest[1] == "gateway":
-            name = payload["spec"]["infrastructure"]["parametersRef"]["name"]
-            if self.params in LB_PARAMS and name not in LB_PARAMS:
-                self.svclb_left = self.svclb_linger
-            self.params = name
-            return ok()
         state = self.rollouts[namespace]
         if isinstance(payload, list):
             state.trigger(str(payload[0]["value"]).removeprefix("website-"))
@@ -389,39 +423,35 @@ class ClusterSim:
         return self.get_other(namespace, resource, rest)
 
     def svclb_present(self) -> bool:
-        return self.params in LB_PARAMS or self.svclb_left > 0
+        return self.exposure_type == "LoadBalancer" or self.svclb_left > 0
 
     def svclb_pods(self) -> Any:
         present = self.svclb_present()
-        if self.params not in LB_PARAMS and self.svclb_left > 0:
+        if self.exposure_type != "LoadBalancer" and self.svclb_left > 0:
             self.svclb_left -= 1
         ready = {"conditions": [{"type": "Ready", "status": "True"}]}
         return {"items": [{"status": ready}] if present else []}
 
     def hostport_pending(self) -> bool:
-        return self.params == "edge-hostport" and self.svclb_present()
+        return self.host_ports and self.svclb_present()
 
     def service(self) -> Any:
-        spec: dict[str, Any] = {"clusterIP": EDGE_IP, "type": "ClusterIP"}
-        if self.params in LB_PARAMS:
-            spec["type"] = "LoadBalancer"
-            local = self.params == "edge-lb-local"
-            spec["externalTrafficPolicy"] = "Local" if local else "Cluster"
+        spec: dict[str, Any] = {"clusterIP": EDGE_IP, "type": self.exposure_type}
+        if self.exposure_policy is not None:
+            spec["externalTrafficPolicy"] = self.exposure_policy
         return {"items": [{"spec": spec}]}
 
     def edge_pods(self) -> Any:
         phase = "Pending" if self.hostport_pending() else "Running"
         ports: list[dict[str, int]] = [{"containerPort": 80}, {"containerPort": 443}]
-        if self.params == "edge-hostport":
+        if self.host_ports:
             ports = [{**port, "hostPort": port["containerPort"]} for port in ports]
         pod = {
             "metadata": {"uid": "u1"},
             "spec": {"containers": [{"name": "traefik", "ports": ports}]},
             "status": {
                 "phase": phase,
-                "containerStatuses": [
-                    {"restartCount": 0, "imageID": TRAEFIK_IMAGE_ID}
-                ],
+                "containerStatuses": [{"restartCount": 0, "imageID": TRAEFIK_IMAGE_ID}],
             },
         }
         return {"items": [pod]}
@@ -447,6 +477,8 @@ class ClusterSim:
             return {"items": [{"spec": {"minAvailable": 1}}]}
         if resource == "gateway/edge":
             return self.gateway()
+        if resource == "pod/probe":
+            return {"status": {"podIP": PEER_IPS.get(namespace or "", "10.42.0.9")}}
         return crd_document({"tunnel": {"properties": {"mode": {}}}})
 
     def gateway(self) -> Any:
@@ -514,7 +546,7 @@ class ClusterSim:
         return ok(pem_output(self.edge_cert))
 
     def node_answer(self, answer: Response) -> Response:
-        hostport = self.params == "edge-hostport" and not self.hostport_pending()
+        hostport = self.host_ports and not self.hostport_pending()
         if self.svclb_present() or hostport:
             return answer
         return 7, "", "refused"
@@ -528,19 +560,41 @@ class ClusterSim:
             return http(echo_json("other-control"))
         if "apps-stable.apps.svc" in url:
             blocked = self.backend_netpol and namespace == "other"
-            return (28, "", "timeout") if blocked else http(echo_json("v1"))
+            if blocked:
+                return 28, "", "timeout"
+            echoed = {
+                name: [value] for name, value in headers.items() if name != "host"
+            }
+            return http(echo_json("v1", echoed))
         if namespace == "other" and self.netpol:
             return 28, "", "timeout"
         if self.proxy:
             return 52, "", "empty reply"
-        return self.edge_http(url, headers, "-I" in command)
+        return self.edge_http(namespace, url, headers, "-I" in command)
 
-    def edge_http(self, url: str, headers: dict[str, str], head: bool) -> Response:
+    def apps_echo_headers(
+        self, namespace: str, headers: dict[str, str]
+    ) -> dict[str, list[str]]:
+        """What the backend sees through the edge.
+
+        CF-Connecting-IP passes through unchanged; X-Real-IP and
+        X-Forwarded-For are replaced with the peer (never the client-sent
+        value); aliases and Forwarded are stripped entirely.
+        """
+        peer = PEER_IPS.get(namespace, "10.42.0.9")
+        echoed: dict[str, list[str]] = {"X-Real-Ip": [peer], "X-Forwarded-For": [peer]}
+        source = headers.get("cf-connecting-ip")
+        if source is not None:
+            echoed["Cf-Connecting-Ip"] = [source]
+        return echoed
+
+    def edge_http(
+        self, namespace: str, url: str, headers: dict[str, str], head: bool
+    ) -> Response:
         host = headers.get("host", "").split(":")[0]
         if host == "apps.edge-spike.test":
-            source = headers.get("cf-connecting-ip")
-            seen = {"X-Real-Ip": [source]} if source else {}
-            return http(echo_json(self.rollouts["apps"].stable, seen))
+            stable = self.rollouts["apps"].stable
+            return http(echo_json(stable, self.apps_echo_headers(namespace, headers)))
         if host not in {"edge-spike.test", "www.edge-spike.test"}:
             return http("no route", 404)
         path = url.split(EDGE_IP, 1)[1]
