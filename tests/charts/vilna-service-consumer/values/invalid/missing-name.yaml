@@ -1,0 +1,5 @@
+# expect-error: missing property 'name'
+vilna-service:
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

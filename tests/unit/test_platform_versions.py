@@ -65,6 +65,12 @@ def tools_block() -> dict[str, Any]:
             "schema_location": SCHEMA_LOCATION,
             "sha256": {"linux-amd64": "c" * 64, "linux-arm64": "d" * 64},
         },
+        "helm-unittest": {
+            "version": "1.3.0",
+            "released": dt.date(2026, 11, 27),
+            "adopted": dt.date(2026, 12, 14),
+            "sha256": {"linux-amd64": "e" * 64, "linux-arm64": "f" * 64},
+        },
     }
 
 
@@ -576,6 +582,8 @@ def test_u32_duplicate_key_in_base_is_a_usage_error(tmp_path: Path) -> None:
         (("tools", "helm", "version"), "3.x"),
         (("tools", "helm", "version"), 3.19),
         (("tools", "kubeconform", "version"), "latest"),
+        (("tools", "helm-unittest", "version"), "latest"),
+        (("tools", "helm-unittest", "sha256", "linux-arm64"), "F" * 64),
         (("tools", "helm", "sha256", "linux-arm64"), "A" * 64),
         (("tools", "helm", "sha256", "linux-arm64"), "a" * 63),
         (("tools", "helm", "sha256", "linux-arm64"), 7),
@@ -615,6 +623,25 @@ def test_schema_location_allows_template_suffixes_and_dotted_names(
 def test_u33_missing_arch_checksum_fails_pv030(tmp_path: Path) -> None:
     data = real_doc()
     drop(data, ("tools", "helm", "sha256", "linux-arm64"))
+    assert rules_of(run_data(tmp_path, data)) == ["PV030"]
+
+
+def test_helm_unittest_pin_is_accepted(tmp_path: Path) -> None:
+    assert "helm-unittest" in pv.TOOL_NAMES
+    assert run_data(tmp_path, real_doc()) == []
+
+
+def test_helm_unittest_has_no_major_version_rule(tmp_path: Path) -> None:
+    assert run_edit(tmp_path, ("tools", "helm-unittest", "version"), "4.0.0") == []
+
+
+def test_helm_unittest_missing_block_is_pv001(tmp_path: Path) -> None:
+    assert run_drop(tmp_path, ("tools", "helm-unittest")) == ["PV001"]
+
+
+def test_helm_unittest_missing_arch_checksum_fails_pv030(tmp_path: Path) -> None:
+    data = real_doc()
+    drop(data, ("tools", "helm-unittest", "sha256", "linux-arm64"))
     assert rules_of(run_data(tmp_path, data)) == ["PV030"]
 
 

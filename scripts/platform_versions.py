@@ -35,7 +35,8 @@ MAX_DIFF_CHARS = 60_000
 MAX_TABLE_ROWS = 100
 ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
-TOOL_NAMES = ("helm", "kubeconform")
+TOOL_NAMES = ("helm", "kubeconform", "helm-unittest")
+CI_TOOL_NAMES = ("helm", "kubeconform")
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -66,17 +67,27 @@ _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
 _CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
 _CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
-_TOOL_URLS = {
+_ToolFile = tuple[str, str, int]
+_TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
     "helm": (
         "https://get.helm.sh/helm-v{version}-{arch}.tar.gz",
-        "{arch}/helm",
+        (("{arch}/helm", "bin/helm", 0o755),),
     ),
     "kubeconform": (
         "https://github.com/yannh/kubeconform/releases/download/"
         "v{version}/kubeconform-{arch}.tar.gz",
-        "kubeconform",
+        (("kubeconform", "bin/kubeconform", 0o755),),
+    ),
+    "helm-unittest": (
+        "https://github.com/helm-unittest/helm-unittest/releases/download/"
+        "v{version}/helm-unittest-{arch}-{version}.tgz",
+        (
+            ("plugin.yaml", "helm-plugins/unittest/plugin.yaml", 0o644),
+            ("untt-{arch}", "helm-plugins/unittest/untt-{arch}", 0o755),
+        ),
     ),
 }
+_PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
     "x86_64": "linux-amd64",
     "amd64": "linux-amd64",
@@ -859,12 +870,19 @@ def _tool_pins(pins: Path, deps: Deps) -> dict[str, Any]:
     return _as_map(data["tools"])
 
 
-def _write_executable(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _write_file(path: Path, content: bytes, mode: int) -> None:
+    """Write via an exclusive, non-following staging file, then rename."""
     staging = path.with_name(path.name + ".tmp")
-    staging.write_bytes(content)
-    staging.chmod(0o755)
-    staging.replace(path)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        staging.unlink(missing_ok=True)
+        with os.fdopen(os.open(staging, flags, 0o600), "wb") as handle:
+            handle.write(content)
+        staging.chmod(mode)
+        staging.replace(path)
+    except OSError as exc:
+        raise ToolError(f"cannot write {path}: {exc}") from exc
 
 
 def _extract_member(archive: bytes, member_name: str) -> bytes:
@@ -886,20 +904,87 @@ def _arch_key(machine: str) -> str:
     return arch
 
 
-def install_tools(pins: Path, dest: Path, deps: Deps) -> None:
-    """Download helm and kubeconform, verify sha256 and install into dest/bin."""
+def _download_verified(
+    name: str, pin: Mapping[Any, Any], arch: str, deps: Deps
+) -> bytes:
+    """Download one tool archive and verify its pinned sha256."""
+    url = _TOOL_URLS[name][0].format(version=pin["version"], arch=arch)
+    archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
+    actual = hashlib.sha256(archive).hexdigest()
+    if actual != pin["sha256"][arch]:
+        raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
+    return archive
+
+
+def _helm_platform_match(entry: Mapping[Any, Any], machine: str) -> bool:
+    """Mirror Helm's case-insensitive os/arch match, including an empty arch."""
+    os_name = str(entry.get("os") or "").casefold()
+    arch = str(entry.get("arch") or "").casefold()
+    return os_name == "linux" and arch in ("", machine)
+
+
+def _check_plugin_command(manifest: Mapping[Any, Any], arch: str) -> None:
+    """Require the linux command for this arch to be the extracted binary."""
+    expected = f"$HELM_PLUGIN_DIR/untt-{arch}"
+    machine = arch.split("-", 1)[1]
+    commands = [
+        _as_map(entry).get("command")
+        for entry in _as_list(manifest.get("platformCommand"))
+        if _helm_platform_match(_as_map(entry), machine)
+    ]
+    top = manifest.get("command")
+    if not commands or set(commands) != {expected} or top not in (None, expected):
+        raise ToolError(
+            f"helm-unittest plugin.yaml must run {expected} for {arch}; "
+            f"found platformCommand {commands!r} and command {top!r}"
+        )
+
+
+def _check_plugin_manifest(content: bytes, version: str, arch: str) -> None:
+    """Require the helm-unittest plugin.yaml version and command to be as pinned."""
+    try:
+        manifest = _as_map(yaml.safe_load(content))
+    except yaml.YAMLError as exc:
+        raise ToolError(f"helm-unittest plugin.yaml is not valid YAML: {exc}") from exc
+    found = manifest.get("version")
+    if found != version:
+        raise ToolError(
+            f"helm-unittest plugin.yaml version {found!r} does not match pin {version}"
+        )
+    _check_plugin_command(manifest, arch)
+
+
+def _tool_files(
+    name: str, archive: bytes, pin: Mapping[Any, Any], arch: str
+) -> list[tuple[str, bytes, int]]:
+    """Extract a tool archive in memory into (relative path, bytes, mode)."""
+    files = [
+        (
+            relpath.format(arch=arch),
+            _extract_member(archive, member.format(arch=arch)),
+            mode,
+        )
+        for member, relpath, mode in _TOOL_URLS[name][1]
+    ]
+    for relpath, content, _mode in files:
+        if relpath == _PLUGIN_MANIFEST:
+            _check_plugin_manifest(content, pin["version"], arch)
+    return files
+
+
+def install_tools(
+    pins: Path, dest: Path, deps: Deps, names: Sequence[str] = TOOL_NAMES
+) -> None:
+    """Verify every requested tool archive, then write the tools under dest."""
     tools = _tool_pins(pins, deps)
     arch = _arch_key(_machine())
-    for name in TOOL_NAMES:
+    pending = []
+    for name in names:
         pin = _as_map(tools.get(name))
-        url_template, member_template = _TOOL_URLS[name]
-        url = url_template.format(version=pin["version"], arch=arch)
-        archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
-        actual = hashlib.sha256(archive).hexdigest()
-        if actual != pin["sha256"][arch]:
-            raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
-        binary = _extract_member(archive, member_template.format(arch=arch))
-        _write_executable(dest / "bin" / name, binary)
+        archive = _download_verified(name, pin, arch, deps)
+        pending.extend(_tool_files(name, archive, pin, arch))
+    for relpath, content, mode in pending:
+        _write_file(dest / relpath, content, mode)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:
@@ -1020,19 +1105,36 @@ def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str
     ]
 
 
-def _run_helm(argv: list[str], env: dict[str, str], runner: Runner) -> Any:
+def run_bounded(
+    argv: list[str], env: dict[str, str], runner: Runner, timeout: int
+) -> Any:
+    """Run one argv without a shell; map timeouts and OS errors to ToolError."""
+    name = Path(argv[0]).name
     try:
-        return runner(
-            argv,
-            env=env,
-            check=False,
-            capture_output=True,
-            timeout=HELM_TIMEOUT_SECONDS,
-        )
+        return runner(argv, env=env, check=False, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise ToolError(f"helm timed out after {HELM_TIMEOUT_SECONDS}s") from exc
+        raise ToolError(f"{name} timed out after {timeout}s") from exc
     except OSError as exc:
-        raise ToolError(f"cannot run helm: {exc}") from exc
+        raise ToolError(f"cannot run {name}: {exc}") from exc
+
+
+_PASSTHROUGH_ENV = (
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+)
+
+
+def closed_env(home: Path) -> dict[str, str]:
+    """Return PATH, HOME and any proxy/CA settings for a downloading tool."""
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home)}
+    env.update({k: os.environ[k] for k in _PASSTHROUGH_ENV if k in os.environ})
+    return env
 
 
 def _render_env(
@@ -1044,7 +1146,8 @@ def _render_env(
 ) -> list[Finding]:
     label = f"{key}/{env_name}"
     argv = _helm_argv(settings["tools"] / "bin" / "helm", key, chart_dir, env_name)
-    result = _run_helm(argv, _helm_env(settings["helm_home"]), settings["runner"])
+    env = _helm_env(settings["helm_home"])
+    result = run_bounded(argv, env, settings["runner"], HELM_TIMEOUT_SECONDS)
     if result.returncode != 0:
         tail = (result.stderr or "").strip()[-300:]
         return [Finding("PV022", label, "", f"helm template failed: {tail}")]
@@ -1142,16 +1245,23 @@ def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list
     ]
 
 
-def _kubeconform_failures(stdout: str) -> list[str]:
+def _kubeconform_invalid(stdout: str) -> list[dict[str, Any]]:
     try:
         resources = json.loads(stdout).get("resources", [])
     except (ValueError, AttributeError):
         return []
     return [
-        f"{item.get('kind')}/{item.get('name')}: "
-        f"{item.get('msg') or item.get('status')}"
+        item
         for item in resources
         if isinstance(item, dict) and item.get("status") != "statusValid"
+    ]
+
+
+def _kubeconform_failures(stdout: str) -> list[str]:
+    return [
+        f"{item.get('kind')}/{item.get('name')}: "
+        f"{item.get('msg') or item.get('status')}"
+        for item in _kubeconform_invalid(stdout)
     ]
 
 
@@ -1166,18 +1276,12 @@ def run_kubeconform(
     cache = render_dir.parent / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
-    try:
-        result = deps.runner(
-            [*argv, *map(str, files)],
-            check=False,
-            capture_output=True,
-            timeout=KUBECONFORM_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        message = f"kubeconform timed out after {KUBECONFORM_TIMEOUT_SECONDS}s"
-        raise ToolError(message) from exc
-    except OSError as exc:
-        raise ToolError(f"cannot run kubeconform: {exc}") from exc
+    result = run_bounded(
+        [*argv, *map(str, files)],
+        closed_env(cache),
+        deps.runner,
+        KUBECONFORM_TIMEOUT_SECONDS,
+    )
     if result.returncode == 0:
         return []
     failures = _kubeconform_failures(result.stdout or "")
@@ -1456,7 +1560,7 @@ def _ci_render(
 ) -> None:
     tools = out / "tools"
     real, fixture = root / PINS_PATH, root / FIXTURE_PINS_PATH
-    install_tools(real, tools, deps)
+    install_tools(real, tools, deps, CI_TOOL_NAMES)
     helm_home = out / "helm-home"
     head_addons, found = load_addons([real, fixture])
     report.add(

@@ -1,0 +1,8 @@
+# expect-error: at '/commonLabels/team': 'platform team' does not match pattern
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  commonLabels:
+    team: platform team

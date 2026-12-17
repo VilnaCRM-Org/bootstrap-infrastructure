@@ -1,0 +1,127 @@
+# run-summary: issue-444-vilna-service-chart (S7.1)
+
+Updated: 2026-12-18. Source: branch claude/s7-1-vilna-service-chart-036dba rebased onto origin/main 84a326c (PR #781 merged 2026-12-17T20:35Z); the PR targets main.
+
+## Identity and scope
+- Task: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/444 (OPEN), epic #319.
+- Destination binding: origin git@github.com:VilnaCRM-Org/bootstrap-infrastructure.git = profile project.repo = authorized task repository. Authorization basis: the coordinating session's task brief (adopt #444, no live infrastructure).
+- Target: target-1 (pulumi, root "."), environment: <no-environment> (local static checks only; no cloud, no cluster).
+- Profile: .claude/devops-sdlc.json (local, git-excluded), validate-profile VALID.
+- Plugin: devops-sdlc 0.1.0, DEVOPS_PLUGIN_ROOT=~/.claude/plugins/cache/vilnacrm-plugins/devops-sdlc/0.1.0; plugin.json 44602cf5..., devops.py 0ea3a8d6... (same hashes as the S4.1 verified record).
+- TRUSTED_PYTHON=/usr/bin/python3 (3.14.4).
+- Ledger package: side-session notes ledger-444/ledger_reference (byte hashes equal to the plugin copy), two-process flock probe ledger-444/probe.txt sha256 b6d5ef93...
+
+## Issue adoption (do-sdlc-issue)
+Clause-by-clause match between #444 and epics.md S7.1:
+- Story statement (skeleton, values.schema.json, thin `include "vilna-service.all"`, helm-unittest harness): identical.
+- AC1 minimal values renders with `helm template` and passes the schema: identical.
+- AC2 missing required key rejected with the key name: identical.
+- Verification helm-unittest and `helm lint`; Depends on S4.1; Traces FR-41, NFR-28: identical.
+Outcome: PASSED (re-fetched 2026-12-18, title/body/state verified).
+
+## Plan (do-sdlc-plan)
+- Directory specs/issue-444-vilna-service-chart/. bmalph 2.x initialized at the worktree root (git-ignored _bmad/, .ralph/, bmalph/), _bmad/config.yaml output_folder and planning_artifacts set to specs.
+- Artifact sha256: research.md 7908e6c1..., brief.md d0793ff9..., prd.md a265deda..., architecture.md 3f6dafda..., epics-stories.md a71eb6e8..., readiness.md a598c9cc...
+- Independent readiness review: claude-router:gate (Opus), round 1, READY; findings 1-2 (P2) and 3-10 (P3) folded in. Outcome PASSED.
+
+## Implement (do-sdlc-implement)
+record: actual, checkpoint stage-complete, source_SHA f5a11b8, commits e65a00b (Story A), c5fee82 (Story B), e3f7d45 (Stories C, D), f5a11b8 (deptry fix).
+reservation_reference: specs/issue-444-vilna-service-chart/attempts.json, [issue-444-vilna-service-chart,do-sdlc-implement,caller,target-1,<no-environment>], owner claude-session-s7-1-vilna-service-chart, token a5f3b160...
+budget: do-sdlc-implement, 1/5 used, 4 remaining, PASSED.
+backend_transition: none -> claude (Claude Code), fallback_reason none.
+driver_mapping: `bmalph run --driver claude-code` unexecuted; parent handoff instead: devops-sdlc:infrastructure-implementer (Sonnet) per story (A and B in parallel, then C+D), each verified by the caller.
+provenance: plugin devops-sdlc 0.1.0; requested_model sonnet for implementers, opus for caller.
+tests (in the dev container unless noted):
+- make test-library-chart: exit 0; report .artifacts/platform-library-chart/report.json LC001-LC009 0 findings.
+- make test-unit: 6768 passed, 1 failed, 100% line/branch coverage TOTAL; the failure tests/unit/test_deployment_worker_runtime.py::test_isolated_process_ignores_hostile_cwd_and_pythonpath was a 60 s subprocess TimeoutExpired under machine load, unrelated module; re-run alone: 1 passed (21 s).
+- make test-platform-versions: exit 0. make test-repo-hygiene: exit 0. make test-dispatch-guards: exit 0.
+- make test-quality: first run exit 2 (deptry DEP001 platform_versions); fixed in f5a11b8; re-run exit 0.
+- Planning artifacts edited after readiness: adopted date 2026-12-18 -> 2026-12-17 (UTC clock; PV006), no requirement change.
+escalation: none.
+
+## Review (do-sdlc-review)
+- Round 1 at 2ef77a5: devops-sdlc:fr-nfr-reviewer (Opus) static PASS / overall BLOCKED on evidence (FRN-1..7); devops-sdlc:security-reviewer (Opus) PASS with SEC-1..8 (low/info). state-migration-reviewer not applicable: no backend, state, import or stack change.
+- Fixes: 250dd9c (deptry contract test), ddd8b02 (SEC-1..4, SEC-6, SEC-7, FRN-1, FRN-3 deferred to S7.2, FRN-4..6, qlty duplication). SEC-5 (urlopen redirect to non-https) deferred: pre-existing S4.1 code, sha256 still enforced. SEC-8 recorded as notes for later stories in docs/vilna-service-chart.md.
+- Round 2 at ddd8b02: claude-router:audit (Opus) REFUTED with RR-1 (P3), RR-2 (P4), RR-3 (P4). Fixed in f366858.
+- Round 3 at f366858: same auditor CONFIRMED, zero unresolved findings (414 targeted tests, 100% branch coverage of both helpers, end-to-end run rc=0 on a git archive copy).
+- Outcome PASSED at f366858.
+
+## QA (do-sdlc-qa)
+devops-sdlc:qa-infrastructure-tester at ddd8b02c6f01b36c5a4d79905c40f9cd2d03d48b; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa (local scratch, sha256 below).
+
+| check | command | exit | evidence sha256 | verdict |
+| --- | --- | --- | --- | --- |
+| start | make start | 0 | c039487b... | PASSED |
+| library chart | make test-library-chart | 0 | cad84b14... (report.json 688daa69...) | PASSED |
+| unit | make test-unit | 0 | 39773ad1... (6796 passed, TOTAL 100%) | PASSED |
+| quality | make test-quality | 0 | ef980ddb... | PASSED |
+| platform versions | make test-platform-versions | 0 | 0d566fef... | PASSED |
+| repo hygiene | make test-repo-hygiene | 0 | 876ece8b... | PASSED |
+| dispatch guards | make test-dispatch-guards | 0 | 6729855a... | PASSED |
+
+Black-box: AC1 PASS (minimal.yaml renders exactly one ServiceAccount, stderr empty); AC2 PASS (all 7 invalid fixtures exit 1 naming the key, e.g. `- at '/image': missing property 'digest'`; an ad-hoc fixture also names `digest`); helm unittest 14/14; helm lint --strict on the library PASS.
+f366858 changes after QA are limited to error handling, the plugin command match and the output-dir guard; re-verified by 414 targeted unit tests and the auditor's end-to-end run (rc=0). CI on the PR head is the final runtime gate.
+
+## Final review gate (owner protocol)
+
+### Iteration 1 at 11bbd3e (CI 30 pass, 1 skipping)
+- devops-sdlc:fr-nfr-reviewer (Opus): BLOCKED. FRN-3 deferral to S7.2 ACCEPTED. FRN-8 (P4, T8 test title claimed the deferred subset) and FRN-9 (P2, QA evidence at ddd8b02 stale for the head, truncated hashes).
+- code-review skill (high): 3 nits: commonLabels/annotation keys and label values not validated; closed_env dropped proxy/CA variables for kubeconform; T8 title (same as FRN-8).
+- Fixed in d02cc09: label key/value schema validation with new invalid fixture and 4 helm-unittest cases; proxy/CA passthrough for kubeconform with tests; T8 renamed; S7.2 obligation added to epics-stories.md. FRN-9 closed by the QA re-run below.
+
+### Iteration 2 at bf1fdd8 (CI 30 pass, CodeRabbit pending)
+- code-review skill (high): PASS, zero findings.
+- devops-sdlc:fr-nfr-reviewer (Opus): FAIL. FRN-3 deferral ACCEPTED; FRN-8 and FRN-9 CLOSED. New: FRN-10 (P4, label/annotation rules not in FR4 or any T case) and FRN-11 (P4, key prefix over 253 characters accepted).
+- Fixed in the next commit: FR4 text and new T17 in prd.md, traceability row in epics-stories.md, tests retagged to T17; propertyNames now also require a prefix of at most 253 and a name of at most 63 characters, with a rejecting (254) and an accepting (253) helm-unittest case (helm-unittest run locally with pinned helm 3.22.1 / helm-unittest 1.3.0; superseded by iteration 3); docs list the lower-case proxy variables.
+
+### Iteration 3 at 87d78dd (CI all pass, CodeRabbit skipping; make test-library-chart exit 0, report.json LC001-LC009 all 0, sha256 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1, log ecf8a6b2bf47cdcb7b330f5b6e6bbf0c66481fedaea5b6a915e3aba0a6cede23)
+- code-review skill (high): 1 finding (important): label key prefix segments were unbounded, so a single 253-character DNS label was accepted. Fixed in 2540a41: segments bounded to 63 characters (RFC 1123; stricter than the API server's IsDNS1123Subdomain, stated as the FR4 contract), accepting case uses a dotted 253-character prefix, new case rejects a 64-character segment.
+- devops-sdlc:fr-nfr-reviewer (Opus), told of 2540a41: FAIL. FRN-3 deferral ACCEPTED; FRN-10 and FRN-11 CLOSED. New FRN-12 (P4): docs schema table lacked the segment rule. Fixed in the next commit. Runtime evidence at 2540a41 pending.
+
+### QA re-run at d02cc091c8db1a2a5139428c2053250f5288aa7d
+devops-sdlc:qa-infrastructure-tester; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09; exit codes captured inside each log.
+
+| check | command | exit | full sha256 | verdict |
+| --- | --- | --- | --- | --- |
+| start | make start | 0 | 2bcf085dd153d3134d5df4a9bdd17dce4176059e3a5ce0e9a871af07a801048d | PASSED |
+| library chart | make test-library-chart | 0 | 7bd99fa7cae6692efb344f751617dcb5bd6d442071602fb601ad3969339cab9a | PASSED |
+| report.json (LC001-LC009 all 0) | - | exit_code 0 | 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1 | PASSED |
+| AC1 helm template minimal | helm template | 0 | a672b90f328cc4354841366181606035c55c3451287b72afbbc19cb934bf545a | PASS |
+| AC2 8 invalid fixtures | helm template | 1 each | /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09/bb-sha256.txt | PASS |
+| ad-hoc missing digest | helm template | 1 | 3e4da279eb5a009e542df27ce9a927ea14cee8c74a24b15312e1c54c7f9ba49d | PASS |
+| ad-hoc bad label key | helm template | 1 | b570010c0a2517c5e9fe6c5497f6bcb0ed5bca8c5fb1d1264f9da2c6e36403c9 | PASS |
+| helm unittest (18/18) | helm unittest | 0 | d28456873c1e223a0eae703ed277ab364226009a7ec5a767deec9be1ac2ef575 | PASSED |
+| helm lint --strict library | helm lint | 0 | 44d4e0e1e93f599fb22e7a66b34409671dada20abf2da0495850e58726251d28 | PASSED |
+| unit (6804 passed, TOTAL 100%) | make test-unit | 0 | 3b5ea2d09991bad95abe5d08605505f42dea42c4a2b8e1d39d1eabcd8be9c637 | PASSED |
+| quality | make test-quality | 0 | 3bf3840db1ed3f57b4fe0647dc65462a7d5f185e10b780e76f1341320e573a1a | PASSED |
+| platform versions (no tool output) | make test-platform-versions | 0 | 483dae8ec3deaceb1dafbcf6f5b84765862915d4f84b2431d4273bee3a8b67f7 | PASSED |
+| repo hygiene | make test-repo-hygiene | 0 | 53e979bfbacbbf256b0b31917f7f37b1d171acd9381a2a4b04a001a1bd94a9e2 | PASSED |
+| dispatch guards | make test-dispatch-guards | 0 | 23360e97a1a59386b65095ed1a374aa2b73f6a52815a8f7b0be891dcea1f9830 | PASSED |
+| diff stat (46 files) | git diff --stat origin/main(84a326c)..HEAD | - | 0c54794a9486b80a085155359ce429b339d2e2e42843d9c20b3f15d4ff7358a0 | - |
+
+Note: for a bad property name Helm's validator reports the propertyNames failure with a misleading parent path (`at '/serviceAccount'`) but names the key (`invalid propertyName 'bad key'`); the tests assert on the key name.
+
+## Acceptance
+| item | evidence | status |
+| --- | --- | --- |
+| AC1 | LC006, serviceaccount_test.yaml T1, QA black-box | PASSED |
+| AC2 | LC008, schema_test.yaml T2-T6, QA black-box | PASSED |
+| S71-FR1..FR13 | fr-nfr-reviewer traceability (static PASS), QA runs | PASSED |
+| S71-NFR1 | sha256-first install, hook-free plugin, platformCommand check; T14 | PASSED |
+| S71-NFR2 | LC005, T12 | PASSED |
+| S71-NFR3 | make test-unit 100% line+branch, make test-quality exit 0 | PASSED |
+| S71-NFR4 | T15 workflow contract tests, actionlint/yamllint in test-repo-hygiene | PASSED |
+| S71-NFR5 | T16 + reset tests | PASSED |
+| S71-NFR6 | no credentials, cluster or registry in any step | PASSED |
+| S71-NFR7 | exit-code and report tests incl. RR-1 | PASSED |
+| T8 selectorLabels subset | deferred to S7.2 by prd.md | SKIPPED (justified) |
+| A1-A6, B1-B3, C1-C4, D1-D2 | QA table and unit tests above | PASSED |
+
+## Counters (authority: specs/issue-444-vilna-service-chart/attempts.json)
+- do-sdlc-issue: 1/5, key [issue-444-vilna-service-chart,do-sdlc-issue,caller,target-1,<no-environment>], PASSED.
+- do-sdlc-plan: 1/5, key [issue-444-vilna-service-chart,do-sdlc-plan,caller,target-1,<no-environment>], PASSED.
+- do-sdlc-implement: 1/5, key [issue-444-vilna-service-chart,do-sdlc-implement,caller,target-1,<no-environment>], PASSED.
+- do-sdlc-review: 1/5, key [issue-444-vilna-service-chart,do-sdlc-review,caller,target-1,<no-environment>], PASSED at f366858 (three internal review rounds within one attempt).
+- do-sdlc-qa: 1/5, key [issue-444-vilna-service-chart,do-sdlc-qa,caller,target-1,<no-environment>], PASSED.
+
+Generated state (attempts.json, attempts.lock, initialization-evidence-*) is never committed.
