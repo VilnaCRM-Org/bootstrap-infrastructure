@@ -69,8 +69,8 @@ references and must not take duplicate ownership. Operator stack outputs include
 The `Contabo PR Commands` workflow (issue 749, `/pulumi test|prod preview|up`)
 reads four secrets: `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
 `CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
-`CNTB_OAUTH2_*` environment variables on the discover, preview, check and
-apply steps only.
+`CNTB_OAUTH2_*` environment variables only on the one credentialed step of
+each credentialed job (`preview-run`, `apply-plan`, `apply-run`).
 
 The four Contabo credentials are organization secrets with visibility
 limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
@@ -84,18 +84,28 @@ The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
 The bootstrap project `pulumi/state-backend/` writes them; nobody pastes a
 value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
-`PULUMI_CONFIG_PASSPHRASE` only on the login, preview and `up` steps of
+`PULUMI_CONFIG_PASSPHRASE` only on the same credentialed steps of
 `contabo-pr-commands.yml` and on the export step of
-`contabo-state-backup.yml`; `check`, `digest` and `summarize` never see them.
-`PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
-`docs/state-backend.md`.
+`contabo-state-backup.yml`. `PULUMI_ACCESS_TOKEN` and
+`vars.PULUMI_BACKEND_URL` are not read. See `docs/state-backend.md`.
+
+Those credentialed steps are not credential-free: in `preview-run` and
+`apply-plan` the same step that runs `pulumi preview` also runs `discover`
+and the full `check` (including the live product and duplicate-server
+checks) with every Contabo and R2 credential present, and `apply-run` runs
+`pulumi up`. Credential-free analysis happens only in the analyze jobs,
+`preview-check` and `apply-guard`: they hold no secret, download only the
+redacted preview (and, for `up`, the gpg-encrypted plan, which they cannot
+decrypt), verify its SHA-256, and run `check --skip-product`, `digest` and
+`summarize` from the trusted checkout.
 
 `issue_comment` workflows always run from the default branch, so a deployment
 branch policy gates nothing. The approval for `up` is the required reviewer of
-the `test` and `prod` GitHub environments. Required settings for both
-environments: required reviewer `@Kravalg` only, prevent self-review on, admin
-bypass off. The apply job reads `GET /repos/{repo}/environments/{env}` before
-any secret-bearing step and fails closed unless those settings hold. The
+the `test` and `prod` GitHub environments; each `up` asks for two approvals
+(`apply-plan` and `apply-run`). Required settings for both environments:
+required reviewer `@Kravalg` only, prevent self-review on, admin bypass off.
+The `apply-plan` job reads `GET /repos/{repo}/environments/{env}` before any
+secret-bearing step and fails closed unless those settings hold. The
 environments do not protect the secrets. The workflow touches no AWS account
 and writes no secret into evidence or state. The workflow does nothing until
 the owner merges it.

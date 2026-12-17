@@ -7,13 +7,19 @@ name: Contabo PR Commands
 # and applies only that previewed plan.
 #
 # H3: the credentialed jobs (`preview-run`, `apply-plan`, `apply-run`) run the
-# Pulumi program and upload only `preview.json`/`plan.json` plus their
-# SHA-256; `preview-check` and `apply-guard` hold no credential and have only
-# the trusted checkout, and run every guard, `digest` and `summarize` against
-# the downloaded artifact. `apply-run` re-verifies the plan's SHA-256 against
-# `apply-guard`'s verified value immediately before `up --plan`. Residual
-# risk: `up`/`preview` still run the PR-head Pulumi program with Contabo and
-# R2 credentials in that one job's environment (see host-todo.md).
+# Pulumi program. They upload only the trusted redacted copy of the preview
+# (`contabo_stack.py redact-preview`, never the raw preview) and the saved
+# plan encrypted with gpg AES256 (`plan.json.gpg`, never `plan.json` in
+# clear), each with its SHA-256. `preview-check` and `apply-guard` hold no
+# credential and have only the trusted checkout, and run every guard,
+# `digest` and `summarize` against the downloaded redacted preview.
+# `apply-run` re-verifies the encrypted plan's SHA-256 against
+# `apply-guard`'s verified value, then decrypts it right before `up --plan`.
+# Every `pulumi preview` and `pulumi up` selects the committed stack file
+# with the same `--config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`.
+# Residual risk: `up`/`preview` still run the PR-head Pulumi program with
+# Contabo and R2 credentials in that one step's environment (see the stack
+# record at RECORD_PATH); no GitHub token is in that step.
 #
 # G1: the R2 backend login URL is built once, by `contabo_stack.py
 # backend-url`, from `vars.R2_ACCOUNT_ID`. `preview-run` outputs the exact
@@ -208,7 +214,6 @@ jobs:
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
-          config_file="head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
           if [ -n "${R2_ACCOUNT_ID}" ]; then
             backend_url="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py \
               backend-url --account-id "${R2_ACCOUNT_ID}")"
@@ -231,22 +236,29 @@ jobs:
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive preview \
-            --stack "${TARGET_ENVIRONMENT}" --config-file "${config_file}" \
+            --stack "${TARGET_ENVIRONMENT}" \
+            --config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --json --show-sames --show-replacement-steps \
-            > "${out}/preview.json"
+            > "${out}/preview.raw.json"
+          trusted/.venv/bin/python trusted/scripts/contabo_stack.py redact-preview \
+            --input "${out}/preview.raw.json" --output "${out}/preview.redacted.json"
+          sha256sum "${out}/preview.redacted.json" | cut -d ' ' -f1 \
+            > "${out}/preview.redacted.json.sha256"
+          status=0
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation "${ACTION}" \
-            --preview "${out}/preview.json" --instances "${out}/instances.json"
-          sha256sum "${out}/preview.json" | cut -d ' ' -f1 \
-            > "${out}/preview.json.sha256"
-      - name: Upload preview.json and its SHA-256 only
+            --preview "${out}/preview.raw.json" \
+            --instances "${out}/instances.json" || status=$?
+          shred -u "${out}/preview.raw.json"
+          exit "${status}"
+      - name: Upload the redacted preview and its SHA-256 only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/contabo/preview.json
-            ${{ runner.temp }}/contabo/preview.json.sha256
+            ${{ runner.temp }}/contabo/preview.redacted.json
+            ${{ runner.temp }}/contabo/preview.redacted.json.sha256
             ${{ runner.temp }}/contabo/backend.txt
           if-no-files-found: ignore
           retention-days: 7
@@ -304,7 +316,8 @@ jobs:
             --name "contabo-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --dir "${out}"
           sha256sum -c <(printf '%s  %s\n' \
-            "$(cat "${out}/preview.json.sha256")" "${out}/preview.json")
+            "$(cat "${out}/preview.redacted.json.sha256")" \
+            "${out}/preview.redacted.json")
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse
         run: |
@@ -313,14 +326,14 @@ jobs:
           status=0
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation "${ACTION}" \
-            --preview "${out}/preview.json" --skip-product \
+            --preview "${out}/preview.redacted.json" --skip-product \
             --output "${out}/check.json" || status=$?
           digest="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py digest \
-            --preview "${out}/preview.json")"
+            --preview "${out}/preview.redacted.json")"
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           mkdir -p "${out}/summary"
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py summarize \
-            --preview "${out}/preview.json" --results "${out}/check.json" \
+            --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
             --output "${out}/summary/summary.md" \
             --environment "${TARGET_ENVIRONMENT}" --action "${ACTION}" \
             --stack "${STACK}" --head-sha "${HEAD_SHA}" \
@@ -497,33 +510,45 @@ jobs:
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
-          config_file="head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
           pulumi login "${PREVIEW_BACKEND_URL}"
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive \
             stack select "${TARGET_ENVIRONMENT}"
           pulumi -C "head/${PROJECT_DIR}" --non-interactive preview \
-            --stack "${TARGET_ENVIRONMENT}" --config-file "${config_file}" \
+            --stack "${TARGET_ENVIRONMENT}" \
+            --config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --json --show-sames --show-replacement-steps \
-            --save-plan "${out}/plan.json" > "${out}/preview.json"
+            --save-plan "${out}/plan.json" > "${out}/preview.raw.json"
+          status=0
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation up \
-            --preview "${out}/preview.json" --instances "${out}/instances.json"
-          sha256sum "${out}/preview.json" | cut -d ' ' -f1 \
-            > "${out}/preview.json.sha256"
-          sha256sum "${out}/plan.json" | cut -d ' ' -f1 \
-            > "${out}/plan.json.sha256"
-      - name: Upload preview.json, plan.json and their SHA-256 only
+            --preview "${out}/preview.raw.json" \
+            --instances "${out}/instances.json" || status=$?
+          trusted/.venv/bin/python trusted/scripts/contabo_stack.py redact-preview \
+            --input "${out}/preview.raw.json" --output "${out}/preview.redacted.json"
+          shred -u "${out}/preview.raw.json"
+          gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
+            --output "${out}/plan.json.gpg" "${out}/plan.json" \
+            3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          shred -u "${out}/plan.json"
+          if [ "${status}" -ne 0 ]; then
+            exit "${status}"
+          fi
+          sha256sum "${out}/preview.redacted.json" | cut -d ' ' -f1 \
+            > "${out}/preview.redacted.json.sha256"
+          sha256sum "${out}/plan.json.gpg" | cut -d ' ' -f1 \
+            > "${out}/plan.json.gpg.sha256"
+      - name: Upload the redacted preview, the encrypted plan and their SHA-256 only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/contabo/preview.json
-            ${{ runner.temp }}/contabo/preview.json.sha256
-            ${{ runner.temp }}/contabo/plan.json
-            ${{ runner.temp }}/contabo/plan.json.sha256
+            ${{ runner.temp }}/contabo/preview.redacted.json
+            ${{ runner.temp }}/contabo/preview.redacted.json.sha256
+            ${{ runner.temp }}/contabo/plan.json.gpg
+            ${{ runner.temp }}/contabo/plan.json.gpg.sha256
           if-no-files-found: ignore
           retention-days: 7
 
@@ -576,10 +601,11 @@ jobs:
             --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --dir "${out}"
           sha256sum -c <(printf '%s  %s\n' \
-            "$(cat "${out}/preview.json.sha256")" "${out}/preview.json")
+            "$(cat "${out}/preview.redacted.json.sha256")" \
+            "${out}/preview.redacted.json")
           sha256sum -c <(printf '%s  %s\n' \
-            "$(cat "${out}/plan.json.sha256")" "${out}/plan.json")
-          echo "plan_sha256=$(cat "${out}/plan.json.sha256")" >> "${GITHUB_OUTPUT}"
+            "$(cat "${out}/plan.json.gpg.sha256")" "${out}/plan.json.gpg")
+          echo "plan_sha256=$(cat "${out}/plan.json.gpg.sha256")" >> "${GITHUB_OUTPUT}"
       - name: Run the pre-apply guards and require the previewed digest
         run: |
           set -euo pipefail
@@ -592,14 +618,15 @@ jobs:
             --stack-config "head/${PROJECT_DIR}/Pulumi.main.yaml" \
             --stack-config "head/${PROJECT_DIR}/Pulumi.rehearsal.yaml"
           "${guard[@]}" firewall --stack-config "${config}"
-          "${guard[@]}" firewall --input "${out}/preview.json"
-          "${guard[@]}" preview --input "${out}/preview.json" --stack-config "${config}"
+          preview="${out}/preview.redacted.json"
+          "${guard[@]}" firewall --input "${preview}"
+          "${guard[@]}" preview --input "${preview}" --stack-config "${config}"
           "${guard[@]}" unset --stack-config "${config}" --operation up
           trusted/.venv/bin/python trusted/scripts/contabo_stack.py check \
             --root head --stack "${STACK}" --operation up \
-            --preview "${out}/preview.json" --skip-product
+            --preview "${preview}" --skip-product
           digest="$(trusted/.venv/bin/python trusted/scripts/contabo_stack.py digest \
-            --preview "${out}/preview.json")"
+            --preview "${preview}")"
           if [ -z "${PREVIEW_DIGEST}" ] || [ "${digest}" != "${PREVIEW_DIGEST}" ]; then
             echo "::error::the operations changed since the reviewed preview"
             exit 1
@@ -618,8 +645,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    # No job-level GH_TOKEN: the PR-head program runs in this job, so the
+    # GitHub token is mapped on the download step only.
     env:
-      GH_TOKEN: ${{ github.token }}
       STACK: ${{ needs.intake.outputs.stack }}
       TARGET_ENVIRONMENT: ${{ needs.intake.outputs.environment }}
       PLAN_SHA256: ${{ needs.apply-guard.outputs.plan_sha256 }}
@@ -647,7 +675,9 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         working-directory: trusted
         run: uv sync --frozen
-      - name: Download the plan and re-verify its SHA-256 before up
+      - name: Download the encrypted plan and re-verify its SHA-256 before up
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
@@ -655,7 +685,7 @@ jobs:
           gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
             --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --dir "${out}"
-          actual="$(sha256sum "${out}/plan.json" | cut -d ' ' -f1)"
+          actual="$(sha256sum "${out}/plan.json.gpg" | cut -d ' ' -f1)"
           if [ -z "${PLAN_SHA256}" ] || [ "${actual}" != "${PLAN_SHA256}" ]; then
             echo "::error::the saved plan's SHA-256 no longer matches the guarded value"
             exit 1
@@ -693,10 +723,18 @@ jobs:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          gpg --batch --yes --decrypt --passphrase-fd 3 \
+            --output "${RUNNER_TEMP}/contabo/plan.json" \
+            "${RUNNER_TEMP}/contabo/plan.json.gpg" \
+            3<<< "${PULUMI_CONFIG_PASSPHRASE}"
           pulumi login "${BACKEND_URL}"
+          status=0
           pulumi -C "head/${PROJECT_DIR}" --non-interactive up \
-            --stack "${TARGET_ENVIRONMENT}" --yes \
-            --plan "${RUNNER_TEMP}/contabo/plan.json"
+            --stack "${TARGET_ENVIRONMENT}" \
+            --config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
+            --yes --plan "${RUNNER_TEMP}/contabo/plan.json" || status=$?
+          shred -u "${RUNNER_TEMP}/contabo/plan.json"
+          exit "${status}"
 
   apply-report:
     name: Comment the apply result

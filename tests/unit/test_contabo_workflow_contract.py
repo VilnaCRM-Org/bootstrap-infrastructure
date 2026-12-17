@@ -248,7 +248,7 @@ def test_apply_is_split_into_plan_guard_and_run() -> None:
         == "Log in, re-preview, check and save the plan with credentials"
     )
     assert "--save-plan" in plan_step["run"]
-    assert "plan.json.sha256" in plan_step["run"]
+    assert "plan.json.gpg.sha256" in plan_step["run"]
     guard_steps = _steps("apply-guard")
     verify = next(s for s in guard_steps if s.get("id") == "verify")
     assert "sha256sum -c" in verify["run"]
@@ -281,11 +281,28 @@ def test_apply_is_split_into_plan_guard_and_run() -> None:
     assert run_steps.index(reverify) < run_steps.index(apply_step)
 
 
-def test_artifacts_carry_only_preview_and_plan_json_plus_their_sha256() -> None:
-    """H3: uploaded artifacts never carry discover output or raw secrets."""
-    uploads = [
+def _uploads() -> list[dict[str, Any]]:
+    """Return every upload-artifact step."""
+    return [
         step for _job, step in _all_steps() if "upload-artifact" in step.get("uses", "")
     ]
+
+
+def _upload_files(upload: dict[str, Any]) -> set[str]:
+    """Return the base names of the files an upload step lists."""
+    paths = str(upload["with"]["path"]).splitlines()
+    return {path.strip().rsplit("/", 1)[-1] for path in paths if path.strip()}
+
+
+def _secret_step(job: str) -> dict[str, Any]:
+    """Return the one secret-bearing step of a credentialed job."""
+    name = next(name for owner, name in SECRET_STEPS if owner == job)
+    return next(s for s in _steps(job) if s.get("name") == name)
+
+
+def test_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> None:
+    """Fix 2/H3: never the raw preview, never plan.json in clear, never discover."""
+    uploads = _uploads()
     assert len(uploads) == 3
     names = {upload["with"]["name"] for upload in uploads}
     assert names == {
@@ -293,17 +310,112 @@ def test_artifacts_carry_only_preview_and_plan_json_plus_their_sha256() -> None:
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}",
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}",
     }
-    preview_upload = next(u for u in uploads if "contabo-preview-" in u["with"]["name"])
-    assert "instances.json" not in preview_upload["with"]["path"]
-    assert "preview.json" in preview_upload["with"]["path"]
-    assert "preview.json.sha256" in preview_upload["with"]["path"]
-    plan_upload = next(u for u in uploads if "contabo-apply-plan-" in u["with"]["name"])
-    assert "instances.json" not in plan_upload["with"]["path"]
-    assert "plan.json" in plan_upload["with"]["path"]
-    assert "plan.json.sha256" in plan_upload["with"]["path"]
+    files = {upload["with"]["name"]: _upload_files(upload) for upload in uploads}
+    assert files == {
+        "contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}": {
+            "preview.redacted.json",
+            "preview.redacted.json.sha256",
+            "backend.txt",
+        },
+        "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}": {
+            "preview.redacted.json",
+            "preview.redacted.json.sha256",
+            "plan.json.gpg",
+            "plan.json.gpg.sha256",
+        },
+        "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}": {
+            "summary.md"
+        },
+    }
     assert (
         WORKFLOW_TEXT.count("instances.json") == 4
     )  # written and read, never uploaded
+
+
+@pytest.mark.parametrize("job", ["preview-run", "apply-plan"])
+def test_credentialed_jobs_hash_only_the_trusted_redacted_preview(job: str) -> None:
+    """Fix 2: the trusted redact-preview runs before hashing; the raw is shredded."""
+    run = _secret_step(job)["run"]
+    redact = run.index("trusted/scripts/contabo_stack.py redact-preview")
+    hashed = run.index('sha256sum "${out}/preview.redacted.json"')
+    assert redact < hashed
+    assert '--input "${out}/preview.raw.json"' in run
+    assert '--output "${out}/preview.redacted.json"' in run
+    assert 'shred -u "${out}/preview.raw.json"' in run
+    assert 'sha256sum "${out}/preview.raw.json"' not in run
+    assert '"${out}/preview.json"' not in run
+
+
+def test_saved_plan_is_encrypted_before_upload_and_decrypted_only_in_apply_run() -> (
+    None
+):
+    """Fix 2: gpg AES256 through fd 3 (backup pattern); only the .gpg is hashed."""
+    plan_run = _secret_step("apply-plan")["run"]
+    encrypt = (
+        "gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \\\n"
+        '  --output "${out}/plan.json.gpg" "${out}/plan.json" \\\n'
+        '  3<<< "${PULUMI_CONFIG_PASSPHRASE}"'
+    )
+    assert encrypt in plan_run
+    assert plan_run.index(encrypt) < plan_run.index('shred -u "${out}/plan.json"')
+    assert 'sha256sum "${out}/plan.json.gpg"' in plan_run
+    assert 'sha256sum "${out}/plan.json"' not in plan_run
+    apply_run = _secret_step("apply-run")["run"]
+    decrypt = apply_run.index("gpg --batch --yes --decrypt --passphrase-fd 3")
+    assert decrypt < apply_run.index("--non-interactive up")
+    assert '3<<< "${PULUMI_CONFIG_PASSPHRASE}"' in apply_run
+    assert 'shred -u "${RUNNER_TEMP}/contabo/plan.json"' in apply_run
+    for _job, step in _all_steps():
+        run = step.get("run", "")
+        assert "--passphrase " not in run
+        assert "--passphrase=" not in run
+    verify = next(s for s in _steps("apply-guard") if s.get("id") == "verify")["run"]
+    assert '"${out}/plan.json.gpg")' in verify
+    assert 'plan_sha256=$(cat "${out}/plan.json.gpg.sha256")' in verify
+
+
+def _logical_commands(run: str) -> list[str]:
+    """Join backslash-continued shell lines into single logical commands."""
+    return [
+        " ".join(line.split())
+        for line in run.replace("\\\n", " ").splitlines()
+        if line.strip()
+    ]
+
+
+PULUMI_RUN = re.compile(r"^pulumi\b.*\s(preview|up)(\s|$)")
+CONFIG_FILE_FLAG = '--config-file "${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"'
+
+
+def test_every_pulumi_preview_and_up_selects_the_same_config_file() -> None:
+    """Fix 1: each preview/up carries the identical --config-file form."""
+    found: list[tuple[str, str]] = []
+    for job, step in _all_steps():
+        for command in _logical_commands(step.get("run", "")):
+            match = PULUMI_RUN.match(command)
+            if match:
+                found.append((job, match.group(1)))
+                assert command.count("--config-file") == 1, (job, command)
+                assert CONFIG_FILE_FLAG in command, (job, command)
+    assert sorted(found) == [
+        ("apply-plan", "preview"),
+        ("apply-run", "up"),
+        ("preview-run", "preview"),
+    ]
+
+
+def test_apply_run_maps_the_github_token_on_the_download_step_only() -> None:
+    """Fix 1: the PR-head program in apply-run never sees GH_TOKEN."""
+    job = JOBS["apply-run"]
+    assert "GH_TOKEN" not in job.get("env", {})
+    with_token = [s for s in job["steps"] if "GH_TOKEN" in s.get("env", {})]
+    assert len(with_token) == 1
+    assert "gh run download" in with_token[0]["run"]
+    assert "re-verify its SHA-256" in with_token[0]["name"]
+    assert "GH_TOKEN" not in _secret_step("apply-run")["env"]
+    for name in ("preview-run", "apply-plan"):
+        assert "GH_TOKEN" not in JOBS[name].get("env", {})
+        assert "GH_TOKEN" not in _secret_step(name)["env"]
 
 
 def test_discover_output_is_never_uploaded_as_an_artifact() -> None:

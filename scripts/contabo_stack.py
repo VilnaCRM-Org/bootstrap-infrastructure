@@ -9,7 +9,11 @@ Subcommands:
 * ``backend-url`` builds the fixed R2 state-backend login URL from one account
   id (G1), so the preview and apply jobs never format it separately.
 * ``check`` runs every pre-apply guard against the committed stack files, a
-  ``pulumi preview --json`` document and the ``discover`` summary.
+  ``pulumi preview --json`` document and the ``discover`` summary. For ``up``
+  it also refuses an Instance ``create`` whose name or displayName is already
+  a live server, so lost or tampered state can never order a duplicate.
+* ``redact-preview`` writes the trusted redacted copy of a preview, the only
+  form of it that a workflow hashes and uploads.
 * ``digest`` hashes the sorted preview entries ``(op, type, urn, sorted
   changed-property names, import id)``.
 * ``summarize`` renders the redacted PR comment of a preview.
@@ -39,7 +43,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import contabo_preapply_guard as guard
 
@@ -79,6 +83,18 @@ SENSITIVE_KEY_PARTS = (
     "apikey",
     "privatekey",
 )
+# ``redact-preview`` runs inside the credentialed step, which also holds the
+# R2 keys and the passphrase; scrub any string that contains one of them.
+PREVIEW_SCRUB_ENV = (
+    *CREDENTIAL_ENV,
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "PULUMI_CONFIG_PASSPHRASE",
+)
+# Keys of a preview step whose *names* are property paths, not values. They
+# are kept (values still redacted) so every guard and the digest see the same
+# changed-property names as on the raw preview.
+DIFF_NAME_KEYS = frozenset({"detailedDiff"})
 # G1: the one place the R2 state-backend login URL is built, so the preview
 # and apply jobs of the workflow always compute byte-identical strings from
 # the same ``vars.R2_ACCOUNT_ID`` input; neither job may format it inline.
@@ -170,6 +186,44 @@ def redact(value: object, secret_values: Iterable[str] = ()) -> object:
 def redact_text(text: str, secret_values: Iterable[str] = ()) -> str:
     """Return the text, or the redaction marker if it holds a secret value."""
     return str(redact(text, secret_values))
+
+
+def _redact_step(step: object, hidden: tuple[str, ...]) -> object:
+    """Redact one preview step, keeping the property-path names of its diff."""
+    if not isinstance(step, Mapping):
+        return _redact(step, hidden)
+    redacted: dict[str, object] = {}
+    for key, value in step.items():
+        name = str(key)
+        if name in DIFF_NAME_KEYS and isinstance(value, Mapping):
+            redacted[name] = {
+                _scrub(str(path), hidden): _redact(diff, hidden)
+                for path, diff in value.items()
+            }
+        elif not _is_sensitive(name):
+            redacted[name] = _redact(value, hidden)
+    return redacted
+
+
+def redact_preview(document: object, secret_values: Iterable[str] = ()) -> object:
+    """Return the trusted redacted copy of ``pulumi preview --json`` output.
+
+    Sensitive keys (``userData``, ``sshKeys``, ``rootPassword`` and any key
+    matching secret/token/password) are dropped from every resource state;
+    strings holding a known credential value are scrubbed. Only the
+    ``detailedDiff`` property-path names are kept, because the guards and the
+    digest need them and they carry no value.
+    """
+    steps = guard.preview_steps(document)
+    mapping = cast("Mapping[str, Any]", document)
+    hidden = tuple(item for item in secret_values if item)
+    redacted: dict[str, object] = {
+        str(key): _redact(value, hidden)
+        for key, value in mapping.items()
+        if key != "steps" and not _is_sensitive(str(key))
+    }
+    redacted["steps"] = [_redact_step(step, hidden) for step in steps]
+    return redacted
 
 
 # ---------------------------------------------------------------- read-only API
@@ -424,6 +478,46 @@ def check_live_products(
     return guard.GuardResult("product", tuple(findings))
 
 
+def _new_instance_names(step: Mapping[str, Any]) -> set[str]:
+    """Return the logical name and the declared displayName of an Instance step."""
+    names = {guard.resource_name(guard.step_urn(step))}
+    inputs = guard.step_state(step).get("inputs")
+    display = inputs.get("displayName") if isinstance(inputs, Mapping) else None
+    if isinstance(display, str) and display:
+        names.add(display)
+    return names
+
+
+def check_duplicate_servers(preview: object, document: object) -> guard.GuardResult:
+    """Refuse an Instance ``create`` whose name already is a live server.
+
+    Lost or tampered state turns an existing server back into a ``create``;
+    comparing every new Instance's logical name and displayName with the
+    live ``displayName`` values of the ``discover`` output stops that from
+    ordering a duplicate server.
+    """
+    live = {
+        str(item["displayName"])
+        for item in _live_instances(document)
+        if item.get("displayName")
+    }
+    findings: list[str] = []
+    for step in guard.preview_steps(preview):
+        if (
+            not isinstance(step, Mapping)
+            or step.get("op") != "create"
+            or guard.protected_kind(step) != "Instance"
+        ):
+            continue
+        for name in sorted(_new_instance_names(step) & live):
+            findings.append(
+                f"{guard.step_urn(step)} would order a new server named {name}, "
+                "but a live server with that name already exists; import it "
+                "instead (state may be lost or tampered)"
+            )
+    return guard.GuardResult("duplicate-create", tuple(findings))
+
+
 def _missing_instances_result(operation: str) -> guard.GuardResult:
     """Require the ``discover`` summary for ``up``; previews may skip it."""
     if operation != "up":
@@ -460,12 +554,12 @@ def run_checks(
         guard.check_unset_product(config, operation),
     ]
     if include_product:
-        product = (
-            _missing_instances_result(operation)
-            if instances is None
-            else check_live_products(config, instances, operation)
-        )
-        results.append(product)
+        if instances is None:
+            results.append(_missing_instances_result(operation))
+        else:
+            results.append(check_live_products(config, instances, operation))
+            if operation == "up":
+                results.append(check_duplicate_servers(preview, instances))
     return results
 
 
@@ -477,8 +571,10 @@ def r2_backend_url(account_id: str) -> str:
     """
     if not account_id.strip():
         raise StackError("R2_ACCOUNT_ID is empty; refusing to build a backend URL")
+    # The bucket is created with ``jurisdiction: eu``; EU-jurisdiction buckets
+    # are reachable only through the ``.eu.`` S3 endpoint.
     return (
-        f"s3://{R2_BUCKET}?endpoint={account_id}.r2.cloudflarestorage.com"
+        f"s3://{R2_BUCKET}?endpoint={account_id}.eu.r2.cloudflarestorage.com"
         "&region=auto&s3ForcePathStyle=true"
     )
 
@@ -521,29 +617,36 @@ def preview_digest(document: object) -> str:
 
 # ---------------------------------------------------------------------- summarize
 
-# A resource name comes from the PR-head Pulumi program, which is untrusted
-# until merged (L2). Escape Markdown table and GitHub-mention syntax so it can
-# only ever render as inert text in the posted PR comment.
-_CELL_ESCAPES = (
+# Every value in the PR comment derives from the PR-head Pulumi program or the
+# preview it produced, which is untrusted until merged (L2). This is the one
+# escaping table for all of them: `&` goes first so the entities added by the
+# later rules are never escaped twice; the rest neutralise Markdown tables,
+# code spans, links, HTML and GitHub mentions so a value renders as inert text.
+_MARKDOWN_ESCAPES = (
+    ("&", "&amp;"),
+    ("|", "&#124;"),
+    ("`", "&#96;"),
+    ("@", "&#64;"),
+    ("<", "&lt;"),
+    (">", "&gt;"),
+    ("[", "&#91;"),
+    ("]", "&#93;"),
     ("\r\n", " "),
     ("\n", " "),
     ("\r", " "),
-    ("|", "\\|"),
-    ("`", "'"),
-    ("@", "&#64;"),
-    ("<", "&lt;"),
 )
 
 
-def _escape_cell(text: str) -> str:
-    """Escape one untrusted Markdown table cell; order matters for newlines."""
-    for needle, replacement in _CELL_ESCAPES:
+def escape_markdown(value: object) -> str:
+    """Escape one untrusted value for the PR comment; the only escaping helper."""
+    text = str(value)
+    for needle, replacement in _MARKDOWN_ESCAPES:
         text = text.replace(needle, replacement)
     return text
 
 
 def _result_lines(results: Any) -> list[str]:
-    """Render guard results from ``check --output`` JSON."""
+    """Render guard results from ``check --output`` JSON, every value escaped."""
     if not isinstance(results, list):
         return ["Guard results: not available."]
     lines: list[str] = []
@@ -551,10 +654,10 @@ def _result_lines(results: Any) -> list[str]:
         if not isinstance(result, Mapping):
             continue
         state = "ok" if result.get("ok") is True else "FAILED"
-        lines.append(f"- `{result.get('check')}`: {state}")
+        lines.append(f"- `{escape_markdown(result.get('check'))}`: {state}")
         findings = result.get("findings")
         for finding in findings if isinstance(findings, list) else []:
-            lines.append(f"  - {finding}")
+            lines.append(f"  - {escape_markdown(finding)}")
     return lines or ["Guard results: none."]
 
 
@@ -565,23 +668,27 @@ def summarize(
     secret_values: Iterable[str] = (),
 ) -> str:
     """Return the redacted Markdown PR comment for one preview."""
+    head = {key: escape_markdown(value) for key, value in header.items()}
     lines = [
-        f"### Contabo `/pulumi {header['environment']} {header['action']}` "
-        f"(stack `{header['stack']}`)",
+        f"### Contabo `/pulumi {head['environment']} {head['action']}` "
+        f"(stack `{head['stack']}`)",
         "",
-        f"- Head SHA: `{header['head_sha']}`",
+        f"- Head SHA: `{head['head_sha']}`",
         f"- Operation digest: `{preview_digest(preview)}`",
-        f"- Backend: {header['backend']}",
+        f"- Backend: {head['backend']}",
         "",
         "| op | type | resource | changed properties | import id |",
         "| --- | --- | --- | --- | --- |",
     ]
     for op, type_token, urn, changed, import_id in digest_entries(preview):
-        names = ", ".join(changed) or "-"
-        resource = _escape_cell(guard.resource_name(urn))
-        lines.append(
-            f"| {op} | {type_token} | {resource} | {names} | {import_id or '-'} |"
+        cells = (
+            op,
+            type_token,
+            guard.resource_name(urn),
+            ", ".join(changed) or "-",
+            import_id or "-",
         )
+        lines.append("| " + " | ".join(escape_markdown(c) for c in cells) + " |")
     lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
@@ -702,6 +809,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "ran it with its own --instances before uploading anything",
     )
     check.add_argument("--output", type=Path)
+    redacted = commands.add_parser(
+        "redact-preview", help="write the trusted redacted copy of a preview"
+    )
+    redacted.add_argument("--input", type=Path, required=True)
+    redacted.add_argument("--output", type=Path, required=True)
     digest = commands.add_parser("digest", help="hash the preview operations")
     digest.add_argument("--preview", type=Path, required=True)
     summary = commands.add_parser("summarize", help="render the PR comment")
@@ -768,6 +880,16 @@ def _run_check(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
 
 
+def _run_redact_preview(args: argparse.Namespace, context: Context) -> int:
+    """Write the redacted preview; nothing of the preview reaches the log."""
+    hidden = tuple(
+        context.environ[name] for name in PREVIEW_SCRUB_ENV if context.environ.get(name)
+    )
+    _write_json(args.output, redact_preview(guard.read_json(args.input), hidden))
+    print(f"wrote the redacted preview to {args.output}")
+    return EXIT_OK
+
+
 def _run_backend_url(args: argparse.Namespace, _context: Context) -> int:
     """Print the R2 state-backend login URL for one account id."""
     print(r2_backend_url(args.account_id))
@@ -816,6 +938,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "discover": _run_discover,
     "backend-url": _run_backend_url,
     "check": _run_check,
+    "redact-preview": _run_redact_preview,
     "digest": _run_digest,
     "summarize": _run_summarize,
     "authorize": _run_authorize,

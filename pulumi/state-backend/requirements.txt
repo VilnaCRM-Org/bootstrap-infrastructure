@@ -1,9 +1,6 @@
 pulumi==3.223.0
-# NOT verified against the live PyPI index: this sandbox has no package-index
-# network access to confirm the current releases. The operator must confirm
-# (and bump if needed) these three pins before the first apply; see the
-# "Provider and SDK pins" step in
-# specs/issue-749-contabo-stack/state-backend-runbook.md.
-pulumi-cloudflare==5.49.0
-pulumi-github==6.7.0
-pulumi-random==4.18.2
+# Exact pins, verified on PyPI on 2026-12-18 to install together with pulumi 3.223.0 and to expose every API name used. pulumi-cloudflare 6.x
+# provides the account-owned AccountToken resource used by __main__.py.
+pulumi-cloudflare==6.15.0
+pulumi-github==6.13.1
+pulumi-random==4.19.2

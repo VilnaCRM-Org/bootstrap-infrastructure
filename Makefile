@@ -93,7 +93,9 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-well-architected-closeout \
         report-dependabot-exception report-alert-route-observation \
         report-security-account-attestation report-production-dr-owner-evidence \
-        state-backend-preview state-backend-up test-quality test-ruff test-ty test-maintainability \
+        state-backend-init state-backend-preview state-backend-up \
+        state-backend-migrate state-backend-init-stacks \
+        test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
         test-deps-security test-destructive-diff test-cost-proxy test-drift test-guardrails \
@@ -230,11 +232,20 @@ test-ty: ## Run the Ty static type checker against Python sources.
 		--exclude pulumi/state-backend \
 		pulumi policy scripts
 
+state-backend-init: ## Create the bootstrap stack on the local ~/.pulumi-bootstrap backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init
+
 state-backend-preview: ## Preview the Cloudflare R2 state-backend bootstrap stack (owner-run).
 	uv run python scripts/contabo_state_backend.py preview
 
-state-backend-up: ## Preview, then apply the R2 state-backend bootstrap stack (owner-run).
+state-backend-up: ## Save the guarded preview's plan, refuse destroy/replace, apply that plan (owner-run).
 	uv run python scripts/contabo_state_backend.py up
+
+state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (owner-run, after up).
+	uv run python scripts/contabo_state_backend.py migrate
+
+state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init-stacks
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts

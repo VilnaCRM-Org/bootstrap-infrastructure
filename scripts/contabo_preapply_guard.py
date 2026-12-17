@@ -823,6 +823,12 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
         disallowed = sorted(
             changed - INSTANCE_UPDATE_ALLOWED_PROPERTIES - set(REINSTALL_PROPERTIES)
         )
+        if not changed:
+            findings.append(
+                f"{urn} update reports no changed properties; an empty diff "
+                "cannot prove the update only touches "
+                f"{sorted(INSTANCE_UPDATE_ALLOWED_PROPERTIES)}"
+            )
         if disallowed:
             findings.append(
                 f"{urn} update changes {', '.join(disallowed)}; only "

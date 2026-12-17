@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
+R2_JURISDICTION = "eu"
 
 
 def sha256_hex(value: str) -> str:
@@ -24,3 +25,33 @@ def sha256_hex(value: str) -> str:
 def is_placeholder(value: str) -> bool:
     """Return True for a committed ``REPLACE_WITH_...`` placeholder value."""
     return value.startswith(PLACEHOLDER_PREFIX)
+
+
+def r2_bucket_resource_key(
+    account_id: str, bucket: str, jurisdiction: str = R2_JURISDICTION
+) -> str:
+    """Return the Cloudflare token resource key of one R2 bucket.
+
+    The jurisdiction is part of the key, so an EU bucket is
+    ``com.cloudflare.edge.r2.bucket.<account>_eu_<bucket>``.
+    """
+    return f"com.cloudflare.edge.r2.bucket.{account_id}_{jurisdiction}_{bucket}"
+
+
+def repository_ids(repository_id: str, *, dry_run: bool) -> list[int]:
+    """Return ``selected_repository_ids`` for the org secrets and variable.
+
+    A committed placeholder yields an empty list only for a preview
+    (``dry_run``); outside a preview it raises, as does a non-numeric id.
+    """
+    if is_placeholder(repository_id):
+        if dry_run:
+            return []
+        raise ValueError(
+            f"repositoryId is still {repository_id}; set the numeric id of "
+            "VilnaCRM-Org/bootstrap-infrastructure (gh api "
+            "repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id) before up"
+        )
+    if not repository_id.isdigit():
+        raise ValueError("repositoryId must be the numeric GitHub repository id")
+    return [int(repository_id)]

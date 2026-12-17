@@ -718,6 +718,22 @@ def test_check_preview_refuses_non_allowlisted_instance_update() -> None:
     )
 
 
+def test_check_preview_refuses_instance_update_with_empty_diff() -> None:
+    """Fix 4: an Instance update with no changed property is refused.
+
+    An empty changed-property set cannot prove the update only touches
+    displayName, so it must not pass the allow-list vacuously.
+    """
+    step = _instance_step(op="update")
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        f"{INSTANCE_URN} update reports no changed properties; an empty diff "
+        "cannot prove the update only touches ['displayName']",
+    )
+    firewall = _firewall_step(op="update")
+    assert guard.check_preview({"steps": [firewall]}).ok
+
+
 def test_check_preview_allows_display_name_update() -> None:
     """M1: a displayName-only Instance update passes the allow-list."""
     step = _instance_step(op="update", diffReasons=["displayName"])

@@ -15,7 +15,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -409,8 +409,97 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "unset-import",
         "unset-product",
         "product",
+        "duplicate-create",
     ]
     assert all(result.ok for result in results), [r.findings for r in results]
+
+
+def test_run_checks_adds_the_duplicate_check_only_for_up(tmp_path: Path) -> None:
+    """A preview with discover output runs product but not duplicate-create."""
+    configs = stack.load_stack_configs(_root(tmp_path))
+    results = stack.run_checks(configs, "main", "preview", GOOD_PREVIEW, LIVE)
+    assert [result.check for result in results][-1] == "product"
+
+
+@pytest.mark.parametrize(
+    ("live_name", "step_extra"),
+    [
+        ("main-2", {}),
+        (
+            "vmi-two",
+            {
+                "newState": {
+                    "type": INSTANCE_TYPE,
+                    "inputs": {"displayName": "vmi-two"},
+                }
+            },
+        ),
+    ],
+)
+def test_check_duplicate_servers_refuses_a_create_of_a_live_name(
+    live_name: str, step_extra: dict[str, Any]
+) -> None:
+    """Fix 3: lost or tampered state must not order a duplicate server.
+
+    A create whose logical name or declared displayName equals the
+    displayName of a live server from discover is refused.
+    """
+    preview = {"steps": [_step("main-2", "create", **step_extra)]}
+    live = {"data": [{"instanceId": "7", "displayName": live_name}]}
+    findings = stack.check_duplicate_servers(preview, live).findings
+    assert len(findings) == 1
+    assert f"would order a new server named {live_name}" in findings[0]
+    assert "import it instead" in findings[0]
+
+
+def test_check_duplicate_servers_ignores_other_steps_and_unnamed_servers() -> None:
+    """Imports, updates, firewalls, junk and nameless live servers never match."""
+    firewall_create = {
+        "op": "create",
+        "urn": f"{URN}{FIREWALL_TYPE}::main-1",
+        "newState": {"type": FIREWALL_TYPE},
+    }
+    preview = {
+        "steps": [
+            _step("main-1", "import"),
+            _step("main-1", "update", diffReasons=["displayName"]),
+            firewall_create,
+            "junk",
+            _step(
+                "main-3",
+                "create",
+                newState={"type": INSTANCE_TYPE, "inputs": {"displayName": ""}},
+            ),
+            _step("main-2", "create", newState={"type": INSTANCE_TYPE, "inputs": "x"}),
+        ]
+    }
+    live = {"data": [{"displayName": "main-1"}, {"displayName": None}, {}]}
+    assert stack.check_duplicate_servers(preview, live).ok
+
+
+def test_main_check_up_refuses_a_duplicate_create(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Fix 3 end to end: check --operation up exits 1 on a duplicate create."""
+    root = _root(tmp_path)
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    live = {"data": [*LIVE["data"], {"instanceId": "9", "displayName": "main-3"}]}
+    instances = _write(tmp_path / "instances.json", live)
+    argv = [
+        "check",
+        "--root",
+        str(root),
+        "--stack",
+        "main",
+        "--operation",
+        "up",
+        "--preview",
+        str(preview),
+        "--instances",
+        str(instances),
+    ]
+    assert stack.main(argv, environ={}) == stack.EXIT_FINDINGS
+    assert "would order a new server named main-3" in capsys.readouterr().out
 
 
 def test_check_live_products_reports_drift_and_missing_imports(
@@ -566,9 +655,49 @@ def test_summarize_escapes_untrusted_resource_names() -> None:
     name = "a|b`c@d<e\nf"
     document = {"steps": [_step(name, "create")]}
     text = stack.summarize(document, [], HEADER)
-    assert "a\\|b'c&#64;d&lt;e f" in text
+    assert "a&#124;b&#96;c&#64;d&lt;e f" in text
     for forbidden in ("|b`", "@d<e", "\nf |"):
         assert forbidden not in text
+
+
+def test_escape_markdown_escapes_ampersand_first_then_every_special() -> None:
+    """Fix 3: one helper; `&` first so later entities are never double-escaped."""
+    assert stack.escape_markdown("&|`@<>[]\r\n\n\rx") == (
+        "&amp;&#124;&#96;&#64;&lt;&gt;&#91;&#93;   x"
+    )
+    assert stack.escape_markdown("&#64;") == "&amp;#64;"
+    assert stack.escape_markdown(42) == "42"
+    assert stack.escape_markdown("plain-name_1") == "plain-name_1"
+
+
+def test_summarize_escapes_every_untrusted_value() -> None:
+    """Fix 3: op, type token, property names, import id and findings are escaped."""
+    hostile = "x|[y](https://e.invalid)@z<b>&`"
+    escaped = stack.escape_markdown(hostile)
+    # Property names are cut at "." and "[" by the guard, so use one without.
+    prop = "p|@q<r>&`"
+    step = {
+        "op": hostile,
+        "urn": f"{URN}{hostile}::res",
+        "diffReasons": [prop],
+        "newState": {"type": hostile},
+    }
+    imported = _step("imp", "import", newState={"type": INSTANCE_TYPE, "id": hostile})
+    results = [{"check": hostile, "ok": False, "findings": [hostile]}]
+    text = stack.summarize({"steps": [step, imported]}, results, HEADER)
+    escaped_prop = stack.escape_markdown(prop)
+    assert f"| {escaped} | {escaped} | res | {escaped_prop} | - |" in text
+    assert f"| import | {INSTANCE_TYPE} | imp | - | {escaped} |" in text
+    assert f"- `{escaped}`: FAILED\n  - {escaped}" in text
+    for forbidden in ("[y]", "@z", "<b>", "x|", "&`"):
+        assert forbidden not in text
+
+
+def test_summarize_escapes_the_header_values() -> None:
+    """Header values pass through the same helper."""
+    header = {**HEADER, "backend": "a@b <c>"}
+    text = stack.summarize({"steps": []}, [], header)
+    assert "- Backend: a&#64;b &lt;c&gt;" in text
 
 
 def test_summarize_redacts_secret_values_and_handles_missing_results() -> None:
@@ -761,9 +890,16 @@ def test_r2_backend_url_builds_the_fixed_template() -> None:
     """G1: the login URL is the fixed template over one account id."""
     assert stack.r2_backend_url("fb15399f7f93bedd6ccff4e5b0f27f43") == (
         "s3://vilnacrm-pulumi-state?endpoint="
-        "fb15399f7f93bedd6ccff4e5b0f27f43.r2.cloudflarestorage.com"
+        "fb15399f7f93bedd6ccff4e5b0f27f43.eu.r2.cloudflarestorage.com"
         "&region=auto&s3ForcePathStyle=true"
     )
+
+
+def test_r2_backend_url_uses_the_eu_jurisdiction_endpoint() -> None:
+    """Fix 5: the bucket is EU-jurisdiction, so the endpoint carries `.eu.r2.`."""
+    url = stack.r2_backend_url("abc123")
+    assert ".eu.r2." in url
+    assert "abc123.r2." not in url
 
 
 @pytest.mark.parametrize("account_id", ["", "   "])
@@ -779,7 +915,7 @@ def test_main_backend_url_prints_and_refuses_empty(
     """The CLI prints the URL and exits EXIT_REFUSED on an empty account id."""
     assert stack.main(["backend-url", "--account-id", "abc123"]) == stack.EXIT_OK
     assert capsys.readouterr().out == (
-        "s3://vilnacrm-pulumi-state?endpoint=abc123.r2.cloudflarestorage.com"
+        "s3://vilnacrm-pulumi-state?endpoint=abc123.eu.r2.cloudflarestorage.com"
         "&region=auto&s3ForcePathStyle=true\n"
     )
     assert stack.main(["backend-url", "--account-id", ""]) == stack.EXIT_REFUSED
@@ -912,6 +1048,96 @@ def test_main_authorize_prints_outputs(
     not_object = _write(tmp_path / "list.json", [])
     argv = ["authorize", "--pull-request", str(not_object), "--repository", "o/r"]
     assert stack.main(argv, environ=environ) == 2
+
+
+# ----------------------------------------------------------------- redact-preview
+
+RAW_PREVIEW = {
+    "config": {"contabo-clusters:region": "EU"},
+    "secretsProvider": "passphrase",
+    "diagnostics": [{"message": "leaked fake-r2-secret here"}],
+    "steps": [
+        _step(
+            "main-2",
+            "update",
+            diffReasons=["userData", "displayName"],
+            detailedDiff={"userData": {"kind": "update"}, "sshKeys[0]": {}},
+            newState={
+                "type": INSTANCE_TYPE,
+                "protect": True,
+                "retainOnDelete": True,
+                "ignoreChanges": list(FOUR),
+                "inputs": {
+                    "displayName": "vmi-two",
+                    "userData": "#cloud-config secret",
+                    "sshKeys": [1],
+                    "rootPassword": 5,
+                    "apiToken": "t",
+                },
+                "outputs": {"rootPassword": 5, "status": "running"},
+            },
+            oldState={"type": INSTANCE_TYPE, "inputs": {"userData": "old"}},
+        ),
+        "junk",
+    ],
+}
+
+
+def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
+    """Fix 2: no secret-bearing key survives; guards and digest are unchanged."""
+    redacted = cast("Any", stack.redact_preview(RAW_PREVIEW, ["fake-r2-secret", ""]))
+    text = json.dumps(redacted)
+    assert "secretsProvider" not in text
+    assert "#cloud-config" not in text
+    assert "fake-r2-secret" not in text
+    assert "[redacted]" in text
+    step = redacted["steps"][0]
+    assert step["newState"]["inputs"] == {"displayName": "vmi-two"}
+    assert step["newState"]["outputs"] == {"status": "running"}
+    assert step["oldState"]["inputs"] == {}
+    # Only the diff's property-path names survive; they carry no value.
+    assert set(step["detailedDiff"]) == {"userData", "sshKeys[0]"}
+    assert redacted["steps"][1] == "junk"
+    assert stack.preview_digest(redacted) == stack.preview_digest(RAW_PREVIEW)
+    assert guard.check_preview(redacted) == guard.check_preview(RAW_PREVIEW)
+    assert not guard.check_preview(redacted).ok
+
+
+def test_redact_preview_scrubs_secret_diff_paths_and_rejects_non_previews() -> None:
+    """A diff path holding a credential value is scrubbed; bad input raises."""
+    document = {
+        "steps": [
+            {"op": "update", "detailedDiff": {"k.fake-v": {}}, "secretOutputs": ["x"]}
+        ]
+    }
+    redacted = cast("Any", stack.redact_preview(document, ["fake-v"]))
+    assert redacted["steps"][0] == {"op": "update", "detailedDiff": {"[redacted]": {}}}
+    with pytest.raises(guard.GuardInputError):
+        stack.redact_preview({"no": "steps"})
+    keep_list = {"steps": [{"op": "same", "detailedDiff": ["not", "a", "map"]}]}
+    assert stack.redact_preview(keep_list) == keep_list
+
+
+def test_main_redact_preview_writes_only_the_redacted_copy(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The CLI scrubs the step's R2 keys and passphrase; it logs no content."""
+    raw = _write(tmp_path / "preview.raw.json", RAW_PREVIEW)
+    output = tmp_path / "out" / "preview.redacted.json"
+    environ = {
+        **FAKE_ENV,
+        "AWS_SECRET_ACCESS_KEY": "fake-r2-secret",
+        "PULUMI_CONFIG_PASSPHRASE": "",
+    }
+    argv = ["redact-preview", "--input", str(raw), "--output", str(output)]
+    assert stack.main(argv, environ=environ) == stack.EXIT_OK
+    out = capsys.readouterr().out
+    assert out == f"wrote the redacted preview to {output}\n"
+    written = output.read_text(encoding="utf-8")
+    assert "fake-r2-secret" not in written
+    assert "#cloud-config" not in written
+    missing = ["redact-preview", "--input", str(tmp_path / "none.json")]
+    assert stack.main([*missing, "--output", str(output)], environ={}) == 2
 
 
 def test_main_requires_a_command() -> None:

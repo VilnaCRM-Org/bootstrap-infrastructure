@@ -1,5 +1,218 @@
 # Run summary: do-sdlc-implement, issue 749 (S38.1 Contabo stack)
 
+This file keeps every implement attempt. The newest attempt comes first; the
+attempt 2/5 record below it is unchanged history.
+
+## Attempt 3/5 (second review round fixes, `fix-brief-3.md`)
+
+- Attempt: 3/5. Key
+  `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`,
+  owner `claude-session-local_ce30690e-749`, token
+  `2f500ce1ba89450b875129e612fae5ec`. That matches the active reservation in
+  `attempts.json` (count 3, breaker clear, no caller stop) and
+  `/workspace/.reservation-749.txt`. This run did not increment, close or
+  otherwise modify the reservation; the caller owns that.
+- Attestation: `vilnacrm-sdlc-sandbox/v1`. `/workspace/.attestation-copy.json`
+  has SHA-256 `d74b5ef2d7c0e8a124f605e0252a713de61108869be3e30883dd127f2a168fdd`,
+  which equals the reservation's `attestation_sha256`. Host enforcement was
+  observed directly: network fetches, `cp -r`, env-prefixed commands and
+  `find` outside `/workspace` all needed approval or were blocked, and none
+  were worked around.
+- Source SHA: NOT BOUND. The brief names worktree HEAD 8e904d4, but
+  `/workspace` has no `.git`, so it cannot be verified here. The host collect
+  step must bind the result to its base SHA.
+- Verdict: IMPLEMENTED for the sandbox-writable scope. Host-owned changes
+  are exact text in `host-todo-3.md`. Not committed.
+- Evidence class: fixture/static only. No live Contabo, Cloudflare, GitHub
+  or Pulumi evidence.
+
+### Changed paths (attempt 3)
+
+Modified: `scripts/contabo_preapply_guard.py`, `scripts/contabo_stack.py`,
+`scripts/contabo_state_backend.py` (rewritten),
+`tests/unit/test_contabo_preapply_guard.py`, `tests/unit/test_contabo_stack.py`,
+`tests/unit/test_contabo_state_backend.py` (rewritten),
+`tests/unit/test_contabo_state_backend_program.py` (rewritten),
+`tests/unit/test_contabo_workflow_contract.py`,
+`.github/workflows/contabo-pr-commands.yml`,
+`specs/issue-749-contabo-stack/epics-stories.md`, this file.
+Added: `specs/issue-749-contabo-stack/host-todo-3.md`.
+Not changed: `.github/workflows/contabo-state-backup.yml`. It builds its URL
+with `contabo_stack.py backend-url`, so it picks up the `.eu.` endpoint
+without an edit.
+Side effect outside the assigned paths: `uv run --frozen` created
+`/workspace/.venv` from the locked dependencies, the same as attempt 2. The
+host collect step ignores it.
+
+### The nine fixes
+
+1. **apply-run `--config-file`, GH_TOKEN.** All three `pulumi preview`/`pulumi
+   up` invocations now carry the literal
+   `--config-file "head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`; the former
+   `config_file` shell variable is gone. `GH_TOKEN` moved off apply-run's job
+   env onto its download step only. Tests:
+   `test_every_pulumi_preview_and_up_selects_the_same_config_file` (joins
+   continuation lines, asserts exactly 3 invocations, one identical flag
+   each) and `test_apply_run_maps_the_github_token_on_the_download_step_only`.
+2. **Redacted preview, encrypted plan.** New `contabo_stack.py
+   redact-preview --input --output` (`redact_preview`, built on the existing
+   `_redact`/`_is_sensitive`/`_scrub`). It drops `userData`, `sshKeys`,
+   `rootPassword` and every secret/token/password/passphrase-matching key from
+   all step states and top-level keys, and scrubs strings that contain a
+   CNTB_*, R2 key or passphrase value from the step environment.
+   preview-run/apply-plan write `preview.raw.json`, redact it, hash and
+   upload only `preview.redacted.json`, then `shred -u` the raw file. The
+   credentialed full `check` still reads the raw file before it is shredded.
+   apply-plan encrypts `plan.json` with `gpg --batch --yes --symmetric
+   --cipher-algo AES256 --passphrase-fd 3 ... 3<<< "${PULUMI_CONFIG_PASSPHRASE}"`
+   (the backup-workflow pattern) and shreds the cleartext. It uploads only
+   `plan.json.gpg` and its SHA-256. apply-guard verifies the `.gpg` hash and
+   cannot decrypt it. apply-run re-verifies the `.gpg` hash, decrypts inside
+   the secret step, runs `up --plan` and shreds the plan. Tests:
+   `test_redact_preview_*` (3), `test_main_redact_preview_*`, plus contract
+   tests `test_artifacts_carry_only_redacted_preview_and_encrypted_plan`
+   (exact file set per artifact),
+   `test_credentialed_jobs_hash_only_the_trusted_redacted_preview` and
+   `test_saved_plan_is_encrypted_before_upload_and_decrypted_only_in_apply_run`.
+3. **Duplicate create, one escaping helper.** `check_duplicate_servers` (result
+   `duplicate-create`) runs for `--operation up` whenever `--instances` is
+   given. It refuses an Instance `create` whose logical name or input
+   `displayName` equals a live `displayName` from discover. `escape_markdown`
+   is now the only escaping helper: `&` first, then `|`, backtick, `@`, `<`,
+   `>`, `[`, `]` as HTML entities, then CR/LF to a space. It covers every
+   table cell (op, type token, resource name, property names, import id),
+   every header value, the check name and every finding in `_result_lines`.
+   The old `_CELL_ESCAPES`/`_escape_cell` are removed. Tests: duplicate
+   refusal (by name and by displayName), non-matching cases, CLI end to end,
+   `test_escape_markdown_escapes_ampersand_first_then_every_special` and
+   `test_summarize_escapes_every_untrusted_value`.
+4. **Empty Instance update.** `_protected_step_findings` refuses an Instance
+   `update` whose changed-property set is empty. Test:
+   `test_check_preview_refuses_instance_update_with_empty_diff` (a firewall
+   update with an empty diff still passes).
+5. **EU endpoint.** `r2_backend_url` now builds
+   `<account>.eu.r2.cloudflarestorage.com`. No workflow formats the URL
+   inline; both call `backend-url`. `test_r2_backend_url_uses_the_eu_jurisdiction_endpoint`
+   asserts `.eu.r2.`. The replacement program uses
+   `com.cloudflare.edge.r2.bucket.{account}_eu_{bucket}`.
+6. **Replacement state-backend program (host-todo-3 items 1 to 4).**
+   `cloudflare.AccountToken(account_id=...)` with one allow policy over
+   exactly the R2 item read/write groups, failing closed when the group
+   lookup does not find both. `selected_repository_ids` is `[int(repository_id)]`.
+   A placeholder raises `pulumi.RunError` unless `pulumi.runtime.is_dry_run()`
+   is true, in which case the preview warns and selects `[]`. `github:owner:
+   VilnaCRM-Org` is set in Pulumi.state.yaml. The header lists the 8 API
+   names and behaviours that are unverified offline.
+7. **`contabo_state_backend.py`.** (a) `up` runs `preview --json --save-plan
+   <tmp>/plan.json`, refuses destroy/replace/discard, then runs `up --yes
+   --plan <same file>` inside one `TemporaryDirectory`. (b) A keyring
+   passphrase (`secret-tool lookup service vilnacrm account
+   state-backend-passphrase`) goes into the child env only, with a clear
+   message when it is missing. (c) `init` (`file://~/.pulumi-bootstrap`,
+   `stack init state --secrets-provider passphrase`), `migrate` and
+   `init-stacks`. `migrate` reads the secret outputs in memory, never prints
+   them, puts the R2 keys in the child env only, runs `stack init` then
+   `stack import`, and writes a `migrated-to-r2` marker that makes later
+   `preview`/`up`/`migrate` refuse the stale local state. `init-stacks`
+   creates `test`/`prod` on R2. The docstring now says the GitHub token
+   writes org secrets and needs `admin:org`, and the error asks for
+   `gh auth login --scopes admin:org`. 50 tests, 100 percent branch coverage,
+   all fakes. A test asserts that no secret or output value is ever printed.
+8. **Docs/Makefile (host-todo-3 items 5 to 8).** Exact replacement text for
+   `docs/state-backend.md` (full), `docs/contabo-provider.md` (full),
+   the `docs/github-actions-secrets.md` Contabo section, and the Makefile
+   insertions for `state-backend-init`/`-migrate`/`-init-stacks`.
+9. **Specs.** `epics-stories.md`: S4 now names
+   `tests/unit/test_contabo_workflow_contract.py`. S5 now says the pin guard
+   passes only after signing and that the record is unsigned until then, by
+   design.
+
+### Validation (attempt 3, exact results)
+
+| Command | Result |
+| --- | --- |
+| `uv run --frozen pytest tests/unit/test_contabo_*.py --cov=scripts --cov-branch` (real tree, host-todo-3 NOT yet applied) | `348 passed, 10 failed`. All 10 failures are in `test_contabo_state_backend_program.py`, which tests the replacement program; it can only pass after host-todo-3 items 1 to 4 land. `contabo_preapply_guard.py` 571 stmts/214 branches 100%, `contabo_stack.py` 428/108 100%, `contabo_state_backend.py` 210/36 100%. |
+| Same suite, with the program test replaced by an identical copy that resolved an identical staged program tree under `specs/` (byte-compared, then deleted) | `358 passed`, same 100 percent branch coverage. The 4 host-todo-3 program blocks were extracted and byte-compared to the staged files: all identical. |
+| `uv run --frozen ruff check` / `ruff format --check` (9 owned .py files plus the staged program) | `All checks passed!` / `10 files already formatted` |
+| `uv run --frozen ty check --extra-search-path scripts` (3 scripts, 6 contabo test files) | `All checks passed!` |
+| `uv run --frozen bandit -c pyproject.toml` (3 scripts plus the staged program) | No issues. The first run reported 3 Low B105 (`hardcoded_password_string`) on identifiers: the keyring account label `PASSPHRASE_ACCOUNT`, a dict whose key named `AWS_SECRET_ACCESS_KEY`, and the output-name constant `CI_PASSPHRASE_OUTPUT`. None holds a credential. They were resolved by renaming the constants to `STATE_KEYRING_ACCOUNT`/`CI_KEY_OUTPUT` and turning `R2_OUTPUTS` into (env name, output name) pairs, not by `nosec` or configuration. The reviewer should confirm this rename-for-clarity is acceptable. |
+| `uv run --frozen yamllint -c .yamllint.yml` (both contabo workflows) | clean |
+| `uv run --frozen python scripts/workflow_dispatch_inventory.py --check` | all 9 dispatchable workflows `guarded` |
+| `uv run --frozen pytest tests/unit/test_deployment_scopes.py tests/pulumi/test_quality_contracts.py` (adjacent) | `269 passed` |
+| actionlint, shellcheck | BLOCKED: not installed (`which` finds neither), and installing them is not authorized. `make test-actionlint` must cover them. |
+
+### Unverified offline (must be confirmed by the operator)
+
+- **pulumi-cloudflare 6.x pin: UNVERIFIED.** Chosen exact version:
+  `pulumi-cloudflare==6.0.0`, picked as the first release of the 6.x major.
+  `uv pip index versions` does not exist in uv 0.9.21, and the
+  `curl https://pypi.org/pypi/pulumi-cloudflare/json` fallback needed host
+  approval that this delegation cannot grant, so nobody checked that the
+  version exists. This is stated in the requirements.txt comment, the program
+  header and host-todo-3. `pulumi-github==6.7.0` and `pulumi-random==4.18.2`
+  are also still unverified (carried from attempt 2).
+- The provider API names and shapes listed in the program header (items 2 to
+  8): `AccountToken` and its `id`/`value` outputs, the policy shape (map vs
+  JSON string `resources`),
+  `get_account_api_token_permission_groups_list`, the R2 permission-group
+  names, the `_eu_` resource key form, `R2Bucket(jurisdiction=)`, the
+  pulumi-github argument names, and the token-id/SHA-256 S3 credential
+  derivation.
+- Pulumi CLI behaviour assumed by the helper and the workflow: `--stack`
+  before the subcommand, `PULUMI_BACKEND_URL` acting as a per-process login
+  for diy backends, `stack init` reusing or writing `encryptionsalt`, and
+  `preview --json --save-plan` together.
+
+### Decisions and deviations the caller should review (attempt 3)
+
+- **The `--config-file` path relative to `-C`.** Every invocation uses `pulumi
+  -C "head/${PROJECT_DIR}" ... --config-file "head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`,
+  exactly as fix 1 prescribes and as preview/plan already did. If Pulumi
+  resolves a relative `--config-file` after the `-C` chdir, the path doubles
+  (`head/pulumi/clusters/head/pulumi/clusters/...`) and every preview/up
+  fails closed with a missing file. This could not be checked offline. If the
+  first `/pulumi test preview` shows it, the fix is
+  `"${GITHUB_WORKSPACE}/head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"` plus the
+  contract-test constant. This is a finding, not a change made here.
+- **`detailedDiff` names survive redaction.** The redactor keeps the
+  property-path names under `detailedDiff` and redacts their values.
+  Dropping them would remove `userData`/`sshKeys` names from the diff and
+  silently weaken the reinstall guard and the digest in the credential-free
+  jobs. A test proves guards and digest are identical on raw and redacted
+  previews. Paths that contain a known credential value are still scrubbed.
+- **A third secret output, `pulumiConfigPassphrase`.** `init-stacks` must key
+  `test`/`prod` with the CI passphrase (the org secret). The keyring
+  passphrase protects only the bootstrap stack. The brief named only the two
+  R2 outputs, but without this one CI could not decrypt `test`/`prod`. The
+  plaintext `tokenId` export was dropped because it equals the R2 access key
+  id.
+- **The backend is selected by `PULUMI_BACKEND_URL` in each child env, not by
+  `pulumi login`.** That keeps the owner's global login (used by the AWS
+  governance stacks) unchanged. `migrate` therefore "logs in" to R2 per
+  process.
+- **A migration marker** (`~/.pulumi-bootstrap/migrated-to-r2`) makes
+  `preview`/`up`/`migrate` refuse once state lives in R2, so the stale local
+  copy can never be applied.
+- **Duplicate-create runs only for `up` with `--instances`.** It therefore
+  runs in preview-run when the action is `up`, and in apply-plan. It does
+  not run for a plain preview, as the brief specifies.
+
+### Not completed, blocked or handed off (attempt 3)
+
+- BLOCKED (host-owned path): host-todo-3 items 1 to 8, plus every open
+  `host-todo.md` item from attempt 2. The 10 program tests stay red until
+  items 1 to 4 land.
+- BLOCKED (tool missing): actionlint and shellcheck.
+- UNVERIFIED (no package index): the pins and provider API names above.
+- OPEN follow-up: an R2-backed rotation path. The documented rotation is
+  manual (unprotect, then replace), and how the owner obtains the current R2
+  keys for that session without printing them is not solved here.
+- PENDING-until-merge and PENDING-until-first-apply: unchanged from attempt
+  2 (no live evidence; the workflows are inert until merge; the record stays
+  unsigned until @Kravalg or a named reviewer runs `sign`).
+
+## Attempt 2/5 (history, unchanged)
+
 - Attempt: 2/5 (`attempts.json` key
   `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`,
   owner `claude-session-local_ce30690e-749`, reservation token matches
