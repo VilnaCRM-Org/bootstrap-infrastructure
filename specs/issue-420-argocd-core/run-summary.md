@@ -14,7 +14,9 @@ Updated: 2026-12-18. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `
 
 - do-sdlc-issue: 1/5, finished PASSED.
 - do-sdlc-plan: 1/5, finished PASSED.
-- do-sdlc-implement: 1/5 reserved and started, owner `claude-session-420-argocd-core`, key `[issue-420,do-sdlc-implement,caller,target-1,<no-environment>]`.
+- do-sdlc-implement: 1/5, finished PASSED.
+- do-sdlc-review: 1/5 reserved and started, owner `claude-session-420-argocd-core`, key `[issue-420,do-sdlc-review,caller,target-1,<no-environment>]`.
+- do-sdlc-qa: 1/5, finished PASSED at 39aa43a.
 
 ## Plan artifacts (sha256)
 
@@ -29,5 +31,38 @@ Updated: 2026-12-18. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `
 ## Implementation route
 
 - Sonnet subagents implement in this worktree (no Ralph loop: `bmalph run` not executed); Opus reviews. The e2e needs the host Docker socket, which the Coder sandboxes do not mount.
+
+## Review rounds (do-sdlc-review 1/5)
+
+| Round | Head | Reviewers | Verdict | Findings fixed in |
+| --- | --- | --- | --- | --- |
+| 1 | 03f4e61 | devops-sdlc:security-reviewer, devops-sdlc:fr-nfr-reviewer | FAIL (SEC-1 High; SEC-2, SEC-3, FRN-1, FRN-2 Medium; SEC-4..8, FRN-3..7 Low/Info) | 5b154f3 |
+| 2 | 5b154f3 | devops-sdlc:security-reviewer (security + FR/NFR) | FAIL (R2-1, R2-2 Medium; R2-3..6 Low) | 19bd791 |
+| 3 | 19bd791 | devops-sdlc:security-reviewer | FAIL (R3-1 High: root Application shape; R3-2 Medium: ApplicationSet template shape; R3-3 Info) | 39aa43a |
+
+CI fixes folded in: xenon rank-C splits and qlty lint (5b154f3), CRD `Established` wait retry for the kind race (5b154f3), CodeQL socket bind to `0.0.0.0` (5b154f3) and CodeQL URL-substring pattern in tests (19bd791). Both CodeQL alerts were fixed in code, not dismissed.
+
+## QA (do-sdlc-qa 1/5, devops-sdlc:qa-infrastructure-tester, head 39aa43a)
+
+All runs in the worktree root, 2026-12-17 UTC, logs under the session scratchpad `qa-420/` (metadata only, no secrets). Clean tree before and after; no `ptree-*` cluster left.
+
+| Command | Exit | Log sha256 |
+| --- | --- | --- |
+| `make test-platform-cluster CLUSTER=k3d` (T6, T8, T9) | 0 | `ebaaac46ccd9695e24bda50ca18b5c4636edc6049af25c178b9c8582a475eff7` |
+| `make test-platform-cluster CLUSTER=kind` (T7, T8, T9) | 0 | `6d387f2570c7aee9a95158479f15aab05521b9886b9ae5bbf09a0456ea90495d` |
+| `uv run python scripts/platform_versions.py fixtures --dir tests/fixtures/platform/policy --repo-root .` (T5) | 0 | empty log |
+| `make test-platform-tree` (T1-T3, T10-T13; 100% of `scripts/platform_tree.py`) | 0 | `e6944ed6278f88247d0b3723f1d80020cb0ff0e83ce30913828a955adf98d78c` |
+| `make test-platform-versions` (T4) | 0 | `ab499cf8bd57f4b9b2241bdfb9ade9a6293d07cc0e89b4087d8f46e181bd93ef` |
+| `make test-unit` (7073 passed, 3 skipped) | 0 | `e210389573492bd67eeb360e50b52eee66ce12be412269a3377841e1c95acec8` |
+| `make test-integration` | 0 | `8d3afbe939a4835dd1b310cb81b8b2998b0db47f5c0ef44a9b0c87ca14953b33` |
+| `make test-policy` (249 passed) | 0 | `acb3b3b013ced04105681b5e8e8ec890d9991027ea1c961d82e601ebacb30fae` |
+| `make test-coverage` (TOTAL 100%) | 0 | `87ad65f9057d3cc3800c4c1b5321f8a4d2ed11ce31c290942925d5347200c396` |
+| `make test-guardrails-unprivileged` | 0 | `33663a270967e83138b1bd22e9474fd1c5587b500d2e3e60b9759d1f25af055c` |
+
+Live rejection messages (identical on k3d and kind): tenant and addon escapes "do not match any of the allowed destinations in project", root escape "resource :ConfigMap is not permitted in project platform-root", AppProject injection "resource argoproj.io:AppProject is not permitted in project addon-argocd". Scenario checks: `check` exit 0; `bootstrap` without `--kubeconfig` exit 2; with a missing kubeconfig file exit 2 before any helm/kubectl call. T6/T7 Synced/Healthy is asserted in code (the e2e raises on any non-Synced/Healthy Application) and proven by exit 0.
+
+## Final review gate (owner protocol)
+
+Iterations are recorded below: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) verdict, `code-review` (high) verdict, findings fixed.
 
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
