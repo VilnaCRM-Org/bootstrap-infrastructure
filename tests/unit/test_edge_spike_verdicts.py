@@ -29,9 +29,12 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     FINDING,
     FINDING_CERT_DROPPED,
     FINDING_NETPOL_ONLY,
+    FINDING_NO_STRICT_PROXY,
     FINDING_NOT_VALIDATED,
     FINDING_PEER_MISMATCH,
+    FINDING_UNKNOWN_SNI_CERT,
     INCONCLUSIVE,
+    NOT_APPLICABLE,
     NOT_TESTED,
     PASS,
     UNSUPPORTED,
@@ -57,6 +60,7 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     evaluate_proxy_protocol,
     evaluate_restart,
     evaluate_rotation,
+    evaluate_untrusted_proxy,
     evaluate_weight_step,
     forged_leaks,
     forged_markers,
@@ -610,14 +614,17 @@ def test_dropped_certificate_with_resolved_refs_false_is_a_finding():
     )[1]
     assert dropped.status == FINDING and dropped.findings == (FINDING_CERT_DROPPED,)
     assert "after malformed: tls_error: exit 35, fingerprint none" in dropped.detail
-    # a handshake that works but serves another certificate is still a FAIL
+    assert "served none" in dropped.detail
+    # any served certificate other than the previous one counts as dropped too
     other = rotation_cases(after_malformed="c" * 64)[1]
-    assert other.status == FAIL and "previous certificate not kept" in other.detail
-    # without ResolvedRefs=False the drop is a FAIL too
+    assert other.status == FINDING and other.findings == (FINDING_CERT_DROPPED,)
+    assert "served " + "c" * 16 in other.detail
+    # without ResolvedRefs=False the mismatch is a FAIL, not a finding
     silent = rotation_cases(
         after_malformed=None, malformed_probe=TLS_ERROR, listener_error=None
     )[1]
     assert silent.status == FAIL
+    assert "previous certificate not kept" in silent.detail
     assert "https listener: Accepted=True" in silent.detail
     bare = rotation_cases(listener_conditions="")[1]
     assert "https listener: no conditions" in bare.detail
@@ -625,17 +632,31 @@ def test_dropped_certificate_with_resolved_refs_false_is_a_finding():
 
 def test_passthrough_h7c():
     statuses = lambda cases: [case.status for case in cases]  # noqa: E731
-    assert statuses(evaluate_passthrough(OK, "org", "org", TLS_ERROR)) == [PASS, PASS]
-    assert statuses(evaluate_passthrough(TLS_ERROR, "", "org", TLS_ERROR)) == [
+    assert statuses(evaluate_passthrough(OK, "org", "org", TLS_ERROR, "")) == [
+        PASS,
+        PASS,
+    ]
+    assert statuses(evaluate_passthrough(TLS_ERROR, "", "org", TLS_ERROR, "")) == [
         FAIL,
         PASS,
     ]
-    assert statuses(evaluate_passthrough(OK, "edge", "org", OK)) == [FAIL, FAIL]
+    # the backend certificate itself on unknown SNI is a FAIL
+    assert statuses(evaluate_passthrough(OK, "edge", "org", OK, "org")) == [
+        FAIL,
+        FAIL,
+    ]
 
 
-def proxy(seen, plain, raw=OK, head="HTTP/1.1 200 OK"):
+def test_passthrough_unknown_sni_with_non_backend_certificate_is_a_finding():
+    cases = evaluate_passthrough(OK, "org", "org", OK, "other-org")
+    assert [case.status for case in cases] == [PASS, FINDING]
+    assert cases[1].findings == (FINDING_UNKNOWN_SNI_CERT,)
+    assert "other-org" in cases[1].detail
+
+
+def proxy(seen, plain, raw=OK, head="HTTP/1.1 200 OK", untrusted=None):
     observation = ProxyObservation(raw, head, seen)
-    return evaluate_proxy_protocol(True, observation, "203.0.113.77", plain)
+    return evaluate_proxy_protocol(True, observation, "203.0.113.77", plain, untrusted)
 
 
 def test_proxy_protocol_h7a_and_upstream_h7b():
@@ -649,9 +670,35 @@ def test_proxy_protocol_h7a_and_upstream_h7b():
     assert accepted[0].detail == (
         "backend saw 203.0.113.77:40000; raw HTTP 200, first bytes 'HTTP/1.1 200 OK'"
     )
-    assert statuses(proxy("203.0.113.77:40000", OK)) == [PASS, FAIL]
-    assert upstream_proxy_result(["tunnel", "tls"]).status == UNSUPPORTED
+    # Traefik has no strict mode: an answered plain request is a finding
+    answered = proxy("203.0.113.77:40000", OK)
+    assert statuses(answered) == [PASS, FINDING]
+    assert answered[1].findings == (FINDING_NO_STRICT_PROXY,)
+    assert upstream_proxy_result(["tunnel", "tls"]).status == NOT_APPLICABLE
     assert upstream_proxy_result(["proxyProtocol"]).status == INCONCLUSIVE
+
+
+def test_proxy_protocol_appends_the_untrusted_case_when_given():
+    untrusted = CaseResult("untrusted source", PASS, "rejected as a bad request")
+    cases = proxy("203.0.113.77:40000", ERROR, untrusted=untrusted)
+    assert [case.name for case in cases] == [
+        "proxy v2 accept",
+        "strict without header",
+        "untrusted source",
+    ]
+    assert cases[-1] is untrusted
+
+
+def test_evaluate_untrusted_proxy_branches():
+    rejected = ProxyObservation(Outcome("ok", 400), "HTTP/1.1 400 Bad Request", None)
+    assert evaluate_untrusted_proxy(rejected, "203.0.113.77").status == PASS
+    other_source = ProxyObservation(OK, "HTTP/1.1 200 OK", "10.42.0.1:1")
+    assert evaluate_untrusted_proxy(other_source, "203.0.113.77").status == PASS
+    same_source = ProxyObservation(OK, "HTTP/1.1 200 OK", "203.0.113.77:40000")
+    honoured = evaluate_untrusted_proxy(same_source, "203.0.113.77")
+    assert honoured.status == FAIL and "203.0.113.77:40000" in honoured.detail
+    no_echo = ProxyObservation(ERROR, "", None)
+    assert evaluate_untrusted_proxy(no_echo, "203.0.113.77").status == INCONCLUSIVE
 
 
 def test_strict_case_is_not_meaningful_without_a_passing_accept_probe():
@@ -696,6 +743,9 @@ def test_outcome_describe():
         ([UNSUPPORTED], UNSUPPORTED),
         ([PASS, NOT_TESTED], PASS),
         ([NOT_TESTED], NOT_TESTED),
+        ([PASS, NOT_APPLICABLE], PASS),
+        ([NOT_APPLICABLE], NOT_APPLICABLE),
+        ([NOT_APPLICABLE, NOT_TESTED], INCONCLUSIVE),
         ([PASS, INCONCLUSIVE], INCONCLUSIVE),
         ([PASS, UNSUPPORTED], INCONCLUSIVE),
         ([INCONCLUSIVE, FAIL, PASS], FAIL),

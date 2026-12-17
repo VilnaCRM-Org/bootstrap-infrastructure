@@ -245,10 +245,10 @@ class ClusterSim:
         self.malformed = False
         self.netpol = False
         self.backend_netpol = False
-        self.proxy = False
         self.exposure_type = "ClusterIP"
         self.exposure_policy: str | None = None
         self.host_ports = False
+        self.proxy_trusted_ips: list[str] = []
         self.exposure_history: list[str] = []
         self.overrides: list[Rule] = []
         # live behaviours
@@ -320,6 +320,9 @@ class ClusterSim:
         self.exposure_policy = policy
         ports = overlay.get("ports") or {}
         self.host_ports = any("hostPort" in port for port in ports.values())
+        web_ports = ports.get("web") or {}
+        proxy_protocol = web_ports.get("proxyProtocol") or {}
+        self.proxy_trusted_ips = list(proxy_protocol.get("trustedIPs") or [])
         if was_loadbalancer and self.exposure_type != "LoadBalancer":
             self.svclb_left = self.svclb_linger
         self.exposure_history.append(self._exposure_label())
@@ -362,8 +365,6 @@ class ClusterSim:
             self.netpol = True
         if "backend-ingress-from-edge" in text:
             self.backend_netpol = True
-        if "name: proxy-protocol" in text:
-            self.proxy = True
         for document in yaml.safe_load_all(text):
             self._apply_secret(document)
         return ok()
@@ -382,8 +383,6 @@ class ClusterSim:
     def delete(self, text: str) -> Response:
         if "edge-ingress-from-cloudflared" in text:
             self.netpol = False
-        if "name: proxy-protocol" in text:
-            self.proxy = False
         return ok()
 
     def patch(self, namespace: str, rest: list[str]) -> Response:
@@ -511,16 +510,24 @@ class ClusterSim:
         if command[0] == "sh":
             script = command[2]
             if "nc -w" in script:
-                return self.proxy_raw(script)
+                return self.proxy_raw(namespace, script)
             return self.loop(script)
         if "%{certs}" in command:
             return self.cert(command)
         return self.http(namespace, command)
 
-    def proxy_raw(self, script: str) -> Response:
+    def proxy_raw(self, namespace: str, script: str) -> Response:
+        """Simulate Traefik's PROXY v2 policy: USE when trusted, IGNORE otherwise.
+
+        A trusted source's claimed address flows into X-Real-Ip; an untrusted
+        source's PROXY bytes are parsed as a malformed HTTP request (400).
+        """
         if self.nc_needs_open_stdin and "sleep" not in script:
             return ok("")  # busybox nc closed the connection with stdin
-        body = echo_json("v2", {"X-Edge-Source": ["203.0.113.77:40000"]})
+        peer = PEER_IPS.get(namespace, "10.42.0.9")
+        if f"{peer}/32" not in self.proxy_trusted_ips:
+            return ok("HTTP/1.1 400 Bad Request\r\n\r\n")
+        body = echo_json("v1", {"X-Real-Ip": ["203.0.113.77:40000"]})
         return ok("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n" + body)
 
     def loop(self, script: str) -> Response:
@@ -539,7 +546,7 @@ class ClusterSim:
             return self.node_answer(ok(pem_output(self.edge_cert)))
         if port == "443" and self.malformed and self.malformed_drops:
             return 35, "", "handshake failure"
-        if port == "8443":
+        if port == "8444":
             if host == "tls.edge-spike.test":
                 return ok(pem_output(self.certs.backend[0]))
             return 35, "", "handshake failure"
@@ -568,8 +575,6 @@ class ClusterSim:
             return http(echo_json("v1", echoed))
         if namespace == "other" and self.netpol:
             return 28, "", "timeout"
-        if self.proxy:
-            return 52, "", "empty reply"
         return self.edge_http(namespace, url, headers, "-I" in command)
 
     def apps_echo_headers(
@@ -628,8 +633,8 @@ def all_pods() -> dict[str, Any]:
     return {"items": [whoami_pod, traefik_pod, {"status": {}}]}
 
 
-def crd_document(backend_properties: dict[str, Any]) -> dict[str, Any]:
-    """AgentgatewayPolicy CRD skeleton with the given spec.backend properties."""
-    spec = {"properties": {"backend": {"properties": backend_properties}}}
+def crd_document(spec_properties: dict[str, Any]) -> dict[str, Any]:
+    """ServersTransport-style CRD skeleton with the given top-level spec properties."""
+    spec = {"properties": spec_properties}
     schema = {"openAPIV3Schema": {"properties": {"spec": spec}}}
     return {"spec": {"versions": [{"schema": schema}]}}

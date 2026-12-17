@@ -761,7 +761,7 @@ def test_gateway_conditions_lists_gateway_and_listener_conditions(tmp_path):
     assert cluster.gateway_conditions(h) == []
 
 
-def test_no_gateway_label_or_install_agentgateway_remains():
+def test_no_gateway_label_or_old_install_function_remains():
     gateway_needle = "GATEWAY" + "_LABEL"
     install_needle = "install_agentg" + "ateway"
     sources = Path(__file__).resolve().parents[2] / "scripts"

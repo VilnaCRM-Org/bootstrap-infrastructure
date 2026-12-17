@@ -41,6 +41,7 @@ BASE_MANIFESTS = (
     "60-rollout.yaml",
 )
 TLS_FIXTURES = "90-tls-fixtures.yaml"
+WAIT_TIMEOUT = "--timeout=180s"
 FINDING_CLIENT_VERSION = "client tool version differs from pin"
 SVCLB_NAMESPACE = "kube-system"
 SVCLB_LABEL = f"svccontroller.k3s.cattle.io/svcnamespace={EDGE_NAMESPACE}"
@@ -318,7 +319,7 @@ def install_gateway_api(h: Harness) -> None:
     data = h.fetch(pin_text(h.pins, prefix + "url"))
     verify_digest(data, h.pins, prefix + "sha256")
     apply_text(h, data.decode("utf-8"))
-    h.kubectl("wait", "--for=condition=Established", "crd", "--all", "--timeout=180s")
+    h.kubectl("wait", "--for=condition=Established", "crd", "--all", WAIT_TIMEOUT)
 
 
 def pull_chart(h: Harness, key: str) -> Path:
@@ -396,7 +397,7 @@ def install_traefik(h: Harness) -> None:
         "wait",
         "--for=condition=Accepted",
         f"gatewayclass/{gateway_class}",
-        "--timeout=180s",
+        WAIT_TIMEOUT,
     )
 
 
@@ -473,14 +474,10 @@ def deploy_base(h: Harness, tls_runtime: Mapping[str, str]) -> None:
             "wait",
             "--for=condition=Ready",
             "pod/probe",
-            "--timeout=180s",
+            WAIT_TIMEOUT,
         )
-    h.kubectl(
-        "-n", "other", "rollout", "status", "deployment/control", "--timeout=180s"
-    )
-    h.kubectl(
-        "-n", "apps", "rollout", "status", "deployment/tls-backend", "--timeout=180s"
-    )
+    h.kubectl("-n", "other", "rollout", "status", "deployment/control", WAIT_TIMEOUT)
+    h.kubectl("-n", "apps", "rollout", "status", "deployment/tls-backend", WAIT_TIMEOUT)
     wait_rollout_phase(h, "apps", "apps", "Healthy")
     wait_rollout_phase(h, "website", "website", "Healthy")
 

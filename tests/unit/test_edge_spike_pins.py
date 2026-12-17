@@ -34,7 +34,6 @@ from _k8s_edge_spike_pins import (  # noqa: E402
     pin,
     pin_int,
     pin_text,
-    policy_variant_path,
     render_all,
     render_file,
     render_values,
@@ -58,8 +57,7 @@ def copy_harness(tmp_path: Path) -> Path:
 def test_committed_pins_render_every_manifest_with_pinned_images():
     rendered = render_all(HARNESS_ROOT, committed_pins())
     names = [manifest.name for manifest in rendered]
-    assert "40-policy.yaml" in names and "proxy-protocol.yaml" in names
-    assert "40-policy-two-phase.yaml" in names
+    assert "10-gateway.yaml" in names and "30-routes.yaml" in names
     for manifest in rendered:
         assert "@{" not in manifest.text
         assert ":latest" not in manifest.text
@@ -208,7 +206,7 @@ def test_parameters_ref_is_refused_at_render_time(tmp_path):
     path.write_text(manifest, encoding="utf-8")
     with pytest.raises(PinError, match=PARAMETERS_REF_ERROR):
         render_file(path, {}, None)
-    assert_no_parameters_ref({"kind": "AgentgatewayParameters"}, "f")
+    assert_no_parameters_ref({"kind": "ConfigMap"}, "f")
     assert_no_parameters_ref({"kind": "Gateway", "spec": "not-a-mapping"}, "f")
     assert_no_parameters_ref({"kind": "Gateway", "spec": {}}, "f")
     assert_no_parameters_ref({"kind": "Gateway", "spec": {"infrastructure": {}}}, "f")
@@ -505,21 +503,8 @@ def test_parse_documents_rejects_invalid_yaml_missing_kind_and_empty():
         parse_documents("---\n", "f")
 
 
-def test_policy_variant_selection(tmp_path):
-    pins = fake_pins()
-    assert policy_variant_path(HARNESS_ROOT, pins).name == "40-policy.yaml"
-    pins["agentgateway"]["policy_variant"] = "two-phase"
-    path = manifest_path(HARNESS_ROOT, pins, "40-policy.yaml")
-    assert path.name == "40-policy-two-phase.yaml"
-    pins["agentgateway"]["policy_variant"] = "nope"
-    with pytest.raises(PinError, match="no file 40-policy-nope.yaml"):
-        policy_variant_path(HARNESS_ROOT, pins)
-
-
 def test_manifest_path_requires_an_existing_file():
-    assert manifest_path(
-        HARNESS_ROOT, fake_pins(), "switches/proxy-protocol.yaml"
-    ).is_file()
+    assert manifest_path(HARNESS_ROOT, fake_pins(), "10-gateway.yaml").is_file()
     with pytest.raises(PinError, match="manifest not found"):
         manifest_path(HARNESS_ROOT, fake_pins(), "99-missing.yaml")
 
@@ -581,3 +566,25 @@ def test_certificate_without_san_or_organisation():
     )
     assert tls.dns_names(certificate) == ()
     assert tls.organization(certificate) == ""
+
+
+def test_no_previous_edge_software_identifier_remains_in_the_traefik_harness():
+    """T5 removed the last consumer of the previous-generation edge software.
+
+    The needle is built from two joined parts so this file's own source text
+    never contains a literal match, and the scan needs no self-exclusion even
+    though it covers every ``tests/unit/*edge_spike*`` file, including this one.
+    """
+    needle = "agent" + "gateway"
+    repo_root = Path(__file__).resolve().parents[2]
+    paths = [
+        repo_root / "tests" / "k3d" / "edge-spike" / "versions.json",
+        *sorted((repo_root / "tests" / "k3d" / "edge-spike" / "manifests").rglob("*")),
+        *sorted((repo_root / "tests" / "k3d" / "edge-spike" / "values").rglob("*")),
+        *sorted((repo_root / "scripts").glob("_k8s_edge_spike_*.py")),
+        *sorted((repo_root / "tests" / "unit").glob("*edge_spike*")),
+    ]
+    for path in paths:
+        if not path.is_file():
+            continue
+        assert needle not in path.read_text(encoding="utf-8").lower(), path

@@ -22,8 +22,6 @@ HARNESS_ROOT = Path(__file__).resolve().parents[1] / "tests" / "k3d" / "edge-spi
 PLACEHOLDER = re.compile(r"@\{([A-Za-z0-9_.]+)\}")
 RUNTIME_PREFIX = "runtime."
 RUNTIME_REDACTED = "<generated-at-run-time>"
-DEFAULT_VARIANT = "default"
-POLICY_MANIFEST = "40-policy.yaml"
 DIGEST_PIN_KEYS = (
     "images.curl",
     "images.echo",
@@ -193,21 +191,8 @@ def render_file(
     return RenderedManifest(path.name, text, documents)
 
 
-def policy_variant_path(root: Path, pins: Mapping[str, Any]) -> Path:
-    """Return the client-address policy file for the selected variant."""
-    variant = pin_text(pins, "agentgateway.policy_variant")
-    if variant == DEFAULT_VARIANT:
-        return root / "manifests" / POLICY_MANIFEST
-    path = root / "manifests" / "variants" / f"40-policy-{variant}.yaml"
-    if not path.is_file():
-        raise PinError(f"agentgateway.policy_variant {variant}: no file {path.name}")
-    return path
-
-
 def manifest_path(root: Path, pins: Mapping[str, Any], name: str) -> Path:
-    """Resolve a manifest name, honouring the selected policy variant."""
-    if name == POLICY_MANIFEST:
-        return policy_variant_path(root, pins)
+    """Resolve a manifest name under ``manifests/``."""
     path = root / "manifests" / name
     if not path.is_file():
         raise PinError(f"manifest not found: {name}")
@@ -215,11 +200,9 @@ def manifest_path(root: Path, pins: Mapping[str, Any], name: str) -> Path:
 
 
 def template_paths(root: Path) -> list[Path]:
-    """Every committed template, including switches and policy variants."""
+    """Every committed manifest template."""
     manifests = root / "manifests"
     paths = sorted(manifests.glob("*.yaml"))
-    paths += sorted((manifests / "switches").glob("*.yaml"))
-    paths += sorted((manifests / "variants").glob("*.yaml"))
     if not paths:
         raise PinError(f"no manifests under {manifests}")
     return paths
@@ -230,7 +213,6 @@ def render_all(
 ) -> list[RenderedManifest]:
     """Validate pins and render every committed template."""
     check_pinned_images(pins)
-    policy_variant_path(root, pins)
     return [render_file(path, pins, runtime) for path in template_paths(root)]
 
 

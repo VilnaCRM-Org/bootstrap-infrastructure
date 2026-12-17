@@ -413,7 +413,7 @@ def test_interrupt_after_phase_headers_folds_h4_inconclusive_not_pass(tmp_path):
 def test_a_failing_phase_is_inconclusive_and_the_run_continues(tmp_path):
     world = World(tmp_path)
     world.sim.overrides.append(
-        (has("agentgatewaypolicies.agentgateway.dev"), (1, "", "forbidden"))
+        (has("serverstransports.traefik.io"), (1, "", "forbidden"))
     )
     document, code = run_module.execute(options(tmp_path), world.deps)
     result = statuses(document)
@@ -431,14 +431,15 @@ def test_h10_failure_does_not_erase_an_already_computed_h9_fail(tmp_path):
     )
     calls = {"n": 0}
 
-    def fail_fourth_upgrade(argv, _input_text):
+    def fail_sixth_upgrade(argv, _input_text):
         calls["n"] += 1
-        # 1: install, 2-3: H9 (base, loadbalancer), 4: H10's first reset to base.
-        if calls["n"] == 4:
+        # 1: install, 2-3: H7a overlay then its revert, 4-5: H9 (base,
+        # loadbalancer), 6: H10's first reset to base.
+        if calls["n"] == 6:
             raise RuntimeError("apiserver unreachable")
         return world.sim.helm(list(argv[5:]))
 
-    world.sim.overrides.append((has("upgrade"), fail_fourth_upgrade))
+    world.sim.overrides.append((has("upgrade"), fail_sixth_upgrade))
     document, code = run_module.execute(options(tmp_path), world.deps)
     result = statuses(document)
     assert code == 0

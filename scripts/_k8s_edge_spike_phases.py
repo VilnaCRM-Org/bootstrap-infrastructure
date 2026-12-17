@@ -82,6 +82,7 @@ from _k8s_edge_spike_verdicts import (
     evaluate_proxy_protocol,
     evaluate_restart,
     evaluate_rotation,
+    evaluate_untrusted_proxy,
     evaluate_weight_step,
     shape_problems,
     switch_result,
@@ -96,7 +97,7 @@ WWW_HOST = EDGE_HOSTS[1]
 TLS_HOST = "tls.edge-spike.test"
 SETTLE_SECONDS = 5.0
 HIJACK_SAMPLES = 20
-PROXY_SWITCH = "switches/proxy-protocol.yaml"
+PROXY_OVERLAY = "proxy-protocol"
 PROXY_SOURCE = "203.0.113.77"
 FORGED_SOURCE = "192.0.2.66"
 FORGED = (
@@ -740,14 +741,18 @@ def phase_tls(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
 
 
 def phase_passthrough(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H7c: TLSRoute passthrough by SNI."""
-    matched, certificate = certificate_probe(h, TUNNEL, TLS_HOST, 8443, state.edge)
-    unmatched, _other = certificate_probe(
-        h, TUNNEL, "nomatch.edge-spike.test", 8443, state.edge
+    """H7c: TLSRoute passthrough by SNI, on the dedicated port 8444."""
+    matched, certificate = certificate_probe(h, TUNNEL, TLS_HOST, 8444, state.edge)
+    unmatched, other = certificate_probe(
+        h, TUNNEL, "nomatch.edge-spike.test", 8444, state.edge
     )
     org = organization(certificate) if certificate is not None else ""
+    unmatched_org = organization(other) if other is not None else ""
     return _single(
-        "H7c", evaluate_passthrough(matched, org, BACKEND_ORGANIZATION, unmatched)
+        "H7c",
+        evaluate_passthrough(
+            matched, org, BACKEND_ORGANIZATION, unmatched, unmatched_org
+        ),
     )
 
 
@@ -763,37 +768,64 @@ def schema_keys(node: Any) -> set[str]:
     return keys
 
 
-def backend_schema_keys(h: Harness) -> set[str]:
-    """Property names under spec.backend of the AgentgatewayPolicy CRD."""
-    crd = h.get_json("crd", "agentgatewaypolicies.agentgateway.dev")
+def serverstransport_schema_keys(h: Harness) -> set[str]:
+    """Property names under spec of the serverstransports.traefik.io CRD."""
+    crd = h.get_json("crd", "serverstransports.traefik.io")
     keys: set[str] = set()
     for version in crd["spec"]["versions"]:
         spec = version["schema"]["openAPIV3Schema"]["properties"]["spec"]
-        keys |= schema_keys(spec["properties"].get("backend"))
+        keys |= schema_keys(spec)
     return keys
 
 
+def tunnel_runtime(state: PhaseState) -> dict[str, str]:
+    """Helm runtime values for the PROXY-protocol overlay: the stand-in /32."""
+    return {"tunnel_cidr": f"{state.peer_ip}/32"}
+
+
+def proxy_source_seen(raw: Outcome) -> str | None:
+    """``x-real-ip`` the backend saw in a PROXY probe response.
+
+    ``None`` without a parsable echo: no HTTP 200, or a non-JSON body.
+    """
+    if not raw.http_ok:
+        return None
+    echo = parse_echo(raw.body)
+    return None if echo is None else ",".join(echo.headers.get("x-real-ip", []))
+
+
 def proxy_cases(h: Harness, state: PhaseState) -> list[CaseResult]:
-    """H7a: apply the PROXY switch and probe with and without a header."""
-    if not apply_manifest(h, PROXY_SWITCH, check=False).ok:
+    """H7a: apply the PROXY-protocol overlay, probe trusted and untrusted sources."""
+    if not helm_edge(h, PROXY_OVERLAY, tunnel_runtime(state)):
         rejected = ProxyObservation(Outcome("error"), "", None)
         return evaluate_proxy_protocol(False, rejected, PROXY_SOURCE, Outcome("error"))
-    h.sleep(SETTLE_SECONDS)
+    settle_edge(h)
     raw, head = proxy_probe(h, TUNNEL, state.edge, APPS_HOST, PROXY_SOURCE)
     plain = http_probe(h, TUNNEL, apps_url(state), host=APPS_HOST)
-    echo = parse_echo(raw.body) if raw.http_ok else None
-    seen = ",".join(echo.headers.get("x-edge-source", [])) if echo is not None else None
-    observation = ProxyObservation(raw, head, seen)
-    return evaluate_proxy_protocol(True, observation, PROXY_SOURCE, plain)
+    observation = ProxyObservation(raw, head, proxy_source_seen(raw))
+    untrusted_raw, untrusted_head = proxy_probe(
+        h, ATTACKER, state.edge, APPS_HOST, PROXY_SOURCE
+    )
+    untrusted = evaluate_untrusted_proxy(
+        ProxyObservation(
+            untrusted_raw, untrusted_head, proxy_source_seen(untrusted_raw)
+        ),
+        PROXY_SOURCE,
+    )
+    return evaluate_proxy_protocol(True, observation, PROXY_SOURCE, plain, untrusted)
 
 
 def phase_proxy(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H7a downstream PROXY v2 switch and H7b upstream PROXY support."""
-    upstream = upstream_proxy_result(backend_schema_keys(h))
+    """H7a downstream PROXY v2 overlay and H7b upstream PROXY support.
+
+    The phase always reverts to base values in a ``finally``, whether or not
+    the overlay was ever accepted.
+    """
+    upstream = upstream_proxy_result(serverstransport_schema_keys(h))
     try:
         cases = proxy_cases(h, state)
     finally:
-        delete_manifest(h, PROXY_SWITCH)
+        helm_edge(h, None)
     return {"H7a": result_from_cases(cases), "H7b": result_from_cases([upstream])}
 
 

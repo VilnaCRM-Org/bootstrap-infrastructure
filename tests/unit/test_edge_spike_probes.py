@@ -19,6 +19,7 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     FINDING,
     FINDING_CERT_DROPPED,
     INCONCLUSIVE,
+    NOT_APPLICABLE,
     NOT_TESTED,
     PASS,
     UNSUPPORTED,
@@ -35,6 +36,7 @@ from edge_spike_fakes import (  # noqa: E402
     loop_frame,
     make_harness,
     ok,
+    pem_output,
     shared_certs,
 )
 
@@ -172,6 +174,7 @@ def test_certificate_and_proxy_probe_failures(h, sim):
 
 
 def test_proxy_probe_keeps_stdin_open_and_returns_the_raw_head(h, sim):
+    sim.proxy_trusted_ips = [f"{PEER_IP}/32"]
     outcome, head = probes.proxy_probe(
         h, "cloudflared", EDGE_IP, "apps.edge-spike.test", "203.0.113.77"
     )
@@ -188,7 +191,12 @@ def test_proxy_probe_keeps_stdin_open_and_returns_the_raw_head(h, sim):
 
 def test_live_nc_without_open_stdin_got_no_response(h, sim):
     sim.overrides.append(
-        (has("sh"), lambda argv, _input: sim.proxy_raw(argv[-1].replace("sleep", "")))
+        (
+            has("sh"),
+            lambda argv, _input: sim.proxy_raw(
+                "cloudflared", argv[-1].replace("sleep", "")
+            ),
+        )
     )
     outcome, head = probes.proxy_probe(
         h, "cloudflared", EDGE_IP, "apps.edge-spike.test", "203.0.113.77"
@@ -225,14 +233,15 @@ def test_happy_phases_pass(h, sim, state):
         key: [result.status for result in value] for key, value in results.items()
     }
     assert statuses["H5b"] == [FINDING]
-    assert statuses["H7b"] == [UNSUPPORTED]
+    assert statuses["H7b"] == [NOT_APPLICABLE]
+    # Traefik has no strict PROXY mode: the plain-request case is a finding
+    assert statuses["H7a"] == [FINDING]
     for criterion in (
         "H2",
         "H3",
         "H4",
         "H5a",
         "H6",
-        "H7a",
         "H7c",
         "H9",
         "H10",
@@ -241,7 +250,7 @@ def test_happy_phases_pass(h, sim, state):
         "H13",
     ):
         assert set(statuses[criterion]) == {PASS}, (criterion, results[criterion])
-    assert sim.exposure_type == "ClusterIP" and not sim.proxy
+    assert sim.exposure_type == "ClusterIP" and not sim.proxy_trusted_ips
     assert "NetworkPolicy controller enabled" in " ".join(results["H5a"][0].evidence)
     h5a = results["H5a"][0].evidence[0]
     for probe in (
@@ -566,17 +575,41 @@ def test_passthrough_without_certificate(h, sim, state):
     assert result.status == FAIL
 
 
+def test_passthrough_unknown_sni_with_a_non_backend_certificate_is_a_finding(
+    h, sim, state
+):
+    edge_cert = shared_certs().edge_v1[0]
+    sim.overrides.append(
+        (
+            lambda argv: any("nomatch.edge-spike.test:8444" in item for item in argv),
+            ok(pem_output(edge_cert)),
+        )
+    )
+    result = phases.phase_passthrough(h, state)["H7c"]
+    assert result.status == FINDING
+    unmatched = next(line for line in result.evidence if line.startswith("unknown"))
+    assert "edge-spike-edge-v1" in unmatched
+
+
 def test_schema_keys_walks_properties_and_items():
     schema = {"properties": {"a": {"items": {"properties": {"proxyProtocol": {}}}}}}
     assert phases.schema_keys(schema) == {"a", "proxyProtocol"}
     assert phases.schema_keys(None) == set()
 
 
+def test_proxy_source_seen_branches():
+    assert phases.proxy_source_seen(probes.Outcome("error")) is None
+    assert phases.proxy_source_seen(probes.Outcome("ok", 200, "not json")) is None
+    body = echo_json("v1", {"X-Real-Ip": ["203.0.113.77:1"]})
+    seen = phases.proxy_source_seen(probes.Outcome("ok", 200, body))
+    assert seen == "203.0.113.77:1"
+
+
 def test_proxy_phase_unsupported_and_unexposed_source(h, sim, state):
     sim.overrides.append(
         (has("crd"), ok(json.dumps(crd_document({"proxyProtocol": {}}))))
     )
-    rejected = [(lambda argv: "apply" in argv, (1, "", "denied"))]
+    rejected = [(lambda argv: "upgrade" in argv, (1, "", "denied"))]
     sim.overrides[:0] = rejected
     result = phases.phase_proxy(h, state)
     assert result["H7a"].status == UNSUPPORTED and result["H7b"].status == INCONCLUSIVE
@@ -589,14 +622,15 @@ def test_proxy_phase_unsupported_and_unexposed_source(h, sim, state):
         in (result["H7a"].evidence[0])
     )
     assert result["H7a"].evidence[1].startswith(f"strict without header: {NOT_TESTED}")
+    assert result["H7a"].evidence[2].startswith("untrusted source: INCONCLUSIVE")
 
 
-def test_proxy_phase_deletes_switch_on_error(h, sim, state):
+def test_proxy_phase_reverts_the_overlay_on_error(h, sim, state):
     sim.overrides.append((has("sh"), (0, "", "")))
     sim.overrides.append((has("exec"), explode))
     with pytest.raises(RuntimeError):
         phases.phase_proxy(h, state)
-    assert not sim.proxy
+    assert not sim.proxy_trusted_ips
 
 
 def exposure_result(h, state):

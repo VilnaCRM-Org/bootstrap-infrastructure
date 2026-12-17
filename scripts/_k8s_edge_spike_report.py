@@ -59,6 +59,8 @@ LIMITS = (
     "the stand-in cannot prove that Cloudflare overwrites a client-sent "
     "CF-Connecting-IP; deferred to S3.1 and S16.11",
     "one k3d node: proxy spread across nodes is not tested",
+    "Traefik cannot tie header trust to a namespace; NetworkPolicy is the "
+    "trust boundary",
 )
 
 

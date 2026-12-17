@@ -19,6 +19,7 @@ INCONCLUSIVE = "INCONCLUSIVE"
 FINDING = "FINDING"
 UNSUPPORTED = "UNSUPPORTED"
 NOT_TESTED = "NOT_TESTED"
+NOT_APPLICABLE = "N/A"
 
 CLIENT_HEADERS = ("x-real-ip", "x-forwarded-for", "forwarded", "cf-connecting-ip")
 FINDING_NOT_VALIDATED = (
@@ -28,6 +29,12 @@ FINDING_PEER_MISMATCH = "peer address at the backend is not the stand-in pod IP"
 FINDING_NETPOL_ONLY = "NetworkPolicy is the only trust boundary"
 FINDING_CERT_DROPPED = (
     "listener drops invalid certificate; previous certificate not kept"
+)
+FINDING_NO_STRICT_PROXY = "no strict PROXY mode: a trusted source may omit the header"
+FINDING_UNKNOWN_SNI_CERT = "unknown SNI answered with a non-backend certificate"
+H7B_REASON = (
+    "not available through the Gateway API path: the HTTP ServersTransport has "
+    "no proxyProtocol; TCP PROXY needs IngressRouteTCP and ServersTransportTCP"
 )
 BLOCKED_KINDS = frozenset({"timeout", "refused"})
 ANSWER_KINDS = frozenset({"ok", "tls_error"})
@@ -82,15 +89,16 @@ class HeaderCase:
 def worst(statuses: Iterable[str]) -> str:
     """Fold statuses: FAIL > INCONCLUSIVE > PASS.
 
-    A uniform set keeps its status (UNSUPPORTED, FINDING); NOT_TESTED cases
-    are ignored beside others; PASS with FINDING is a FINDING; any other mix
-    is inconclusive.
+    A uniform set keeps its status (UNSUPPORTED, FINDING); NOT_TESTED and
+    NOT_APPLICABLE cases are ignored beside others; PASS with FINDING is a
+    FINDING; any other mix is inconclusive.
     """
     seen = set(statuses)
     if FAIL in seen:
         return FAIL
     if len(seen) > 1:
         seen.discard(NOT_TESTED)
+        seen.discard(NOT_APPLICABLE)
     if len(seen) == 1:
         return next(iter(seen))
     if seen and seen <= {PASS, FINDING}:
@@ -596,10 +604,10 @@ def _rotation_case(evidence: RotationEvidence) -> CaseResult:
 
 
 def _malformed_case(evidence: RotationEvidence) -> CaseResult:
-    served = (evidence.after_malformed or "none")[:16]
+    served_label = (evidence.after_malformed or "none")[:16]
     facts = (
         f"after malformed: {evidence.malformed_probe.describe()}, "
-        f"fingerprint {served}; https listener: "
+        f"fingerprint {served_label}; https listener: "
         f"{evidence.listener_conditions or 'no conditions'}"
     )
     error = evidence.listener_error or ""
@@ -610,14 +618,9 @@ def _malformed_case(evidence: RotationEvidence) -> CaseResult:
             detail = f"no Gateway or listener condition reported; {facts}"
             return CaseResult("malformed", FAIL, detail)
         return CaseResult("malformed", PASS, f"previous certificate kept; {facts}")
-    dropped = evidence.malformed_probe.kind != "ok" and "ResolvedRefs=False" in error
-    if dropped:
-        return CaseResult(
-            "malformed",
-            FINDING,
-            f"{FINDING_CERT_DROPPED}; {facts}",
-            (FINDING_CERT_DROPPED,),
-        )
+    if error:
+        detail = f"{FINDING_CERT_DROPPED}: served {served_label}; {facts}"
+        return CaseResult("malformed", FINDING, detail, (FINDING_CERT_DROPPED,))
     return CaseResult("malformed", FAIL, f"previous certificate not kept; {facts}")
 
 
@@ -627,9 +630,18 @@ def _hostname_case(evidence: RotationEvidence) -> CaseResult:
 
 
 def evaluate_passthrough(
-    matched: Outcome, matched_org: str, expected_org: str, unmatched: Outcome
+    matched: Outcome,
+    matched_org: str,
+    expected_org: str,
+    unmatched: Outcome,
+    unmatched_org: str = "",
 ) -> list[CaseResult]:
-    """H7c: matching SNI reaches the TLS backend; unknown SNI is refused."""
+    """H7c: matching SNI reaches the TLS backend; unknown SNI is refused.
+
+    An unknown SNI answered with some other, non-backend certificate is a
+    FINDING, not a FAIL: Traefik chose to answer, but not with the backend's
+    identity. Only the backend certificate itself on unknown SNI is a FAIL.
+    """
     if matched.kind != "ok":
         first = CaseResult("matching SNI", FAIL, matched.describe())
     elif matched_org != expected_org:
@@ -638,8 +650,15 @@ def evaluate_passthrough(
         )
     else:
         first = CaseResult("matching SNI", PASS, f"backend certificate {matched_org}")
-    refused = unmatched.kind != "ok"
-    second = CaseResult("unknown SNI", PASS if refused else FAIL, unmatched.describe())
+    if unmatched.kind != "ok":
+        second = CaseResult("unknown SNI", PASS, unmatched.describe())
+    elif unmatched_org != expected_org:
+        detail = (
+            f"certificate organisation {unmatched_org!r}; {FINDING_UNKNOWN_SNI_CERT}"
+        )
+        second = CaseResult("unknown SNI", FINDING, detail, (FINDING_UNKNOWN_SNI_CERT,))
+    else:
+        second = CaseResult("unknown SNI", FAIL, f"backend certificate {unmatched_org}")
     return [first, second]
 
 
@@ -653,11 +672,19 @@ class ProxyObservation:
 
 
 def evaluate_proxy_protocol(
-    applied: bool, seen: ProxyObservation, expected_source: str, plain: Outcome
+    applied: bool,
+    seen: ProxyObservation,
+    expected_source: str,
+    plain: Outcome,
+    untrusted: CaseResult | None = None,
 ) -> list[CaseResult]:
-    """H7a: PROXY v2 source reaches the backend; a plain connection is rejected.
+    """H7a: PROXY v2 source reaches the backend; Traefik has no strict mode.
 
-    The strict case only means something once the accept probe passed.
+    The strict case only means something once the accept probe passed. Since
+    Traefik's PROXY policy for a trusted source is always optional (``USE``),
+    a plain request from the stand-in is expected to be answered; that is
+    recorded as a finding, not a failure, because there is no strict mode to
+    enable. ``untrusted`` (when given) is appended as its own case.
     """
     if not applied:
         return [CaseResult("proxy v2 accept", UNSUPPORTED, "policy rejected")]
@@ -670,12 +697,43 @@ def evaluate_proxy_protocol(
         accept = CaseResult("proxy v2 accept", status, f"backend saw {source}; {raw}")
     if accept.status != PASS:
         detail = f"not meaningful (accept probe did not pass): {plain.describe()}"
-        return [accept, CaseResult("strict without header", NOT_TESTED, detail)]
-    rejected = plain.kind != "ok"
-    strict = CaseResult(
-        "strict without header", PASS if rejected else FAIL, plain.describe()
-    )
-    return [accept, strict]
+        strict = CaseResult("strict without header", NOT_TESTED, detail)
+    elif plain.kind == "ok":
+        strict = CaseResult(
+            "strict without header",
+            FINDING,
+            plain.describe(),
+            (FINDING_NO_STRICT_PROXY,),
+        )
+    else:
+        strict = CaseResult("strict without header", PASS, plain.describe())
+    cases = [accept, strict]
+    if untrusted is not None:
+        cases.append(untrusted)
+    return cases
+
+
+def evaluate_untrusted_proxy(
+    observation: ProxyObservation, forged_source: str
+) -> CaseResult:
+    """H7a untrusted: the same PROXY v2 header from another source, not honoured.
+
+    A 4xx answer means Traefik parsed the PROXY bytes as a bad HTTP request
+    (the ``IGNORE`` policy for an untrusted source); an echo that does not
+    carry the forged source is also a pass. Anything else without a
+    parsable echo (no response, a connection failure or timeout, or an
+    HTTP 200 with a non-JSON body) cannot prove either way.
+    """
+    name = "untrusted source"
+    detail = f"raw {observation.raw.describe()}, first bytes {observation.raw_head!r}"
+    status = observation.raw.status
+    if observation.raw.kind == "ok" and status is not None and 400 <= status < 500:
+        return CaseResult(name, PASS, f"rejected as a bad request; {detail}")
+    if observation.source_seen is None:
+        return CaseResult(name, INCONCLUSIVE, f"no echo response; {detail}")
+    seen = observation.source_seen
+    result = FAIL if seen.split(":")[0] == forged_source else PASS
+    return CaseResult(name, result, f"backend saw x-real-ip {seen!r}; {detail}")
 
 
 def evaluate_hijack(
@@ -698,15 +756,16 @@ def evaluate_hijack(
     return CaseResult("allowedRoutes", PASS, detail)
 
 
-def upstream_proxy_result(backend_schema_keys: Iterable[str]) -> CaseResult:
-    """H7b: UNSUPPORTED unless the policy CRD exposes an upstream PROXY field."""
-    fields = sorted(key for key in backend_schema_keys if "proxy" in key.lower())
+def upstream_proxy_result(schema_keys: Iterable[str]) -> CaseResult:
+    """H7b: N/A unless the ServersTransport CRD schema exposes a PROXY field.
+
+    Never FAIL: upstream PROXY v2 is not expected to exist on this path.
+    """
+    fields = sorted(key for key in schema_keys if "proxy" in key.lower())
     if not fields:
-        return CaseResult(
-            "upstream PROXY v2",
-            UNSUPPORTED,
-            "no PROXY field in spec.backend of the CRD",
-        )
+        return CaseResult("upstream PROXY v2", NOT_APPLICABLE, H7B_REASON)
     return CaseResult(
-        "upstream PROXY v2", INCONCLUSIVE, f"fields {fields} exist; not exercised"
+        "upstream PROXY v2",
+        INCONCLUSIVE,
+        f"field appeared; re-evaluate: fields {fields}",
     )
