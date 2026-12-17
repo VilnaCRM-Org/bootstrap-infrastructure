@@ -3,6 +3,207 @@
 This file keeps every implement attempt. The newest attempt comes first; the
 attempt 2/5 record below it is unchanged history.
 
+## Attempt 5/5 (final hardening after the redesign review, `fix-brief-5.md`)
+
+- Attempt: 5/5. Key
+  `["issue-749-contabo-stack","do-sdlc-implement","caller","bootstrap","<no-environment>"]`,
+  owner `claude-session-local_ce30690e-749`, token
+  `1fb1e66c7acc435eb97eb093ed8fa54e` (matches the active entry in
+  `specs/issue-749-contabo-stack/attempts.json` and
+  `/workspace/.reservation-749.txt`; this run did not increment, close or
+  otherwise modify the reservation). Attestation `vilnacrm-sdlc-sandbox/v1`
+  per `/workspace/.attestation-copy.json`, SHA-256
+  `d74b5ef2d7c0e8a124f605e0252a713de61108869be3e30883dd127f2a168fdd`, equal to
+  the reservation's `attestation_sha256`.
+- Source SHA: NOT BOUND. `/workspace` has no `.git`; the host collect step
+  must bind the result to its base SHA.
+- Sandbox: same rules as attempts 2-4 — no network except the allowlist
+  proxy (used only for `uv sync --frozen`), no credentials, Docker
+  unavailable, foreground, no commits, max 2 test processes. Writable:
+  `scripts/contabo_*.py`, `tests/unit/test_contabo_*.py`,
+  `.github/workflows/contabo-*.yml`, `specs/issue-749-contabo-stack/*`.
+  `docs/*` is host-owned; exact replacement text is in
+  `specs/issue-749-contabo-stack/host-todo-5.md`.
+- Evidence class: fixture/static only. No live Contabo, Cloudflare, GitHub or
+  Pulumi evidence.
+- Verdict: IMPLEMENTED for the sandbox-writable scope. Not committed.
+
+### Changed paths (attempt 5)
+
+Modified: `scripts/contabo_preapply_guard.py`,
+`tests/unit/test_contabo_preapply_guard.py`,
+`.github/workflows/contabo-pr-commands.yml`,
+`.github/workflows/contabo-pulumi.yml`,
+`tests/unit/test_contabo_workflow_contract.py`, this file.
+Added: `specs/issue-749-contabo-stack/host-todo-5.md`.
+Not changed: `scripts/contabo_stack.py`, `scripts/contabo_state_backend.py`
+and their tests, `.github/workflows/contabo-state-backup.yml` — none of the
+six fix-brief-5 items touch them.
+
+### The six fixes
+
+1. **Resource-type allowlist in `check_preview`.** New `is_allowlisted_type`
+   (pure function, reuses the existing `is_contabo_type` helper): true for a
+   Contabo Instance/Firewall, the exact token `pulumi:pulumi:Stack`, or any
+   `pulumi:providers:*` token. `check_preview` now also refuses any step
+   whose op is not `same`/`read` and whose resource type fails that
+   predicate, independent of the existing Instance/Firewall-only option and
+   destructive-op checks. Tests: `test_check_preview_refuses_resource_types_outside_the_allowlist`
+   (a `contabo:index/objectStorage:ObjectStorage` and a
+   `contabo:index/privateNetwork:PrivateNetwork` create both fail),
+   `test_check_preview_allowlist_accepts_instance_firewall_stack_and_provider`,
+   `test_check_preview_allowlist_exempts_same_and_read`, and a direct
+   `test_is_allowlisted_type` on the pure predicate. One pre-existing test
+   (`test_check_preview_passes_for_protected_resources`) used a typeless
+   `{"op": "create"}` junk step that the new allowlist now correctly refuses
+   (no resource type at all is not on the allowlist); it was changed to
+   `{"op": "read"}`, which is allowlist-exempt and keeps the same "junk step
+   is ignored" intent.
+2. **`existingInstanceId` refusal.** New `_existing_instance_id_findings`:
+   for any Instance step, a non-empty `existingInstanceId` key on `inputs`
+   (matched case/separator-insensitively via `_normalized_key`, so
+   `Existing_Instance_Id` and `EXISTINGINSTANCEID` also match) or a changed
+   property of that name (via the existing `changed_properties`, so
+   `existing_instance_id` in `diffReasons` also matches once `_camel`
+   normalises it) is refused: servers are adopted only through the
+   committed `importId`. Wired into `_protected_step_findings` so it fires
+   even on a destructive op, before the early return. Tests: input-based,
+   three case/separator variants, changed-property-based (both spellings),
+   an empty/`None` value is accepted (not an adoption attempt), and a
+   firewall input with the same key is untouched (Instance-only).
+3. **Intake `--ref`.** `contabo-pr-commands.yml`'s dispatch step now calls
+   `gh workflow run contabo-pulumi.yml --ref "refs/heads/${HEAD_REF}"` (was
+   the bare `"${HEAD_REF}"`), so a tag sharing the branch's name can never be
+   picked. The branch regex check is unchanged. Contract test
+   `test_intake_dispatches_the_pulumi_workflow_on_the_validated_branch`
+   updated to assert the `refs/heads/` form.
+4. **Pre-approval re-preview summary.** `apply-plan` gained two steps after
+   its existing credentialed re-preview/save-plan step: a credential-free
+   "Render the re-preview summary and digest" step (`check --skip-product`,
+   `digest`'s information embedded via `summarize`, from the already-written
+   `preview.redacted.json`) and a "Post the re-preview summary and digest
+   before the apply approval" step (`gh pr comment --body-file`, env
+   `GH_TOKEN`/`PR_NUMBER` only). `apply-plan`'s job permissions changed from
+   `{contents: read, pull-requests: read}` to `{contents: read, issues:
+   write, pull-requests: write}` (the minimum needed to comment). Because
+   `apply-run` needs `apply-guard`, which needs `apply-plan`, this comment
+   always posts before `apply-run`'s job is even queued, which is before its
+   environment-approval wait begins — structurally, not just by ordering
+   within one job. The stale-head check and `apply-guard`'s digest-equality
+   check are unchanged. Contract test
+   `test_pulumi_apply_plan_posts_the_repreview_summary_before_apply_run_waits`;
+   `test_pulumi_permissions_are_least_privilege` updated for the new
+   permissions.
+5. **`STACK_CREATE_LIMITS` comment reworded.** It no longer claims to be
+   "fixed in trusted code" (that stopped being true once fix-brief-4
+   collapsed the separate trusted checkout): the comment now says this file
+   runs from the same ref as the PR under review, so the constant is a
+   safety net against an accidental extra node in committed config, not a
+   trusted boundary against a malicious write-access PR author, whose only
+   real boundary is write access itself plus @Kravalg's environment
+   approval. No behavior change; `{"main": 2, "rehearsal": 0}` is unchanged.
+6. **Quality gates and this report.** See Validation below;
+   `specs/issue-749-contabo-stack/host-todo-5.md` carries the doc impact of
+   items 1-4 (plus one stale pre-existing line found while locating item 4's
+   doc touch-point, flagged separately, not required by the six items).
+
+### Validation (attempt 5, exact results)
+
+```
+uv sync --frozen
+  -> locally created /workspace/.venv from the lock file (same side effect
+     as every prior attempt); the allowlist proxy was the only network use.
+
+pytest tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_stack.py \
+  tests/unit/test_contabo_workflow_contract.py tests/unit/test_contabo_state_backend.py \
+  tests/unit/test_contabo_state_backend_program.py \
+  tests/unit/test_contabo_state_backup_workflow_contract.py
+  -> 396 passed
+
+pytest tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_stack.py \
+  --cov=scripts --cov-branch --cov-report=term-missing
+  -> 276 passed; scripts/contabo_preapply_guard.py 597 stmts/228 branches
+     100%, scripts/contabo_stack.py 461 stmts/122 branches 100%
+
+ruff check scripts/contabo_preapply_guard.py tests/unit/test_contabo_preapply_guard.py
+  -> 1 line-length finding in the new test file, fixed by `ruff format`;
+     `All checks passed!` after
+
+ruff format scripts/contabo_preapply_guard.py tests/unit/test_contabo_preapply_guard.py
+  -> 1 file reformatted (the new test file), 1 already formatted
+
+ty check --extra-search-path policy --extra-search-path scripts \
+  --extra-search-path pulumi --ignore missing-argument \
+  --ignore invalid-argument-type --ignore conflicting-declarations \
+  --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
+  -> 1 pre-existing warning in scripts/deployment_controller.py (unused
+     `type: ignore`), same as attempt 4, unrelated to this attempt's files
+
+bandit -q -c pyproject.toml -r scripts
+  -> clean (only "test name in comment" scanner warnings)
+
+yamllint -c .yamllint.yml .github/workflows/contabo-pr-commands.yml \
+  .github/workflows/contabo-pulumi.yml
+  -> clean
+
+uv run python scripts/workflow_dispatch_inventory.py --check --format markdown
+  -> contabo-pulumi.yml: guarded (and every other dispatchable workflow,
+     including contabo-state-backup.yml, stays guarded)
+
+pytest tests/unit/test_deployment_scopes.py tests/pulumi/test_quality_contracts.py
+  -> 269 passed (adjacent, unaffected)
+```
+
+### Decisions and deviations the caller should review
+
+- **The allowlist is embedded in `check_preview`'s existing "preview"
+  `GuardResult`, not a new check name.** fix-brief-5 item 1 says "in
+  `check_preview`" rather than naming a new check, and keeping it there
+  means no CLI, `run_checks` ordering, or `checks == [...]` contract-test
+  change was needed anywhere `check_preview`'s output is consumed.
+- **`existingInstanceId` is refused even on a destructive op.** The function
+  runs before `_protected_step_findings`'s early return for
+  delete/replace/etc., so a step that is both destructive and carries the
+  key reports two findings. This seemed safer than silently suppressing the
+  more specific finding behind the already-refused destructive one.
+- **The pre-approval summary step re-runs `check --skip-product` and
+  `summarize` a second time inside `apply-plan`**, duplicating work
+  `apply-guard` does moments later. This mirrors the existing
+  `preview-run`/`preview-check` split (both already run `check` once each)
+  rather than inventing a new cross-job data-passing mechanism, and keeps
+  the posting step itself free of any Contabo/R2 secret.
+- **`apply-plan`'s new steps hardcode `--backend "durable (R2)"`** rather
+  than threading a `backend.txt` artifact through, because `apply-plan`
+  already refuses to run at all without `vars.R2_ACCOUNT_ID` set (see
+  "Refuse up unless the backend URL still matches the reviewed preview"), so
+  the backend is always durable R2 by the time this step runs.
+- **host-todo-5.md's item 4 is out of fix-brief-5's explicit scope.** It
+  documents a doc line (`docs/contabo-provider.md`'s "State backend"
+  section) that still says `--config-file "head/${PROJECT_DIR}/..."`, a
+  leftover from before fix-brief-4 collapsed the two-checkout design. It
+  reproduces the exact class of finding ("docs claim separation that no
+  longer exists") that failed the attempt 4 security review, so it is
+  flagged rather than silently left for a future attempt to rediscover.
+
+### Not completed, blocked, or handed off
+
+- BLOCKED (tool missing): actionlint and shellcheck, same as every prior
+  attempt (`which` finds neither); `make test-actionlint` must cover both
+  workflow files in CI.
+- BLOCKED (host-owned path): `specs/issue-749-contabo-stack/host-todo-5.md`
+  (four items, one flagged as found-not-required) plus every still-open item
+  from `host-todo.md`/`host-todo-3.md`/`host-todo-4.md`.
+- Not run, because Docker is unavailable (same as every prior attempt):
+  `make ci-pr`, `make test-coverage` (repo-wide combined coverage),
+  `make test-security`, `make test-guardrails`, `make test-dependency-hygiene`,
+  `make test-actionlint`. The narrower commands above were run directly
+  through `uv run` instead.
+- PENDING-until-merge and PENDING-until-first-apply: unchanged from prior
+  attempts (no live evidence; both workflows are inert until merged).
+- Caller action (carried over, unchanged): sign `docs/contabo-provider.md`
+  with `contabo_preapply_guard.py sign` after review; `pin` still fails and
+  blocks every `up` until then.
+
 ## Attempt 4/5 (CodeQL redesign: split intake from the Pulumi workflow, `fix-brief-4.md`)
 
 - Attempt: 4/5. Key

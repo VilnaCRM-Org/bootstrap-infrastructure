@@ -186,7 +186,7 @@ def test_intake_dispatches_the_pulumi_workflow_on_the_validated_branch() -> None
     assert "HEAD_REF" in run
     assert re.search(r"\[\[\s*\"\$\{HEAD_REF\}\"\s*=~", run)
     assert "gh workflow run contabo-pulumi.yml" in run
-    assert '--ref "${HEAD_REF}"' in run
+    assert '--ref "refs/heads/${HEAD_REF}"' in run
     assert '-f command="${ACTION}"' in run
     assert '-f stack="${TARGET_ENVIRONMENT}"' in run
     assert '-f sha="${HEAD_SHA}"' in run
@@ -356,7 +356,8 @@ def test_pulumi_permissions_are_least_privilege() -> None:
     }
     assert PULUMI_JOBS["apply-plan"]["permissions"] == {
         "contents": "read",
-        "pull-requests": "read",
+        "issues": "write",
+        "pull-requests": "write",
     }
     assert PULUMI_JOBS["apply-guard"]["permissions"] == {
         "contents": "read",
@@ -488,6 +489,29 @@ def test_pulumi_apply_is_split_into_plan_guard_and_run() -> None:
     ]
     assert len(up_lines) == 1
     assert run_steps.index(reverify) < run_steps.index(apply_step)
+
+
+def test_pulumi_apply_plan_posts_the_repreview_summary_before_apply_run_waits() -> None:
+    """fix-brief-5 item 4: the approver sees the re-preview summary and digest
+    before apply-run's environment-approval gate ever starts waiting.
+
+    apply-run needs apply-guard, which needs apply-plan to finish, so
+    apply-plan's own comment step always completes before apply-run's job is
+    even queued.
+    """
+    steps = _steps(PULUMI_JOBS, "apply-plan")
+    plan_step_name = "Log in, re-preview, check and save the plan with credentials"
+    plan_index = next(i for i, s in enumerate(steps) if s.get("name") == plan_step_name)
+    summary = next(s for s in steps if s.get("id") == "summary")
+    comment = next(s for s in steps if "gh pr comment" in s.get("run", ""))
+    assert plan_index < steps.index(summary) < steps.index(comment)
+    assert "summarize" in summary["run"]
+    assert "digest" not in comment["run"]  # the digest is embedded in the summary file
+    assert "--body-file" in comment["run"]
+    assert "secrets." not in yaml.safe_dump(summary)
+    assert "secrets." not in yaml.safe_dump(comment)
+    assert comment["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert comment["env"]["PR_NUMBER"] == "${{ inputs.pr }}"
 
 
 def _uploads() -> list[dict[str, Any]]:

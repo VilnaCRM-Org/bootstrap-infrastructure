@@ -401,6 +401,108 @@ def test_is_contabo_type() -> None:
     assert not guard.is_contabo_type(None, "Instance")
 
 
+# ------------------------------------------------------------- allowlist (fix 5)
+
+
+def test_check_preview_refuses_resource_types_outside_the_allowlist() -> None:
+    """fix-brief-5: an unapproved Contabo resource type is refused outright."""
+    object_storage = {
+        "op": "create",
+        "urn": f"{URN_PREFIX}contabo:index/objectStorage:ObjectStorage::os-1",
+        "newState": {"type": "contabo:index/objectStorage:ObjectStorage"},
+    }
+    private_network = {
+        "op": "create",
+        "urn": f"{URN_PREFIX}contabo:index/privateNetwork:PrivateNetwork::pn-1",
+        "newState": {"type": "contabo:index/privateNetwork:PrivateNetwork"},
+    }
+    findings = guard.check_preview(
+        {"steps": [object_storage, private_network]}
+    ).findings
+    assert len(findings) == 2
+    assert "contabo:index/objectStorage:ObjectStorage" in findings[0]
+    assert "contabo:index/privateNetwork:PrivateNetwork" in findings[1]
+
+
+def test_check_preview_allowlist_accepts_instance_firewall_stack_and_provider() -> None:
+    """Allowed types: Instance, Firewall, the Pulumi stack and any provider."""
+    stack_step = {"op": "create", "newState": {"type": "pulumi:pulumi:Stack"}}
+    provider_step = {"op": "create", "newState": {"type": "pulumi:providers:contabo"}}
+    steps = [
+        _instance_step(op="import"),
+        _firewall_step(op="create"),
+        stack_step,
+        provider_step,
+    ]
+    assert guard.check_preview({"steps": steps}).ok
+
+
+def test_check_preview_allowlist_exempts_same_and_read() -> None:
+    """A same/read step of any type never fails the allowlist check."""
+    steps = [{"op": "same", "newState": {"type": "anything:Weird"}}, {"op": "read"}]
+    assert guard.check_preview({"steps": steps}).ok
+
+
+def test_is_allowlisted_type() -> None:
+    """The pure allowlist predicate matches exactly the documented set."""
+    assert guard.is_allowlisted_type(INSTANCE_TYPE)
+    assert guard.is_allowlisted_type(FIREWALL_TYPE)
+    assert guard.is_allowlisted_type("pulumi:pulumi:Stack")
+    assert guard.is_allowlisted_type("pulumi:providers:contabo")
+    assert not guard.is_allowlisted_type("contabo:index/objectStorage:ObjectStorage")
+    assert not guard.is_allowlisted_type(None)
+
+
+# ------------------------------------------------------- existingInstanceId (fix 5)
+
+
+def test_check_preview_refuses_existing_instance_id_input() -> None:
+    """fix-brief-5: existingInstanceId must never appear on an Instance input."""
+    step = _instance_step()
+    step["newState"]["inputs"] = {"existingInstanceId": "100200300"}
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("existingInstanceId" in finding for finding in findings)
+    assert any("committed importId" in finding for finding in findings)
+
+
+@pytest.mark.parametrize(
+    "key", ["existinginstanceid", "Existing_Instance_Id", "EXISTINGINSTANCEID"]
+)
+def test_check_preview_refuses_existing_instance_id_case_insensitively(
+    key: str,
+) -> None:
+    """The key is matched loosely: any case, any separator."""
+    step = _instance_step()
+    step["newState"]["inputs"] = {key: "100200300"}
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_check_preview_allows_empty_existing_instance_id() -> None:
+    """A present but empty/None value is not a live adoption attempt."""
+    step = _instance_step()
+    step["newState"]["inputs"] = {"existingInstanceId": ""}
+    assert guard.check_preview({"steps": [step]}).ok
+    step["newState"]["inputs"] = {"existingInstanceId": None}
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_check_preview_refuses_existing_instance_id_changed_property() -> None:
+    """A changed existingInstanceId property (even snake_case) is refused."""
+    step = _instance_step(op="update", diffReasons=["existing_instance_id"])
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("existingInstanceId" in finding for finding in findings)
+    step = _instance_step(op="update", diffReasons=["existingInstanceId"])
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("existingInstanceId" in finding for finding in findings)
+
+
+def test_check_preview_existing_instance_id_never_applies_to_firewalls() -> None:
+    """The check is Instance-only; a firewall input with the key is untouched."""
+    step = _firewall_step()
+    step["newState"]["inputs"] = {"existingInstanceId": "1"}
+    assert guard.check_preview({"steps": [step]}).ok
+
+
 # ----------------------------------------------------------------------- product
 
 
@@ -664,9 +766,9 @@ def test_committed_stacks_refuse_up_until_import_is_set() -> None:
 
 
 def test_check_preview_passes_for_protected_resources() -> None:
-    """Guarded instance and firewall steps pass; junk and other types are skipped."""
+    """Guarded instance and firewall steps pass; junk and reads are skipped."""
     other = {"op": "delete", "oldState": {"type": "pulumi:pulumi:Stack"}}
-    steps = [_instance_step(), _firewall_step(), "junk", other, {"op": "create"}]
+    steps = [_instance_step(), _firewall_step(), "junk", other, {"op": "read"}]
     assert guard.check_preview({"steps": steps}).ok
 
 

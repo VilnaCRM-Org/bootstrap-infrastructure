@@ -106,7 +106,7 @@ jobs:
             exit 1
           fi
           gh workflow run contabo-pulumi.yml --repo "${GITHUB_REPOSITORY}" \
-            --ref "${HEAD_REF}" \
+            --ref "refs/heads/${HEAD_REF}" \
             -f command="${ACTION}" -f stack="${TARGET_ENVIRONMENT}" \
             -f sha="${HEAD_SHA}" -f pr="${PR_NUMBER}"
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \

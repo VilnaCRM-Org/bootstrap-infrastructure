@@ -21,8 +21,9 @@ the cost.
 | --- | --- |
 | `pulumi/clusters/` (Pulumi project `contabo-clusters`) | `Pulumi.yaml` with the exact pin, `__main__.py`, committed non-secret `Pulumi.main.yaml` and `Pulumi.rehearsal.yaml` |
 | `scripts/contabo_preapply_guard.py` | Pre-apply guards: `pin`, `sign`, `firewall`, `product`, `preview`, `nodes`, `unset` |
-| `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
-| `.github/workflows/contabo-pr-commands.yml` | `/pulumi test|prod preview|up` PR-comment workflow |
+| `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
+| `.github/workflows/contabo-pr-commands.yml` | Intake for `/pulumi test|prod preview|up` PR comments: authorizes the commenter and dispatches `contabo-pulumi.yml`; no PR checkout, no secrets |
+| `.github/workflows/contabo-pulumi.yml` | `workflow_dispatch` workflow that verifies the dispatch, previews, and applies after approval |
 
 No script or workflow in this repository orders, cancels, deletes or
 reinstalls a Contabo server. The API client sends only `GET` requests to
@@ -195,7 +196,7 @@ credentials).
 
 Backend stack names are `test` and `prod`. The committed config and guard
 vocabulary stays `rehearsal` (selected into `test`) and `main` (selected into
-`prod`) through `--config-file "head/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`
+`prod`) through `--config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"`
 on every `pulumi preview` and `pulumi up`.
 
 ## Workflow and availability
@@ -257,7 +258,12 @@ on every `pulumi preview` and `pulumi up`.
   branches (or otherwise widen the policy) to the `test` and `prod`
   environments before any `up` can succeed on a PR branch. This is a
   separate, operator-owned GitHub Environment setting; no code change
-  enables it.
+  enables it. Widening `test` and `prod` also lets an approved job on a PR
+  branch obtain any identity that trusts the subject
+  `repo:<repo>:environment:test|prod` (for example a leftover AWS OIDC
+  role). Before widening, confirm that no such trust exists, or use dedicated
+  `contabo-test` and `contabo-prod` environments instead (a workflow change
+  plus new environment settings).
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.
@@ -278,16 +284,25 @@ on every `pulumi preview` and `pulumi up`.
   code directly; it does not remove credentialed PR-authored-code execution
   itself. The guards now run from the same ref as the program, so they are a
   safety net against mistakes, not a barrier against a malicious PR author
-  with write access: there is only one ref, so a tampered guard script
-  cannot be bypassed by pointing it at a different "trusted" checkout the
-  way the old design's two-checkout layout could, in principle, have been
-  confused about. The real controls are: intake limits commands to
-  same-repository maintainers with write access, the `dispatch-guard`
-  allowlist plus the re-run actor check, the PR head SHA binding
-  re-verified at both dispatch and run time, and @Kravalg's environment
-  approval for every `up`. Stronger isolation (for example running the
-  Pulumi program itself from a trusted, non-PR-authored copy) is a separate
-  follow-up.
+  with write access.
+  Against a malicious user with write access the only boundary is who has
+  write access (plus any push rulesets on `.github/workflows/**`). The
+  dispatched run executes the workflow file of the PR branch, so a branch
+  author can change the dispatch guard, the `verify` job and the
+  `environment:` line, or dispatch a modified copy directly with no pull
+  request. Because the Contabo and R2 values are organization secrets, a
+  modified job can reach them without @Kravalg's approval; this is the same
+  capability a push-triggered workflow on any branch already has, and the
+  owner accepted it on 2026-12-17. The following are process controls for
+  well-behaved runs, not a defence against a malicious writer: intake limits
+  commands to same-repository maintainers with write access, the
+  `dispatch-guard` allowlist plus the re-run actor check (both as defined on
+  the dispatched ref), the PR head SHA binding re-verified at dispatch and
+  run time, the guards (resource-type allowlist, no delete or replace, no
+  reinstall fields, create caps, duplicate-server refusal) and @Kravalg's
+  environment approval for every `up`. Stronger isolation (for example
+  running the Pulumi program from a trusted, non-PR-authored copy, or moving
+  the credentials into environment secrets) is a separate follow-up.
 
 ## Cost
 
@@ -308,7 +323,7 @@ on every `pulumi preview` and `pulumi up`.
   against the Contabo order page or the API `discover` output before the
   cost ledger (S30.4) records it; until then the steady-state total is 45.72
   EUR a month plus the unconfirmed UK price.
-- Nothing is ordered by CI on its own. A server can be ordered only by an
+- Nothing is ordered by CI on its own. Through the reviewed workflow, a server can be ordered only by an
   approved `/pulumi prod up` whose reviewed preview shows a `create` for a
   declared, non-imported `main` node that no live server already has. The PR
   that adds this stack orders nothing.

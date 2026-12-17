@@ -377,7 +377,8 @@ jobs:
     environment: ${{ needs.verify.outputs.environment }}
     permissions:
       contents: read
-      pull-requests: read
+      issues: write
+      pull-requests: write
     outputs:
       backend_url: ${{ steps.backend.outputs.backend_url }}
     env:
@@ -510,6 +511,29 @@ jobs:
             > "${out}/preview.redacted.json.sha256"
           sha256sum "${out}/plan.json.gpg" | cut -d ' ' -f1 \
             > "${out}/plan.json.gpg.sha256"
+      - name: Render the re-preview summary and digest without credentials
+        id: summary
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          .venv/bin/python scripts/contabo_stack.py check \
+            --root . --stack "${STACK}" --operation up \
+            --preview "${out}/preview.redacted.json" --skip-product \
+            --output "${out}/check.json"
+          mkdir -p "${out}/summary"
+          .venv/bin/python scripts/contabo_stack.py summarize \
+            --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
+            --output "${out}/summary/summary.md" \
+            --environment "${TARGET_ENVIRONMENT}" --action up \
+            --stack "${STACK}" --head-sha "${HEAD_SHA}" --backend "durable (R2)"
+      - name: Post the re-preview summary and digest before the apply approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body-file \
+            "${RUNNER_TEMP}/contabo/summary/summary.md"
       - name: Upload the redacted preview, the encrypted plan and their SHA-256 only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

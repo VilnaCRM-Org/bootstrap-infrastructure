@@ -60,6 +60,17 @@ DESTRUCTIVE_OPS = frozenset(
     }
 )
 PROTECTED_KINDS = ("Instance", "Firewall")
+# fix-brief-5: every non-same/read preview step must carry a resource type on
+# this allowlist. Anything else (an unexpected Contabo resource type such as
+# ObjectStorage or PrivateNetwork, which this stack never declares) is
+# refused outright, derived purely from the existing guard helpers.
+SAME_OR_READ_OPS = frozenset({"same", "read"})
+PULUMI_STACK_TYPE = "pulumi:pulumi:Stack"
+PULUMI_PROVIDER_PREFIX = "pulumi:providers:"
+# A property key matching this name (any case, any separator) is refused on
+# any Instance step; servers are adopted only through the committed
+# importId, never a resource input or a property the provider diffs.
+EXISTING_INSTANCE_ID_KEY = "existinginstanceid"
 # Committed stack config (``Pulumi.<stack>.yaml``); non-secret values only.
 CONFIG_NAMESPACE = "contabo-clusters"
 NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
@@ -69,9 +80,17 @@ FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
 STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
-# Fixed in trusted code, independent of committed config (H1): `main` imports
-# the benchmark VPS and may create at most its two remaining nodes; the
-# rehearsal node is always adopted by hand and may never be created by CI.
+# H1, reworded (fix-brief-5): this is a safety net, not a trusted constant.
+# Since fix-brief-4 collapsed the separate trusted checkout, this file runs
+# from the same ref as the pull request under review, so a write-access PR
+# author could edit this cap in the same commit as a raised
+# STACK_NODE_LIMITS. Against that threat model the only real boundary is
+# write access itself (intake's permission check) plus @Kravalg's
+# environment approval for every `up`; this constant only stops an
+# accidental extra node in committed config from silently creating more
+# servers than were reviewed. `main` imports the benchmark VPS and may
+# create at most its two remaining nodes; the rehearsal node is always
+# adopted by hand and is never created by CI.
 STACK_CREATE_LIMITS = {"main": 2, "rehearsal": 0}
 # For an Instance `update` step, only these properties may change; every
 # other changed property is refused (M1), even when it is not one of the
@@ -312,6 +331,54 @@ def is_contabo_type(type_token: object, kind: str) -> bool:
         and type_token.startswith(f"{PACKAGE_NAME}:")
         and type_token.endswith(f":{kind}")
     )
+
+
+def is_allowlisted_type(type_token: object) -> bool:
+    """Return True for a resource type this stack is allowed to change.
+
+    A protected Contabo Instance or Firewall, the Pulumi stack
+    pseudo-resource, or any provider resource (``pulumi:providers:*``, a
+    package install/configure step, never a Contabo server or firewall).
+    """
+    if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
+        return True
+    return isinstance(type_token, str) and (
+        type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
+    )
+
+
+def _normalized_key(name: object) -> str:
+    """Lower-case a property name and drop separators for loose matching."""
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def _existing_instance_id_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Refuse a non-empty existingInstanceId on an Instance step's inputs.
+
+    The provider is asked to adopt a server only through the committed
+    ``importId``; an ``existingInstanceId`` input or changed property would
+    let the Pulumi program itself alias an existing server outside the
+    guarded import path.
+    """
+    findings: list[str] = []
+    inputs = step_state(step).get("inputs")
+    if isinstance(inputs, Mapping):
+        for key, value in inputs.items():
+            if _normalized_key(key) == EXISTING_INSTANCE_ID_KEY and value not in (
+                None,
+                "",
+            ):
+                findings.append(
+                    f"{urn} sets {key} to {value!r}; servers are adopted only "
+                    "through the committed importId, never a resource input"
+                )
+    for name in changed_properties(step):
+        if _normalized_key(name) == EXISTING_INSTANCE_ID_KEY:
+            findings.append(
+                f"{urn} changes {name}; servers are adopted only through the "
+                "committed importId, never a resource input"
+            )
+    return findings
 
 
 def _as_list(value: object) -> list[Any]:
@@ -804,14 +871,16 @@ def _option_findings(step: Mapping[str, Any], kind: str, urn: str) -> list[str]:
 def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
     """Return the findings for one instance or firewall preview step."""
     urn = step_urn(step)
+    findings = _existing_instance_id_findings(step, urn) if kind == "Instance" else []
     op = step.get("op")
     if op in DESTRUCTIVE_OPS:
-        return [
+        findings.append(
             f"{urn} plans {op}; deleting, replacing or forgetting a Contabo "
             f"{kind} is refused (destroy can return HTTP 422 and a cancellation "
             "cannot be undone)"
-        ]
-    findings = _option_findings(step, kind, urn)
+        )
+        return findings
+    findings.extend(_option_findings(step, kind, urn))
     changed = changed_properties(step)
     reinstall_changed = [name for name in REINSTALL_PROPERTIES if name in changed]
     if reinstall_changed:
@@ -838,11 +907,22 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
 
 
 def check_preview(document: object) -> GuardResult:
-    """Validate the Contabo instance and firewall steps of a preview."""
+    """Validate every preview step against the resource-type allowlist and the
+    protected-type rules for Contabo instances and firewalls (fix-brief-5).
+    """
     findings: list[str] = []
     for step in preview_steps(document):
         if not isinstance(step, Mapping):
             continue
+        op = step.get("op")
+        if op not in SAME_OR_READ_OPS and not is_allowlisted_type(
+            step_state(step).get("type")
+        ):
+            findings.append(
+                f"{step_urn(step)} plans {op} for resource type "
+                f"{step_state(step).get('type')!r}, which is not on the allowed "
+                "Contabo/Pulumi resource-type list"
+            )
         kind = protected_kind(step)
         if kind is not None:
             findings.extend(_protected_step_findings(step, kind))

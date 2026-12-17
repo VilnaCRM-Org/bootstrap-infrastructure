@@ -77,8 +77,7 @@ each credentialed job (`preview-run`, `apply-plan`, `apply-run`).
 The four Contabo credentials are organization secrets with visibility
 limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
 repository can read them from any branch without an approval, and fork pull
-requests do not receive them (`contabo-pulumi.yml` only ever runs through a
-dispatch that already required an open, same-repository pull request). The
+requests do not receive them. The
 owner accepted this risk on 2026-12-17, because only maintainers with write
 access can push. No environment secrets and no migration are planned.
 
@@ -104,7 +103,7 @@ decrypt), verify its SHA-256, and run `check --skip-product`, `digest` and
 dispatched ref.
 
 `contabo-pulumi.yml` is reachable only through `workflow_dispatch`, gated by
-`dispatch-guard.yml` (allowlist `Kravalg,dmytrocraft,github-actions[bot]`,
+`dispatch-guard.yml` as defined on the dispatched ref (a branch author can change it; allowlist `Kravalg,dmytrocraft,github-actions[bot]`,
 since intake dispatches with its own GitHub token) and by its own `verify`
 job, which re-reads the pull request before any credentialed job runs.
 `issue_comment` workflows always run from the default branch, so a
