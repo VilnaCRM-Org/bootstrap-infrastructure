@@ -62,6 +62,36 @@ devops-sdlc:qa-infrastructure-tester at ddd8b02c6f01b36c5a4d79905c40f9cd2d03d48b
 Black-box: AC1 PASS (minimal.yaml renders exactly one ServiceAccount, stderr empty); AC2 PASS (all 7 invalid fixtures exit 1 naming the key, e.g. `- at '/image': missing property 'digest'`; an ad-hoc fixture also names `digest`); helm unittest 14/14; helm lint --strict on the library PASS.
 f366858 changes after QA are limited to error handling, the plugin command match and the output-dir guard; re-verified by 414 targeted unit tests and the auditor's end-to-end run (rc=0). CI on the PR head is the final runtime gate.
 
+## Final review gate (owner protocol)
+
+### Iteration 1 at 11bbd3e (CI 30 pass, 1 skipping)
+- devops-sdlc:fr-nfr-reviewer (Opus): BLOCKED. FRN-3 deferral to S7.2 ACCEPTED. FRN-8 (P4, T8 test title claimed the deferred subset) and FRN-9 (P2, QA evidence at ddd8b02 stale for the head, truncated hashes).
+- code-review skill (high): 3 nits: commonLabels/annotation keys and label values not validated; closed_env dropped proxy/CA variables for kubeconform; T8 title (same as FRN-8).
+- Fixed in d02cc09: label key/value schema validation with new invalid fixture and 4 helm-unittest cases; proxy/CA passthrough for kubeconform with tests; T8 renamed; S7.2 obligation added to epics-stories.md. FRN-9 closed by the QA re-run below.
+
+### QA re-run at d02cc091c8db1a2a5139428c2053250f5288aa7d
+devops-sdlc:qa-infrastructure-tester; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09; exit codes captured inside each log.
+
+| check | command | exit | full sha256 | verdict |
+| --- | --- | --- | --- | --- |
+| start | make start | 0 | 2bcf085dd153d3134d5df4a9bdd17dce4176059e3a5ce0e9a871af07a801048d | PASSED |
+| library chart | make test-library-chart | 0 | 7bd99fa7cae6692efb344f751617dcb5bd6d442071602fb601ad3969339cab9a | PASSED |
+| report.json (LC001-LC009 all 0) | - | exit_code 0 | 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1 | PASSED |
+| AC1 helm template minimal | helm template | 0 | a672b90f328cc4354841366181606035c55c3451287b72afbbc19cb934bf545a | PASS |
+| AC2 8 invalid fixtures | helm template | 1 each | /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09/bb-sha256.txt | PASS |
+| ad-hoc missing digest | helm template | 1 | 3e4da279eb5a009e542df27ce9a927ea14cee8c74a24b15312e1c54c7f9ba49d | PASS |
+| ad-hoc bad label key | helm template | 1 | b570010c0a2517c5e9fe6c5497f6bcb0ed5bca8c5fb1d1264f9da2c6e36403c9 | PASS |
+| helm unittest (18/18) | helm unittest | 0 | d28456873c1e223a0eae703ed277ab364226009a7ec5a767deec9be1ac2ef575 | PASSED |
+| helm lint --strict library | helm lint | 0 | 44d4e0e1e93f599fb22e7a66b34409671dada20abf2da0495850e58726251d28 | PASSED |
+| unit (6804 passed, TOTAL 100%) | make test-unit | 0 | 3b5ea2d09991bad95abe5d08605505f42dea42c4a2b8e1d39d1eabcd8be9c637 | PASSED |
+| quality | make test-quality | 0 | 3bf3840db1ed3f57b4fe0647dc65462a7d5f185e10b780e76f1341320e573a1a | PASSED |
+| platform versions (no tool output) | make test-platform-versions | 0 | 483dae8ec3deaceb1dafbcf6f5b84765862915d4f84b2431d4273bee3a8b67f7 | PASSED |
+| repo hygiene | make test-repo-hygiene | 0 | 53e979bfbacbbf256b0b31917f7f37b1d171acd9381a2a4b04a001a1bd94a9e2 | PASSED |
+| dispatch guards | make test-dispatch-guards | 0 | 23360e97a1a59386b65095ed1a374aa2b73f6a52815a8f7b0be891dcea1f9830 | PASSED |
+| diff stat (46 files) | git diff --stat origin/main(84a326c)..HEAD | - | 0c54794a9486b80a085155359ce429b339d2e2e42843d9c20b3f15d4ff7358a0 | - |
+
+Note: for a bad property name Helm's validator reports the propertyNames failure with a misleading parent path (`at '/serviceAccount'`) but names the key (`invalid propertyName 'bad key'`); the tests assert on the key name.
+
 ## Acceptance
 | item | evidence | status |
 | --- | --- | --- |
