@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import secrets
@@ -27,6 +28,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -860,13 +862,16 @@ def _stray_candidates(ck: Checker) -> list[str]:
 
 
 def _chart_internal(rel: str) -> bool:
-    """Only ``platform/addons/<dir>/templates|charts/`` holds chart-internal YAML."""
+    """Only ``platform/addons/<dir>/charts/`` (vendored subcharts) is chart-internal.
+
+    ``templates/`` is not exempt: bootstrap applies the argocd render directly.
+    """
     parts = rel.split("/")
     base = ADDONS_DIR.split("/")
     return (
         parts[: len(base)] == base
         and len(parts) > len(base) + 2
-        and parts[len(base) + 1] in ("templates", "charts")
+        and parts[len(base) + 1] == "charts"
     )
 
 
@@ -1176,25 +1181,35 @@ class Kube:
     sleep: Callable[[float], None] = time.sleep
     monotonic: Callable[[], float] = time.monotonic
 
-    def retry(self, *args: str) -> str:
-        """Run kubectl until it succeeds or ``timeout`` elapses (CRD status lags)."""
-        deadline = self.monotonic() + self.timeout
-        while True:
-            try:
-                return self.run(*args)
-            except ToolError:
-                if self.monotonic() >= deadline:
-                    raise
-                self.sleep(RETRY_SECONDS)
+    def retry(self, *args: str, deadline: float) -> str:
+        """Run a kubectl wait until it succeeds or ``deadline`` passes.
 
-    def run(self, *args: str, input_text: str | None = None) -> str:
+        A CRD has no status right after the apply, so a failed wait is retried.
+        Each attempt's ``--timeout`` is the remaining budget, at least 1s.
+        """
+        while True:
+            now = self.monotonic()
+            left = max(1, math.ceil(deadline - now))
+            try:
+                return self.run(*args, f"--timeout={left}s", wait=left)
+            except ToolError as exc:
+                if self.monotonic() >= deadline:
+                    raise ToolError(
+                        f"bootstrap did not finish within {self.timeout}s: {exc}"
+                    ) from exc
+                self.sleep(min(RETRY_SECONDS, max(0.0, deadline - self.monotonic())))
+
+    def run(
+        self, *args: str, input_text: str | None = None, wait: float | None = None
+    ) -> str:
         """Run kubectl and return stdout; ToolError on failure."""
         argv = [self.kubectl]
         if self.kubeconfig:
             argv += ["--kubeconfig", self.kubeconfig]
         argv += list(args)
         stdio = Stdio(input_text=input_text)
-        return _call(self.runner, argv, timeout=self.timeout + 60, stdio=stdio).stdout
+        limit = (self.timeout if wait is None else wait) + 60
+        return _call(self.runner, argv, timeout=limit, stdio=stdio).stdout
 
     def json(self, *args: str) -> dict[Any, Any]:
         """Run ``kubectl ... -o json`` and parse it."""
@@ -1218,8 +1233,26 @@ def _helm_env(home: Path) -> dict[str, str]:
     }
 
 
-def render_argocd(root: Path, env: str, helm: str, runner: Runner) -> str:
-    """Render the argocd add-on exactly as the Application ``argocd`` does."""
+@dataclass(frozen=True)
+class ClusterInfo:
+    """What Argo CD's repo-server tells helm: the server version and API list."""
+
+    kube_version: str
+    api_versions: tuple[str, ...]
+
+
+def render_argocd(
+    root: Path,
+    env: str,
+    helm: str,
+    runner: Runner,
+    cluster: ClusterInfo | None = None,
+) -> str:
+    """Render the argocd add-on exactly as the Application ``argocd`` does.
+
+    With ``cluster`` the render also gets ``--kube-version`` and one
+    ``--api-versions`` per API group version, as Argo CD passes them.
+    """
     chart = root / ADDONS_DIR / SELF_ADDON
     values = [chart / "values.yaml", chart / f"values-{env}.yaml"]
     for item in values:
@@ -1228,11 +1261,42 @@ def render_argocd(root: Path, env: str, helm: str, runner: Runner) -> str:
     argv = [helm, "template", SELF_ADDON, str(chart), "--namespace", ARGOCD_NAMESPACE]
     for item in values:
         argv += ["--values", str(item)]
+    if cluster is not None:
+        argv += ["--kube-version", cluster.kube_version]
+        for version in cluster.api_versions:
+            argv += ["--api-versions", version]
     with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
         env_vars = _helm_env(Path(home))
         stdio = Stdio(env=env_vars)
         result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, stdio=stdio)
     return result.stdout
+
+
+def _cluster_info(kube: Kube) -> ClusterInfo:
+    """Read the server's gitVersion and API versions through kubectl."""
+    version = _dig(kube.json("version"), "serverVersion", "gitVersion")
+    if not isinstance(version, str) or not version:
+        raise ToolError("kubectl version reported no server gitVersion")
+    apis = tuple(kube.run("api-versions").split())
+    if not apis:
+        raise ToolError("kubectl api-versions listed no API versions")
+    return ClusterInfo(version, apis)
+
+
+def _preflight(kube: Kube, root: Path, root_app: Path) -> None:
+    """Dry-run the AppProject and root applies so a conflict aborts before changes.
+
+    On a cluster without the Argo CD CRDs (first boot) nothing can conflict yet.
+    """
+    crds = [f"crd/{name}" for name in ARGOCD_CRDS]
+    found = kube.run("get", "--ignore-not-found", "-o", "name", *crds).split()
+    if len(found) < len(ARGOCD_CRDS):
+        print("bootstrap: no Argo CD CRDs yet, skip the conflict dry-run", flush=True)
+        return
+    print("bootstrap: dry-run AppProjects and the root Application", flush=True)
+    dry = (*APPLY, "--dry-run=server")
+    kube.run(*dry, "-k", str(root / PROJECTS_DIR))
+    kube.run(*dry, "-f", str(root_app))
 
 
 def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
@@ -1246,9 +1310,13 @@ def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
     if not server:
         raise ToolError("the kubeconfig has no cluster API server")
     print(f"bootstrap: target API server {server}", flush=True)
-    print(f"bootstrap: render {SELF_ADDON} for {env}", flush=True)
-    rendered = render_argocd(root, env, helm, kube.runner)
-    wait = f"--timeout={kube.timeout}s"
+    cluster = _cluster_info(kube)
+    print(
+        f"bootstrap: render {SELF_ADDON} for {env} on {cluster.kube_version}",
+        flush=True,
+    )
+    rendered = render_argocd(root, env, helm, kube.runner, cluster)
+    _preflight(kube, root, root_app)
     print("bootstrap: apply Argo CD (server-side)", flush=True)
     kube.run(*APPLY, "-f", "-", input_text=NAMESPACE_MANIFEST)
     kube.run(
@@ -1260,8 +1328,9 @@ def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
         "-",
         input_text=rendered,
     )
+    deadline = kube.monotonic() + kube.timeout
     crds = [f"crd/{name}" for name in ARGOCD_CRDS]
-    kube.retry("wait", "--for=condition=Established", wait, *crds)
+    kube.retry("wait", "--for=condition=Established", *crds, deadline=deadline)
     kinds = "deployments,statefulsets"
     workloads = kube.run(
         "--namespace", ARGOCD_NAMESPACE, "get", kinds, "-o", "name"
@@ -1270,7 +1339,8 @@ def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
         raise ToolError("no Argo CD Deployments or StatefulSets were found")
     for workload in workloads:
         print(f"bootstrap: wait for {workload}", flush=True)
-        kube.retry("--namespace", ARGOCD_NAMESPACE, "rollout", "status", workload, wait)
+        args = ("--namespace", ARGOCD_NAMESPACE, "rollout", "status", workload)
+        kube.retry(*args, deadline=deadline)
     print("bootstrap: apply AppProjects and the root Application", flush=True)
     kube.run(*APPLY, "-k", str(root / PROJECTS_DIR))
     kube.run(*APPLY, "-f", str(root_app))
@@ -1302,6 +1372,11 @@ def _port_open(host: str, port: int) -> bool:
         return False
 
 
+def _signal_group(pid: int, signum: int) -> None:
+    """Signal the whole process group of ``pid`` (the daemon forks per connection)."""
+    os.killpg(os.getpgid(pid), signum)
+
+
 def _run_name() -> str:
     return f"ptree-{os.getpid()}-{secrets.token_hex(2)}"
 
@@ -1321,6 +1396,7 @@ class Deps:
     monotonic: Callable[[], float] = time.monotonic
     free_port: Callable[[str], int] = _free_port
     port_open: Callable[[str, int], bool] = _port_open
+    signal_group: Callable[[int, int], None] = _signal_group
     run_name: Callable[[], str] = _run_name
     workdir: Callable[[str], Path] = _workdir
 
@@ -1449,6 +1525,21 @@ def _gateway(cfg: E2EConfig, deps: Deps) -> str:
     raise ToolError(f"docker network {network} has no IPv4 gateway")
 
 
+def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
+    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+    if not re.fullmatch(r"[\da-f]{40}", sha):
+        raise ToolError(f"{what} HEAD is not a commit SHA: {sha!r}")
+    return sha
+
+
+def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
+    """Record the tested checkout: its HEAD and ``clean`` or ``dirty``."""
+    git = ["git", "-C", str(cfg.repo)]
+    sha = _commit_sha(deps, git, "source")
+    status = _call(deps.runner, [*git, "status", "--porcelain"], timeout=60)
+    return sha, "dirty" if status.stdout.strip() else "clean"
+
+
 def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
     """Copy platform/ and the fixture sources into a git repo; return HEAD."""
     srv = cfg.srv
@@ -1466,10 +1557,7 @@ def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
     _call(deps.runner, [*git, "add", "--all"], timeout=60)
     commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
     _call(deps.runner, commit, timeout=60)
-    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
-    if not re.fullmatch(r"[\da-f]{40}", sha):
-        raise ToolError(f"snapshot HEAD is not a commit SHA: {sha!r}")
-    return sha
+    return _commit_sha(deps, git, "snapshot")
 
 
 def _start_daemon(
@@ -1531,11 +1619,28 @@ def _applications(kube: Kube) -> dict[str, dict[Any, Any]]:
     }
 
 
-def _ready(app: Any) -> bool:
-    return (
+def _reconciled(app: Any) -> datetime | None:
+    """Parse ``status.reconciledAt`` (RFC 3339); None when absent or malformed."""
+    value = _dig(app, "status", "reconciledAt")
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _ready(app: Any, after: datetime | None = None) -> bool:
+    """Synced and Healthy, and reconciled strictly after ``after`` when given."""
+    settled = (
         _dig(app, "status", "sync", "status") == "Synced"
         and _dig(app, "status", "health", "status") == "Healthy"
     )
+    if not settled or after is None:
+        return settled
+    reconciled = _reconciled(app)
+    return reconciled is not None and reconciled > after
 
 
 def _app_status(name: str, app: Any) -> str:
@@ -1551,23 +1656,93 @@ def _app_status(name: str, app: Any) -> str:
         f"health={_dig(app, 'status', 'health', 'status')} "
         f"operation={_dig(app, 'status', 'operationState', 'phase')} "
         f"message={_dig(app, 'status', 'operationState', 'message')} "
-        f"conditions={notes}"
+        f"conditions={notes} reconciledAt={_dig(app, 'status', 'reconciledAt')}"
     )
 
 
 def _wait_applications(
-    kube: Kube, deps: Deps, names: Sequence[str], timeout: float
+    kube: Kube,
+    deps: Deps,
+    names: Sequence[str],
+    timeout: float,
+    after: datetime | None = None,
 ) -> dict[str, dict[Any, Any]]:
     deadline = deps.monotonic() + timeout
     while True:
         apps = _applications(kube)
-        pending = [name for name in names if not _ready(apps.get(name))]
+        pending = [name for name in names if not _ready(apps.get(name), after)]
         if not pending:
             return apps
         if deps.monotonic() >= deadline:
             detail = "; ".join(_app_status(name, apps.get(name)) for name in pending)
-            raise E2EError(f"Applications not Synced and Healthy: {detail}")
+            since = f" (reconciled after {after.isoformat()})" if after else ""
+            raise E2EError(f"Applications not Synced and Healthy{since}: {detail}")
         deps.sleep(POLL_SECONDS)
+
+
+def _latest_reconciled(apps: Mapping[str, Any], names: Sequence[str]) -> datetime:
+    """The newest ``reconciledAt`` of the named Applications."""
+    times = [_reconciled(apps.get(name)) for name in names]
+    seen = [item for item in times if item is not None]
+    if not seen:
+        raise E2EError("no Application reported status.reconciledAt before run 2")
+    return max(seen)
+
+
+Fingerprints = dict[str, tuple[Any, str]]
+
+
+def _fingerprints(kube: Kube) -> Fingerprints:
+    """Generation and spec sha256 of the objects bootstrap re-applies.
+
+    The Application CRD has no status subresource, so a status write bumps
+    its generation: only the spec digest of ``root`` is compared.
+    """
+    kinds = f"deployments,statefulsets,appprojects.{ARGOPROJ},applications.{ARGOPROJ}"
+    data = kube.json("--namespace", ARGOCD_NAMESPACE, "get", kinds)
+    found: Fingerprints = {}
+    for item in data.get("items") or []:
+        kind, name = _dig(item, "kind"), _dig(item, "metadata", "name")
+        if kind == "Application" and name != "root":
+            continue
+        spec = json.dumps(_dig(item, "spec"), sort_keys=True)
+        generation = (
+            None if kind == "Application" else _dig(item, "metadata", "generation")
+        )
+        found[f"{kind}/{name}"] = (
+            generation,
+            hashlib.sha256(spec.encode()).hexdigest(),
+        )
+    return found
+
+
+def _assert_unchanged(before: Fingerprints, after: Fingerprints) -> None:
+    """FR-9: a second bootstrap run changes no generation and no spec."""
+    for key in sorted(before.keys() | after.keys()):
+        if before.get(key) != after.get(key):
+            was, now = before.get(key), after.get(key)
+            raise E2EError(f"bootstrap run 2 changed {key}: {was} -> {now}")
+    print(
+        f"e2e: bootstrap run 2 changed nothing ({len(before)} objects compared)",
+        flush=True,
+    )
+
+
+def _bootstrap_twice(
+    cfg: E2EConfig, deps: Deps, state: E2EState, run: tuple[Kube, Sequence[str]]
+) -> dict[str, dict[Any, Any]]:
+    """Run bootstrap twice; the second run must change nothing and be reconciled."""
+    kube, names = run
+    print("e2e: bootstrap run 1", flush=True)
+    _run_bootstrap(cfg, deps, state)
+    apps = _wait_applications(kube, deps, names, cfg.timeout * 2)
+    before = _fingerprints(kube)
+    newer = _latest_reconciled(apps, names)
+    print("e2e: bootstrap run 2", flush=True)
+    _run_bootstrap(cfg, deps, state)
+    apps = _wait_applications(kube, deps, names, cfg.timeout * 2, after=newer)
+    _assert_unchanged(before, _fingerprints(kube))
+    return apps
 
 
 def _assert_sources(
@@ -1601,7 +1776,7 @@ def _assert_workload(item: Mapping[Any, Any], pinned: set[str]) -> None:
         raise E2EError(f"{name} runs unpinned images {stray}")
 
 
-def _assert_core_workloads(kube: Kube, pinned: set[str]) -> None:
+def _assert_core_workloads(kube: Kube, pinned: set[str]) -> list[dict[Any, Any]]:
     """Live strategy 3.3 check: workload names, replicas and pinned images."""
     data = kube.json("--namespace", ARGOCD_NAMESPACE, "get", "deployments,statefulsets")
     items = [item for item in data.get("items") or [] if isinstance(item, dict)]
@@ -1611,6 +1786,24 @@ def _assert_core_workloads(kube: Kube, pinned: set[str]) -> None:
         raise E2EError(f"Argo CD workloads {sorted(found)} != {expected}")
     for item in items:
         _assert_workload(item, pinned)
+    return items
+
+
+def _print_evidence(
+    apps: Mapping[str, Any], names: Sequence[str], items: Sequence[Mapping[Any, Any]]
+) -> None:
+    """One line per Application and per core workload for the run log."""
+    for name in names:
+        app = apps[name]
+        sync = _dig(app, "status", "sync", "status")
+        health = _dig(app, "status", "health", "status")
+        revision = _dig(app, "status", "sync", "revision")
+        print(f"e2e: app {name} sync={sync} health={health} revision={revision}")
+    for item in items:
+        who = f"{item.get('kind')}/{_dig(item, 'metadata', 'name')}"
+        images = ",".join(_container_images(item))
+        replicas = _dig(item, "spec", "replicas")
+        print(f"e2e: workload {who} replicas={replicas} images={images}", flush=True)
 
 
 def _assert_no_argo_objects(apps: Mapping[str, Any], addons: Sequence[str]) -> None:
@@ -1705,22 +1898,24 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     host = _gateway(cfg, deps)
     port = deps.free_port(host)
     url = f"git://{host}:{port}/platform.git"
+    source, flag = _source_state(cfg, deps)
+    print(f"e2e: source HEAD {source} ({flag})", flush=True)
     sha = _snapshot(cfg, deps, url)
     _start_daemon(cfg, deps, state, (host, port), sha)
     kube = Kube(state.tools["kubectl"], str(cfg.kubeconfig), deps.runner, cfg.timeout)
     state.kube = kube
     addons = _addon_dirs(cfg.srv)
     names = ["root", *addons]
-    apps: dict[str, dict[Any, Any]] = {}
-    for attempt in (1, 2):
-        print(f"e2e: bootstrap run {attempt}", flush=True)
-        _run_bootstrap(cfg, deps, state)
-        apps = _wait_applications(kube, deps, names, cfg.timeout * 2)
+    apps = _bootstrap_twice(cfg, deps, state, (kube, names))
     _assert_sources(apps, names, url, sha)
-    _assert_core_workloads(kube, _pinned_refs(cfg.srv))
+    workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
+    _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
-    print(f"e2e: {cfg.cluster} passed at snapshot {sha}", flush=True)
+    print(
+        f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
+        flush=True,
+    )
 
 
 def _dump_diagnostics(cfg: E2EConfig, state: E2EState) -> None:
@@ -1751,12 +1946,20 @@ def _dump_diagnostics(cfg: E2EConfig, state: E2EState) -> None:
     print(f"e2e: diagnostics written to {out}", file=sys.stderr)
 
 
-def _stop(process: Any) -> None:
-    process.terminate()
+def _stop(process: Any, signal_group: Callable[[int, int], None]) -> None:
+    """Terminate the daemon's whole process group, then kill it after 10 seconds."""
+
+    def send(signum: int) -> None:
+        try:
+            signal_group(process.pid, signum)
+        except ProcessLookupError:
+            pass
+
+    send(signal.SIGTERM)
     try:
         process.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        process.kill()
+        send(signal.SIGKILL)
         process.wait(timeout=10)
 
 
@@ -1786,7 +1989,7 @@ def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
             problems.append(str(exc))
     if state.daemon is not None:
         try:
-            _stop(state.daemon)
+            _stop(state.daemon, deps.signal_group)
         except (OSError, subprocess.TimeoutExpired) as exc:
             problems.append(f"git daemon: {exc}")
     shutil.rmtree(cfg.work, ignore_errors=True)

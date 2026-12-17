@@ -897,10 +897,16 @@ def test_pt012_argoproj_objects_elsewhere(tree: Path, rel: str, doc: Any) -> Non
     assert pt012(tree) == [f"PT012 {rel} : argoproj.io objects are not allowed here"]
 
 
-@pytest.mark.parametrize("sub", ["templates/app.yaml", "charts/x/app.yaml"])
-def test_pt012_chart_templates_and_charts_are_exempt(tree: Path, sub: str) -> None:
-    write(tree, f"platform/addons/argocd/{sub}", {"kind": "Application"})
+def test_pt012_vendored_charts_are_exempt(tree: Path) -> None:
+    write(tree, "platform/addons/argocd/charts/x/app.yaml", {"kind": "Application"})
     assert pt012(tree) == []
+
+
+@pytest.mark.parametrize("sub", ["templates/app.yaml", "templates/sub/app.yaml"])
+def test_pt012_addon_templates_are_not_exempt(tree: Path, sub: str) -> None:
+    rel = f"platform/addons/argocd/{sub}"
+    write(tree, rel, {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application"})
+    assert pt012(tree) == [f"PT012 {rel} : argoproj.io objects are not allowed here"]
 
 
 @pytest.mark.parametrize(

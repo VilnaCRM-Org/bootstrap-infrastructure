@@ -71,8 +71,16 @@ at sync.
 
 1. `bootstrap` renders `platform/addons/argocd` with the pinned helm, using the
    same release name (`argocd`), namespace and value files as the `argocd`
-   Application. It then server-side applies the render with field manager
-   `argocd-bootstrap`.
+   Application, and with the cluster's own Kubernetes version
+   (`--kube-version` from `kubectl version`) and API list (one `--api-versions`
+   per entry of `kubectl api-versions`), as Argo CD's repo-server does. The
+   hand-over therefore matches Argo CD's render. Before it changes anything,
+   `bootstrap` server-side dry-runs `platform/projects` and
+   `platform/root/<env>.yaml` with field manager `argocd-bootstrap`; a conflict
+   aborts with exit 3 before the Argo CD release is touched, so a re-run after
+   fixing it starts clean. (On a cluster without the Argo CD CRDs, such as
+   first boot, there is nothing to conflict with and the dry-run is skipped.)
+   It then server-side applies the render with that field manager.
 2. `bootstrap` applies `platform/projects` and `platform/root/<env>.yaml`.
 3. The root Application syncs `platform/root/<env>/`: the projects and the
    `addons` ApplicationSet. The ApplicationSet creates Application `argocd`,
@@ -104,9 +112,12 @@ python3 -I scripts/platform_tree.py bootstrap \
   passes `/etc/rancher/k3s/k3s.yaml`. It reads and prints no secret.
 - Every apply is server-side (the Argo CD CRDs exceed the client-side
   annotation limit). It waits for the CRDs and for every Argo CD Deployment and
-  StatefulSet to roll out. A wait that fails is retried every 2 seconds until
-  `--timeout` has passed, because a CRD has no status right after the apply. It exits 0 on success, 2 on a usage error
-  and 3 on a tool or cluster error.
+  StatefulSet to roll out. A wait that fails is retried every 2 seconds, because
+  a CRD has no status right after the apply. `--timeout` is one bootstrap-wide
+  deadline for the CRD wait and all rollouts together; each kubectl attempt's
+  own `--timeout` is the remaining budget (at least 1 second), and the failure
+  message starts with `bootstrap did not finish within <n>s`. It exits 0 on
+  success, 2 on a usage error and 3 on a tool or cluster error.
 
 ## Offline check
 
@@ -128,7 +139,7 @@ make test-platform-tree        # check + unit tests at 100% coverage, in Docker
 | PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
 | PT011 | `platform/applicationsets` does not hold exactly one ApplicationSet `addons` with one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only `platform/addons/<dir>/templates/` and `platform/addons/<dir>/charts/` excepted) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` are excepted; an add-on's own `templates/` is not, because bootstrap applies its render directly) also fails. |
 
 ## Local end-to-end run
 
@@ -155,14 +166,25 @@ The run:
    daemon listens on that address only, never on all interfaces, and the free
    port is probed on that address. k3d publishes its API on `127.0.0.1` only.
    Before bootstrap the run requires the daemon to be alive and `git ls-remote`
-   on that URL to return the snapshot SHA.
+   on that URL to return the snapshot SHA. Before the snapshot it records the
+   source checkout and prints `e2e: source HEAD <sha> (clean|dirty)`; the final
+   `passed at snapshot` line repeats it.
 4. Runs `bootstrap --env local` twice, under `python3 -I -S` to prove that it
    needs no third-party module. After each run it waits until `root` and every
-   add-on Application are Synced and Healthy.
+   add-on Application are Synced and Healthy. Before run 2 it records
+   `metadata.generation` and a sha256 of `spec` for the Argo CD Deployments and
+   StatefulSet, the AppProjects and Application `root` (for the Application only the spec digest,
+   because that CRD has no status subresource and status writes bump its
+   generation). After run 2 every Application must show a `status.reconciledAt`
+   newer than the latest one seen before run 2, and the recorded values must be
+   unchanged, otherwise the run fails naming the object. It prints
+   `e2e: bootstrap run 2 changed nothing (<n> objects compared)`.
 5. Checks that every Application synced the snapshot URL at the snapshot HEAD
    SHA rather than GitHub `main`. It checks the live Argo CD workloads
    (names, one replica, pinned images, no server or Dex). It checks that no
-   add-on Application owns an `argoproj.io` object.
+   add-on Application owns an `argoproj.io` object. It prints one line per
+   Application (`e2e: app <name> sync=<s> health=<h> revision=<rev>`) and per
+   core workload (`e2e: workload <kind>/<name> replicas=<n> images=<...>`).
 6. Applies the four escape fixtures from `tests/fixtures/platform/argocd/`:
    a tenant project targeting `kube-system`, the real `addon-argocd` project
    targeting `kube-system`, the real `platform-root` project syncing a
@@ -173,7 +195,9 @@ The run:
    argoproj.io:AppProject is not permitted" for the others). ConfigMap `fixture-escape` and AppProject
    `fixture-injected` must exist nowhere.
 7. Deletes the cluster, stops the daemon and removes the temporary dir on every
-   exit path, including SIGTERM and SIGHUP. The teardown itself ignores SIGTERM, SIGHUP and SIGINT. With `--keep`, the cluster, kubeconfig and daemon stay, and their
+   exit path, including SIGTERM and SIGHUP. The git daemon's whole process group
+   is terminated (SIGKILL after 10 seconds), because it forks a child per
+   connection. The teardown itself ignores SIGTERM, SIGHUP and SIGINT. With `--keep`, the cluster, kubeconfig and daemon stay, and their
    names are printed.
 
 On failure, Application, ApplicationSet and AppProject YAML, events, pod

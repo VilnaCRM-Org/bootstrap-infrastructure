@@ -20,7 +20,7 @@ Date: 2026-12-18. Base: `origin/main` at 84a326c (S4.1, PR #781, merged 2026-12-
 
 ## Upstream versions (checked 2026-12-18)
 
-- argo-helm `argo-cd` chart index: the newest release older than 14 days is **10.20.2** (created 2026-11-30, appVersion v3.6.3, tgz sha256 `67c1729c61908040c1b17807e21c239e587b5b274b610eb46c89ec0475f512ce`). 10.20.3 and later were released 2026-12-02 or later and are too young.
+- argo-helm `argo-cd` chart index: the release pinned is **10.20.2** (created 2026-11-30, appVersion v3.6.3, tgz sha256 `67c1729c61908040c1b17807e21c239e587b5b274b610eb46c89ec0475f512ce`). 10.20.3 (released 2026-12-02) was already more than 14 days old on the adoption date 2026-12-17 and on 2026-12-18; 10.20.2 was selected during planning and 10.20.3 is a candidate for a later Renovate bump.
 - Images rendered by the chart in core mode: `quay.io/argoproj/argocd:v3.6.3` (index digest `sha256:f2e45010dbd6aeff01b845d212b436b2d8e7f44d90d437274906c2ab21e59e0d`) and `ecr-public.aws.com/docker/library/redis:8.6.4-alpine` (index digest `sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763`).
 - The chart has `server.enabled` (false gives Argo CD Core), `dex.enabled`, `notifications.enabled`, `applicationSet.replicas`. The core render is about 2 MB because of the CRDs, so client-side apply fails on annotation size: server-side apply is required, both at bootstrap and in the self-managing Application (`ServerSideApply=true`).
 - A Helm install does not create the `default` AppProject (the API server normally does). Every Application must name a project from `platform/projects`.

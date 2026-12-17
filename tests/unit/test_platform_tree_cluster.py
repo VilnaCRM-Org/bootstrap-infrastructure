@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
+import os
 import shutil
 import signal
 import socket
 import subprocess  # nosec B404
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,7 @@ from test_platform_tree_support import (
 SHA = "f" * 40
 APPLICATIONS = "applications" + ".argoproj.io"
 PORT = 9418
+GIT_VERSION = "v1.34.13+k3s1"
 GATEWAY = "172.18.0.1"
 K3D_URL = KIND_URL = f"git://{GATEWAY}:{PORT}/platform.git"
 ARGOCD_REF = f"{ARGOCD_IMAGE['name']}:{ARGOCD_IMAGE['tag']}@{ARGOCD_IMAGE['digest']}"
@@ -86,6 +90,11 @@ class FakeCluster:
             {"Subnet": "172.18.0.0/16", "Gateway": "172.18.0.1"},
         ]
         self.snapshot_text = ""
+        self.source_sha = "a" * 40
+        self.bootstraps = 0
+        self.stale = False
+        self.bumped: str | None = None
+        self.dirty = ""
 
     def __call__(
         self,
@@ -99,6 +108,7 @@ class FakeCluster:
         self.inputs.append(input_text)
         self.envs.append(env)
         joined = " ".join(argv)
+        self.bootstraps += "platform_tree.py bootstrap" in joined
         for needle, result in self.fail.items():
             if needle in joined:
                 if isinstance(result, BaseException):
@@ -125,12 +135,15 @@ class FakeCluster:
         if "add" in argv:
             root = Path(argv[2]) / "platform/root/local.yaml"
             self.snapshot_text = root.read_text(encoding="utf-8")
+        elif "status" in argv:
+            return done(self.dirty)
         elif "rev-parse" in argv:
-            return done(self.sha + "\n")
+            return done((self.sha if "-c" in argv else self.source_sha) + "\n")
         return done("ok\n")
 
     def respond_kubectl(self, joined: str) -> Any:
         items = {
+            "get deployments,statefulsets,appprojects": self.objects,
             "get applications.argoproj.io -o json": self.applications,
             "get deployments,statefulsets -o json": lambda: self.workloads,
             "get appprojects": lambda: self.appprojects,
@@ -143,11 +156,32 @@ class FakeCluster:
             return done("pod/argocd-repo-server-1\n")
         return done("ok\n")
 
+    def objects(self) -> list[Any]:
+        """What bootstrap re-applies: workloads, AppProjects and ``root``."""
+        projects = [
+            {
+                "kind": "AppProject",
+                "metadata": {"name": "platform-root"},
+                "spec": {"a": 1},
+            }
+        ]
+        root = {**self.synced("root"), "kind": "Application"}
+        items = [*self.workloads, *projects, root, {"kind": "Application"}]
+        items = [copy.deepcopy(item) for item in items]
+        for item in items:
+            if isinstance(item, dict):
+                meta = item.setdefault("metadata", {"name": "other"})
+                bump = self.bootstraps > 1 and meta.get("name") == self.bumped
+                meta["generation"] = 1 + bump
+        return items
+
     def synced(self, name: str) -> Any:
+        stamp = min(self.bootstraps, 1 if self.stale else 9)
         return {
             "metadata": {"name": name},
             "spec": {"source": {"repoURL": self.url}},
             "status": {
+                "reconciledAt": f"2026-12-18T10:0{stamp}:00Z",
                 "sync": {"status": "Synced", "revision": self.sha},
                 "health": {"status": "Healthy"},
                 "resources": [{"group": "apps", "kind": "Deployment", "name": "x"}],
@@ -233,11 +267,13 @@ class FakeProcess:
     def poll(self) -> Any:
         return self.poll_result
 
-    def terminate(self) -> None:
-        self.terminated = True
-
-    def kill(self) -> None:
-        self.killed = True
+    def signal_group(self, pid: int, signum: int) -> None:
+        assert pid == self.pid
+        if signum == signal.SIGTERM:
+            self.terminated = True
+        else:
+            assert signum == signal.SIGKILL
+            self.killed = True
 
     def wait(self, timeout: float) -> int:
         if self.hang and not self.killed:
@@ -298,6 +334,7 @@ class Harness:
             monotonic=self.clock.monotonic,
             free_port=self.free_port,
             port_open=self.port_open,
+            signal_group=self.process.signal_group,
             run_name=lambda: "ptree-test",
             workdir=self.workdir,
         )
@@ -357,7 +394,95 @@ def test_e2e_k3d_passes_and_cleans_up(k3d: Harness, capsys: Any) -> None:
     assert_cleaned(k3d)
     assert not k3d.artifacts.exists()
     out = capsys.readouterr().out
-    assert "fixture-escape-root rejected" in out and "k3d passed" in out
+    assert "fixture-escape-root rejected" in out
+    source = fake.source_sha
+    assert f"e2e: source HEAD {source} (clean)" in out
+    assert f"k3d passed at snapshot {SHA} (source HEAD {source}, clean)" in out
+    assert out.index("e2e: source HEAD") < out.index("e2e: bootstrap run 1")
+    status = next(call for call in fake.calls if "status" in call)
+    assert status == ["git", "-C", str(k3d.repo), "status", "--porcelain"]
+
+
+def test_e2e_proves_the_second_run_changes_nothing(k3d: Harness, capsys: Any) -> None:
+    assert k3d.run() == 0
+    out = capsys.readouterr().out
+    assert "e2e: bootstrap run 2 changed nothing (7 objects compared)" in out
+    assert f"e2e: app root sync=Synced health=Healthy revision={SHA}" in out
+    assert f"e2e: app argocd sync=Synced health=Healthy revision={SHA}" in out
+    line = "e2e: workload StatefulSet/argocd-application-controller replicas=1 images="
+    assert f"{line}{ARGOCD_REF},{ARGOCD_REF}" in out
+    assert out.index("changed nothing") < out.index("e2e: app root")
+
+
+@pytest.mark.parametrize("name", ["argocd-repo-server", "platform-root"])
+def test_e2e_generation_bump_in_run_two_fails(
+    k3d: Harness, capsys: Any, name: str
+) -> None:
+    k3d.fake.bumped = name
+    assert k3d.run() == 1
+    err = capsys.readouterr().err
+    assert "e2e failed: bootstrap run 2 changed " in err and name in err
+    assert "1 -> 2" not in err or "(2," in err
+    assert_cleaned(k3d)
+
+
+def test_e2e_spec_change_in_run_two_fails(k3d: Harness, capsys: Any) -> None:
+    plain = k3d.fake.objects
+
+    def objects() -> list[Any]:
+        items = plain()
+        if k3d.fake.bootstraps > 1:
+            items[0]["spec"]["replicas"] = 2
+        return items
+
+    k3d.fake.objects = objects  # type: ignore[method-assign]
+    assert k3d.run() == 1
+    assert "bootstrap run 2 changed Deployment/argocd-applicationset-controller" in (
+        capsys.readouterr().err
+    )
+
+
+def test_e2e_stale_reconciled_at_keeps_waiting_then_fails(
+    k3d: Harness, capsys: Any
+) -> None:
+    k3d.fake.stale = True
+    assert k3d.run() == 1
+    err = capsys.readouterr().err
+    assert (
+        "Applications not Synced and Healthy (reconciled after 2026-12-18T10:01" in err
+    )
+    assert "reconciledAt=2026-12-18T10:01:00Z" in err
+    assert k3d.clock.now >= 20
+
+
+def test_e2e_requires_reconciled_at_before_run_two(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.overrides["root"] = {"status": {"reconciledAt": None}}
+    k3d.fake.overrides["argocd"] = {"status": {"reconciledAt": "garbage"}}
+    assert k3d.run() == 1
+    assert "no Application reported status.reconciledAt" in capsys.readouterr().err
+
+
+def test_reconciled_parsing() -> None:
+    assert pt._reconciled({"status": {"reconciledAt": 5}}) is None
+    naive = pt._reconciled({"status": {"reconciledAt": "2026-12-18T10:00:00"}})
+    assert naive is not None and naive.tzinfo is not None
+    assert not pt._ready({"status": {}}, naive)
+
+
+def test_e2e_records_a_dirty_source_checkout(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.dirty = " M platform/versions.yaml\n"
+    assert k3d.run() == 0
+    out = capsys.readouterr().out
+    assert f"e2e: source HEAD {k3d.fake.source_sha} (dirty)" in out
+    assert f"(source HEAD {k3d.fake.source_sha}, dirty)" in out
+
+
+def test_e2e_source_head_must_be_a_commit(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.source_sha = "nope"
+    assert k3d.run() == 3
+    assert "source HEAD is not a commit SHA" in capsys.readouterr().err
+    assert k3d.spawned == []
+    assert k3d.fake.ran("cluster delete ptree-test") == 1
 
 
 def test_e2e_kind_uses_network_gateway(kind: Harness) -> None:
@@ -699,10 +824,10 @@ def test_teardown_failure_after_success(k3d: Harness, capsys: Any) -> None:
 
 
 def test_teardown_daemon_error_is_reported(k3d: Harness, capsys: Any) -> None:
-    def broken() -> None:
+    def broken(pid: int, signum: int) -> None:
         raise OSError("gone")
 
-    k3d.process.terminate = broken  # type: ignore[method-assign]
+    k3d.process.signal_group = broken  # type: ignore[method-assign]
     assert k3d.run() == 3
     assert "git daemon: gone" in capsys.readouterr().err
 
@@ -721,12 +846,21 @@ def test_dump_without_cluster_and_daemon_log(tmp_path: Path) -> None:
 # --------------------------------------------------------------- bootstrap
 
 
-def bootstrap_fake(workloads: str = "deployment.apps/a\nstatefulset.apps/b\n") -> Any:
+def bootstrap_fake(
+    workloads: str = "deployment.apps/a\nstatefulset.apps/b\n",
+    crds: tuple[str, ...] = pt.ARGOCD_CRDS,
+) -> Any:
     fake = FakeCluster(K3D_URL)
 
     def respond(argv: list[str], joined: str) -> Any:
         if argv[1:2] == ["template"]:
             return done("rendered: yes\n")
+        if "version -o json" in joined:
+            return done(json.dumps({"serverVersion": {"gitVersion": GIT_VERSION}}))
+        if joined.endswith("api-versions"):
+            return done("v1\napps/v1\nargoproj.io/v1alpha1\n")
+        if "get --ignore-not-found" in joined:
+            return done("\n".join(f"crd/{name}" for name in crds) + "\n")
         if "-o name" in joined:
             return done(workloads)
         return done("ok\n")
@@ -758,13 +892,18 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> No
     assert pt.main(argv, pt.Deps(runner=fake)) == 0
     assert pt.main(argv, pt.Deps(runner=fake)) == 0
     assert "bootstrap: target API server ok" in capsys.readouterr().out
-    calls = [call[1:] for call in fake.calls[1:10]]
-    server = ["--kubeconfig", str(kubeconfig(root)), "config", "view", "--minify"]
+    kc = ["--kubeconfig", str(kubeconfig(root))]
     assert fake.calls[0][1:] == [
-        *server,
+        *kc,
+        "config",
+        "view",
+        "--minify",
         "-o",
         "jsonpath={.clusters[0].cluster.server}",
     ]
+    assert fake.calls[1][1:] == [*kc, "version", "-o", "json"]
+    assert fake.calls[2][1:] == [*kc, "api-versions"]
+    calls = [call[1:] for call in fake.calls[3:15]]
     chart = str(root / "platform/addons/argocd")
     assert calls[0] == [
         "template",
@@ -776,19 +915,101 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> No
         f"{chart}/values.yaml",
         "--values",
         f"{chart}/values-test.yaml",
+        "--kube-version",
+        GIT_VERSION,
+        "--api-versions",
+        "v1",
+        "--api-versions",
+        "apps/v1",
+        "--api-versions",
+        "argoproj.io/v1alpha1",
     ]
-    apply = ["--kubeconfig", str(kubeconfig(root)), *pt.APPLY]
-    assert calls[1] == [*apply, "-f", "-"]
-    assert calls[2] == [*apply, "--force-conflicts", "--namespace", "argocd", "-f", "-"]
-    assert calls[3][2:5] == ["wait", "--for=condition=Established", "--timeout=30s"]
-    assert calls[5][-3:] == ["status", "deployment.apps/a", "--timeout=30s"]
-    assert calls[6][-2:] == ["statefulset.apps/b", "--timeout=30s"]
-    assert calls[7] == [*apply, "-k", str(root / "platform/projects")]
-    assert calls[8] == [*apply, "-f", str(root / "platform/root/test.yaml")]
-    assert fake.inputs[2] == pt.NAMESPACE_MANIFEST
-    assert fake.inputs[3] == "rendered: yes\n"
-    assert fake.envs[1]["HELM_CACHE_HOME"].endswith("/cache")
+    crds = [f"crd/{name}" for name in pt.ARGOCD_CRDS]
+    assert calls[1] == [*kc, "get", "--ignore-not-found", "-o", "name", *crds]
+    apply = [*kc, *pt.APPLY]
+    dry = [*apply, "--dry-run=server"]
+    assert calls[2] == [*dry, "-k", str(root / "platform/projects")]
+    assert calls[3] == [*dry, "-f", str(root / "platform/root/test.yaml")]
+    assert calls[4] == [*apply, "-f", "-"]
+    assert calls[5] == [*apply, "--force-conflicts", "--namespace", "argocd", "-f", "-"]
+    assert calls[6][2:4] == ["wait", "--for=condition=Established"]
+    assert calls[6][4:] == [*crds, "--timeout=30s"]
+    assert calls[6][-1] == "--timeout=30s"
+    assert calls[8][-4:] == ["rollout", "status", "deployment.apps/a", "--timeout=30s"]
+    assert calls[9][-2:] == ["statefulset.apps/b", "--timeout=30s"]
+    assert calls[10] == [*apply, "-k", str(root / "platform/projects")]
+    assert calls[11] == [*apply, "-f", str(root / "platform/root/test.yaml")]
+    assert fake.inputs[7] == pt.NAMESPACE_MANIFEST
+    assert fake.inputs[8] == "rendered: yes\n"
+    assert fake.envs[3]["HELM_CACHE_HOME"].endswith("/cache")
     assert all("--field-manager" in c for c in fake.calls if "apply" in c)
+
+
+def test_bootstrap_dry_runs_run_before_any_change(tmp_path: Path) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
+    joined = [" ".join(call) for call in fake.calls]
+    first_change = next(i for i, c in enumerate(joined) if "-f -" in c)
+    dry = [i for i, c in enumerate(joined) if "--dry-run=server" in c]
+    assert len(dry) == 2 and max(dry) < first_change
+
+
+@pytest.mark.parametrize("target", ["-k", "-f"])
+def test_bootstrap_conflict_aborts_before_touching_argocd(
+    tmp_path: Path, capsys: Any, target: str
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    needle = f"--dry-run=server {target} "
+    fake.fail[needle] = done(code=1, stderr="conflict with argocd-controller")
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 3
+    assert "conflict with argocd-controller" in capsys.readouterr().err
+    assert fake.ran("-f -") == 0
+    assert fake.ran("wait --for") == 0
+
+
+def test_bootstrap_skips_the_dry_run_before_the_crds_exist(
+    tmp_path: Path, capsys: Any
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake(crds=pt.ARGOCD_CRDS[:1])
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
+    assert fake.ran("--dry-run=server") == 0
+    assert "skip the conflict dry-run" in capsys.readouterr().out
+    assert fake.ran("apply") == 4
+
+
+def test_bootstrap_needs_a_server_version(tmp_path: Path, capsys: Any) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    fake.fail["version -o json"] = done(json.dumps({"serverVersion": {}}))
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 3
+    assert "no server gitVersion" in capsys.readouterr().err
+    assert fake.ran("template") == 0
+
+
+def test_bootstrap_needs_api_versions(tmp_path: Path, capsys: Any) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    fake.fail["api-versions"] = done("\n")
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 3
+    assert "listed no API versions" in capsys.readouterr().err
+    assert fake.ran("template") == 0
+
+
+def test_render_argocd_without_cluster_info_passes_no_cluster_flags(
+    tmp_path: Path,
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(argv)
+        return done("out")
+
+    assert pt.render_argocd(root, "test", "helm", runner) == "out"
+    assert "--kube-version" not in seen[0] and "--api-versions" not in seen[0]
 
 
 def test_bootstrap_requires_a_kubeconfig(tmp_path: Path, capsys: Any) -> None:
@@ -832,7 +1053,7 @@ def test_bootstrap_retries_the_crd_wait(tmp_path: Path) -> None:
     attempts: list[int] = []
 
     def respond(argv: list[str], joined: str) -> Any:
-        if argv[3:4] == ["wait"] and not attempts:
+        if "wait --for" in joined and not attempts:
             attempts.append(1)
             return done(code=1, stderr=ACCESSOR)
         return plain(argv, joined)
@@ -840,8 +1061,9 @@ def test_bootstrap_retries_the_crd_wait(tmp_path: Path) -> None:
     fake.respond = respond  # type: ignore[method-assign]
     clock = Clock()
     deps = pt.Deps(runner=fake, sleep=clock.sleep, monotonic=clock.monotonic)
-    assert pt.main(bootstrap_argv(root), deps) == 0
-    assert fake.ran("wait --for=condition=Established") == 2
+    assert pt.main(bootstrap_argv(root, "--timeout", "30"), deps) == 0
+    waits = [c[-1] for c in fake.calls if "wait" in c]
+    assert waits == ["--timeout=30s", "--timeout=28s"]
     assert clock.now == pt.RETRY_SECONDS
 
 
@@ -853,10 +1075,54 @@ def test_bootstrap_crd_wait_fails_at_the_deadline(tmp_path: Path, capsys: Any) -
     argv = bootstrap_argv(root, "--timeout", "10")
     deps = pt.Deps(runner=fake, sleep=clock.sleep, monotonic=clock.monotonic)
     assert pt.main(argv, deps) == 3
-    assert "accessor error" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "bootstrap did not finish within 10s" in err and "accessor error" in err
     assert fake.ran("wait --for=condition=Established") == 6
     assert clock.now == 10
-    assert fake.ran("apply -k") == 0
+    assert fake.ran(" -k ") == 1  # only the dry-run
+    waits = [c[-1] for c in fake.calls if "wait" in c]
+    assert waits == [f"--timeout={n}s" for n in (10, 8, 6, 4, 2, 1)]
+
+
+def test_bootstrap_deadline_is_shared_by_the_crd_wait_and_rollouts(
+    tmp_path: Path, capsys: Any
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake()
+    clock = Clock()
+    plain = fake.respond
+
+    def respond(argv: list[str], joined: str) -> Any:
+        if "wait --for" in joined:
+            clock.now += 4
+        if "rollout status" in joined:
+            clock.now += 4
+            return done(code=1, stderr="timed out waiting")
+        return plain(argv, joined)
+
+    fake.respond = respond  # type: ignore[method-assign]
+    argv = bootstrap_argv(root, "--timeout", "10")
+    deps = pt.Deps(runner=fake, sleep=clock.sleep, monotonic=clock.monotonic)
+    assert pt.main(argv, deps) == 3
+    assert "bootstrap did not finish within 10s" in capsys.readouterr().err
+    rollouts = [c[-1] for c in fake.calls if "rollout" in c]
+    assert rollouts == ["--timeout=6s", "--timeout=1s"]
+    assert fake.ran(" -k ") == 1  # only the dry-run
+    assert clock.now == 14
+
+
+def test_bootstrap_attempt_timeout_never_exceeds_the_budget(tmp_path: Path) -> None:
+    root = make_tree(tmp_path / "repo")
+    seen: list[float] = []
+    fake = bootstrap_fake()
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        if "rollout" in argv or "wait" in argv:
+            seen.append(kwargs["timeout"])
+        return fake(argv, **kwargs)
+
+    assert pt.main(bootstrap_argv(root, "--timeout", "30"), pt.Deps(runner=runner)) == 0
+    assert seen == [90, 90, 90]
 
 
 def test_bootstrap_without_workloads_fails(tmp_path: Path, capsys: Any) -> None:
@@ -935,10 +1201,62 @@ def test_run_name_and_workdir() -> None:
         work.rmdir()
 
 
-def test_stop_kills_a_hanging_process() -> None:
+def test_stop_kills_a_hanging_process_group() -> None:
     process = FakeProcess(hang=True)
-    pt._stop(process)
+    pt._stop(process, process.signal_group)
     assert process.terminated and process.killed
+
+
+def test_stop_tolerates_a_vanished_process_group() -> None:
+    process = FakeProcess()
+    seen: list[int] = []
+
+    def gone(pid: int, signum: int) -> None:
+        seen.append(signum)
+        raise ProcessLookupError
+
+    pt._stop(process, gone)
+    assert seen == [signal.SIGTERM]
+
+
+def alive(pid: int) -> bool:
+    """True unless the process is gone or an unreaped zombie (no init reaps it)."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return stat.rsplit(")", 1)[1].split()[0] != "Z"
+
+
+def test_signal_group_reaches_forked_children(tmp_path: Path) -> None:
+    code = (
+        "import subprocess,sys,time;"
+        "c=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)']);"
+        "print(c.pid,flush=True);time.sleep(60)"
+    )
+    log = tmp_path / "log"
+    with log.open("wb") as handle:
+        parent = subprocess.Popen(  # nosec B603
+            [sys.executable, "-c", code], stdout=handle, start_new_session=True
+        )
+    try:
+        deadline = time.monotonic() + 30
+        while not log.read_text(encoding="utf-8").strip():
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        child = int(log.read_text(encoding="utf-8").split()[0])
+        pt._stop(parent, pt._signal_group)
+        assert parent.poll() is not None
+        for _ in range(100):
+            if not alive(child):
+                break
+            time.sleep(0.05)
+        else:  # pragma: no cover
+            os.kill(child, signal.SIGKILL)
+            raise AssertionError("the forked child survived")
+    finally:
+        if parent.poll() is None:  # pragma: no cover
+            parent.kill()
 
 
 # ----------------------------------------------------------------- signals
