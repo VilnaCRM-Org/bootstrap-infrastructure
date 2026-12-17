@@ -797,6 +797,58 @@ def test_central_readback_rejects_partial_or_weakened_cutover(monkeypatch, kind)
     )
 
 
+CLASSIC_ONLY_CONTEXTS = (
+    "Preview Mode",
+    "Preview (Unprivileged)",
+    "IAM Validation (Unprivileged)",
+)
+
+
+def test_central_apply_removes_classic_only_retired_contexts(monkeypatch):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    rules = _live_central_rules()
+    _central_checks({"rules": rules}).extend(
+        {"context": context} for context in CLASSIC_ONLY_CONTEXTS
+    )
+    result = controls.ruleset_payload(
+        rules, promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    contexts = {check["context"] for check in _central_checks(result)}
+    assert contexts.isdisjoint(CLASSIC_ONLY_CONTEXTS)  # nosec B101
+    assert len(contexts) == 20  # nosec B101
+
+
+def test_central_apply_keeps_classic_only_contexts_for_other_repositories(
+    monkeypatch,
+):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    rules = _live_central_rules()
+    _central_checks({"rules": rules}).append({"context": "Preview Mode"})
+    result = controls.ruleset_payload(
+        rules, promotion_app_id=4840884, repository="VilnaCRM-Org/other"
+    )
+    contexts = {check["context"] for check in _central_checks(result)}
+    assert "Preview Mode" in contexts  # nosec B101
+
+
+def test_central_verify_reports_classic_only_contexts_in_ruleset(monkeypatch):
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    ruleset = controls.ruleset_payload(
+        promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    _central_checks(ruleset).extend(
+        {"context": context} for context in CLASSIC_ONLY_CONTEXTS
+    )
+    blockers = controls.ruleset_verification_blockers(
+        ruleset, promotion_app_id=4840884, repository=controls.CENTRAL_REPOSITORY
+    )
+    assert any(  # nosec B101
+        "retire status check requirements" in blocker
+        and all(context in blocker for context in CLASSIC_ONLY_CONTEXTS)
+        for blocker in blockers
+    )
+
+
 def test_central_public_issuer_predicate_rejects_wrong_requested_app(monkeypatch):
     controls = load_script_module(monkeypatch, "_github_repository_controls")
     ruleset = controls.ruleset_payload(

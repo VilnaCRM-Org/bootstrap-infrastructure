@@ -177,7 +177,7 @@ def harden_required_status_checks_rule(
             [
                 check
                 for check in checks
-                if check["context"] not in CENTRAL_RETIRED_STATUS_CHECKS
+                if check["context"] not in CENTRAL_RETIRED_CLASSIC_CONTEXTS
             ]
         )
     baseline = required_status_checks_rule(
@@ -603,7 +603,7 @@ def ruleset_verification_blockers(
 def _central_ruleset_blockers(ruleset: Mapping[str, Any]) -> list[str]:
     """Require completed central reconciliation without retired status checks."""
     blockers = []
-    retired = CENTRAL_RETIRED_STATUS_CHECKS & required_status_contexts(ruleset)
+    retired = CENTRAL_RETIRED_CLASSIC_CONTEXTS & required_status_contexts(ruleset)
     if retired:
         blockers.append(
             "Central ruleset must retire status check requirements: "

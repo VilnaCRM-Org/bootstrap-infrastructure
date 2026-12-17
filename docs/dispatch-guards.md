@@ -30,6 +30,7 @@ jobs:
       allowlist: Kravalg,dmytrocraft
   build:
     needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     # ...
 ```
 
@@ -112,7 +113,9 @@ interpolated into `run:`:
 
 The inventory script flags `${{ inputs.` and `${{ github.event.inputs.`
 inside any `run:` value of a workflow that declares such inputs, and `--check`
-fails on them. Known exceptions can be listed as `workflow.yml:job` lines in
+fails on them. Known exceptions can be listed as `workflow.yml:job` lines (files in
+`.github/workflows/`) or `repo/relative/path.yml:job` lines (staged
+`--extra-workflow` files) in
 `.github/dispatch-input-run-baseline.txt`; they are reported as warnings
 instead of failures, and stale entries fail the check. The baseline is
 currently empty: no existing workflow violates the rule.

@@ -27,8 +27,15 @@ RERUN_CONDITION = re.compile(
     r"github\.triggering_actor\s*==\s*github\.actor"
 )
 INPUT_REFERENCE = re.compile(r"\binputs\b", re.IGNORECASE)
+INPUT_BRACKET = re.compile(r"\[\s*'inputs'\s*\]", re.IGNORECASE)
+STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
 EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
 QUOTES = "'\""
+
+
+def _strip_literals(expr: str) -> str:
+    """Blank single-quoted literals (`''` escapes a quote) from an expression."""
+    return STRING_LITERAL.sub("''", expr)
 
 
 def _advance(char: str, depth: int, quote: str) -> tuple[int, str]:
@@ -129,7 +136,9 @@ def _transitive_needs(jobs: Mapping[str, Mapping[str, Any]], name: str) -> set[s
 def _runs_despite_guard(job: Mapping[str, Any], guard: str) -> bool:
     """Return True when a status function can run the job after a failed guard."""
     condition = job.get("if")
-    if not isinstance(condition, str) or not STATUS_FUNCTION.search(condition):
+    if not isinstance(condition, str):
+        return False
+    if not STATUS_FUNCTION.search(_strip_literals(condition)):
         return False
     success = re.compile(rf"needs\.{re.escape(guard)}\.result\s*==\s*(['\"])success\1")
     return guard not in _needs(job) or not _has_conjunct(condition, success)
@@ -201,8 +210,15 @@ def _expressions(text: str) -> list[str]:
     return bodies
 
 
+def _mentions_inputs(body: str) -> bool:
+    """Return True for an inputs context reference, not a string literal."""
+    return bool(
+        INPUT_BRACKET.search(body) or INPUT_REFERENCE.search(_strip_literals(body))
+    )
+
+
 def _interpolates_inputs(run: str) -> bool:
-    return any(INPUT_REFERENCE.search(body) for body in _expressions(run))
+    return any(_mentions_inputs(body) for body in _expressions(run))
 
 
 def input_run_violations(jobs: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -222,8 +238,23 @@ def _has_inputs(triggers: Mapping[str, Any]) -> bool:
     return False
 
 
+def workflow_identity(path: Path, workflows_dir: Path) -> str:
+    """Return the baseline identity: bare name in the workflows dir, else a path."""
+    resolved = path.resolve()
+    if resolved.parent == workflows_dir.resolve():
+        return path.name
+    try:
+        return resolved.relative_to(ROOT_DIR.resolve()).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
 def load_baseline(path: Path) -> set[str]:
-    """Read `workflow.yml:job` baseline entries, ignoring comments."""
+    """Read baseline entries, ignoring comments.
+
+    Entries are `workflow.yml:job` for files in the workflows directory and
+    `repo/relative/path.yml:job` for staged extra workflows.
+    """
     if not path.exists():
         return set()
     entries = set()
@@ -243,6 +274,7 @@ def inspect_workflows(
         workflows_dir.glob("*.yml"), workflows_dir.glob("*.yaml"), extra_files
     )
     for path in sorted(discovered):
+        identity = workflow_identity(path, workflows_dir)
         workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(workflow, Mapping):
             continue
@@ -251,11 +283,11 @@ def inspect_workflows(
         dispatchable = "workflow_dispatch" in triggers
         results.append(
             {
-                "workflow": path.name,
+                "workflow": identity,
                 "dispatchable": dispatchable,
                 "problems": guard_problems(jobs) if dispatchable else [],
                 "input_runs": (
-                    [f"{path.name}:{job}" for job in input_run_violations(jobs)]
+                    [f"{identity}:{job}" for job in input_run_violations(jobs)]
                     if _has_inputs(triggers)
                     else []
                 ),

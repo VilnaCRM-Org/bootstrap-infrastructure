@@ -126,8 +126,11 @@ KUBERNETES_PLATFORM_PATTERNS = (
     "scripts/platform_*.py",
     "scripts/contabo_*.py",
     ".github/workflows/k8s-*.yml",
+    ".github/workflows/k8s-*.yaml",
     ".github/workflows/platform-*.yml",
+    ".github/workflows/platform-*.yaml",
     ".github/workflows/contabo-*.yml",
+    ".github/workflows/contabo-*.yaml",
     "renovate.json",
     ".github/renovate.json",
 )
@@ -135,6 +138,19 @@ VALIDATION_ONLY_FILES = frozenset(
     {
         ".github/CODEOWNERS",
         ".github/workflows/security-scans.yml",
+        # Workflows deleted with the AWS pipelines; removal still needs validation.
+        ".github/workflows/nightly-guardrails.yml",
+        ".github/workflows/operations-alert-triage.yml",
+        ".github/workflows/pulumi-governance-account.yml",
+        ".github/workflows/pulumi-operator-account.yml",
+        ".github/workflows/pulumi-platform-account.yml",
+        ".github/workflows/pulumi-pr-command-runner.yml",
+        ".github/workflows/pulumi-pr-commands.yml",
+        ".github/workflows/pulumi-pr-guardrails.yml",
+        ".github/workflows/pulumi-prod.yml",
+        ".github/workflows/pulumi-test-deploy.yml",
+        ".github/workflows/reviewed-pr-preview.yml",
+        ".github/workflows/trusted-well-architected.yml",
         "scripts/record_dependabot_exception.py",
     }
 )

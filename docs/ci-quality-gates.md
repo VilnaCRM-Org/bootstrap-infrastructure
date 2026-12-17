@@ -46,9 +46,12 @@ These checks should be required in branch protection:
 For `VilnaCRM-Org/bootstrap-infrastructure`, the `main` ruleset requires the 20
 standard CI checks. `Infrastructure Promotion`, `Test Account Evidence`,
 `Preview`, `Destructive Diff Gate`, and `IAM Validation` are not merge
-requirements; the repository-controls reconciler removes them if present, and
-`--verify-only` fails while classic branch protection still lists a retired
-check. Other repositories retain their existing `Governance Promotion` and
+requirements; the repository-controls reconciler removes them from the ruleset
+if present. `--apply` does not edit classic `main` branch protection, so
+`--verify-only` keeps failing while classic protection still lists a retired
+check. An administrator must remove only the retired contexts the blocker
+names from classic protection (keeping every other classic requirement), then
+rerun `--verify-only`; see `docs/ci-guardrails.md`. Other repositories retain their existing `Governance Promotion` and
 evidence requirements. The trusted publishers and evidence audits remain unchanged.
 
 `make ci-pr` is the canonical local equivalent of the real non-mutation

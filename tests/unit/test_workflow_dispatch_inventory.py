@@ -539,10 +539,9 @@ def test_yaml_extension_and_extra_workflows_are_inventoried(
     staged = tmp_path / "staged.yml"
     staged.write_text(bare, encoding="utf-8")
     results = inventory.inspect_workflows(directory, [staged])
-    assert sorted(i["workflow"] for i in results) == [  # nosec B101
-        "one.yaml",
-        "staged.yml",
-    ]
+    assert sorted(i["workflow"] for i in results) == sorted(  # nosec B101
+        ["one.yaml", staged.resolve().as_posix()]
+    )
     assert all(i["problems"] for i in results)  # nosec B101
 
 
@@ -645,3 +644,130 @@ jobs:
     problems = inventory.guard_problems(jobs)
     assert "job 'build' runs despite guard failure" in problems  # nosec B101
     assert len(problems) == 2  # nosec B101 (re-run condition is also not top-level)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "github.ref == 'success()'",
+        "github.ref == 'it''s always()'",
+        "contains('failure() cancelled()', github.ref)",
+    ],
+)
+def test_status_function_inside_string_literal_is_ignored(
+    inventory: ModuleType, condition: str
+) -> None:
+    """Quoted status function text is not a real status function call."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": f"({condition}) && ({RERUN})"},
+    }
+    assert not any(  # nosec B101
+        "runs despite guard failure" in p for p in inventory.guard_problems(jobs)
+    )
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "github.ref == 'x' && always()",
+        "always() && github.ref == 'always()'",
+        "'it''s' == github.ref || failure()",
+    ],
+)
+def test_real_status_function_beside_literals_still_detected(
+    inventory: ModuleType, condition: str
+) -> None:
+    """Real calls still match when string literals appear in the condition."""
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": f"({condition}) && ({RERUN})"},
+    }
+    assert any(  # nosec B101
+        "runs despite guard failure" in p for p in inventory.guard_problems(jobs)
+    )
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ inputs.x }}",
+        "echo ${{ inputs['x'] }}",
+        "echo ${{ github.event.inputs.x }}",
+        "echo ${{ github.event['inputs'].x }}",
+        "echo ${{ github.event[ 'inputs' ]['x'] }}",
+        "echo ${{ format('{0}', inputs.x) }}",
+    ],
+)
+def test_input_context_references_are_detected(inventory: ModuleType, run: str) -> None:
+    """Dot and bracket access to the inputs context are flagged."""
+    jobs = {"a": {"steps": [{"run": run}]}}
+    assert inventory.input_run_violations(jobs) == ["a"]  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ 'inputs' }}",
+        "echo ${{ format('{0}', 'inputs') }}",
+        "echo ${{ 'it''s inputs' }}",
+        "echo ${{ github.sha == 'inputs' }}",
+    ],
+)
+def test_input_word_inside_string_literal_is_ignored(
+    inventory: ModuleType, run: str
+) -> None:
+    """The word inputs inside a string literal is not a context reference."""
+    jobs = {"a": {"steps": [{"run": run}]}}
+    assert inventory.input_run_violations(jobs) == []  # nosec B101
+
+
+STAGED_INPUT_RUN = (
+    "on:\n  workflow_dispatch:\n    inputs:\n      x:\n        type: string\n"
+    f"jobs:\n  dispatch-guard:\n    uses: {GUARD}\n  build:\n"
+    f"    needs: dispatch-guard\n    if: {RERUN}\n    runs-on: x\n"
+    "    steps:\n      - run: echo ${{ inputs.x }}\n"
+)
+
+
+def test_baseline_for_root_workflow_does_not_exempt_same_named_extra(
+    inventory: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A basename baseline entry covers only the workflows directory file."""
+    monkeypatch.setattr(inventory, "ROOT_DIR", tmp_path)
+    directory = write_workflows(tmp_path, same=STAGED_INPUT_RUN)
+    staged_dir = tmp_path / "templates"
+    staged_dir.mkdir()
+    staged = staged_dir / "same.yml"
+    staged.write_text(STAGED_INPUT_RUN, encoding="utf-8")
+    baseline = tmp_path / "baseline.txt"
+    baseline.write_text("same.yml:build\n", encoding="utf-8")
+    args = ["--check", "--workflows-dir", str(directory), "--baseline"]
+    code = inventory.main([*args, str(baseline), "--extra-workflow", str(staged)])
+    assert code == 1  # nosec B101
+    err = capsys.readouterr().err
+    assert "same.yml:build: inputs interpolated in run (baselined)" in err  # nosec B101
+    assert (  # nosec B101
+        "templates/same.yml:build: inputs interpolated in run; use env:" in err
+    )
+    baseline.write_text("same.yml:build\ntemplates/same.yml:build\n", encoding="utf-8")
+    code = inventory.main([*args, str(baseline), "--extra-workflow", str(staged)])
+    assert code == 0  # nosec B101
+
+
+def test_workflow_identity_forms(
+    inventory: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Identity is a bare name, a repo-relative path or an absolute path."""
+    root = tmp_path / "repo"
+    directory = root / ".github" / "workflows"
+    directory.mkdir(parents=True)
+    monkeypatch.setattr(inventory, "ROOT_DIR", root)
+    ident = inventory.workflow_identity
+    assert ident(directory / "a.yml", directory) == "a.yml"  # nosec B101
+    assert ident(root / "t" / "a.yml", directory) == "t/a.yml"  # nosec B101
+    outside = tmp_path / "out" / "a.yml"
+    assert ident(outside, directory) == outside.resolve().as_posix()  # nosec B101
