@@ -122,6 +122,7 @@ CENTRAL_EXECUTION_FILES = frozenset(
 KUBERNETES_PLATFORM_PREFIXES = ("platform/", "charts/", "spikes/")
 KUBERNETES_PLATFORM_PATTERNS = (
     "scripts/k8s_*.py",
+    "scripts/_k8s_*.py",
     "scripts/platform_*.py",
     "scripts/contabo_*.py",
     ".github/workflows/k8s-*.yml",
