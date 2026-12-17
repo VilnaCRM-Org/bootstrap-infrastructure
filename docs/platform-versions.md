@@ -1,20 +1,32 @@
 # Platform versions
 
 `platform/versions.yaml` is the single reviewed source of truth for the versions
-of platform add-ons (Helm charts and the images they run) and for the two tools
-used to validate them (`helm` and `kubeconform`). Every pin is exact, carries a
-content digest, and records when it was released and when it was adopted.
+of platform add-ons (Helm charts and the images they run), for the two tools
+used to validate them (`helm` and `kubeconform`), and for the cluster tools used
+by the local and CI clusters (`kubectl`, `k3d`, `kind` and their node images).
+Every pin is exact, carries a content digest, and records when it was released
+and when it was adopted.
 
 The `Platform Versions` workflow (`.github/workflows/platform-versions.yml`)
 validates the pin file on every pull request and on pushes to `main`, renders
 each add-on for `test` and `prod`, runs `kubeconform`, and posts the rendered
 difference against the base revision as one sticky pull request comment.
 
-## Status: tool pins
+## Status: tool pins and the first add-on
 
-The `tools` block holds the upstream-verified helm 3.22.1 and kubeconform 0.8.0 pins
-(checksums from the official release files, adopted 2026-12-17). The `addons`
-block is empty until the first add-on lands. See "Refresh the tool pins" below.
+The `tools` block holds the upstream-verified helm 3.22.1 and kubeconform 0.8.0
+pins (adopted 2026-12-17) and the cluster tools kubectl 1.34.13, k3d 5.9.0 with
+node image `rancher/k3s:v1.34.13-k3s1`, and kind 0.33.0 with node image
+`kindest/node:v1.34.11` (adopted 2026-12-17). Checksums come from the official
+release files. The node images run Kubernetes 1.34, the minor of
+`tools.kubeconform.kubernetes_version`.
+
+The `addons` block holds `argocd`: the local umbrella chart
+`platform/addons/argocd` (upstream `argo-cd` 10.20.2, released 2026-11-30) with
+the images `quay.io/argoproj/argocd:v3.6.3` and
+`ecr-public.aws.com/docker/library/redis:8.6.4-alpine`. Its `chart.digest` is
+the tree digest of the add-on directory (`digest` subcommand). See
+`docs/platform-tree.md` for the platform tree and "Refresh the tool pins" below.
 
 ## File layout
 
@@ -34,9 +46,43 @@ tools:
     adopted: 2026-01-20
     kubernetes_version: 1.33.0
     schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/<40 hex commit>/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
+    fallback_schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/<40 hex commit>/{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}{{.KindSuffix}}.json  # optional
     sha256:
       linux-amd64: <64 hex>
       linux-arm64: <64 hex>
+  kubectl:
+    version: 1.33.x
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+  k3d:
+    version: 5.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+    node_image:
+      name: rancher/k3s
+      tag: v1.33.x-k3s1
+      digest: sha256:<64 hex>
+      released: 2026-01-01
+      adopted: 2026-01-20
+  kind:
+    version: 0.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+    node_image:
+      name: kindest/node
+      tag: v1.33.x
+      digest: sha256:<64 hex>
+      released: 2026-01-01
+      adopted: 2026-01-20
 addons:
   cert-manager:
     chart:
@@ -54,6 +100,22 @@ addons:
         tag: v1.16.1
         digest: sha256:<64 hex>
 ```
+
+`tools.kubeconform.fallback_schema_location` is optional and follows the same
+commit-pinning rules as `schema_location` (`PV030`). It is passed to
+kubeconform as a second `-schema-location` after the primary one. The
+standalone-strict schemas omit `CustomResourceDefinition`, so kinds missing
+from standalone-strict (CRDs) validate non-strictly against the
+non-standalone schema: types and required fields are checked, unknown fields
+are not. Every other kind still validates with `-strict`.
+
+All five tools are required in the real pin file. `k3d` and `kind` must carry a
+`node_image` with exactly `name`, `tag`, `digest`, `released` and `adopted`;
+other tools must not. The node image tag is an exact `v1.MINOR.PATCH` with an
+optional suffix such as `-k3s1`, its Kubernetes minor must equal the minor of
+`tools.kubeconform.kubernetes_version`, and its dates follow the same `PV006`
+and `PV007` rules as every other pin. Tool pins carry no `# renovate:`
+annotation; refresh them by hand as described below.
 
 Real add-ons never set `fixture: true`. The only fixture add-on lives in
 `tests/fixtures/platform/versions.yaml` and must set it.
@@ -78,7 +140,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
-| PV030 | Tool pin is unresolved, floating, lacks a checksum for an architecture, or the schema location is not commit-pinned. |
+| PV030 | Tool pin is unresolved, floating, lacks a checksum for an architecture, or a schema location is not commit-pinned; a node image tag is floating or inexact, its Kubernetes minor differs from the kubeconform `kubernetes_version` minor, or its digest is malformed. |
 
 Absent fields are skipped by the value rules, so one defect yields one finding.
 
@@ -105,7 +167,15 @@ helper can also be driven directly:
 uv run python scripts/platform_versions.py check
 uv run python scripts/platform_versions.py fixtures
 uv run python scripts/platform_versions.py digest --chart tests/fixtures/platform/charts/fixture-echo
+uv run python scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest .artifacts/tools --only kubectl,k3d,kind
 ```
+
+`install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
+list of `helm`, `kubeconform`, `kubectl`, `k3d` and `kind` (an unknown name
+exits 2). The `ci` subcommand and `make test-platform-versions` install only
+helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d
+and kind are plain binaries. Every download is verified against the pinned
+sha256 for the running architecture before it is written to `<dest>/bin`.
 
 Outputs land in `.artifacts/platform-versions/` (`diff.md`, `report.json`,
 `render/`, `tools/`).
@@ -131,21 +201,27 @@ the upstream release page.
 
 Do this for each tool bump.
 
-1. Pick the `helm` 3.x and `kubeconform` releases and confirm each is at least
-   14 days old.
+1. Pick the `helm` 3.x, `kubeconform`, `kubectl`, `k3d` and `kind` releases
+   and confirm each is at least 14 days old.
 2. For each tool and for `linux-amd64` and `linux-arm64`, take the sha256 of
    the release archive from the official release assets. Do not copy checksums
    from a third party. Quote any checksum that is all digits, since YAML reads
    it as an integer.
 3. Record `released` (upstream date) and `adopted` (today, UTC).
 4. Set `kubernetes_version` and a `schema_location` pinned to a 40-character
-   commit of the schema repository, not a branch.
-5. Run `make test-platform-versions` and attach the output to the pull request.
+   commit of the schema repository, not a branch, and point
+   `fallback_schema_location` at the non-standalone directory of the same
+   commit.
+5. For `k3d` and `kind`, pin a `node_image` by tag and index digest on the same
+   Kubernetes minor as `kubernetes_version` (for kind, an image listed in the
+   kind release notes) and record its own `released` and `adopted` dates.
+6. Run `make test-platform-versions` and attach the output to the pull request.
 
 ## Network access
 
 The workflow needs egress to `get.helm.sh`, GitHub release downloads
-(`github.com`), and the commit-pinned schema URL. Downloads are https-only,
+(`github.com`), and the commit-pinned schema URL. Installing kubectl also needs
+`dl.k8s.io`. Downloads are https-only,
 size-capped and verified against the pinned sha256 before installation. A
 mismatch exits 3 and installs nothing.
 
@@ -179,9 +255,9 @@ edit of the same comment on a second push. Setting the fixture image tag to
 - Renovate bumps update only `version`. A human must also update
   `chart.digest`, `released` and `adopted` (and image digests) in the same pull
   request; otherwise the stale-bump check `PV009` fails.
-- `PV013` requires one per-add-on Renovate grouping rule as soon as the first
-  real add-on is added. Those rules are unproven until then, so verify the first
-  Renovate pull request by hand.
+- `PV013` requires one per-add-on Renovate grouping rule for every real add-on
+  (now `platform addon argocd`). Verify the first Renovate pull request for each
+  new rule by hand.
 - `released` is self-attested. Only Renovate's `minimumReleaseAge` checks real
   age.
 - The CI job runs `make start`, which builds the development container. Only the

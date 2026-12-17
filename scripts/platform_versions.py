@@ -35,7 +35,9 @@ MAX_DIFF_CHARS = 60_000
 MAX_TABLE_ROWS = 100
 ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
-TOOL_NAMES = ("helm", "kubeconform")
+TOOL_NAMES = ("helm", "kubeconform", "kubectl", "k3d", "kind")
+DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
+NODE_IMAGE_TOOLS = ("k3d", "kind")
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -51,7 +53,10 @@ RENOVATE_GROUP_PREFIX = "platform addon "
 _CHART_VERSION = re.compile(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 _IMAGE_TAG = re.compile(r"v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?")
 _TOOL_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_KUBERNETES_VERSION = re.compile(r"1\.[0-9]+\.[0-9]+")
+_KUBERNETES_VERSION = re.compile(r"1\.(?P<minor>[0-9]+)\.[0-9]+")
+_NODE_IMAGE_TAG = re.compile(
+    r"v?1\.(?P<minor>[0-9]+)\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?"
+)
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _ADDON_KEY = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
@@ -66,15 +71,27 @@ _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
 _CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
 _CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
-_TOOL_URLS = {
+# (URL template, archive member template); member None means the download is
+# the binary itself. {os} and {arch} come from the sha256 key, e.g. linux-amd64.
+_TOOL_URLS: dict[str, tuple[str, str | None]] = {
     "helm": (
-        "https://get.helm.sh/helm-v{version}-{arch}.tar.gz",
-        "{arch}/helm",
+        "https://get.helm.sh/helm-v{version}-{os}-{arch}.tar.gz",
+        "{os}-{arch}/helm",
     ),
     "kubeconform": (
         "https://github.com/yannh/kubeconform/releases/download/"
-        "v{version}/kubeconform-{arch}.tar.gz",
+        "v{version}/kubeconform-{os}-{arch}.tar.gz",
         "kubeconform",
+    ),
+    "kubectl": ("https://dl.k8s.io/release/v{version}/bin/{os}/{arch}/kubectl", None),
+    "k3d": (
+        "https://github.com/k3d-io/k3d/releases/download/v{version}/k3d-{os}-{arch}",
+        None,
+    ),
+    "kind": (
+        "https://github.com/kubernetes-sigs/kind/releases/download/"
+        "v{version}/kind-{os}-{arch}",
+        None,
     ),
 }
 _MACHINE_ARCH = {
@@ -90,6 +107,17 @@ _SCHEMA_TOOL = {
     "sha256": dict,
 }
 _SCHEMA_KUBECONFORM = {"kubernetes_version": None, "schema_location": None}
+# Kinds missing from the standalone-strict schemas (CRDs) resolve here and
+# validate non-strictly.
+_SCHEMA_KUBECONFORM_OPTIONAL = {"fallback_schema_location": None}
+_SCHEMA_NODE_TOOL = {"node_image": dict}
+_SCHEMA_NODE_IMAGE = {
+    "name": str,
+    "tag": None,
+    "digest": None,
+    "released": None,
+    "adopted": None,
+}
 _SCHEMA_ADDON = {"chart": dict, "released": None, "adopted": None, "images": list}
 _SCHEMA_CHART = {"name": str, "source": str, "version": None}
 _SCHEMA_CHART_OPTIONAL = {"digest": None, "repository": str, "path": str}
@@ -386,12 +414,13 @@ def _kubeconform_findings(
         findings.append(
             _finding(ctx, "PV030", _join(path, "kubernetes_version"), message)
         )
-    if "schema_location" in tool and not _schema_location_ok(tool["schema_location"]):
-        message = (
-            "schema_location must be bound to a 40-hex kubernetes-json-schema commit "
-            "with a suffix of [A-Za-z0-9._{}/-] and no '..' segment"
-        )
-        findings.append(_finding(ctx, "PV030", _join(path, "schema_location"), message))
+    for key in ("schema_location", "fallback_schema_location"):
+        if key in tool and not _schema_location_ok(tool[key]):
+            message = (
+                f"{key} must be bound to a 40-hex kubernetes-json-schema commit "
+                "with a suffix of [A-Za-z0-9._{}/-] and no '..' segment"
+            )
+            findings.append(_finding(ctx, "PV030", _join(path, key), message))
     return findings
 
 
@@ -411,6 +440,42 @@ def _sha256_findings(ctx: Context, path: str, tool: Mapping[Any, Any]) -> list[F
     return findings
 
 
+def _kubernetes_minor(tools: Mapping[Any, Any]) -> str | None:
+    version = _as_map(tools.get("kubeconform")).get("kubernetes_version")
+    match = _KUBERNETES_VERSION.fullmatch(version) if isinstance(version, str) else None
+    return match["minor"] if match else None
+
+
+def _node_image_findings(
+    ctx: Context, path: str, image: Mapping[Any, Any], minor: str | None
+) -> list[Finding]:
+    """PV030: exact non-floating node tag, sha256 digest, kubeconform minor."""
+    findings = []
+    tag = image.get("tag")
+    match = _NODE_IMAGE_TAG.fullmatch(tag) if isinstance(tag, str) else None
+    if "tag" in image and match is None:
+        floating = isinstance(tag, str) and tag.lower() in FLOATING_TAGS
+        message = (
+            f"floating node image tag {tag!r}"
+            if floating
+            else f"node image tag {tag!r} is not an exact v1.MINOR.PATCH[-suffix]"
+        )
+        findings.append(_finding(ctx, "PV030", _join(path, "tag"), message))
+    elif match is not None and minor is not None and match["minor"] != minor:
+        message = (
+            f"node image Kubernetes minor 1.{match['minor']} differs from "
+            f"tools.kubeconform.kubernetes_version minor 1.{minor}"
+        )
+        findings.append(_finding(ctx, "PV030", _join(path, "tag"), message))
+    digest = image.get("digest")
+    if "digest" in image and not (
+        isinstance(digest, str) and _DIGEST.fullmatch(digest)
+    ):
+        message = "digest is malformed; expected sha256:<64 lowercase hex>"
+        findings.append(_finding(ctx, "PV030", _join(path, "digest"), message))
+    return findings
+
+
 def _tool_findings(ctx: Context, name: str, tool: Mapping[Any, Any]) -> list[Finding]:
     path = f"tools.{name}"
     findings = []
@@ -424,6 +489,19 @@ def _tool_findings(ctx: Context, name: str, tool: Mapping[Any, Any]) -> list[Fin
     return findings
 
 
+def _check_node_image(
+    ctx: Context, name: str, tools: Mapping[Any, Any]
+) -> list[Finding]:
+    image = _as_map(tools.get(name)).get("node_image")
+    if not isinstance(image, dict):
+        return []
+    path = f"tools.{name}.node_image"
+    findings = _check_keys(ctx, path, image, _SCHEMA_NODE_IMAGE, {})
+    findings.extend(_node_image_findings(ctx, path, image, _kubernetes_minor(tools)))
+    findings.extend(_check_dates(ctx, path, image))
+    return findings
+
+
 def _check_tools(ctx: Context, tools: Any) -> list[Finding]:
     required = {name: dict for name in TOOL_NAMES}
     findings = _check_keys(ctx, "tools", tools, required, {})
@@ -433,11 +511,15 @@ def _check_tools(ctx: Context, tools: Any) -> list[Finding]:
         schema = {
             **_SCHEMA_TOOL,
             **(_SCHEMA_KUBECONFORM if name == "kubeconform" else {}),
+            **(_SCHEMA_NODE_TOOL if name in NODE_IMAGE_TOOLS else {}),
         }
+        optional = _SCHEMA_KUBECONFORM_OPTIONAL if name == "kubeconform" else {}
         if tool:
-            findings.extend(_check_keys(ctx, path, tool, schema, {}))
+            findings.extend(_check_keys(ctx, path, tool, schema, optional))
         findings.extend(_tool_findings(ctx, name, tool))
         findings.extend(_check_dates(ctx, path, tool))
+        if name in NODE_IMAGE_TOOLS:
+            findings.extend(_check_node_image(ctx, name, _as_map(tools)))
     return findings
 
 
@@ -886,19 +968,39 @@ def _arch_key(machine: str) -> str:
     return arch
 
 
-def install_tools(pins: Path, dest: Path, deps: Deps) -> None:
-    """Download helm and kubeconform, verify sha256 and install into dest/bin."""
+def parse_only(value: str) -> tuple[str, ...]:
+    """Parse an ``--only`` comma list into known tool names in TOOL_NAMES order."""
+    names = {item.strip() for item in value.split(",")}
+    unknown = sorted(name for name in names if name not in TOOL_NAMES)
+    if unknown:
+        known = ", ".join(TOOL_NAMES)
+        raise UsageError(f"--only: unknown tool(s) {unknown!r}; known: {known}")
+    return tuple(name for name in TOOL_NAMES if name in names)
+
+
+def install_tools(
+    pins: Path,
+    dest: Path,
+    deps: Deps,
+    only: Sequence[str] = DEFAULT_INSTALL_TOOLS,
+) -> None:
+    """Download the selected tools, verify sha256 and install into dest/bin."""
     tools = _tool_pins(pins, deps)
     arch = _arch_key(_machine())
-    for name in TOOL_NAMES:
+    os_name, cpu = arch.split("-", 1)
+    for name in only:
         pin = _as_map(tools.get(name))
         url_template, member_template = _TOOL_URLS[name]
-        url = url_template.format(version=pin["version"], arch=arch)
-        archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
-        actual = hashlib.sha256(archive).hexdigest()
+        url = url_template.format(version=pin["version"], os=os_name, arch=cpu)
+        download = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
+        actual = hashlib.sha256(download).hexdigest()
         if actual != pin["sha256"][arch]:
             raise ToolError(f"{name}: sha256 mismatch for {url}: got {actual}")
-        binary = _extract_member(archive, member_template.format(arch=arch))
+        binary = (
+            download
+            if member_template is None
+            else _extract_member(download, member_template.format(os=os_name, arch=cpu))
+        )
         _write_executable(dest / "bin" / name, binary)
 
 
@@ -1127,6 +1229,8 @@ def load_addons(paths: Sequence[Path]) -> tuple[dict[Any, Any], list[Finding]]:
 
 
 def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list[str]:
+    fallback = pin.get("fallback_schema_location")
+    extra = ["-schema-location", str(fallback)] if fallback is not None else []
     return [
         str(binary),
         "-strict",
@@ -1137,6 +1241,7 @@ def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list
         str(pin["kubernetes_version"]),
         "-schema-location",
         str(pin["schema_location"]),
+        *extra,
         "-cache",
         str(cache),
     ]
@@ -1359,7 +1464,8 @@ def _cmd_digest(args: argparse.Namespace, deps: Deps) -> int:
 
 
 def _cmd_install_tools(args: argparse.Namespace, deps: Deps) -> int:
-    install_tools(Path(args.pins), Path(args.dest), deps)
+    only = parse_only(args.only)
+    install_tools(Path(args.pins), Path(args.dest), deps, only)
     return 0
 
 
@@ -1538,7 +1644,10 @@ def _build_parser() -> argparse.ArgumentParser:
     command("fixtures", ("--dir", {"default": FIXTURE_POLICY_DIR}), root)
     command("digest", ("--chart", {"required": True}))
     command(
-        "install-tools", ("--pins", {"required": True}), ("--dest", {"required": True})
+        "install-tools",
+        ("--pins", {"required": True}),
+        ("--dest", {"required": True}),
+        ("--only", {"default": ",".join(DEFAULT_INSTALL_TOOLS)}),
     )
     command(
         "render",
