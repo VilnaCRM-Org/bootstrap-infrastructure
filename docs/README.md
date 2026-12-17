@@ -153,16 +153,18 @@ configuration-role assumption; all returned role/backend/KMS values must agree.
 The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
 `governance-preview`, and `operations-alert-reconcile` environments remain in use.
 Configuration suffixes do not replace approval or main-only branch restrictions.
-The installed trusted main controller validates original comments, current
-permissions, scope, fresh PR head and verified same-head deployment evidence.
-No apply/drift role fallback is permitted.
+Historically, the trusted main controller validated original comments, current
+permissions, scope, fresh PR head and verified same-head deployment evidence;
+that controller was removed with the AWS workflows. No apply/drift role
+fallback is permitted.
 
 See the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
 and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup,
 protected cleanup and operations-alert reconciliation.
-The PR-comment path accepts `/pulumi test plan`, `/pulumi test up`,
-`/pulumi prod plan`, and `/pulumi prod up`; production comments run the test
-account apply and post-apply drift gates successfully before production starts.
+The PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
+`/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
+deleted with AWS and these comments no longer start anything in this
+repository.
 
 ## CI Quality Gates
 
@@ -305,7 +307,7 @@ You can organize content as it grows by creating subdirectories (e.g., `docs/pul
 
 See the [GitHub CI bootstrap operator guide](github-ci-bootstrap-stack.md) for
 account and repository pins, protected ownership, provider continuity, saved-plan
-replay and the distinction between operator receipts and comment deployments.
+replay and the distinction between operator receipts and (retired) comment deployments.
 
 The delegated governance program and service scaffold inputs are included.
 Generate the complete dependency closure with

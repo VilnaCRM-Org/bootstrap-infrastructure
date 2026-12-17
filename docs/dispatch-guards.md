@@ -74,9 +74,13 @@ conjunct rules (for example a condition made false elsewhere), that reusable
 or called workflows are guarded, or that GitHub honours the condition at
 runtime. Workflow-level `concurrency` admits a dispatch to a queue before the guard
 decides, so a non-allowlisted dispatch can displace a pending run in a shared
-group before failing. Put `concurrency` with `cancel-in-progress: true` on the
-guarded job instead, as the template-sync workflows do, so a rejected dispatch
-never cancels running work.
+group before failing. Either put `concurrency` with `cancel-in-progress: true` on
+the guarded job, as the template-sync workflows do, or, for a workflow-level
+group shared with scheduled, push or pull request runs, isolate manual dispatches
+in their own group, for example
+`${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}`
+(as `nightly-quality.yml` and `well-architected-evidence.yml` do), so a rejected
+dispatch never cancels running work.
 
 ## Allowlists
 
@@ -113,8 +117,10 @@ interpolated into `run:`:
 
 The inventory script flags any reference to the inputs context (`inputs.x`,
 `github.event.inputs`, `github['event']['inputs']`, or `.inputs` on any base other than
-`env`, `vars`, `matrix` or step/job outputs)
-inside any `run:` value of a workflow that declares such inputs, and `--check`
+`env`, `vars`, `matrix` or step/job outputs, or any bracket access whose key is
+not a single string literal, an integer or `*`, such as
+`github.event[format('in{0}', 'puts')]`, because a computed key cannot be proven
+safe) inside any `run:` value of a workflow that declares such inputs, and `--check`
 fails on them. Known exceptions can be listed as `workflow.yml:job` lines (files in
 `.github/workflows/`) or `repo/relative/path.yml:job` lines (staged
 `--extra-workflow` files; a file at the repository root is `./name.yml:job`) in

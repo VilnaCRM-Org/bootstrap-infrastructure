@@ -191,11 +191,17 @@ for account-local CI configuration.
 
 ## Validate
 
-Re-run these checks after the variables and AWS secrets are present:
+> **Retired:** the AWS secrets loader workflows were deleted on 2026-12-11. The
+> retained `Well-Architected Evidence` workflow runs credential-free tests and
+> does not load AWS secrets, so it cannot validate these variables. The
+> procedure below is historical.
 
-- `Well-Architected Evidence`
+Historically, these checks were re-run after the variables and AWS secrets were
+present:
 
-Expected loader summary:
+- the removed privileged workflows' loader step
+
+Expected loader summary (historical):
 
 - source of truth is AWS Secrets Manager
 - Pulumi Cloud/ESC is not used

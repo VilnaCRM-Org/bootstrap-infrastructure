@@ -314,9 +314,8 @@ def test_workflow_call_inputs_are_checked(
     "condition",
     [
         "always()",
-        "${{ always() }}",
         "!cancelled()",
-        "${{ !cancelled() && needs.build.result == 'success' }}",
+        "!cancelled() && needs.build.result == 'success'",
         "failure()",
         "needs.dispatch-guard.result == 'failure' || failure()",
     ],
@@ -338,7 +337,7 @@ def test_status_function_condition_bypasses_guard(
     "condition",
     [
         "always() && needs.dispatch-guard.result == 'success'",
-        "${{ !cancelled() && needs.dispatch-guard.result=='success' }}",
+        "!cancelled() && needs.dispatch-guard.result=='success'",
         "github.ref == 'refs/heads/main'",
         True,
     ],
@@ -431,7 +430,6 @@ def test_status_function_without_top_level_success_conjunct_fails(
         "always() && needs.dispatch-guard.result == 'success'",
         "always() && ((needs.dispatch-guard.result=='success') && x)",
         'success() && needs.dispatch-guard.result == "success" && y',
-        "${{ always() && needs.dispatch-guard.result == 'success' }}",
         "ALWAYS() && needs.dispatch-guard.result == 'success'",
     ],
 )
@@ -478,7 +476,7 @@ def test_rerun_condition_cannot_be_ored_away(
 
 
 def test_rerun_condition_in_nested_parentheses_passes(inventory: ModuleType) -> None:
-    """Nested parenthesised conjuncts and expression wrappers are flattened."""
+    """Nested parenthesised conjuncts and one outer wrapper are flattened."""
     jobs = {
         "dispatch-guard": {"uses": GUARD},
         "build": {
@@ -487,6 +485,49 @@ def test_rerun_condition_in_nested_parentheses_passes(inventory: ModuleType) -> 
         },
     }
     assert inventory.guard_problems(jobs) == []  # nosec B101
+
+
+def _rerun_problems(inventory: ModuleType, condition: str) -> list[str]:
+    jobs = {
+        "dispatch-guard": {"uses": GUARD},
+        "build": {"needs": "dispatch-guard", "if": condition},
+    }
+    return inventory.guard_problems(jobs)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        RERUN,
+        f"${{{{ {RERUN} }}}}",
+        f"  ${{{{ x && ({RERUN}) }}}}  ",
+        f"x && ({RERUN})",
+    ],
+)
+def test_plain_and_wrapped_rerun_conditions_are_accepted(
+    inventory: ModuleType, condition: str
+) -> None:
+    """An unwrapped or fully wrapped valid condition passes."""
+    assert _rerun_problems(inventory, condition) == []  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        "github.event_name != 'workflow_}}dispatch' "
+        "|| github.triggering_actor == github.actor",
+        f"${{{{ x }}}} && ${{{{ {RERUN} }}}}",
+        f"(${{{{ x }}}}) && ({RERUN})",
+        f"x && ({RERUN}) }}}}",
+    ],
+)
+def test_mixed_or_literal_delimiter_conditions_are_rejected(
+    inventory: ModuleType, condition: str
+) -> None:
+    """Stray delimiters outside quotes make the condition a truthy string."""
+    assert _rerun_problems(inventory, condition) == [  # nosec B101
+        "job 'build' can be re-run by another actor without the guard"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -803,3 +844,38 @@ def test_workflow_identity_forms(
     assert ident(root / "a.yml", directory) == "./a.yml"  # nosec B101
     outside = tmp_path / "out" / "a.yml"
     assert ident(outside, directory) == outside.resolve().as_posix()  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ github.event[format('in{0}', 'puts')].payload }}",
+        "echo ${{ github.event[format('in{0}', 'puts')] }}",
+        "echo ${{ github.event[inputs_key].x }}",
+        "echo ${{ a[b[0]] }}",
+        "echo ${{ github.event['inputs'].x }}",
+    ],
+)
+def test_computed_bracket_keys_are_flagged(inventory: ModuleType, run: str) -> None:
+    """A bracket key that is not a literal, integer or `*` cannot be proven safe."""
+    jobs = {"a": {"steps": [{"run": run}]}}
+    assert inventory.input_run_violations(jobs) == ["a"]  # nosec B101
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        "echo ${{ matrix['os'] }}",
+        "echo ${{ steps.a.outputs['x'] }}",
+        "echo ${{ github.event.pull_request.labels[0] }}",
+        "echo ${{ github.event.pull_request.labels[ 12 ].name }}",
+        "echo ${{ github.event.pull_request.labels[*].name }}",
+        "echo ${{ contains(x, '[a]') }}",
+    ],
+)
+def test_literal_integer_and_star_bracket_keys_are_not_flagged(
+    inventory: ModuleType, run: str
+) -> None:
+    """Literal, integer and wildcard bracket keys are not input mentions."""
+    jobs = {"a": {"steps": [{"run": run}]}}
+    assert inventory.input_run_violations(jobs) == []  # nosec B101

@@ -35,8 +35,10 @@ SAFE_INPUTS_BASE = re.compile(
     r"\s*\.\s*$",
     re.IGNORECASE,
 )
+BRACKET_KEY = re.compile(r"\[([^\]]*)\]")
+BRACKET_SAFE_KEY = re.compile(r"\s*(?:''|\d+|\*)\s*")
 STRING_LITERAL = re.compile(r"'(?:[^']|'')*'")
-EXPRESSION_DELIMITERS = re.compile(r"\$\{\{|\}\}")
+EXPRESSION_DELIMITERS = ("${{", "}}")
 QUOTES = "'\""
 
 
@@ -92,9 +94,33 @@ def _flatten_conjuncts(expr: str) -> list[str]:
     return list(itertools.chain.from_iterable(_flatten_conjuncts(p) for p in parts))
 
 
+def _unwrap_expression(condition: str) -> str:
+    """Strip one outer `${{ ... }}` wrapper and normalise whitespace."""
+    text = condition.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    return " ".join(text.split())
+
+
+def _has_stray_delimiter(expr: str) -> bool:
+    """Return True when `${{` or `}}` appears outside a quoted string."""
+    quote = ""
+    for index, char in enumerate(expr):
+        if not quote and expr.startswith(EXPRESSION_DELIMITERS, index):
+            return True
+        _, quote = _advance(char, 0, quote)
+    return False
+
+
 def _has_conjunct(condition: str, pattern: re.Pattern[str]) -> bool:
-    """Return True when a top-level `&&` conjunct fully matches the pattern."""
-    cleaned = " ".join(EXPRESSION_DELIMITERS.sub("", condition).split())
+    """Return True when a top-level `&&` conjunct fully matches the pattern.
+
+    Mixed expression/literal conditions are rejected: GitHub evaluates them
+    as a non-empty string, which is always truthy.
+    """
+    cleaned = _unwrap_expression(condition)
+    if _has_stray_delimiter(cleaned):
+        return False
     return any(pattern.fullmatch(part) for part in _flatten_conjuncts(cleaned))
 
 
@@ -217,14 +243,21 @@ def _expressions(text: str) -> list[str]:
     return bodies
 
 
+def _has_computed_key(text: str) -> bool:
+    """Return True for a bracket key that is not a literal, integer or `*`."""
+    return any(not BRACKET_SAFE_KEY.fullmatch(key) for key in BRACKET_KEY.findall(text))
+
+
 def _mentions_inputs(body: str) -> bool:
     """Return True for an inputs reference; deny by default.
 
     `['inputs']` is treated as `.inputs`, literals are ignored, and an
     `inputs` member is safe only on env, vars, matrix or step/job outputs.
+    A bracket key that is not a single literal, integer or `*` could compute
+    `inputs`, so it is treated as a mention.
     """
     text = _strip_literals(INPUT_BRACKET.sub(".inputs", body))
-    return any(
+    return _has_computed_key(text) or any(
         not SAFE_INPUTS_BASE.search(text[: match.start()])
         for match in INPUT_TOKEN.finditer(text)
     )

@@ -420,10 +420,6 @@ Map failures back to their local commands:
 - `Mutation` -> `make test-mutation`
 - `Run Bats Tests` -> `make test-cli`
 - `Local Battery` -> `make ci-pr-unprivileged` by default, or `make ci-pr` when AWS-backed automation tests are enabled
-- `Preview` -> `make test-preview-unprivileged` by default, or `make test-preview` when AWS-backed preview variables are configured
-- `Destructive Diff Gate` -> `make test-destructive-diff`
-- `Cost Proxy` -> `make test-cost-proxy`
-- `IAM Validation` -> `make test-iam-validation-unprivileged` by default, or `make test-iam-validation` when AWS credentials are configured
 - `Secrets Scan` -> `make test-secrets`
 - `Dependency Audit` -> `make test-deps-security`
 - `Bandit` -> `make test-bandit`
@@ -431,6 +427,16 @@ Map failures back to their local commands:
 - `Yamllint` -> `make test-yaml`
 - `Hadolint` -> `make test-dockerfile`
 - `CodeQL`, `Dependency Review`, `Infracost`, and `CodeRabbit` -> GitHub-native only
+
+### Retired checks (historical)
+
+Their producers were deleted with the AWS workflows on 2026-12-11; they are not
+required centrally and may still appear only in generated service repositories:
+
+- `Preview` -> `make test-preview-unprivileged` by default, or `make test-preview` when AWS-backed preview variables are configured
+- `Destructive Diff Gate` -> `make test-destructive-diff`
+- `Cost Proxy` -> `make test-cost-proxy`
+- `IAM Validation` -> `make test-iam-validation-unprivileged` by default, or `make test-iam-validation` when AWS credentials are configured
 
 That mapping is intentional. If a failure cannot be reproduced locally with the
 matching target, the problem is probably workflow-specific and should be treated
