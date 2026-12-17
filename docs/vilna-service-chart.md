@@ -34,8 +34,8 @@ Root and nested objects use `additionalProperties: false`. A typo such as
 | `image.repository` | string | yes | Registry path with no tag, for example `ghcr.io/vilnacrm-org/website`. |
 | `image.digest` | string | yes | `^sha256:[0-9a-f]{64}$` |
 | `image.tag` | string | no | `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` |
-| `commonLabels` | object | no | Keys are Kubernetes qualified names (prefix at most 253 characters, name at most 63); values are valid label values (at most 63 characters). |
-| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings with qualified-name keys. |
+| `commonLabels` | object | no | Keys are qualified names: an optional lower-case DNS-1123 subdomain prefix (dot-separated segments of at most 63 characters, at most 253 in total) and `/`, then a name of at most 63 characters. Values are valid label values (at most 63 characters). |
+| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings; its keys follow the same qualified-name rule as `commonLabels` keys. |
 | `global` | object | no | Injected by Helm. |
 
 The exact patterns live in `values.schema.json`. A key that a template uses must

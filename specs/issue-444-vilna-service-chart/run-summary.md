@@ -72,7 +72,11 @@ f366858 changes after QA are limited to error handling, the plugin command match
 ### Iteration 2 at bf1fdd8 (CI 30 pass, CodeRabbit pending)
 - code-review skill (high): PASS, zero findings.
 - devops-sdlc:fr-nfr-reviewer (Opus): FAIL. FRN-3 deferral ACCEPTED; FRN-8 and FRN-9 CLOSED. New: FRN-10 (P4, label/annotation rules not in FR4 or any T case) and FRN-11 (P4, key prefix over 253 characters accepted).
-- Fixed in the next commit: FR4 text and new T17 in prd.md, traceability row in epics-stories.md, tests retagged to T17; propertyNames now also require a prefix of at most 253 and a name of at most 63 characters, with a rejecting (254) and an accepting (253) helm-unittest case (20/20 pass locally with pinned helm 3.22.1 / helm-unittest 1.3.0); docs list the lower-case proxy variables.
+- Fixed in the next commit: FR4 text and new T17 in prd.md, traceability row in epics-stories.md, tests retagged to T17; propertyNames now also require a prefix of at most 253 and a name of at most 63 characters, with a rejecting (254) and an accepting (253) helm-unittest case (helm-unittest run locally with pinned helm 3.22.1 / helm-unittest 1.3.0; superseded by iteration 3); docs list the lower-case proxy variables.
+
+### Iteration 3 at 87d78dd (CI all pass, CodeRabbit skipping; make test-library-chart exit 0, report.json LC001-LC009 all 0, sha256 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1, log ecf8a6b2bf47cdcb7b330f5b6e6bbf0c66481fedaea5b6a915e3aba0a6cede23)
+- code-review skill (high): 1 finding (important): label key prefix segments were unbounded, so a single 253-character DNS label was accepted. Fixed in 2540a41: segments bounded to 63 characters (RFC 1123; stricter than the API server's IsDNS1123Subdomain, stated as the FR4 contract), accepting case uses a dotted 253-character prefix, new case rejects a 64-character segment.
+- devops-sdlc:fr-nfr-reviewer (Opus), told of 2540a41: FAIL. FRN-3 deferral ACCEPTED; FRN-10 and FRN-11 CLOSED. New FRN-12 (P4): docs schema table lacked the segment rule. Fixed in the next commit. Runtime evidence at 2540a41 pending.
 
 ### QA re-run at d02cc091c8db1a2a5139428c2053250f5288aa7d
 devops-sdlc:qa-infrastructure-tester; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09; exit codes captured inside each log.
