@@ -15,11 +15,10 @@ see ``docs/state-backend.md``. The Cloudflare bootstrap token and a GitHub
 token with ``admin:org`` reach this program only as ``CLOUDFLARE_API_TOKEN``/
 ``GITHUB_TOKEN`` in its process environment; nothing here logs a token.
 
-NOT VERIFIED OFFLINE. The attempt that wrote this file (issue 749, implement
-attempt 3/5) ran in a sandbox without package-index access, and
-``pulumi-cloudflare``/``pulumi-github``/``pulumi-random`` are not installed
-there. These names and behaviours come from training-time knowledge and must
-be confirmed at the first operator ``make state-backend-preview``:
+RUNTIME BEHAVIOUR NOT VERIFIED. The API names below were checked to exist in
+the pinned provider releases on 2026-12-18 (installed together with
+``pulumi==3.223.0``), but nothing here has run against Cloudflare or GitHub.
+Confirm the behaviours at the first operator ``make state-backend-preview``:
 
 1. ``pulumi-cloudflare==6.15.0`` (requirements.txt) is the newest 6.x that
    installs with ``pulumi==3.223.0``; the names below were checked to exist in

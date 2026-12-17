@@ -496,3 +496,7 @@ Deleted: none.
 - Caller action (carried over from attempt 1, unchanged): sign
   `docs/contabo-provider.md` with `contabo_preapply_guard.py sign` after
   review; `pin` still fails and blocks every `up` until then.
+
+## Host validation of the applied tree (HEAD after 8c44403)
+
+Host applied the attempt 3 replacements, pinned pulumi-cloudflare 6.15.0, pulumi-github 6.13.1, pulumi-random 4.19.2 (installed together with pulumi 3.223.0 on 2026-12-18) and merged main. Results: tests/unit 7077 passed, tests/pulumi 262 passed, 100 percent line and branch coverage of scripts/contabo_preapply_guard.py, scripts/contabo_stack.py and scripts/contabo_state_backend.py, ruff, deptry, actionlint on contabo workflows clean. The earlier 10 failures of attempt 3 were the replacement program tests that ran before the host applied it. Reviews: security PASS (round 3), FR/NFR PASS (round 3, static).

@@ -154,8 +154,8 @@ the repository and never in CI:
 
    Move `state-backend-export.json` into the offline store, then delete the
    local copy and the stack files under `~/.pulumi-bootstrap`, but **keep
-   `~/.pulumi-bootstrap/migrated-to-r2`**: that marker stops a repeated
-   `make state-backend-init` and `up` from creating a second bootstrap stack
+   `~/.pulumi-bootstrap/migrated-to-r2`**: that marker makes `preview`, `up` and `migrate` refuse, which stops a
+   repeated bootstrap from creating a second bootstrap stack
    whose apply would overwrite the organization secret
    `PULUMI_CONFIG_PASSPHRASE`. If the marker is ever lost, do not run `init`;
    restore from the offline export instead. The export command reads only the
@@ -188,8 +188,7 @@ token deletes the token whose derived keys the state backend is using:
 `make state-backend-up` refuses any replace by design and targets only the
 local backend, so it is not the rotation path. The R2 S3 keys for that
 manual session are the current organization-secret values; how the owner
-obtains them without printing them is an open follow-up (see the attempt 3
-run summary).
+obtains them without printing them is an open follow-up (see `specs/issue-749-contabo-stack/run-summary.md`).
 
 ## 6. Ongoing operation
 

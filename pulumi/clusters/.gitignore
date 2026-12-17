@@ -6,3 +6,6 @@ __pycache__/
 # Saved plans and preview JSON can carry state details; never committed.
 *.plan.json
 preview*.json
+# Per-stack files with a passphrase salt, created by `make state-backend-init-stacks`.
+Pulumi.test.yaml
+Pulumi.prod.yaml
