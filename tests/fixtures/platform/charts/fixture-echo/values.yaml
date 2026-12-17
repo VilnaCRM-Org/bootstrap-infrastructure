@@ -1,0 +1,12 @@
+replicaCount: 1
+logLevel: info
+image: ghcr.io/vilnacrm-org/fixture-echo:1.0.0@sha256:f19d7c07896f404c0a7fba6e52dc41866f69f542c00cac4c52fc9ec902b66983
+service:
+  port: 8080
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    cpu: 100m
+    memory: 64Mi
