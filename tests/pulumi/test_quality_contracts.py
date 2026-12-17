@@ -58,6 +58,15 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
     assert "C90" in ruff["select"]
     assert data["tool"]["ruff"]["lint"]["mccabe"]["max-complexity"] == 10
     expected_first_party = [
+        "_edge_spike_cluster",
+        "_edge_spike_phases",
+        "_edge_spike_pins",
+        "_edge_spike_probes",
+        "_edge_spike_report",
+        "_edge_spike_run",
+        "_edge_spike_runner",
+        "_edge_spike_tls",
+        "_edge_spike_verdicts",
         "_github_environment_controls",
         "_github_evidence_environment",
         "_github_repository_controls",

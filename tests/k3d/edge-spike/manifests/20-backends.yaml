@@ -1,0 +1,218 @@
+# Backends. The echo backend is traefik/whoami: GET /api returns JSON with the
+# request headers it received, its RemoteAddr and its name (WHOAMI_NAME), which
+# the helper reads as the version (v1 stable, v2 canary). The apps and website
+# pods are owned by the Rollouts in 60-rollout.yaml; this file holds Services,
+# static content and the control/TLS backends.
+apiVersion: v1
+kind: Service
+metadata:
+  name: apps-stable
+  namespace: apps
+spec:
+  selector:
+    app: apps
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: apps-canary
+  namespace: apps
+spec:
+  selector:
+    app: apps
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: website-stable
+  namespace: website
+spec:
+  selector:
+    app: website
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: website-canary
+  namespace: website
+spec:
+  selector:
+    app: website
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: website-nginx
+  namespace: website
+data:
+  default.conf: |
+    server {
+        listen 8080;
+        server_name _;
+        root /usr/share/nginx/html;
+        location / {
+            try_files $uri $uri/ =404;
+        }
+    }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: website-v1
+  namespace: website
+data:
+  index.html: |
+    <!doctype html>
+    <html><head><title>edge-spike website</title></head>
+    <body><p>edge-spike website version=v1</p>
+    <script src="/assets/app.3f9c2e1a.js"></script></body></html>
+  app.js: |
+    console.log("edge-spike asset version=v1");
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: website-v2
+  namespace: website
+data:
+  index.html: |
+    <!doctype html>
+    <html><head><title>edge-spike website</title></head>
+    <body><p>edge-spike website version=v2</p>
+    <script src="/assets/app.3f9c2e1a.js"></script></body></html>
+  app.js: |
+    console.log("edge-spike asset version=v2");
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control
+  namespace: other
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: control
+  template:
+    metadata:
+      labels:
+        app: control
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whoami
+          image: "@{images.echo}"
+          args: ["--port", "8080"]
+          env:
+            - name: WHOAMI_NAME
+              value: other-control
+          ports:
+            - containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control
+  namespace: other
+spec:
+  selector:
+    app: control
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tls-backend
+  namespace: apps
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tls-backend
+  template:
+    metadata:
+      labels:
+        app: tls-backend
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whoami
+          image: "@{images.tls_backend}"
+          args: ["--port", "8443", "--cert", "/certs/tls.crt", "--key", "/certs/tls.key"]
+          env:
+            - name: WHOAMI_NAME
+              value: tls-backend
+          ports:
+            - containerPort: 8443
+          volumeMounts:
+            - name: certs
+              mountPath: /certs
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: certs
+          secret:
+            secretName: tls-backend-cert
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tls-backend
+  namespace: apps
+spec:
+  selector:
+    app: tls-backend
+  ports:
+    - name: tls
+      port: 8443
+      targetPort: 8443

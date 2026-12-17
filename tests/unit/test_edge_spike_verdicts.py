@@ -1,0 +1,619 @@
+"""Verdict rules and report of the k3d edge harness (H-2, H8)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+from _edge_spike_report import (  # noqa: E402
+    CRITERIA,
+    CriterionResult,
+    edge_verdict,
+    render_markdown,
+    report_document,
+    rerender,
+    result_from_cases,
+    results_from_document,
+    write_report,
+)
+from _edge_spike_verdicts import (  # noqa: E402
+    FAIL,
+    FINDING,
+    FINDING_CERT_DROPPED,
+    FINDING_CF_FORWARDED,
+    FINDING_FORWARDED_PEER,
+    FINDING_NETPOL_ONLY,
+    FINDING_NOT_VALIDATED,
+    FINDING_XFF_PEER,
+    INCONCLUSIVE,
+    NOT_TESTED,
+    PASS,
+    UNSUPPORTED,
+    CaseResult,
+    ExpectedShape,
+    ExposureShape,
+    HeaderCase,
+    Outcome,
+    ProxyObservation,
+    RotationEvidence,
+    WeightSample,
+    aggregate,
+    evaluate_abort,
+    evaluate_backend_netpol,
+    evaluate_exposure,
+    evaluate_header_case,
+    evaluate_hijack,
+    evaluate_netpol,
+    evaluate_netpol_bypass,
+    evaluate_passthrough,
+    evaluate_proxy_protocol,
+    evaluate_restart,
+    evaluate_rotation,
+    evaluate_weight_step,
+    forged_leaks,
+    forged_markers,
+    is_single_ip,
+    shape_problems,
+    switch_result,
+    tolerance,
+    upstream_proxy_result,
+    worst,
+)
+
+OK = Outcome("ok", 200, "body")
+NOT_FOUND = Outcome("ok", 404)
+TIMEOUT = Outcome("timeout", detail="exit 28")
+REFUSED = Outcome("refused")
+ERROR = Outcome("error")
+TLS_ERROR = Outcome("tls_error")
+
+
+# tolerance and weights
+
+
+def test_tolerance_with_the_pinned_3_sigma_keeps_the_25_and_50_bands_apart():
+    assert tolerance(200, 25, 3) == (32, 68)
+    assert tolerance(200, 50, 3) == (79, 121)
+    assert tolerance(200, 25, 3)[1] < tolerance(200, 50, 3)[0]
+    # 4 sigma made the bands overlap (26..74 and 72..128)
+    assert tolerance(200, 25, 4)[1] >= tolerance(200, 50, 4)[0]
+    assert tolerance(200, 100, 3) == (200, 200)
+    assert tolerance(200, 0, 3) == (0, 0)
+    assert tolerance(4, 50, 10) == (0, 4)
+    with pytest.raises(ValueError):
+        tolerance(0, 25, 3)
+
+
+def step(weight, canary, stable, errors=0, route=None):
+    counts = {"v2": canary, "v1": stable}
+    sample = WeightSample(weight, counts, errors, weight if route is None else route)
+    return evaluate_weight_step(sample, canary="v2", stable="v1", requests=200, sigma=3)
+
+
+@pytest.mark.parametrize(
+    ("canary", "status"),
+    [(31, FAIL), (32, PASS), (50, PASS), (68, PASS), (69, FAIL)],
+)
+def test_weight_step_boundaries_at_25(canary, status):
+    assert step(25, canary, 200 - canary).status == status
+
+
+@pytest.mark.parametrize(
+    ("canary", "status"),
+    [(78, FAIL), (79, PASS), (100, PASS), (121, PASS), (122, FAIL)],
+)
+def test_weight_step_boundaries_at_50(canary, status):
+    assert step(50, canary, 200 - canary).status == status
+
+
+def test_weight_100_is_exact_and_50_is_told_apart_from_25():
+    assert step(100, 200, 0).status == PASS
+    assert step(100, 199, 1).status == FAIL
+    assert step(50, 50, 150).status == FAIL
+    assert step(50, 68, 132).status == FAIL  # top of the 25 band
+
+
+def test_paused_step_needs_a_readable_route_weight():
+    sample = WeightSample(25, {"v2": 50, "v1": 150}, 0, None)
+    missing = evaluate_weight_step(
+        sample, canary="v2", stable="v1", requests=200, sigma=3
+    )
+    assert missing.status == FAIL and "not found" in missing.detail
+    after = evaluate_weight_step(
+        WeightSample(100, {"v2": 200}, 0, None),
+        canary="v2",
+        stable="v1",
+        requests=200,
+        sigma=3,
+        route_required=False,
+    )
+    assert after.status == PASS
+
+
+def test_weight_step_errors_unknown_versions_and_stuck_route_weight():
+    assert step(25, 50, 149, errors=1).status == INCONCLUSIVE
+    assert step(25, 50, 100).status == INCONCLUSIVE
+    stuck = step(50, 100, 100, route=25)
+    assert stuck.status == FAIL and "HTTPRoute canary weight 25" in stuck.detail
+    sample = WeightSample(25, {"v9": 200}, 0, 25)
+    result = evaluate_weight_step(
+        sample, canary="v2", stable="v1", requests=200, sigma=3
+    )
+    assert result.status == FAIL and "v9" in result.detail
+
+
+def abort(counts, errors=0, route=0):
+    sample = WeightSample(50, counts, errors, route)
+    return evaluate_abort(sample, canary="v3", stable="v2", requests=200)
+
+
+def test_abort_negative_case():
+    passed = abort({"v2": 200})
+    assert passed.status == PASS and passed.detail == "v2=200 of 200; v3=0 after abort"
+    assert abort({"v3": 1, "v2": 199}).status == FAIL
+    assert abort({"v2": 200}, route=50).status == FAIL
+    assert abort({"v2": 200}, route=None).status == FAIL
+    assert abort({"v2": 197}, errors=3).status == INCONCLUSIVE
+
+
+def test_abort_needs_all_n_answers_and_no_unexpected_version():
+    short = abort({"v2": 150})
+    assert short.status == INCONCLUSIVE and "150 of 200 answered" in short.detail
+    assert abort({}).status == INCONCLUSIVE
+    other = abort({"v2": 199, "v1": 1})
+    assert other.status == FAIL and "unexpected versions ['v1']" in other.detail
+
+
+# header contract
+
+
+def headers(**values):
+    return {key.replace("_", "-"): value for key, value in values.items()}
+
+
+def test_valid_cf_connecting_ip_ipv4_and_ipv6_become_x_real_ip():
+    for source in ("203.0.113.10", "2001:db8::10"):
+        case = HeaderCase("ip", source)
+        result = evaluate_header_case(case, headers(x_real_ip=[source]))
+        assert result.status == PASS and result.findings == ()
+
+
+def test_absent_cf_connecting_ip_leaves_x_real_ip_unset():
+    case = HeaderCase("absent", None)
+    assert evaluate_header_case(case, {}).status == PASS
+    stand_in = evaluate_header_case(case, headers(x_real_ip=["10.42.0.9"]))
+    assert stand_in.status == FAIL and "set without" in stand_in.detail
+
+
+@pytest.mark.parametrize(
+    "source", ["not-an-ip", "203.0.113.11, 203.0.113.12", " 203.0.113.1"]
+)
+def test_malformed_cf_connecting_ip_copied_is_a_finding_not_a_failure(source):
+    case = HeaderCase("malformed", source)
+    copied = evaluate_header_case(case, headers(x_real_ip=[source]))
+    assert copied.status == PASS and copied.findings == (FINDING_NOT_VALIDATED,)
+    dropped = evaluate_header_case(case, {})
+    assert dropped.status == PASS and dropped.findings == ()
+    other = evaluate_header_case(case, headers(x_real_ip=["10.42.0.9"]))
+    assert other.status == FAIL
+
+
+def test_wrong_or_duplicated_x_real_ip_fails():
+    case = HeaderCase("ipv4", "203.0.113.10")
+    assert evaluate_header_case(case, {}).status == FAIL
+    duplicated = headers(x_real_ip=["203.0.113.10", "203.0.113.10"])
+    assert evaluate_header_case(case, duplicated).status == FAIL
+
+
+FORGED = (
+    ("X-Real-IP", "198.51.100.1"),
+    ("x-forwarded-for", "198.51.100.5, 198.51.100.6"),
+    ("Forwarded", 'for="[2001:db8::bad]"'),
+    ("X-Odd", "not-an-address"),
+)
+
+
+def test_forged_markers_extract_addresses():
+    assert forged_markers("198.51.100.5, 198.51.100.6") == [
+        "198.51.100.5",
+        "198.51.100.6",
+    ]
+    assert forged_markers('for="[2001:db8::bad]"') == ["2001:db8::bad"]
+    assert forged_markers("not-an-address") == ["not-an-address"]
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        {"x-real-ip": ["198.51.100.1"]},
+        {"x-forwarded-for": ["10.0.0.1, 198.51.100.6"]},
+        {"forwarded": ["for=[2001:db8::bad]"]},
+        {"cf-connecting-ip": ["not-an-address"]},
+    ],
+)
+def test_any_forged_value_reaching_the_backend_fails(leak):
+    for source in ("203.0.113.20", None):
+        case = HeaderCase("forged", source, FORGED)
+        result = evaluate_header_case(case, leak)
+        assert result.status == FAIL and "forged value reached backend" in result.detail
+        assert forged_leaks(case, leak)
+
+
+def test_forged_headers_removed_with_peer_findings():
+    case = HeaderCase("forged", "203.0.113.20", FORGED)
+    observed = {
+        "x-real-ip": ["203.0.113.20"],
+        "x-forwarded-for": ["10.42.0.9"],
+        "forwarded": ["for=10.42.0.9"],
+        "cf-connecting-ip": ["203.0.113.20"],
+    }
+    result = evaluate_header_case(case, observed)
+    assert result.status == PASS
+    assert result.findings == (
+        FINDING_XFF_PEER,
+        FINDING_FORWARDED_PEER,
+        FINDING_CF_FORWARDED,
+    )
+
+
+def test_missing_echo_is_inconclusive():
+    assert evaluate_header_case(HeaderCase("x", None), None).status == INCONCLUSIVE
+
+
+def test_is_single_ip():
+    assert is_single_ip("2001:db8::1") and is_single_ip("192.0.2.1")
+    assert not is_single_ip("192.0.2.1, 192.0.2.2") and not is_single_ip("")
+
+
+def test_netpol_bypass_h5b():
+    finding = evaluate_netpol_bypass("192.0.2.66", headers(x_real_ip=["192.0.2.66"]))
+    assert finding.status == FINDING and finding.findings == (FINDING_NETPOL_ONLY,)
+    assert evaluate_netpol_bypass("192.0.2.66", {}).status == PASS
+    assert evaluate_netpol_bypass("192.0.2.66", None).status == INCONCLUSIVE
+
+
+# NetworkPolicy three-probe rule ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("probes", "status"),
+    [
+        ((OK, OK, TIMEOUT, OK), PASS),
+        ((OK, OK, REFUSED, OK), PASS),
+        ((TIMEOUT, OK, TIMEOUT, OK), INCONCLUSIVE),
+        ((NOT_FOUND, OK, TIMEOUT, OK), INCONCLUSIVE),
+        ((OK, TIMEOUT, TIMEOUT, OK), INCONCLUSIVE),
+        ((OK, OK, OK, OK), FAIL),
+        ((OK, OK, NOT_FOUND, OK), FAIL),
+        ((OK, OK, ERROR, OK), INCONCLUSIVE),
+        ((OK, OK, TIMEOUT, TIMEOUT), FAIL),
+    ],
+)
+def test_netpol_counts_a_timeout_only_with_both_controls(probes, status):
+    assert evaluate_netpol(*probes).status == status
+
+
+def test_netpol_evidence_lists_every_probe_outcome():
+    result = evaluate_netpol(OK, OK, REFUSED, OK)
+    assert result.status == PASS
+    assert result.detail == (
+        "other to edge blocked; pre-policy other to edge HTTP 200; "
+        "own-namespace control HTTP 200; post-policy other to edge refused; "
+        "cloudflared to edge HTTP 200"
+    )
+    failed = evaluate_netpol(OK, OK, TIMEOUT, NOT_FOUND)
+    assert "post-policy other to edge timeout: exit 28" in failed.detail
+    assert "cloudflared to edge HTTP 404" in failed.detail
+
+
+@pytest.mark.parametrize(
+    ("probes", "status"),
+    [
+        ((OK, TIMEOUT, OK), PASS),
+        ((ERROR, TIMEOUT, OK), INCONCLUSIVE),
+        ((OK, OK, OK), FAIL),
+        ((OK, ERROR, OK), INCONCLUSIVE),
+        ((OK, TIMEOUT, TIMEOUT), FAIL),
+    ],
+)
+def test_backend_netpol_h13(probes, status):
+    assert evaluate_backend_netpol(*probes).status == status
+
+
+def test_backend_netpol_evidence_lists_every_probe_outcome():
+    result = evaluate_backend_netpol(OK, TIMEOUT, OK)
+    assert result.detail == (
+        "direct probe blocked; pre-policy other to backend HTTP 200; "
+        "post-policy other to backend timeout: exit 28; cloudflared to edge HTTP 200"
+    )
+
+
+# exposure and switches
+
+
+HANDSHAKE = Outcome("ok", body="certs")
+
+
+def test_exposure_h9():
+    passed = evaluate_exposure("c", [REFUSED, TIMEOUT], [NOT_FOUND, HANDSHAKE])
+    assert passed.status == PASS
+    assert passed.detail == (
+        "closed: refused, timeout: exit 28; control: HTTP 404, TLS handshake ok"
+    )
+    assert evaluate_exposure("c", [NOT_FOUND, TIMEOUT], [OK, OK]).status == FAIL
+    assert evaluate_exposure("c", [], [OK]).status == FAIL
+    refused = evaluate_exposure("c", [REFUSED], [REFUSED])
+    assert refused.status == INCONCLUSIVE and "control: refused" in refused.detail
+    none = evaluate_exposure("c", [REFUSED], [])
+    assert none.status == INCONCLUSIVE and "control: none" in none.detail
+    stale = evaluate_exposure("c", [REFUSED], [OK], ["1 svclb pods present"])
+    assert stale.status == INCONCLUSIVE
+    assert stale.detail.startswith("switch not in effect: 1 svclb pods present")
+
+
+def shape(**changes):
+    values = {
+        "service_type": "LoadBalancer",
+        "traffic_policy": "Local",
+        "svclb_ready": 1,
+        "svclb_total": 1,
+        "rollout_ok": True,
+        "pending": 0,
+    }
+    values.update(changes)
+    return ExposureShape(**values)
+
+
+LB_LOCAL = ExpectedShape("LoadBalancer", "Local", svclb=True)
+HOSTPORT = ExpectedShape("ClusterIP", None, svclb=False)
+
+
+def test_shape_problems_compare_service_svclb_and_rollout():
+    assert shape_problems(shape(), LB_LOCAL) == []
+    assert shape_problems(shape(traffic_policy="Cluster"), LB_LOCAL) == [
+        "externalTrafficPolicy Cluster"
+    ]
+    assert shape_problems(shape(svclb_ready=0), LB_LOCAL) == ["svclb 0/1 ready"]
+    assert shape_problems(shape(svclb_ready=0, svclb_total=0), LB_LOCAL) == [
+        "svclb 0/0 ready"
+    ]
+    clusterip = shape(service_type="ClusterIP", traffic_policy="none")
+    assert shape_problems(clusterip, HOSTPORT) == ["1 svclb pods present"]
+    assert shape_problems(
+        shape(rollout_ok=False, pending=1, svclb_total=0, svclb_ready=0), HOSTPORT
+    ) == ["Service type LoadBalancer", "edge rollout incomplete", "1 pending edge pods"]
+    assert shape().describe() == (
+        "Service LoadBalancer externalTrafficPolicy Local, svclb 1/1 ready, "
+        "edge rollout complete, 0 pending edge pods"
+    )
+    assert "edge rollout incomplete" in shape(rollout_ok=False).describe()
+
+
+def test_switch_results_h10():
+    assert switch_result("s", False, []).status == UNSUPPORTED
+    assert switch_result("s", True, []).status == INCONCLUSIVE
+    assert switch_result("s", True, [OK, TLS_ERROR]).status == PASS
+    assert switch_result("s", True, [OK, REFUSED]).status == FAIL
+    handshake = switch_result("s", True, [OK, HANDSHAKE])
+    assert handshake.detail == "HTTP 200, TLS handshake ok"
+    assert "None" not in handshake.detail
+    stale = switch_result("s", True, [OK, OK], ["1 svclb pods present"])
+    assert stale.status == INCONCLUSIVE and "switch not in effect" in stale.detail
+
+
+def test_restart_h11():
+    cases = evaluate_restart(2, 1, 300, 0)
+    assert [case.status for case in cases] == [PASS, PASS, NOT_TESTED]
+    assert result_from_cases(cases).status == PASS
+    assert evaluate_restart(1, 1, 300, 0)[0].status == FAIL
+    assert evaluate_restart(2, None, 300, 2)[1].status == FAIL
+    assert evaluate_restart(2, 1, 0, 0)[1].status == INCONCLUSIVE
+
+
+def rotation_cases(**changes):
+    values = {
+        "before": "a" * 64,
+        "after": "b" * 64,
+        "expected_after": "b" * 64,
+        "proxy_restarted": False,
+        "after_malformed": "b" * 64,
+        "listener_error": "ResolvedRefs=False InvalidCertificateRef",
+        "hostname_ok": True,
+        "malformed_probe": HANDSHAKE,
+        "listener_conditions": "Accepted=True, ResolvedRefs=False",
+    }
+    values.update(changes)
+    return evaluate_rotation(RotationEvidence(**values))
+
+
+def rotation(**changes):
+    return [case.status for case in rotation_cases(**changes)]
+
+
+def test_rotation_h12():
+    assert rotation() == [PASS, PASS, PASS]
+    assert rotation(before=None)[0] == INCONCLUSIVE
+    assert rotation(after=None)[:2] == [INCONCLUSIVE, INCONCLUSIVE]
+    assert rotation(after="c" * 64)[0] == FAIL
+    assert rotation(proxy_restarted=True)[0] == FAIL
+    assert rotation(listener_error=None)[1] == FAIL
+    assert rotation(hostname_ok=False)[2] == FAIL
+
+
+def test_malformed_evidence_lists_probe_fingerprint_and_conditions():
+    malformed = rotation_cases()[1]
+    assert malformed.detail == (
+        "previous certificate kept; after malformed: TLS handshake ok, fingerprint "
+        f"{'b' * 16}; https listener: Accepted=True, ResolvedRefs=False"
+    )
+
+
+def test_dropped_certificate_with_resolved_refs_false_is_a_finding():
+    dropped = rotation_cases(
+        after_malformed=None, malformed_probe=Outcome("tls_error", detail="exit 35")
+    )[1]
+    assert dropped.status == FINDING and dropped.findings == (FINDING_CERT_DROPPED,)
+    assert "after malformed: tls_error: exit 35, fingerprint none" in dropped.detail
+    # a handshake that works but serves another certificate is still a FAIL
+    other = rotation_cases(after_malformed="c" * 64)[1]
+    assert other.status == FAIL and "previous certificate not kept" in other.detail
+    # without ResolvedRefs=False the drop is a FAIL too
+    silent = rotation_cases(
+        after_malformed=None, malformed_probe=TLS_ERROR, listener_error=None
+    )[1]
+    assert silent.status == FAIL
+    assert "https listener: Accepted=True" in silent.detail
+    bare = rotation_cases(listener_conditions="")[1]
+    assert "https listener: no conditions" in bare.detail
+
+
+def test_passthrough_h7c():
+    statuses = lambda cases: [case.status for case in cases]  # noqa: E731
+    assert statuses(evaluate_passthrough(OK, "org", "org", TLS_ERROR)) == [PASS, PASS]
+    assert statuses(evaluate_passthrough(TLS_ERROR, "", "org", TLS_ERROR)) == [
+        FAIL,
+        PASS,
+    ]
+    assert statuses(evaluate_passthrough(OK, "edge", "org", OK)) == [FAIL, FAIL]
+
+
+def proxy(seen, plain, raw=OK, head="HTTP/1.1 200 OK"):
+    observation = ProxyObservation(raw, head, seen)
+    return evaluate_proxy_protocol(True, observation, "203.0.113.77", plain)
+
+
+def test_proxy_protocol_h7a_and_upstream_h7b():
+    statuses = lambda cases: [case.status for case in cases]  # noqa: E731
+    rejected = ProxyObservation(ERROR, "", None)
+    assert statuses(
+        evaluate_proxy_protocol(False, rejected, "203.0.113.77", ERROR)
+    ) == [UNSUPPORTED]
+    accepted = proxy("203.0.113.77:40000", ERROR)
+    assert statuses(accepted) == [PASS, PASS]
+    assert accepted[0].detail == (
+        "backend saw 203.0.113.77:40000; raw HTTP 200, first bytes 'HTTP/1.1 200 OK'"
+    )
+    assert statuses(proxy("203.0.113.77:40000", OK)) == [PASS, FAIL]
+    assert upstream_proxy_result(["tunnel", "tls"]).status == UNSUPPORTED
+    assert upstream_proxy_result(["proxyProtocol"]).status == INCONCLUSIVE
+
+
+def test_strict_case_is_not_meaningful_without_a_passing_accept_probe():
+    wrong = proxy("10.42.0.1:1", OK)
+    assert [case.status for case in wrong] == [FAIL, NOT_TESTED]
+    assert wrong[1].detail.startswith("not meaningful (accept probe did not pass)")
+    empty = proxy(None, Outcome("error", detail="exit 56"), raw=ERROR, head="")
+    assert [case.status for case in empty] == [FAIL, NOT_TESTED]
+    assert empty[0].detail == "no PROXY source seen; raw error, first bytes ''"
+    assert result_from_cases(empty).status == FAIL
+
+
+def test_hijack_needs_every_sample_answered_by_the_website():
+    assert evaluate_hijack(False, {"v1": 20}, 0, 20).status == PASS
+    assert evaluate_hijack(True, {"v1": 20}, 0, 20).status == FAIL
+    hijacked = evaluate_hijack(False, {"v1": 19, "hijack": 1}, 0, 20)
+    assert hijacked.status == FAIL and "hijacked=1" in hijacked.detail
+    errors = evaluate_hijack(False, {}, 20, 20)
+    assert (
+        errors.status == INCONCLUSIVE and "errors=20 website=0 of 20" in errors.detail
+    )
+    assert evaluate_hijack(False, {"v1": 19}, 0, 20).status == INCONCLUSIVE
+
+
+def test_outcome_describe():
+    assert OK.describe() == "HTTP 200"
+    assert HANDSHAKE.describe() == "TLS handshake ok"
+    assert TIMEOUT.describe() == "timeout: exit 28"
+    assert REFUSED.describe() == "refused"
+
+
+# aggregation and verdict precedence
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ([], INCONCLUSIVE),
+        ([PASS], PASS),
+        ([PASS, FINDING], FINDING),
+        ([FINDING], FINDING),
+        ([UNSUPPORTED], UNSUPPORTED),
+        ([PASS, NOT_TESTED], PASS),
+        ([NOT_TESTED], NOT_TESTED),
+        ([PASS, INCONCLUSIVE], INCONCLUSIVE),
+        ([PASS, UNSUPPORTED], INCONCLUSIVE),
+        ([INCONCLUSIVE, FAIL, PASS], FAIL),
+    ],
+)
+def test_worst_precedence(statuses, expected):
+    assert worst(statuses) == expected
+
+
+def test_aggregate_deduplicates_findings():
+    cases = [
+        CaseResult("a", PASS, "d", ("f1",)),
+        CaseResult("b", PASS, "d", ("f1", "f2")),
+    ]
+    status, evidence, findings = aggregate(cases)
+    assert status == PASS and findings == ["f1", "f2"] and evidence[0] == "a: PASS (d)"
+
+
+def all_blocking(status):
+    return {c.id: CriterionResult(status) for c in CRITERIA if c.blocking}
+
+
+def test_edge_verdict_precedence_fail_over_inconclusive_over_pass():
+    results = all_blocking(PASS)
+    assert edge_verdict(results) == "pass"
+    results["H3"] = CriterionResult(INCONCLUSIVE)
+    assert edge_verdict(results) == "inconclusive"
+    results["H2"] = CriterionResult(FAIL)
+    assert edge_verdict(results) == "fail"
+
+
+def test_non_blocking_results_never_change_the_verdict():
+    results = all_blocking(PASS)
+    for criterion in CRITERIA:
+        if not criterion.blocking:
+            results[criterion.id] = CriterionResult(FAIL)
+    assert edge_verdict(results) == "pass"
+
+
+def test_missing_blocking_result_is_inconclusive():
+    results = all_blocking(PASS)
+    del results["H9"]
+    assert edge_verdict(results) == "inconclusive"
+
+
+def test_every_criterion_has_blocking_and_informs_columns():
+    ids = [criterion.id for criterion in CRITERIA]
+    expected = ["H1", "H2", "H3", "H4", "H5a", "H5b", "H6", "H7a", "H7b", "H7c"]
+    assert ids == expected + ["H8", "H9", "H10", "H11", "H12", "H13"]
+    blocking = {c.id for c in CRITERIA if c.blocking}
+    assert blocking == {"H2", "H3", "H4", "H5a", "H6", "H9"}
+    assert all(criterion.informs for criterion in CRITERIA)
+
+
+def test_report_document_markdown_and_rerender(tmp_path):
+    results = all_blocking(PASS)
+    results["H3"] = CriterionResult(PASS, ["a | b"], [FINDING_NOT_VALIDATED])
+    document = report_document(results, {"commit_sha": "abc"}, {"k": 1}, {"img": "sha"})
+    assert document["edge_verdict"] == "pass"
+    row = next(row for row in document["criteria"] if row["id"] == "H1")
+    assert row["status"] == INCONCLUSIVE and row["evidence"] == ["not run"]
+    markdown = render_markdown(document)
+    assert "**Edge verdict: pass**" in markdown and "a \\| b" in markdown
+    assert "| H1 | no | INCONCLUSIVE | not run | - |" in markdown
+    json_path, md_path = write_report(document, tmp_path / "out")
+    saved = json.loads(json_path.read_text(encoding="utf-8"))
+    saved["criteria"][1]["status"] = FAIL
+    json_path.write_text(json.dumps(saved), encoding="utf-8")
+    verdict, rewritten = rerender(tmp_path / "out")
+    assert verdict == "fail" and rewritten == md_path
+    assert "**Edge verdict: fail**" in md_path.read_text(encoding="utf-8")
+    assert results_from_document({}) == {}

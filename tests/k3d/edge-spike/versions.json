@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "cluster": {
+    "name": "edge-spike",
+    "context": "k3d-edge-spike",
+    "k3s_image": "rancher/k3s:v1.32.5-k3s1",
+    "k3s_image_index_digest": "sha256:b75eac801bbc91b4584769c840f346683c7740d72f83e630088370f8e1eb2c8a"
+  },
+  "tools": {
+    "k3d": {
+      "version": "v5.9.0",
+      "asset": "k3d-linux-amd64",
+      "sha256": "06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0"
+    },
+    "kubectl": {
+      "version": "v1.32.13",
+      "asset": "kubectl",
+      "url": "https://dl.k8s.io/release/v1.32.13/bin/linux/amd64/kubectl",
+      "sha256": "db2ae479a63f3665d7f704ab18c0d4d4050144237980763221835b7305703c4c"
+    },
+    "helm": {
+      "version": "v4.3.3",
+      "asset": "helm-v4.3.3-linux-amd64.tar.gz",
+      "url": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz",
+      "sha256": "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656"
+    }
+  },
+  "gateway_api": {
+    "version": "v1.7.0",
+    "channel": "standard",
+    "url": "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml",
+    "sha256": "4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1",
+    "experimental_url": "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/experimental-install.yaml",
+    "experimental_sha256": "e6d2d3407717f54b579b22ad4d164b6863895b3524f21250b0da0c1ff9a05d53"
+  },
+  "agentgateway": {
+    "version": "v1.8.1",
+    "namespace": "agentgateway-system",
+    "gateway_class": "agentgateway",
+    "policy_variant": "default",
+    "crds_chart": {
+      "ref": "oci://cr.agentgateway.dev/charts/agentgateway-crds",
+      "sha256": "fa1ba556cf278242d8b17fe0b1f60d2fef605be973463b490ef325e573bdc106"
+    },
+    "chart": {
+      "ref": "oci://cr.agentgateway.dev/charts/agentgateway",
+      "sha256": "0d7b7309a12d8b0791b5b1975a27efe8cb44d73a555c92fa1ae8889d677575e5"
+    }
+  },
+  "argo_rollouts": {
+    "version": "v1.11.0",
+    "url": "https://github.com/argoproj/argo-rollouts/releases/download/v1.11.0/install.yaml",
+    "sha256": "8ba1b15e22b4d1a38b12893af295fa803a925ac456aac8dda97f7149fdddcffc"
+  },
+  "gatewayapi_plugin": {
+    "name": "argoproj-labs/gatewayAPI",
+    "version": "v0.18.0",
+    "url": "https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.18.0/gatewayapi-plugin-linux-amd64",
+    "sha256": "b18ffefd53416f3c630d655e938fdf5b5b38bbf724326e20a124556bb134720d"
+  },
+  "images": {
+    "curl": "curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",
+    "echo": "traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44",
+    "website": "nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e",
+    "tls_backend": "traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44"
+  },
+  "probe": {
+    "weight_requests": 200,
+    "weight_sigma": 3,
+    "restart_requests": 300,
+    "connect_timeout_seconds": 3,
+    "max_time_seconds": 5
+  }
+}

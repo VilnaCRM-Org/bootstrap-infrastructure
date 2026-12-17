@@ -1,0 +1,312 @@
+"""Pins, manifest rendering and TLS fixtures of the k3d edge harness (H-1)."""
+
+from __future__ import annotations
+
+import base64
+import datetime
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import _edge_spike_pins as pins_module  # noqa: E402
+import _edge_spike_tls as tls  # noqa: E402
+from _edge_spike_pins import (  # noqa: E402
+    HARNESS_ROOT,
+    RUNTIME_REDACTED,
+    PinError,
+    assert_image_pinned,
+    load_pins,
+    manifest_path,
+    parse_documents,
+    pin,
+    pin_int,
+    pin_text,
+    policy_variant_path,
+    render_all,
+    render_file,
+    substitute,
+    template_paths,
+)
+from edge_spike_fakes import fake_pins, shared_certs  # noqa: E402
+
+
+def committed_pins() -> dict:
+    return load_pins(HARNESS_ROOT / "versions.json")
+
+
+def copy_harness(tmp_path: Path) -> Path:
+    root = tmp_path / "edge-spike"
+    shutil.copytree(HARNESS_ROOT, root)
+    return root
+
+
+def test_committed_pins_render_every_manifest_with_pinned_images():
+    rendered = render_all(HARNESS_ROOT, committed_pins())
+    names = [manifest.name for manifest in rendered]
+    assert "40-policy.yaml" in names and "proxy-protocol.yaml" in names
+    assert "40-policy-two-phase.yaml" in names
+    for manifest in rendered:
+        assert "@{" not in manifest.text
+        assert ":latest" not in manifest.text
+        assert manifest.documents
+    fixtures = next(m for m in rendered if m.name == "90-tls-fixtures.yaml")
+    assert RUNTIME_REDACTED in fixtures.text
+    assert "PRIVATE KEY" not in "".join(m.text for m in rendered)
+
+
+def test_committed_pins_carry_a_sha256_for_every_download():
+    pins = committed_pins()
+    for key in (
+        "tools.k3d.sha256",
+        "tools.kubectl.sha256",
+        "tools.helm.sha256",
+        "gateway_api.sha256",
+        "gateway_api.experimental_sha256",
+        "agentgateway.crds_chart.sha256",
+        "agentgateway.chart.sha256",
+        "argo_rollouts.sha256",
+        "gatewayapi_plugin.sha256",
+    ):
+        value = pin_text(pins, key)
+        assert len(value) == 64 and int(value, 16) >= 0
+    assert pins["tools"]["kubectl"]["url"] == (
+        f"https://dl.k8s.io/release/{pins['tools']['kubectl']['version']}"
+        "/bin/linux/amd64/kubectl"
+    )
+    assert pins["tools"]["helm"]["url"] == (
+        f"https://get.helm.sh/{pins['tools']['helm']['asset']}"
+    )
+    assert pins["probe"]["weight_sigma"] == 3
+    for key in pins_module.DIGEST_PIN_KEYS:
+        assert "@sha256:" in pin_text(pins, key)
+
+
+def test_plugin_configmap_and_rollout_steps_use_the_pins():
+    pins = committed_pins()
+    rbac = render_file(HARNESS_ROOT / "manifests" / "70-rollouts-rbac.yaml", pins, None)
+    config = next(doc for doc in rbac.documents if doc["kind"] == "ConfigMap")
+    assert pins["gatewayapi_plugin"]["sha256"] in config["data"]["trafficRouterPlugins"]
+    role = next(doc for doc in rbac.documents if doc["kind"] == "ClusterRole")
+    assert [rule["resources"] for rule in role["rules"]] == [["httproutes"]]
+    roles = [doc for doc in rbac.documents if doc["kind"] == "Role"]
+    assert sorted(doc["metadata"]["namespace"] for doc in roles) == ["apps", "website"]
+    assert all(doc["rules"][0]["resources"] == ["configmaps"] for doc in roles)
+    bindings = [doc for doc in rbac.documents if doc["kind"] == "RoleBinding"]
+    assert sorted(doc["metadata"]["namespace"] for doc in bindings) == [
+        "apps",
+        "website",
+    ]
+    params = render_file(
+        HARNESS_ROOT / "manifests" / "80-gateway-params.yaml", pins, None
+    )
+    replicas = {
+        doc["metadata"]["name"]: doc["spec"]["deployment"]["spec"]["replicas"]
+        for doc in params.documents
+    }
+    assert replicas["edge-hostport"] == 1 and replicas["edge-clusterip"] == 2
+    rollout = render_file(HARNESS_ROOT / "manifests" / "60-rollout.yaml", pins, None)
+    for document in rollout.documents:
+        steps = document["spec"]["strategy"]["canary"]["steps"]
+        assert steps == [
+            {"setWeight": 25},
+            {"pause": {}},
+            {"setWeight": 50},
+            {"pause": {}},
+            {"setWeight": 100},
+            {"pause": {}},
+        ]
+
+
+def test_load_pins_rejects_missing_invalid_and_non_object(tmp_path):
+    with pytest.raises(PinError, match="not found"):
+        load_pins(tmp_path / "missing.json")
+    bad = tmp_path / "bad.json"
+    bad.write_text("{", encoding="utf-8")
+    with pytest.raises(PinError, match="not valid JSON"):
+        load_pins(bad)
+    bad.write_text("[]", encoding="utf-8")
+    with pytest.raises(PinError, match="JSON object"):
+        load_pins(bad)
+
+
+def test_pin_lookup_names_the_missing_or_null_key():
+    pins = {"a": {"b": None, "c": "", "d": "x", "n": 3, "t": True, "l": [1]}}
+    with pytest.raises(PinError, match="missing pin: a.z"):
+        pin(pins, "a.z")
+    with pytest.raises(PinError, match="missing pin: a.d.e"):
+        pin(pins, "a.d.e")
+    with pytest.raises(PinError, match="pin a.b is not set"):
+        pin(pins, "a.b")
+    with pytest.raises(PinError, match="pin a.c is not set"):
+        pin(pins, "a.c")
+    assert pin_text(pins, "a.n") == "3"
+    with pytest.raises(PinError, match="string or integer"):
+        pin_text(pins, "a.t")
+    with pytest.raises(PinError, match="string or integer"):
+        pin_text(pins, "a.l")
+    assert pin_int(pins, "a.n") == 3
+    for key in ("a.t", "a.d"):
+        with pytest.raises(PinError, match="positive integer"):
+            pin_int(pins, key)
+    with pytest.raises(PinError, match="positive integer"):
+        pin_int({"z": 0}, "z")
+
+
+def test_null_sha_pin_fails_closed_with_the_key_named():
+    pins = fake_pins()
+    pins["gatewayapi_plugin"]["sha256"] = None
+    with pytest.raises(PinError, match="gatewayapi_plugin.sha256 is not set"):
+        render_all(HARNESS_ROOT, pins)
+
+
+@pytest.mark.parametrize(
+    ("reference", "message"),
+    [
+        ("nginx", "has no tag"),
+        ("registry:5000/nginx", "has no tag"),
+        ("a/b:latest", "latest"),
+    ],
+)
+def test_images_without_tag_or_latest_are_rejected(reference, message):
+    with pytest.raises(PinError, match=message):
+        assert_image_pinned(reference, "src")
+
+
+def test_pinned_and_digest_images_are_accepted():
+    assert_image_pinned("registry:5000/a/b:1.2", "src")
+    assert_image_pinned("a/b@sha256:" + "0" * 64, "src")
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "curlimages/curl:8.24.0",
+        "curlimages/curl@sha256:" + "0" * 64,
+        "curlimages/curl:8.24.0@sha256:" + "0" * 63,
+    ],
+)
+def test_harness_images_need_tag_and_digest(reference):
+    pins = fake_pins()
+    pins["images"]["curl"] = reference
+    with pytest.raises(PinError, match="images.curl: image must be pinned as"):
+        render_all(HARNESS_ROOT, pins)
+
+
+def test_latest_image_pin_in_versions_is_rejected():
+    pins = fake_pins()
+    pins["images"]["curl"] = "curlimages/curl:latest"
+    with pytest.raises(PinError, match="images.curl"):
+        render_all(HARNESS_ROOT, pins)
+
+
+def test_untagged_image_inside_a_manifest_is_rejected(tmp_path):
+    path = tmp_path / "x.yaml"
+    path.write_text("apiVersion: v1\nkind: Pod\nimage: nginx\n", encoding="utf-8")
+    with pytest.raises(PinError, match="x.yaml: image nginx has no tag"):
+        render_file(path, {}, None)
+
+
+def test_substitute_runtime_values_and_missing_runtime_key():
+    text = "a: @{x}\nb: @{runtime.secret}\n"
+    assert substitute(text, {"x": "1"}, None) == f"a: 1\nb: {RUNTIME_REDACTED}\n"
+    assert substitute(text, {"x": "1"}, {"secret": "s"}) == "a: 1\nb: s\n"
+    with pytest.raises(PinError, match="missing runtime value: runtime.secret"):
+        substitute(text, {"x": "1"}, {})
+
+
+def test_parse_documents_rejects_invalid_yaml_missing_kind_and_empty():
+    with pytest.raises(PinError, match="invalid YAML"):
+        parse_documents("a: [", "f")
+    with pytest.raises(PinError, match="apiVersion and kind"):
+        parse_documents("apiVersion: v1\n", "f")
+    with pytest.raises(PinError, match="apiVersion and kind"):
+        parse_documents("- 1\n", "f")
+    with pytest.raises(PinError, match="no documents"):
+        parse_documents("---\n", "f")
+
+
+def test_policy_variant_selection(tmp_path):
+    pins = fake_pins()
+    assert policy_variant_path(HARNESS_ROOT, pins).name == "40-policy.yaml"
+    pins["agentgateway"]["policy_variant"] = "two-phase"
+    path = manifest_path(HARNESS_ROOT, pins, "40-policy.yaml")
+    assert path.name == "40-policy-two-phase.yaml"
+    pins["agentgateway"]["policy_variant"] = "nope"
+    with pytest.raises(PinError, match="no file 40-policy-nope.yaml"):
+        policy_variant_path(HARNESS_ROOT, pins)
+
+
+def test_manifest_path_requires_an_existing_file():
+    assert manifest_path(
+        HARNESS_ROOT, fake_pins(), "switches/proxy-protocol.yaml"
+    ).is_file()
+    with pytest.raises(PinError, match="manifest not found"):
+        manifest_path(HARNESS_ROOT, fake_pins(), "99-missing.yaml")
+
+
+def test_template_paths_requires_manifests(tmp_path):
+    (tmp_path / "manifests").mkdir()
+    with pytest.raises(PinError, match="no manifests"):
+        template_paths(tmp_path)
+    assert template_paths(HARNESS_ROOT)
+
+
+def test_render_all_in_a_copied_tree(tmp_path):
+    root = copy_harness(tmp_path)
+    data = json.loads((root / "versions.json").read_text(encoding="utf-8"))
+    rendered = render_all(root, data)
+    assert len(rendered) == len(template_paths(root))
+    assert pins_module.HARNESS_ROOT.name == "edge-spike"
+
+
+def test_tls_fixtures_are_generated_in_memory_and_parse_back():
+    certs = shared_certs()
+    edge_pem, edge_key = certs.edge_v1
+    assert b"PRIVATE KEY" in edge_key
+    values = tls.secret_values(certs.edge_v1, certs.backend)
+    assert base64.b64decode(values["edge_tls_crt"]) == edge_pem
+    certificate = tls.first_certificate("noise\n" + edge_pem.decode())
+    assert certificate is not None
+    assert tls.fingerprint(certificate) == tls.pem_fingerprint(edge_pem)
+    assert set(tls.dns_names(certificate)) == set(tls.EDGE_HOSTS)
+    backend = tls.first_certificate(certs.backend[0].decode())
+    assert backend is not None and tls.organization(backend) == tls.BACKEND_ORGANIZATION
+    rendered = render_file(
+        HARNESS_ROOT / "manifests" / "90-tls-fixtures.yaml", fake_pins(), values
+    )
+    assert rendered.documents[0]["data"]["tls.crt"] == values["edge_tls_crt"]
+
+
+def test_malformed_values_and_unparsable_certificates():
+    certs = shared_certs()
+    values = tls.malformed_values(certs.backend)
+    assert base64.b64decode(values["edge_tls_crt"]) == tls.MALFORMED_PEM
+    assert tls.first_certificate("no certificate here") is None
+    assert tls.first_certificate(tls.MALFORMED_PEM.decode()) is None
+
+
+def test_certificate_without_san_or_organisation():
+    key = ec.generate_private_key(ec.SECP384R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "bare")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(hours=1))
+        .sign(key, hashes.SHA384())
+    )
+    assert tls.dns_names(certificate) == ()
+    assert tls.organization(certificate) == ""

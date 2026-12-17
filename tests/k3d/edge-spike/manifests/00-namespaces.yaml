@@ -1,0 +1,43 @@
+# Actor and workload namespaces. Only namespaces labelled routes=allowed may
+# attach routes to the edge Gateway (H6 allowedRoutes).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: edge
+  labels:
+    edge-spike.vilnacrm.dev/role: edge
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflared
+  labels:
+    edge-spike.vilnacrm.dev/role: tunnel-stand-in
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: other
+  labels:
+    edge-spike.vilnacrm.dev/role: attacker
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: apps
+  labels:
+    edge-spike.vilnacrm.dev/role: backend
+    edge-spike.vilnacrm.dev/routes: allowed
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: website
+  labels:
+    edge-spike.vilnacrm.dev/role: backend
+    edge-spike.vilnacrm.dev/routes: allowed
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: argo-rollouts

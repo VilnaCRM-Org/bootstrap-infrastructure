@@ -128,6 +128,18 @@ VALIDATION_ONLY_FILES = frozenset(
         ".github/CODEOWNERS",
         ".github/workflows/security-scans.yml",
         "scripts/record_dependabot_exception.py",
+        # The k3d edge harness (S26.1) runs only on an ephemeral local cluster.
+        ".github/workflows/edge-spike.yml",
+        "scripts/edge_spike.py",
+        "scripts/_edge_spike_cluster.py",
+        "scripts/_edge_spike_phases.py",
+        "scripts/_edge_spike_pins.py",
+        "scripts/_edge_spike_probes.py",
+        "scripts/_edge_spike_report.py",
+        "scripts/_edge_spike_run.py",
+        "scripts/_edge_spike_runner.py",
+        "scripts/_edge_spike_tls.py",
+        "scripts/_edge_spike_verdicts.py",
     }
 )
 PROJECT_READMES = frozenset(

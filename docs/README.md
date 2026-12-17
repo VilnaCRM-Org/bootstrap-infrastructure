@@ -144,6 +144,7 @@ CI checks are split into focused workflows that run inside the Docker workspace:
 - `pulumi-test-deploy.yml` plans, validates, applies, and drift-checks the test account on `main`.
 - `pulumi-prod.yml` requires a successful test deployment for the requested SHA before production preview, approval, saved-plan apply, and drift.
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
+- `edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
 These checks do not require AWS or Pulumi credentials by default. They use
 concurrency groups, bounded job timeouts, pinned actions, and a shared

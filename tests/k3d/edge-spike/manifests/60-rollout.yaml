@@ -1,0 +1,147 @@
+# Canary Rollouts driven through the Gateway API traffic-router plugin. Every
+# setWeight is followed by an indefinite pause so the helper can measure the
+# observed split before promoting (H2 apps, H6 website).
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: apps
+  namespace: apps
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: apps
+  template:
+    metadata:
+      labels:
+        app: apps
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: whoami
+          image: "@{images.echo}"
+          args: ["--port", "8080"]
+          env:
+            - name: WHOAMI_NAME
+              value: v1
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+  strategy:
+    canary:
+      stableService: apps-stable
+      canaryService: apps-canary
+      trafficRouting:
+        plugins:
+          "@{gatewayapi_plugin.name}":
+            httpRoute: apps
+            namespace: apps
+      steps:
+        - setWeight: 25
+        - pause: {}
+        - setWeight: 50
+        - pause: {}
+        - setWeight: 100
+        - pause: {}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: website
+  namespace: website
+spec:
+  replicas: 2
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: website
+  template:
+    metadata:
+      labels:
+        app: website
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: nginx
+          image: "@{images.website}"
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: 8080
+          volumeMounts:
+            - name: content
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+            - name: conf
+              mountPath: /etc/nginx/conf.d
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: content
+          configMap:
+            name: website-v1
+            items:
+              - key: index.html
+                path: index.html
+              - key: app.js
+                path: assets/app.3f9c2e1a.js
+        - name: conf
+          configMap:
+            name: website-nginx
+        - name: tmp
+          emptyDir: {}
+  strategy:
+    canary:
+      stableService: website-stable
+      canaryService: website-canary
+      trafficRouting:
+        plugins:
+          "@{gatewayapi_plugin.name}":
+            httpRoute: website
+            namespace: website
+      steps:
+        - setWeight: 25
+        - pause: {}
+        - setWeight: 50
+        - pause: {}
+        - setWeight: 100
+        - pause: {}

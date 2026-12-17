@@ -1,0 +1,50 @@
+# Variant "two-phase": use when the live run shows that remove runs before set
+# inside one transformation (X-Real-IP would then be empty). PreRouting sets
+# X-Real-IP from CF-Connecting-IP and strips the forgeable headers; PostRouting
+# removes CF-Connecting-IP afterwards. Select with
+# agentgateway.policy_variant = "two-phase" in versions.json.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: client-address
+  namespace: edge
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  traffic:
+    phase: PreRouting
+    transformation:
+      conditional:
+        - condition: '"cf-connecting-ip" in request.headers'
+          policy:
+            request:
+              set:
+                - name: x-real-ip
+                  value: 'request.headers["cf-connecting-ip"]'
+              remove:
+                - x-forwarded-for
+                - forwarded
+        - policy:
+            request:
+              remove:
+                - x-real-ip
+                - x-forwarded-for
+                - forwarded
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: client-address-strip-source
+  namespace: edge
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  traffic:
+    transformation:
+      request:
+        remove:
+          - cf-connecting-ip

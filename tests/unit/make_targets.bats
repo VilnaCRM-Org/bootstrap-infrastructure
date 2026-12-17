@@ -37,6 +37,8 @@ assert_help_target() {
     configure-github-repository-controls
     doctor
     down
+    edge-spike-render
+    edge-spike-report
     help
     nightly-quality
     publish-pulumi-preview-summary
@@ -71,6 +73,7 @@ assert_help_target() {
     test-deps-security
     test-dockerfile
     test-destructive-diff
+    test-edge-spike
     test-drift
     test-guardrails
     test-guardrails-unprivileged
@@ -337,6 +340,22 @@ EOF
   assert_compose_env_file
   [[ "$output" == *"uv run ruff check pulumi policy scripts tests"* ]]
   [[ "$output" == *"uv run ruff format --check pulumi policy scripts tests"* ]]
+}
+
+@test "make test-edge-spike runs the k3d edge harness on the host" {
+  run make -n test-edge-spike
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uv run python scripts/edge_spike.py run --report-dir .artifacts/edge-spike"* ]]
+  [[ "$output" == *'--commit-sha "${EDGE_SPIKE_COMMIT_SHA:-$(git rev-parse HEAD)}"'* ]]
+  [[ "$output" != *"docker compose"* ]]
+}
+
+@test "make edge-spike helpers render manifests and recompute the report" {
+  run make -n edge-spike-render edge-spike-report
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uv run python scripts/edge_spike.py render"* ]]
+  [[ "$output" == *"uv run python scripts/edge_spike.py report --report-dir .artifacts/edge-spike"* ]]
+  [[ "$output" != *"docker compose"* ]]
 }
 
 @test "make test-maintainability executes Radon and Xenon gates" {

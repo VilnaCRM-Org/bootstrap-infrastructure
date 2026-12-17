@@ -1,0 +1,37 @@
+# Client-address transformation (PRD header contract), variant "default".
+# Field names follow the agentgateway v1alpha1 API reference
+# (spec.traffic.transformation.conditional[].{condition,policy.request.{set,remove}}).
+# The first matching conditional entry runs; the unconditional entry is the
+# fallback. Behaviour (set/remove ordering, duplicate headers, XFF appending)
+# is unverified until the live run; switch agentgateway.policy_variant in
+# versions.json to try manifests/variants/40-policy-<variant>.yaml instead.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: client-address
+  namespace: edge
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  traffic:
+    transformation:
+      conditional:
+        - condition: '"cf-connecting-ip" in request.headers'
+          policy:
+            request:
+              set:
+                - name: x-real-ip
+                  value: 'request.headers["cf-connecting-ip"]'
+              remove:
+                - x-forwarded-for
+                - forwarded
+                - cf-connecting-ip
+        - policy:
+            request:
+              remove:
+                - x-real-ip
+                - x-forwarded-for
+                - forwarded
+                - cf-connecting-ip
