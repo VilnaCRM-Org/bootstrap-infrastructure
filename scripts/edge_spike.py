@@ -39,7 +39,7 @@ HARNESS_PATHS = (
     ".github/workflows/edge-spike.yml",
     "docs/edge-spike.md",
 )
-DIRTY_STATUS = ["status", "--porcelain", "--untracked-files=no", "--", *HARNESS_PATHS]
+DIRTY_STATUS = ["status", "--porcelain", "--untracked-files=all", "--", *HARNESS_PATHS]
 
 
 def run_git(args: list[str], environ: Mapping[str, str] | None = None) -> str | None:

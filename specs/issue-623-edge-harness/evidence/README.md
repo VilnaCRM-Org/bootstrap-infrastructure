@@ -6,4 +6,4 @@ They hold no secret or key: pins, client versions, probe results, certificate fi
 
 Local client tools were kubectl v1.37.3 and helm v4.3.2, which differ from the pins (v1.32.13, v4.3.3); the
 report records this as an H1 finding. The CI job installs the pinned tools with sha256 checks and runs in strict
-mode; its artifact for the PR head replaces this file when it differs.
+mode; its artifact for the PR head replaces this file (the strict-mode run with pinned tools is the accepted evidence for N1).

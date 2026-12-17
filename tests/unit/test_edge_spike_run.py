@@ -490,7 +490,7 @@ def test_real_git_reports_the_checkout_head():
 
 def test_dirty_status_ignores_untracked_files_and_non_harness_paths():
     status = edge_spike.DIRTY_STATUS
-    assert status[:3] == ["status", "--porcelain", "--untracked-files=no"]
+    assert status[:3] == ["status", "--porcelain", "--untracked-files=all"]
     paths = status[status.index("--") + 1 :]
     assert "scripts" in paths and "tests/k3d" in paths and "uv.lock" in paths
     assert ".github/workflows/edge-spike.yml" in paths and "." not in paths
