@@ -1,0 +1,777 @@
+"""Read-only helpers for the Contabo hosting stack (issue 749, S38.1).
+
+Subcommands:
+
+* ``discover`` lists the account's instances and firewalls through the Contabo
+  API with GET requests only. It prints ids and names and can write a redacted
+  summary (id, name, product id, region, status, primary IPv4) for ``check``.
+* ``check`` runs every pre-apply guard against the committed stack files, a
+  ``pulumi preview --json`` document and the ``discover`` summary.
+* ``digest`` hashes the sorted preview entries ``(op, type, urn, sorted
+  changed-property names, import id)``.
+* ``summarize`` renders the redacted PR comment of a preview.
+* ``authorize`` parses a ``/pulumi (test|prod) (preview|up)`` comment and
+  decides whether the commenter and the pull request may run it.
+
+Nothing here orders, changes or removes a Contabo resource. The API client only
+sends ``GET`` requests to the fixed API host and refuses redirects. The single
+non-GET request is the OAuth2 password-grant token request, which RFC 6749
+requires to be a ``POST`` to the identity provider's fixed token URL; it reads
+no Contabo resource and changes none. Credentials come only from the
+``CNTB_OAUTH2_*`` environment variables and are never printed or written.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import contabo_preapply_guard as guard
+
+# The Pulumi project directory; the only place this path is spelled out.
+PROJECT_DIR = "pulumi/clusters"
+# The signed stack record checked by ``contabo_preapply_guard.py pin``.
+RECORD_PATH = "docs/contabo-provider.md"
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_REFUSED = 2
+
+DESCRIPTION = "Read-only helpers for the Contabo hosting stack."
+AUTH_URL = "https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token"
+API_BASE = "https://api.contabo.com"
+INSTANCES_PATH = "/v1/compute/instances"
+FIREWALLS_PATH = "/v1/firewalls"
+READ_PATHS = frozenset({INSTANCES_PATH, FIREWALLS_PATH})
+CREDENTIAL_ENV = (
+    "CNTB_OAUTH2_CLIENT_ID",
+    "CNTB_OAUTH2_CLIENT_SECRET",
+    "CNTB_OAUTH2_USER",
+    "CNTB_OAUTH2_PASS",
+)
+PAGE_SIZE = 100
+REDACTED = "[redacted]"
+SENSITIVE_KEY_PARTS = (
+    "secret",
+    "password",
+    "passphrase",
+    "token",
+    "credential",
+    "userdata",
+    "sshkey",
+    "authorization",
+    "clientid",
+    "apikey",
+    "privatekey",
+)
+OPERATIONS = ("preview", "up")
+IMPORT_OPS = frozenset({"import", "import-replacement"})
+# ``/pulumi test ...`` runs the rehearsal stack, ``/pulumi prod ...`` the main one.
+ENVIRONMENT_STACKS = {"test": "rehearsal", "prod": "main"}
+COMMAND = re.compile(r"/pulumi[ \t]+(test|prod)[ \t]+(preview|up)[ \t]*")
+COMMAND_PREFIX = re.compile(r"/pulumi(?:\s|$)")
+WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
+# The sole environment approver may request previews but never an ``up``.
+SOLE_APPROVER = "kravalg"
+HEAD_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+class StackError(RuntimeError):
+    """Raised when a helper refuses its input or the API fails."""
+
+
+class ContaboApiError(StackError):
+    """Raised when the Contabo API answers with an error or malformed data."""
+
+
+# ------------------------------------------------------------------ credentials
+
+
+@dataclass(frozen=True)
+class Credentials:
+    """Contabo OAuth2 password-grant credentials; never rendered in repr."""
+
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
+    user: str = field(repr=False)
+    password: str = field(repr=False)
+
+    def values(self) -> tuple[str, ...]:
+        """Return the raw values so output can be scrubbed of them."""
+        return (self.client_id, self.client_secret, self.user, self.password)
+
+
+def credentials_from_env(environ: Mapping[str, str]) -> Credentials:
+    """Load credentials from ``CNTB_OAUTH2_*``; name only the missing variables."""
+    missing = [name for name in CREDENTIAL_ENV if not environ.get(name)]
+    if missing:
+        raise StackError(f"missing environment variables: {', '.join(missing)}")
+    return Credentials(*(environ[name] for name in CREDENTIAL_ENV))
+
+
+def credential_values(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """Return whichever ``CNTB_OAUTH2_*`` values are set, for scrubbing."""
+    return tuple(environ[name] for name in CREDENTIAL_ENV if environ.get(name))
+
+
+# ---------------------------------------------------------------------- redaction
+
+
+def _is_sensitive(key: str) -> bool:
+    """Return True for keys that may carry credentials or instance secrets."""
+    normalized = re.sub(r"[^a-z0-9]", "", key.lower())
+    return any(part in normalized for part in SENSITIVE_KEY_PARTS)
+
+
+def _scrub(value: str, hidden: tuple[str, ...]) -> str:
+    """Replace a string that contains any known secret value."""
+    return REDACTED if any(item in value for item in hidden) else value
+
+
+def _redact(value: object, hidden: tuple[str, ...]) -> object:
+    """Recursively drop sensitive keys and scrub secret-bearing strings."""
+    if isinstance(value, Mapping):
+        return {
+            str(key): _redact(item, hidden)
+            for key, item in value.items()
+            if not _is_sensitive(str(key))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact(item, hidden) for item in value]
+    if isinstance(value, str):
+        return _scrub(value, hidden)
+    return value
+
+
+def redact(value: object, secret_values: Iterable[str] = ()) -> object:
+    """Drop sensitive keys and scrub known secret values recursively."""
+    return _redact(value, tuple(item for item in secret_values if item))
+
+
+def redact_text(text: str, secret_values: Iterable[str] = ()) -> str:
+    """Return the text, or the redaction marker if it holds a secret value."""
+    return str(redact(text, secret_values))
+
+
+# ---------------------------------------------------------------- read-only API
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so a bearer token never follows to another host."""
+
+    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
+        """Return None so urllib raises instead of following the redirect."""
+        return None
+
+
+def _default_opener() -> Callable[..., Any]:
+    """Return the redirect-refusing urllib opener."""
+    return urllib.request.build_opener(_NoRedirect).open
+
+
+def _decode(status: int, raw: bytes) -> Any:
+    """Decode a JSON response body; empty bodies decode to None."""
+    if not raw:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except ValueError as error:
+        raise ContaboApiError(f"HTTP {status} returned a non-JSON body") from error
+
+
+def _send(
+    opener: Callable[..., Any], request: urllib.request.Request, timeout: float
+) -> tuple[int, Any]:
+    """Send a request; HTTP errors (redirects included) return their status."""
+    try:
+        with opener(request, timeout=timeout) as response:
+            status = int(response.status)
+            return status, _decode(status, response.read())
+    except urllib.error.HTTPError as error:
+        error.close()
+        return int(error.code), None
+
+
+class OAuthTokenSource:
+    """Fetch a bearer token with the OAuth2 password grant (RFC 6749 4.3).
+
+    The token endpoint is the fixed ``AUTH_URL``. RFC 6749 section 3.2
+    requires ``POST`` there; it is the only non-GET request of this module.
+    """
+
+    def __init__(
+        self, credentials: Credentials, opener: Callable[..., Any], timeout: float
+    ) -> None:
+        """Store the credentials; no request is made yet."""
+        self._credentials = credentials
+        self._open = opener
+        self._timeout = timeout
+        self._token: str | None = None
+
+    def reset(self) -> None:
+        """Forget the cached token so the next call fetches a new one."""
+        self._token = None
+
+    def token(self) -> str:
+        """Return the cached token or fetch one from the fixed token URL."""
+        if self._token is None:
+            form = urllib.parse.urlencode(
+                {
+                    "client_id": self._credentials.client_id,
+                    "client_secret": self._credentials.client_secret,
+                    "username": self._credentials.user,
+                    "password": self._credentials.password,
+                    "grant_type": "password",
+                }
+            ).encode("ascii")
+            request = urllib.request.Request(  # nosec B310 - fixed https URL
+                AUTH_URL,
+                data=form,
+                method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            status, payload = _send(self._open, request, self._timeout)
+            token = payload.get("access_token") if isinstance(payload, dict) else None
+            if status != 200 or not isinstance(token, str) or not token:
+                raise ContaboApiError(f"token request failed with HTTP {status}")
+            self._token = token
+        return self._token
+
+
+class ContaboReadClient:
+    """GET-only Contabo API client for the fixed API host."""
+
+    def __init__(
+        self,
+        credentials: Credentials,
+        opener: Callable[..., Any] | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        """Prepare the token source and the opener; no request is made yet."""
+        self._open = opener or _default_opener()
+        self._timeout = timeout
+        self._tokens = OAuthTokenSource(credentials, self._open, timeout)
+
+    def _get_once(self, path: str, query: str) -> tuple[int, Any]:
+        """Send one GET to an allowed path with a bearer token."""
+        request = urllib.request.Request(  # nosec B310 - fixed https base URL
+            f"{API_BASE}{path}?{query}",
+            method="GET",
+            headers={
+                "Authorization": f"Bearer {self._tokens.token()}",
+                "x-request-id": str(uuid.uuid4()),
+            },
+        )
+        return _send(self._open, request, self._timeout)
+
+    def _get(self, path: str, query: Mapping[str, object]) -> tuple[int, Any]:
+        """GET a read-only path; refresh an expired token once on HTTP 401."""
+        if path not in READ_PATHS:
+            raise StackError(f"refusing to read unsupported API path {path!r}")
+        encoded = urllib.parse.urlencode(query)
+        status, payload = self._get_once(path, encoded)
+        if status == 401:
+            self._tokens.reset()
+            status, payload = self._get_once(path, encoded)
+        return status, payload
+
+    def _get_pages(self, path: str) -> list[dict[str, Any]]:
+        """Follow every page until the API reports no further page."""
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            status, payload = self._get(path, {"page": page, "size": PAGE_SIZE})
+            if status != 200 or not isinstance(payload, dict):
+                raise ContaboApiError(f"GET {path} page {page} failed: HTTP {status}")
+            data = payload.get("data")
+            pagination = payload.get("_pagination")
+            total = (
+                pagination.get("totalPages") if isinstance(pagination, dict) else None
+            )
+            if not isinstance(data, list) or not isinstance(total, int):
+                raise ContaboApiError(f"GET {path} page {page} is malformed")
+            items.extend(item for item in data if isinstance(item, dict))
+            if page >= total:
+                return items
+            page += 1
+
+    def list_instances(self) -> list[dict[str, Any]]:
+        """Return every instance of the account across all pages."""
+        return self._get_pages(INSTANCES_PATH)
+
+    def list_firewalls(self) -> list[dict[str, Any]]:
+        """Return every firewall of the account across all pages."""
+        return self._get_pages(FIREWALLS_PATH)
+
+
+# ----------------------------------------------------------------------- discover
+
+
+def _ipv4(instance: Mapping[str, Any]) -> str | None:
+    """Return the primary IPv4 address of an API instance record."""
+    config = instance.get("ipConfig")
+    v4 = config.get("v4") if isinstance(config, Mapping) else None
+    ip = v4.get("ip") if isinstance(v4, Mapping) else None
+    return ip if isinstance(ip, str) else None
+
+
+def instance_summary(instance: Mapping[str, Any]) -> dict[str, Any]:
+    """Return only the non-secret identity fields of an API instance record."""
+    return {
+        "instanceId": str(instance.get("instanceId", "")),
+        "displayName": instance.get("displayName"),
+        "productId": instance.get("productId"),
+        "region": instance.get("region"),
+        "status": instance.get("status"),
+        "ipv4": _ipv4(instance),
+    }
+
+
+def firewall_summary(firewall: Mapping[str, Any]) -> dict[str, Any]:
+    """Return only the id, name and status of an API firewall record."""
+    return {
+        "firewallId": str(firewall.get("firewallId", "")),
+        "name": firewall.get("name"),
+        "status": firewall.get("status"),
+    }
+
+
+def discover(client: ContaboReadClient) -> dict[str, list[dict[str, Any]]]:
+    """Return the redacted instance and firewall summaries of the account."""
+    return {
+        "data": [instance_summary(item) for item in client.list_instances()],
+        "firewalls": [firewall_summary(item) for item in client.list_firewalls()],
+    }
+
+
+def discover_lines(summary: Mapping[str, list[dict[str, Any]]]) -> list[str]:
+    """Return one ``kind id name`` line per instance and firewall."""
+    lines = [
+        f"instance {item['instanceId']} {item['displayName']}"
+        for item in summary["data"]
+    ]
+    lines.extend(
+        f"firewall {item['firewallId']} {item['name']}" for item in summary["firewalls"]
+    )
+    return lines
+
+
+# -------------------------------------------------------------------------- check
+
+
+def project_dir(root: Path) -> Path:
+    """Return the Pulumi project directory under a repository root."""
+    return root / PROJECT_DIR
+
+
+def stack_config_path(root: Path, stack: str) -> Path:
+    """Return the committed ``Pulumi.<stack>.yaml`` path of a stack."""
+    return project_dir(root) / f"Pulumi.{stack}.yaml"
+
+
+def load_stack_configs(root: Path) -> dict[str, guard.StackConfig]:
+    """Load every committed stack file named by the node limits."""
+    return {
+        stack: guard.load_stack_config(stack_config_path(root, stack))
+        for stack in guard.STACK_NODE_LIMITS
+    }
+
+
+def _live_instances(document: Any) -> list[Mapping[str, Any]]:
+    """Return the instance records of a ``discover`` summary."""
+    data = document.get("data") if isinstance(document, Mapping) else None
+    if not isinstance(data, list):
+        raise StackError("the instances input must be discover output with data")
+    return [item for item in data if isinstance(item, Mapping)]
+
+
+def _node_instances(
+    node: guard.StackNode, instances: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Return the live instances a node manages: by import id or display name."""
+    if node.imports:
+        return [i for i in instances if str(i.get("instanceId")) == node.import_id]
+    name = node.display_name or node.name
+    return [i for i in instances if i.get("displayName") == name]
+
+
+def check_live_products(
+    config: guard.StackConfig, document: object, operation: str
+) -> guard.GuardResult:
+    """Compare the declared product id with every existing node's product."""
+    if guard.is_placeholder(config.product_id):
+        return guard.GuardResult("product", ())
+    instances = _live_instances(document)
+    findings: list[str] = []
+    for node in config.nodes:
+        matches = _node_instances(node, instances)
+        if node.imports and not matches and operation == "up":
+            findings.append(
+                f"node {node.name} imports instance {node.import_id}, which the "
+                "Contabo API does not list"
+            )
+        for match in matches:
+            live = match.get("productId")
+            result = guard.check_product(config.product_id, str(live), node.name)
+            findings.extend(result.findings)
+    return guard.GuardResult("product", tuple(findings))
+
+
+def _missing_instances_result(operation: str) -> guard.GuardResult:
+    """Require the ``discover`` summary for ``up``; previews may skip it."""
+    if operation != "up":
+        return guard.GuardResult("product", ())
+    return guard.GuardResult(
+        "product", ("the up check needs --instances from discover",)
+    )
+
+
+def run_checks(
+    configs: Mapping[str, guard.StackConfig],
+    stack: str,
+    operation: str,
+    preview: object,
+    instances: object | None,
+) -> list[guard.GuardResult]:
+    """Run every guard for one stack and operation."""
+    config = configs[stack]
+    product = (
+        _missing_instances_result(operation)
+        if instances is None
+        else check_live_products(config, instances, operation)
+    )
+    return [
+        guard.check_nodes(list(configs.values())),
+        guard.check_firewall(guard.firewall_spec(config)),
+        guard.check_firewall(preview),
+        guard.check_preview(preview),
+        guard.check_creates(preview, config),
+        guard.check_unset_import(config, operation),
+        guard.check_unset_product(config, operation),
+        product,
+    ]
+
+
+# ------------------------------------------------------------------------- digest
+
+
+def _import_id(step: Mapping[str, Any]) -> str:
+    """Return the import id of an import step; empty for every other step."""
+    if step.get("op") not in IMPORT_OPS:
+        return ""
+    state = step.get("newState")
+    value = state.get("id") if isinstance(state, Mapping) else None
+    return "" if value is None else str(value)
+
+
+def digest_entries(document: object) -> list[list[Any]]:
+    """Return the sorted ``(op, type, urn, changed, import id)`` entries."""
+    entries: list[list[Any]] = []
+    for step in guard.preview_steps(document):
+        if not isinstance(step, Mapping):
+            continue
+        entries.append(
+            [
+                str(step.get("op")),
+                str(guard.step_state(step).get("type")),
+                guard.step_urn(step),
+                sorted(guard.changed_properties(step)),
+                _import_id(step),
+            ]
+        )
+    return sorted(entries, key=lambda entry: json.dumps(entry))
+
+
+def preview_digest(document: object) -> str:
+    """Return the SHA-256 of the canonical JSON of the sorted entries."""
+    canonical = json.dumps(digest_entries(document), separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+# ---------------------------------------------------------------------- summarize
+
+
+def _result_lines(results: Any) -> list[str]:
+    """Render guard results from ``check --output`` JSON."""
+    if not isinstance(results, list):
+        return ["Guard results: not available."]
+    lines: list[str] = []
+    for result in results:
+        if not isinstance(result, Mapping):
+            continue
+        state = "ok" if result.get("ok") is True else "FAILED"
+        lines.append(f"- `{result.get('check')}`: {state}")
+        findings = result.get("findings")
+        for finding in findings if isinstance(findings, list) else []:
+            lines.append(f"  - {finding}")
+    return lines or ["Guard results: none."]
+
+
+def summarize(
+    preview: object,
+    results: object,
+    header: Mapping[str, str],
+    secret_values: Iterable[str] = (),
+) -> str:
+    """Return the redacted Markdown PR comment for one preview."""
+    lines = [
+        f"### Contabo `/pulumi {header['environment']} {header['action']}` "
+        f"(stack `{header['stack']}`)",
+        "",
+        f"- Head SHA: `{header['head_sha']}`",
+        f"- Operation digest: `{preview_digest(preview)}`",
+        f"- Backend: {header['backend']}",
+        "",
+        "| op | type | resource | changed properties | import id |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for op, type_token, urn, changed, import_id in digest_entries(preview):
+        names = ", ".join(changed) or "-"
+        lines.append(
+            f"| {op} | {type_token} | {guard.resource_name(urn)} | {names} "
+            f"| {import_id or '-'} |"
+        )
+    lines.extend(["", "Guards:", *_result_lines(results)])
+    hidden = tuple(secret_values)
+    return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
+
+
+# ---------------------------------------------------------------------- authorize
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Outcome of ``authorize``; every value is a fixed word or a hex SHA."""
+
+    skip: bool
+    authorized: bool
+    reason: str
+    environment: str = ""
+    stack: str = ""
+    action: str = ""
+    head_sha: str = ""
+
+    def output_lines(self) -> list[str]:
+        """Return ``key=value`` lines for ``GITHUB_OUTPUT``."""
+        return [
+            f"skip={str(self.skip).lower()}",
+            f"authorized={str(self.authorized).lower()}",
+            f"reason={self.reason}",
+            f"environment={self.environment}",
+            f"stack={self.stack}",
+            f"action={self.action}",
+            f"head_sha={self.head_sha}",
+        ]
+
+
+def _first_line(body: str) -> str:
+    """Return the first non-empty line of a comment, stripped."""
+    for line in body.splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _refuse(reason: str) -> Decision:
+    """Return an unauthorized, non-skipped decision."""
+    return Decision(skip=False, authorized=False, reason=reason)
+
+
+def _pull_request_reason(pull: Mapping[str, Any], repository: str) -> str | None:
+    """Return why the pull request may not run commands, or None."""
+    raw_head = pull.get("head")
+    head: Mapping[str, Any] = raw_head if isinstance(raw_head, Mapping) else {}
+    repo = head.get("repo")
+    head_repo = repo.get("full_name") if isinstance(repo, Mapping) else None
+    if pull.get("state") != "open" or pull.get("merged") is not False:
+        return "pull-request-not-open"
+    if head_repo != repository:
+        return "fork-pull-request"
+    sha = head.get("sha")
+    if not isinstance(sha, str) or not HEAD_SHA.fullmatch(sha):
+        return "head-sha-unresolved"
+    return None
+
+
+def authorize(
+    body: str, actor: str, permission: str, pull: Mapping[str, Any], repository: str
+) -> Decision:
+    """Decide whether a comment may run a Contabo Pulumi command."""
+    first = _first_line(body)
+    if not COMMAND_PREFIX.match(first):
+        return Decision(skip=True, authorized=False, reason="not-a-command")
+    match = COMMAND.fullmatch(first)
+    if match is None:
+        return _refuse("unsupported-command")
+    environment, action = match.groups()
+    if permission not in WRITE_PERMISSIONS:
+        return _refuse("write-permission-required")
+    if action == "up" and actor.lower() == SOLE_APPROVER:
+        return _refuse("approver-cannot-request-up")
+    reason = _pull_request_reason(pull, repository)
+    if reason is not None:
+        return _refuse(reason)
+    return Decision(
+        skip=False,
+        authorized=True,
+        reason="authorized",
+        environment=environment,
+        stack=ENVIRONMENT_STACKS[environment],
+        action=action,
+        head_sha=str(pull["head"]["sha"]),
+    )
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser; every subcommand is read-only."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    found = commands.add_parser("discover", help="list instances and firewalls")
+    found.add_argument("--output", type=Path)
+    check = commands.add_parser("check", help="run every guard for one stack")
+    check.add_argument("--root", type=Path, default=Path())
+    check.add_argument(
+        "--stack", choices=sorted(ENVIRONMENT_STACKS.values()), required=True
+    )
+    check.add_argument("--operation", choices=OPERATIONS, required=True)
+    check.add_argument("--preview", type=Path, required=True)
+    check.add_argument("--instances", type=Path)
+    check.add_argument("--output", type=Path)
+    digest = commands.add_parser("digest", help="hash the preview operations")
+    digest.add_argument("--preview", type=Path, required=True)
+    summary = commands.add_parser("summarize", help="render the PR comment")
+    summary.add_argument("--preview", type=Path, required=True)
+    summary.add_argument("--results", type=Path)
+    summary.add_argument("--output", type=Path, required=True)
+    for key in ("environment", "action", "stack", "head-sha", "backend"):
+        summary.add_argument(f"--{key}", required=True)
+    allowed = commands.add_parser("authorize", help="parse and authorize a comment")
+    allowed.add_argument("--pull-request", type=Path, required=True)
+    allowed.add_argument("--repository", required=True)
+    return parser
+
+
+@dataclass(frozen=True)
+class Context:
+    """Process inputs shared by the subcommands."""
+
+    environ: Mapping[str, str]
+    client_factory: Callable[[Credentials], ContaboReadClient]
+
+    @property
+    def hidden(self) -> tuple[str, ...]:
+        """Return the credential values to scrub from every output."""
+        return credential_values(self.environ)
+
+
+def _write_json(path: Path, document: object) -> None:
+    """Write a JSON document with a trailing newline."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_discover(args: argparse.Namespace, context: Context) -> int:
+    """List the account's instances and firewalls (GET only)."""
+    credentials = credentials_from_env(context.environ)
+    summary = discover(context.client_factory(credentials))
+    if args.output is not None:
+        _write_json(args.output, redact(summary, context.hidden))
+    for line in discover_lines(summary):
+        print(redact_text(line, context.hidden))
+    return EXIT_OK
+
+
+def _run_check(args: argparse.Namespace, context: Context) -> int:
+    """Run every guard and print (and optionally write) the results."""
+    preview = guard.read_json(args.preview)
+    instances = None if args.instances is None else guard.read_json(args.instances)
+    configs = load_stack_configs(args.root)
+    results = run_checks(configs, args.stack, args.operation, preview, instances)
+    document = redact([result.as_dict() for result in results], context.hidden)
+    if args.output is not None:
+        _write_json(args.output, document)
+    print(json.dumps(document, indent=2))
+    return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
+
+
+def _run_digest(args: argparse.Namespace, _context: Context) -> int:
+    """Print the operation digest of a preview."""
+    print(preview_digest(guard.read_json(args.preview)))
+    return EXIT_OK
+
+
+def _run_summarize(args: argparse.Namespace, context: Context) -> int:
+    """Write the redacted PR comment of a preview."""
+    results = None if args.results is None else guard.read_json(args.results)
+    header = {
+        "environment": args.environment,
+        "action": args.action,
+        "stack": args.stack,
+        "head_sha": args.head_sha,
+        "backend": args.backend,
+    }
+    text = summarize(guard.read_json(args.preview), results, header, context.hidden)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(text, encoding="utf-8")
+    return EXIT_OK
+
+
+def _run_authorize(args: argparse.Namespace, context: Context) -> int:
+    """Print the ``GITHUB_OUTPUT`` lines of an authorization decision."""
+    pull = guard.read_json(args.pull_request)
+    if not isinstance(pull, Mapping):
+        raise StackError("the pull request input must be a JSON object")
+    decision = authorize(
+        context.environ.get("COMMENT_BODY", ""),
+        context.environ.get("COMMENT_ACTOR", ""),
+        context.environ.get("ACTOR_PERMISSION", ""),
+        pull,
+        args.repository,
+    )
+    print("\n".join(decision.output_lines()))
+    return EXIT_OK
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
+    "discover": _run_discover,
+    "check": _run_check,
+    "digest": _run_digest,
+    "summarize": _run_summarize,
+    "authorize": _run_authorize,
+}
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    client_factory: Callable[[Credentials], ContaboReadClient] = ContaboReadClient,
+) -> int:
+    """Run one subcommand; the client is injectable so tests stay offline."""
+    args = _build_parser().parse_args(argv)
+    context = Context(dict(os.environ if environ is None else environ), client_factory)
+    try:
+        return COMMANDS[args.command](args, context)
+    except (StackError, OSError, ValueError) as error:
+        message = redact_text(str(error), context.hidden)
+        print(f"contabo stack refused: {message}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

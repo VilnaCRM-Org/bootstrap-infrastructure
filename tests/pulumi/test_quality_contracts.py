@@ -66,7 +66,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "deployment_account_barrier",
         "deployment_contract_io",
         "contabo_preapply_guard",
-        "contabo_spike_run",
+        "contabo_stack",
         "deployment_controller",
         "deployment_controller_runtime",
         "deployment_input_validation",

@@ -64,12 +64,13 @@ references and must not take duplicate ownership. Operator stack outputs include
 `ciConfigurationSecretIds`, `ciConfigurationSecretArns`, and
 `githubCiConfigReadRoleArns`.
 
-## Contabo provider spike secrets
+## Contabo stack secrets and environments
 
-The manual `Contabo Provider Spike` workflow (issue 749) reads four secrets:
-`CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`, `CONTABO_API_USER` and
-`CONTABO_API_PASSWORD`. They map to the provider's `CNTB_OAUTH2_*` environment
-variables on the run and cleanup steps of the `live` job only.
+The `Contabo PR Commands` workflow (issue 749, `/pulumi test|prod preview|up`)
+reads four secrets: `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
+`CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
+`CNTB_OAUTH2_*` environment variables on the discover, preview, check and
+apply steps only.
 
 The four credentials are organization secrets with visibility limited to
 `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this repository can
@@ -78,11 +79,16 @@ receive them. The owner accepted this risk on 2026-12-17, because only
 maintainers with write access can push. No environment secrets and no migration
 are planned.
 
-The `live` job declares `environment: test` and requires
-`github.ref == 'refs/heads/main'`. That adds the `test` environment's
-required-reviewer approval and deployment-branch gate to the ordering step. It
-does not protect the secrets. The workflow touches no AWS account and writes no
-secret into evidence or state. See `docs/spikes/contabo-provider.md`.
+`issue_comment` workflows always run from the default branch, so a deployment
+branch policy gates nothing. The approval for `up` is the required reviewer of
+the `test` and `prod` GitHub environments. Required settings for both
+environments: required reviewer `@Kravalg` only, prevent self-review on, admin
+bypass off. The apply job reads `GET /repos/{repo}/environments/{env}` before
+any secret-bearing step and fails closed unless those settings hold. The
+environments do not protect the secrets. The workflow touches no AWS account
+and writes no secret into evidence or state. The durable Pulumi backend comes
+from the repository variable `PULUMI_BACKEND_URL` (open owner decision, see
+`docs/contabo-provider.md`). The workflow does nothing until the owner merges it.
 
 ## Runtime Contract
 

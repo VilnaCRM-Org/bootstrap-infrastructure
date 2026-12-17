@@ -1,0 +1,12 @@
+# Committed, non-secret config of the rehearsal stack: one node in a second
+# region (open question OQ-2 in specs/issue-749-contabo-stack/prd.md). The
+# guards cap the nodes of both stack files at four in total. The
+# unset-product guard refuses `up` while the product id is a placeholder.
+# Never add `secure:` values here.
+config:
+  contabo-clusters:region: UK
+  contabo-clusters:productId: REPLACE_WITH_CLOUD_VPS_8_NVME_PRODUCT_ID
+  contabo-clusters:firewallSourceIpv4:
+    - 212.90.121.155/32
+  contabo-clusters:nodes:
+    - name: rehearsal-1

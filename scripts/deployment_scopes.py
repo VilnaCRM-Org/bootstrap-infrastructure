@@ -119,7 +119,12 @@ CENTRAL_EXECUTION_FILES = frozenset(
 # Kubernetes migration inputs (issue #312). They run on the Contabo k3s
 # platform, not on the retired AWS stacks, so they select no stack but keep
 # workflow/security execution validation.
-KUBERNETES_PLATFORM_PREFIXES = ("platform/", "charts/", "spikes/")
+KUBERNETES_PLATFORM_PREFIXES = (
+    "platform/",
+    "charts/",
+    "spikes/",
+    "pulumi/clusters/",
+)
 KUBERNETES_PLATFORM_PATTERNS = (
     "scripts/k8s_*.py",
     "scripts/_k8s_*.py",

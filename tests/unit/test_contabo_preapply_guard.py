@@ -13,8 +13,10 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import contabo_preapply_guard as guard  # noqa: E402
+import contabo_stack as stack  # noqa: E402
 
-PULUMI_YAML = """name: contabo-provider-spike
+ROOT = Path(__file__).resolve().parents[2]
+PULUMI_YAML = """name: contabo-clusters
 runtime: python
 packages:
   contabo:
@@ -26,6 +28,10 @@ packages:
 BODY = "\n# Record\n\nBody text.\n"
 INSTANCE_TYPE = "contabo:index/instance:Instance"
 FIREWALL_TYPE = "contabo:index/firewall:Firewall"
+URN_PREFIX = "urn:pulumi:main::contabo-clusters::"
+INSTANCE_URN = f"{URN_PREFIX}{INSTANCE_TYPE}::main-1"
+FIREWALL_URN = f"{URN_PREFIX}{FIREWALL_TYPE}::cluster-fw"
+FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
 
 
 def _record(
@@ -39,7 +45,7 @@ def _record(
     digest = guard.content_sha256(version, body) if sha is None else sha
     return (
         "---\n"
-        "title: Contabo spike\n"
+        "title: Contabo stack\n"
         f'provider_version: "{version}"\n'
         f'reviewed_by: "{by}"\n'
         f'reviewed_on: "{on}"\n'
@@ -48,18 +54,61 @@ def _record(
     )
 
 
-def _instance_step(**overrides: Any) -> dict[str, Any]:
-    """Return a Contabo instance preview step with ignoreChanges set."""
+def _instance_step(name: str = "main-1", **overrides: Any) -> dict[str, Any]:
+    """Return a protected Contabo instance preview step."""
     step: dict[str, Any] = {
         "op": "same",
-        "urn": "urn:pulumi:spike::p::contabo:index/instance:Instance::vm",
+        "urn": f"{URN_PREFIX}{INSTANCE_TYPE}::{name}",
         "newState": {
             "type": INSTANCE_TYPE,
-            "ignoreChanges": ["userData", "imageId"],
+            "protect": True,
+            "retainOnDelete": True,
+            "ignoreChanges": list(FOUR),
         },
     }
     step.update(overrides)
     return step
+
+
+def _firewall_step(**overrides: Any) -> dict[str, Any]:
+    """Return a protected Contabo firewall preview step."""
+    step: dict[str, Any] = {
+        "op": "same",
+        "urn": FIREWALL_URN,
+        "newState": {"type": FIREWALL_TYPE, "protect": True, "retainOnDelete": True},
+    }
+    step.update(overrides)
+    return step
+
+
+def _stack_yaml(
+    nodes: object,
+    product: str = "V91",
+    region: str = "EU",
+    sources: object = ("192.0.2.10/32",),
+) -> str:
+    """Return a stack config file text with the given values."""
+    config = {
+        "contabo-clusters:region": region,
+        "contabo-clusters:productId": product,
+        "contabo-clusters:firewallSourceIpv4": list(sources)
+        if isinstance(sources, tuple)
+        else sources,
+        "contabo-clusters:nodes": nodes,
+    }
+    return json.dumps({"config": config})
+
+
+def _config(stack_name: str, nodes: list[dict[str, Any]], **kwargs: Any) -> Any:
+    """Parse a stack config built from the given nodes."""
+    return guard.parse_stack_config(_stack_yaml(nodes, **kwargs), stack_name)
+
+
+MAIN_NODES = [
+    {"name": "main-1", "importId": "100200300"},
+    {"name": "main-2"},
+    {"name": "main-3"},
+]
 
 
 # --------------------------------------------------------------------------- pin
@@ -415,70 +464,314 @@ def test_live_product_id_rejects_bad_input(
         guard.live_product_id(document, instance_id)
 
 
-# ----------------------------------------------------------------------- preview
+# ------------------------------------------------------------------ stack config
 
 
-def test_check_preview_passes_for_guarded_instance() -> None:
-    """An unchanged instance with both ignoreChanges entries passes."""
-    document = {"steps": [_instance_step(), "junk", {"op": "create"}]}
-    assert guard.check_preview(document).ok
-
-
-@pytest.mark.parametrize("op", ["delete", "replace", "create-replacement"])
-def test_check_preview_rejects_instance_delete_without_ack(op: str) -> None:
-    """Delete/replace needs the manual-cancellation acknowledgement."""
-    step = _instance_step(op=op)
-    findings = guard.check_preview({"steps": [step]}).findings
-    assert any("--ack-manual-cancel" in item for item in findings)
-    assert guard.check_preview({"steps": [step]}, ack_manual_cancel=True).ok
-
-
-def test_check_preview_uses_old_state_for_deletes() -> None:
-    """A delete step without newState is still identified and flagged."""
-    step = {"op": "delete", "oldState": {"type": INSTANCE_TYPE, "urn": "urn:old"}}
-    findings = guard.check_preview({"steps": [step]}).findings
-    assert findings == (
-        "urn:old plans delete; Contabo destroy can return HTTP 422, so "
-        "cancellation is a manual API step: pass --ack-manual-cancel",
+def test_parse_stack_config_reads_nodes_and_values() -> None:
+    """A valid stack file yields typed nodes, product, region and sources."""
+    nodes = [
+        {"name": "main-1", "importId": 100200300, "displayName": "vmi-bench"},
+        {"name": "main-2", "importId": "REPLACE_WITH_BENCHMARK_INSTANCE_ID"},
+        {"name": "main-3"},
+    ]
+    config = _config("main", nodes)
+    assert config.stack == "main"
+    assert config.product_id == "V91"
+    assert config.region == "EU"
+    assert config.source_ipv4 == ("192.0.2.10/32",)
+    first, second, third = config.nodes
+    assert (first.import_id, first.display_name, first.imports) == (
+        "100200300",
+        "vmi-bench",
+        True,
     )
-    assert guard.check_preview({"steps": [step]}, ack_manual_cancel=True).ok
+    assert second.import_unset and not second.imports
+    assert not third.import_unset and not third.imports
 
 
 @pytest.mark.parametrize(
-    ("ignored", "missing"),
+    ("text", "fragment"),
     [
-        (None, "userData, imageId"),
-        (["user_data", "imageId"], "userData"),
-        ("imageId", "userData"),
-        (["userData[0]", "imageId.child"], "userData, imageId"),
-        (["userData.x", "imageId"], "userData"),
+        ("- a list\n", "no config mapping"),
+        ("config: 1\n", "no config mapping"),
+        ("config: [unclosed\n", "not valid YAML"),
+        (_stack_yaml([]), "non-empty contabo-clusters:nodes"),
+        (_stack_yaml("x"), "non-empty contabo-clusters:nodes"),
+        (_stack_yaml(["x"]), "must be a mapping"),
+        (_stack_yaml([{"name": "a", "size": 1}]), "unsupported keys"),
+        (_stack_yaml([{"name": "A_1"}]), "name must match"),
+        (_stack_yaml([{"name": 3}]), "name must match"),
+        (_stack_yaml([{"name": "a"}, {"name": "a"}]), "duplicate node names"),
+        (_stack_yaml([{"name": "a", "importId": "abc"}]), "importId must be"),
+        (_stack_yaml([{"name": "a", "importId": True}]), "importId must be"),
+        (_stack_yaml([{"name": "a", "importId": 1.5}]), "importId must be"),
+        (_stack_yaml([{"name": "a", "displayName": " "}]), "displayName"),
+        (_stack_yaml([{"name": "a", "displayName": 1}]), "displayName"),
+        (_stack_yaml([{"name": "a"}], product=""), "productId"),
+        (_stack_yaml([{"name": "a"}], region=""), "region"),
+        (_stack_yaml([{"name": "a"}], sources="1.2.3.4/32"), "list of strings"),
+        (_stack_yaml([{"name": "a"}], sources=[1]), "list of strings"),
     ],
 )
-def test_check_preview_requires_ignore_changes(ignored: object, missing: str) -> None:
-    """Whole userData and imageId entries are required; nested paths do not count."""
-    step = _instance_step()
-    step["newState"]["ignoreChanges"] = ignored
-    findings = guard.check_preview({"steps": [step]}).findings
+def test_parse_stack_config_rejects_malformed_config(text: str, fragment: str) -> None:
+    """Malformed stack files raise input errors that name the problem."""
+    with pytest.raises(guard.GuardInputError, match=fragment):
+        guard.parse_stack_config(text, "main")
+
+
+@pytest.mark.parametrize(
+    "secure",
+    [
+        {"contabo-clusters:token": {"secure": "v1:AAAA"}},
+        {"contabo-clusters:list": [{"nested": {"secure": "v1:AAAA"}}]},
+    ],
+)
+def test_parse_stack_config_refuses_secure_values(secure: dict[str, Any]) -> None:
+    """Committed stack config must not carry encrypted secure values."""
+    document = json.loads(_stack_yaml([{"name": "a"}]))
+    document["config"].update(secure)
+    with pytest.raises(guard.GuardInputError, match="secure value"):
+        guard.parse_stack_config(json.dumps(document), "main")
+
+
+def test_stack_name_and_load(tmp_path: Path) -> None:
+    """Stack names come from Pulumi.<stack>.yaml; other names are refused."""
+    path = tmp_path / "Pulumi.rehearsal.yaml"
+    path.write_text(_stack_yaml([{"name": "rehearsal-1"}]), encoding="utf-8")
+    assert guard.stack_name(path) == "rehearsal"
+    assert guard.load_stack_config(path).nodes[0].name == "rehearsal-1"
+    with pytest.raises(guard.GuardInputError, match="Pulumi.<stack>.yaml"):
+        guard.stack_name(tmp_path / "Pulumi.yaml")
+
+
+def test_firewall_spec_uses_block_list_shape() -> None:
+    """The config firewall is checked in the provider's block-list shape."""
+    config = _config("main", MAIN_NODES)
+    assert guard.firewall_spec(config) == {
+        "rules": [{"inbound": [{"src_cidr": [{"ipv4": ["192.0.2.10/32"]}]}]}]
+    }
+    assert guard.check_firewall(guard.firewall_spec(config)).ok
+
+
+@pytest.mark.parametrize(
+    ("sources", "fragment"),
+    [
+        ([], "has an empty src_cidr"),
+        ([""], "empty ipv4 source"),
+        (["0.0.0.0/0"], "to the internet"),
+    ],
+)
+def test_firewall_config_check_rejects_empty_or_open_sources(
+    sources: list[str], fragment: str
+) -> None:
+    """FR-5 negative: an empty or open config source is a finding."""
+    config = _config("main", MAIN_NODES, sources=sources)
+    findings = guard.check_firewall(guard.firewall_spec(config)).findings
+    assert len(findings) == 1
+    assert fragment in findings[0]
+
+
+# -------------------------------------------------------------------- node cap
+
+
+def test_check_nodes_accepts_three_main_and_one_rehearsal() -> None:
+    """The approved shape passes."""
+    configs = [_config("main", MAIN_NODES), _config("rehearsal", [{"name": "r-1"}])]
+    assert guard.check_nodes(configs).ok
+
+
+def test_check_nodes_rejects_more_than_four_in_total() -> None:
+    """Negative: five nodes across both stacks exceed the cap of four."""
+    configs = [
+        _config("main", MAIN_NODES),
+        _config("rehearsal", [{"name": "r-1"}, {"name": "r-2"}]),
+    ]
+    findings = guard.check_nodes(configs).findings
+    assert "stack rehearsal declares 2 nodes; at most 1 are approved" in findings
+    assert any("declare 5 nodes; at most 4" in item for item in findings)
+
+
+def test_check_nodes_rejects_per_stack_overflow() -> None:
+    """Negative: four main nodes exceed the main stack's limit of three."""
+    nodes = [*MAIN_NODES, {"name": "main-4"}]
+    configs = [_config("main", nodes), _config("rehearsal", [{"name": "r-1"}])]
+    findings = guard.check_nodes(configs).findings
+    assert findings[0] == "stack main declares 4 nodes; at most 3 are approved"
+    assert any("declare 5 nodes" in item for item in findings)
+
+
+def test_check_nodes_requires_each_committed_stack_once() -> None:
+    """Negative: a missing, repeated or unknown stack file is a finding."""
+    main = _config("main", MAIN_NODES)
+    findings = guard.check_nodes([main, main]).findings
+    assert "stack main must be given exactly once" in findings
+    assert "stack rehearsal must be given exactly once" in findings
+    other = _config("staging", [{"name": "s-1"}])
+    findings = guard.check_nodes([main, other]).findings
+    assert "stack staging is not a committed stack" in findings
+
+
+def test_check_nodes_rejects_one_server_imported_twice() -> None:
+    """Negative: two nodes adopting the same instance id are refused."""
+    rehearsal = _config("rehearsal", [{"name": "r-1", "importId": "100200300"}])
+    findings = guard.check_nodes([_config("main", MAIN_NODES), rehearsal]).findings
     assert findings == (
-        "urn:pulumi:spike::p::contabo:index/instance:Instance::vm "
-        f"lacks ignoreChanges for {missing}",
+        "rehearsal/r-1 imports instance 100200300 already imported by main/main-1",
     )
 
 
-def test_check_preview_rejects_reinstall_property_changes() -> None:
-    """Changes to userData, imageId, rootPassword or sshKeys are refused."""
+def test_committed_stack_files_respect_the_node_cap() -> None:
+    """FR-1: the committed stack files declare at most four nodes in total."""
+    configs = stack.load_stack_configs(ROOT)
+    assert [len(config.nodes) for config in configs.values()] == [3, 1]
+    assert guard.check_nodes(list(configs.values())).ok
+    for config in configs.values():
+        assert guard.check_firewall(guard.firewall_spec(config)).ok
+
+
+# ---------------------------------------------------------------- placeholders
+
+
+def test_unset_import_fires_only_for_up() -> None:
+    """Negative: the import placeholder blocks up, never a preview."""
+    nodes = [{"name": "main-1", "importId": "REPLACE_WITH_BENCHMARK_INSTANCE_ID"}]
+    config = _config("main", nodes)
+    assert guard.check_unset_import(config, "preview").ok
+    findings = guard.check_unset_import(config, "up").findings
+    assert findings == (
+        "stack main node main-1 importId is still "
+        "REPLACE_WITH_BENCHMARK_INSTANCE_ID; set the instance id found by discover",
+    )
+    assert guard.check_unset_import(_config("main", MAIN_NODES), "up").ok
+
+
+def test_unset_product_fires_only_for_up() -> None:
+    """Negative: the product placeholder blocks up, never a preview."""
+    config = _config("main", MAIN_NODES, product="REPLACE_WITH_PRODUCT")
+    assert guard.check_unset_product(config, "preview").ok
+    assert "productId is still" in guard.check_unset_product(config, "up").findings[0]
+    assert guard.check_unset_product(_config("main", MAIN_NODES), "up").ok
+
+
+def test_committed_main_stack_refuses_up_until_import_is_set() -> None:
+    """The committed main stack carries the benchmark import placeholder."""
+    configs = stack.load_stack_configs(ROOT)
+    main = configs["main"]
+    assert main.nodes[0].import_id == "REPLACE_WITH_BENCHMARK_INSTANCE_ID"
+    assert not guard.check_unset_import(main, "up").ok
+    assert guard.check_unset_import(main, "preview").ok
+    assert guard.check_unset_import(configs["rehearsal"], "up").ok
+
+
+# ----------------------------------------------------------------------- preview
+
+
+def test_check_preview_passes_for_protected_resources() -> None:
+    """Guarded instance and firewall steps pass; junk and other types are skipped."""
+    other = {"op": "delete", "oldState": {"type": "pulumi:pulumi:Stack"}}
+    steps = [_instance_step(), _firewall_step(), "junk", other, {"op": "create"}]
+    assert guard.check_preview({"steps": steps}).ok
+
+
+DESTRUCTIVE = sorted(guard.DESTRUCTIVE_OPS)
+
+
+@pytest.mark.parametrize("op", DESTRUCTIVE)
+@pytest.mark.parametrize("factory", [_instance_step, _firewall_step])
+def test_check_preview_refuses_destructive_ops(op: str, factory: Any) -> None:
+    """Negative: delete, replace and their variants are refused, no override."""
+    findings = guard.check_preview({"steps": [factory(op=op)]}).findings
+    assert len(findings) == 1
+    assert f"plans {op}; deleting, replacing or forgetting" in findings[0]
+
+
+def test_check_preview_uses_old_state_for_deletes() -> None:
+    """A delete step without newState is still identified and refused."""
+    step = {"op": "delete", "oldState": {"type": INSTANCE_TYPE, "urn": "urn:old"}}
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        "urn:old plans delete; deleting, replacing or forgetting a Contabo "
+        "Instance is refused (destroy can return HTTP 422 and a cancellation "
+        "cannot be undone)",
+    )
+
+
+@pytest.mark.parametrize("prop", FOUR)
+@pytest.mark.parametrize("key", ["diffReasons", "replaceReasons", "diffs"])
+def test_check_preview_refuses_reinstall_properties_on_update(
+    prop: str, key: str
+) -> None:
+    """Negative (S2a): every reinstall property is refused on a plain update."""
+    step = _instance_step(op="update")
+    step[key] = [prop]
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        f"{INSTANCE_URN} update changes {prop}; Contabo reinstalls the server "
+        "and wipes its disk",
+    )
+
+
+def test_check_preview_reads_detailed_diff_and_snake_case() -> None:
+    """Nested and snake_case paths map to their top-level property."""
     step = _instance_step(
         op="update",
         urn=None,
         diffReasons=["user_data", "unrelated"],
         replaceReasons="not-a-list",
-        detailedDiff={"sshKeys[0]": {}, "rootPassword.value": {}},
+        detailedDiff={"sshKeys[0]": {}, "root_password.value": {}},
     )
     step["newState"]["urn"] = "urn:state"
     findings = guard.check_preview({"steps": [step]}).findings
     assert findings == (
-        "urn:state changes userData, rootPassword, sshKeys; Contabo reinstalls "
-        "the server and wipes its disk",
+        "urn:state update changes userData, rootPassword, sshKeys; Contabo "
+        "reinstalls the server and wipes its disk",
+    )
+
+
+@pytest.mark.parametrize("option", ["protect", "retainOnDelete"])
+@pytest.mark.parametrize("factory", [_instance_step, _firewall_step])
+def test_check_preview_requires_protect_and_retain(option: str, factory: Any) -> None:
+    """Negative: a protected type without protect or retainOnDelete fails."""
+    step = factory()
+    step["newState"][option] = False
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (f"{step['urn']} lacks {option}=True",)
+
+
+@pytest.mark.parametrize(
+    "ignored",
+    [
+        None,
+        "userData",
+        ["userData", "imageId"],
+        [*FOUR, "displayName"],
+        ["userData[0]", "imageId", "rootPassword", "sshKeys"],
+        ["user_data", "imageId", "rootPassword", "sshKeys"],
+    ],
+)
+def test_check_preview_requires_exact_ignore_changes(ignored: object) -> None:
+    """Negative: ignoreChanges must be exactly the four whole property names."""
+    step = _instance_step()
+    step["newState"]["ignoreChanges"] = ignored
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert len(findings) == 1
+    assert "ignoreChanges is" in findings[0]
+    assert "it must be exactly" in findings[0]
+
+
+def test_check_preview_accepts_ignore_changes_in_any_order() -> None:
+    """Order does not matter for the exact comparison."""
+    step = _instance_step()
+    step["newState"]["ignoreChanges"] = list(reversed(FOUR))
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_check_preview_requires_new_state_for_kept_resources() -> None:
+    """Negative: options cannot be verified without newState."""
+    step = {"op": "read", "urn": "urn:r", "oldState": {"type": FIREWALL_TYPE}}
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert findings == (
+        "urn:r has no newState; its resource options cannot be verified",
     )
 
 
@@ -501,6 +794,53 @@ def test_changed_properties_ignores_non_mapping_detailed_diff() -> None:
     assert guard.changed_properties({"detailedDiff": ["imageId"]}) == set()
 
 
+# ------------------------------------------------------------------- create cap
+
+
+def test_check_creates_allows_declared_creates_and_imports() -> None:
+    """Creates for non-imported nodes and an import for the imported node pass."""
+    steps = [
+        _instance_step("main-1", op="import"),
+        _instance_step("main-2", op="create"),
+        _instance_step("main-3", op="create"),
+        _firewall_step(op="create"),
+        "junk",
+    ]
+    assert guard.check_creates({"steps": steps}, _config("main", MAIN_NODES)).ok
+
+
+def test_check_creates_refuses_create_in_place_of_import() -> None:
+    """Negative (FR-4): ordering a server for a node that imports is refused."""
+    steps = [_instance_step("main-1", op="create")]
+    findings = guard.check_creates({"steps": steps}, _config("main", MAIN_NODES))
+    assert findings.findings == (
+        f"{INSTANCE_URN} would order a new server instead of importing "
+        "instance 100200300",
+    )
+
+
+def test_check_creates_caps_creates_at_declared_nodes() -> None:
+    """Negative: more creates than declared non-imported nodes are refused."""
+    steps = [
+        _instance_step("main-2", op="create"),
+        _instance_step("main-3", op="create"),
+        _instance_step("main-9", op="create"),
+    ]
+    findings = guard.check_creates({"steps": steps}, _config("main", MAIN_NODES))
+    assert findings.findings == (
+        f"{URN_PREFIX}{INSTANCE_TYPE}::main-9 is not a declared node of stack main",
+        "the preview creates 3 instances but stack main declares only 2 nodes "
+        "without an import",
+    )
+
+
+def test_check_creates_counts_placeholder_imports_as_creates() -> None:
+    """A placeholder import is not an import: its preview create is allowed."""
+    nodes = [{"name": "main-1", "importId": "REPLACE_WITH_BENCHMARK_INSTANCE_ID"}]
+    steps = [_instance_step("main-1", op="create")]
+    assert guard.check_creates({"steps": steps}, _config("main", nodes)).ok
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -520,7 +860,7 @@ def test_main_pin_ok_and_findings(
     record = _write(tmp_path, "record.md", _record())
     argv = ["pin", "--pulumi-yaml", str(pulumi_yaml), "--record", str(record)]
     assert guard.main(argv) == guard.EXIT_OK
-    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert json.loads(capsys.readouterr().out)[0]["ok"] is True
     record.write_text(_record(version="0.1.43"), encoding="utf-8")
     assert guard.main(argv) == guard.EXIT_FINDINGS
 
@@ -536,7 +876,6 @@ def test_main_sign_writes_record(tmp_path: Path) -> None:
     assert guard.main(["pin", *files]) == guard.EXIT_OK
     signed = record.read_text(encoding="utf-8")
     assert f'content_sha256: "{guard.content_sha256("0.1.44", BODY)}"' in signed
-    # Bumping the pin and the front-matter version without re-signing fails.
     pulumi_yaml.write_text(PULUMI_YAML.replace("0.1.44", "0.1.45"), encoding="utf-8")
     record.write_text(
         signed.replace('provider_version: "0.1.44"', 'provider_version: "0.1.45"'),
@@ -545,12 +884,20 @@ def test_main_sign_writes_record(tmp_path: Path) -> None:
     assert guard.main(["pin", *files]) == guard.EXIT_FINDINGS
 
 
-def test_main_firewall_product_and_preview(tmp_path: Path) -> None:
-    """The JSON-reading commands map findings to exit code 1."""
+def test_main_firewall_and_product(tmp_path: Path) -> None:
+    """The firewall and product commands map findings to exit code 1."""
     firewall = _write(tmp_path, "fw.json", _firewall({"src_cidr": {"ipv4": []}}))
     assert guard.main(["firewall", "--input", str(firewall)]) == guard.EXIT_FINDINGS
     open_fw = _write(tmp_path, "open.json", _firewall({"srcCidr": {"ipv4": "0/0"}}))
     assert guard.main(["firewall", "--input", str(open_fw)]) == guard.EXIT_FINDINGS
+    allowed = ["firewall", "--input", str(open_fw), "--allow-open-cidr"]
+    assert guard.main(allowed) == guard.EXIT_FINDINGS  # "0/0" is not 0.0.0.0/0
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
+    assert guard.main(["firewall", "--stack-config", str(config)]) == guard.EXIT_OK
+    empty = _write(tmp_path, "Pulumi.x.yaml", _stack_yaml(MAIN_NODES, sources=[]))
+    assert guard.main(["firewall", "--stack-config", str(empty)]) == (
+        guard.EXIT_FINDINGS
+    )
     desired = _write(tmp_path, "desired.json", {"productId": "V92"})
     live = _write(
         tmp_path, "live.json", {"data": [{"instanceId": 7, "productId": "V91"}]}
@@ -558,21 +905,65 @@ def test_main_firewall_product_and_preview(tmp_path: Path) -> None:
     product = ["product", "--desired", str(desired), "--live", str(live)]
     assert guard.main(product) == guard.EXIT_FINDINGS
     assert guard.main([*product, "--instance-id", "7"]) == guard.EXIT_FINDINGS
-    preview = _write(tmp_path, "preview.json", {"steps": [_instance_step(op="delete")]})
-    argv = ["preview", "--input", str(preview)]
+
+
+def test_main_preview_nodes_and_unset(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """preview, nodes and unset run every result and exit 1 on any finding."""
+    main = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
+    rehearsal = _write(
+        tmp_path, "Pulumi.rehearsal.yaml", _stack_yaml([{"name": "r-1"}])
+    )
+    good = _write(tmp_path, "good.json", {"steps": [_instance_step(op="import")]})
+    argv = ["preview", "--input", str(good), "--stack-config", str(main)]
+    assert guard.main(argv) == guard.EXIT_OK
+    checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
+    assert checks == ["preview", "creates"]
+    bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
+    argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
-    assert guard.main([*argv, "--ack-manual-cancel"]) == guard.EXIT_OK
+    nodes = ["nodes", "--stack-config", str(main), "--stack-config", str(rehearsal)]
+    assert guard.main(nodes) == guard.EXIT_OK
+    assert guard.main(["nodes", "--stack-config", str(main)]) == guard.EXIT_FINDINGS
+    unset = ["unset", "--stack-config", str(main), "--operation"]
+    assert guard.main([*unset, "up"]) == guard.EXIT_OK
+    placeholder = _write(
+        tmp_path,
+        "Pulumi.p.yaml",
+        _stack_yaml([{"name": "a", "importId": "REPLACE_WITH_X"}]),
+    )
+    unset = ["unset", "--stack-config", str(placeholder), "--operation"]
+    assert guard.main([*unset, "preview"]) == guard.EXIT_OK
+    assert guard.main([*unset, "up"]) == guard.EXIT_FINDINGS
+
+
+def test_guard_has_no_override_flag(tmp_path: Path) -> None:
+    """S2a: the removed manual-cancel acknowledgement is rejected by argparse."""
+    flag = "--ack-" + "manual-cancel"
+    preview = _write(tmp_path, "p.json", {"steps": []})
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
+    argv = ["preview", "--input", str(preview), "--stack-config", str(config), flag]
+    with pytest.raises(SystemExit) as raised:
+        guard.main(argv)
+    assert raised.value.code == 2
+    for path in (ROOT / "scripts").glob("contabo_*.py"):
+        text = path.read_text(encoding="utf-8")
+        assert "ack_" + "manual_cancel" not in text
+        assert flag not in text
 
 
 def test_main_input_errors_exit_3(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Missing, non-UTF-8 and non-JSON inputs exit 3 without a traceback."""
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
     missing = tmp_path / "missing.json"
-    assert guard.main(["preview", "--input", str(missing)]) == guard.EXIT_INPUT
+    preview = ["preview", "--stack-config", str(config), "--input"]
+    assert guard.main([*preview, str(missing)]) == guard.EXIT_INPUT
     binary = tmp_path / "binary.json"
     binary.write_bytes(b"\xff\xfe")
-    assert guard.main(["preview", "--input", str(binary)]) == guard.EXIT_INPUT
+    assert guard.main([*preview, str(binary)]) == guard.EXIT_INPUT
     broken = _write(tmp_path, "broken.json", "{")
     assert guard.main(["firewall", "--input", str(broken)]) == guard.EXIT_INPUT
     assert "contabo guard input error" in capsys.readouterr().err
@@ -580,9 +971,8 @@ def test_main_input_errors_exit_3(
 
 def test_repository_pin_and_record_are_signable(tmp_path: Path) -> None:
     """A copy of the record signs for the current pin and pin accepts it."""
-    root = Path(__file__).resolve().parents[2]
-    pulumi_yaml = root / "spikes" / "contabo-provider" / "Pulumi.yaml"
-    record = root / "docs" / "spikes" / "contabo-provider.md"
+    pulumi_yaml = stack.project_dir(ROOT) / "Pulumi.yaml"
+    record = ROOT / stack.RECORD_PATH
     pinned = guard.read_pinned_version(pulumi_yaml.read_text(encoding="utf-8"))
     copy = _write(tmp_path, "record.md", record.read_text(encoding="utf-8"))
     files = ["--pulumi-yaml", str(pulumi_yaml), "--record", str(copy)]
@@ -658,15 +1048,11 @@ def test_repository_pin_matches_committed_record() -> None:
     ``content_sha256``), so the unsigned pre-review record stays green here,
     while a bumped copy of ``Pulumi.yaml`` always fails the guard.
     """
-    root = Path(__file__).resolve().parents[2]
-    pulumi_text = (root / "spikes" / "contabo-provider" / "Pulumi.yaml").read_text(
-        encoding="utf-8"
-    )
-    record_text = (root / "docs" / "spikes" / "contabo-provider.md").read_text(
-        encoding="utf-8"
-    )
+    pulumi_text = (stack.project_dir(ROOT) / "Pulumi.yaml").read_text(encoding="utf-8")
+    record_text = (ROOT / stack.RECORD_PATH).read_text(encoding="utf-8")
     _front_text, front, _body = guard.split_record(record_text)
     pinned = guard.read_pinned_version(pulumi_text)
+    assert pinned == "0.1.44"
     assert front["provider_version"] == pinned
     result = guard.check_pin(pulumi_text, record_text)
     if front["content_sha256"]:
