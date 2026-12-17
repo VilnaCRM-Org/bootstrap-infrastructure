@@ -1,0 +1,20 @@
+# Project of the root Application. It may only manage AppProjects and
+# ApplicationSets in argocd, so the root cannot deploy workloads.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-root
+  namespace: argocd
+spec:
+  description: Root app-of-apps (platform/root)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: ApplicationSet

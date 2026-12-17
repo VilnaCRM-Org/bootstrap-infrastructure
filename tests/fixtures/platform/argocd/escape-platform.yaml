@@ -1,0 +1,22 @@
+# Negative case (b): an Application in the real add-on project addon-argocd
+# that targets kube-system. addon-argocd allows only namespace argocd, so
+# Argo CD must reject it with InvalidSpecError naming the project.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-escape-addon
+  namespace: argocd
+spec:
+  project: addon-argocd
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/escape
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

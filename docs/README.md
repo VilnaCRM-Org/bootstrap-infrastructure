@@ -17,6 +17,7 @@ We follow a docs-as-code workflow: every guide lives alongside the source and ev
 - [Security Baseline](#security-baseline)
 - [Project Structure](#project-structure)
 - [Testing and Validation](#testing-and-validation)
+- [Kubernetes Platform](#kubernetes-platform)
 - [SRE Operations](#sre-operations)
 - [Detailed Test Matrix](#detailed-test-matrix)
 - [Repository Synchronization](#repository-synchronization)
@@ -261,6 +262,14 @@ Continuous integration runs automatically on every pull request. You can also va
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
 - GitHub Actions mirrors `make ci-pr` through the `Pulumi Local Test Battery` workflow, while mutation remains isolated in `pulumi-mutation.yml`.
 - `Security Scans` exposes its focused Make entrypoints as dedicated CI checks.
+
+## Kubernetes Platform
+
+- [Platform versions](platform-versions.md) describes `platform/versions.yaml`,
+  the pin rules and `make test-platform-versions`.
+- [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
+  app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
+  `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
 
 ## SRE Operations
 

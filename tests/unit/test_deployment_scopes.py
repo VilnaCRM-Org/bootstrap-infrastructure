@@ -477,6 +477,9 @@ def test_security_classification_is_independent() -> None:
     for path in ("scripts/record_dependabot_exception.py", ".github/CODEOWNERS"):
         assert paths_touch_governance([path])
         assert select(path).stacks == ()
+    # The platform tree is review-gated but still selects no AWS stack.
+    assert paths_touch_governance(["platform/projects/addon-argocd.yaml"])
+    assert select("platform/projects/addon-argocd.yaml").stacks == ()
     # Shared runtime can affect governance even outside the security globs.
     assert not paths_touch_governance(["pulumi/infra/utils/tags.py"])
     assert select("pulumi/infra/utils/tags.py").stacks == ALL

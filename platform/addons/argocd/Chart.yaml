@@ -1,0 +1,11 @@
+apiVersion: v2
+name: argocd
+description: Argo CD in core mode (strategy 3.3). Umbrella over the vendored upstream argo-cd chart pinned in platform/versions.yaml.
+type: application
+version: 10.20.2
+annotations:
+  vilnacrm.io/upstream-sha256: 67c1729c61908040c1b17807e21c239e587b5b274b610eb46c89ec0475f512ce
+dependencies:
+  - name: argo-cd
+    version: 10.20.2
+    repository: https://argoproj.github.io/argo-helm

@@ -1,0 +1,8 @@
+# test values for Argo CD core. Strategy 3.3: 1 replica per component.
+argo-cd:
+  controller:
+    replicas: 1
+  repoServer:
+    replicas: 1
+  applicationSet:
+    replicas: 1

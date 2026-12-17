@@ -132,3 +132,11 @@ def test_every_owned_line_owner_is_kravalg() -> None:
         assert [owner.lower() for owner in owners] == [SOLE_APPROVER.lower()], (
             f"line {glob!r} has owners {owners!r}, expected only {SOLE_APPROVER}"
         )
+
+
+def test_platform_tree_is_owned_by_kravalg() -> None:
+    """SEC-1: the Argo CD platform tree is gated by the sole approver."""
+    assert "/platform/" in governance_paths.GOVERNANCE_PATH_GLOBS
+    for path in ("platform/versions.yaml", "platform/projects/addon-argocd.yaml"):
+        assert _resolve_owner(path) == SOLE_APPROVER
+        assert governance_paths.paths_touch_governance([path])
