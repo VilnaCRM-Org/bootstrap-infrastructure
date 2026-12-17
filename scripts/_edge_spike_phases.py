@@ -22,6 +22,7 @@ from _edge_spike_cluster import (
     apply_manifest,
     delete_manifest,
     edge_deployment,
+    edge_host_ports,
     edge_service,
     netpol_controller_state,
     node_address,
@@ -129,7 +130,9 @@ SWITCH_SHAPES = {
     CLUSTERIP: ExpectedShape("ClusterIP", None, svclb=False),
     LOADBALANCER: ExpectedShape("LoadBalancer", "Cluster", svclb=True),
     "edge-lb-local": ExpectedShape("LoadBalancer", "Local", svclb=True),
-    "edge-hostport": ExpectedShape("ClusterIP", None, svclb=False),
+    "edge-hostport": ExpectedShape(
+        "ClusterIP", None, svclb=False, host_ports=frozenset({80, 443})
+    ),
 }
 LISTENER_ERRORS = {
     "Accepted": "False",
@@ -757,6 +760,7 @@ def observe_shape(h: Harness, rollout_ok: bool) -> ExposureShape:
         total,
         rollout_ok,
         pending_edge_pods(h),
+        edge_host_ports(h),
     )
 
 

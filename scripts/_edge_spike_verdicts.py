@@ -367,6 +367,7 @@ class ExposureShape:
     svclb_total: int
     rollout_ok: bool
     pending: int
+    host_ports: tuple[int, ...] = ()
 
     def describe(self) -> str:
         """Evidence text."""
@@ -374,8 +375,14 @@ class ExposureShape:
         return (
             f"Service {self.service_type} externalTrafficPolicy "
             f"{self.traffic_policy}, svclb {self.svclb_ready}/{self.svclb_total} "
-            f"ready, edge rollout {rollout}, {self.pending} pending edge pods"
+            f"ready, edge rollout {rollout}, {self.pending} pending edge pods, "
+            f"hostPorts {describe_ports(self.host_ports)}"
         )
+
+
+def describe_ports(ports: Iterable[int]) -> str:
+    """Comma-separated sorted ports, or ``none``."""
+    return ",".join(str(port) for port in sorted(ports)) or "none"
 
 
 @dataclass(frozen=True)
@@ -385,6 +392,7 @@ class ExpectedShape:
     service_type: str
     traffic_policy: str | None
     svclb: bool
+    host_ports: frozenset[int] = frozenset()
 
 
 def _service_problems(shape: ExposureShape, expected: ExpectedShape) -> list[str]:
@@ -407,6 +415,8 @@ def _svclb_problems(shape: ExposureShape, expected: ExpectedShape) -> list[str]:
 def shape_problems(shape: ExposureShape, expected: ExpectedShape) -> list[str]:
     """Differences between the observed and the expected switch state."""
     problems = _service_problems(shape, expected) + _svclb_problems(shape, expected)
+    if frozenset(shape.host_ports) != expected.host_ports:
+        problems.append(f"hostPorts {describe_ports(shape.host_ports)}")
     if not shape.rollout_ok:
         problems.append("edge rollout incomplete")
     if shape.pending:

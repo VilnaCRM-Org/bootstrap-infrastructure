@@ -34,7 +34,7 @@ run); this page does not claim any verified outcome.
 | H9 | yes | Gateway Service as ClusterIP gives no answer on the node address | S4.10, S3.1 |
 | H10 | no | `hostPort` and ServiceLB `externalTrafficPolicy: Local` switches | S4.10 |
 | H11 | no | Two proxy replicas plus a PDB survive a rolling restart | S3.1, S19.6 |
-| H12 | no | TLS Secret rotation without restart; whether a malformed Secret keeps the old certificate and is reported by a listener condition | S16.6, S3.2 |
+| H12 | no | TLS Secret rotation without restart; a malformed Secret: the listener reports ResolvedRefs=False and the Gateway condition reports the error; whether the previous certificate keeps serving is recorded (finding when it is dropped) | S16.6, S3.2 |
 | H13 | no | Backend NetworkPolicy admits only the `edge` namespace | S16.5 |
 
 The edge verdict looks only at the blocking criteria (H2, H3, H4, H5a, H6,

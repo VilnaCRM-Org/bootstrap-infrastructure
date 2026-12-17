@@ -464,9 +464,10 @@ def test_switches_are_isolated_through_clusterip_and_wait_for_svclb(h, sim, stat
     assert result["H10"].status == PASS, result["H10"].evidence
     assert "svclb 0/0 ready" in lines["hostPort"]
     assert "Service ClusterIP" in lines["hostPort"]
-    assert "0 pending edge pods" in lines["hostPort"]
+    assert "0 pending edge pods, hostPorts 80,443" in lines["hostPort"]
     local = lines["ServiceLB externalTrafficPolicy Local"]
     assert "externalTrafficPolicy Local, svclb 1/1 ready" in local
+    assert local.endswith("hostPorts none)")
     patched = [
         json.loads(argv[argv.index("-p") + 1])["spec"]["infrastructure"][
             "parametersRef"
@@ -495,6 +496,20 @@ def test_switch_with_lingering_svclb_is_inconclusive_not_probed(h, sim, state):
     assert "switch not in effect: 1 svclb pods present" in lines["hostPort"]
     assert "1 pending edge pods" in lines["hostPort"]
     assert result["H9"].status == PASS  # closed state was measured before LB
+
+
+def test_hostport_switch_without_host_ports_is_inconclusive(h, sim, state):
+    pod = {"metadata": {"uid": "u1"}, "status": {"phase": "Running"}}
+    sim.overrides.append(
+        (
+            lambda argv: "pods" in argv and "edge" in argv,
+            ok(json.dumps({"items": [pod]})),
+        )
+    )
+    result = phases.phase_exposure(h, state)
+    lines = h10_lines(result)
+    assert "switch not in effect: hostPorts none" in lines["hostPort"]
+    assert result["H10"].status == INCONCLUSIVE
 
 
 def test_h9_with_a_wrong_service_type_is_inconclusive(h, sim, state):

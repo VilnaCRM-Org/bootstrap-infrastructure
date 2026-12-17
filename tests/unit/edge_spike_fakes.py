@@ -40,6 +40,7 @@ CHARTS = {"crds_chart": b"crds-chart", "chart": b"chart"}
 K3D_BINARY = b"k3d-binary"
 KUBECTL_VERSION = "v1.32.13"
 HELM_VERSION = "v4.3.3+g0123456"
+WHOAMI_IMAGE = "docker.io/traefik/whoami:v1.12.0"
 LB_PARAMS = {"edge-loadbalancer", "edge-lb-local"}
 Response = tuple[int, str, str]
 Handler = Callable[[list[str], str | None], Response]
@@ -402,8 +403,12 @@ class ClusterSim:
 
     def edge_pods(self) -> Any:
         phase = "Pending" if self.hostport_pending() else "Running"
+        ports: list[dict[str, int]] = [{"containerPort": 80}, {"containerPort": 443}]
+        if self.params == "edge-hostport":
+            ports = [{**port, "hostPort": port["containerPort"]} for port in ports]
         pod = {
             "metadata": {"uid": "u1"},
+            "spec": {"containers": [{"name": "agentgateway", "ports": ports}]},
             "status": {"phase": phase, "containerStatuses": [{"restartCount": 0}]},
         }
         return {"items": [pod]}
@@ -418,13 +423,7 @@ class ClusterSim:
             node = {"metadata": {"annotations": {}}, "status": {"addresses": [address]}}
             return {"items": [node]}
         if resource == "pods" and "-A" in rest:
-            status = {
-                "image": "docker.io/traefik/whoami:v1.12.0",
-                "imageID": "sha256:abc",
-            }
-            return {
-                "items": [{"status": {"containerStatuses": [status]}}, {"status": {}}]
-            }
+            return all_pods()
         if resource == "pods":
             return self.edge_pods()
         if resource == "deployment":
@@ -537,6 +536,14 @@ class ClusterSim:
         if path.startswith("/assets/app."):
             return http("console.log(1)")
         return http("missing", 404)
+
+
+def all_pods() -> dict[str, Any]:
+    """``kubectl get pods -A``: containerd may report a bare image ID as image."""
+    spec = {"containers": [{"name": "whoami", "image": WHOAMI_IMAGE}]}
+    status = {"name": "whoami", "image": "sha256:0123", "imageID": "sha256:abc"}
+    pod = {"spec": spec, "status": {"containerStatuses": [status]}}
+    return {"items": [pod, {"status": {}}]}
 
 
 def crd_document(backend_properties: dict[str, Any]) -> dict[str, Any]:

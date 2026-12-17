@@ -88,6 +88,28 @@ def test_pinned_kubectl_helm_and_k3d_argv_are_accepted():
     assert helm_argv(TARGET)[3:5] == ["--kube-context", CONTEXT_NAME]
 
 
+def test_every_harness_subcommand_and_short_flag_form_is_accepted():
+    for args in (
+        ("apply", "--server-side", "--force-conflicts", "-f", "-"),
+        ("delete", "--ignore-not-found", "--wait=true", "-f", "-"),
+        ("-n", "edge", "get", "pods", "-l", "a=b", "-o", "json"),
+        ("get", "pods", "-A", "-o", "json"),
+        ("-n", "apps", "patch", "rollout", "apps", "--type=json", "-p", "[]"),
+        ("-n", "edge", "rollout", "restart", "deployment/edge"),
+        ("-n", "edge", "wait", "--for=condition=Programmed", "gateway/edge"),
+        ("version", "--client", "-o", "json"),
+        ("-n", "other", "exec", "probe", "--", "sh", "-c", "curl -s x"),
+        ("-n", "other", "exec", "probe", "--", "curl", "-shttps://x", "-Ax"),
+    ):
+        validate_argv(kubectl_argv(TARGET, *args), TARGET)
+    for args in (
+        ("version", "--short"),
+        ("pull", "oci://x/y", "--version", "1", "--destination", "/d"),
+        ("upgrade", "--install", "r", "c.tgz", "--namespace", "n", "--wait"),
+    ):
+        validate_argv(helm_argv(TARGET, *args), TARGET)
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
@@ -155,9 +177,9 @@ def test_pinned_kubectl_helm_and_k3d_argv_are_accepted():
         ([*KUBECTL, "get", "--token=abc"], "may not override"),
         ([*KUBECTL, "get", "--as", "system:admin"], "may not override"),
         ([*KUBECTL, "get", "--as=system:admin"], "may not override"),
-        ([*HELM, "list", "--kube-context=prod"], "may not override"),
-        ([*HELM, "list", "--kube-apiserver", "https://x"], "may not override"),
-        ([*HELM, "list", "--kube-token=x"], "may not override"),
+        ([*HELM, "upgrade", "--kube-context=prod"], "may not override"),
+        ([*HELM, "upgrade", "--kube-apiserver", "https://x"], "may not override"),
+        ([*HELM, "upgrade", "--kube-token=x"], "may not override"),
         ([*KUBECTL, "get", "--as-group", "system:masters"], "may not override"),
         ([*KUBECTL, "get", "--insecure-skip-tls-verify"], "may not override"),
         # H.2: k3d delete/kubeconfig are exact; create refuses wider flags
@@ -172,6 +194,28 @@ def test_pinned_kubectl_helm_and_k3d_argv_are_accepted():
         ([*CREATE[:4], *CREATE[6:]], "must pin --api-port 127.0.0.1:random"),
         ([*CREATE[:5], "0.0.0.0:6550", *CREATE[6:]], "must pin --api-port"),
         ([*CREATE, "--api-port", "0.0.0.0:6550"], "must pin --api-port"),
+        # glued short flags cannot smuggle -s/--server past the override check
+        ([*KUBECTL, "get", "-shttps://x"], "refuses short flags"),
+        ([*KUBECTL, "get", "pods", "-Ashttps://x"], "refuses short flags"),
+        ([*KUBECTL, "-n", "edge", "get", "-oyaml"], "refuses short flags"),
+        ([*KUBECTL, "get", "-v=9"], "refuses short flags"),
+        ([*HELM, "pull", "-n", "x"], "refuses short flags"),
+        # only the subcommands the harness calls
+        ([*KUBECTL, "cp", "a", "b"], "subcommand not allowed: 'cp'"),
+        ([*KUBECTL, "proxy"], "subcommand not allowed: 'proxy'"),
+        ([*KUBECTL, "-n", "edge", "port-forward", "svc/x", "1:1"], "'port-forward'"),
+        ([*KUBECTL, "config", "view"], "subcommand not allowed: 'config'"),
+        ([*KUBECTL, "plugin", "list"], "subcommand not allowed: 'plugin'"),
+        ([*KUBECTL, "edge-spike-unknown"], "subcommand not allowed"),
+        ([*KUBECTL, "-n", "edge"], "subcommand not allowed: ''"),
+        (KUBECTL, "subcommand not allowed: ''"),
+        ([*HELM, "list"], "helm subcommand not allowed: 'list'"),
+        ([*HELM, "plugin", "install", "x"], "subcommand not allowed: 'plugin'"),
+        ([*HELM, "registry", "login"], "subcommand not allowed: 'registry'"),
+        # `--` is a passthrough only for exec
+        ([*KUBECTL, "get", "--", "--server", "https://x"], "may not override"),
+        ([*KUBECTL, "get", "pods", "--", "-shttps://x"], "refuses short flags"),
+        ([*KUBECTL, "--", "proxy"], "subcommand not allowed: '--'"),
     ],
 )
 def test_refused_argv(argv, message):
@@ -570,11 +614,42 @@ def test_discovery_helpers_and_failures(tmp_path):
         cluster.edge_address(h)
 
 
+def test_image_digests_are_keyed_by_the_pod_spec_image_not_a_bare_id(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    pods = {
+        "items": [
+            {
+                "spec": {
+                    "containers": [
+                        {"name": "a", "image": "docker.io/x/a:v1"},
+                        {"name": "b", "image": "docker.io/x/b:v2"},
+                    ]
+                },
+                "status": {
+                    "containerStatuses": [
+                        {"name": "a", "image": "sha256:1111", "imageID": "sha256:aa"},
+                        {"name": "b", "image": "docker.io/x/b:v2"},
+                        {"name": "gone", "image": "sha256:2222", "imageID": "x"},
+                    ]
+                },
+            }
+        ]
+    }
+    sim.overrides.append((has("pods", "-A"), ok(json.dumps(pods))))
+    digests = cluster.image_digests(h)
+    assert digests == {"docker.io/x/a:v1": "sha256:aa", "docker.io/x/b:v2": ""}
+    assert not any(key.startswith("sha256:") for key in digests)
+
+
 def test_exposure_helpers_read_svclb_and_pending_pods(tmp_path):
     sim = ClusterSim(shared_certs())
     h = make_harness(FakeRunner(sim), tmp_path)
     assert cluster.svclb_pods(h) == (0, 0)
     assert cluster.pending_edge_pods(h) == 0
+    assert cluster.edge_host_ports(h) == ()
+    sim.params = "edge-hostport"
+    assert cluster.edge_host_ports(h) == (80, 443)
     sim.params = "edge-loadbalancer"
     assert cluster.svclb_pods(h) == (1, 1)
     pods = {"items": [{"status": {}}, {"status": {"conditions": [{"type": "Ready"}]}}]}

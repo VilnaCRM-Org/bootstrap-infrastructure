@@ -371,6 +371,9 @@ def shape(**changes):
 
 LB_LOCAL = ExpectedShape("LoadBalancer", "Local", svclb=True)
 HOSTPORT = ExpectedShape("ClusterIP", None, svclb=False)
+HOSTPORT_SWITCH = ExpectedShape(
+    "ClusterIP", None, svclb=False, host_ports=frozenset({80, 443})
+)
 
 
 def test_shape_problems_compare_service_svclb_and_rollout():
@@ -389,9 +392,23 @@ def test_shape_problems_compare_service_svclb_and_rollout():
     ) == ["Service type LoadBalancer", "edge rollout incomplete", "1 pending edge pods"]
     assert shape().describe() == (
         "Service LoadBalancer externalTrafficPolicy Local, svclb 1/1 ready, "
-        "edge rollout complete, 0 pending edge pods"
+        "edge rollout complete, 0 pending edge pods, hostPorts none"
     )
     assert "edge rollout incomplete" in shape(rollout_ok=False).describe()
+
+
+def test_shape_problems_require_host_ports_only_for_the_hostport_switch():
+    clusterip = {"service_type": "ClusterIP", "traffic_policy": "none"}
+    clusterip.update(svclb_ready=0, svclb_total=0)
+    bound = shape(**clusterip, host_ports=(443, 80))
+    assert shape_problems(bound, HOSTPORT_SWITCH) == []
+    assert bound.describe().endswith("hostPorts 80,443")
+    assert shape_problems(shape(**clusterip), HOSTPORT_SWITCH) == ["hostPorts none"]
+    assert shape_problems(shape(**clusterip, host_ports=(80,)), HOSTPORT_SWITCH) == [
+        "hostPorts 80"
+    ]
+    assert shape_problems(bound, HOSTPORT) == ["hostPorts 80,443"]
+    assert shape_problems(shape(host_ports=(80, 443)), LB_LOCAL) == ["hostPorts 80,443"]
 
 
 def test_switch_results_h10():

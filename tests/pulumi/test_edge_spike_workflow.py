@@ -67,7 +67,11 @@ def test_edge_spike_workflow_keeps_the_hardened_workflow_contract() -> None:
     assert job["timeout-minutes"] == 45
     assert "permissions" not in job
     assert "environment" not in job
-    assert _step("actions/checkout@")["with"]["persist-credentials"] is False
+    checkout = _step("actions/checkout@")["with"]
+    assert checkout["persist-credentials"] is False
+    # the tested tree is the PR head, the same SHA the report records
+    assert checkout["ref"] == "${{ github.event.pull_request.head.sha }}"
+    assert checkout["ref"] == job["env"]["EDGE_SPIKE_COMMIT_SHA"]
     for step in _steps():
         if "uses" in step:
             assert ACTION_SHA_REF.match(step["uses"]), step["uses"]

@@ -22,6 +22,7 @@ from _edge_spike_runner import (  # noqa: E402
     RunInterrupted,
     SignalGuard,
     SubprocessRunner,
+    validate_argv,
 )
 from _edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS  # noqa: E402
 from edge_spike_fakes import (  # noqa: E402
@@ -86,6 +87,7 @@ class World:
 
     def make_runner(self, target):
         assert target.kubeconfig.name == "kubeconfig"
+        self.target = target
         runner = FakeRunner(self.sim)
         self.runners.append(runner)
         return runner
@@ -129,6 +131,18 @@ def test_full_run_passes_writes_report_and_deletes_cluster(tmp_path):
     assert "PRIVATE KEY" not in json.dumps(document) + markdown
     h1 = document["criteria"][0]
     assert h1["findings"] == [] and "kubectl: v1.32.13" in h1["evidence"]
+
+
+def test_every_argv_of_a_full_run_passes_the_runner_allowlist(tmp_path):
+    world = World(tmp_path)
+    world.sim.overrides.append((has("patch", "gateway"), (1, "", "invalid")))
+    run_module.execute(options(tmp_path, replace=True), world.deps)
+    (tmp_path / "second").mkdir()
+    full = World(tmp_path / "second", existing=True)
+    run_module.execute(options(tmp_path / "second", replace=True), full.deps)
+    for each in (world, full):
+        for argv in each.runners[0].argvs():
+            validate_argv(argv, each.target)
 
 
 def test_existing_cluster_without_replace_fails_and_is_not_deleted(tmp_path):
@@ -244,6 +258,44 @@ def test_second_signal_during_teardown_is_ignored(tmp_path):
     assert "cleanup: cluster deleted" in document["criteria"][0]["evidence"]
     assert (tmp_path / "report" / "report.json").is_file()
     assert signal.getsignal(signal.SIGTERM) == previous
+
+
+class LateSignals(NoSignals):
+    """A signal lands while the first ignore() call is still switching."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def ignore(self) -> None:
+        self.calls += 1
+        if self.calls == 1:
+            raise RunInterrupted(signal.SIGTERM)
+        self.ignored = True
+
+
+@pytest.mark.parametrize("fail_install", [False, True])
+def test_signal_before_ignore_takes_effect_still_tears_down_and_reports(
+    tmp_path, fail_install
+):
+    world = World(tmp_path, signals=LateSignals)
+    if fail_install:
+        world.sim.overrides.append((has("upgrade"), (1, "", "chart failed")))
+    document, code = run_module.execute(options(tmp_path), world.deps)
+    assert code == 128 + signal.SIGTERM
+    assert world.k3d_calls()[-1] == ["cluster", "delete"]
+    evidence = document["criteria"][0]["evidence"]
+    assert "cleanup: cluster deleted" in evidence
+    assert "interrupted by signal 15" in " ".join(evidence)
+    assert (tmp_path / "report" / "report.json").is_file()
+
+
+def test_record_interrupt_keeps_the_first_signal():
+    state = run_module.RunState()
+    run_module.record_interrupt(state, RunInterrupted(signal.SIGINT))
+    run_module.record_interrupt(state, RunInterrupted(signal.SIGTERM))
+    assert state.interrupted is not None and state.interrupted.signum == signal.SIGINT
+    assert len(state.errors) == 2
 
 
 def test_teardown_and_report_run_with_signals_ignored(tmp_path):
@@ -372,6 +424,8 @@ def test_cli_run_and_report(tmp_path, capsys):
 
 def fake_git(head, status):
     def git(args):
+        if args[0] == "status":
+            assert args == edge_spike.DIRTY_STATUS
         return head if args[0] == "rev-parse" else status
 
     return git
@@ -406,9 +460,14 @@ def test_run_git_runs_only_git_without_a_shell(monkeypatch):
         return subprocess.CompletedProcess(argv, 0, " M x\n", "")
 
     monkeypatch.setattr(edge_spike.subprocess, "run", fake_run)
-    assert edge_spike.run_git(["status", "--porcelain"]) == " M x\n"
-    assert seen["argv"] == ["git", "status", "--porcelain"]
+    environ = {"PATH": "/bin", "HOME": "/h", "GIT_DIR": "/x", "AWS_PROFILE": "p"}
+    assert edge_spike.run_git(["status", "--porcelain"], environ) == " M x\n"
+    assert seen["argv"] == ["git", "--no-optional-locks", "status", "--porcelain"]
     assert seen["shell"] is False and seen["cwd"] == edge_spike.REPO_ROOT
+    assert seen["env"] == {"PATH": "/bin", "HOME": "/h"}
+    monkeypatch.setenv("GIT_INDEX_FILE", "/tmp/other-index")
+    edge_spike.run_git(["rev-parse", "HEAD"])
+    assert "GIT_INDEX_FILE" not in seen["env"] and "PATH" in seen["env"]
 
     def failing(argv, **kwargs):
         return subprocess.CompletedProcess(argv, 128, "", "not a repo")
@@ -426,6 +485,15 @@ def test_run_git_runs_only_git_without_a_shell(monkeypatch):
 def test_real_git_reports_the_checkout_head():
     head = edge_spike.run_git(["rev-parse", "HEAD"])
     assert head is not None and len(head.strip()) == 40
+    assert edge_spike.run_git(list(edge_spike.DIRTY_STATUS)) is not None
+
+
+def test_dirty_status_ignores_untracked_files_and_non_harness_paths():
+    status = edge_spike.DIRTY_STATUS
+    assert status[:3] == ["status", "--porcelain", "--untracked-files=no"]
+    paths = status[status.index("--") + 1 :]
+    assert "scripts" in paths and "tests/k3d" in paths and "uv.lock" in paths
+    assert ".github/workflows/edge-spike.yml" in paths and "." not in paths
 
 
 def test_cli_uses_default_dependencies_when_none_are_given(tmp_path, monkeypatch):

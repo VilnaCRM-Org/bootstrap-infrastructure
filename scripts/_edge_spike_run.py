@@ -238,6 +238,36 @@ def utc_now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
+def record_interrupt(run: RunState, error: RunInterrupted) -> None:
+    """Keep the first signal for the exit code; log every one."""
+    if run.interrupted is None:
+        run.interrupted = error
+    run.errors.append(str(error))
+
+
+def guarded_drive(
+    h: Harness,
+    options: RunOptions,
+    deps: Dependencies,
+    run: RunState,
+    guard: SignalControl,
+) -> None:
+    """``drive`` whose success path and every handler ignore signals first."""
+    try:
+        drive(h, options, deps, run)
+        guard.ignore()
+    except RunInterrupted as error:
+        guard.ignore()
+        record_interrupt(run, error)
+    except ToolPinMismatch as error:
+        guard.ignore()
+        run.pin_mismatch = True
+        run.errors.append(f"ToolPinMismatch: {error}")
+    except Exception as error:
+        guard.ignore()
+        run.errors.append(f"{type(error).__name__}: {error}")
+
+
 def execute_cluster(
     options: RunOptions,
     deps: Dependencies,
@@ -261,15 +291,11 @@ def execute_cluster(
         cleanup = "not reached"
         try:
             try:
-                drive(h, options, deps, run)
+                guarded_drive(h, options, deps, run, guard)
             except RunInterrupted as error:
-                run.interrupted = error
-                run.errors.append(str(error))
-            except ToolPinMismatch as error:
-                run.pin_mismatch = True
-                run.errors.append(f"ToolPinMismatch: {error}")
-            except Exception as error:
-                run.errors.append(f"{type(error).__name__}: {error}")
+                # a second signal arrived before a handler switched to ignoring
+                guard.ignore()
+                record_interrupt(run, error)
         finally:
             guard.ignore()
             cleanup = teardown(h, run, options.keep_cluster)

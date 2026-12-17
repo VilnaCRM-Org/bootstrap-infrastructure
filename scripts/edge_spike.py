@@ -21,6 +21,7 @@ from typing import Any
 from _edge_spike_pins import HARNESS_ROOT, load_pins, render_all
 from _edge_spike_report import rerender
 from _edge_spike_run import Dependencies, RunOptions, default_dependencies, execute
+from _edge_spike_runner import allowlisted_env
 
 DESCRIPTION = "k3d edge harness for issue #623 (S26.1): render | run | report."
 DEFAULT_REPORT_DIR = Path(".artifacts") / "edge-spike"
@@ -28,19 +29,36 @@ USAGE_ERRORS = (FileNotFoundError, ValueError)  # PinError is a ValueError
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STRICT_TOOLS_ENV = "EDGE_SPIKE_STRICT_TOOLS"
 GitRunner = Callable[[list[str]], str | None]
+# Only harness inputs make a run "dirty"; untracked files never do.
+HARNESS_PATHS = (
+    "scripts",
+    "tests/k3d",
+    "Makefile",
+    "pyproject.toml",
+    "uv.lock",
+    ".github/workflows/edge-spike.yml",
+    "docs/edge-spike.md",
+)
+DIRTY_STATUS = ["status", "--porcelain", "--untracked-files=no", "--", *HARNESS_PATHS]
 
 
-def run_git(args: list[str]) -> str | None:
-    """stdout of one read-only git command in the repository, None on failure."""
+def run_git(args: list[str], environ: Mapping[str, str] | None = None) -> str | None:
+    """stdout of one read-only git command in the repository, None on failure.
+
+    ``--no-optional-locks`` keeps ``git status`` from writing the index, and the
+    child gets only the allowlisted environment (no GIT_*, AWS_* or tokens).
+    """
+    source = os.environ if environ is None else environ
     try:
         completed = subprocess.run(  # nosec B603 B607
-            ["git", *args],
+            ["git", "--no-optional-locks", *args],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
             timeout=30,
             check=False,
             shell=False,
+            env=allowlisted_env(source),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -82,7 +100,7 @@ def run_metadata(
     """Commit SHA, whether the worktree is dirty and, in CI, the run URL."""
     head = (git(["rev-parse", "HEAD"]) or "").strip()
     sha = commit_sha or environ.get("GITHUB_SHA") or head or "unknown"
-    status = git(["status", "--porcelain"])
+    status = git(list(DIRTY_STATUS))
     metadata: dict[str, Any] = {
         "commit_sha": sha,
         "dirty": None if status is None else bool(status.strip()),

@@ -39,8 +39,10 @@ jobs:
       # kubectl/helm must match tools.* in versions.json (exit 2 otherwise).
       EDGE_SPIKE_STRICT_TOOLS: "1"
     steps:
+      # Test the PR head itself so the tree equals the recorded commit SHA.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Set up uv

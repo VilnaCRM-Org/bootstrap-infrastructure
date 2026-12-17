@@ -482,10 +482,27 @@ def pod_ready(pod: Mapping[str, Any]) -> bool:
     )
 
 
+def edge_pods(h: Harness) -> list[dict[str, Any]]:
+    """The proxy pods of the edge Gateway."""
+    return list(h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", GATEWAY_LABEL)["items"])
+
+
 def pending_edge_pods(h: Harness) -> int:
     """Number of edge proxy pods in phase Pending."""
-    pods = h.get_json("-n", EDGE_NAMESPACE, "pods", "-l", GATEWAY_LABEL)["items"]
+    pods = edge_pods(h)
     return sum(1 for pod in pods if pod.get("status", {}).get("phase") == "Pending")
+
+
+def edge_host_ports(h: Harness) -> tuple[int, ...]:
+    """Sorted hostPorts declared by the edge proxy pod containers."""
+    ports = {
+        int(port["hostPort"])
+        for pod in edge_pods(h)
+        for container in pod.get("spec", {}).get("containers", [])
+        for port in container.get("ports", [])
+        if port.get("hostPort")
+    }
+    return tuple(sorted(ports))
 
 
 def edge_address(h: Harness) -> str:
@@ -512,9 +529,19 @@ def netpol_controller_state(h: Harness) -> str:
 
 
 def image_digests(h: Harness) -> dict[str, str]:
-    """Resolved image IDs of every running container."""
+    """Resolved image IDs keyed by the pinned reference from the pod spec.
+
+    ``status.containerStatuses[].image`` may be a bare ``sha256:`` image ID,
+    so the key is ``spec.containers[].image`` matched by container name.
+    """
     digests: dict[str, str] = {}
     for pod in h.get_json("pods", "-A")["items"]:
+        pinned = {
+            str(container.get("name")): str(container["image"])
+            for container in pod.get("spec", {}).get("containers", [])
+        }
         for status in pod.get("status", {}).get("containerStatuses", []):
-            digests[str(status["image"])] = str(status.get("imageID", ""))
+            image = pinned.get(str(status.get("name")))
+            if image is not None:
+                digests[image] = str(status.get("imageID", ""))
     return digests

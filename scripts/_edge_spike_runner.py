@@ -2,7 +2,9 @@
 
 ``SubprocessRunner`` executes ``k3d``, ``kubectl`` and ``helm`` only, never
 through a shell. ``kubectl`` and ``helm`` argv must start with the harness
-kubeconfig and context and may not override them later; ``k3d`` may touch only
+kubeconfig and context and may not override them later; they may use only the
+subcommands and standalone short flags the harness calls (``--`` passes the
+rest to the container only for ``kubectl exec``). ``k3d`` may touch only
 the ``edge-spike`` cluster. The child environment is built from an allowlist
 (no ``AWS_*`` or other credentials) and points ``KUBECONFIG`` at the temporary
 file. ``SignalGuard`` turns SIGTERM and SIGINT into ``RunInterrupted`` so the
@@ -68,6 +70,17 @@ OVERRIDE_FLAGS = (
     "--kube-insecure-skip-tls-verify",
     "--kube-tls-server-name",
 )
+# Subcommands and standalone short flags the harness call sites really use.
+CLIENT_SUBCOMMANDS = {
+    "kubectl": frozenset(
+        {"apply", "delete", "exec", "get", "patch", "rollout", "version", "wait"}
+    ),
+    "helm": frozenset({"pull", "upgrade", "version"}),
+}
+CLIENT_SHORT_FLAGS = {
+    "kubectl": frozenset({"-n", "-o", "-l", "-A", "-f", "-p", "-"}),
+    "helm": frozenset(),
+}
 ENV_ALLOWLIST = frozenset(
     {"PATH", "HOME", "TMPDIR", "LANG", "DOCKER_HOST", "DOCKER_CONFIG"}
 )
@@ -163,7 +176,28 @@ def _is_override(arg: str) -> bool:
     return any(arg == flag or arg.startswith(f"{flag}=") for flag in OVERRIDE_FLAGS)
 
 
-def _validate_kube_client(argv: Sequence[str], target: KubeTarget) -> None:
+def _subcommand(rest: Sequence[str]) -> str:
+    """First argument after any leading ``-n NAMESPACE`` pairs ("" if none)."""
+    index = 0
+    while list(rest[index : index + 1]) == ["-n"]:
+        index += 2
+    return rest[index] if index < len(rest) else ""
+
+
+def _unknown_short_flags(binary: str, rest: Sequence[str]) -> list[str]:
+    """Single-dash arguments that are not a standalone used short flag.
+
+    This refuses glued forms such as ``-shttps://x`` or ``-Ashttps://x``.
+    """
+    allowed = CLIENT_SHORT_FLAGS[binary]
+    return [
+        arg
+        for arg in rest
+        if arg.startswith("-") and not arg.startswith("--") and arg not in allowed
+    ]
+
+
+def _validate_prefix(argv: Sequence[str], target: KubeTarget) -> None:
     context_flag = "--context" if argv[0] == "kubectl" else "--kube-context"
     prefix = ["--kubeconfig", str(target.kubeconfig), context_flag, target.context]
     if list(argv[1:5]) != prefix:
@@ -171,13 +205,24 @@ def _validate_kube_client(argv: Sequence[str], target: KubeTarget) -> None:
             f"{argv[0]} argv must start with --kubeconfig {target.kubeconfig} "
             f"{context_flag} {target.context}"
         )
+
+
+def _validate_kube_client(argv: Sequence[str], target: KubeTarget) -> None:
+    _validate_prefix(argv, target)
+    binary = argv[0]
     rest = list(argv[5:])
-    # kubectl passes everything after `--` to the container command (curl, sh).
-    if argv[0] == "kubectl" and "--" in rest:
+    subcommand = _subcommand(rest)
+    # kubectl exec passes everything after `--` to the container command.
+    if binary == "kubectl" and subcommand == "exec" and "--" in rest:
         rest = rest[: rest.index("--")]
     overrides = [arg for arg in rest if _is_override(arg)]
     if overrides:
-        raise CommandRefused(f"{argv[0]} argv may not override the target: {overrides}")
+        raise CommandRefused(f"{binary} argv may not override the target: {overrides}")
+    unknown = _unknown_short_flags(binary, rest)
+    if unknown:
+        raise CommandRefused(f"{binary} argv refuses short flags: {unknown}")
+    if subcommand not in CLIENT_SUBCOMMANDS[binary]:
+        raise CommandRefused(f"{binary} subcommand not allowed: {subcommand!r}")
 
 
 def _create_extras(argv: Sequence[str]) -> list[str]:
@@ -225,13 +270,18 @@ def validate_argv(argv: Sequence[str], target: KubeTarget) -> None:
     _validate_kube_client(argv, target)
 
 
-def child_env(source: Mapping[str, str], target: KubeTarget) -> dict[str, str]:
-    """Allowlisted child environment with KUBECONFIG pinned (no AWS_*, tokens)."""
-    env = {
+def allowlisted_env(source: Mapping[str, str]) -> dict[str, str]:
+    """Only the allowlisted variables of ``source`` (no AWS_*, GIT_*, tokens)."""
+    return {
         key: value
         for key, value in source.items()
         if key in ENV_ALLOWLIST or key.startswith(ENV_PREFIXES)
     }
+
+
+def child_env(source: Mapping[str, str], target: KubeTarget) -> dict[str, str]:
+    """Allowlisted child environment with KUBECONFIG pinned (no AWS_*, tokens)."""
+    env = allowlisted_env(source)
     env["KUBECONFIG"] = str(target.kubeconfig)
     return env
 
