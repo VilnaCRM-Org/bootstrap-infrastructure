@@ -1,7 +1,7 @@
-# Argo Rollouts access to Gateway API HTTPRoutes (cluster-scoped), the
-# ConfigMaps the plugin keeps its state in (namespaced: only the Rollout
-# namespaces apps and website) and the plugin registration. The controller
-# downloads the plugin binary and verifies it against the pinned sha256.
+# Argo Rollouts access to Gateway API HTTPRoutes (cluster-scoped) and the
+# plugin registration. The Gateway API plugin v0.18.0 only reads/patches/
+# updates httproutes; it keeps no ConfigMap state. The controller downloads
+# the plugin binary and verifies it against the pinned sha256.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -19,54 +19,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: edge-spike-rollouts-gateway-api
-subjects:
-  - kind: ServiceAccount
-    name: argo-rollouts
-    namespace: argo-rollouts
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: edge-spike-rollouts-plugin-state
-  namespace: apps
-rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: edge-spike-rollouts-plugin-state
-  namespace: apps
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: edge-spike-rollouts-plugin-state
-subjects:
-  - kind: ServiceAccount
-    name: argo-rollouts
-    namespace: argo-rollouts
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: edge-spike-rollouts-plugin-state
-  namespace: website
-rules:
-  - apiGroups: [""]
-    resources: ["configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: edge-spike-rollouts-plugin-state
-  namespace: website
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: edge-spike-rollouts-plugin-state
 subjects:
   - kind: ServiceAccount
     name: argo-rollouts

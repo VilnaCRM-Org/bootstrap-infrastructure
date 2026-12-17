@@ -223,6 +223,12 @@ change as a finding:
 - **Image ID form**: whether containerd reports the index digest or a
   platform-specific digest for the `traefik` image is not observed ahead of
   the live run.
+- **Gateway API plugin ConfigMap access**: the plugin's RBAC
+  (`70-rollouts-rbac.yaml`) grants only `httproutes` get/list/watch/update/
+  patch, matching the v0.18.0 plugin source (no ConfigMap reference under its
+  `pkg/`) and its documented RBAC. If the live run shows the plugin actually
+  needs ConfigMap access, that is a finding against this assumption, not a
+  confirmed fact yet.
 - The k3s NetworkPolicy controller may drop or reject blocked traffic. A
   timeout and a refused connection both count as blocked, and the report
   shows which one happened.

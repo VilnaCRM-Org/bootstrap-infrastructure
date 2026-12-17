@@ -275,14 +275,6 @@ def test_plugin_configmap_and_rollout_steps_use_the_pins():
     assert pins["gatewayapi_plugin"]["sha256"] in config["data"]["trafficRouterPlugins"]
     role = next(doc for doc in rbac.documents if doc["kind"] == "ClusterRole")
     assert [rule["resources"] for rule in role["rules"]] == [["httproutes"]]
-    roles = [doc for doc in rbac.documents if doc["kind"] == "Role"]
-    assert sorted(doc["metadata"]["namespace"] for doc in roles) == ["apps", "website"]
-    assert all(doc["rules"][0]["resources"] == ["configmaps"] for doc in roles)
-    bindings = [doc for doc in rbac.documents if doc["kind"] == "RoleBinding"]
-    assert sorted(doc["metadata"]["namespace"] for doc in bindings) == [
-        "apps",
-        "website",
-    ]
     rollout = render_file(HARNESS_ROOT / "manifests" / "60-rollout.yaml", pins, None)
     for document in rollout.documents:
         steps = document["spec"]["strategy"]["canary"]["steps"]
@@ -294,6 +286,27 @@ def test_plugin_configmap_and_rollout_steps_use_the_pins():
             {"setWeight": 100},
             {"pause": {}},
         ]
+
+
+def test_no_role_or_rolebinding_grants_configmap_access():
+    """The Gateway API plugin v0.18.0 only needs httproutes RBAC (ClusterRole),
+    not the namespaced ConfigMap write access T6 removed."""
+    rendered = render_all(HARNESS_ROOT, committed_pins())
+    for manifest in rendered:
+        for document in manifest.documents:
+            if document.get("kind") not in ("Role", "RoleBinding"):
+                continue
+            assert document["metadata"]["name"] != "edge-spike-rollouts-plugin-state", (
+                manifest.name,
+                document["metadata"],
+            )
+            if document["kind"] == "Role":
+                resources = {
+                    resource
+                    for rule in document["rules"]
+                    for resource in rule.get("resources", [])
+                }
+                assert "configmaps" not in resources, (manifest.name, document)
 
 
 def _pod_specs(documents):
