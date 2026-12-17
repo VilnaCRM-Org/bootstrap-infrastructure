@@ -1,0 +1,69 @@
+# run-summary: issue-436-service-publish (S6.1)
+
+Updated: 2026-12-18. Source: branch claude/s6-1-service-publish-5ab456 at 84a326c (origin/main after #781 merged).
+
+## Identity and scope
+- Task: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/436 (OPEN), adopted; re-fetched title/body/AC match epics.md S6.1.
+- Destination: VilnaCRM-Org/bootstrap-infrastructure (origin and profile agree).
+- Target: target-1 (pulumi, root "."), environment: <no-environment> (local static checks and PR CI only; no cloud).
+- Profile: .claude/devops-sdlc.json (local, git-excluded), validate-profile VALID.
+- Plugin: devops-sdlc 0.1.0, DEVOPS_PLUGIN_ROOT=~/.claude/plugins/cache/vilnacrm-plugins/devops-sdlc/0.1.0. TRUSTED_PYTHON=/usr/bin/python3.
+- bmalph initialized locally (git-ignored _bmad/, .ralph/, bmalph/); _bmad/config.yaml output_folder/planning_artifacts=specs.
+
+## Counters (authority: side-session-notes ledger-436-state/attempts.json, outside the repo)
+- do-sdlc-issue: 1/5 PASSED.
+- do-sdlc-plan: 1/5 PASSED (independent Opus gate: round 1 REVISE, round 2 READY).
+- Keys: [issue-436-service-publish,<stage>,caller,target-1,<no-environment>], owner claude-session-s6-1-service-publish.
+
+## Plan artifacts (sha256)
+- research.md c4897c49925efe784af39a3698c28f681014db3c52c94fb4524bef443820a719
+- brief.md 72fdb267068d2ec789570d1c35bb4e6ac834ebf849eb75f2a1183c01fd9df12a
+- prd.md 66bd059c0314f007d4ba4bf571d902eda97d64845c19bb214345c4dad8df446d
+- architecture.md 84a237802b6a9a12534511b72107d60bd505ef4357f2726ce44b23f3eb7f6711
+- epics-stories.md 55f5c63ede6a1a59c6a98a0ed87d2d2fefa5c248c624fd02f082c95f3d745ae3
+- readiness.md 70e6c6d1949e83661afee61059efa13bc3e71fa90ffdddbb30a3457e115eccff
+
+## Evidence
+- Local smoke 2026-12-18 (research.md): both acceptance paths reproduced against a disposable local registry; resources removed.
+
+## Open items
+- AC1 against real GHCR deferred to the first real main push (S24.2, then S16.2).
+
+Generated ledger state is never committed.
+
+## do-sdlc-implement checkpoint (2026-12-18, before start)
+- reservation_reference: ledger-436-state/attempts.json, key [issue-436-service-publish,do-sdlc-implement,caller,target-1,<no-environment>], owner claude-session-s6-1-service-publish, token 1ad671049ead460faed25b15c39371c9.
+- budget: do-sdlc-implement 1/5 used, 4 remaining, START_ONCE.
+- Lock proof: fcntl LOCK_EX|LOCK_NB on attempts.lock; history/count validated under lock by ledger_reference before count+1; caller stop false; breaker clear; no Ralph run; no other active owner.
+- driver_mapping: `bmalph run --driver claude-code` UNEXECUTED. Ralph blocked: no owner-attested sandbox exists for this session (prior stories ran Ralph only in owner-approved Coder CE sandboxes). Parent-owned handoff: implementation delegated to devops-sdlc infrastructure-implementer on Sonnet (coordinating session process: Sonnet implements, Opus reviews); independent Opus review follows.
+
+## Implementation and review (2026-12-18)
+- Commits: 4324200 (feature), 3620eb3 (review round 1 fixes: SEC-1..4, FR-1..2, trivy DS026), 56967fc (ASCII digits in image regex).
+- do-sdlc-implement 1/5 PASSED (parent handoff; Ralph unexecuted, no attested sandbox).
+- do-sdlc-review 1/5 PASSED: Opus fr-nfr-reviewer and security-reviewer at 4324200; fresh Opus audit CONFIRMED at 3620eb3; its P4 regex note fixed in 56967fc.
+
+## QA at 56967fc (do-sdlc-qa 1/5, independent Opus qa-infrastructure-tester)
+| Case | Requirement | Evidence | Verdict |
+| --- | --- | --- | --- |
+| Pinned buildx/syft sha256 check | SP-NFR4 | CI run 50161789500 job ok | PASSED |
+| ok fixture: index with linux/amd64+arm64, SPDX SBOM and SLSA provenance each | AC1 path, SP-FR3/4/6 | CI job ok, digest sha256:e957b0e5… | PASSED |
+| SPDX artifact with two files | SP-FR7 | artifact sbom-e957b0e51c96, two SPDX-2.3 files | PASSED |
+| Digest/image outputs | SP-FR8 | CI job assert | PASSED |
+| pull_request never logs in to GHCR | SP-FR5 | login/logout steps skipped | PASSED |
+| arm64-only failure pushes nothing | AC2, SP-FR9, SP-NFR3 | CI job arm64-fails, arm64 #12 ERROR, amd64 #10 DONE, catalog clean; green 3/3 heads | PASSED |
+| Fork/non-main and bad-path negatives | SP-FR1/5 | contract tests (static/unit) | PASSED (static) |
+| Pin schema, PV014, scopes | SP-FR10-12 | platform_versions ci exit 0; 722 tests passed | PASSED |
+| All CI checks | SP-NFR1/2/6 | 32/32 pass on 56967fc | PASSED |
+| Real ghcr.io/vilnacrm-org/<svc>@sha256 from a service main push | AC1 real | none (no service adoption yet) | BLOCKED, deferred to S24.2, then S16.2 |
+
+QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: first real main push, S24.2 then S16.2); all other cases PASSED.
+
+## Final review gate (owner protocol, max 5 iterations)
+
+| Iteration | Head SHA | fr-nfr-reviewer (Opus) | code-review (high) | Findings fixed |
+| --- | --- | --- | --- | --- |
+| 1 | 6f5de5e24bbe3989c8b533d275708e7043d04d85 | PASS (first pass BLOCKED on evidence access only; re-run with captured `gh` evidence: self-test run 50163744913 green, 32/32 checks pass, `56967fc..6f5de5e` docs-only) | PASS: 0 correctness findings, 3 nits | Inputs doc now lists the leading-`-` segment rule; PV014 row moved after PV013. Nit 3 (PV014 says "missing" for a non-string pin such as `0.40`) skipped: fails closed, and every current pin is a string. |
+| 2 | afe9b49e1ee3ca10ac71d049a91bfc4b3dfc9c00 | BLOCKED only on S6.1 AC1 / SP-FR5 positive (real GHCR main push cannot run before merge); all other rows PASS with live CI (self-test run 50167555417, 32/32 checks). F2: deferral named S16.2, whose ACs do not check architectures or SBOM. F3: PRD SP-FR1 omitted the `-` segment rule. | PASS: 0 correctness findings, 1 nit (PV014 non-string message, skipped) | F2: AC1 follow-up re-pointed to S24.2 (this repository, workflow test repository run, both manifests under one digest), then S16.2, in prd, readiness, brief, epics-stories and docs/service-publish.md. F3: SP-FR1 negative case lists the `-` segment rule. Planning artifacts changed in wording only (deferral target, one negative case); scope and acceptance unchanged. AC1 escalated to the coordinating session for a decision. |
+| 3 | 40ef20a3b03780001cc9f2413afb9d3c8348981e | PASS: AC1 accepted on registry-substitution evidence (self-test run 50171126320 calls service-publish.yml with target local; (a) push by digest, (b) amd64+arm64 index, (c) SPDX SBOM + SLSA provenance per platform, (d) arm64-only failure pushes nothing, all proven; 32/32 checks). Literal GHCR main push: BLOCKED (external), follow-up S24.2 then S16.2, per coordinator decision. | PASS: 0 correctness findings, 1 nit (PV014 non-string message, skipped) | F4: run-summary lines 30, 57, 59 re-pointed to S24.2 then S16.2. Both reviews pass; loop stops. |
+
+AC1 on real GHCR stays open until the first real main push (S24.2, then S16.2). The PR body says "Refs #436", so the merge does not close #436.

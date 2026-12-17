@@ -1,0 +1,375 @@
+name: Service Publish
+
+# Reusable workflow: build linux/amd64 and linux/arm64 in one BuildKit solve,
+# attach an SBOM and SLSA provenance, push by digest and verify the result.
+# Pins below are copied from platform/versions.yaml; PV014 keeps them in sync.
+
+on:
+  workflow_call:
+    inputs:
+      context:
+        description: Build context directory relative to the repository root.
+        type: string
+        required: false
+        default: "."
+      dockerfile:
+        description: Dockerfile path relative to the build context.
+        type: string
+        required: false
+        default: Dockerfile
+      target:
+        description: ghcr (push to GHCR on main of a vilnacrm-org repository) or local (job-local registry).
+        type: string
+        required: false
+        default: ghcr
+      expect-build-failure:
+        description: Self-test mode; the build must fail on linux/arm64 only (local target only).
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      image:
+        description: Image name without tag.
+        value: ${{ jobs.publish.outputs.image }}
+      digest:
+        description: Index digest, sha256 followed by 64 hex characters.
+        value: ${{ jobs.publish.outputs.digest }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SYFT_VERSION: 1.57.2
+  SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+  BUILDX_VERSION: 0.39.1
+  BUILDX_SHA256: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+  BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+  SYFT_SCANNER_IMAGE: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+  REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+
+jobs:
+  publish:
+    name: Build, attest and push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.resolve.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
+    steps:
+      - name: Resolve and validate inputs
+        id: resolve
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_EXPECT_FAILURE: ${{ inputs.expect-build-failure }}
+          INPUT_CONTEXT: ${{ inputs.context }}
+          INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          valid_path() {
+            local value="$1"
+            [[ "$value" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
+            [[ "$value" != /* ]] || return 1
+            [[ "/$value/" != *"/../"* ]] || return 1
+            [[ "/$value" != *"/-"* ]] || return 1
+          }
+          valid_path "$INPUT_CONTEXT" || fail "context must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          valid_path "$INPUT_DOCKERFILE" || fail "dockerfile must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          case "$INPUT_TARGET" in
+            ghcr | local) ;;
+            *) fail "target must be ghcr or local" ;;
+          esac
+          case "$INPUT_EXPECT_FAILURE" in
+            true | false) ;;
+            *) fail "expect-build-failure must be true or false" ;;
+          esac
+          owner="${OWNER,,}"
+          name="${REPOSITORY#*/}"
+          name="${name,,}"
+          [[ "$name" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]] || fail "repository name is not a valid image name"
+          target=local
+          if [[ "$INPUT_TARGET" == ghcr && "$EVENT_NAME" == push && "$REF" == refs/heads/main && "$owner" == vilnacrm-org ]]; then
+            target=ghcr
+          fi
+          if [[ "$INPUT_EXPECT_FAILURE" == true && "$INPUT_TARGET" != local ]]; then
+            fail "expect-build-failure is only allowed with the local target"
+          fi
+          if [[ "$target" == ghcr ]]; then
+            registry=ghcr.io/vilnacrm-org
+          else
+            registry=localhost:5000/vilnacrm-org
+          fi
+          {
+            echo "target=$target"
+            echo "registry=$registry"
+            echo "image=$registry/$name"
+            echo "context=$INPUT_CONTEXT"
+            echo "dockerfile=$INPUT_DOCKERFILE"
+            echo "expect_failure=$INPUT_EXPECT_FAILURE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check out the caller repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Confine the build context to the workspace
+        env:
+          CONTEXT: ${{ steps.resolve.outputs.context }}
+          DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
+        run: |
+          set -euo pipefail
+          workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          context_dir="$(realpath -e -- "$CONTEXT")"
+          dockerfile_path="$(realpath -e -- "${CONTEXT%/}/$DOCKERFILE")"
+          for resolved in "$context_dir" "$dockerfile_path"; do
+            if [[ "$resolved" != "$workspace" && "$resolved" != "$workspace"/* ]]; then
+              echo "::error::context and dockerfile must resolve inside the workspace"
+              exit 1
+            fi
+          done
+
+      - name: Install buildx and syft
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ARCH" != X64 ]]; then
+            echo "::error::only linux-amd64 runners are supported"
+            exit 1
+          fi
+          downloads="$RUNNER_TEMP/downloads"
+          mkdir -p "$downloads" "$RUNNER_TEMP/bin" "$HOME/.docker/cli-plugins"
+          fetch() {
+            curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+              --retry 3 --output "$2" "$1"
+          }
+          fetch "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-amd64" "$downloads/buildx"
+          echo "${BUILDX_SHA256}  $downloads/buildx" | sha256sum --check --strict -
+          install -m 0755 "$downloads/buildx" "$HOME/.docker/cli-plugins/docker-buildx"
+          fetch "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" "$downloads/syft.tar.gz"
+          echo "${SYFT_SHA256}  $downloads/syft.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$downloads/syft.tar.gz" -C "$RUNNER_TEMP/bin" syft
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          docker buildx version
+          "$RUNNER_TEMP/bin/syft" version
+
+      - name: Start the local registry
+        if: steps.resolve.outputs.target == 'local'
+        run: |
+          set -euo pipefail
+          docker run -d --name registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --output /dev/null http://localhost:5000/v2/; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::local registry did not become ready"
+          exit 1
+
+      - name: Log in to GHCR
+        if: steps.resolve.outputs.target == 'ghcr'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Create the BuildKit builder
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/buildkitd.toml"
+          cat > "$config" <<'TOML'
+          [registry."localhost:5000"]
+            http = true
+          TOML
+          docker buildx create \
+            --name publish \
+            --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" \
+            --driver-opt network=host \
+            --buildkitd-config "$config" \
+            --use --bootstrap
+
+      - name: Build and push by digest
+        id: build
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          CONTEXT: ${{ steps.resolve.outputs.context }}
+          DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
+          EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
+        run: |
+          set -euo pipefail
+          status=0
+          docker buildx build \
+            --builder publish \
+            --platform linux/amd64,linux/arm64 \
+            --file "${CONTEXT%/}/$DOCKERFILE" \
+            --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
+            --attest type=provenance,mode=max \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+            --progress=plain \
+            --metadata-file "$RUNNER_TEMP/metadata.json" \
+            "$CONTEXT" 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [[ "$EXPECT_FAILURE" != true && "$status" -ne 0 ]]; then
+            echo "::error::build failed with status $status"
+            exit "$status"
+          fi
+
+      - name: Assert the expected arm64 build failure
+        if: steps.resolve.outputs.expect_failure == 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          BUILD_STATUS: ${{ steps.build.outputs.status }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          log="$RUNNER_TEMP/build.log"
+          [[ "$BUILD_STATUS" -ne 0 ]] || fail "the build succeeded but a failure was expected"
+          # The platform label is only on the step start line ("#N [linux/arm64 2/2] RUN ...");
+          # ERROR and DONE lines carry only "#N", so resolve the step numbers first.
+          find_step() {
+            awk -v platform="$1" '
+              $2 == "[" platform && $4 == "RUN" {
+                line = $0
+                sub(/^[^]]*\] /, "", line)
+                print substr($1, 2) " " line
+                exit
+              }
+            ' "$log"
+          }
+          read -r arm_step arm_command <<< "$(find_step linux/arm64)" || true
+          read -r amd_step amd_command <<< "$(find_step linux/amd64)" || true
+          [[ -n "${arm_step:-}" ]] || fail "no RUN step found for linux/arm64 in the build log"
+          [[ -n "${amd_step:-}" ]] || fail "no RUN step found for linux/amd64 in the build log"
+          [[ "$arm_command" == "$amd_command" ]] || fail "the RUN steps of both platforms differ"
+          grep -Eq "^#${arm_step} ERROR" "$log" || fail "step #${arm_step} (linux/arm64) did not fail"
+          grep -Eq "^#${amd_step} DONE" "$log" || fail "step #${amd_step} (linux/amd64) did not finish"
+          repository="${IMAGE#localhost:5000/}"
+          catalog="$(curl --fail --silent --show-error http://localhost:5000/v2/_catalog)"
+          if ! jq -e --arg repository "$repository" '(.repositories // []) | index($repository) | not' <<< "$catalog" > /dev/null; then
+            fail "repository $repository exists in the local registry after a failed build"
+          fi
+          echo "arm64 failed at step #${arm_step}, amd64 finished at step #${amd_step}, nothing was pushed."
+
+      - name: Read the image digest
+        id: digest
+        if: steps.resolve.outputs.expect_failure != 'true'
+        run: |
+          set -euo pipefail
+          digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/metadata.json")"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::build metadata has no valid containerimage.digest"
+            exit 1
+          fi
+          {
+            echo "digest=$digest"
+            echo "short=${digest:7:12}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify platforms, SBOM and provenance
+        if: steps.resolve.outputs.expect_failure != 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          set -euo pipefail
+          reference="$IMAGE@$DIGEST"
+          inspect() {
+            docker buildx imagetools inspect --builder publish "$reference" --format "$1"
+          }
+          # Attestation manifests are annotated vnd.docker.reference.type and have platform unknown/unknown.
+          platforms="$(inspect '{{json .}}' | jq -r '[.manifest.manifests[] | select((.annotations // {}) | has("vnd.docker.reference.type") | not) | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')"
+          if [[ "$platforms" != "linux/amd64,linux/arm64" ]]; then
+            echo "::error::platforms are '$platforms'; expected linux/amd64,linux/arm64"
+            exit 1
+          fi
+          inspect '{{json .SBOM}}' | jq -e '(.["linux/amd64"].SPDX | type == "object") and (.["linux/arm64"].SPDX | type == "object")' > /dev/null \
+            || { echo "::error::an SPDX SBOM is missing for a platform"; exit 1; }
+          inspect '{{json .Provenance}}' | jq -e '(.["linux/amd64"].SLSA | type == "object") and (.["linux/arm64"].SLSA | type == "object")' > /dev/null \
+            || { echo "::error::SLSA provenance is missing for a platform"; exit 1; }
+          echo "Verified $reference: linux/amd64 and linux/arm64, SPDX SBOM and SLSA provenance each."
+
+      - name: Export per-platform SBOMs with syft
+        if: steps.resolve.outputs.expect_failure != 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          SHORT: ${{ steps.digest.outputs.short }}
+          SYFT_CHECK_FOR_APP_UPDATE: "false"
+          SYFT_REGISTRY_INSECURE_USE_HTTP: ${{ steps.resolve.outputs.target == 'local' && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for platform in linux/amd64 linux/arm64; do
+            syft scan "registry:$IMAGE@$DIGEST" --platform "$platform" \
+              --output "spdx-json=$RUNNER_TEMP/sbom/sbom-${platform//\//-}-$SHORT.spdx.json"
+          done
+
+      - name: Upload the SBOMs
+        if: steps.resolve.outputs.expect_failure != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sbom-${{ steps.digest.outputs.short }}
+          path: ${{ runner.temp }}/sbom/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write the job summary
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Service publish"
+            echo
+            echo "- Target: \`$TARGET\`"
+            echo "- Image: \`$IMAGE\`"
+            if [[ "$EXPECT_FAILURE" == true ]]; then
+              echo "- Result: expected linux/arm64 build failure confirmed, nothing pushed"
+            else
+              echo "- Digest: \`$DIGEST\`"
+              echo "- Platforms: linux/amd64, linux/arm64"
+              echo "- Attestations: SPDX SBOM and SLSA provenance per platform"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: List the local registry catalog after a failure
+        if: failure() && steps.resolve.outputs.target == 'local'
+        run: |
+          set -euo pipefail
+          {
+            echo "### Local registry catalog"
+            echo '```json'
+            curl --silent --show-error http://localhost:5000/v2/_catalog || true
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Log out of GHCR
+        if: always() && steps.resolve.outputs.target == 'ghcr'
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io

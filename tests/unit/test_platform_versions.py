@@ -764,3 +764,394 @@ def test_finding_render_and_report_serialisation() -> None:
     report.error = "tool failed"
     assert report.exit_code() == 3
     assert '"rule": "PV001"' in report.to_json()
+
+
+# --- S6.1: publish tools, build images and PV014 -------------------------------
+
+BUILD0 = ("build_images", "buildkit")
+WORKFLOW_PATH = ROOT / pv.PUBLISH_WORKFLOW_PATH
+
+
+def publish_tool(digits: str, version: str) -> dict[str, Any]:
+    return {
+        "version": version,
+        "released": dt.date(2026, 11, 16),
+        "adopted": dt.date(2026, 12, 17),
+        "sha256": {
+            "linux-amd64": digits[0] * 64,
+            "linux-arm64": digits[1] * 64,
+        },
+    }
+
+
+def build_image(image: str, tag: str, digit: str) -> dict[str, Any]:
+    return {
+        "image": image,
+        "tag": tag,
+        "digest": "sha256:" + digit * 64,
+        "released": dt.date(2026, 11, 19),
+        "adopted": dt.date(2026, 12, 17),
+    }
+
+
+def publish_doc() -> dict[str, Any]:
+    data = real_doc()
+    data["tools"]["syft"] = publish_tool("ef", "1.57.2")
+    data["tools"]["buildx"] = publish_tool("ab", "0.39.1")
+    data["build_images"] = {
+        "buildkit": build_image("moby/buildkit", "v0.35.1", "1"),
+        "buildkit-syft-scanner": build_image(
+            "docker/buildkit-syft-scanner", "1.13.0", "2"
+        ),
+        "registry": build_image("registry", "3.0.0", "3"),
+    }
+    return data
+
+
+def run_publish(tmp_path: Path, path: tuple[Any, ...], value: Any) -> list[str]:
+    data = publish_doc()
+    edit(data, path, value)
+    return rules_of(run_data(tmp_path, data))
+
+
+def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
+    assert run_data(tmp_path, publish_doc()) == []
+    assert run_data(tmp_path, real_doc()) == []
+    assert pv.TOOL_NAMES == ("helm", "kubeconform")
+    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx")
+
+
+@pytest.mark.parametrize("tag", ["latest", "v1", "1.2", "stable"])
+def test_build_image_floating_or_inexact_tag_fails_pv004(
+    tmp_path: Path, tag: str
+) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "tag"), tag) == ["PV004"]
+
+
+@pytest.mark.parametrize("digest", ["sha256:" + "a" * 63, "sha256:" + "A" * 64, None])
+def test_build_image_malformed_digest_fails_pv005(tmp_path: Path, digest: Any) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "digest"), digest) == ["PV005"]
+
+
+def test_build_image_missing_digest_fails_pv005(tmp_path: Path) -> None:
+    data = publish_doc()
+    drop(data, (*BUILD0, "digest"))
+    assert rules_of(run_data(tmp_path, data)) == ["PV005"]
+
+
+@pytest.mark.parametrize(
+    ("released", "adopted", "expected"),
+    [
+        (dt.date(2026, 12, 3), dt.date(2026, 12, 17), []),
+        (dt.date(2026, 12, 4), dt.date(2026, 12, 17), ["PV007"]),
+    ],
+)
+def test_syft_age_boundary_follows_the_14_day_rule(
+    tmp_path: Path, released: dt.date, adopted: dt.date, expected: list[str]
+) -> None:
+    data = publish_doc()
+    data["tools"]["syft"]["released"] = released
+    data["tools"]["syft"]["adopted"] = adopted
+    assert rules_of(run_data(tmp_path, data)) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (*BUILD0, "surprise"),
+        ("tools", "syft", "surprise"),
+        ("tools", "buildx", "surprise"),
+    ],
+)
+def test_unknown_publish_keys_fail_pv001(tmp_path: Path, path: tuple[Any, ...]) -> None:
+    assert run_publish(tmp_path, path, 1) == ["PV001"]
+
+
+@pytest.mark.parametrize(
+    "path", [(*BUILD0, "image"), (*BUILD0, "tag"), (*BUILD0, "released")]
+)
+def test_missing_build_image_fields_fail_pv001(
+    tmp_path: Path, path: tuple[Any, ...]
+) -> None:
+    data = publish_doc()
+    drop(data, path)
+    assert rules_of(run_data(tmp_path, data)) == ["PV001"]
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "moby/buildkit:v0.35.1",
+        "moby/buildkit@sha256:" + "a" * 64,
+        "Moby/BuildKit",
+        "",
+        "ghcr.io:\u0661\u0662/x",
+    ],
+)
+def test_build_image_name_must_be_a_bare_repository(tmp_path: Path, image: str) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "image"), image) == ["PV001"]
+
+
+def test_build_image_name_accepts_registry_host_with_port(tmp_path: Path) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "image"), "localhost:5000/team/img") == []
+
+
+def test_build_image_non_string_name_is_a_type_error_only(tmp_path: Path) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "image"), 7) == ["PV001"]
+
+
+@pytest.mark.parametrize("images", [[], "x", None])
+def test_build_images_must_be_a_mapping(tmp_path: Path, images: Any) -> None:
+    data = publish_doc()
+    data["build_images"] = images
+    assert rules_of(run_data(tmp_path, data)) == ["PV001"]
+
+
+def test_build_image_entry_must_be_a_mapping(tmp_path: Path) -> None:
+    assert run_publish(tmp_path, BUILD0, "buildkit") == ["PV001"]
+
+
+def test_build_image_key_must_be_a_dns_label(tmp_path: Path) -> None:
+    data = publish_doc()
+    data["build_images"]["Bad_Key"] = data["build_images"].pop("registry")
+    assert rules_of(run_data(tmp_path, data)) == ["PV002"]
+
+
+def test_duplicate_build_image_repository_fails_pv011(tmp_path: Path) -> None:
+    data = publish_doc()
+    data["build_images"]["registry"]["image"] = "moby/buildkit"
+    assert rules_of(run_data(tmp_path, data)) == ["PV011"]
+
+
+def test_publish_tool_must_be_a_mapping(tmp_path: Path) -> None:
+    assert run_publish(tmp_path, ("tools", "syft"), "1.57.2") == ["PV001"]
+
+
+def test_publish_tool_version_must_be_exact(tmp_path: Path) -> None:
+    assert run_publish(tmp_path, ("tools", "buildx", "version"), "0.39") == ["PV030"]
+
+
+def test_publish_tool_sha256_must_be_hex(tmp_path: Path) -> None:
+    path = ("tools", "syft", "sha256", "linux-amd64")
+    assert run_publish(tmp_path, path, "xyz") == ["PV030"]
+
+
+def base_with(mutate: Any) -> Any:
+    base = publish_doc()
+    mutate(base)
+    return base
+
+
+def test_publish_tool_version_change_with_same_checksums_fails_pv009(
+    tmp_path: Path,
+) -> None:
+    base = publish_doc()
+    head = publish_doc()
+    head["tools"]["syft"]["version"] = "1.58.0"
+    found = run_data(tmp_path, head, base_data=base)
+    assert rules_of(found) == ["PV009"]
+    assert len(found) == 4  # two checksums, released and adopted unchanged
+
+
+def test_publish_tool_full_bump_passes_pv009(tmp_path: Path) -> None:
+    base = publish_doc()
+    head = publish_doc()
+    head["tools"]["syft"] = publish_tool("12", "1.58.0")
+    head["tools"]["syft"]["released"] = dt.date(2026, 11, 20)
+    head["tools"]["syft"]["adopted"] = dt.date(2026, 12, 16)
+    assert run_data(tmp_path, head, base_data=base) == []
+
+
+def test_publish_tool_unchanged_or_new_against_base_passes(tmp_path: Path) -> None:
+    assert run_data(tmp_path, publish_doc(), base_data=publish_doc()) == []
+    assert run_data(tmp_path, publish_doc(), base_data=real_doc()) == []
+
+
+def test_publish_tool_bump_with_missing_head_fields_reports_only_set_ones(
+    tmp_path: Path,
+) -> None:
+    head = publish_doc()
+    head["tools"]["syft"]["version"] = "1.58.0"
+    drop(head, ("tools", "syft", "sha256"))
+    found = run_data(tmp_path, head, base_data=publish_doc())
+    assert "PV009" in rules_of(found)
+
+
+def test_build_image_tag_change_with_same_digest_fails_pv009(tmp_path: Path) -> None:
+    head = publish_doc()
+    head["build_images"]["buildkit"]["tag"] = "v0.35.2"
+    found = run_data(tmp_path, head, base_data=publish_doc())
+    assert rules_of(found) == ["PV009"]
+    assert len(found) == 3  # digest, released and adopted unchanged
+
+
+def test_build_image_full_bump_and_unchanged_tag_pass_pv009(tmp_path: Path) -> None:
+    head = publish_doc()
+    assert run_data(tmp_path, head, base_data=publish_doc()) == []
+    head["build_images"]["buildkit"] = build_image("moby/buildkit", "v0.35.2", "9")
+    head["build_images"]["buildkit"]["released"] = dt.date(2026, 11, 25)
+    head["build_images"]["buildkit"]["adopted"] = dt.date(2026, 12, 16)
+    assert run_data(tmp_path, head, base_data=publish_doc()) == []
+
+
+def test_build_image_bump_without_head_digest_does_not_double_report(
+    tmp_path: Path,
+) -> None:
+    head = publish_doc()
+    head["build_images"]["buildkit"]["tag"] = "v0.35.2"
+    drop(head, (*BUILD0, "digest"))
+    found = run_data(tmp_path, head, base_data=publish_doc())
+    assert rules_of(found) == ["PV005", "PV009"]
+
+
+def test_new_build_image_against_a_base_without_it_is_not_a_bump(
+    tmp_path: Path,
+) -> None:
+    base = publish_doc()
+    del base["build_images"]["registry"]
+    assert run_data(tmp_path, publish_doc(), base_data=base) == []
+
+
+def test_fixture_mode_accepts_publish_blocks(tmp_path: Path) -> None:
+    data = fixture_doc()
+    data["build_images"] = publish_doc()["build_images"]
+    assert run_data(tmp_path, data, fixture=True) == []
+
+
+# PV014
+
+
+def pins_file(tmp_path: Path, data: Any) -> Path:
+    return write_yaml(tmp_path / "pins.yaml", data)
+
+
+def copy_workflow(root: Path) -> Path:
+    target = root / pv.PUBLISH_WORKFLOW_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(WORKFLOW_PATH, target)
+    return target
+
+
+def real_pins_document() -> Any:
+    return yaml.safe_load((ROOT / pv.PINS_PATH).read_text(encoding="utf-8"))
+
+
+def drift(tmp_path: Path, data: Any = None) -> list[Any]:
+    pins = pins_file(tmp_path, real_pins_document() if data is None else data)
+    return pv.pin_drift_findings(pins, tmp_path)
+
+
+def test_pv014_real_workflow_matches_real_pins(tmp_path: Path) -> None:
+    copy_workflow(tmp_path)
+    assert drift(tmp_path) == []
+
+
+def test_pv014_covers_every_documented_env_key() -> None:
+    assert [key for key, _ in pv._WORKFLOW_PINS] == [
+        "SYFT_VERSION",
+        "SYFT_SHA256",
+        "BUILDX_VERSION",
+        "BUILDX_SHA256",
+        "BUILDKIT_IMAGE",
+        "SYFT_SCANNER_IMAGE",
+        "REGISTRY_IMAGE",
+    ]
+
+
+def test_pv014_missing_workflow_file_is_one_finding(tmp_path: Path) -> None:
+    found = drift(tmp_path)
+    assert [item.rule for item in found] == ["PV014"]
+    assert "missing" in found[0].message
+
+
+def test_pv014_invalid_workflow_yaml_is_one_finding(tmp_path: Path) -> None:
+    target = copy_workflow(tmp_path)
+    target.write_text("env: [unclosed\n", encoding="utf-8")
+    found = drift(tmp_path)
+    assert [item.rule for item in found] == ["PV014"]
+    assert "not valid YAML" in found[0].message
+
+
+@pytest.mark.parametrize(
+    "key", [key for key, _ in pv._WORKFLOW_PINS], ids=lambda key: key
+)
+def test_pv014_differing_value_names_the_key(tmp_path: Path, key: str) -> None:
+    target = copy_workflow(tmp_path)
+    workflow = yaml.safe_load(target.read_text(encoding="utf-8"))
+    workflow["env"][key] = "tampered"
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    found = drift(tmp_path)
+    assert [item.path for item in found] == [f"env.{key}"]
+    assert found[0].rule == "PV014" and "differs" in found[0].message
+
+
+@pytest.mark.parametrize(
+    "key", [key for key, _ in pv._WORKFLOW_PINS], ids=lambda key: key
+)
+def test_pv014_missing_env_key_names_the_key(tmp_path: Path, key: str) -> None:
+    target = copy_workflow(tmp_path)
+    workflow = yaml.safe_load(target.read_text(encoding="utf-8"))
+    del workflow["env"][key]
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    found = drift(tmp_path)
+    assert [item.path for item in found] == [f"env.{key}"]
+    assert "missing" in found[0].message
+
+
+def test_pv014_workflow_without_env_reports_every_key(tmp_path: Path) -> None:
+    target = copy_workflow(tmp_path)
+    target.write_text("name: x\n", encoding="utf-8")
+    assert len(drift(tmp_path)) == len(pv._WORKFLOW_PINS)
+    target.write_text("- not\n- a mapping\n", encoding="utf-8")
+    assert len(drift(tmp_path)) == len(pv._WORKFLOW_PINS)
+
+
+def test_pv014_extra_env_keys_are_allowed(tmp_path: Path) -> None:
+    target = copy_workflow(tmp_path)
+    workflow = yaml.safe_load(target.read_text(encoding="utf-8"))
+    workflow["env"]["UNRELATED"] = "value"
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    assert drift(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda data: data.pop("build_images"),
+        lambda data: data["build_images"].pop("registry"),
+        lambda data: data["tools"].pop("syft"),
+        lambda data: data["tools"]["buildx"].pop("sha256"),
+        lambda data: data["build_images"]["buildkit"].pop("digest"),
+        lambda data: data["build_images"].update(registry="registry"),
+    ],
+)
+def test_pv014_missing_pin_in_versions_is_a_finding(
+    tmp_path: Path, mutate: Any
+) -> None:
+    copy_workflow(tmp_path)
+    data = real_pins_document()
+    mutate(data)
+    found = drift(tmp_path, data)
+    assert found and {item.rule for item in found} == {"PV014"}
+    assert all("missing from" in item.message for item in found)
+
+
+def test_pv014_is_skipped_when_the_pin_file_cannot_load(tmp_path: Path) -> None:
+    pins = tmp_path / "pins.yaml"
+    pins.write_text("a: 1\na: 2\n", encoding="utf-8")
+    assert pv.pin_drift_findings(pins, tmp_path) == []
+
+
+def test_pv014_is_not_part_of_run_check_or_fixtures(tmp_path: Path) -> None:
+    assert run_data(tmp_path, publish_doc()) == []
+    fixtures = ROOT / pv.FIXTURE_POLICY_DIR
+    assert pv.run_fixtures(fixtures, root=ROOT, deps=deps()) == []
+
+
+def test_pin_value_formats_images_and_scalars() -> None:
+    data = publish_doc()
+    assert pv._pin_value(data, ("tools", "syft", "version")) == "1.57.2"
+    assert pv._pin_value(data, BUILD0) == f"moby/buildkit:v0.35.1@sha256:{'1' * 64}"
+    assert pv._pin_value(data, ("build_images", "nope")) is None
+    assert pv._pin_value(data, ("tools", "syft", "released")) is None
+    assert pv._pin_value(None, ("tools",)) is None
