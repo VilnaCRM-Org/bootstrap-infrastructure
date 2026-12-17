@@ -40,7 +40,7 @@ Files: `charts/vilna-service/**`, `tests/charts/vilna-service-consumer/**`.
   `missing-image.yaml`, `missing-image-digest.yaml`, `unknown-key.yaml`,
   `bad-digest.yaml`, `bad-name.yaml`, `repository-with-tag.yaml`.
 - helm-unittest suites: `serviceaccount_test.yaml` (T1, T5, T7, T8, T9) and
-  `schema_test.yaml` (`failedTemplate` with `errorPattern` for T2 to T6).
+  `schema_test.yaml` (`failedTemplate` with `errorPattern` for T2 to T6 and T17).
 - Acceptance:
   - B1 (AC1): `helm template` of `minimal.yaml` renders one ServiceAccount.
   - B2 (AC2): each invalid fixture fails with its key name in stderr.
@@ -85,7 +85,7 @@ order on this branch; an independent Opus reviewer checks the result.
 | Requirement | Stories | Tests |
 | --- | --- | --- |
 | AC1, S71-FR1 to FR8 | B | T1, T7 to T11, B1, B3 |
-| AC2, S71-FR3, FR4, FR9 | B, C | T2 to T6, T13, B2 |
+| AC2, S71-FR3, FR4, FR9 | B, C | T2 to T6, T17, T13, B2 |
 | S71-FR10, FR12, NFR2, NFR4, NFR5, NFR7 | C | T10 to T13, T15, C1 to C4 |
 | S71-FR11, NFR1 | A | T14, A1 to A5 |
 | S71-FR13 | D | D1 |

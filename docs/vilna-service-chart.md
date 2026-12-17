@@ -34,7 +34,7 @@ Root and nested objects use `additionalProperties: false`. A typo such as
 | `image.repository` | string | yes | Registry path with no tag, for example `ghcr.io/vilnacrm-org/website`. |
 | `image.digest` | string | yes | `^sha256:[0-9a-f]{64}$` |
 | `image.tag` | string | no | `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` |
-| `commonLabels` | object | no | Keys are Kubernetes qualified names; values are valid label values (at most 63 characters). |
+| `commonLabels` | object | no | Keys are Kubernetes qualified names (prefix at most 253 characters, name at most 63); values are valid label values (at most 63 characters). |
 | `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings with qualified-name keys. |
 | `global` | object | no | Injected by Helm. |
 
@@ -117,7 +117,8 @@ extracts them. It needs network access to `github.com` and `get.helm.sh`. Helm
 runs with its cache, config, data and plugin directories inside the output
 directory. It uses a closed environment and no shell. kubeconform gets only
 `PATH`, `HOME` and, when set, the proxy and CA variables (`HTTPS_PROXY`,
-`HTTP_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`) it needs to fetch
+`HTTP_PROXY`, `NO_PROXY` in upper and lower case, `SSL_CERT_FILE`,
+`SSL_CERT_DIR`) it needs to fetch
 schemas.
 
 Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`

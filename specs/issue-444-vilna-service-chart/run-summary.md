@@ -69,6 +69,11 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - code-review skill (high): 3 nits: commonLabels/annotation keys and label values not validated; closed_env dropped proxy/CA variables for kubeconform; T8 title (same as FRN-8).
 - Fixed in d02cc09: label key/value schema validation with new invalid fixture and 4 helm-unittest cases; proxy/CA passthrough for kubeconform with tests; T8 renamed; S7.2 obligation added to epics-stories.md. FRN-9 closed by the QA re-run below.
 
+### Iteration 2 at bf1fdd8 (CI 30 pass, CodeRabbit pending)
+- code-review skill (high): PASS, zero findings.
+- devops-sdlc:fr-nfr-reviewer (Opus): FAIL. FRN-3 deferral ACCEPTED; FRN-8 and FRN-9 CLOSED. New: FRN-10 (P4, label/annotation rules not in FR4 or any T case) and FRN-11 (P4, key prefix over 253 characters accepted).
+- Fixed in the next commit: FR4 text and new T17 in prd.md, traceability row in epics-stories.md, tests retagged to T17; propertyNames now also require a prefix of at most 253 and a name of at most 63 characters, with a rejecting (254) and an accepting (253) helm-unittest case (20/20 pass locally with pinned helm 3.22.1 / helm-unittest 1.3.0); docs list the lower-case proxy variables.
+
 ### QA re-run at d02cc091c8db1a2a5139428c2053250f5288aa7d
 devops-sdlc:qa-infrastructure-tester; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09; exit codes captured inside each log.
 
