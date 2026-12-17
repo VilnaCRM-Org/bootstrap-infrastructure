@@ -68,15 +68,14 @@ the live run: PENDING live run.
 ## Workflow prerequisites
 
 - The four secrets `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
-  `CONTABO_API_USER` and `CONTABO_API_PASSWORD` live only in the protected
-  GitHub Environment `contabo`. That environment needs @Kravalg as
-  required reviewer, with self-review prevented, and `main`-only deployments
-  through a custom deployment branch rule.
-- Organization or repository copies of the same secret names must be removed
-  or de-scoped before the first dispatch. Otherwise a workflow copy that omits
-  `environment:` would still resolve them without review.
-- An owner creates the environment before the first dispatch, because GitHub
-  creates an unknown environment unprotected on first use.
+  `CONTABO_API_USER` and `CONTABO_API_PASSWORD` are organization secrets with
+  visibility limited to this repository. Any workflow in this repository can
+  read them from any branch without an approval, and fork pull requests do not
+  receive them. The owner accepted this risk on 2026-12-17, because only
+  maintainers with write access can push.
+- The `live` job declares `environment: test`. That adds the environment's
+  required-reviewer approval and deployment-branch gate to the deploy step. It
+  does not protect the secrets.
 - The `live` job also requires `github.ref == 'refs/heads/main'`, in addition
   to the environment's branch rule.
 - Only the `live` job uses the environment. Only the steps that call the

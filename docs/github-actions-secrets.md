@@ -69,33 +69,20 @@ references and must not take duplicate ownership. Operator stack outputs include
 The manual `Contabo Provider Spike` workflow (issue 749) reads four secrets:
 `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`, `CONTABO_API_USER` and
 `CONTABO_API_PASSWORD`. They map to the provider's `CNTB_OAUTH2_*` environment
-variables on the run and cleanup steps of the `live` job only. That job declares
-`environment: contabo` and also requires `github.ref == 'refs/heads/main'`.
+variables on the run and cleanup steps of the `live` job only.
 
-Target model: the four credentials live only as environment secrets in the
-protected `contabo` GitHub Environment of this repository, with `Kravalg` as
-required reviewer, self-review prevented and deployments limited to `main`.
-Organization or repository copies of the same names must not exist: a workflow
-copy that omits `environment:` would otherwise still resolve them without review.
+The four credentials are organization secrets with visibility limited to
+`VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this repository can
+read them from any branch without an approval, and fork pull requests do not
+receive them. The owner accepted this risk on 2026-12-17, because only
+maintainers with write access can push. No environment secrets and no migration
+are planned.
 
-The organization secrets exist today with visibility "selected", so the owner
-must migrate them. This is an operator action; no workflow or script changes a
-GitHub setting or secret.
-
-1. Create the `contabo` environment with the required reviewer, prevent
-   self-review and the `main` deployment branch rule. Create it before the first
-   dispatch, because GitHub creates an unknown environment unprotected on first
-   use.
-2. Store the four values as environment secrets of `contabo`.
-3. Run the `list` scenario once (read-only, no orders) and confirm it succeeds
-   after the reviewer approval.
-4. Delete the four organization-level secrets.
-5. Rotate the Contabo credentials, because the organization copies were readable
-   by every selected repository workflow, and update the environment secrets.
-
-Verify with metadata only (`gh secret list --env contabo`, `gh secret list
---org <org>`); never print values. The workflow touches no AWS account and writes
-no secret into evidence or state. See `docs/spikes/contabo-provider.md`.
+The `live` job declares `environment: test` and requires
+`github.ref == 'refs/heads/main'`. That adds the `test` environment's
+required-reviewer approval and deployment-branch gate to the ordering step. It
+does not protect the secrets. The workflow touches no AWS account and writes no
+secret into evidence or state. See `docs/spikes/contabo-provider.md`.
 
 ## Runtime Contract
 

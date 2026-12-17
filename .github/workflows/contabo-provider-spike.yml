@@ -105,16 +105,13 @@ jobs:
     if: (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor) && inputs.scenario != 'static' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    # Prerequisites (owner), all before the first dispatch:
-    # - Create the protected GitHub Environment `contabo` first: GitHub
-    #   creates an unknown environment unprotected on first use. It needs
-    #   required reviewer Kravalg with self-review prevented and a custom
-    #   deployment branch rule that allows only `main`.
-    # - The four CONTABO_* secrets live ONLY in that environment. Remove or
-    #   de-scope organization and repository copies of the same names, or a
-    #   workflow copy without `environment:` resolves them without review.
+    # The four CONTABO_* secrets are organization secrets scoped to this
+    # repository. Any workflow in this repository can read them from any
+    # branch without approval; the owner accepted that risk on 2026-12-17.
+    # The `test` environment below only adds its required-reviewer approval
+    # and deployment-branch gate to this job. It does not protect the secrets.
     # The static job needs no environment and receives no secrets.
-    environment: contabo
+    environment: test
     permissions:
       contents: read
     # Non-secret settings only; the CNTB_OAUTH2_* secrets are mapped on the
