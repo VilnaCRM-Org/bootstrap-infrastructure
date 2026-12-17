@@ -20,7 +20,6 @@ import yaml
 
 HARNESS_ROOT = Path(__file__).resolve().parents[1] / "tests" / "k3d" / "edge-spike"
 PLACEHOLDER = re.compile(r"@\{([A-Za-z0-9_.]+)\}")
-IMAGE_LINE = re.compile(r"^\s*-?\s*image:\s*[\"']?([^\"'\s]+)[\"']?\s*$", re.MULTILINE)
 RUNTIME_PREFIX = "runtime."
 RUNTIME_REDACTED = "<generated-at-run-time>"
 DEFAULT_VARIANT = "default"
@@ -144,14 +143,36 @@ def parse_documents(text: str, source: str) -> tuple[dict[str, Any], ...]:
     return tuple(loaded)
 
 
+def image_references(node: Any) -> list[str]:
+    """Every string-valued ``image`` key below a parsed YAML node, recursively.
+
+    This walks every mapping and list (containers, initContainers, nested
+    mappings and list items) rather than scanning the raw text, so a trailing
+    YAML comment on the ``image:`` line cannot hide an unpinned reference.
+    """
+    found: list[str] = []
+    if isinstance(node, Mapping):
+        for key, value in node.items():
+            if key == "image" and isinstance(value, str):
+                found.append(value)
+            else:
+                found.extend(image_references(value))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(image_references(item))
+    return found
+
+
 def render_file(
     path: Path, pins: Mapping[str, Any], runtime: Mapping[str, str] | None
 ) -> RenderedManifest:
     """Render and validate one manifest file."""
     text = substitute(path.read_text(encoding="utf-8"), pins, runtime)
-    for reference in IMAGE_LINE.findall(text):
-        assert_image_pinned(reference, path.name)
-    return RenderedManifest(path.name, text, parse_documents(text, path.name))
+    documents = parse_documents(text, path.name)
+    for document in documents:
+        for reference in image_references(document):
+            assert_image_pinned(reference, path.name)
+    return RenderedManifest(path.name, text, documents)
 
 
 def policy_variant_path(root: Path, pins: Mapping[str, Any]) -> Path:

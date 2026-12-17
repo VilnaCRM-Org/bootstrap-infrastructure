@@ -19,13 +19,14 @@ from pathlib import Path
 from typing import Any
 
 from _k8s_edge_spike_pins import HARNESS_ROOT, load_pins, render_all
-from _k8s_edge_spike_report import rerender
+from _k8s_edge_spike_report import ReportIncomplete, rerender
 from _k8s_edge_spike_run import Dependencies, RunOptions, default_dependencies, execute
 from _k8s_edge_spike_runner import allowlisted_env
 
 DESCRIPTION = "k3d edge harness for issue #623 (S26.1): render | run | report."
 DEFAULT_REPORT_DIR = Path(".artifacts") / "edge-spike"
-USAGE_ERRORS = (FileNotFoundError, ValueError)  # PinError is a ValueError
+# PinError is a ValueError; ReportIncomplete means the marker is still present.
+USAGE_ERRORS = (FileNotFoundError, ValueError, ReportIncomplete)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STRICT_TOOLS_ENV = "EDGE_SPIKE_STRICT_TOOLS"
 GitRunner = Callable[[list[str]], str | None]

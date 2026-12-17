@@ -27,12 +27,14 @@ from _k8s_edge_spike_runner import (  # noqa: E402
 from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS  # noqa: E402
 from edge_spike_fakes import (  # noqa: E402
     K3D_BINARY,
+    NODE_IP,
     Clock,
     ClusterSim,
     FakeRunner,
     fake_fetch,
     fake_pins,
     has,
+    http,
     shared_certs,
 )
 
@@ -352,6 +354,44 @@ def test_a_failing_phase_is_inconclusive_and_the_run_continues(tmp_path):
     assert result["H9"] == PASS
 
 
+def test_h10_failure_does_not_erase_an_already_computed_h9_fail(tmp_path):
+    world = World(tmp_path)
+    world.sim.overrides.append(
+        (
+            lambda argv: any(f"{NODE_IP}:80" in item for item in argv),
+            http("unexpected answer", 200),
+        )
+    )
+    calls = {"n": 0}
+
+    def fail_second_clusterip_patch(argv, _input_text):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the first patch inside H10, an H10-boundary error
+            raise RuntimeError("apiserver unreachable")
+        rest = list(argv[5:])
+        index = rest.index("-n")
+        namespace = rest[index + 1]
+        del rest[index : index + 2]
+        return world.sim.patch(namespace, rest)
+
+    world.sim.overrides.append(
+        (
+            lambda argv: "patch" in argv
+            and "gateway" in argv
+            and '"edge-clusterip"' in " ".join(argv),
+            fail_second_clusterip_patch,
+        )
+    )
+    document, code = run_module.execute(options(tmp_path), world.deps)
+    result = statuses(document)
+    assert code == 0
+    assert result["H9"] == FAIL
+    assert result["H10"] == INCONCLUSIVE
+    h10_row = next(row for row in document["criteria"] if row["id"] == "H10")
+    evidence = h10_row["evidence"]
+    assert any("phase error: apiserver unreachable" in item for item in evidence)
+
+
 def test_run_phase_reraises_interrupts_and_merge_folds():
     results = {"H6": CriterionResult(PASS, ["a"], ["f"])}
 
@@ -422,6 +462,18 @@ def test_cli_run_and_report(tmp_path, capsys):
         )
         == 2
     )
+
+
+def test_cli_report_refuses_while_the_marker_exists(tmp_path, capsys):
+    world = World(tmp_path)
+    root = harness_root(tmp_path)
+    report = tmp_path / "report"
+    argv = ["--root", str(root), "run", "--report-dir", str(report)]
+    assert k8s_edge_spike.main(argv, environ={}, deps=world.deps) == 0
+    capsys.readouterr()
+    (report / "report.incomplete").touch()
+    assert k8s_edge_spike.main(["report", "--report-dir", str(report)], environ={}) == 2
+    assert "report.incomplete" in capsys.readouterr().err
 
 
 def fake_git(head, status):

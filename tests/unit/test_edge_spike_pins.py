@@ -24,6 +24,7 @@ from _k8s_edge_spike_pins import (  # noqa: E402
     RUNTIME_REDACTED,
     PinError,
     assert_image_pinned,
+    image_references,
     load_pins,
     manifest_path,
     parse_documents,
@@ -273,6 +274,49 @@ def test_untagged_image_inside_a_manifest_is_rejected(tmp_path):
     path.write_text("apiVersion: v1\nkind: Pod\nimage: nginx\n", encoding="utf-8")
     with pytest.raises(PinError, match="x.yaml: image nginx has no tag"):
         render_file(path, {}, None)
+
+
+def test_image_references_recurse_through_lists_and_mappings():
+    document = {
+        "spec": {
+            "containers": [{"image": "a:1"}, {"image": 1}],
+            "initContainers": [{"image": "b:2"}],
+            "other": {"image": "c:3"},
+        },
+        "image": "d:4",
+    }
+    assert sorted(image_references(document)) == ["a:1", "b:2", "c:3", "d:4"]
+    assert image_references("not a mapping") == []
+
+
+def test_image_key_with_a_trailing_comment_is_still_checked(tmp_path):
+    digest = "0" * 64
+    manifest = (
+        "apiVersion: v1\n"
+        "kind: Pod\n"
+        "spec:\n"
+        "  initContainers:\n"
+        "    - name: init\n"
+        "      image: nginx # note\n"
+    )
+    path = tmp_path / "x.yaml"
+    path.write_text(manifest, encoding="utf-8")
+    with pytest.raises(PinError, match="x.yaml: image nginx has no tag"):
+        render_file(path, {}, None)
+
+    path.write_text(
+        manifest.replace("nginx # note", "nginx:latest # x"), encoding="utf-8"
+    )
+    with pytest.raises(PinError, match="uses the latest tag"):
+        render_file(path, {}, None)
+
+    pinned = manifest.replace(
+        "image: nginx # note", f'image: "repo/app:1.2@sha256:{digest}" # pinned'
+    )
+    path.write_text(pinned, encoding="utf-8")
+    rendered = render_file(path, {}, None)
+    init = rendered.documents[0]["spec"]["initContainers"][0]
+    assert init["image"] == f"repo/app:1.2@sha256:{digest}"
 
 
 def test_substitute_runtime_values_and_missing_runtime_key():

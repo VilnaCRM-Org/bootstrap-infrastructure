@@ -8,6 +8,7 @@ H13, removed for H5b, and the exposure switches run last.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -42,6 +43,7 @@ from _k8s_edge_spike_probes import (
     website_version,
 )
 from _k8s_edge_spike_report import CriterionResult, result_from_cases
+from _k8s_edge_spike_runner import RunInterrupted
 from _k8s_edge_spike_tls import (
     BACKEND_ORGANIZATION,
     EDGE_HOSTS,
@@ -424,26 +426,63 @@ def step_case(
     )
 
 
+def _guarded(
+    action: Callable[[], None], name: str, cases: list[CaseResult]
+) -> bool:
+    """Run ``action``; a non-signal error ends the drive early.
+
+    An INCONCLUSIVE case records what was interrupted and every case already
+    measured is kept. ``RunInterrupted`` (a signal) is re-raised so the run
+    still tears down.
+    """
+    try:
+        action()
+    except RunInterrupted:
+        raise
+    except Exception as error:
+        cases.append(CaseResult(name, INCONCLUSIVE, f"interrupted: {error}"))
+        return False
+    return True
+
+
 def canary_cases(
     h: Harness, state: PhaseState, spec: RolloutSpec, canary: str, stable: str
 ) -> list[CaseResult]:
-    """Drive 25/50/100 with a measurement at each pause, then full promotion."""
+    """Drive 25/50/100 with a measurement at each pause, then full promotion.
+
+    A wait or promote that raises (not a signal) stops the drive but keeps
+    every case already measured; the ``weight 50`` style INCONCLUSIVE case
+    names the step that was being waited for when it happened.
+    """
     trigger(h, spec, canary)
-    cases = []
-    for index, weight in STEPS:
-        wait_rollout_phase(h, spec.namespace, spec.name, "Paused", index)
+    cases: list[CaseResult] = []
+    next_names = [f"weight {weight}" for _index, weight in STEPS[1:]] + [
+        "after promotion"
+    ]
+    for (index, weight), next_name in zip(STEPS, next_names, strict=True):
+        wait_action = functools.partial(
+            wait_rollout_phase, h, spec.namespace, spec.name, "Paused", index
+        )
+        if not _guarded(wait_action, f"weight {weight}", cases):
+            return cases
         sample = take_sample(h, state, spec, weight, canary_route_weight(h, spec))
         cases.append(step_case(h, sample, canary, stable))
-        promote(h, spec)
-    wait_rollout_phase(h, spec.namespace, spec.name, "Healthy")
-    final = step_case(
-        h,
-        take_sample(h, state, spec, 100, None),
-        canary,
-        stable,
-        route_required=False,
-    )
-    cases.append(replace(final, name="after promotion"))
+        promote_action = functools.partial(promote, h, spec)
+        if not _guarded(promote_action, next_name, cases):
+            return cases
+
+    def finish() -> None:
+        wait_rollout_phase(h, spec.namespace, spec.name, "Healthy")
+        final = step_case(
+            h,
+            take_sample(h, state, spec, 100, None),
+            canary,
+            stable,
+            route_required=False,
+        )
+        cases.append(replace(final, name="after promotion"))
+
+    _guarded(finish, "after promotion", cases)
     return cases
 
 
@@ -466,9 +505,19 @@ def abort_case(
 
 
 def phase_apps_weights(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H2 weights, full promotion and abort."""
+    """H2 weights, full promotion and abort.
+
+    The canary cases are kept even when the abort drive itself raises; an
+    INCONCLUSIVE ``abort`` case records the interruption. ``RunInterrupted``
+    is still re-raised.
+    """
     cases = canary_cases(h, state, APPS_ROLLOUT, "v2", "v1")
-    cases.append(abort_case(h, state, APPS_ROLLOUT, "v3", "v2"))
+    try:
+        cases.append(abort_case(h, state, APPS_ROLLOUT, "v3", "v2"))
+    except RunInterrupted:
+        raise
+    except Exception as error:
+        cases.append(CaseResult("abort", INCONCLUSIVE, f"interrupted: {error}"))
     return _single("H2", cases)
 
 
@@ -812,8 +861,8 @@ def exposure_case(
     return case, closed_shape, control_shape
 
 
-def phase_exposure(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H9 ClusterIP exposure with LoadBalancer control, then isolated H10 switches."""
+def phase_h9(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
+    """H9 ClusterIP exposure with a LoadBalancer control."""
     node = node_address(h)
     exposure, closed_shape, control_shape = exposure_case(h, node)
     h9 = result_from_cases([exposure])
@@ -821,12 +870,22 @@ def phase_exposure(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
         h9.evidence.append(
             f"{label} state: {shape.describe() if shape else 'not applied'}"
         )
+    return {"H9": h9}
+
+
+def phase_h10(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
+    """H10 isolated client switches, including the final reset to base.
+
+    This is a separate ``PHASES`` entry from H9 so a switch, or the reset
+    itself, that raises never erases an H9 result already merged.
+    """
+    node = node_address(h)
     switches = [
         switch_case(h, node, "hostPort", "edge-hostport"),
         switch_case(h, node, "ServiceLB externalTrafficPolicy Local", "edge-lb-local"),
     ]
     set_parameters(h, CLUSTERIP)
-    return {"H9": h9, "H10": result_from_cases(switches)}
+    return {"H10": result_from_cases(switches)}
 
 
 PHASES: tuple[tuple[tuple[str, ...], Phase], ...] = (
@@ -841,5 +900,6 @@ PHASES: tuple[tuple[tuple[str, ...], Phase], ...] = (
     (("H12",), phase_tls),
     (("H7c",), phase_passthrough),
     (("H7a", "H7b"), phase_proxy),
-    (("H9", "H10"), phase_exposure),
+    (("H9",), phase_h9),
+    (("H10",), phase_h10),
 )

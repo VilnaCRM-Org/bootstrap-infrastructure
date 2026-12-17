@@ -8,6 +8,7 @@ is inconclusive. Non-blocking results never change the verdict.
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,7 +18,12 @@ from _k8s_edge_spike_verdicts import FAIL, INCONCLUSIVE, PASS, CaseResult, aggre
 
 REPORT_JSON = "report.json"
 REPORT_MD = "report.md"
+REPORT_INCOMPLETE = "report.incomplete"
 NOT_RUN = "not run"
+
+
+class ReportIncomplete(RuntimeError):
+    """The incomplete marker is present: a previous write did not finish."""
 
 
 @dataclass(frozen=True)
@@ -165,19 +171,38 @@ def render_markdown(document: Mapping[str, Any]) -> str:
 
 
 def write_report(document: Mapping[str, Any], directory: Path) -> tuple[Path, Path]:
-    """Write report.json and report.md."""
+    """Write report.json and report.md as one consistent pair.
+
+    Both files are written to temporary names first, then an incomplete
+    marker is created, then each temporary file replaces its final name in
+    turn with ``os.replace``, and only then is the marker removed. A failure
+    between the two replacements leaves the marker in place as a warning that
+    the pair may not match.
+    """
     directory.mkdir(parents=True, exist_ok=True)
     json_path = directory / REPORT_JSON
     md_path = directory / REPORT_MD
-    json_path.write_text(
+    json_tmp = directory / f"{REPORT_JSON}.tmp"
+    md_tmp = directory / f"{REPORT_MD}.tmp"
+    marker = directory / REPORT_INCOMPLETE
+    json_tmp.write_text(
         json.dumps(document, indent=2, sort_keys=False) + "\n", encoding="utf-8"
     )
-    md_path.write_text(render_markdown(document), encoding="utf-8")
+    md_tmp.write_text(render_markdown(document), encoding="utf-8")
+    marker.touch()
+    os.replace(json_tmp, json_path)
+    os.replace(md_tmp, md_path)
+    marker.unlink()
     return json_path, md_path
 
 
 def rerender(directory: Path) -> tuple[str, Path]:
     """Recompute the verdict of a saved report.json and rewrite report.md."""
+    marker = directory / REPORT_INCOMPLETE
+    if marker.exists():
+        raise ReportIncomplete(
+            f"{marker} exists; a previous write did not finish, refusing to re-render"
+        )
     json_path = directory / REPORT_JSON
     document = json.loads(json_path.read_text(encoding="utf-8"))
     document["edge_verdict"] = edge_verdict(results_from_document(document))

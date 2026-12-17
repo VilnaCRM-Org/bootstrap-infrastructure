@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -12,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 from _k8s_edge_spike_report import (  # noqa: E402
     CRITERIA,
+    REPORT_INCOMPLETE,
     CriterionResult,
+    ReportIncomplete,
     edge_verdict,
     render_markdown,
     report_document,
@@ -147,6 +150,27 @@ def test_weight_step_errors_unknown_versions_and_stuck_route_weight():
     assert result.status == FAIL and "v9" in result.detail
 
 
+def test_route_weight_mismatch_is_checked_before_the_traffic_guard():
+    stuck = WeightSample(25, {"v2": 50, "v1": 140}, 10, 0)
+    result = evaluate_weight_step(
+        stuck, canary="v2", stable="v1", requests=200, sigma=3
+    )
+    assert result.status == FAIL
+    assert "HTTPRoute canary weight 0, expected 25" in result.detail
+
+    correct_route_with_errors = WeightSample(25, {"v2": 50, "v1": 140}, 10, 25)
+    result = evaluate_weight_step(
+        correct_route_with_errors, canary="v2", stable="v1", requests=200, sigma=3
+    )
+    assert result.status == INCONCLUSIVE
+
+    missing_route_with_errors = WeightSample(25, {"v2": 50, "v1": 140}, 10, None)
+    result = evaluate_weight_step(
+        missing_route_with_errors, canary="v2", stable="v1", requests=200, sigma=3
+    )
+    assert result.status == FAIL and "not found" in result.detail
+
+
 def abort(counts, errors=0, route=0):
     sample = WeightSample(50, counts, errors, route)
     return evaluate_abort(sample, canary="v3", stable="v2", requests=200)
@@ -159,6 +183,12 @@ def test_abort_negative_case():
     assert abort({"v2": 200}, route=50).status == FAIL
     assert abort({"v2": 200}, route=None).status == FAIL
     assert abort({"v2": 197}, errors=3).status == INCONCLUSIVE
+
+
+def test_abort_weight_not_zero_fails_even_with_errors():
+    stuck_with_errors = abort({"v2": 50}, errors=10, route=50)
+    assert stuck_with_errors.status == FAIL
+    assert "canary weight 50 after abort" in stuck_with_errors.detail
 
 
 def test_abort_needs_all_n_answers_and_no_unexpected_version():
@@ -346,7 +376,7 @@ def test_exposure_h9():
         "closed: refused, timeout: exit 28; control: HTTP 404, TLS handshake ok"
     )
     assert evaluate_exposure("c", [NOT_FOUND, TIMEOUT], [OK, OK]).status == FAIL
-    assert evaluate_exposure("c", [], [OK]).status == FAIL
+    assert evaluate_exposure("c", [], [OK]).status == INCONCLUSIVE
     refused = evaluate_exposure("c", [REFUSED], [REFUSED])
     assert refused.status == INCONCLUSIVE and "control: refused" in refused.detail
     none = evaluate_exposure("c", [REFUSED], [])
@@ -354,6 +384,20 @@ def test_exposure_h9():
     stale = evaluate_exposure("c", [REFUSED], [OK], ["1 svclb pods present"])
     assert stale.status == INCONCLUSIVE
     assert stale.detail.startswith("switch not in effect: 1 svclb pods present")
+
+
+@pytest.mark.parametrize(
+    ("closed", "status"),
+    [
+        ([REFUSED, TIMEOUT], PASS),  # both blocked
+        ([REFUSED, ERROR], INCONCLUSIVE),  # one blocked, one exec error
+        ([OK, ERROR], FAIL),  # one answered, one exec error: FAIL wins
+        ([TLS_ERROR, REFUSED], FAIL),  # a TLS answer also counts as an answer
+        ([], INCONCLUSIVE),  # no closed probe ran at all
+    ],
+)
+def test_exposure_closed_probe_precedence(closed, status):
+    assert evaluate_exposure("c", closed, [OK]).status == status
 
 
 def shape(**changes):
@@ -633,4 +677,53 @@ def test_report_document_markdown_and_rerender(tmp_path):
     verdict, rewritten = rerender(tmp_path / "out")
     assert verdict == "fail" and rewritten == md_path
     assert "**Edge verdict: fail**" in md_path.read_text(encoding="utf-8")
+
+
+def test_write_report_creates_and_clears_the_incomplete_marker(tmp_path, monkeypatch):
+    document = report_document(all_blocking(PASS), {}, {}, {})
+    directory = tmp_path / "out"
+    seen = []
+    real_replace = os.replace
+
+    def watching_replace(src, dst):
+        seen.append((directory / REPORT_INCOMPLETE).exists())
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", watching_replace)
+    write_report(document, directory)
+    assert seen == [True, True]
+    assert not (directory / REPORT_INCOMPLETE).exists()
+    assert not (directory / "report.json.tmp").exists()
+    assert not (directory / "report.md.tmp").exists()
+
+
+def test_write_report_leaves_the_marker_when_the_second_replace_fails(
+    tmp_path, monkeypatch
+):
+    document = report_document(all_blocking(PASS), {}, {}, {})
+    directory = tmp_path / "out"
+    real_replace = os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("disk full")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", flaky_replace)
+    with pytest.raises(OSError):
+        write_report(document, directory)
+    assert (directory / REPORT_INCOMPLETE).exists()
+    assert (directory / "report.json").is_file()
+    assert not (directory / "report.md").exists()
+
+
+def test_rerender_refuses_while_the_marker_exists(tmp_path):
+    directory = tmp_path / "out"
+    document = report_document(all_blocking(PASS), {}, {}, {})
+    write_report(document, directory)
+    (directory / REPORT_INCOMPLETE).touch()
+    with pytest.raises(ReportIncomplete, match="report.incomplete"):
+        rerender(directory)
     assert results_from_document({}) == {}

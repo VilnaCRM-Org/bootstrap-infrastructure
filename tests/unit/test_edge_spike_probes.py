@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -12,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import _k8s_edge_spike_phases as phases  # noqa: E402
 import _k8s_edge_spike_probes as probes  # noqa: E402
-from _k8s_edge_spike_runner import Completed  # noqa: E402
+from _k8s_edge_spike_runner import Completed, RunInterrupted  # noqa: E402
 from _k8s_edge_spike_verdicts import (  # noqa: E402
     FAIL,
     FINDING,
@@ -30,6 +31,7 @@ from edge_spike_fakes import (  # noqa: E402
     echo_json,
     has,
     http,
+    loop_frame,
     make_harness,
     ok,
     shared_certs,
@@ -109,13 +111,31 @@ def test_versions_classifiers():
     assert phases.hijack_version("Name: other-control") == "hijack"
 
 
-def test_sample_versions_counts_errors_and_short_output(h, sim):
-    sim.overrides.append(
-        (has("sh"), ok(echo_json("v1") + "\n@@end@@\nerror\n@@end@@\n"))
+def status_chunk(body, *, http_code=200, curl_exit=0):
+    """One loop-script chunk as it looks after splitting on the separator."""
+    return f"{body}\n{probes.STATUS_MARK} {http_code} {curl_exit}\n"
+
+
+def test_parse_loop_chunk_classifies_only_clean_200_frames():
+    assert probes.parse_loop_chunk(status_chunk("body")) == "body"
+    assert probes.parse_loop_chunk(status_chunk("body", http_code=503)) is None
+    assert probes.parse_loop_chunk(status_chunk("body", curl_exit=7)) is None
+    assert probes.parse_loop_chunk("no status line here") is None
+    assert probes.parse_loop_chunk("body\n@@status@@ notanumber 0") is None
+    assert probes.parse_loop_chunk("body\n@@status@@ 200") is None
+
+
+def test_sample_versions_counts_non_200_and_curl_failures_as_errors(h, sim):
+    frames = (
+        loop_frame(echo_json("v1"))
+        + loop_frame(echo_json("v2"), http_code=503)
+        + loop_frame("not json")
     )
+    sim.overrides.append((has("sh"), ok(frames)))
     counts, errors = probes.sample_versions(
         h, "cloudflared", "http://x/api", "apps.edge-spike.test", 5, probes.echo_version
     )
+    # the v2 body answered with HTTP 503, so it counts as an error, never as v2
     assert counts == {"v1": 1} and errors == 4
     sim.overrides.insert(0, (has("sh"), (137, "", "killed")))
     with pytest.raises(probes.ProbeError, match="exit 137"):
@@ -132,6 +152,9 @@ def test_sample_versions_counts_errors_and_short_output(h, sim):
 def test_loop_script_opens_a_new_connection_per_request(h):
     script = probes.loop_script(h, "http://10.43.0.10/api", "apps.edge-spike.test", 200)
     assert "-lt 200" in script and "curl -sS --max-time 5" in script
+    assert "-w '\\n@@status@@ %{http_code}'" in script
+    assert "rc=$?" in script and "printf ' %s\\n@@end@@\\n' \"$rc\"" in script
+    assert "error" not in script
 
 
 def test_certificate_and_proxy_probe_failures(h, sim):
@@ -312,6 +335,100 @@ def test_paused_step_without_route_weight_fails(h, sim, state):
     assert "weight 25: FAIL (HTTPRoute canary weight not found)" in result.evidence
 
 
+def test_canary_cases_wait_failure_keeps_the_fail_case_and_adds_interrupted(
+    h, sim, state
+):
+    route = {"spec": {"rules": [{"backendRefs": [{"name": "apps-stable"}]}]}}
+    sim.overrides.append((has("httproute/apps"), ok(json.dumps(route))))
+    calls = {"n": 0}
+
+    def fail_second_rollout_read(argv, _input):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("apiserver unreachable")
+        return ok(json.dumps({"status": {"phase": "Paused", "currentStepIndex": 1}}))
+
+    sim.overrides.append((has("get", "rollout/apps"), fail_second_rollout_read))
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    assert cases[0].name == "weight 25" and cases[0].status == FAIL
+    assert cases[-1].name == "weight 50" and cases[-1].status == INCONCLUSIVE
+    assert "interrupted: apiserver unreachable" in cases[-1].detail
+    assert len(cases) == 2
+
+
+def test_canary_cases_promote_failure_keeps_the_fail_case_and_adds_interrupted(
+    h, sim, state
+):
+    route = {"spec": {"rules": [{"backendRefs": [{"name": "apps-stable"}]}]}}
+    sim.overrides.append((has("httproute/apps"), ok(json.dumps(route))))
+
+    def explode(_argv, _input):
+        raise RuntimeError("rollout controller unavailable")
+
+    sim.overrides.append(
+        (lambda argv: any("pauseConditions" in item for item in argv), explode)
+    )
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    assert cases[0].name == "weight 25" and cases[0].status == FAIL
+    assert cases[-1].name == "weight 50" and cases[-1].status == INCONCLUSIVE
+    assert "interrupted: rollout controller unavailable" in cases[-1].detail
+    assert len(cases) == 2
+
+
+def test_canary_cases_final_wait_failure_adds_an_after_promotion_case(h, sim, state):
+    def fail_once_healthy(argv, _input):
+        current = sim.rollouts["apps"]
+        if current.phase == "Healthy":
+            raise RuntimeError("apiserver flaked")
+        status = {"phase": current.phase, "currentStepIndex": current.step}
+        return ok(json.dumps({"status": status}))
+
+    sim.overrides.append((has("get", "rollout/apps"), fail_once_healthy))
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    assert [case.name for case in cases] == [
+        "weight 25",
+        "weight 50",
+        "weight 100",
+        "after promotion",
+    ]
+    assert cases[-1].status == INCONCLUSIVE
+    assert "interrupted: apiserver flaked" in cases[-1].detail
+
+
+def test_canary_cases_reraises_run_interrupted(h, sim, state):
+    def interrupt(_argv, _input):
+        raise RunInterrupted(signal.SIGTERM)
+
+    sim.overrides.append(
+        (lambda argv: any("pauseConditions" in item for item in argv), interrupt)
+    )
+    with pytest.raises(RunInterrupted):
+        phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+
+
+def test_phase_apps_weights_keeps_canary_cases_when_abort_raises(h, sim, state):
+    sim.overrides.append(
+        (lambda argv: '{"status": {"abort": true}}' in argv, (1, "", "controller busy"))
+    )
+    result = phases.phase_apps_weights(h, state)["H2"]
+    assert result.status == INCONCLUSIVE
+    names = [line.split(":")[0] for line in result.evidence]
+    assert names == ["weight 25", "weight 50", "weight 100", "after promotion", "abort"]
+    abort_line = result.evidence[-1]
+    assert "interrupted: " in abort_line and "controller busy" in abort_line
+
+
+def test_phase_apps_weights_reraises_run_interrupted_from_abort(h, sim, state):
+    def interrupt(_argv, _input):
+        raise RunInterrupted(signal.SIGINT)
+
+    sim.overrides.append(
+        (lambda argv: '{"status": {"abort": true}}' in argv, interrupt)
+    )
+    with pytest.raises(RunInterrupted):
+        phases.phase_apps_weights(h, state)
+
+
 def test_restart_phase_without_deployment_or_pdb(h, sim, state):
     sim.overrides.append((has("pdb"), ok(json.dumps({"items": []}))))
     assert phases.pdb_min_available(h) is None
@@ -442,9 +559,14 @@ def test_proxy_phase_deletes_switch_on_error(h, sim, state):
     assert not sim.proxy
 
 
+def exposure_result(h, state):
+    """H9 and H10 as two separate ``PHASES`` entries, merged for assertions."""
+    return {**phases.phase_h9(h, state), **phases.phase_h10(h, state)}
+
+
 def test_exposure_when_switches_are_rejected(h, sim, state):
     sim.overrides.append((has("patch", "gateway"), (1, "", "invalid")))
-    result = phases.phase_exposure(h, state)
+    result = exposure_result(h, state)
     assert result["H9"].status == INCONCLUSIVE and result["H10"].status == UNSUPPORTED
 
 
@@ -459,7 +581,7 @@ def h10_lines(result):
 
 def test_switches_are_isolated_through_clusterip_and_wait_for_svclb(h, sim, state):
     sim.svclb_linger = 3  # live: svclb pods outlive the LoadBalancer switch
-    result = phases.phase_exposure(h, state)
+    result = exposure_result(h, state)
     lines = h10_lines(result)
     assert result["H10"].status == PASS, result["H10"].evidence
     assert "svclb 0/0 ready" in lines["hostPort"]
@@ -490,7 +612,7 @@ def test_switches_are_isolated_through_clusterip_and_wait_for_svclb(h, sim, stat
 
 def test_switch_with_lingering_svclb_is_inconclusive_not_probed(h, sim, state):
     sim.svclb_linger = 10_000
-    result = phases.phase_exposure(h, state)
+    result = exposure_result(h, state)
     lines = h10_lines(result)
     assert result["H10"].status == INCONCLUSIVE
     assert "switch not in effect: 1 svclb pods present" in lines["hostPort"]
@@ -506,7 +628,7 @@ def test_hostport_switch_without_host_ports_is_inconclusive(h, sim, state):
             ok(json.dumps({"items": [pod]})),
         )
     )
-    result = phases.phase_exposure(h, state)
+    result = phases.phase_h10(h, state)
     lines = h10_lines(result)
     assert "switch not in effect: hostPorts none" in lines["hostPort"]
     assert result["H10"].status == INCONCLUSIVE
@@ -516,10 +638,54 @@ def test_h9_with_a_wrong_service_type_is_inconclusive(h, sim, state):
     sim.overrides.append(
         (has("svc"), ok(json.dumps({"items": [{"spec": {"clusterIP": EDGE_IP}}]})))
     )
-    result = phases.phase_exposure(h, state)
+    result = phases.phase_h9(h, state)
     assert result["H9"].status == INCONCLUSIVE
     assert "switch not in effect: Service type " in result["H9"].evidence[0]
     assert "control Service type " in result["H9"].evidence[0]
+
+
+def test_phase_h10_final_reset_failure_is_not_swallowed(h, sim, state):
+    """H10's boundary (caught by run_phase) includes its final reset to base."""
+    calls = {"n": 0}
+
+    def fail_third_clusterip_patch(argv, _input_text):
+        calls["n"] += 1
+        if calls["n"] == 3:  # the final reset, after both switch cases
+            raise RuntimeError("apiserver unreachable")
+        rest = list(argv[5:])
+        index = rest.index("-n")
+        namespace = rest[index + 1]
+        del rest[index : index + 2]
+        return sim.patch(namespace, rest)
+
+    sim.overrides.append(
+        (
+            lambda argv: "patch" in argv
+            and "gateway" in argv
+            and '"edge-clusterip"' in " ".join(argv),
+            fail_third_clusterip_patch,
+        )
+    )
+    with pytest.raises(RuntimeError, match="apiserver unreachable"):
+        phases.phase_h10(h, state)
+
+
+def test_h4_forged_with_cf_connecting_ip_sends_exact_header_pairs(h, state):
+    case = phases.HEADER_CASES["H4"][0]
+    assert case.name == "forged with CF-Connecting-IP"
+    phases.header_case_result(h, state, case)
+    argv = h.runner.argvs()[-1]
+    pairs = [argv[index + 1] for index, item in enumerate(argv[:-1]) if item == "-H"]
+    assert pairs == [
+        f"Host: {phases.APPS_HOST}",
+        "CF-Connecting-IP: 203.0.113.20",
+        "X-Real-IP: 198.51.100.1",
+        "x-REAL-ip: 198.51.100.4",
+        "X-Forwarded-For: 198.51.100.2",
+        "x-forwarded-for: 198.51.100.5, 198.51.100.6",
+        "Forwarded: for=198.51.100.3",
+        'FORWARDED: for="[2001:db8::bad]"',
+    ]
 
 
 def test_make_certs_uses_distinct_edge_certificates():

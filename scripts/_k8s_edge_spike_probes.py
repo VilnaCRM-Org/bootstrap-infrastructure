@@ -144,13 +144,39 @@ def website_version(chunk: str) -> str | None:
 
 
 def loop_script(h: Harness, url: str, host: str, requests: int) -> str:
-    """Shell loop for the probe pod: one new curl connection per request."""
+    """Shell loop for the probe pod: one new curl connection per request.
+
+    Each iteration's curl exit status comes from the shell's ``$?``, not
+    curl's own write-out variable, so a connection failure can never be
+    folded into the body text the way the literal ``error`` marker was.
+    """
     max_time = pin_int(h.pins, "probe.max_time_seconds")
+    curl = (
+        f'curl -sS --max-time {max_time} -H "Host: {host}" '
+        f"-w '\\n{STATUS_MARK} %{{http_code}}' \"{url}\""
+    )
     return (
         f'i=0; while [ "$i" -lt {requests} ]; do i=$((i+1)); '
-        f'curl -sS --max-time {max_time} -H "Host: {host}" "{url}" || printf "error"; '
-        f'printf "\\n{SEPARATOR}\\n"; done'
+        f"{curl}; rc=$?; "
+        f"printf ' %s\\n{SEPARATOR}\\n' \"$rc\"; done"
     )
+
+
+def parse_loop_chunk(chunk: str) -> str | None:
+    """Body of one curl-loop iteration, or ``None`` unless it was HTTP 200.
+
+    The frame is ``<body>\\n@@status@@ <http code> <curl exit>``. The body is
+    classified only for curl exit 0 and HTTP 200; a frame without a parsable
+    status line counts as an error.
+    """
+    body, mark, status = chunk.rpartition(f"\n{STATUS_MARK} ")
+    if not mark:
+        return None
+    parts = status.split()
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        return None
+    http_code, curl_exit = int(parts[0]), int(parts[1])
+    return body if curl_exit == 0 and http_code == 200 else None
 
 
 def sample_versions(
@@ -172,7 +198,8 @@ def sample_versions(
     counts: Counter[str] = Counter()
     errors = max(0, requests - len(chunks))
     for chunk in chunks[:requests]:
-        version = classify(chunk)
+        body = parse_loop_chunk(chunk)
+        version = classify(body) if body is not None else None
         if version is None:
             errors += 1
         else:

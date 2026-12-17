@@ -151,13 +151,14 @@ def evaluate_weight_step(
 
     At a paused step the HTTPRoute canary weight must be readable and equal
     to the step weight; only the sample after full promotion has no weight.
+    A route-weight mismatch (or an unreadable required weight) is checked
+    before the incomplete-traffic guard, so it is never masked by failed
+    requests.
     """
     name = f"weight {sample.weight}"
     unexpected = sorted(set(sample.counts) - {canary, stable})
     if unexpected:
         return CaseResult(name, FAIL, f"unexpected versions {unexpected}")
-    if sample.errors or sum(sample.counts.values()) != requests:
-        return CaseResult(name, INCONCLUSIVE, f"{sample.errors} failed requests")
     if route_required and sample.route_weight is None:
         return CaseResult(name, FAIL, "HTTPRoute canary weight not found")
     if sample.route_weight is not None and sample.route_weight != sample.weight:
@@ -165,6 +166,8 @@ def evaluate_weight_step(
             f"HTTPRoute canary weight {sample.route_weight}, expected {sample.weight}"
         )
         return CaseResult(name, FAIL, detail)
+    if sample.errors or sum(sample.counts.values()) != requests:
+        return CaseResult(name, INCONCLUSIVE, f"{sample.errors} failed requests")
     low, high = tolerance(requests, sample.weight, sigma)
     observed = sample.counts.get(canary, 0)
     status = PASS if low <= observed <= high else FAIL
@@ -176,15 +179,19 @@ def evaluate_weight_step(
 def evaluate_abort(
     sample: WeightSample, *, canary: str, stable: str, requests: int
 ) -> CaseResult:
-    """Abort at 50: canary weight 0 and every one of N responses is stable."""
-    total = sum(sample.counts.values())
-    if sample.errors or total != requests:
-        detail = f"{sample.errors} failed requests, {total} of {requests} answered"
-        return CaseResult("abort", INCONCLUSIVE, detail)
+    """Abort at 50: canary weight 0 and every one of N responses is stable.
+
+    A stuck canary weight is FAIL even with failed requests; the weight check
+    runs before the incomplete-traffic guard.
+    """
     if sample.route_weight != 0:
         return CaseResult(
             "abort", FAIL, f"canary weight {sample.route_weight} after abort"
         )
+    total = sum(sample.counts.values())
+    if sample.errors or total != requests:
+        detail = f"{sample.errors} failed requests, {total} of {requests} answered"
+        return CaseResult("abort", INCONCLUSIVE, detail)
     unexpected = sorted(set(sample.counts) - {stable})
     detail = f"{stable}={sample.counts.get(stable, 0)} of {requests}"
     if unexpected:
@@ -344,7 +351,12 @@ def evaluate_exposure(
     """H9: no answer on the node address while the control answers.
 
     ``problems`` lists Service/ServiceLB states that make the probes
-    meaningless (the switch was not in effect).
+    meaningless (the switch was not in effect). After the switch-state and
+    control checks, closed-probe precedence is: any answer (``ok`` or
+    ``tls_error``) is FAIL, even beside an exec error on the other probe;
+    otherwise any exec error is INCONCLUSIVE; otherwise PASS only when every
+    closed probe is ``refused`` or ``timeout``. No closed probe at all is
+    also INCONCLUSIVE.
     """
     probes = f"closed: {_describe_all(closed)}; control: {_describe_all(control)}"
     if problems:
@@ -352,8 +364,12 @@ def evaluate_exposure(
         return CaseResult(name, INCONCLUSIVE, detail)
     if not control or not all(probe.kind in ANSWER_KINDS for probe in control):
         return CaseResult(name, INCONCLUSIVE, f"control did not answer; {probes}")
-    if not closed or any(probe.kind in ANSWER_KINDS for probe in closed):
+    if not closed:
+        return CaseResult(name, INCONCLUSIVE, f"no closed probe ran; {probes}")
+    if any(probe.kind in ANSWER_KINDS for probe in closed):
         return CaseResult(name, FAIL, f"node address answered; {probes}")
+    if any(probe.kind == "error" for probe in closed):
+        return CaseResult(name, INCONCLUSIVE, f"closed probe exec error; {probes}")
     return CaseResult(name, PASS, probes)
 
 

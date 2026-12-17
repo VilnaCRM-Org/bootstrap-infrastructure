@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from _k8s_edge_spike_cluster import Harness  # noqa: E402
 from _k8s_edge_spike_phases import Certs, make_certs  # noqa: E402
 from _k8s_edge_spike_pins import HARNESS_ROOT, load_pins  # noqa: E402
+from _k8s_edge_spike_probes import SEPARATOR, STATUS_MARK  # noqa: E402
 from _k8s_edge_spike_runner import Completed, KubeTarget  # noqa: E402
 
 EDGE_IP = "10.43.0.10"
@@ -207,6 +208,11 @@ def echo_json(name: str, headers: dict[str, list[str]] | None = None) -> str:
 def website_html(version: str) -> str:
     """Website stand-in page."""
     return f"<p>edge-spike website version={version}</p>"
+
+
+def loop_frame(body: str, *, http_code: int = 200, curl_exit: int = 0) -> str:
+    """One curl-loop iteration frame, matching the real probe script's output."""
+    return f"{body}\n{STATUS_MARK} {http_code} {curl_exit}\n{SEPARATOR}\n"
 
 
 def request_headers(argv: list[str]) -> dict[str, str]:
@@ -484,7 +490,7 @@ class ClusterSim:
         versions = [state.canary or ""] * canary + [state.stable] * (requests - canary)
         render = echo_json if host.startswith("apps.") else website_html
         chunks = [render(version) for version in versions]
-        return ok("".join(f"{chunk}\n@@end@@\n" for chunk in chunks))
+        return ok("".join(loop_frame(chunk) for chunk in chunks))
 
     def cert(self, command: list[str]) -> Response:
         host, port, address = command[command.index("--resolve") + 1].split(":")
