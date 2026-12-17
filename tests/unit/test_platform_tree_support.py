@@ -143,6 +143,8 @@ APPSET: dict[str, Any] = {
     "kind": "ApplicationSet",
     "metadata": {"name": "addons", "namespace": "argocd"},
     "spec": {
+        "goTemplate": True,
+        "goTemplateOptions": ["missingkey=error"],
         "syncPolicy": {"preserveResourcesOnDeletion": True},
         "generators": [
             {
@@ -154,7 +156,12 @@ APPSET: dict[str, Any] = {
             }
         ],
         "template": {
+            "metadata": {"name": "{{ .path.basename }}", "namespace": "argocd"},
             "spec": {
+                "syncPolicy": {
+                    "automated": {"prune": True, "selfHeal": True},
+                    "syncOptions": ["ServerSideApply=true"],
+                },
                 "project": "addon-{{ .path.basename }}",
                 "destination": {
                     "server": "https://kubernetes.default.svc",
@@ -164,9 +171,12 @@ APPSET: dict[str, Any] = {
                     "repoURL": CANONICAL,
                     "targetRevision": "main",
                     "path": "{{ .path.path }}",
-                    "helm": {"valueFiles": ["values.yaml", "values-ENV.yaml"]},
+                    "helm": {
+                        "releaseName": "{{ .path.basename }}",
+                        "valueFiles": ["values.yaml", "values-ENV.yaml"],
+                    },
                 },
-            }
+            },
         },
     },
 }
@@ -189,7 +199,10 @@ def root_app(env: str) -> dict[str, Any]:
                 "server": "https://kubernetes.default.svc",
                 "namespace": "argocd",
             },
-            "syncPolicy": {"automated": {"prune": True, "selfHeal": True}},
+            "syncPolicy": {
+                "automated": {"prune": True, "selfHeal": True},
+                "syncOptions": ["ServerSideApply=true"],
+            },
         },
     }
 

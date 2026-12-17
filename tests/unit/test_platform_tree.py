@@ -27,6 +27,7 @@ from test_platform_tree_support import (
 )
 
 ADDON = "platform/addons/argocd"
+ADDON_PROJECT_FILE = "platform/projects/addon-argocd.yaml"
 REPO_URL = "https://argoproj.github.io/argo-helm"
 
 
@@ -270,6 +271,35 @@ def test_pt006_root_application_fields(tree: Path) -> None:
         "PT006 platform/root/test.yaml spec.syncPolicy.automated: "
         "automated sync must prune and self-heal",
     ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda d: d["spec"]["source"].update(
+            kustomize={"patches": [{"patch": "x", "target": {"kind": "AppProject"}}]}
+        ),
+        lambda d: d["spec"]["source"].update(kustomize={"components": ["../x"]}),
+        lambda d: d["spec"].update(sources=[d["spec"]["source"]]),
+        lambda d: d["spec"].pop("source"),
+        lambda d: d["spec"]["destination"].update(server="https://evil:6443"),
+        lambda d: d["spec"]["destination"].update(name="other"),
+        lambda d: d["spec"]["source"].update(directory={"recurse": True}),
+        lambda d: d["spec"]["source"].update(repoURL="https://example.com/x.git"),
+        lambda d: d["spec"]["source"].update(targetRevision="dev"),
+        lambda d: d["metadata"].update(labels={"a": "b"}),
+        lambda d: d["metadata"].update(annotations={"a": "b"}),
+        lambda d: d.update(status={}),
+        lambda d: d.update(apiVersion="argoproj.io/v1"),
+        lambda d: d["spec"]["syncPolicy"].update(syncOptions=["Replace=true"]),
+        lambda d: d["spec"]["syncPolicy"].pop("syncOptions"),
+        lambda d: d["spec"]["syncPolicy"].update(retry={"limit": 1}),
+        lambda d: d["spec"].update(ignoreDifferences=[]),
+    ],
+)
+def test_pt006_root_application_shape_is_pinned(tree: Path, change: Any) -> None:
+    edit(tree, "platform/root/test.yaml", change)
+    assert findings(tree, "PT006")
 
 
 def test_pt006_invalid_root_application_is_pt010(tree: Path) -> None:
@@ -611,6 +641,19 @@ def test_pt008_root_destinations_are_exact(tree: Path) -> None:
         assert len(findings(tree, "PT008")) == 1, destinations
 
 
+def test_pt008_duplicate_project_names(tree: Path) -> None:
+    write(tree, "platform/projects/dup.yaml", load(tree, ADDON_PROJECT_FILE))
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda d: d["resources"].append("dup.yaml"),
+    )
+    assert findings(tree, "PT008") == [
+        "PT008 platform/projects/dup.yaml metadata.name: "
+        "duplicate AppProject addon-argocd"
+    ]
+
+
 # ------------------------------------------------------------------- PT011
 
 
@@ -655,6 +698,41 @@ def test_pt011_valid_appset_passes(tree: Path) -> None:
         ),
         lambda d: d["spec"]["template"]["spec"]["source"].update(path="platform"),
         lambda d: d["spec"]["template"]["spec"]["source"].pop("repoURL"),
+        lambda d: d["spec"]["template"]["spec"].update(sources=[]),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"]["valueFiles"].append(
+            "evil.yaml"
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"].update(values="x: 1"),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"].update(
+            valuesObject={"x": 1}
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"].update(
+            parameters=[{"name": "x", "value": "1"}]
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"].update(
+            fileParameters=[{"name": "x", "path": "y"}]
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"]["helm"].update(
+            releaseName="x"
+        ),
+        lambda d: d["spec"]["template"]["spec"]["source"].update(targetRevision="dev"),
+        lambda d: d["spec"]["template"]["spec"]["source"].update(
+            kustomize={"patches": []}
+        ),
+        lambda d: d["spec"]["template"]["metadata"].update(name="root"),
+        lambda d: d["spec"]["template"]["metadata"].update(namespace="kube-system"),
+        lambda d: d["spec"]["template"]["metadata"].update(labels={"a": "b"}),
+        lambda d: d["spec"]["template"]["spec"]["syncPolicy"].update(
+            syncOptions=["Replace=true"]
+        ),
+        lambda d: d["spec"]["template"]["spec"]["syncPolicy"].update(retry={}),
+        lambda d: d["spec"]["template"]["spec"].pop("syncPolicy"),
+        lambda d: d["spec"]["template"]["spec"].update(ignoreDifferences=[]),
+        lambda d: d["spec"]["template"].update(extra={}),
+        lambda d: d["spec"].update(goTemplate=False),
+        lambda d: d["spec"].update(goTemplateOptions=[]),
+        lambda d: d["spec"].update(strategy={"type": "RollingSync"}),
+        lambda d: d["spec"]["syncPolicy"].update(applicationsSync="sync"),
     ],
 )
 def test_pt011_appset_shape(tree: Path, change: Any) -> None:
@@ -823,6 +901,22 @@ def test_pt012_argoproj_objects_elsewhere(tree: Path, rel: str, doc: Any) -> Non
 def test_pt012_chart_templates_and_charts_are_exempt(tree: Path, sub: str) -> None:
     write(tree, f"platform/addons/argocd/{sub}", {"kind": "Application"})
     assert pt012(tree) == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    [
+        "platform/misc/templates/app.yaml",
+        "platform/misc/charts/app.yaml",
+        "platform/addons/templates/app.yaml",
+        "platform/addons/argocd/sub/templates/app.yaml",
+        "platform/addons/argocd/x-templates/app.yaml",
+        "platform/addons/argocd/templates.yaml",
+    ],
+)
+def test_pt012_chart_exemption_is_limited_to_addon_dirs(tree: Path, rel: str) -> None:
+    write(tree, rel, {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application"})
+    assert pt012(tree) == [f"PT012 {rel} : argoproj.io objects are not allowed here"]
 
 
 def test_pt012_without_a_platform_dir(tmp_path: Path) -> None:

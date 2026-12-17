@@ -90,6 +90,52 @@ APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
 APPSET_DIRECTORIES = [{"path": f"{ADDONS_DIR}/*"}]
 APPSET_GIT_KEYS = frozenset({"repoURL", "revision", "directories"})
+ROOT_API_VERSION = f"{ARGOPROJ}/v1alpha1"
+SYNC_POLICY = {
+    "automated": {"prune": True, "selfHeal": True},
+    "syncOptions": ["ServerSideApply=true"],
+}
+# Exact key set of every mapping of a root Application (path "" is the document).
+ROOT_SHAPE: dict[tuple[str, ...], frozenset[str]] = {
+    (): frozenset({"apiVersion", "kind", "metadata", "spec"}),
+    ("metadata",): frozenset({"name", "namespace"}),
+    ("spec",): frozenset({"project", "source", "destination", "syncPolicy"}),
+    ("spec", "source"): frozenset({"repoURL", "targetRevision", "path"}),
+    ("spec", "destination"): frozenset({"server", "namespace"}),
+}
+APPSET_SHAPE: dict[tuple[str, ...], frozenset[str]] = {
+    ("spec",): frozenset(
+        {"goTemplate", "goTemplateOptions", "generators", "syncPolicy", "template"}
+    ),
+    ("spec", "syncPolicy"): frozenset({"preserveResourcesOnDeletion"}),
+    ("spec", "template"): frozenset({"metadata", "spec"}),
+    ("spec", "template", "metadata"): frozenset({"name", "namespace"}),
+    ("spec", "template", "spec"): frozenset(
+        {"project", "source", "destination", "syncPolicy"}
+    ),
+    ("spec", "template", "spec", "source"): frozenset(
+        {"repoURL", "targetRevision", "path", "helm"}
+    ),
+    ("spec", "template", "spec", "source", "helm"): frozenset(
+        {"releaseName", "valueFiles"}
+    ),
+    ("spec", "template", "spec", "destination"): frozenset({"server", "namespace"}),
+}
+APPSET_VALUES: dict[tuple[str, ...], object] = {
+    ("spec", "goTemplate"): True,
+    ("spec", "goTemplateOptions"): ["missingkey=error"],
+    ("spec", "template", "metadata", "name"): "{{ .path.basename }}",
+    ("spec", "template", "metadata", "namespace"): ARGOCD_NAMESPACE,
+    ("spec", "template", "spec", "source", "targetRevision"): REVISION,
+    ("spec", "template", "spec", "source", "helm", "releaseName"): (
+        "{{ .path.basename }}"
+    ),
+    ("spec", "template", "spec", "source", "helm", "valueFiles"): [
+        "values.yaml",
+        "values-ENV.yaml",
+    ],
+    ("spec", "template", "spec", "syncPolicy"): SYNC_POLICY,
+}
 ARGOCD_CRDS = (
     "applications.argoproj.io",
     "applicationsets.argoproj.io",
@@ -122,8 +168,8 @@ CORE_WORKLOADS = frozenset(
     }
 )
 # (fixture, Application, project, regex of the real Argo CD message); "<p>" is the
-# project, optionally quoted in the message.
-IN_PROJECT = "in project '?<p>'?(?![\\w-])"
+# project, quoted with balanced quotes or bare in the message.
+IN_PROJECT = "in project (?:'<p>'|<p>)(?![\\w-])"
 NEGATIVE_CASES = (
     (
         "escape.yaml",
@@ -331,6 +377,18 @@ def _pins(ck: Checker) -> dict[Any, Any]:
     return addons
 
 
+def _project_docs(ck: Checker, rel: str, resources: Any) -> Iterator[tuple[str, Any]]:
+    """Yield ``(file, AppProject)`` for each local file listed in ``resources``."""
+    for item in resources if isinstance(resources, list) else []:
+        if not isinstance(item, str) or "/" in item:
+            ck.add("PT010", rel, "resources", f"{item!r} is not a file in this dir")
+            continue
+        file = f"{PROJECTS_DIR}/{item}"
+        for doc in ck.docs(file) or []:
+            if doc.get("kind") == "AppProject":
+                yield file, doc
+
+
 def _projects(ck: Checker) -> dict[str, tuple[str, dict[Any, Any]]]:
     """Return the AppProjects listed in ``platform/projects/kustomization.yaml``."""
     rel = f"{PROJECTS_DIR}/kustomization.yaml"
@@ -339,14 +397,12 @@ def _projects(ck: Checker) -> dict[str, tuple[str, dict[Any, Any]]]:
     if kustomization is not None and not isinstance(resources, list):
         ck.add("PT010", rel, "resources", "resources must be a list")
     projects: dict[str, tuple[str, dict[Any, Any]]] = {}
-    for item in resources if isinstance(resources, list) else []:
-        if not isinstance(item, str) or "/" in item:
-            ck.add("PT010", rel, "resources", f"{item!r} is not a file in this dir")
-            continue
-        file = f"{PROJECTS_DIR}/{item}"
-        for doc in ck.docs(file) or []:
-            if doc.get("kind") == "AppProject":
-                projects[str(_dig(doc, "metadata", "name"))] = (file, doc)
+    for file, doc in _project_docs(ck, rel, resources):
+        name = str(_dig(doc, "metadata", "name"))
+        if name in projects:
+            message = f"duplicate AppProject {name}"
+            ck.add("PT008", file, "metadata.name", message)
+        projects[name] = (file, doc)
     return projects
 
 
@@ -440,19 +496,36 @@ def _check_vendored(ck: Checker, name: str, expected: str, annotation: Any) -> N
         ck.add("PT004", f"{rel}/{expected}", "", message)
 
 
-def _root_expectations(env: str) -> dict[tuple[str, ...], str]:
+def _root_expectations(env: str) -> dict[tuple[str, ...], object]:
     return {
+        ("apiVersion",): ROOT_API_VERSION,
         ("kind",): "Application",
         ("metadata", "name"): "root",
         ("metadata", "namespace"): ARGOCD_NAMESPACE,
         ("spec", "project"): ROOT_PROJECT,
+        ("spec", "source", "repoURL"): CANONICAL_REPO,
+        ("spec", "source", "targetRevision"): REVISION,
         ("spec", "source", "path"): f"{ROOT_DIR}/{env}",
+        ("spec", "destination", "server"): IN_CLUSTER,
         ("spec", "destination", "namespace"): ARGOCD_NAMESPACE,
     }
 
 
+def _shape_problems(
+    doc: Any, shape: Mapping[tuple[str, ...], frozenset[str]]
+) -> list[tuple[str, str]]:
+    """Mappings whose key set differs from the pinned one (extra or missing)."""
+    problems = []
+    for keys, allowed in shape.items():
+        node = doc if not keys else _dig(doc, *keys)
+        if isinstance(node, dict) and set(node) == allowed:
+            continue
+        problems.append((".".join(keys), f"keys must be exactly {sorted(allowed)}"))
+    return problems
+
+
 def _check_root_application(ck: Checker, env: str) -> None:
-    """PT006: the root Application of one environment."""
+    """PT006: the root Application of one environment has exactly the pinned shape."""
     rel = f"{ROOT_DIR}/{env}.yaml"
     if not (ck.root / rel).is_file():
         ck.add("PT006", rel, "", f"root Application for {env} is missing")
@@ -460,6 +533,8 @@ def _check_root_application(ck: Checker, env: str) -> None:
     app = ck.doc(rel)
     if app is None:
         return
+    for path, message in _shape_problems(app, ROOT_SHAPE):
+        ck.add("PT006", rel, path, message)
     for keys, want in _root_expectations(env).items():
         if _dig(app, *keys) != want:
             ck.add("PT006", rel, ".".join(keys), f"must be {want}")
@@ -467,6 +542,8 @@ def _check_root_application(ck: Checker, env: str) -> None:
     if _dig(automated, "prune") is not True or _dig(automated, "selfHeal") is not True:
         message = "automated sync must prune and self-heal"
         ck.add("PT006", rel, "spec.syncPolicy.automated", message)
+    elif _dig(app, "spec", "syncPolicy") != SYNC_POLICY:
+        ck.add("PT006", rel, "spec.syncPolicy", f"must be {SYNC_POLICY}")
 
 
 def _overlay_ops(patches: Any) -> Any:
@@ -655,6 +732,15 @@ def _appset_template_problems(spec: Any) -> list[tuple[str, str]]:
     return problems
 
 
+def _appset_pin_problems(doc: Any) -> list[tuple[str, str]]:
+    """PT011: every key set and fixed value of the ApplicationSet is pinned."""
+    problems = _shape_problems(doc, APPSET_SHAPE)
+    for keys, want in APPSET_VALUES.items():
+        if _dig(doc, *keys) != want:
+            problems.append((".".join(keys), f"must be {want}"))
+    return problems
+
+
 def _appset_generator_problems(spec: Any) -> list[tuple[str, str]]:
     generators = _dig(spec, "generators")
     if not (isinstance(generators, list) and len(generators) == 1):
@@ -691,9 +777,8 @@ def _check_applicationsets(ck: Checker) -> None:
         return
     rel, doc = found[0]
     spec = doc.get("spec")
-    for path, message in _appset_generator_problems(spec) + _appset_template_problems(
-        spec
-    ):
+    problems = _appset_generator_problems(spec) + _appset_template_problems(spec)
+    for path, message in problems + _appset_pin_problems(doc):
         ck.add("PT011", rel, path, message)
 
 
@@ -775,7 +860,14 @@ def _stray_candidates(ck: Checker) -> list[str]:
 
 
 def _chart_internal(rel: str) -> bool:
-    return "/templates/" in rel or "/charts/" in rel
+    """Only ``platform/addons/<dir>/templates|charts/`` holds chart-internal YAML."""
+    parts = rel.split("/")
+    base = ADDONS_DIR.split("/")
+    return (
+        parts[: len(base)] == base
+        and len(parts) > len(base) + 2
+        and parts[len(base) + 1] in ("templates", "charts")
+    )
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
@@ -1703,16 +1795,6 @@ def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
     return problems
 
 
-def _teardown_protected(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
-    """Run the teardown with SIGTERM, SIGHUP and SIGINT ignored."""
-    saved = {sig: signal.signal(sig, signal.SIG_IGN) for sig in _TEARDOWN_SIGNALS}
-    try:
-        return _teardown(cfg, deps, state)
-    finally:
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
-
-
 def _on_signal(signum: int, _frame: Any) -> None:
     """Turn SIGTERM/SIGHUP into an exit so the ``finally`` teardown runs."""
     raise SystemExit(128 + signum)
@@ -1729,9 +1811,12 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
         _dump_diagnostics(cfg, state)
         raise
     finally:
-        problems = _teardown_protected(cfg, deps, state)
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+        ignored = {sig: signal.signal(sig, signal.SIG_IGN) for sig in _TEARDOWN_SIGNALS}
+        try:
+            problems = _teardown(cfg, deps, state)
+        finally:
+            for sig, handler in ignored.items():
+                signal.signal(sig, previous.get(sig, handler))
     if problems:
         raise ToolError("teardown failed: " + "; ".join(problems))
 

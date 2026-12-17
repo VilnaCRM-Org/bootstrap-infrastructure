@@ -520,6 +520,8 @@ def test_fixture_appproject_created_fails(k3d: Harness, capsys: Any) -> None:
         "repository 'x' is not permitted in project 'addon-argocd'",
         "resource :ConfigMap is not permitted in project 'addon-argocd'",
         "resource argoproj.io:AppProject is not permitted in project addon-argocd-x",
+        "resource argoproj.io:AppProject is not permitted in project 'addon-argocd'x",
+        "resource argoproj.io:AppProject is not permitted in project 'addon-argocd",
     ],
 )
 def test_appproject_case_needs_its_exact_message(
