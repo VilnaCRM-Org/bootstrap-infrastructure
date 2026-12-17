@@ -57,3 +57,11 @@ Generated ledger state is never committed.
 | Real ghcr.io/vilnacrm-org/<svc>@sha256 from a service main push | AC1 real | none (no service adoption yet) | BLOCKED, deferred to S16.2 |
 
 QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: first service adoption, S16.2); all other cases PASSED.
+
+## Final review gate (owner protocol, max 5 iterations)
+
+| Iteration | Head SHA | fr-nfr-reviewer (Opus) | code-review (high) | Findings fixed |
+| --- | --- | --- | --- | --- |
+| 1 | 6f5de5e24bbe3989c8b533d275708e7043d04d85 | PASS (first pass BLOCKED on evidence access only; re-run with captured `gh` evidence: self-test run 50163744913 green, 32/32 checks pass, `56967fc..6f5de5e` docs-only) | PASS: 0 correctness findings, 3 nits | Inputs doc now lists the leading-`-` segment rule; PV014 row moved after PV013. Nit 3 (PV014 says "missing" for a non-string pin such as `0.40`) skipped: fails closed, and every current pin is a string. |
+
+AC1 on real GHCR stays open until S16.2. The PR body says "Refs #436", so the merge does not close #436.

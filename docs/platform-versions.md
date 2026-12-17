@@ -104,10 +104,10 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV011 | Duplicate add-on, image or YAML key. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
+| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
-| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV030 | Tool pin is unresolved, floating, lacks a checksum for an architecture, or the schema location is not commit-pinned. |
 
 Absent fields are skipped by the value rules, so one defect yields one finding.

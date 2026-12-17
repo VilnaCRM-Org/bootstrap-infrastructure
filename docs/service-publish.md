@@ -75,8 +75,9 @@ the placeholder.
 | `target` | `ghcr` | `ghcr` or `local`. See "Targets". |
 | `expect-build-failure` | `false` | Self-test mode, only with `target: local`. |
 
-`context` and `dockerfile` must match `[A-Za-z0-9._/-]+`, must not start with `/` and
-must not contain a `..` segment. Anything else fails in the first step, before any
+`context` and `dockerfile` must match `[A-Za-z0-9._/-]+`, must not start with `/`,
+must not contain a `..` segment and must not contain a segment that starts with `-`.
+Anything else fails in the first step, before any
 build. There is no service-name input: the image name is
 `<registry>/<lowercased repository name>`, for example
 `ghcr.io/vilnacrm-org/website` for the repository `VilnaCRM-Org/Website`.
