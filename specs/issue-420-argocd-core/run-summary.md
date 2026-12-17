@@ -65,4 +65,8 @@ Live rejection messages (identical on k3d and kind): tenant and addon escapes "d
 
 Iterations are recorded below: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) verdict, `code-review` (high) verdict, findings fixed.
 
+| Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
+| --- | --- | --- | --- | --- |
+| 1 | 48c32a3 | FAIL: G1-2 Medium (FR-9/T9 second-run proof); G1-1, G1-3, G1-8 spec wording; G1-7 log evidence; G1-4/5/6 evidence gaps (repo/dependency hygiene not observed by QA, current-head CI timings, QA at 39aa43a) | FAIL: 1 important (governance promotion scope; dismissed with evidence: the active `Infrastructure Promotion Scope` workflow uses `deployment_scopes.py`, where `platform/` has no stack; `governance_promotion.py` is not wired), 6 nits (templates/ exemption, helm Capabilities, bootstrap deadline, dry-run before apply, daemon process group, source HEAD in e2e output) | pending |
+
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
