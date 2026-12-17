@@ -30,3 +30,17 @@ f07220df30d87484984492378e9950b0527a21ddc766e80cdf82a35410943156  prd.md
 
 | review | FAILED (loop-back) | review 1/5, key ["issue-623","review","caller","target-1","<no-environment>"] | audit REFUTED, fr-nfr CHANGES REQUIRED, security PASS (minor) |
 | implement | in progress | implement 2/5 (loop-back from review) | fix batch |
+
+## Stage results (final)
+
+| Stage | Status | Attempts (from attempts.json) | Evidence |
+| --- | --- | --- | --- |
+| plan | PASSED | plan 1/5 | readiness.md |
+| implement | PASSED | implement 3/5 (loop-backs from review 1 and 2) | commits 093f5c4, 2524e8c, bfba423 |
+| review | PASSED | review 3/5 | audit CONFIRMED, security PASS, FR/NFR PASS on code and evidence; N1 evidence pending the CI strict run |
+| qa | PASSED | qa 1/5 | independent live run at bfba423 (dirty=false), edge verdict pass, 505 tests, 100% edge coverage |
+| finish-pr | in progress | finish-pr 1/5 | PR link below |
+
+QA weak spots, accepted as non-blocking: H4 evidence lists two summary lines, not each forged header variant (exercised in the helper, unit-tested); H2 abort evidence does not print the HTTPRoute canary weight (checked in the verdict logic); H7a evidence embeds raw response bytes (pod name and cluster IP only).
+
+Automation inventory (frozen before execution; each row one operation task): plan, implement, review, qa and finish-pr stages of this repository/target-1/no-environment, plus live harness run. Denominator 6, numerator 5 completed end to end with observed evidence at this point; finish-pr pending.
