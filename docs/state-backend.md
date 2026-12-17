@@ -1,0 +1,218 @@
+# State-backend runbook (issue 749, S38.1, FR-12..FR-16)
+
+This runbook covers the Cloudflare R2 state backend that
+`contabo-pr-commands.yml` and `contabo-state-backup.yml` use, and the one
+bootstrap Pulumi project (`pulumi/state-backend/`) that creates it. Every
+step is owner-run on the owner's workstation. **Never run the bootstrap stack
+in CI.** Follow the sections in order; each command is complete as written.
+
+## 1. Prerequisites (once)
+
+1. Tools: `secret-tool` (package `libsecret-tools`), `gh`, the Pulumi CLI
+   3.223.0 and the repository's `uv` environment (AGENTS.md rule 6).
+2. Cloudflare bootstrap token. In the Cloudflare dashboard create an
+   **account-owned** API token with exactly two permissions, *Account API
+   Tokens Edit* and *Workers R2 Storage Edit*, and a short TTL. Store it in
+   the keyring; `secret-tool` prompts for the value, so it never appears on a
+   command line or in shell history:
+
+   ```bash
+   secret-tool store --label="VilnaCRM Cloudflare bootstrap token" \
+     service vilnacrm account cloudflare-bootstrap
+   ```
+
+3. State-backend passphrase. Generate a long random passphrase in your
+   password manager (it encrypts the secrets of the bootstrap stack `state`)
+   and store it in the keyring:
+
+   ```bash
+   secret-tool store --label="VilnaCRM state-backend passphrase" \
+     service vilnacrm account state-backend-passphrase
+   ```
+
+   Keep the same passphrase in your offline password store as well (see
+   "Disaster recovery"). Losing it makes the bootstrap stack's state
+   undecryptable.
+4. GitHub login with the `admin:org` scope. The `pulumi-github` provider
+   creates and updates organization Actions secrets and variables, so a
+   read-only token is not enough:
+
+   ```bash
+   gh auth login --scopes admin:org
+   gh auth status
+   ```
+
+   `gh auth status` must list `admin:org` among the token scopes.
+5. Repository id. Look up the numeric id and set it in
+   `pulumi/state-backend/Pulumi.state.yaml` (`contabo-state-backend:repositoryId`)
+   through a reviewed PR:
+
+   ```bash
+   gh api repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id
+   ```
+
+   While the placeholder is committed, `make state-backend-preview` warns and
+   `make state-backend-up` refuses.
+6. Provider pins. `pulumi/state-backend/requirements.txt` pins
+   `pulumi-cloudflare==6.15.0`, `pulumi-github==6.13.1` and
+   `pulumi-random==4.19.2`, verified on 2026-12-18 to install together with
+   `pulumi==3.223.0`. Install them: `pulumi -C pulumi/state-backend install`. Confirm the provider API
+   names listed in the header of `pulumi/state-backend/__main__.py` at the
+   first preview.
+
+`scripts/contabo_state_backend.py` (behind every `make state-backend-*`
+target) reads the token and the passphrase with `secret-tool lookup` and the
+GitHub token with `gh auth token`, each a fixed-argv subprocess without a
+shell. It passes them only in the environment of the one `pulumi` child that
+needs them and never prints, logs or writes them. It selects the backend per
+child with `PULUMI_BACKEND_URL`, so your global `pulumi login` is never
+changed. A missing keyring entry or GitHub login stops the command with a
+message naming the exact `secret-tool store` or `gh auth login` command.
+
+## 2. First setup
+
+1. `make state-backend-init` creates the local backend directory
+   `~/.pulumi-bootstrap` and the stack `state` on it with the passphrase
+   secrets provider. Pulumi writes an `encryptionsalt:` line into
+   `pulumi/state-backend/Pulumi.state.yaml`; the salt is not secret, commit it
+   through a reviewed PR.
+2. `make state-backend-preview` and read the diff. It must show only
+   *creates*: the R2 bucket (jurisdiction `eu`), the account token, the
+   random passphrase, three organization secrets and one organization
+   variable. Anything else is a sign of stale state or changed config; stop
+   and investigate.
+3. `make state-backend-up` previews again with `--json --save-plan`, refuses
+   if any step would delete, replace or discard a resource (there is no
+   override), and then applies exactly that saved plan with `up --plan`.
+4. `make state-backend-migrate` moves the bootstrap stack into the bucket it
+   just created. It reads the stack's secret outputs `r2AccessKeyId` and
+   `r2SecretAccessKey` in memory, exports the local state to a temporary
+   file, creates the stack `state` on the R2 backend
+   (`s3://vilnacrm-pulumi-state?endpoint=<account-id>.eu.r2.cloudflarestorage.com&region=auto&s3ForcePathStyle=true`)
+   and imports the export there. The R2 keys exist only in that child's
+   environment. On success it writes `~/.pulumi-bootstrap/migrated-to-r2`,
+   after which `preview`, `up` and `migrate` refuse the stale local state.
+   **Verify the R2 query parameters (`endpoint`, `region`,
+   `s3ForcePathStyle`) against the current Pulumi S3-backend documentation
+   before this step.** The `.eu.` endpoint is required because the bucket is
+   EU-jurisdiction.
+5. `make state-backend-init-stacks` creates the Contabo stacks `test` and
+   `prod` (project `contabo-clusters`) on the R2 backend with the passphrase
+   secrets provider, keyed with the CI passphrase (the bootstrap stack's
+   secret output `pulumiConfigPassphrase`, the same value as the organization
+   secret `PULUMI_CONFIG_PASSPHRASE`). Pulumi may write
+   `pulumi/clusters/Pulumi.test.yaml` and `Pulumi.prod.yaml` holding only an
+   `encryptionsalt`; do not commit them (see "Passphrases and salts").
+6. Take the offline disaster-recovery copy (next section) before removing
+   anything.
+7. Revoke the Cloudflare bootstrap token in the dashboard and remove it from
+   the keyring: `secret-tool clear service vilnacrm account cloudflare-bootstrap`.
+8. Confirm, metadata only, that the organization secrets `R2_ACCESS_KEY_ID`,
+   `R2_SECRET_ACCESS_KEY`, `PULUMI_CONFIG_PASSPHRASE` and the variable
+   `R2_ACCOUNT_ID` exist, each with visibility `selected` and only
+   `bootstrap-infrastructure` selected: `gh secret list --org VilnaCRM-Org`
+   and `gh variable list --org VilnaCRM-Org`. Nobody needs to see a secret
+   value.
+
+## 3. Passphrases and salts
+
+- Two passphrases exist. The **state-backend passphrase** (keyring entry
+  `state-backend-passphrase`, owner-only) encrypts the secrets of the
+  bootstrap stack `state`. The **CI passphrase** (the bootstrap stack's
+  `RandomPassword`, organization secret `PULUMI_CONFIG_PASSPHRASE`) encrypts
+  the Contabo stacks `test` and `prod`. They are never interchangeable.
+- `pulumi/state-backend/Pulumi.state.yaml` carries the `encryptionsalt` of
+  the stack `state` after `make state-backend-init`; commit it.
+- The stacks `test` and `prod` hold no secret config, so the committed
+  `pulumi/clusters/Pulumi.rehearsal.yaml` and `Pulumi.main.yaml` (selected
+  with `--config-file`) need no `encryptionsalt`; secrets in their state use
+  the secrets-provider state stored with the deployment. **This is to be
+  confirmed at the first operator preview** (`/pulumi test preview`): if
+  Pulumi writes or requires a salt in the `--config-file` file, add that one
+  line to the committed file through a reviewed PR.
+- The helper drops any ambient `PULUMI_CONFIG_PASSPHRASE_FILE` from its child
+  environments so it can never override the passphrase it sets.
+
+## 4. Disaster recovery
+
+The bucket must not be the only copy of the state. Keep both of the
+following in the owner's offline store (password manager or vault), never in
+the repository and never in CI:
+
+1. The state-backend passphrase (prerequisite 3).
+2. An offline `pulumi stack export` of the bootstrap stack. Take it right
+   after `make state-backend-migrate`. Later bootstrap applies run on the R2
+   backend, so a later export must use that backend (log in with the derived
+   R2 keys) instead of the local one. Without `--show-secrets` the export holds secrets only as
+   ciphertext under the state-backend passphrase:
+
+   ```bash
+   PULUMI_BACKEND_URL="file://${HOME}/.pulumi-bootstrap" \
+     pulumi -C pulumi/state-backend --non-interactive stack export \
+     --stack state --file state-backend-export.json
+   ```
+
+   Move `state-backend-export.json` into the offline store, then delete the
+   local copy and the stack files under `~/.pulumi-bootstrap`, but **keep
+   `~/.pulumi-bootstrap/migrated-to-r2`**: that marker makes `preview`, `up` and `migrate` refuse, which stops a
+   repeated bootstrap from creating a second bootstrap stack
+   whose apply would overwrite the organization secret
+   `PULUMI_CONFIG_PASSPHRASE`. If the marker is ever lost, do not run `init`;
+   restore from the offline export instead. The export command reads only the
+   local backend; set `PULUMI_CONFIG_PASSPHRASE` only if Pulumi asks for it.
+
+`contabo-state-backup.yml` keeps daily encrypted exports of `test` and `prod`
+for 90 days; it does not cover the bootstrap stack, which is why the offline
+copy above is mandatory. To restore the bootstrap stack, create `state` on a
+reachable backend with `pulumi stack init state --secrets-provider
+passphrase` and `pulumi stack import --file state-backend-export.json` using
+the stored passphrase.
+
+## 5. Token rotation (manual, not automatic)
+
+Nothing rotates the scoped R2 token on its own. The token is
+`protect=True`, so rotation is **unprotect, then replace**, previewed first,
+as a reviewed operator change against the R2-backed stack `state`. Use a
+separate, short-lived R2 credential for that session, because replacing the
+token deletes the token whose derived keys the state backend is using:
+
+1. Seed a fresh Cloudflare bootstrap token (prerequisite 2).
+2. `pulumi state unprotect` the token's URN in stack `state`.
+3. Preview, then apply, a replacement of only that token
+   (`pulumi preview --replace <token URN>`, then `pulumi up --replace <token
+   URN>` on the reviewed result). The same apply writes the new derived keys
+   into the organization secrets.
+4. Re-protect the new token (`pulumi state protect`), take a new offline
+   export, revoke the bootstrap token.
+
+`make state-backend-up` refuses any replace by design and targets only the
+local backend, so it is not the rotation path. The R2 S3 keys for that
+manual session are the current organization-secret values; how the owner
+obtains them without printing them is an open follow-up (see `specs/issue-749-contabo-stack/run-summary.md`).
+
+## 6. Ongoing operation
+
+- `contabo-pr-commands.yml` builds the login URL from `vars.R2_ACCOUNT_ID`
+  with the one helper `contabo_stack.py backend-url` (the `.eu.` endpoint),
+  maps `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` to
+  `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` and sets
+  `PULUMI_CONFIG_PASSPHRASE` only on its credentialed steps, and fails
+  closed when `vars.R2_ACCOUNT_ID` is empty for `up`. It uploads only a
+  trusted redacted copy of each preview and the saved plan encrypted with
+  gpg AES256 under the CI passphrase.
+- Stack naming: the bucket holds `test` and `prod`, matching the `/pulumi
+  test|prod ...` environments one for one. The committed config keeps
+  `Pulumi.rehearsal.yaml` (for `test`) and `Pulumi.main.yaml` (for `prod`),
+  selected with `--config-file`: `rehearsal`/`main` is the node-and-guard
+  vocabulary, `test`/`prod` the environment-and-backend vocabulary.
+- `contabo-state-backup.yml` runs daily (and on a guarded manual dispatch),
+  exports both stacks, encrypts each with `gpg --symmetric --cipher-algo
+  AES256` using the CI passphrase through a file descriptor, and uploads only
+  the encrypted file with 90-day retention. It holds no Contabo credential.
+
+## 7. What this stack is not
+
+No Contabo credential and no Contabo API call exists anywhere in the
+bootstrap stack or its helper. No AWS resource exists; `AWS_ACCESS_KEY_ID`/
+`AWS_SECRET_ACCESS_KEY` are only the variable names Pulumi's S3-compatible
+backend driver expects, mapped from Cloudflare R2 credentials.

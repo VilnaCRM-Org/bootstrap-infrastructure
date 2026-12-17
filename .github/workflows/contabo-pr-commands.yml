@@ -1,0 +1,136 @@
+name: Contabo PR Commands
+
+# Issue 749 (S38.1, fix-brief-4, CodeQL redesign). This workflow is INTAKE
+# ONLY: it never checks out a pull request's own head and never runs a line
+# of PR-authored code. It authorizes a `/pulumi test|prod preview|up`
+# comment against the trusted default-branch checkout, then dispatches
+# `.github/workflows/contabo-pulumi.yml` (`workflow_dispatch`) with the
+# validated head SHA and head branch, which is the only place a PR's own
+# Pulumi program ever runs.
+#
+# `authorize` (scripts/contabo_stack.py) validates the head branch name with
+# a strict regex (`contabo_stack.HEAD_BRANCH`) before it ever becomes a
+# `--ref` argument; the dispatch step also re-checks it in the shell, from an
+# env var only, as a second, independent gate. No secret of any kind
+# (Contabo, R2 or the Pulumi passphrase) is read here.
+#
+# issue_comment workflows run from the default branch, so this workflow is
+# inert until it is merged. There is no manual trigger.
+
+on:
+  issue_comment:
+    types:
+      - created
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.9.21
+
+jobs:
+  intake:
+    name: Contabo command intake
+    # Re-runs by anyone but the original commenter are refused, so the sole
+    # approver cannot re-run another maintainer's `up` request.
+    if: >-
+      github.event.issue.pull_request != null &&
+      github.event.issue.state == 'open' &&
+      startsWith(github.event.comment.body, '/pulumi') &&
+      github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+      pull-requests: write
+    outputs:
+      skip: ${{ steps.authorize.outputs.skip }}
+      authorized: ${{ steps.authorize.outputs.authorized }}
+      reason: ${{ steps.authorize.outputs.reason }}
+      environment: ${{ steps.authorize.outputs.environment }}
+      stack: ${{ steps.authorize.outputs.stack }}
+      action: ${{ steps.authorize.outputs.action }}
+      head_sha: ${{ steps.authorize.outputs.head_sha }}
+      head_ref: ${{ steps.authorize.outputs.head_ref }}
+    steps:
+      - name: Check out the trusted default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen
+      - name: Authorize the command, the commenter and the pull request
+        id: authorize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_ACTOR: ${{ github.event.comment.user.login }}
+        run: |
+          set -euo pipefail
+          pull_json="${RUNNER_TEMP}/pull.json"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${pull_json}"
+          ACTOR_PERMISSION="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/collaborators/${COMMENT_ACTOR}/permission" \
+            --jq .permission)"
+          export ACTOR_PERMISSION
+          .venv/bin/python scripts/contabo_stack.py authorize \
+            --pull-request "${pull_json}" \
+            --repository "${GITHUB_REPOSITORY}" >> "${GITHUB_OUTPUT}"
+      - name: Dispatch the Pulumi workflow on the validated head
+        if: steps.authorize.outputs.authorized == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          HEAD_SHA: ${{ steps.authorize.outputs.head_sha }}
+          HEAD_REF: ${{ steps.authorize.outputs.head_ref }}
+          TARGET_ENVIRONMENT: ${{ steps.authorize.outputs.environment }}
+          ACTION: ${{ steps.authorize.outputs.action }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${HEAD_REF}" =~ ^[A-Za-z0-9._/-]{1,200}$ ]]; then
+            echo "::error::the head branch name failed validation"
+            exit 1
+          fi
+          gh workflow run contabo-pulumi.yml --repo "${GITHUB_REPOSITORY}" \
+            --ref "refs/heads/${HEAD_REF}" \
+            -f command="${ACTION}" -f stack="${TARGET_ENVIRONMENT}" \
+            -f sha="${HEAD_SHA}" -f pr="${PR_NUMBER}"
+          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
+            "Dispatched contabo-pulumi.yml for /pulumi ${TARGET_ENVIRONMENT} ${ACTION} at ${HEAD_SHA} (ref ${HEAD_REF})."
+
+  reject:
+    name: Report a rejected command
+    needs: intake
+    if: >-
+      needs.intake.outputs.skip == 'false' &&
+      needs.intake.outputs.authorized != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Comment the rejection reason
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          REASON: ${{ needs.intake.outputs.reason }}
+        run: |
+          set -euo pipefail
+          gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
+            "Contabo command rejected (${REASON}). Commands need write permission, an open same-repository pull request, and one of /pulumi test|prod preview|up; up must come from a maintainer other than the sole approver."
+          exit 1

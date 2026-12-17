@@ -26,6 +26,10 @@
 /scripts/_github_repository_controls.py          @Kravalg
 /scripts/configure_github_repository_controls.py @Kravalg
 /.github/CODEOWNERS                              @Kravalg
+/pulumi/clusters/                                  @Kravalg
+/docs/contabo-provider.md                         @Kravalg
+/pulumi/state-backend/                              @Kravalg
+/docs/state-backend.md                              @Kravalg
 /.github/workflows/pulumi-governance.yml         @Kravalg
 /.github/workflows/pulumi-pr-command-runner.yml  @Kravalg
 /.github/workflows/pulumi-pr-commands.yml        @Kravalg

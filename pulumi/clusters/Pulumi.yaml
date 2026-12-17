@@ -1,0 +1,17 @@
+name: contabo-clusters
+description: >-
+  Contabo hosting stack (issue 749, S38.1): at most four Cloud VPS 8 NVMe
+  servers across the main and rehearsal stacks, all protected and retained on
+  delete. Applied only through /pulumi PR comments; see the Contabo stack
+  record in docs/.
+runtime:
+  name: python
+  options:
+    toolchain: pip
+    virtualenv: venv
+packages:
+  contabo:
+    source: terraform-provider
+    parameters:
+      - contabo/contabo
+      - 0.1.44

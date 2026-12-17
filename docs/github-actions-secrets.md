@@ -64,6 +64,65 @@ references and must not take duplicate ownership. Operator stack outputs include
 `ciConfigurationSecretIds`, `ciConfigurationSecretArns`, and
 `githubCiConfigReadRoleArns`.
 
+## Contabo stack secrets and environments
+
+Two workflows implement issue 749 (`/pulumi test|prod preview|up`):
+`contabo-pr-commands.yml` (intake, `issue_comment`) holds no secret of any
+kind. `contabo-pulumi.yml` (`workflow_dispatch` only, dispatched by intake)
+reads four Contabo secrets, `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
+`CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
+`CNTB_OAUTH2_*` environment variables only on the one credentialed step of
+each credentialed job (`preview-run`, `apply-plan`, `apply-run`).
+
+The four Contabo credentials are organization secrets with visibility
+limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
+repository can read them from any branch without an approval, and fork pull
+requests do not receive them. The
+owner accepted this risk on 2026-12-17, because only maintainers with write
+access can push. No environment secrets and no migration are planned.
+
+The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
+risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
+The bootstrap project `pulumi/state-backend/` writes them; nobody pastes a
+value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`PULUMI_CONFIG_PASSPHRASE` only on the same credentialed steps of
+`contabo-pulumi.yml` and on the export step of `contabo-state-backup.yml`.
+`PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
+`docs/state-backend.md`.
+
+Those credentialed steps are not credential-free: in `preview-run` and
+`apply-plan` the same step that runs `pulumi preview` also runs `discover`
+and the full `check` (including the live product and duplicate-server
+checks) with every Contabo and R2 credential present, and `apply-run` runs
+`pulumi up`. Credential-free analysis happens only in the analyze jobs,
+`preview-check` and `apply-guard`: they hold no secret, download only the
+redacted preview (and, for `up`, the gpg-encrypted plan, which they cannot
+decrypt), verify its SHA-256, and run `check --skip-product`, `digest` and
+`summarize` from the one checkout `contabo-pulumi.yml` makes of its own
+dispatched ref.
+
+`contabo-pulumi.yml` is reachable only through `workflow_dispatch`, gated by
+`dispatch-guard.yml` as defined on the dispatched ref (a branch author can change it; allowlist `Kravalg,dmytrocraft,github-actions[bot]`,
+since intake dispatches with its own GitHub token) and by its own `verify`
+job, which re-reads the pull request before any credentialed job runs.
+`issue_comment` workflows always run from the default branch, so a
+deployment branch policy gates nothing in intake; but `contabo-pulumi.yml`
+runs on the dispatched PR branch, and the `test`/`prod` environments'
+current deployment branch policy allows only `main` — see
+`docs/contabo-provider.md` "Workflow and availability" for the operator
+action this requires before any `up` can succeed on a PR branch. The
+approval for `up` is the required reviewer of the `test` and `prod` GitHub
+environments; each `up` asks for two approvals (`apply-plan` and
+`apply-run`). Required settings for both environments: required reviewer
+`@Kravalg` only, prevent self-review on, admin bypass off. The `apply-plan`
+job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
+step and fails closed unless those settings hold. The environments do not
+protect the secrets. The workflow touches no AWS account and writes no
+secret into evidence or state. Neither workflow does anything until the
+owner merges `contabo-pr-commands.yml` and `contabo-pulumi.yml` both exist on
+the default branch.
+
 ## Runtime Contract
 
 `.github/actions/load-aws-ci-env`:

@@ -1,0 +1,1100 @@
+"""Pre-apply guards for the pinned Contabo Terraform-bridge provider (issue 749).
+
+The guards read Pulumi files, committed stack config, ``pulumi preview --json``
+output and Contabo API JSON from local files only. They never call the network
+and they only report property names, resource URNs, ids and network values,
+never credential values. No guard can be overridden from the command line.
+
+Exit codes: 0 when every check passes, 1 when the check produced findings and 3
+when an input file is missing or malformed. Argparse usage errors exit with 2.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_INPUT = 3
+
+DESCRIPTION = "Pre-apply guards for the pinned Contabo Terraform-bridge provider."
+PACKAGE_NAME = "contabo"
+PROVIDER_SOURCE = "terraform-provider"
+PROVIDER_NAME = "contabo/contabo"
+EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
+FRONT_MATTER_OPEN = "---\n"
+FRONT_MATTER_CLOSE = "\n---\n"
+RECORD_KEYS = ("provider_version", "reviewed_by", "reviewed_on", "content_sha256")
+# ``sign`` rewrites the signed keys line by line, so it supports only
+# single-line scalars for them; block scalars such as ``|-`` are refused.
+BLOCK_SCALAR = re.compile(r"[|>][0-9+-]*\s*(?:#.*)?")
+REVIEW_KEYS = ("reviewed_by", "reviewed_on")
+# Changing any of these reinstalls a Contabo server and wipes its disk. They
+# must be exactly the ``ignoreChanges`` of every instance and never change.
+REINSTALL_PROPERTIES = ("userData", "imageId", "rootPassword", "sshKeys")
+# Operations that delete, replace or forget a protected resource. The last
+# three are the import-replacement and state-removal (discard) variants.
+DESTRUCTIVE_OPS = frozenset(
+    {
+        "delete",
+        "replace",
+        "create-replacement",
+        "delete-replaced",
+        "import-replacement",
+        "discard",
+        "discard-replaced",
+    }
+)
+PROTECTED_KINDS = ("Instance", "Firewall")
+# fix-brief-5: every non-same/read preview step must carry a resource type on
+# this allowlist. Anything else (an unexpected Contabo resource type such as
+# ObjectStorage or PrivateNetwork, which this stack never declares) is
+# refused outright, derived purely from the existing guard helpers.
+SAME_OR_READ_OPS = frozenset({"same", "read"})
+PULUMI_STACK_TYPE = "pulumi:pulumi:Stack"
+PULUMI_PROVIDER_PREFIX = "pulumi:providers:"
+# A property key matching this name (any case, any separator) is refused on
+# any Instance step; servers are adopted only through the committed
+# importId, never a resource input or a property the provider diffs.
+EXISTING_INSTANCE_ID_KEY = "existinginstanceid"
+# Committed stack config (``Pulumi.<stack>.yaml``); non-secret values only.
+CONFIG_NAMESPACE = "contabo-clusters"
+NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
+PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
+REGION_KEY = f"{CONFIG_NAMESPACE}:region"
+FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
+PLACEHOLDER_PREFIX = "REPLACE_WITH_"
+MAX_NODES = 4
+STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
+# H1, reworded (fix-brief-5): this is a safety net, not a trusted constant.
+# Since fix-brief-4 collapsed the separate trusted checkout, this file runs
+# from the same ref as the pull request under review, so a write-access PR
+# author could edit this cap in the same commit as a raised
+# STACK_NODE_LIMITS. Against that threat model the only real boundary is
+# write access itself (intake's permission check) plus @Kravalg's
+# environment approval for every `up`; this constant only stops an
+# accidental extra node in committed config from silently creating more
+# servers than were reviewed. `main` imports the benchmark VPS and may
+# create at most its two remaining nodes; the rehearsal node is always
+# adopted by hand and is never created by CI.
+STACK_CREATE_LIMITS = {"main": 2, "rehearsal": 0}
+# For an Instance `update` step, only these properties may change; every
+# other changed property is refused (M1), even when it is not one of the
+# four reinstall properties below.
+INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})
+STACK_FILE = re.compile(r"Pulumi\.([a-z][a-z0-9-]*)\.yaml")
+NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
+IMPORT_ID = re.compile(r"\d{1,20}")
+OPEN_NETWORKS = frozenset(
+    {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
+)
+ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
+# The Terraform bridge may pluralise list properties (``inbounds``, ``ipv4s``)
+# and camelCase nested names (``srcCidr``); accept both spellings. The 0.1.44
+# schema declares ``rules``, ``inbound`` and ``src_cidr`` as block lists, so a
+# rule source may arrive as an object or as a list of blocks (``srcCidrs``).
+FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
+INBOUND_KEYS = ("inbound", "inbounds")
+SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
+
+
+class GuardInputError(ValueError):
+    """Raised when a guard input is missing, unreadable or malformed."""
+
+
+@dataclass(frozen=True)
+class GuardResult:
+    """Outcome of one guard check with its human-readable findings."""
+
+    check: str
+    findings: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Return True when the check produced no findings."""
+        return not self.findings
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable summary of the result."""
+        return {"check": self.check, "ok": self.ok, "findings": list(self.findings)}
+
+
+# --------------------------------------------------------------------------- pin
+
+
+def _load_yaml(text: str, label: str) -> Any:
+    """Parse YAML text or raise a guard input error naming the input."""
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise GuardInputError(f"{label} is not valid YAML") from error
+
+
+def read_pinned_version(pulumi_yaml_text: str) -> str:
+    """Return the exact provider version pinned in the project ``Pulumi.yaml``.
+
+    The package must come from ``terraform-provider`` with the parameters
+    ``[contabo/contabo, x.y.z]``. Ranges, operators and missing pins raise.
+    """
+    document = _load_yaml(pulumi_yaml_text, "Pulumi.yaml")
+    packages = document.get("packages") if isinstance(document, dict) else None
+    package = packages.get(PACKAGE_NAME) if isinstance(packages, dict) else None
+    if not isinstance(package, dict):
+        raise GuardInputError("Pulumi.yaml has no packages.contabo entry")
+    if package.get("source") != PROVIDER_SOURCE:
+        raise GuardInputError("packages.contabo.source must be terraform-provider")
+    parameters = package.get("parameters")
+    if (
+        not isinstance(parameters, list)
+        or len(parameters) != 2
+        or parameters[0] != PROVIDER_NAME
+    ):
+        raise GuardInputError(
+            "packages.contabo.parameters must be [contabo/contabo, <exact x.y.z>]"
+        )
+    version = parameters[1]
+    if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
+        raise GuardInputError(
+            "the contabo provider version must be an exact x.y.z pin, not a range"
+        )
+    return version
+
+
+def _scalar(value: object) -> str:
+    """Render a front-matter scalar as text; empty for missing values."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    return str(value)
+
+
+def split_record(text: str) -> tuple[str, dict[str, str], str]:
+    """Split the record into front-matter text, the signed keys and the body."""
+    if not text.startswith(FRONT_MATTER_OPEN):
+        raise GuardInputError("the record must start with YAML front matter")
+    end = text.find(FRONT_MATTER_CLOSE, len(FRONT_MATTER_OPEN) - 1)
+    if end < 0:
+        raise GuardInputError("the record front matter is not closed")
+    front_text = text[len(FRONT_MATTER_OPEN) : end]
+    front = (
+        _load_yaml(front_text, "record front matter") if front_text.strip() else None
+    )
+    if not isinstance(front, dict):
+        raise GuardInputError("the record front matter must be a mapping")
+    values = {key: _scalar(front.get(key)) for key in RECORD_KEYS}
+    return front_text, values, text[end + len(FRONT_MATTER_CLOSE) :]
+
+
+def content_sha256(provider_version: str, body: str) -> str:
+    """Return the signed digest: SHA-256 of ``provider_version``, LF, body.
+
+    Covering the version means that editing only the front-matter
+    ``provider_version`` (without a new review and ``sign``) breaks the hash.
+    """
+    signed = f"{provider_version}\n{body}"
+    return hashlib.sha256(signed.encode("utf-8")).hexdigest()
+
+
+def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
+    """Require the exact pin to match a signed, unchanged stack record."""
+    findings: list[str] = []
+    try:
+        pinned: str | None = read_pinned_version(pulumi_yaml_text)
+    except GuardInputError as error:
+        findings.append(str(error))
+        pinned = None
+    _front_text, front, body = split_record(record_text)
+    if pinned is not None and front["provider_version"] != pinned:
+        signed = front["provider_version"] or "<none>"
+        findings.append(
+            f"Pulumi.yaml pins contabo {pinned} but the record is signed for "
+            f"{signed}; re-read the record, re-verify P1 to P5 and sign it"
+        )
+    for key in REVIEW_KEYS:
+        if not front[key]:
+            findings.append(f"record {key} is empty; the record is not signed")
+    if front["content_sha256"] != content_sha256(front["provider_version"], body):
+        findings.append(
+            "record provider_version or body changed since it was signed "
+            "(content_sha256 mismatch); re-read the record and sign it"
+        )
+    return GuardResult("pin", tuple(findings))
+
+
+def _validate_review(reviewed_by: str, reviewed_on: str) -> None:
+    """Reject empty or multi-line reviewer names and non-ISO review dates."""
+    if not reviewed_by.strip() or "\n" in reviewed_by or "\r" in reviewed_by:
+        raise GuardInputError("reviewed_by must be a non-empty single line")
+    try:
+        parsed = datetime.date.fromisoformat(reviewed_on)
+    except ValueError as error:
+        raise GuardInputError("reviewed_on must be an ISO date YYYY-MM-DD") from error
+    if parsed.isoformat() != reviewed_on:
+        raise GuardInputError("reviewed_on must be an ISO date YYYY-MM-DD")
+
+
+def _reject_unsupported_forms(front_text: str) -> None:
+    """Refuse signed keys whose value is a block scalar or spans several lines."""
+    lines = front_text.split("\n")
+    for index, line in enumerate(lines):
+        key, separator, value = line.partition(":")
+        if not separator or key not in RECORD_KEYS:
+            continue
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        if BLOCK_SCALAR.fullmatch(value.strip()) or following[:1] in (" ", "\t"):
+            raise GuardInputError(
+                f"front matter {key} uses a block or multi-line value; sign "
+                "supports only single-line scalars, so the record was not written"
+            )
+
+
+def _rewrite_front_matter(front_text: str, values: Mapping[str, str]) -> str:
+    """Replace or append the signed top-level keys; keep every other line."""
+    pending = dict(values)
+    lines: list[str] = []
+    for line in front_text.split("\n"):
+        key = line.split(":", 1)[0]
+        if ":" in line and key in pending:
+            lines.append(f"{key}: {json.dumps(pending.pop(key))}")
+        else:
+            lines.append(line)
+    lines.extend(f"{key}: {json.dumps(value)}" for key, value in pending.items())
+    return "\n".join(lines)
+
+
+def sign_record(
+    record_text: str, pinned_version: str, reviewed_by: str, reviewed_on: str
+) -> str:
+    """Return the record signed for the pinned version and the current body.
+
+    Signing needs a new review: the ``reviewed_by``/``reviewed_on`` pair must
+    differ from the pair already recorded.
+    """
+    _validate_review(reviewed_by, reviewed_on)
+    front_text, front, body = split_record(record_text)
+    if (front["reviewed_by"], front["reviewed_on"]) == (reviewed_by, reviewed_on):
+        raise GuardInputError(
+            "sign needs a new reviewed_by/reviewed_on pair; re-read the record first"
+        )
+    _reject_unsupported_forms(front_text)
+    values = {
+        "provider_version": pinned_version,
+        "reviewed_by": reviewed_by,
+        "reviewed_on": reviewed_on,
+        "content_sha256": content_sha256(pinned_version, body),
+    }
+    rewritten = _rewrite_front_matter(front_text, values)
+    signed = f"{FRONT_MATTER_OPEN}{rewritten}{FRONT_MATTER_CLOSE}{body}"
+    _front, written, written_body = split_record(signed)
+    if written != values or written_body != body:
+        raise GuardInputError(
+            "sign would not produce the signed values (duplicate or unsupported "
+            "front-matter keys); the record was not written"
+        )
+    return signed
+
+
+def write_record(path: Path, text: str) -> None:
+    """Replace the record through a sibling temp file; keep it on failure."""
+    staging = path.with_name(f"{path.name}.sign.tmp")
+    try:
+        staging.write_text(text, encoding="utf-8")
+        os.replace(staging, path)
+    except OSError as error:
+        with contextlib.suppress(OSError):
+            staging.unlink(missing_ok=True)
+        raise GuardInputError(f"cannot write {path}; it was left unchanged") from error
+
+
+# ---------------------------------------------------------------------- firewall
+
+
+def is_contabo_type(type_token: object, kind: str) -> bool:
+    """Return True for a Contabo resource type token of the given kind."""
+    return (
+        isinstance(type_token, str)
+        and type_token.startswith(f"{PACKAGE_NAME}:")
+        and type_token.endswith(f":{kind}")
+    )
+
+
+def is_allowlisted_type(type_token: object) -> bool:
+    """Return True for a resource type this stack is allowed to change.
+
+    A protected Contabo Instance or Firewall, the Pulumi stack
+    pseudo-resource, or any provider resource (``pulumi:providers:*``, a
+    package install/configure step, never a Contabo server or firewall).
+    """
+    if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
+        return True
+    return isinstance(type_token, str) and (
+        type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
+    )
+
+
+def _normalized_key(name: object) -> str:
+    """Lower-case a property name and drop separators for loose matching."""
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+def _existing_instance_id_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Refuse a non-empty existingInstanceId on an Instance step's inputs.
+
+    The provider is asked to adopt a server only through the committed
+    ``importId``; an ``existingInstanceId`` input or changed property would
+    let the Pulumi program itself alias an existing server outside the
+    guarded import path.
+    """
+    findings: list[str] = []
+    inputs = step_state(step).get("inputs")
+    if isinstance(inputs, Mapping):
+        for key, value in inputs.items():
+            if _normalized_key(key) == EXISTING_INSTANCE_ID_KEY and value not in (
+                None,
+                "",
+            ):
+                findings.append(
+                    f"{urn} sets {key} to {value!r}; servers are adopted only "
+                    "through the committed importId, never a resource input"
+                )
+    for name in changed_properties(step):
+        if _normalized_key(name) == EXISTING_INSTANCE_ID_KEY:
+            findings.append(
+                f"{urn} changes {name}; servers are adopted only through the "
+                "committed importId, never a resource input"
+            )
+    return findings
+
+
+def _as_list(value: object) -> list[Any]:
+    """Wrap a single value in a list; keep lists unchanged."""
+    return value if isinstance(value, list) else [value]
+
+
+def step_state(step: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the new state of a preview step, or the old state for deletes."""
+    for key in ("newState", "oldState"):
+        state = step.get(key)
+        if isinstance(state, Mapping):
+            return state
+    return {}
+
+
+def _require_mapping(value: object, message: str) -> Mapping[str, Any]:
+    """Return a JSON object as a typed mapping or raise a guard input error."""
+    if not isinstance(value, Mapping):
+        raise GuardInputError(message)
+    return cast("Mapping[str, Any]", value)
+
+
+def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
+    """Return firewall specs from preview JSON or a single firewall spec."""
+    document = _require_mapping(value, "the firewall input must be a JSON object")
+    steps = document.get("steps")
+    if steps is None:
+        return [document]
+    if not isinstance(steps, list):
+        raise GuardInputError("preview steps must be a list")
+    firewalls: list[Mapping[str, Any]] = []
+    for step in steps:
+        if not isinstance(step, Mapping) or step.get("op") == "delete":
+            continue
+        state = step_state(step)
+        inputs = state.get("inputs")
+        if is_contabo_type(state.get("type"), "Firewall") and isinstance(
+            inputs, Mapping
+        ):
+            firewalls.append(inputs)
+    return firewalls
+
+
+def _inbound_rules(firewall: Mapping[str, Any]) -> list[Any]:
+    """Return every inbound rule of a firewall spec in either rules shape."""
+    rules: list[Any] = []
+    blocks = [
+        block for block in _as_list(firewall.get("rules")) if isinstance(block, Mapping)
+    ]
+    for block in blocks:
+        for key in INBOUND_KEYS:
+            if block.get(key) is not None:
+                rules.extend(_as_list(block[key]))
+    return rules
+
+
+def _check_network(label: str, family: str, value: object) -> list[str]:
+    """Validate one CIDR or IP of an inbound rule source; no override exists."""
+    if not isinstance(value, str) or not value.strip():
+        return [f"{label} has an empty {family} source"]
+    try:
+        network = ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        return [f"{label} has an invalid {family} source {value!r}"]
+    if network.version != ADDRESS_FAMILIES[family]:
+        return [f"{label} lists {value!r} under {family}"]
+    if network in OPEN_NETWORKS:
+        return [f"{label} opens {value!r} to the internet; no override is allowed"]
+    return []
+
+
+def _source_entries(src: object) -> list[tuple[str, object]] | None:
+    """Flatten ``src_cidr`` blocks into (family, value) pairs; None if malformed."""
+    entries: list[tuple[str, object]] = []
+    for block in _as_list(src):
+        if not isinstance(block, Mapping):
+            return None
+        for family, keys in FAMILY_KEYS.items():
+            for key in keys:
+                values = block.get(key)
+                if values is not None:
+                    entries.extend((family, value) for value in _as_list(values))
+    return entries
+
+
+def _rule_source(rule: Mapping[str, Any]) -> object:
+    """Return the ``src_cidr`` block of a rule in either spelling, or None."""
+    for key in SOURCE_KEYS:
+        if rule.get(key) is not None:
+            return rule[key]
+    return None
+
+
+def check_inbound_rule(label: str, rule: object) -> list[str]:
+    """Require at least one valid source network on an inbound rule."""
+    if not isinstance(rule, Mapping):
+        return [f"{label} is not an object"]
+    src = _rule_source(cast("Mapping[str, Any]", rule))
+    if src is None:
+        return [f"{label} has no src_cidr; the provider is reported to panic on it"]
+    entries = _source_entries(src)
+    if entries is None:
+        return [f"{label} has a malformed src_cidr"]
+    if not entries:
+        return [f"{label} has an empty src_cidr; the provider is reported to panic"]
+    findings: list[str] = []
+    for family, value in entries:
+        findings.extend(_check_network(label, family, value))
+    return findings
+
+
+def check_firewall(document: object) -> GuardResult:
+    """Validate every inbound rule of every firewall in the input."""
+    findings: list[str] = []
+    for firewall_index, firewall in enumerate(extract_firewalls(document)):
+        for rule_index, rule in enumerate(_inbound_rules(firewall)):
+            label = f"firewall {firewall_index} inbound rule {rule_index}"
+            findings.extend(check_inbound_rule(label, rule))
+    return GuardResult("firewall", tuple(findings))
+
+
+# ----------------------------------------------------------------------- product
+
+
+def desired_product_id(value: object) -> str:
+    """Return the desired product id from ``{"productId": ...}`` JSON."""
+    document = _require_mapping(
+        value, "the desired product input must be a JSON object"
+    )
+    value = document.get("productId", document.get("product_id"))
+    if not isinstance(value, str) or not value:
+        raise GuardInputError("the desired product input has no productId")
+    return value
+
+
+def _api_instances(document: object) -> list[Any]:
+    """Return the instance records of a Contabo API instance response."""
+    if not isinstance(document, Mapping):
+        raise GuardInputError("the live product input must be a JSON object")
+    data = cast("Mapping[str, Any]", document).get("data")
+    if data is None:
+        return [document]
+    if not isinstance(data, list):
+        raise GuardInputError("the live product input data must be a list")
+    return data
+
+
+def live_product_id(document: object, instance_id: str | None = None) -> str:
+    """Return the API product id of one instance from Contabo API JSON."""
+    instances = [item for item in _api_instances(document) if isinstance(item, Mapping)]
+    if instance_id is not None:
+        instances = [
+            item for item in instances if str(item.get("instanceId")) == instance_id
+        ]
+    if len(instances) != 1:
+        raise GuardInputError(
+            "the live product input must identify exactly one instance; "
+            "pass --instance-id"
+        )
+    value = instances[0].get("productId")
+    if not isinstance(value, str) or not value:
+        raise GuardInputError("the live instance has no productId")
+    return value
+
+
+def check_product(desired: str, live: str, instance_label: str = "") -> GuardResult:
+    """Fail when the desired product differs from the product the API reports."""
+    if desired == live:
+        return GuardResult("product", ())
+    target = f" for instance {instance_label}" if instance_label else ""
+    return GuardResult(
+        "product",
+        (
+            f"desired product_id {desired} differs from the Contabo API product "
+            f"{live}{target}; the provider silently ignores product_id changes, "
+            "so upgrade through Contabo and then align the code",
+        ),
+    )
+
+
+# ------------------------------------------------------------------ stack config
+
+
+def is_placeholder(value: object) -> bool:
+    """Return True for a committed ``REPLACE_WITH_...`` placeholder value."""
+    return isinstance(value, str) and value.startswith(PLACEHOLDER_PREFIX)
+
+
+@dataclass(frozen=True)
+class StackNode:
+    """One declared server of a stack, optionally adopted by instance id."""
+
+    name: str
+    import_id: str | None = None
+    display_name: str | None = None
+
+    @property
+    def import_unset(self) -> bool:
+        """Return True while the import id is still the committed placeholder."""
+        return is_placeholder(self.import_id)
+
+    @property
+    def imports(self) -> bool:
+        """Return True when the node adopts an existing server by its id."""
+        return self.import_id is not None and not self.import_unset
+
+
+@dataclass(frozen=True)
+class StackConfig:
+    """The non-secret config of one committed ``Pulumi.<stack>.yaml`` file."""
+
+    stack: str
+    nodes: tuple[StackNode, ...]
+    product_id: str
+    region: str
+    source_ipv4: tuple[str, ...]
+
+
+def stack_name(path: Path) -> str:
+    """Return the stack name of a ``Pulumi.<stack>.yaml`` path."""
+    match = STACK_FILE.fullmatch(path.name)
+    if match is None:
+        raise GuardInputError(f"{path.name} is not a Pulumi.<stack>.yaml file")
+    return match.group(1)
+
+
+def _reject_secure(value: object, label: str) -> None:
+    """Refuse encrypted ``secure:`` values; committed config is non-secret."""
+    if isinstance(value, Mapping):
+        if "secure" in value:
+            raise GuardInputError(
+                f"{label} holds a secure value; commit non-secret config only"
+            )
+        children: list[object] = list(value.values())
+    else:
+        children = value if isinstance(value, list) else []
+    for child in children:
+        _reject_secure(child, label)
+
+
+def _config_string(config: Mapping[str, Any], key: str, label: str) -> str:
+    """Return a required non-empty string config value."""
+    value = config.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise GuardInputError(f"{label} needs a non-empty {key}")
+    return value
+
+
+def _import_id(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's numeric import id or its placeholder; None if absent."""
+    value = node.get("importId")
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or IMPORT_ID.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} importId must be a numeric Contabo instance id or a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_node(value: object, label: str) -> StackNode:
+    """Validate one entry of the ``nodes`` list."""
+    node = _require_mapping(value, f"{label} must be a mapping")
+    unknown = sorted(set(node) - {"name", "importId", "displayName"})
+    if unknown:
+        raise GuardInputError(f"{label} has unsupported keys {unknown}")
+    name = node.get("name")
+    if not isinstance(name, str) or not NODE_NAME.fullmatch(name):
+        raise GuardInputError(f"{label} name must match {NODE_NAME.pattern}")
+    display = node.get("displayName")
+    if display is not None and (not isinstance(display, str) or not display.strip()):
+        raise GuardInputError(f"{label} displayName must be a non-empty string")
+    return StackNode(name, _import_id(node, label), display)
+
+
+def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
+    """Validate the ``nodes`` list: non-empty, unique names."""
+    if not isinstance(value, list) or not value:
+        raise GuardInputError(f"{label} needs a non-empty {NODES_KEY} list")
+    nodes = tuple(
+        _parse_node(item, f"{label} node {index}") for index, item in enumerate(value)
+    )
+    names = [node.name for node in nodes]
+    if len(set(names)) != len(names):
+        raise GuardInputError(f"{label} declares duplicate node names")
+    return nodes
+
+
+def _parse_ipv4(value: object, label: str) -> tuple[str, ...]:
+    """Return the firewall source list; its content is the firewall check's job."""
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise GuardInputError(f"{label} needs a {FIREWALL_KEY} list of strings")
+    return tuple(str(item) for item in value)
+
+
+def parse_stack_config(text: str, stack: str) -> StackConfig:
+    """Parse and validate the non-secret config of one stack file."""
+    label = f"Pulumi.{stack}.yaml"
+    document = _load_yaml(text, label)
+    config = _require_mapping(
+        document.get("config") if isinstance(document, Mapping) else None,
+        f"{label} has no config mapping",
+    )
+    _reject_secure(config, label)
+    return StackConfig(
+        stack=stack,
+        nodes=_parse_nodes(config.get(NODES_KEY), label),
+        product_id=_config_string(config, PRODUCT_KEY, label),
+        region=_config_string(config, REGION_KEY, label),
+        source_ipv4=_parse_ipv4(config.get(FIREWALL_KEY), label),
+    )
+
+
+def load_stack_config(path: Path) -> StackConfig:
+    """Read and parse one committed ``Pulumi.<stack>.yaml`` file."""
+    return parse_stack_config(_read_text(path), stack_name(path))
+
+
+def firewall_spec(config: StackConfig) -> dict[str, Any]:
+    """Return the firewall rules a stack declares, in the block-list shape."""
+    source = [{"ipv4": list(config.source_ipv4)}]
+    return {"rules": [{"inbound": [{"src_cidr": source}]}]}
+
+
+# -------------------------------------------------------------------- node cap
+
+
+def _stack_set_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Require each committed stack exactly once and within its own limit."""
+    stacks = [config.stack for config in configs]
+    findings = [
+        f"stack {stack} must be given exactly once"
+        for stack in STACK_NODE_LIMITS
+        if stacks.count(stack) != 1
+    ]
+    for config in configs:
+        limit = STACK_NODE_LIMITS.get(config.stack)
+        if limit is None:
+            findings.append(f"stack {config.stack} is not a committed stack")
+        elif len(config.nodes) > limit:
+            findings.append(
+                f"stack {config.stack} declares {len(config.nodes)} nodes; "
+                f"at most {limit} are approved"
+            )
+    return findings
+
+
+def _duplicate_import_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one existing server adopted by two nodes or stacks."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            if not node.imports:
+                continue
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(str(node.import_id), owner)
+            if first != owner:
+                findings.append(
+                    f"{owner} imports instance {node.import_id} already "
+                    f"imported by {first}"
+                )
+    return findings
+
+
+def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
+    """Cap the declared servers across every committed stack file."""
+    findings = _stack_set_findings(configs)
+    total = sum(len(config.nodes) for config in configs)
+    if total > MAX_NODES:
+        findings.append(
+            f"the stacks declare {total} nodes; at most {MAX_NODES} Cloud VPS 8 "
+            "NVMe servers are approved in total"
+        )
+    findings.extend(_duplicate_import_findings(configs))
+    return GuardResult("nodes", tuple(findings))
+
+
+def check_unset_import(config: StackConfig, operation: str) -> GuardResult:
+    """Refuse ``up`` while an import id is still the committed placeholder."""
+    if operation != "up":
+        return GuardResult("unset-import", ())
+    findings = tuple(
+        f"stack {config.stack} node {node.name} importId is still "
+        f"{node.import_id}; set the instance id found by discover"
+        for node in config.nodes
+        if node.import_unset
+    )
+    return GuardResult("unset-import", findings)
+
+
+def check_unset_product(config: StackConfig, operation: str) -> GuardResult:
+    """Refuse ``up`` while the product id is still the committed placeholder."""
+    if operation != "up" or not is_placeholder(config.product_id):
+        return GuardResult("unset-product", ())
+    return GuardResult(
+        "unset-product",
+        (
+            f"stack {config.stack} productId is still {config.product_id}; set "
+            "the Cloud VPS 8 NVMe product id reported by discover",
+        ),
+    )
+
+
+# ----------------------------------------------------------------------- preview
+
+
+def _camel(name: str) -> str:
+    """Convert a snake_case property name to camelCase."""
+    head, *rest = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _top_level_property(path: object) -> str:
+    """Return the camelCase top-level property of a Pulumi property path."""
+    text = str(path)
+    for separator in (".", "["):
+        text = text.split(separator, 1)[0]
+    return _camel(text)
+
+
+def changed_properties(step: Mapping[str, Any]) -> set[str]:
+    """Collect the top-level properties a preview step changes."""
+    names: list[object] = []
+    for key in ("diffReasons", "replaceReasons", "diffs"):
+        value = step.get(key)
+        if isinstance(value, list):
+            names.extend(value)
+    detailed = step.get("detailedDiff")
+    if isinstance(detailed, Mapping):
+        names.extend(detailed)
+    return {_top_level_property(name) for name in names}
+
+
+def step_urn(step: Mapping[str, Any]) -> str:
+    """Return the URN of a preview step or a stable placeholder."""
+    return str(step.get("urn") or step_state(step).get("urn") or "<unknown urn>")
+
+
+def resource_name(urn: str) -> str:
+    """Return the logical resource name at the end of a URN."""
+    return urn.rsplit("::", 1)[-1]
+
+
+def protected_kind(step: Mapping[str, Any]) -> str | None:
+    """Return ``Instance`` or ``Firewall`` for protected Contabo steps."""
+    type_token = step_state(step).get("type")
+    for kind in PROTECTED_KINDS:
+        if is_contabo_type(type_token, kind):
+            return kind
+    return None
+
+
+def preview_steps(document: object) -> list[Any]:
+    """Return the steps of ``pulumi preview --json`` output."""
+    message = "the preview input must be pulumi preview --json output"
+    steps = _require_mapping(document, message).get("steps")
+    if not isinstance(steps, list):
+        raise GuardInputError(message)
+    return steps
+
+
+def _option_findings(step: Mapping[str, Any], kind: str, urn: str) -> list[str]:
+    """Require protect, retainOnDelete and, for instances, exact ignoreChanges."""
+    state = step.get("newState")
+    if not isinstance(state, Mapping):
+        return [f"{urn} has no newState; its resource options cannot be verified"]
+    findings = [
+        f"{urn} lacks {option}=True"
+        for option in ("protect", "retainOnDelete")
+        if state.get(option) is not True
+    ]
+    if kind == "Instance":
+        raw = state.get("ignoreChanges")
+        ignored = sorted(str(name) for name in _as_list(raw) if name is not None)
+        if ignored != sorted(REINSTALL_PROPERTIES):
+            findings.append(
+                f"{urn} ignoreChanges is {ignored}; it must be exactly "
+                f"{sorted(REINSTALL_PROPERTIES)}"
+            )
+    return findings
+
+
+def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
+    """Return the findings for one instance or firewall preview step."""
+    urn = step_urn(step)
+    findings = _existing_instance_id_findings(step, urn) if kind == "Instance" else []
+    op = step.get("op")
+    if op in DESTRUCTIVE_OPS:
+        findings.append(
+            f"{urn} plans {op}; deleting, replacing or forgetting a Contabo "
+            f"{kind} is refused (destroy can return HTTP 422 and a cancellation "
+            "cannot be undone)"
+        )
+        return findings
+    findings.extend(_option_findings(step, kind, urn))
+    changed = changed_properties(step)
+    reinstall_changed = [name for name in REINSTALL_PROPERTIES if name in changed]
+    if reinstall_changed:
+        findings.append(
+            f"{urn} {op} changes {', '.join(reinstall_changed)}; Contabo "
+            "reinstalls the server and wipes its disk"
+        )
+    if kind == "Instance" and op == "update":
+        disallowed = sorted(
+            changed - INSTANCE_UPDATE_ALLOWED_PROPERTIES - set(REINSTALL_PROPERTIES)
+        )
+        if not changed:
+            findings.append(
+                f"{urn} update reports no changed properties; an empty diff "
+                "cannot prove the update only touches "
+                f"{sorted(INSTANCE_UPDATE_ALLOWED_PROPERTIES)}"
+            )
+        if disallowed:
+            findings.append(
+                f"{urn} update changes {', '.join(disallowed)}; only "
+                f"{sorted(INSTANCE_UPDATE_ALLOWED_PROPERTIES)} may be updated"
+            )
+    return findings
+
+
+def check_preview(document: object) -> GuardResult:
+    """Validate every preview step against the resource-type allowlist and the
+    protected-type rules for Contabo instances and firewalls (fix-brief-5).
+    """
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if not isinstance(step, Mapping):
+            continue
+        op = step.get("op")
+        if op not in SAME_OR_READ_OPS and not is_allowlisted_type(
+            step_state(step).get("type")
+        ):
+            findings.append(
+                f"{step_urn(step)} plans {op} for resource type "
+                f"{step_state(step).get('type')!r}, which is not on the allowed "
+                "Contabo/Pulumi resource-type list"
+            )
+        kind = protected_kind(step)
+        if kind is not None:
+            findings.extend(_protected_step_findings(step, kind))
+    return GuardResult("preview", tuple(findings))
+
+
+def _create_step_findings(
+    step: Mapping[str, Any], nodes: Mapping[str, StackNode], stack: str
+) -> list[str]:
+    """Tie one instance step to a declared node; refuse create-for-import."""
+    urn = step_urn(step)
+    node = nodes.get(resource_name(urn))
+    if node is None:
+        return [f"{urn} is not a declared node of stack {stack}"]
+    if step.get("op") == "create" and node.imports:
+        return [
+            f"{urn} would order a new server instead of importing instance "
+            f"{node.import_id}"
+        ]
+    return []
+
+
+def check_creates(document: object, config: StackConfig) -> GuardResult:
+    """Cap instance creates at the declared non-imported nodes and the fixed cap.
+
+    ``STACK_CREATE_LIMITS`` is enforced in trusted code regardless of what the
+    committed config declares (H1): it can only lower the cap below what the
+    config would otherwise allow, never raise it.
+    """
+    nodes = {node.name: node for node in config.nodes}
+    declared = sum(1 for node in config.nodes if not node.imports)
+    cap = STACK_CREATE_LIMITS.get(config.stack, 0)
+    allowed = min(declared, cap)
+    findings: list[str] = []
+    creates = 0
+    for step in preview_steps(document):
+        if not isinstance(step, Mapping) or protected_kind(step) != "Instance":
+            continue
+        findings.extend(_create_step_findings(step, nodes, config.stack))
+        creates += int(step.get("op") == "create")
+    if creates > allowed:
+        findings.append(
+            f"the preview creates {creates} instances but stack {config.stack} "
+            f"may create at most {allowed} (declared nodes without an import, "
+            f"capped at {cap})"
+        )
+    return GuardResult("creates", tuple(findings))
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def _read_text(path: Path) -> str:
+    """Read a UTF-8 input file or raise a guard input error."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise GuardInputError(f"cannot read {path}") from error
+
+
+def read_json(path: Path) -> Any:
+    """Read a JSON input file or raise a guard input error."""
+    try:
+        return json.loads(_read_text(path))
+    except json.JSONDecodeError as error:
+        raise GuardInputError(f"{path} is not valid JSON") from error
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the guard command-line parser; no command takes an override."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    pin = commands.add_parser("pin", help="check the provider pin and the record")
+    sign = commands.add_parser("sign", help="sign the record for the pinned version")
+    for sub in (pin, sign):
+        sub.add_argument("--pulumi-yaml", type=Path, required=True)
+        sub.add_argument("--record", type=Path, required=True)
+    sign.add_argument("--reviewed-by", required=True)
+    sign.add_argument("--reviewed-on", required=True)
+    firewall = commands.add_parser("firewall", help="check firewall source CIDRs")
+    source = firewall.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path)
+    source.add_argument("--stack-config", type=Path)
+    product = commands.add_parser("product", help="compare desired and live product")
+    product.add_argument("--desired", type=Path, required=True)
+    product.add_argument("--live", type=Path, required=True)
+    product.add_argument("--instance-id")
+    preview = commands.add_parser("preview", help="check pulumi preview --json")
+    preview.add_argument("--input", type=Path, required=True)
+    preview.add_argument("--stack-config", type=Path, required=True)
+    nodes = commands.add_parser("nodes", help="cap nodes across the stack files")
+    nodes.add_argument("--stack-config", type=Path, action="append", required=True)
+    unset = commands.add_parser("unset", help="refuse placeholders for up")
+    unset.add_argument("--stack-config", type=Path, required=True)
+    unset.add_argument("--operation", choices=("preview", "up"), required=True)
+    return parser
+
+
+def _run_pin(args: argparse.Namespace) -> list[GuardResult]:
+    """Check the pin against the record."""
+    return [check_pin(_read_text(args.pulumi_yaml), _read_text(args.record))]
+
+
+def _run_sign(args: argparse.Namespace) -> list[GuardResult]:
+    """Sign the record in place and return an empty result."""
+    pinned = read_pinned_version(_read_text(args.pulumi_yaml))
+    signed = sign_record(
+        _read_text(args.record), pinned, args.reviewed_by, args.reviewed_on
+    )
+    write_record(args.record, signed)
+    return [GuardResult("sign", ())]
+
+
+def _run_firewall(args: argparse.Namespace) -> list[GuardResult]:
+    """Check the firewall of a preview or of a committed stack file."""
+    if args.stack_config is not None:
+        document: object = firewall_spec(load_stack_config(args.stack_config))
+    else:
+        document = read_json(args.input)
+    return [check_firewall(document)]
+
+
+def _run_product(args: argparse.Namespace) -> list[GuardResult]:
+    """Compare the desired and the live product id."""
+    desired = desired_product_id(read_json(args.desired))
+    live = live_product_id(read_json(args.live), args.instance_id)
+    return [check_product(desired, live, args.instance_id or "")]
+
+
+def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
+    """Check a preview against the protected-type rules and the create cap."""
+    document = read_json(args.input)
+    config = load_stack_config(args.stack_config)
+    return [check_preview(document), check_creates(document, config)]
+
+
+def _run_nodes(args: argparse.Namespace) -> list[GuardResult]:
+    """Cap the nodes across the given stack files."""
+    return [check_nodes([load_stack_config(path) for path in args.stack_config])]
+
+
+def _run_unset(args: argparse.Namespace) -> list[GuardResult]:
+    """Refuse committed placeholders for ``up``."""
+    config = load_stack_config(args.stack_config)
+    return [
+        check_unset_import(config, args.operation),
+        check_unset_product(config, args.operation),
+    ]
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], list[GuardResult]]] = {
+    "pin": _run_pin,
+    "sign": _run_sign,
+    "firewall": _run_firewall,
+    "product": _run_product,
+    "preview": _run_preview,
+    "nodes": _run_nodes,
+    "unset": _run_unset,
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one guard command and return its exit code."""
+    args = _build_parser().parse_args(argv)
+    try:
+        results = COMMANDS[args.command](args)
+    except GuardInputError as error:
+        print(f"contabo guard input error: {error}", file=sys.stderr)
+        return EXIT_INPUT
+    print(json.dumps([result.as_dict() for result in results], indent=2))
+    return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

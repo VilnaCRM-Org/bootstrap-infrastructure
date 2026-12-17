@@ -164,7 +164,11 @@ protected cleanup and operations-alert reconciliation.
 The PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
 `/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
 deleted with AWS and these comments no longer start anything in this
-repository.
+repository. A separate, narrower
+`/pulumi test|prod preview|up` comment path exists only for the Contabo hosting
+stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): it touches only
+`pulumi/clusters` and the R2 state backend, never an AWS account. See
+`docs/contabo-provider.md`.
 
 ## CI Quality Gates
 
