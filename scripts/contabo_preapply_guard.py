@@ -1,0 +1,591 @@
+"""Pre-apply guards for the pinned Contabo Terraform-bridge provider (issue 749).
+
+The guards read Pulumi files, ``pulumi preview --json`` output and Contabo API
+JSON from local files only. They never call the network and they only report
+property names, resource URNs, ids and network values, never credential values.
+
+Exit codes: 0 when every check passes, 1 when the check produced findings and 3
+when an input file is missing or malformed. Argparse usage errors exit with 2.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import ipaddress
+import json
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, cast
+
+import yaml
+
+EXIT_OK = 0
+EXIT_FINDINGS = 1
+EXIT_INPUT = 3
+
+DESCRIPTION = "Pre-apply guards for the pinned Contabo Terraform-bridge provider."
+PACKAGE_NAME = "contabo"
+PROVIDER_SOURCE = "terraform-provider"
+PROVIDER_NAME = "contabo/contabo"
+EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
+FRONT_MATTER_OPEN = "---\n"
+FRONT_MATTER_CLOSE = "\n---\n"
+RECORD_KEYS = ("provider_version", "reviewed_by", "reviewed_on", "content_sha256")
+REVIEW_KEYS = ("reviewed_by", "reviewed_on")
+IGNORED_PROPERTIES = ("userData", "imageId")
+REINSTALL_PROPERTIES = ("userData", "imageId", "rootPassword", "sshKeys")
+DESTRUCTIVE_OPS = frozenset(
+    {"delete", "replace", "create-replacement", "delete-replaced"}
+)
+OPEN_NETWORKS = frozenset(
+    {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
+)
+ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
+# The Terraform bridge may pluralise list properties (``inbounds``, ``ipv4s``)
+# and camelCase nested names (``srcCidr``); accept both spellings.
+FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
+INBOUND_KEYS = ("inbound", "inbounds")
+SOURCE_KEYS = ("src_cidr", "srcCidr")
+
+
+class GuardInputError(ValueError):
+    """Raised when a guard input is missing, unreadable or malformed."""
+
+
+@dataclass(frozen=True)
+class GuardResult:
+    """Outcome of one guard check with its human-readable findings."""
+
+    check: str
+    findings: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Return True when the check produced no findings."""
+        return not self.findings
+
+    def as_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable summary of the result."""
+        return {"check": self.check, "ok": self.ok, "findings": list(self.findings)}
+
+
+# --------------------------------------------------------------------------- pin
+
+
+def _load_yaml(text: str, label: str) -> object:
+    """Parse YAML text or raise a guard input error naming the input."""
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError as error:
+        raise GuardInputError(f"{label} is not valid YAML") from error
+
+
+def read_pinned_version(pulumi_yaml_text: str) -> str:
+    """Return the exact provider version pinned in the spike ``Pulumi.yaml``.
+
+    The package must come from ``terraform-provider`` with the parameters
+    ``[contabo/contabo, x.y.z]``. Ranges, operators and missing pins raise.
+    """
+    document = _load_yaml(pulumi_yaml_text, "Pulumi.yaml")
+    packages = document.get("packages") if isinstance(document, dict) else None
+    package = packages.get(PACKAGE_NAME) if isinstance(packages, dict) else None
+    if not isinstance(package, dict):
+        raise GuardInputError("Pulumi.yaml has no packages.contabo entry")
+    if package.get("source") != PROVIDER_SOURCE:
+        raise GuardInputError("packages.contabo.source must be terraform-provider")
+    parameters = package.get("parameters")
+    if (
+        not isinstance(parameters, list)
+        or len(parameters) != 2
+        or parameters[0] != PROVIDER_NAME
+    ):
+        raise GuardInputError(
+            "packages.contabo.parameters must be [contabo/contabo, <exact x.y.z>]"
+        )
+    version = parameters[1]
+    if not isinstance(version, str) or not EXACT_VERSION.fullmatch(version):
+        raise GuardInputError(
+            "the contabo provider version must be an exact x.y.z pin, not a range"
+        )
+    return version
+
+
+def _scalar(value: object) -> str:
+    """Render a front-matter scalar as text; empty for missing values."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    return str(value)
+
+
+def split_record(text: str) -> tuple[str, dict[str, str], str]:
+    """Split the record into front-matter text, the signed keys and the body."""
+    if not text.startswith(FRONT_MATTER_OPEN):
+        raise GuardInputError("the record must start with YAML front matter")
+    end = text.find(FRONT_MATTER_CLOSE, len(FRONT_MATTER_OPEN) - 1)
+    if end < 0:
+        raise GuardInputError("the record front matter is not closed")
+    front_text = text[len(FRONT_MATTER_OPEN) : end]
+    front = (
+        _load_yaml(front_text, "record front matter") if front_text.strip() else None
+    )
+    if not isinstance(front, dict):
+        raise GuardInputError("the record front matter must be a mapping")
+    values = {key: _scalar(front.get(key)) for key in RECORD_KEYS}
+    return front_text, values, text[end + len(FRONT_MATTER_CLOSE) :]
+
+
+def content_sha256(provider_version: str, body: str) -> str:
+    """Return the signed digest: SHA-256 of ``provider_version``, LF, body.
+
+    Covering the version means that editing only the front-matter
+    ``provider_version`` (without a new review and ``sign``) breaks the hash.
+    """
+    signed = f"{provider_version}\n{body}"
+    return hashlib.sha256(signed.encode("utf-8")).hexdigest()
+
+
+def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
+    """Require the exact pin to match a signed, unchanged spike record."""
+    findings: list[str] = []
+    try:
+        pinned: str | None = read_pinned_version(pulumi_yaml_text)
+    except GuardInputError as error:
+        findings.append(str(error))
+        pinned = None
+    _front_text, front, body = split_record(record_text)
+    if pinned is not None and front["provider_version"] != pinned:
+        signed = front["provider_version"] or "<none>"
+        findings.append(
+            f"Pulumi.yaml pins contabo {pinned} but the record is signed for "
+            f"{signed}; re-read the record, re-run the spike and sign it"
+        )
+    for key in REVIEW_KEYS:
+        if not front[key]:
+            findings.append(f"record {key} is empty; the record is not signed")
+    if front["content_sha256"] != content_sha256(front["provider_version"], body):
+        findings.append(
+            "record provider_version or body changed since it was signed "
+            "(content_sha256 mismatch); re-read the record and sign it"
+        )
+    return GuardResult("pin", tuple(findings))
+
+
+def _validate_review(reviewed_by: str, reviewed_on: str) -> None:
+    """Reject empty or multi-line reviewer names and non-ISO review dates."""
+    if not reviewed_by.strip() or "\n" in reviewed_by or "\r" in reviewed_by:
+        raise GuardInputError("reviewed_by must be a non-empty single line")
+    try:
+        parsed = datetime.date.fromisoformat(reviewed_on)
+    except ValueError as error:
+        raise GuardInputError("reviewed_on must be an ISO date YYYY-MM-DD") from error
+    if parsed.isoformat() != reviewed_on:
+        raise GuardInputError("reviewed_on must be an ISO date YYYY-MM-DD")
+
+
+def _rewrite_front_matter(front_text: str, values: Mapping[str, str]) -> str:
+    """Replace or append the signed top-level keys; keep every other line."""
+    pending = dict(values)
+    lines: list[str] = []
+    for line in front_text.split("\n"):
+        key = line.split(":", 1)[0]
+        if ":" in line and key in pending:
+            lines.append(f"{key}: {json.dumps(pending.pop(key))}")
+        else:
+            lines.append(line)
+    lines.extend(f"{key}: {json.dumps(value)}" for key, value in pending.items())
+    return "\n".join(lines)
+
+
+def sign_record(
+    record_text: str, pinned_version: str, reviewed_by: str, reviewed_on: str
+) -> str:
+    """Return the record signed for the pinned version and the current body.
+
+    Signing needs a new review: the ``reviewed_by``/``reviewed_on`` pair must
+    differ from the pair already recorded.
+    """
+    _validate_review(reviewed_by, reviewed_on)
+    front_text, front, body = split_record(record_text)
+    if (front["reviewed_by"], front["reviewed_on"]) == (reviewed_by, reviewed_on):
+        raise GuardInputError(
+            "sign needs a new reviewed_by/reviewed_on pair; re-read the record first"
+        )
+    values = {
+        "provider_version": pinned_version,
+        "reviewed_by": reviewed_by,
+        "reviewed_on": reviewed_on,
+        "content_sha256": content_sha256(pinned_version, body),
+    }
+    rewritten = _rewrite_front_matter(front_text, values)
+    return f"{FRONT_MATTER_OPEN}{rewritten}{FRONT_MATTER_CLOSE}{body}"
+
+
+# ---------------------------------------------------------------------- firewall
+
+
+def is_contabo_type(type_token: object, kind: str) -> bool:
+    """Return True for a Contabo resource type token of the given kind."""
+    return (
+        isinstance(type_token, str)
+        and type_token.startswith(f"{PACKAGE_NAME}:")
+        and type_token.endswith(f":{kind}")
+    )
+
+
+def _as_list(value: object) -> list[Any]:
+    """Wrap a single value in a list; keep lists unchanged."""
+    return value if isinstance(value, list) else [value]
+
+
+def step_state(step: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the new state of a preview step, or the old state for deletes."""
+    for key in ("newState", "oldState"):
+        state = step.get(key)
+        if isinstance(state, Mapping):
+            return state
+    return {}
+
+
+def _require_mapping(value: object, message: str) -> Mapping[str, Any]:
+    """Return a JSON object as a typed mapping or raise a guard input error."""
+    if not isinstance(value, Mapping):
+        raise GuardInputError(message)
+    return cast("Mapping[str, Any]", value)
+
+
+def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
+    """Return firewall specs from preview JSON or a single firewall spec."""
+    document = _require_mapping(value, "the firewall input must be a JSON object")
+    steps = document.get("steps")
+    if steps is None:
+        return [document]
+    if not isinstance(steps, list):
+        raise GuardInputError("preview steps must be a list")
+    firewalls: list[Mapping[str, Any]] = []
+    for step in steps:
+        if not isinstance(step, Mapping) or step.get("op") == "delete":
+            continue
+        state = step_state(step)
+        inputs = state.get("inputs")
+        if is_contabo_type(state.get("type"), "Firewall") and isinstance(
+            inputs, Mapping
+        ):
+            firewalls.append(inputs)
+    return firewalls
+
+
+def _inbound_rules(firewall: Mapping[str, Any]) -> list[Any]:
+    """Return every inbound rule of a firewall spec in either rules shape."""
+    rules: list[Any] = []
+    blocks = [
+        block for block in _as_list(firewall.get("rules")) if isinstance(block, Mapping)
+    ]
+    for block in blocks:
+        for key in INBOUND_KEYS:
+            if block.get(key) is not None:
+                rules.extend(_as_list(block[key]))
+    return rules
+
+
+def _check_network(
+    label: str, family: str, value: object, allow_open: bool
+) -> list[str]:
+    """Validate one CIDR or IP of an inbound rule source."""
+    if not isinstance(value, str) or not value.strip():
+        return [f"{label} has an empty {family} source"]
+    try:
+        network = ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        return [f"{label} has an invalid {family} source {value!r}"]
+    if network.version != ADDRESS_FAMILIES[family]:
+        return [f"{label} lists {value!r} under {family}"]
+    if network in OPEN_NETWORKS and not allow_open:
+        return [
+            f"{label} opens {value!r} to the internet; pass --allow-open-cidr "
+            "only for an explicitly reviewed rule"
+        ]
+    return []
+
+
+def _source_entries(src: object) -> list[tuple[str, object]] | None:
+    """Flatten ``src_cidr`` blocks into (family, value) pairs; None if malformed."""
+    entries: list[tuple[str, object]] = []
+    for block in _as_list(src):
+        if not isinstance(block, Mapping):
+            return None
+        for family, keys in FAMILY_KEYS.items():
+            for key in keys:
+                values = block.get(key)
+                if values is not None:
+                    entries.extend((family, value) for value in _as_list(values))
+    return entries
+
+
+def _rule_source(rule: Mapping[str, Any]) -> object:
+    """Return the ``src_cidr`` block of a rule in either spelling, or None."""
+    for key in SOURCE_KEYS:
+        if rule.get(key) is not None:
+            return rule[key]
+    return None
+
+
+def check_inbound_rule(label: str, rule: object, allow_open: bool) -> list[str]:
+    """Require at least one valid source network on an inbound rule."""
+    if not isinstance(rule, Mapping):
+        return [f"{label} is not an object"]
+    src = _rule_source(rule)
+    if src is None:
+        return [f"{label} has no src_cidr; the provider is reported to panic on it"]
+    entries = _source_entries(src)
+    if entries is None:
+        return [f"{label} has a malformed src_cidr"]
+    if not entries:
+        return [f"{label} has an empty src_cidr; the provider is reported to panic"]
+    findings: list[str] = []
+    for family, value in entries:
+        findings.extend(_check_network(label, family, value, allow_open))
+    return findings
+
+
+def check_firewall(document: object, *, allow_open: bool = False) -> GuardResult:
+    """Validate every inbound rule of every firewall in the input."""
+    findings: list[str] = []
+    for firewall_index, firewall in enumerate(extract_firewalls(document)):
+        for rule_index, rule in enumerate(_inbound_rules(firewall)):
+            label = f"firewall {firewall_index} inbound rule {rule_index}"
+            findings.extend(check_inbound_rule(label, rule, allow_open))
+    return GuardResult("firewall", tuple(findings))
+
+
+# ----------------------------------------------------------------------- product
+
+
+def desired_product_id(value: object) -> str:
+    """Return the desired product id from ``{"productId": ...}`` JSON."""
+    document = _require_mapping(
+        value, "the desired product input must be a JSON object"
+    )
+    value = document.get("productId", document.get("product_id"))
+    if not isinstance(value, str) or not value:
+        raise GuardInputError("the desired product input has no productId")
+    return value
+
+
+def _api_instances(document: object) -> list[Any]:
+    """Return the instance records of a Contabo API instance response."""
+    if not isinstance(document, Mapping):
+        raise GuardInputError("the live product input must be a JSON object")
+    data = document.get("data")
+    if data is None:
+        return [document]
+    if not isinstance(data, list):
+        raise GuardInputError("the live product input data must be a list")
+    return data
+
+
+def live_product_id(document: object, instance_id: str | None = None) -> str:
+    """Return the API product id of one instance from Contabo API JSON."""
+    instances = [item for item in _api_instances(document) if isinstance(item, Mapping)]
+    if instance_id is not None:
+        instances = [
+            item for item in instances if str(item.get("instanceId")) == instance_id
+        ]
+    if len(instances) != 1:
+        raise GuardInputError(
+            "the live product input must identify exactly one instance; "
+            "pass --instance-id"
+        )
+    value = instances[0].get("productId")
+    if not isinstance(value, str) or not value:
+        raise GuardInputError("the live instance has no productId")
+    return value
+
+
+def check_product(desired: str, live: str, instance_label: str = "") -> GuardResult:
+    """Fail when the desired product differs from the product the API reports."""
+    if desired == live:
+        return GuardResult("product", ())
+    target = f" for instance {instance_label}" if instance_label else ""
+    return GuardResult(
+        "product",
+        (
+            f"desired product_id {desired} differs from the Contabo API product "
+            f"{live}{target}; the provider silently ignores product_id changes, "
+            "so upgrade through Contabo and then align the code",
+        ),
+    )
+
+
+# ----------------------------------------------------------------------- preview
+
+
+def _camel(name: str) -> str:
+    """Convert a snake_case property name to camelCase."""
+    head, *rest = name.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _top_level_property(path: object) -> str:
+    """Return the camelCase top-level property of a Pulumi property path."""
+    text = str(path)
+    for separator in (".", "["):
+        text = text.split(separator, 1)[0]
+    return _camel(text)
+
+
+def changed_properties(step: Mapping[str, Any]) -> set[str]:
+    """Collect the top-level properties a preview step changes."""
+    names: list[object] = []
+    for key in ("diffReasons", "replaceReasons"):
+        value = step.get(key)
+        if isinstance(value, list):
+            names.extend(value)
+    detailed = step.get("detailedDiff")
+    if isinstance(detailed, Mapping):
+        names.extend(detailed)
+    return {_top_level_property(name) for name in names}
+
+
+def _ignore_changes_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Require ``userData`` and ``imageId`` in an instance's ``ignoreChanges``."""
+    state = step.get("newState")
+    if not isinstance(state, Mapping):
+        return []
+    ignored = state.get("ignoreChanges")
+    names = {_top_level_property(name) for name in _as_list(ignored or [])}
+    missing = [name for name in IGNORED_PROPERTIES if name not in names]
+    if not missing:
+        return []
+    return [f"{urn} lacks ignoreChanges for {', '.join(missing)}"]
+
+
+def _instance_step_findings(
+    step: Mapping[str, Any], ack_manual_cancel: bool
+) -> list[str]:
+    """Return the findings for one Contabo instance preview step."""
+    urn = str(step.get("urn") or step_state(step).get("urn") or "<unknown urn>")
+    op = step.get("op")
+    findings: list[str] = []
+    if op in DESTRUCTIVE_OPS and not ack_manual_cancel:
+        findings.append(
+            f"{urn} plans {op}; Contabo destroy can return HTTP 422, so "
+            "cancellation is a manual API step: pass --ack-manual-cancel"
+        )
+    findings.extend(_ignore_changes_findings(step, urn))
+    changed = [
+        name for name in REINSTALL_PROPERTIES if name in changed_properties(step)
+    ]
+    if changed:
+        findings.append(
+            f"{urn} changes {', '.join(changed)}; Contabo reinstalls the server "
+            "and wipes its disk"
+        )
+    return findings
+
+
+def check_preview(document: object, *, ack_manual_cancel: bool = False) -> GuardResult:
+    """Validate the Contabo instance steps of ``pulumi preview --json`` output."""
+    message = "the preview input must be pulumi preview --json output"
+    steps = _require_mapping(document, message).get("steps")
+    if not isinstance(steps, list):
+        raise GuardInputError(message)
+    findings: list[str] = []
+    for step in steps:
+        if isinstance(step, Mapping) and is_contabo_type(
+            step_state(step).get("type"), "Instance"
+        ):
+            findings.extend(_instance_step_findings(step, ack_manual_cancel))
+    return GuardResult("preview", tuple(findings))
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def _read_text(path: Path) -> str:
+    """Read a UTF-8 input file or raise a guard input error."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise GuardInputError(f"cannot read {path}") from error
+
+
+def _read_json(path: Path) -> object:
+    """Read a JSON input file or raise a guard input error."""
+    try:
+        return json.loads(_read_text(path))
+    except json.JSONDecodeError as error:
+        raise GuardInputError(f"{path} is not valid JSON") from error
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the guard command-line parser."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    pin = commands.add_parser("pin", help="check the provider pin and the record")
+    sign = commands.add_parser("sign", help="sign the record for the pinned version")
+    for sub in (pin, sign):
+        sub.add_argument("--pulumi-yaml", type=Path, required=True)
+        sub.add_argument("--record", type=Path, required=True)
+    sign.add_argument("--reviewed-by", required=True)
+    sign.add_argument("--reviewed-on", required=True)
+    firewall = commands.add_parser("firewall", help="check firewall source CIDRs")
+    firewall.add_argument("--input", type=Path, required=True)
+    firewall.add_argument("--allow-open-cidr", action="store_true")
+    product = commands.add_parser("product", help="compare desired and live product")
+    product.add_argument("--desired", type=Path, required=True)
+    product.add_argument("--live", type=Path, required=True)
+    product.add_argument("--instance-id")
+    preview = commands.add_parser("preview", help="check pulumi preview --json")
+    preview.add_argument("--input", type=Path, required=True)
+    preview.add_argument("--ack-manual-cancel", action="store_true")
+    return parser
+
+
+def _run_sign(args: argparse.Namespace) -> GuardResult:
+    """Sign the record in place and return an empty result."""
+    pinned = read_pinned_version(_read_text(args.pulumi_yaml))
+    signed = sign_record(
+        _read_text(args.record), pinned, args.reviewed_by, args.reviewed_on
+    )
+    args.record.write_text(signed, encoding="utf-8")
+    return GuardResult("sign", ())
+
+
+def _run_command(args: argparse.Namespace) -> GuardResult:
+    """Dispatch one parsed guard command."""
+    if args.command == "pin":
+        return check_pin(_read_text(args.pulumi_yaml), _read_text(args.record))
+    if args.command == "sign":
+        return _run_sign(args)
+    if args.command == "firewall":
+        return check_firewall(_read_json(args.input), allow_open=args.allow_open_cidr)
+    if args.command == "product":
+        desired = desired_product_id(_read_json(args.desired))
+        live = live_product_id(_read_json(args.live), args.instance_id)
+        return check_product(desired, live, args.instance_id or "")
+    return check_preview(
+        _read_json(args.input), ack_manual_cancel=args.ack_manual_cancel
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one guard command and return its exit code."""
+    args = _build_parser().parse_args(argv)
+    try:
+        result = _run_command(args)
+    except GuardInputError as error:
+        print(f"contabo guard input error: {error}", file=sys.stderr)
+        return EXIT_INPUT
+    print(json.dumps(result.as_dict(), indent=2, sort_keys=True))
+    return EXIT_OK if result.ok else EXIT_FINDINGS
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

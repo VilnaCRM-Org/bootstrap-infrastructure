@@ -1,0 +1,15 @@
+name: contabo-provider-spike
+description: >-
+  Scratch program for the Contabo provider spike (issue 749). Local file
+  backend only; never a shared stack. See docs/spikes/contabo-provider.md.
+runtime:
+  name: python
+  options:
+    toolchain: pip
+    virtualenv: venv
+packages:
+  contabo:
+    source: terraform-provider
+    parameters:
+      - contabo/contabo
+      - 0.1.44
