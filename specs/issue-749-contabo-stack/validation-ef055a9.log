@@ -1,0 +1,69 @@
+evidence-type: observed local command output (host), not fixture
+code-head: ef055a9619b95807ade2ffe3a226e6eb464c9443
+cwd: /home/kravtsov/Documents/VilnaCRM/bootstrap-infrastructure/.claude/worktrees/749-contabo-provider-66e6c0
+utc: 2026-12-20T02:45:55Z
+
+$ uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch --cov-report=term-missing
+scripts/contabo_preapply_guard.py                           600      0    228      0   100%
+scripts/contabo_stack.py                                    496      0    138      0   100%
+scripts/contabo_state_backend.py                            210      0     36      0   100%
+7141 passed, 3 skipped, 26 warnings in 184.39s (0:03:04)
+exit=0
+
+$ uv run pytest tests/pulumi -q -p no:cacheprovider
+262 passed in 13.57s
+exit=0
+
+$ uv run ruff check .
+All checks passed!
+exit=0
+
+$ uv run ruff format --check .
+297 files already formatted
+exit=0
+
+$ uv run deptry .
+Success! No dependency issues found.
+exit=0
+
+$ uv run xenon --max-absolute B --max-modules B --max-average A pulumi policy scripts
+exit=0
+
+$ uv run bandit -q -r scripts -c pyproject.toml
+exit=0
+
+$ uv run python scripts/workflow_dispatch_inventory.py --check
+contabo-pulumi.yml: guarded
+contabo-state-backup.yml: guarded
+github-environment-legacy-cleanup.yml: guarded
+nightly-quality.yml: guarded
+operations-alert-backfill.yml: guarded
+operations-alert-reconcile.yml: guarded
+scorecard.yml: guarded
+template-sync-app.yml: guarded
+template-sync-pat.yml: guarded
+well-architected-evidence.yml: guarded
+exit=0
+
+$ actionlint .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ uv run yamllint -s .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
+6:49AM INF no leaks found
+exit=0
+
+$ gh pr checks 782 (head ef055a9): Comment rendered diff, Actionlint, Ty, Ruff, Bandit, Dependency Hygiene, Secrets Scan, Well-Architected Data Validation (Advisory), Hadolint, Dependency Audit, CodeQL (python), Validate pins and render diff, Maintainability, CodeQL, Dependency Review, Coverage, CodeQL (actions), Structural, Mutation, Run Bats Tests, Policy, Dispatch Guard / Dispatch Guard, Yamllint, Architecture, Unit, Local Battery, Integration, qlty check, qlty fmt
+open code-scanning alerts on refs/pull/782/head: 0
+$ uv run ty check --extra-search-path policy --extra-search-path scripts --extra-search-path pulumi --ignore missing-argument --ignore invalid-argument-type --ignore conflicting-declarations --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
+warning[unused-type-ignore-comment]: Unused blanket `type: ignore` directive
+help: Remove the unused suppression comment
+Found 1 diagnostic
+exit=0
+
+$ uv run vulture --config pyproject.toml (non-gating, nightly-quality only): findings only in scripts/_well_architected_publisher_app.py:20, which is unchanged from origin/main and not part of this PR; none in any contabo file or pulumi/clusters or pulumi/state-backend.
+contabo-related-vulture-findings=0
+
+diff-lines-vs-main-for-that-file=0
