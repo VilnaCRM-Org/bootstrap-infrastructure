@@ -913,15 +913,20 @@ def _check_argocd_env(
     }
     for keys in ARGOCD_IMAGE_VALUES:
         image = _dig(values, *keys)
-        repository, tag = _dig(image, "repository"), _dig(image, "tag")
-        valid = isinstance(repository, str) and isinstance(tag, str)
-        if not (valid and repository and tag and repository in pinned):
-            message = "image must set a pinned repository and a tag"
-        elif pinned[repository] != tag:
-            message = f"image {repository}:{tag} must equal a pinned tag@digest"
-        else:
-            continue
-        ck.add("PT009", rel, "argo-cd." + ".".join(keys), message)
+        message = _image_problem(image, pinned)
+        if message:
+            ck.add("PT009", rel, "argo-cd." + ".".join(keys), message)
+
+
+def _image_problem(image: Any, pinned: Mapping[Any, str]) -> str | None:
+    """Why an image value is not a pinned repository with its tag@digest."""
+    repository, tag = _dig(image, "repository"), _dig(image, "tag")
+    valid = isinstance(repository, str) and isinstance(tag, str)
+    if not (valid and repository and tag and repository in pinned):
+        return "image must set a pinned repository and a tag"
+    if pinned[repository] != tag:
+        return f"image {repository}:{tag} must equal a pinned tag@digest"
+    return None
 
 
 def _check_argocd_values(ck: Checker, pin: Mapping[Any, Any]) -> None:
