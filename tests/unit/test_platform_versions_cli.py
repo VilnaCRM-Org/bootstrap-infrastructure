@@ -277,6 +277,22 @@ class FakeRunner:
         )
 
 
+def _align_helm_pin(workflow: Path) -> None:
+    """Point the workflow helm pin at the fake helm of tools_block (PV014)."""
+    helm = tools_block()["helm"]
+    text = workflow.read_text(encoding="utf-8")
+    text = re.sub(
+        r"^( {2}HELM_VERSION: ).*$", rf"\g<1>{helm['version']}", text, flags=re.M
+    )
+    text = re.sub(
+        r"^( {2}HELM_SHA256: ).*$",
+        rf"\g<1>{helm['sha256']['linux-amd64']}",
+        text,
+        flags=re.M,
+    )
+    workflow.write_text(text, encoding="utf-8")
+
+
 def make_repo(
     tmp_path: Path, name: str = "repo", *, with_fixtures: bool = True
 ) -> Path:
@@ -288,8 +304,10 @@ def make_repo(
     )
     (root / ".github/workflows").mkdir()
     shutil.copy(PUBLISH_WORKFLOW, root / ".github/workflows/service-publish.yml")
+    _align_helm_pin(root / ".github/workflows/service-publish.yml")
     published = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
-    tools = {**tools_block(), **{k: published["tools"][k] for k in ("syft", "buildx")}}
+    publish_tools = ("syft", "buildx", "cosign")
+    tools = {**tools_block(), **{k: published["tools"][k] for k in publish_tools}}
     real = {
         "schema_version": 1,
         "tools": tools,
@@ -1770,7 +1788,7 @@ def _tamper_workflow(root: Path) -> None:
     target = root / ".github/workflows/service-publish.yml"
     before = target.read_text(encoding="utf-8")
     after = re.sub(
-        r"^(  SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
+        r"^( {2}SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
     )
     assert after != before
     target.write_text(after, encoding="utf-8")
@@ -1870,3 +1888,44 @@ def test_ci_accepts_a_real_pin_adopted_after_the_old_frozen_date(
     pins.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     assert _ci(root, out, FakeRunner(), None) == 0
     assert _report(out)["findings"] == []
+
+
+# --- S6.2: PV015 signing public key wiring ---------------------------------------
+
+
+def _declare_public_key(root: Path) -> None:
+    target = root / ".github/workflows/service-publish.yml"
+    before = target.read_text(encoding="utf-8")
+    after = before.replace('COSIGN_PUBLIC_KEY: ""', "COSIGN_PUBLIC_KEY: unexpected")
+    assert after != before
+    target.write_text(after, encoding="utf-8")
+
+
+def test_check_on_the_real_pin_path_reports_pv015(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_repo(tmp_path)
+    _declare_public_key(root)
+    assert _check_real(root) == 1
+    err = capsys.readouterr().err
+    assert "PV015" in err and "COSIGN_PUBLIC_KEY" in err
+
+
+def test_check_skips_pv015_for_other_pin_files_and_fixture_mode(
+    tmp_path: Path,
+) -> None:
+    root = make_repo(tmp_path)
+    _declare_public_key(root)
+    copy = tmp_path / "copy.yaml"
+    shutil.copy(root / "platform/versions.yaml", copy)
+    argv = ["check", "--repo-root", str(root), "--pins", str(copy)]
+    assert run_main(argv, runner=FakeRunner(), opener=FakeOpener()) == 0
+    assert _check_real(root, "--fixture-mode") == 0
+
+
+def test_ci_reports_pv015_in_the_check_stage(tmp_path: Path) -> None:
+    root, out = make_repo(tmp_path), tmp_path / "out"
+    _declare_public_key(root)
+    assert _ci(root, out, FakeRunner(), None) == 1
+    findings = _report(out)["findings"]
+    assert {item["rule"] for item in findings} == {"PV015"}

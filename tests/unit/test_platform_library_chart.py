@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 plc = importlib.import_module("platform_library_chart")
 pv = importlib.import_module("platform_versions")
 
-TODAY = dt.date(2026, 12, 18)
+TODAY = dt.date(2026, 12, 20)
 HELM_ENV_KEYS = {
     "PATH",
     "HOME",

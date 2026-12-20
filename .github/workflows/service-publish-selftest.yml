@@ -19,43 +19,87 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     uses: ./.github/workflows/service-publish.yml
     with:
       context: tests/fixtures/service-publish/ok
       target: local
+      chart: tests/fixtures/service-publish/chart
 
   arm64-fails:
     name: An arm64-only failure pushes nothing
     permissions:
       contents: read
       packages: write
+      id-token: write
     uses: ./.github/workflows/service-publish.yml
     with:
       context: tests/fixtures/service-publish/arm64-fails
       target: local
       expect-build-failure: true
 
+  key-missing:
+    name: A missing signing key stops the job before the build
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/service-publish.yml
+    with:
+      context: tests/fixtures/service-publish/ok
+      target: local
+      signing-key: secret
+      expect-signing-key-failure: true
+
   assert:
     name: Check the published outputs
     needs:
       - ok
       - arm64-fails
+      - key-missing
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Check the image and digest outputs
+      - name: Check the image, digest, chart and signature outputs
         env:
           IMAGE: ${{ needs.ok.outputs.image }}
           DIGEST: ${{ needs.ok.outputs.digest }}
+          CHART: ${{ needs.ok.outputs.chart }}
+          CHART_DIGEST: ${{ needs.ok.outputs.chart-digest }}
+          SIGNATURES: ${{ needs.ok.outputs.signatures }}
+          MISSING_KEY: ${{ needs.key-missing.outputs.signing-key }}
+          MISSING_DIGEST: ${{ needs.key-missing.outputs.digest }}
+          MISSING_SIGNATURES: ${{ needs.key-missing.outputs.signatures }}
+          MISSING_CHART: ${{ needs.key-missing.outputs.chart }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -euo pipefail
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "::error::digest output is not a sha256 digest"
+          fail() {
+            echo "::error::$1"
             exit 1
+          }
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "digest output is not a sha256 digest"
+          [[ "$IMAGE" == localhost:5000/vilnacrm-org/* ]] || fail "image output is not a local registry image"
+          [[ "$CHART_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "chart-digest output is not a sha256 digest"
+          [[ "$CHART" == localhost:5000/vilnacrm-org/charts/bootstrap-infrastructure ]] || fail "chart output is not the local fixture chart"
+          # A pull request from a fork, a Dependabot run and a fork of this repository get no usable OIDC token or identity.
+          keyless_expected=true
+          if [[ "$REPOSITORY" != VilnaCRM-Org/bootstrap-infrastructure ]]; then
+            keyless_expected=false
+          elif [[ "$EVENT_NAME" == pull_request && "$HEAD_REPOSITORY" != "$REPOSITORY" ]]; then
+            keyless_expected=false
+          elif [[ "$ACTOR" == "dependabot[bot]" ]]; then
+            keyless_expected=false
           fi
-          if [[ "$IMAGE" != localhost:5000/vilnacrm-org/* ]]; then
-            echo "::error::image output is not a local registry image"
-            exit 1
+          if [[ "$keyless_expected" == true ]]; then
+            [[ "$SIGNATURES" == key+keyless ]] || fail "signatures output is '$SIGNATURES', expected key+keyless"
+          else
+            [[ "$SIGNATURES" == key || "$SIGNATURES" == key+keyless ]] || fail "signatures output is '$SIGNATURES', expected key or key+keyless"
           fi
+          [[ "$MISSING_KEY" == missing ]] || fail "key-missing reported signing-key '$MISSING_KEY'"
+          [[ -z "$MISSING_DIGEST" && -z "$MISSING_SIGNATURES" && -z "$MISSING_CHART" ]] || fail "key-missing must not build, sign or push anything"

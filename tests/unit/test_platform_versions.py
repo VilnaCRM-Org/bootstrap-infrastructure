@@ -817,7 +817,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 18)),
+        deps=deps(dt.date(2026, 12, 20)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1018,6 +1018,7 @@ def publish_doc() -> dict[str, Any]:
     data = real_doc()
     data["tools"]["syft"] = publish_tool("ef", "1.57.2")
     data["tools"]["buildx"] = publish_tool("ab", "0.39.1")
+    data["tools"]["cosign"] = publish_tool("cd", "3.1.6")
     data["build_images"] = {
         "buildkit": build_image("moby/buildkit", "v0.35.1", "1"),
         "buildkit-syft-scanner": build_image(
@@ -1045,7 +1046,7 @@ def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
         "k3d",
         "kind",
     )
-    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx")
+    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign")
 
 
 @pytest.mark.parametrize("tag", ["latest", "v1", "1.2", "stable"])
@@ -1088,6 +1089,7 @@ def test_syft_age_boundary_follows_the_14_day_rule(
         (*BUILD0, "surprise"),
         ("tools", "syft", "surprise"),
         ("tools", "buildx", "surprise"),
+        ("tools", "cosign", "surprise"),
     ],
 )
 def test_unknown_publish_keys_fail_pv001(tmp_path: Path, path: tuple[Any, ...]) -> None:
@@ -1296,6 +1298,10 @@ def test_pv014_covers_every_documented_env_key() -> None:
         "SYFT_SHA256",
         "BUILDX_VERSION",
         "BUILDX_SHA256",
+        "COSIGN_VERSION",
+        "COSIGN_SHA256",
+        "HELM_VERSION",
+        "HELM_SHA256",
         "BUILDKIT_IMAGE",
         "SYFT_SCANNER_IMAGE",
         "REGISTRY_IMAGE",
@@ -1364,6 +1370,9 @@ def test_pv014_extra_env_keys_are_allowed(tmp_path: Path) -> None:
         lambda data: data.pop("build_images"),
         lambda data: data["build_images"].pop("registry"),
         lambda data: data["tools"].pop("syft"),
+        lambda data: data["tools"].pop("cosign"),
+        lambda data: data["tools"]["cosign"].pop("version"),
+        lambda data: data["tools"]["helm"].pop("sha256"),
         lambda data: data["tools"]["buildx"].pop("sha256"),
         lambda data: data["build_images"]["buildkit"].pop("digest"),
         lambda data: data["build_images"].update(registry="registry"),
@@ -1401,7 +1410,7 @@ def test_pin_value_formats_images_and_scalars() -> None:
     assert pv._pin_value(None, ("tools",)) is None
 
 
-@pytest.mark.parametrize("tool", ["syft", "buildx"])
+@pytest.mark.parametrize("tool", ["syft", "buildx", "cosign"])
 def test_empty_publish_tool_mapping_fails_pv001(tmp_path: Path, tool: str) -> None:
     data = publish_doc()
     data["tools"][tool] = {}
@@ -1450,3 +1459,156 @@ def test_new_cluster_tools_against_an_older_base_are_not_bumps(tmp_path: Path) -
     for name in ("kubectl", "k3d", "kind"):
         del base["tools"][name]
     assert run_data(tmp_path, real_doc(), base_data=base) == []
+
+
+# --- S6.2: cosign pin, PV014 rows and PV015 -------------------------------------
+
+COSIGN_ARM64 = ("tools", "cosign", "sha256", "linux-arm64")
+
+
+@pytest.mark.parametrize(
+    ("released", "adopted", "expected"),
+    [
+        (dt.date(2026, 11, 25), dt.date(2026, 12, 9), []),
+        (dt.date(2026, 11, 25), dt.date(2026, 12, 8), ["PV007"]),
+    ],
+)
+def test_cosign_age_boundary_follows_the_14_day_rule(
+    tmp_path: Path, released: dt.date, adopted: dt.date, expected: list[str]
+) -> None:
+    data = publish_doc()
+    data["tools"]["cosign"]["released"] = released
+    data["tools"]["cosign"]["adopted"] = adopted
+    assert rules_of(run_data(tmp_path, data)) == expected
+
+
+def test_cosign_without_an_arm64_checksum_fails_pv030(tmp_path: Path) -> None:
+    data = publish_doc()
+    drop(data, COSIGN_ARM64)
+    assert rules_of(run_data(tmp_path, data)) == ["PV030"]
+
+
+def test_cosign_version_change_with_same_checksums_fails_pv009(tmp_path: Path) -> None:
+    head = publish_doc()
+    head["tools"]["cosign"]["version"] = "3.1.7"
+    found = run_data(tmp_path, head, base_data=publish_doc())
+    assert rules_of(found) == ["PV009"]
+
+
+def test_cosign_is_optional_in_non_real_documents(tmp_path: Path) -> None:
+    assert run_data(tmp_path, real_doc()) == []
+
+
+def test_pv014_rows_for_cosign_and_helm_read_the_pin_file() -> None:
+    data = real_pins_document()
+    cosign, helm = data["tools"]["cosign"], data["tools"]["helm"]
+    assert pv._pin_value(data, ("tools", "cosign", "version")) == cosign["version"]
+    assert pv._pin_value(data, ("tools", "helm", "version")) == helm["version"]
+    sha = pv._pin_value(data, ("tools", "cosign", "sha256", "linux-amd64"))
+    assert sha == cosign["sha256"]["linux-amd64"]
+
+
+# PV015
+
+PEM_BODY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE" + "A" * 24 + "\n" + "B" * 20 + "==\n"
+PEM = f"-----BEGIN PUBLIC KEY-----\n{PEM_BODY}-----END PUBLIC KEY-----\n"
+
+
+def signing_root(tmp_path: Path, declared: str, key_file: str | None) -> Path:
+    target = copy_workflow(tmp_path)
+    workflow = yaml.safe_load(target.read_text(encoding="utf-8"))
+    workflow["env"]["COSIGN_PUBLIC_KEY"] = declared
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    if key_file is not None:
+        key_path = tmp_path / pv.SIGNING_PUBLIC_KEY_PATH
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        key_path.write_text(key_file, encoding="utf-8")
+    return tmp_path
+
+
+def test_pv015_passes_while_the_key_file_and_the_env_copy_are_absent(
+    tmp_path: Path,
+) -> None:
+    assert pv.signing_key_findings(signing_root(tmp_path, "", None)) == []
+
+
+def test_pv015_real_repository_has_no_findings() -> None:
+    assert pv.signing_key_findings(ROOT) == []
+
+
+def test_pv015_declared_key_without_a_file_is_a_finding(tmp_path: Path) -> None:
+    found = pv.signing_key_findings(signing_root(tmp_path, PEM, None))
+    assert [item.rule for item in found] == ["PV015"]
+    assert "missing" in found[0].message
+
+
+def test_pv015_workflow_without_the_env_key_counts_as_empty(tmp_path: Path) -> None:
+    target = copy_workflow(tmp_path)
+    workflow = yaml.safe_load(target.read_text(encoding="utf-8"))
+    del workflow["env"]["COSIGN_PUBLIC_KEY"]
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    assert pv.signing_key_findings(tmp_path) == []
+    workflow["env"]["COSIGN_PUBLIC_KEY"] = 7
+    target.write_text(yaml.safe_dump(workflow), encoding="utf-8")
+    assert pv.signing_key_findings(tmp_path) == []
+
+
+def test_pv015_is_silent_when_the_workflow_cannot_be_read(tmp_path: Path) -> None:
+    assert pv.signing_key_findings(tmp_path) == []
+
+
+@pytest.mark.parametrize("declared", [PEM, PEM.rstrip("\n"), PEM + "\n"])
+def test_pv015_equal_key_ignores_trailing_whitespace(
+    tmp_path: Path, declared: str
+) -> None:
+    assert pv.signing_key_findings(signing_root(tmp_path, declared, PEM)) == []
+
+
+def test_pv015_file_without_trailing_newline_is_accepted(tmp_path: Path) -> None:
+    root = signing_root(tmp_path, PEM.rstrip("\n"), PEM.rstrip("\n"))
+    assert pv.signing_key_findings(root) == []
+
+
+def test_pv015_differing_key_is_a_finding(tmp_path: Path) -> None:
+    other = PEM.replace("AAAA", "CCCC")
+    found = pv.signing_key_findings(signing_root(tmp_path, other, PEM))
+    assert [item.rule for item in found] == ["PV015"]
+    assert "differs" in found[0].message
+
+
+def test_pv015_empty_env_with_a_key_file_is_a_finding(tmp_path: Path) -> None:
+    found = pv.signing_key_findings(signing_root(tmp_path, "", PEM))
+    assert [item.rule for item in found] == ["PV015"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PEM.replace("PUBLIC", "PRIVATE"),
+        PEM + "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+    ],
+)
+def test_pv015_private_key_material_is_reported_first(
+    tmp_path: Path, text: str
+) -> None:
+    found = pv.signing_key_findings(signing_root(tmp_path, PEM, text))
+    assert [item.rule for item in found] == ["PV015"]
+    assert "private key" in found[0].message
+    assert found[0].file == pv.SIGNING_PUBLIC_KEY_PATH
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PEM + PEM,
+        PEM.replace(PEM_BODY, "not base64!\n"),
+        PEM.replace(PEM_BODY, ""),
+        PEM.replace("A" * 24, "A" * 80),
+        "garbage\n",
+        "",
+    ],
+)
+def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> None:
+    found = pv.signing_key_findings(signing_root(tmp_path, text, text))
+    assert [item.rule for item in found] == ["PV015"]
+    assert "exactly one PEM" in found[0].message
