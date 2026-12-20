@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import sys
 from pathlib import Path
@@ -1291,24 +1292,97 @@ R2_TYPES = (
 ALL_CF_TYPES = (*R2_TYPES, guard.CLOUDFLARE_ZONE_TYPE)
 
 
-def _cf_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
+def _cf_inputs(type_token: str) -> dict[str, Any]:
+    key = "name" if type_token == guard.R2_BUCKET_TYPE else "bucketName"
+    return {key: "backups-etcd", "jurisdiction": "default"}
+
+
+def _cf_step(
+    type_token: str, op: str = "create", stack: str = "prod", **state: Any
+) -> dict[str, Any]:
     new_state: dict[str, Any] = {
         "type": type_token,
         "protect": True,
         "retainOnDelete": True,
         **state,
     }
+    extra = state.get("inputs", {})
+    if isinstance(extra, dict):
+        new_state["inputs"] = {**_cf_inputs(type_token), **extra}
     return {
         "op": op,
-        "urn": f"urn:pulumi:prod::contabo-clusters::{type_token}::res",
+        "urn": f"urn:pulumi:{stack}::contabo-clusters::{type_token}::res",
         "newState": new_state,
     }
 
 
 @pytest.mark.parametrize("type_token", R2_TYPES)
-@pytest.mark.parametrize("op", ["create", "same", "read"])
+@pytest.mark.parametrize("op", ["same", "read"])
 def test_b1_r2_steps_with_protect_and_retain_pass(type_token: str, op: str) -> None:
     assert guard.check_preview({"steps": [_cf_step(type_token, op)]}).ok
+
+
+@pytest.mark.parametrize("type_token", [guard.R2_BUCKET_TYPE, guard.R2_LIFECYCLE_TYPE])
+def test_b1_valid_etcd_bucket_and_lifecycle_create_pass(type_token: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token)]}).ok
+
+
+def test_m1_stack_bucket_mapping_matches_the_layout() -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters"))
+    layout = importlib.import_module("_r2_layout")
+    assert set(guard.R2_STACK_BUCKETS) == set(layout.STACK_LAYOUTS)
+    for stack_name, names in guard.R2_STACK_BUCKETS.items():
+        assert names == {spec.name for spec in layout.buckets_for_stack(stack_name)}
+
+
+def test_m1_lifecycle_on_the_state_bucket_is_refused() -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        inputs={"bucketName": "vilnacrm-pulumi-state", "jurisdiction": "eu"},
+    )
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("bucketName" in finding for finding in findings)
+    assert any("jurisdiction" in finding for finding in findings)
+
+
+def test_m1_wrong_stack_bucket_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, stack="test")
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("may only manage" in finding for finding in findings)
+
+
+def test_m1_unknown_stack_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, stack="other")
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("unknown stack" in finding for finding in findings)
+    step["urn"] = "not-a-urn"
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_m1_missing_inputs_are_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, inputs=None)
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_m1_import_without_protect_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, "import", protect=False)
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("lacks protect=True" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("op", ["create", "import"])
+def test_m1_lock_create_and_import_are_refused(op: str) -> None:
+    findings = guard.check_preview(
+        {"steps": [_cf_step(guard.R2_LOCK_TYPE, op)]}
+    ).findings
+    assert any("deferred to issue #796" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_m1_same_step_without_options_is_refused(missing: str) -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, "same", **{missing: False})
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(f"lacks {missing}=True" in finding for finding in findings)
 
 
 @pytest.mark.parametrize("type_token", [guard.R2_BUCKET_TYPE, guard.R2_LIFECYCLE_TYPE])

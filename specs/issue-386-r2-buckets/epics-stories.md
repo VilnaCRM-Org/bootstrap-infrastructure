@@ -83,16 +83,16 @@ Files: `.github/workflows/contabo-pulumi.yml`, `tests/unit/test_contabo_workflow
 - D2x The runbook states the owner order of operations and the verification
   (metadata only).
 
-## E. Owner helper on the R2 backend (found during implementation)
+## E. Owner helper stays on the local backend (found during implementation)
 
 `make state-backend-preview` and `-up` refuse once `~/.pulumi-bootstrap/migrated-to-r2`
 exists (it does since 2026-12-20), so the owner could not apply story C.
 Files: `scripts/contabo_state_backend.py`, `tests/unit/test_contabo_state_backend.py`.
 
 - E1 Given the marker, when `preview` or `up` runs, then the child pulumi uses
-  the R2 backend URL (`r2_backend_url(account)`), the bootstrap passphrase, the
-  R2 S3 keys read in memory from the local stack outputs (as `init-stacks`
-  does), and the Cloudflare/GitHub bootstrap tokens. `migrate` still refuses.
-- E2 Without the marker, behaviour is unchanged (local backend).
-- E3 `up` keeps the destructive-step refusal on both backends.
+  the owner-only local backend URL, the bootstrap passphrase and the
+  Cloudflare/GitHub bootstrap tokens, and never the R2 URL or R2 keys (the R2
+  copy is CI-writable and stale). `migrate` still refuses.
+- E2 Without the marker, behaviour is the same (local backend).
+- E3 `up` keeps the destructive-step refusal.
 - E4 No secret value is printed or logged.

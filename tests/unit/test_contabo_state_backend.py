@@ -376,71 +376,70 @@ def test_migrate_refuses_once_migrated(
     assert "migrated to R2" in capsys.readouterr().err
 
 
-def _assert_r2_env(env: dict[str, str]) -> None:
-    """The child env targets R2 and carries the four credentials."""
-    assert env["PULUMI_BACKEND_URL"] == stack.r2_backend_url(ACCOUNT)
-    assert env["AWS_ACCESS_KEY_ID"] == OUTPUTS["r2AccessKeyId"]
-    assert env["AWS_SECRET_ACCESS_KEY"] == OUTPUTS["r2SecretAccessKey"]
+def _assert_local_env(env: dict[str, str]) -> None:
+    """The child env targets the local backend and carries no R2 key."""
+    assert env["PULUMI_BACKEND_URL"].startswith("file://")
+    assert stack.r2_backend_url(ACCOUNT) not in env.values()
+    assert OUTPUTS["r2AccessKeyId"] not in env.values()
+    assert OUTPUTS["r2SecretAccessKey"] not in env.values()
+    assert "AWS_ACCESS_KEY_ID" not in env
+    assert "AWS_SECRET_ACCESS_KEY" not in env
     assert env["PULUMI_CONFIG_PASSPHRASE"] == SECRETS["passphrase"]
     assert env["CLOUDFLARE_API_TOKEN"] == SECRETS["cloudflare"]
     assert env["GITHUB_TOKEN"] == SECRETS["github"]
 
 
-def test_preview_after_migration_runs_on_r2(
+def test_preview_after_migration_stays_on_the_local_backend(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """E1: keys come from the local outputs; the child targets the R2 backend."""
+    """H1: the CI-writable R2 copy is never read; no R2 key is read either."""
     _mark_migrated(tmp_path)
-    runner = QueueRunner([_outputs(), _result(stdout="diff\n")])
+    runner = QueueRunner([_result(stdout="diff\n")])
     assert _main("preview", runner, tmp_path) == 0
-    (read_argv, read_kw), (argv, kwargs) = runner.calls
-    assert read_argv[-4:] == ["stack", "output", "--json", "--show-secrets"]
-    assert read_kw["env"]["PULUMI_BACKEND_URL"].startswith("file://")
+    assert len(runner.calls) == 1
+    argv, kwargs = runner.calls[0]
     assert argv == state_backend._pulumi_argv("preview")
-    _assert_r2_env(kwargs["env"])
+    _assert_local_env(kwargs["env"])
     captured = capsys.readouterr()
-    assert stack.r2_backend_url(ACCOUNT) in captured.out
+    assert stack.r2_backend_url(ACCOUNT) not in captured.out
     _assert_no_secret_printed(captured)
 
 
-def test_up_after_migration_applies_the_saved_plan_on_r2(
+def test_up_after_migration_applies_the_saved_plan_on_the_local_backend(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """E1: both the preview and the apply child use the R2 env."""
+    """H1: both the preview and the apply child use the local env only."""
     _mark_migrated(tmp_path)
     clean = json.dumps({"steps": [{"op": "same", "urn": URN}]})
-    runner = QueueRunner([_outputs(), _result(stdout=clean), _result(stdout="ok\n")])
+    runner = QueueRunner([_result(stdout=clean), _result(stdout="ok\n")])
     assert _main("up", runner, tmp_path) == 0
-    assert len(runner.calls) == 3
-    for _argv, kwargs in runner.calls[1:]:
-        _assert_r2_env(kwargs["env"])
-    assert runner.calls[2][0][-4:-1] == ["up", "--yes", "--plan"]
+    assert len(runner.calls) == 2
+    for argv, kwargs in runner.calls:
+        assert argv[-4:] != ["stack", "output", "--json", "--show-secrets"]
+        _assert_local_env(kwargs["env"])
+    assert runner.calls[1][0][-4:-1] == ["up", "--yes", "--plan"]
     _assert_no_secret_printed(capsys.readouterr())
 
 
 def test_up_after_migration_refuses_a_destructive_step(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """E3: the destructive-step refusal holds on the R2 backend."""
+    """E3: the destructive-step refusal holds with the marker present."""
     _mark_migrated(tmp_path)
     preview_json = json.dumps({"steps": [{"op": "delete", "urn": URN}]})
-    runner = QueueRunner([_outputs(), _result(stdout=preview_json)])
+    runner = QueueRunner([_result(stdout=preview_json)])
     assert _main("up", runner, tmp_path) == state_backend.EXIT_REFUSED
-    assert len(runner.calls) == 2
+    assert len(runner.calls) == 1
     captured = capsys.readouterr()
     assert "there is no override" in captured.err
     _assert_no_secret_printed(captured)
 
 
-def test_preview_after_migration_refuses_unreadable_outputs(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """E4: a failed output read refuses without quoting its stdout."""
-    _mark_migrated(tmp_path)
-    runner = QueueRunner([_result(returncode=1, stdout=json.dumps(OUTPUTS))])
-    assert _main("preview", runner, tmp_path) == state_backend.EXIT_REFUSED
-    assert len(runner.calls) == 1
-    _assert_no_secret_printed(capsys.readouterr())
+def test_ambient_cloud_credentials_never_reach_the_children() -> None:
+    """L2: ambient AWS and Cloudflare credentials are dropped."""
+    environ = {name: "ambient" for name in state_backend.AMBIENT_OVERRIDES}
+    env = state_backend._child_env(environ, "file:///x", "pw")
+    assert set(env) == {"PULUMI_BACKEND_URL", "PULUMI_CONFIG_PASSPHRASE"}
 
 
 # --------------------------------------------------------------------- migrate

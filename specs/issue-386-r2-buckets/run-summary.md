@@ -38,4 +38,4 @@ are the live checks.
 | 6 | /pulumi test up + idempotence preview (live) | pending owner |
 | 7 | /pulumi prod up + idempotence preview (live) | pending owner |
 
-Automation: 4/7 = 57% observed end-to-end; rows 5 to 7 need owner action.
+Automation: 4/7 rows verified by fixture or contract tests only; live 0/3 (rows 5 to 7, owner-pending). No row has live end-to-end evidence yet.

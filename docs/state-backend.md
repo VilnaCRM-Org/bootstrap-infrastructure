@@ -153,11 +153,12 @@ The same bootstrap project now also creates, all `protect=True`:
 
 Creating environment secrets needs the GitHub scopes `admin:org` and `repo`
 and a repository admin. Run it from the PR head: `make state-backend-preview`,
-then `make state-backend-up`, then revoke the bootstrap token. Once the
-migration marker exists, both targets use the R2 backend. They read the R2 keys from
-the local stack outputs under `~/.pulumi-bootstrap`. After a token rotation
-(section 5) those outputs are stale and the R2 login fails; use the manual
-session of section 5 in that case. The full order,
+then `make state-backend-up`, then revoke the bootstrap token. Both
+targets always use the owner-only local backend under `~/.pulumi-bootstrap`,
+with or without the migration marker; the marker only makes `migrate` refuse.
+The R2 copy of the `state` stack is never read by `preview` or `up`. After
+every `make state-backend-up`, export the stack and store it encrypted offline
+(section 4). The full order,
 including the secret-name check and the first `/pulumi` runs, is in
 `docs/r2-buckets.md`.
 
@@ -188,9 +189,9 @@ the repository and never in CI:
 
 1. The state-backend passphrase (prerequisite 3).
 2. An offline `pulumi stack export` of the bootstrap stack. Take it right
-   after `make state-backend-migrate`. Later bootstrap applies run on the R2
-   backend, so a later export must use that backend (log in with the derived
-   R2 keys) instead of the local one. Without `--show-secrets` the export holds secrets only as
+   after `make state-backend-migrate` and again after every
+   `make state-backend-up`: the `state` stack stays on the local backend, which
+   is authoritative. Without `--show-secrets` the export holds secrets only as
    ciphertext under the state-backend passphrase:
 
    ```bash
@@ -202,10 +203,11 @@ the repository and never in CI:
    Move `state-backend-export.json` into the offline store, then delete the
    local copy of the export. **Keep `~/.pulumi-bootstrap` as it is**, the
    stack files and `~/.pulumi-bootstrap/migrated-to-r2` both. The stack files
-   hold the passphrase-encrypted R2 keys that `make state-backend-preview` and
-   `-up` read to reach the R2 backend (section 2a). The marker switches
-   `preview` and `up` to R2 and makes `migrate` refuse, which stops a
-   repeated bootstrap from creating a second bootstrap stack
+   are the authoritative `state` stack that `make state-backend-preview` and
+   `-up` always use. The R2 copy under `.pulumi/stacks/contabo-state-backend`
+   in `vilnacrm-pulumi-state` is a stale migration snapshot: CI can write it,
+   `preview` and `up` never read it, and it must not be restored from. The
+   marker makes `migrate` refuse, which stops a repeated bootstrap from creating a second bootstrap stack
    whose apply would overwrite the organization secret
    `PULUMI_CONFIG_PASSPHRASE`. If the marker is ever lost, do not run `init`;
    restore from the offline export instead. The export command reads only the
@@ -222,9 +224,8 @@ the stored passphrase.
 
 Nothing rotates the scoped R2 token on its own. The token is
 `protect=True`, so rotation is **unprotect, then replace**, previewed first,
-as a reviewed operator change against the R2-backed stack `state`. Use a
-separate, short-lived R2 credential for that session, because replacing the
-token deletes the token whose derived keys the state backend is using:
+as a reviewed operator change against the stack `state` on the owner's
+local backend (`~/.pulumi-bootstrap`; never the stale R2 copy):
 
 1. Seed a fresh Cloudflare bootstrap token (prerequisite 2).
 2. `pulumi state unprotect` the token's URN in stack `state`.
@@ -235,35 +236,28 @@ token deletes the token whose derived keys the state backend is using:
 4. Re-protect the new token (`pulumi state protect`), take a new offline
    export, revoke the bootstrap token.
 
-`make state-backend-up` refuses any replace by design and targets only the
-local backend, so it is not the rotation path. The R2 S3 keys for that
-manual session must **not** be the current organization-secret values: they
-derive from the token being replaced. Create a second, independent R2 API
-token in the Cloudflare dashboard (Object Read & Write, this bucket only,
-short expiry), export its S3 key pair into the shell of the session only
-through the keyring or a hidden prompt, and use that pair for every command
-of steps 2 to 4 and the final offline export. Delete that independent token
-afterwards.
+`make state-backend-up` refuses any replace by design, so it is not the
+rotation path. The local backend needs no R2 credential, so replacing the
+token does not cut off the session.
 
 The GitHub organization secrets are updated by one `pulumi up`, but the
 running workflows read them at start. Before step 3, disable the
 `contabo-state-backup` schedule and make sure no `contabo-pulumi` run is
 queued or waiting for approval; after step 3, check that `R2_ACCESS_KEY_ID`
 and `R2_SECRET_ACCESS_KEY` both show the update time of the apply and run the
-backup workflow once by hand. If an apply stops half way, repeat step 3 with
-the independent credential until both secrets match the new token.
+backup workflow once by hand. If an apply stops half way, repeat step 3
+until both secrets match the new token.
 
 The direct `pulumi` commands of steps 2 to 4 do not go through the helper, so
-supply its execution context yourself in the session shell: select the R2
-backend without touching your global login by exporting `PULUMI_BACKEND_URL`
-to the URL printed by `uv run python scripts/contabo_stack.py backend-url
---account-id <R2_ACCOUNT_ID>`, export the bootstrap stack's passphrase
-(`PULUMI_CONFIG_PASSPHRASE`, read from the keyring, never typed on the command
-line) and the independent S3 key pair as `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, set `CLOUDFLARE_API_TOKEN` to the fresh bootstrap
-token, set `GITHUB_TOKEN` from `gh auth token` (scope `admin:org`, needed to write
-the organization secrets in step 3, never typed on the command line), and run every command with `pulumi -C pulumi/state-backend --stack
-state`. Open a new shell for the session and close it afterwards, so none of
+supply its execution context yourself in the session shell: select the
+local backend without touching your global login by exporting
+`PULUMI_BACKEND_URL=file://$HOME/.pulumi-bootstrap`, export the bootstrap
+stack's passphrase (`PULUMI_CONFIG_PASSPHRASE`, read from the keyring, never
+typed on the command line), set `CLOUDFLARE_API_TOKEN` to the fresh bootstrap
+token, set `GITHUB_TOKEN` from `gh auth token` (scope `admin:org`, needed to
+write the organization secrets in step 3, never typed on the command line),
+and run every command with `pulumi -C pulumi/state-backend --stack state`.
+Open a new shell for the session and close it afterwards, so none of
 those values stays in the global Pulumi login or the environment.
 
 If `make state-backend-init-stacks` stops after one stack was created, do not

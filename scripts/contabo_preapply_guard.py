@@ -76,6 +76,15 @@ CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
+# Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
+# (``buckets_for_stack``), which a unit test keeps in sync.
+R2_STACK_BUCKETS = {
+    "prod": frozenset({"backups-etcd"}),
+    "main": frozenset({"backups-etcd"}),
+    "test": frozenset({"backups-etcd-rehearsal"}),
+    "rehearsal": frozenset({"backups-etcd-rehearsal"}),
+}
+R2_JURISDICTION = "default"
 # fix-brief-5: every non-same/read preview step must carry a resource type on
 # this allowlist. Anything else (an unexpected Contabo resource type such as
 # ObjectStorage or PrivateNetwork, which this stack never declares) is
@@ -967,6 +976,34 @@ def _has_delete_transition(value: object) -> bool:
     return False
 
 
+def _r2_layout_findings(
+    step: Mapping[str, Any], type_token: str, urn: str
+) -> list[str]:
+    """Require the stack's own bucket name and the default jurisdiction."""
+    if type_token not in CLOUDFLARE_ALLOWED_TYPES:
+        return []
+    match = re.match(r"urn:pulumi:([^:]*)::", urn)
+    stack = match.group(1) if match else ""
+    allowed = R2_STACK_BUCKETS.get(stack)
+    if allowed is None:
+        return [f"{urn} is an R2 resource of unknown stack {stack!r}"]
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    name_key = "name" if type_token == R2_BUCKET_TYPE else "bucketName"
+    findings = []
+    if values.get(name_key) not in allowed:
+        findings.append(
+            f"{urn} {name_key} is {values.get(name_key)!r}; stack {stack} may "
+            f"only manage {sorted(allowed)}"
+        )
+    if values.get("jurisdiction") != R2_JURISDICTION:
+        findings.append(
+            f"{urn} jurisdiction is {values.get('jurisdiction')!r}; it must be "
+            f"{R2_JURISDICTION!r}"
+        )
+    return findings
+
+
 def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
     """Return the findings for one R2 bucket, lifecycle, lock or zone step."""
     urn = step_urn(step)
@@ -976,9 +1013,16 @@ def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[
             f"{urn} plans {op}; deleting, replacing or forgetting a Cloudflare "
             f"resource of type {type_token} is refused"
         ]
-    if op not in ("create", "update"):
+    if op == "read":
         return []
     findings = _option_findings(step, "Cloudflare", urn)
+    if op not in ("create", "update", "import"):
+        return findings
+    if type_token == R2_LOCK_TYPE and op in ("create", "import"):
+        findings.append(
+            f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
+        )
+    findings.extend(_r2_layout_findings(step, type_token, urn))
     if type_token == R2_LOCK_TYPE and op == "update":
         findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
     inputs = step_state(step).get("inputs")

@@ -81,7 +81,15 @@ R2_OUTPUTS = (
 CI_KEY_OUTPUT = "pulumiConfigPassphrase"
 # Removed from every child environment so an ambient value can never
 # override the passphrase or backend this helper sets.
-AMBIENT_OVERRIDES = ("PULUMI_CONFIG_PASSPHRASE_FILE",)
+AMBIENT_OVERRIDES = (
+    "PULUMI_CONFIG_PASSPHRASE_FILE",
+    "AWS_SESSION_TOKEN",
+    "AWS_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "CLOUDFLARE_API_KEY",
+    "CLOUDFLARE_EMAIL",
+)
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -316,20 +324,15 @@ def destructive_findings(preview_json: str) -> list[str]:
 def _bootstrap_env(context: Context) -> dict[str, str]:
     """Return the env with every bootstrap credential for preview and up.
 
-    On the local backend until the migration marker exists; afterwards on the
-    R2 backend, with its S3 keys read in memory from the local stack outputs.
+    Always the owner-only local backend, with or without the migration marker:
+    the R2 copy of the ``state`` stack is CI-writable and never read here.
     """
     tokens = {
         "CLOUDFLARE_API_TOKEN": context.readers.cloudflare(context.runner),
         "GITHUB_TOKEN": context.readers.github(context.runner),
     }
     passphrase = context.readers.passphrase(context.runner)
-    if not context.marker.exists():
-        return _child_env(context.environ, context.local_url, passphrase, **tokens)
-    outputs = _read_stack_outputs(context, passphrase, _r2_output_names())
-    backend_url, env = _r2_env(context, passphrase, outputs, **tokens)
-    print(f"using the R2 backend {backend_url} for these child processes only")
-    return env
+    return _child_env(context.environ, context.local_url, passphrase, **tokens)
 
 
 def _run_init_command(context: Context) -> int:
@@ -341,7 +344,7 @@ def _run_init_command(context: Context) -> int:
 
 
 def _run_preview_command(context: Context) -> int:
-    """Run a human-readable preview (local backend, or R2 once migrated)."""
+    """Run a human-readable preview (always the local backend)."""
     env = _bootstrap_env(context)
     return _run_sequence(context.runner, [(_pulumi_argv("preview"), env)])
 
@@ -375,12 +378,11 @@ def _r2_env(
     context: Context,
     passphrase: str,
     outputs: Mapping[str, str],
-    **extra: str,
 ) -> tuple[str, dict[str, str]]:
     """Return the R2 backend URL and a child env with the R2 S3 keys."""
     backend_url = r2_backend_url(read_account_id(context.state_config))
     keys = {name: outputs[output] for name, output in R2_OUTPUTS}
-    env = _child_env(context.environ, backend_url, passphrase, **keys, **extra)
+    env = _child_env(context.environ, backend_url, passphrase, **keys)
     return backend_url, env
 
 

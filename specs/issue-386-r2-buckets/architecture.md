@@ -108,9 +108,13 @@ bootstrap-token procedure.
   (Kravalg approval), the guard refuses destructive bucket steps, buckets are
   protected, and the state bucket is owned by another stack.
 - R2: the read token can read every object (etcd snapshots, pg backups) and is
-  available to `preview-run`. Accepted: preview already holds read/write keys
-  of the state bucket, which carries the same secrets; backups are reachable
-  only by authorized `/pulumi` commenters.
+  available to `preview-run`. The token is account-wide (Cloudflare has no
+  narrower permission group for bucket configuration) and any same-repo
+  workflow can reach it. This is comparable to the Contabo API credentials
+  that preview-run already holds. Etcd snapshots contain Kubernetes Secrets and
+  later pg backups hold customer data, so before those buckets hold data enable
+  k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
+  S1.8 and follow-up #796).
 - R3: provider behaviour (permission group names, `location` casing, lock
   condition fields) is unverified at runtime; the first owner preview confirms
   it. Tests use fakes.

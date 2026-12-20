@@ -63,9 +63,10 @@ Do these in order. Do not post any `/pulumi` command before step 3 is done.
      must be a repository admin, because environment secrets need it.
    - Run `make state-backend-preview`. It must show only creates: four tokens,
      one org secret, six environment secrets and one lifecycle. Stop on
-     anything else. After the migration marker exists, the make targets run
-     against the R2 backend.
-   - Run `make state-backend-up`.
+     anything else. The make targets always run against the owner-only local
+     backend; the R2 copy of the `state` stack is a stale snapshot.
+   - Run `make state-backend-up`, then export the `state` stack and store the
+     export encrypted offline (`docs/state-backend.md` section 4).
    - Revoke the bootstrap token and remove it from the keyring.
 3. Check the secret names (names only, never values):
    - `gh secret list --org VilnaCRM-Org` lists `CLOUDFLARE_R2_READ_TOKEN`.
@@ -102,9 +103,13 @@ Do these in order. Do not post any `/pulumi` command before step 3 is done.
   refuses destructive bucket steps, buckets are protected, and the state bucket
   is owned by another stack.
 - R2: the read token can read every object (etcd snapshots, pg backups) and is
-  available to `preview-run`. This is accepted: preview already holds the
-  read/write keys of the state bucket, which carries the same secrets. Backups
-  are reachable only by authorized `/pulumi` commenters.
+  available to `preview-run`. The token is account-wide (Cloudflare has no
+  narrower permission group for bucket configuration) and any same-repo
+  workflow can reach it. This is comparable to the Contabo API credentials
+  that preview-run already holds. Etcd snapshots contain Kubernetes Secrets and
+  later pg backups hold customer data, so before those buckets hold data enable
+  k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
+  S1.8 and follow-up #796).
 - The provider behaviour (permission group names, `location` casing, lock
   condition fields) is verified only by the first owner preview.
 

@@ -128,9 +128,9 @@ runs on the dispatched PR branch, so its apply jobs use the dedicated
 the shared `test`/`prod` environments stay limited to `main` (see
 `docs/contabo-provider.md` "Workflow and availability"). The
 approval for `up` is the required reviewer of the `contabo-test` and
-`contabo-prod` GitHub environments; each `up` asks for one approval, on `apply-plan`. Required settings for both environments: required reviewer
+`contabo-prod` GitHub environments; each `up` asks for one approval, on `apply-run`. Required settings for both environments: required reviewer
 drawn only from `@Kravalg` and `@dmytrocraft` (self-review and admin
-bypass are not enforced, by owner decision). The `apply-plan`
+bypass are not enforced, by owner decision). The `apply-run`
 job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
 step and fails closed unless those settings hold. The environments do not
 protect the secrets. The workflow touches no AWS account and writes no
