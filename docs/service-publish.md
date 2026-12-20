@@ -341,10 +341,15 @@ newer commit of this repository.
   require the key signature (the production key from `platform/signing/cosign.pub`)
   and the GHCR image reference before it treats an image as a production publish.
   Both signatures can exist before all attestations are written, so admission that
-  must reject incomplete publishes must also verify the required attestations per
-  platform image: `cosign verify-attestation --type spdxjson` and
-  `--type slsaprovenance1`, each with the same key and the same keyless identity
-  checks. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  must reject incomplete publishes must also verify the required attestations.
+  The workflow attaches both platforms' attestations to the index digest, not to
+  the platform digests, so run `cosign verify-attestation --type spdxjson` and
+  `--type slsaprovenance1` on the index digest, each with the same key and the
+  same keyless identity checks. A successful command alone does not prove that
+  both platforms are covered: also check that every statement's subject is the
+  index digest and that each type has one statement per platform (linux/amd64
+  and linux/arm64) for each signing method, as the workflow's own verify step
+  does. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
   rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
 - Image-name policy and vulnerability gating belong to S6.3.
