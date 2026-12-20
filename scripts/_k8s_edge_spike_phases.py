@@ -96,6 +96,11 @@ APEX_HOST = EDGE_HOSTS[0]
 WWW_HOST = EDGE_HOSTS[1]
 TLS_HOST = "tls.edge-spike.test"
 SETTLE_SECONDS = 5.0
+SETTLE_WARMUP_REQUESTS = 5
+SETTLE_POLL_TIMEOUT_SECONDS = 60.0
+SETTLE_POLL_INTERVAL_SECONDS = 2.0
+WEBSITE_WARMUP_TIMEOUT_SECONDS = 90.0
+WEBSITE_WARMUP_INTERVAL_SECONDS = 3.0
 HIJACK_SAMPLES = 20
 PROXY_OVERLAY = "proxy-protocol"
 PROXY_SOURCE = "203.0.113.77"
@@ -208,6 +213,36 @@ def website_case(h: Harness, state: PhaseState, check: tuple[Any, ...]) -> CaseR
     return CaseResult(name, PASS if passed else FAIL, outcome.describe())
 
 
+def warm_up_website(h: Harness, state: PhaseState) -> CaseResult:
+    """Poll the apex host (bounded) until the website backend answers HTTP 200.
+
+    The live run showed Traefik answering 503 for a moment after the
+    Deployment rollout settles, before the website backend endpoints are
+    ready in its dynamic config. This only delays the first real check; it
+    never changes any of the seven checks that follow.
+    """
+    start = h.clock()
+    last = [Outcome("error", detail="no probe ran")]
+
+    def ready() -> bool:
+        last[0] = http_probe(h, TUNNEL, f"http://{state.edge}/", host=APEX_HOST)
+        return last[0].http_ok
+
+    with contextlib.suppress(WaitTimeout):
+        h.poll(
+            ready,
+            "website backend ready",
+            timeout=WEBSITE_WARMUP_TIMEOUT_SECONDS,
+            interval=WEBSITE_WARMUP_INTERVAL_SECONDS,
+        )
+    elapsed = h.clock() - start
+    if last[0].http_ok:
+        return CaseResult("warm-up", PASS, f"HTTP 200 after {elapsed:.1f}s")
+    code = str(last[0].status) if last[0].status is not None else last[0].kind
+    detail = f"no HTTP 200 within {WEBSITE_WARMUP_TIMEOUT_SECONDS:.0f}s: last {code}"
+    return CaseResult("warm-up", INCONCLUSIVE, detail)
+
+
 def hijack_version(chunk: str) -> str | None:
     """Classify website responses; the hijack backend is the other-control echo."""
     return "hijack" if "other-control" in chunk else website_version(chunk)
@@ -232,8 +267,15 @@ def hijack_case(h: Harness, state: PhaseState) -> CaseResult:
 
 
 def phase_website(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
-    """H6 functional checks and allowedRoutes."""
-    cases = [website_case(h, state, check) for check in WEBSITE_CHECKS]
+    """H6 functional checks and allowedRoutes.
+
+    ``warm-up`` runs first and records the start-up window, but a timeout
+    there is ``INCONCLUSIVE``, never a reason to skip or weaken the seven
+    checks that follow: they still run and fail honestly if the backend is
+    not actually ready.
+    """
+    cases = [warm_up_website(h, state)]
+    cases += [website_case(h, state, check) for check in WEBSITE_CHECKS]
     cases.append(hijack_case(h, state))
     return _single("H6", cases)
 
@@ -464,6 +506,54 @@ def take_sample(
     return WeightSample(weight, counts, errors, route_weight)
 
 
+def settle_weight(
+    h: Harness,
+    state: PhaseState,
+    spec: RolloutSpec,
+    canary: str,
+    stable: str,
+    weight: int,
+) -> str:
+    """Let Traefik's data plane catch up with a route-weight read before sampling.
+
+    The HTTPRoute object can report a new weight before Traefik's data plane
+    actually routes that way (seen live at the 100 percent step: a route
+    that already read 100 still answered a couple of requests from stable).
+    At the 0 and 100 percent extremes there is exactly one correct answer, so
+    a small warm-up batch (discarded) is polled, bounded, until every
+    warm-up response matches it. Any other weight has no single expected
+    answer to poll for, so this only sleeps the fixed settle window. Either
+    way the real sample that follows keeps its exact acceptance band: a
+    timed-out settle just lets that sample run and fail honestly.
+    """
+    start = h.clock()
+    if weight not in (0, 100):
+        h.sleep(SETTLE_SECONDS)
+        return f"settled after {h.clock() - start:.1f}s"
+    expected = canary if weight == 100 else stable
+    url = f"http://{state.edge}{spec.path}"
+    settled = [False]
+
+    def warmed_up() -> bool:
+        counts, errors = sample_versions(
+            h, TUNNEL, url, spec.host, SETTLE_WARMUP_REQUESTS, spec.classify
+        )
+        settled[0] = not errors and counts == {expected: SETTLE_WARMUP_REQUESTS}
+        return settled[0]
+
+    with contextlib.suppress(WaitTimeout):
+        h.poll(
+            warmed_up,
+            "data plane settle",
+            timeout=SETTLE_POLL_TIMEOUT_SECONDS,
+            interval=SETTLE_POLL_INTERVAL_SECONDS,
+        )
+    elapsed = h.clock() - start
+    if settled[0]:
+        return f"settled after {elapsed:.1f}s"
+    return f"settle timed out after {elapsed:.1f}s"
+
+
 def step_case(
     h: Harness,
     sample: WeightSample,
@@ -522,8 +612,11 @@ def canary_cases(
             return cases
 
         def sample_action(weight=weight) -> None:
-            sample = take_sample(h, state, spec, weight, canary_route_weight(h, spec))
-            cases.append(step_case(h, sample, canary, stable))
+            route_weight = canary_route_weight(h, spec)
+            settled = settle_weight(h, state, spec, canary, stable, weight)
+            sample = take_sample(h, state, spec, weight, route_weight)
+            case = step_case(h, sample, canary, stable)
+            cases.append(replace(case, detail=f"{case.detail}; {settled}"))
 
         if not _guarded(sample_action, f"weight {weight}", cases):
             return cases
@@ -533,6 +626,7 @@ def canary_cases(
 
     def finish() -> None:
         wait_rollout_phase(h, spec.namespace, spec.name, "Healthy")
+        settled = settle_weight(h, state, spec, canary, stable, 100)
         final = step_case(
             h,
             take_sample(h, state, spec, 100, None),
@@ -540,7 +634,8 @@ def canary_cases(
             stable,
             route_required=False,
         )
-        cases.append(replace(final, name="after promotion"))
+        detail = f"{final.detail}; {settled}"
+        cases.append(replace(final, name="after promotion", detail=detail))
 
     _guarded(finish, "after promotion", cases)
     return cases
@@ -559,9 +654,12 @@ def abort_case(
         h.poll(
             lambda: canary_route_weight(h, spec) == 0, "canary weight 0", timeout=120.0
         )
-    sample = take_sample(h, state, spec, 50, canary_route_weight(h, spec))
+    route_weight = canary_route_weight(h, spec)
+    settled = settle_weight(h, state, spec, canary, stable, 0)
+    sample = take_sample(h, state, spec, 50, route_weight)
     requests = pin_int(h.pins, "probe.weight_requests")
-    return evaluate_abort(sample, canary=canary, stable=stable, requests=requests)
+    case = evaluate_abort(sample, canary=canary, stable=stable, requests=requests)
+    return replace(case, detail=f"{case.detail}; {settled}")
 
 
 def phase_apps_weights(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:

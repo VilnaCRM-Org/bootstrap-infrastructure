@@ -7,7 +7,10 @@ header contract, the Rollout plugin and the NetworkPolicies are meant to. It
 also models behaviour seen in the first live run: ServiceLB pods that linger
 after a switch, hostPort pods that stay Pending next to ServiceLB, busybox
 ``nc`` that returns nothing when stdin closes at once, a listener condition
-that appears late, and a listener that drops an invalid certificate.
+that appears late, a listener that drops an invalid certificate, a Rollout
+whose data plane answers a stale weight for a few reads after the HTTPRoute
+object already reports the new one, and a website backend that answers 503
+for a few reads before its endpoints are ready.
 """
 
 from __future__ import annotations
@@ -167,28 +170,60 @@ def make_harness(
 
 @dataclass
 class RolloutState:
-    """Minimal Argo Rollout model: steps 25/50/100 with indefinite pauses."""
+    """Minimal Argo Rollout model: steps 25/50/100 with indefinite pauses.
+
+    ``lag_reads`` models the live run's data-plane lag: set it before a
+    transition to 0 or 100 percent and that many subsequent ``serving()``
+    reads (settle warm-up probes and the real sample alike) still see the
+    weight and canary label from just before the transition, exactly like
+    Traefik's data plane answering stale for a moment after the HTTPRoute
+    object already reports the new weight.
+    """
 
     stable: str = "v1"
     canary: str | None = None
     step: int | None = None
     weight: int = 0
     phase: str = "Healthy"
+    lag_reads: int = 0
+    _stale: tuple[str | None, int] | None = None
 
     def trigger(self, version: str) -> None:
         self.canary, self.step, self.weight, self.phase = version, 1, 25, "Paused"
 
     def promote(self) -> None:
+        previous = (self.canary, self.weight)
         if self.step == 1:
             self.step, self.weight = 3, 50
         elif self.step == 3:
             self.step, self.weight = 5, 100
+            self._arm(previous)
         elif self.step == 5 and self.canary is not None:
             self.stable, self.canary, self.step = self.canary, None, None
             self.weight, self.phase = 0, "Healthy"
 
     def abort(self) -> None:
+        previous = (self.canary, self.weight)
         self.canary, self.weight, self.phase = None, 0, "Degraded"
+        self._arm(previous)
+
+    def _arm(self, previous: tuple[str | None, int]) -> None:
+        if self.lag_reads > 0:
+            self._stale = previous
+
+    def serving(self) -> tuple[str | None, int]:
+        """(canary label, weight) one data-plane read should use.
+
+        Counts down ``lag_reads``; the read that brings it to zero is the
+        last stale one, and every read after that sees the live state.
+        """
+        if self._stale is None or self.lag_reads <= 0:
+            return self.canary, self.weight
+        self.lag_reads -= 1
+        served = self._stale
+        if self.lag_reads == 0:
+            self._stale = None
+        return served
 
 
 def ok(out: str = "") -> Response:
@@ -258,6 +293,7 @@ class ClusterSim:
         self.condition_reads = 0
         self.malformed_drops = False  # listener drops the old certificate
         self.nc_needs_open_stdin = True
+        self.website_not_ready_reads = 0  # website host reads that still see 503
 
     # dispatch ---------------------------------------------------------------
 
@@ -534,8 +570,9 @@ class ClusterSim:
         requests = int(re.search(r"-lt (\d+)", script).group(1))  # type: ignore[union-attr]
         host = re.search(r'Host: ([^"]+)"', script).group(1)  # type: ignore[union-attr]
         state = self.rollouts["apps" if host.startswith("apps.") else "website"]
-        canary = requests * state.weight // 100 if state.canary else 0
-        versions = [state.canary or ""] * canary + [state.stable] * (requests - canary)
+        canary_name, weight = state.serving()
+        canary = requests * weight // 100 if canary_name else 0
+        versions = [canary_name or ""] * canary + [state.stable] * (requests - canary)
         render = echo_json if host.startswith("apps.") else website_html
         chunks = [render(version) for version in versions]
         return ok("".join(loop_frame(chunk) for chunk in chunks))
@@ -602,6 +639,9 @@ class ClusterSim:
             return http(echo_json(stable, self.apps_echo_headers(namespace, headers)))
         if host not in {"edge-spike.test", "www.edge-spike.test"}:
             return http("no route", 404)
+        if self.website_not_ready_reads > 0:
+            self.website_not_ready_reads -= 1
+            return http("", 503)
         path = url.split(EDGE_IP, 1)[1]
         if head:
             return http("HTTP/1.1 200 OK")

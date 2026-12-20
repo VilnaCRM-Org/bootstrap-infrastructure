@@ -242,6 +242,36 @@ change as a finding:
 - Tuning knobs are in `versions.json` under `probe` (request counts,
   timeouts).
 
+## Confirmed by the live run (T7)
+
+The first live run (CI run 50174516812 at commit 7c03ea8) surfaced two
+behaviours not covered above, and the harness now compensates for both
+instead of leaving them as flaky failures:
+
+- **Data plane lag at the weight 100 step (H2, H6)**: the HTTPRoute object
+  already read canary weight 100, but Traefik's data plane answered a couple
+  of requests from stable before catching up (`weight 100: FAIL (v2=198 of
+  200, accepted 200..200)` for H2's apps Rollout, `website weight 100: FAIL
+  (v2=194 of 200)` for H6's website Rollout). Steps 25 and 50, and the
+  post-promotion sample, were unaffected. Before taking the real sample at
+  weight 0 or 100 (`canary_cases`, `abort_case`), `settle_weight` polls a
+  small warm-up batch (discarded, bounded to 60s) until every warm-up
+  response matches the expected extreme (all stable at 0, all canary at
+  100); any other weight just sleeps the fixed settle window. The case
+  detail records how long that took (`settled after 3.0s`) or that it timed
+  out (`settle timed out after 60.0s`). The real sample's acceptance band is
+  never relaxed: a timed-out settle still runs the real sample, which then
+  fails honestly with the real counts.
+- **Start-up 503 window (H6)**: the first website checks (apex, www, hashed
+  asset) answered HTTP 503 while Traefik's dynamic config had not yet picked
+  up the website backend endpoints; later checks in the same run (host with
+  port, HEAD, missing asset) answered normally. `phase_website` now runs a
+  bounded warm-up poll (90s) for the apex URL before the seven checks,
+  recording a `warm-up` case first (`PASS` with `HTTP 200 after Ns`, or
+  `INCONCLUSIVE` with `no HTTP 200 within 90s: last <code>` on timeout). The
+  seven checks themselves are unchanged: they still run and fail honestly if
+  the backend is genuinely not ready.
+
 ## Limits
 
 - `cloudflared` is a stand-in pod, not the real tunnel. It cannot prove that

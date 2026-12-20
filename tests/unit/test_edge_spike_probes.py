@@ -284,6 +284,26 @@ def test_website_case_inconclusive_and_page_mismatch(h, sim, state):
     result = phases.phase_website(h, state)["H6"]
     assert result.status == FAIL
     assert any(line.startswith("apex: INCONCLUSIVE") for line in result.evidence)
+    warmup = next(line for line in result.evidence if line.startswith("warm-up:"))
+    assert warmup == ("warm-up: INCONCLUSIVE (no HTTP 200 within 90s: last timeout)")
+
+
+def test_website_warmup_waits_out_the_startup_503_window(h, sim, state):
+    sim.website_not_ready_reads = 2
+    result = phases.phase_website(h, state)["H6"]
+    assert result.status == PASS
+    warmup = next(line for line in result.evidence if line.startswith("warm-up:"))
+    assert warmup == "warm-up: PASS (HTTP 200 after 6.0s)"
+
+
+def test_website_warmup_times_out_but_the_real_checks_still_run_and_fail(h, sim, state):
+    sim.website_not_ready_reads = 10_000
+    result = phases.phase_website(h, state)["H6"]
+    warmup = next(line for line in result.evidence if line.startswith("warm-up:"))
+    assert warmup == "warm-up: INCONCLUSIVE (no HTTP 200 within 90s: last 503)"
+    apex = next(line for line in result.evidence if line.startswith("apex:"))
+    assert apex == "apex: FAIL (HTTP 503)"
+    assert result.status == FAIL
 
 
 def test_hijack_with_failed_samples_is_inconclusive(h, sim, state):
@@ -339,6 +359,34 @@ def test_canary_route_weight_lookup(h, sim):
     assert phases.canary_route_weight(h, spec) == 7
 
 
+def test_weight_100_step_settles_after_a_brief_data_plane_lag(h, sim, state):
+    """Live evidence: the route already read weight 100 but a couple of the
+    first requests still answered from stable. ``lag_reads`` reproduces that
+    by making the next two data-plane reads see the pre-promotion state."""
+    sim.rollouts["apps"].lag_reads = 2
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    step = next(case for case in cases if case.name == "weight 100")
+    assert step.status == PASS
+    assert step.detail == "v2=200 of 200, accepted 200..200; settled after 4.0s"
+
+
+def test_weight_100_step_fails_honestly_when_the_lag_never_settles(h, sim, state):
+    sim.rollouts["apps"].lag_reads = 10_000
+    cases = phases.canary_cases(h, state, phases.APPS_ROLLOUT, "v2", "v1")
+    step = next(case for case in cases if case.name == "weight 100")
+    assert step.status == FAIL
+    assert step.detail == (
+        "v2=100 of 200, accepted 200..200; settle timed out after 60.0s"
+    )
+
+
+def test_abort_settles_after_a_brief_data_plane_lag(h, sim, state):
+    sim.rollouts["apps"].lag_reads = 2
+    result = phases.abort_case(h, state, phases.APPS_ROLLOUT, "v3", "v1")
+    assert result.status == PASS
+    assert result.detail == "v1=200 of 200; v3=0 after abort; settled after 4.0s"
+
+
 def test_stuck_weight_after_abort_fails(h, sim, state):
     def stuck(argv, _input):
         sim.rollouts["apps"].phase = "Degraded"
@@ -354,7 +402,10 @@ def test_paused_step_without_route_weight_fails(h, sim, state):
     sim.overrides.append((has("httproute/apps"), ok(json.dumps(route))))
     result = phases.phase_apps_weights(h, state)["H2"]
     assert result.status == FAIL
-    assert "weight 25: FAIL (HTTPRoute canary weight not found)" in result.evidence
+    assert (
+        "weight 25: FAIL (HTTPRoute canary weight not found; settled after 5.0s)"
+        in result.evidence
+    )
 
 
 def test_canary_cases_wait_failure_keeps_the_fail_case_and_adds_interrupted(
