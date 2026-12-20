@@ -529,6 +529,25 @@ def test_sealing_mismatch_exits_3_and_runs_nothing_later(
     assert not (node.root / "var/lib/vilna/first-boot/g1/sealing.done").exists()
 
 
+@pytest.mark.parametrize("pinned_first", [True, False])
+def test_renewed_sealing_keys_pass_when_pinned_one_is_among_them(
+    tmp_path: Path, pinned_first: bool
+) -> None:
+    """Several active keys pass if the pinned fingerprint is one of them."""
+    node = Node(tmp_path, role="join", node="main-2")
+    node.secrets = [CERT_PEM, OTHER_PEM] if pinned_first else [OTHER_PEM, CERT_PEM]
+    boot = fb.FirstBoot(node.host, fb.load_config(node.host, CONFIG_PATH))
+    assert boot.sealing_fingerprints()
+    assert boot.facts["fingerprint"] == FINGERPRINT
+
+
+def test_several_sealing_keys_none_pinned_exit_3(tmp_path: Path) -> None:
+    """With no active key matching the pin the check exits 3."""
+    node = Node(tmp_path, role="join", node="main-2")
+    node.secrets = [OTHER_PEM, "not a certificate"]
+    assert node.main() == 3
+
+
 def test_unparsable_installed_key_counts_as_mismatch(tmp_path: Path) -> None:
     """A Secret whose certificate cannot be read is a mismatch."""
     node = Node(tmp_path)
@@ -597,6 +616,21 @@ def test_verify_failure_uploads_failed_report_for_applications(
     node.reset()
     assert node.main() == 0
     assert "get-object" not in node.events
+
+
+def test_existing_binary_but_missing_unit_still_writes_unit(tmp_path: Path) -> None:
+    """A partial first run: version matches, unit missing -> unit, reload, enable."""
+    node = Node(tmp_path)
+    binary = node.root / fb.K3S_BIN.lstrip("/")
+    binary.parent.mkdir(parents=True, exist_ok=True)
+    binary.write_bytes(node.k3s_bin)
+    binary.chmod(0o755)
+    assert node.main() == 0
+    unit = node.root / fb.K3S_UNIT.lstrip("/")
+    assert "wg-quick@wg0.service" in unit.read_text()
+    calls = node.calls
+    reload_at = calls.index(["systemctl", "daemon-reload"])
+    assert reload_at < calls.index(["systemctl", "enable", "--now", "k3s"])
 
 
 def test_verify_without_any_sealing_secret_fails(tmp_path: Path) -> None:

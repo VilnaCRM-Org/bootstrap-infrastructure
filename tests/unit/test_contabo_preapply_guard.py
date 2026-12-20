@@ -1328,6 +1328,30 @@ def test_parse_stack_config_reads_the_reinstall_keys() -> None:
     assert config.ssh_key_secret_ids == (12, 34)
 
 
+def test_parse_stack_config_reads_previous_member_removed() -> None:
+    """The reviewed acknowledgement is an optional boolean inside reinstall."""
+    for value, expected in ((True, True), (False, False), (None, False)):
+        reinstall: dict[str, Any] = {"generation": 2, "role": "join"}
+        if value is not None:
+            reinstall["previousMemberRemoved"] = value
+        document = json.loads(_stack_yaml([{"name": "a", "reinstall": reinstall}]))
+        node = guard.parse_stack_config(json.dumps(document), "main").nodes[0]
+        assert node.previous_member_removed is expected
+    assert (
+        guard.parse_stack_config(_reinstall_config(), "main")
+        .nodes[0]
+        .previous_member_removed
+        is False
+    )
+
+
+def test_parse_stack_config_refuses_previous_member_removed_outside_reinstall() -> None:
+    """The key is not a node key of its own."""
+    document = json.loads(_stack_yaml([{"name": "a", "previousMemberRemoved": True}]))
+    with pytest.raises(guard.GuardInputError, match="unsupported keys"):
+        guard.parse_stack_config(json.dumps(document), "main")
+
+
 def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
     """An older stack file without the keys still parses."""
     config = guard.parse_stack_config(_reinstall_config(), "main")
@@ -1365,6 +1389,16 @@ def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
         ({"reinstall": {"generation": 1001, "role": "init"}}, "generation must be"),
         ({"reinstall": {"generation": True, "role": "init"}}, "generation must be"),
         ({"reinstall": {"generation": "1", "role": "init"}}, "generation must be"),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": 1,
+                }
+            },
+            "previousMemberRemoved must be a boolean",
+        ),
         ({"reinstall": {"generation": 1, "role": "leader"}}, "role must be one of"),
         ({"reinstall": {"generation": 1, "role": None}}, "role must be one of"),
     ],

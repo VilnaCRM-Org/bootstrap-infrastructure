@@ -10,7 +10,7 @@ Subcommands:
   nodes and the standard image list into ``--output-dir`` for the preview job.
 * ``plan`` computes the deterministic, secret-free ``reinstall-plan.json`` from
   the committed stack file, the redacted preview, the ``discover`` summary, the
-  ledger and the label acknowledgement. Findings RI001 to RI016 refuse an ``up``
+  ledger and the label acknowledgement. Findings RI001 to RI017 refuse an ``up``
   while a node is pending.
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
   approved plan, checks the bootstrap inputs, then wipes at most one node:
@@ -26,6 +26,7 @@ presigned URLs and no secret.
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime
 import hashlib
 import hmac
@@ -38,7 +39,6 @@ import json
 import os
 import re
 import secrets
-import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -53,6 +53,9 @@ import contabo_cloud_init as cloud_init
 import contabo_preapply_guard as guard
 import contabo_stack as stack_helpers
 import yaml
+from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import serialization
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -61,6 +64,9 @@ EXIT_REFUSED = 2
 DESCRIPTION = "Plan and apply the pinned k3s reinstall of the Contabo nodes."
 ACK_LABEL = "allow-destructive-infra-change"
 REPO_URL = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
+CERT_RE = re.compile(
+    r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", re.DOTALL
+)
 ENV_BY_STACK = {stack: env for env, stack in stack_helpers.ENVIRONMENT_STACKS.items()}
 TENANCY_VALUES = Path("platform/tenancy/values.yaml")
 PLAN_SCHEMA = 1
@@ -498,6 +504,16 @@ class ContaboReinstallClient:
         status, body, _headers = _http(self._open, request)
         return status, body
 
+    def _retry_put(self, instance_id: str, payload: bytes) -> tuple[int, bytes]:
+        """Repeat the PUT after a 401; a failed token fetch sent no second PUT."""
+        try:
+            return self._put_once(instance_id, payload)
+        except stack_helpers.StackError as error:
+            raise ReinstallError(
+                "the Contabo token refresh failed after a 401; no second reinstall "
+                f"call was sent ({type(error).__name__})"
+            ) from error
+
     def put_instance(
         self, instance_id: str, document: Mapping[str, Any]
     ) -> tuple[int, Any]:
@@ -513,7 +529,7 @@ class ContaboReinstallClient:
             status, body = self._put_once(instance_id, payload)
             if status == 401:
                 self._tokens.reset()
-                status, body = self._put_once(instance_id, payload)
+                status, body = self._retry_put(instance_id, payload)
         except OSError as error:
             raise OutcomeUnknown(
                 f"the Contabo reinstall call failed: {type(error).__name__}"
@@ -867,6 +883,25 @@ def _main_role_findings(
     return []
 
 
+def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[Finding]:
+    """RI017: a former member rejoins only after its node was removed."""
+    previous = inputs.ledger.nodes.get(node.name)
+    if (
+        previous is None
+        or previous["status"] != "accepted"
+        or node.previous_member_removed
+    ):
+        return []
+    return [
+        (
+            "RI017",
+            node.name,
+            "the node was a cluster member; run kubectl delete node from a healthy "
+            "server, then set reinstall.previousMemberRemoved: true",
+        )
+    ]
+
+
 def _join_findings(
     inputs: PlanInputs, node: guard.StackNode, peers: Sequence[str]
 ) -> list[Finding]:
@@ -874,7 +909,8 @@ def _join_findings(
     if not peers:
         return [("RI005", node.name, "role join needs a verified peer in the ledger")]
     pin = _k3s_version(inputs.root)
-    return [
+    member = _former_member_findings(inputs, node)
+    return member + [
         (
             "RI016",
             node.name,
@@ -1131,12 +1167,25 @@ def missing_env(environ: Mapping[str, str], names: Iterable[str]) -> list[str]:
     return sorted(name for name in names if not environ.get(name))
 
 
-def sealing_fingerprint(pem: str) -> str | None:
-    """Return the SHA-256 (hex) of a certificate's DER, or None when unparseable."""
+def _first_certificate_der(pem: str) -> bytes | None:
+    """Return the DER of the first PEM certificate block of a text, or None."""
+    match = CERT_RE.search(pem)
+    if match is None:
+        return None
     try:
-        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem)).hexdigest()
+        return base64.b64decode("".join(match.group(1).split()), validate=True)
     except ValueError:
         return None
+
+
+def sealing_fingerprint(pem: str) -> str | None:
+    """Return the SHA-256 (hex) of the first certificate's DER, or None.
+
+    The first block is taken like the node's first boot does, so leading
+    whitespace or a bundle yields the same fingerprint on both sides.
+    """
+    der = _first_certificate_der(pem)
+    return None if der is None else hashlib.sha256(der).hexdigest()
 
 
 def seam_env(node: str, environ: Mapping[str, str]) -> dict[str, str]:
@@ -1207,17 +1256,48 @@ def apply_env_findings(
         )
     network, seam = seam_output(inputs, node, environ)
     findings += seam
-    cert = environ.get("K3S_SEALING_CERT_PEM", "")
-    expected = inputs.configs[inputs.stack].sealing_key_fingerprint
-    if entry["role"] == "init" and cert and sealing_fingerprint(cert) != expected:
-        findings.append(
-            (
-                "RI010",
-                node.name,
-                "the sealing certificate does not match the fingerprint",
-            )
+    if entry["role"] == "init":
+        message = sealing_problem(
+            environ.get("K3S_SEALING_CERT_PEM", ""),
+            environ.get("K3S_SEALING_KEY_PEM", ""),
+            inputs.configs[inputs.stack].sealing_key_fingerprint,
         )
+        if message:
+            findings.append(("RI010", node.name, message))
     return network, findings
+
+
+def _public_key_der(public_key: Any) -> bytes:
+    """Return the SubjectPublicKeyInfo DER bytes of a public key."""
+    return public_key.public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+
+def sealing_key_matches(cert_pem: str, key_pem: str) -> bool:
+    """Return whether the private key belongs to the certificate; never raises."""
+    try:
+        der = _first_certificate_der(cert_pem)
+        if der is None:
+            return False
+        cert = x509.load_der_x509_certificate(der)
+        key = serialization.load_pem_private_key(key_pem.encode("utf-8"), None)
+        return hmac.compare_digest(
+            _public_key_der(cert.public_key()), _public_key_der(key.public_key())
+        )
+    except (ValueError, TypeError, UnsupportedAlgorithm):
+        return False
+
+
+def sealing_problem(cert: str, key: str, expected: str | None) -> str | None:
+    """Return the RI010 message for the sealing pair, or None; no values printed."""
+    if not cert:
+        return None
+    if sealing_fingerprint(cert) != expected:
+        return "the sealing certificate does not match the fingerprint"
+    if key and not sealing_key_matches(cert, key):
+        return "the sealing key does not match the sealing certificate"
+    return None
 
 
 def bootstrap_object(
@@ -1404,10 +1484,18 @@ def _wipe(
     key, payload, user_data = _prepare(ctx, inputs, entry, network, ctx.repo_revision)
     # The conditional intent write comes first: a changed ledger aborts before
     # anything is deleted or written. It carries the new object key.
-    ledger = _record_outcome(ctx, ledger, entry, key, "intent")
+    try:
+        ledger = _record_outcome(ctx, ledger, entry, key, "intent")
+    except LedgerConflict:
+        raise
+    except (ReinstallError, stack_helpers.StackError, OSError) as error:
+        # Nothing was uploaded or deleted yet, but the write may have landed.
+        ctx.out(f"intent write of {node} failed: {type(error).__name__}")
+        ctx.out("contabo reinstall failed: intent outcome unknown")
+        return EXIT_FAILED, ledger
     try:
         return _run_wipe(ctx, inputs, entry, ledger, (key, payload, user_data))
-    except (ReinstallError, OSError) as error:
+    except (ReinstallError, stack_helpers.StackError, OSError) as error:
         _discard(ctx, key)
         ctx.out(
             f"{type(error).__name__} after the intent write of {node}; the ledger "

@@ -610,6 +610,7 @@ class StackNode:
     wireguard_public_key: str | None = None
     reinstall_generation: int | None = None
     reinstall_role: str | None = None
+    previous_member_removed: bool = False
 
     @property
     def import_unset(self) -> bool:
@@ -715,13 +716,33 @@ def _wireguard_public_key(node: Mapping[str, Any], label: str) -> str | None:
     return value
 
 
-def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None]:
-    """Validate a node's optional ``reinstall`` trigger (generation and role)."""
+def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None, bool]:
+    """Validate a node's optional ``reinstall`` trigger.
+
+    Returns the generation, the role and the reviewed ``previousMemberRemoved``
+    acknowledgement (an optional boolean, valid only inside ``reinstall``).
+    """
     if value is None:
-        return None, None
+        return None, None, False
     entry = _require_mapping(value, f"{label} reinstall must be a mapping")
-    if set(entry) != {"generation", "role"}:
-        raise GuardInputError(f"{label} reinstall needs exactly generation and role")
+    if (
+        not {"generation", "role"}
+        <= set(entry)
+        <= {
+            "generation",
+            "role",
+            "previousMemberRemoved",
+        }
+    ):
+        raise GuardInputError(
+            f"{label} reinstall needs exactly generation and role, plus the optional "
+            "previousMemberRemoved"
+        )
+    removed = entry.get("previousMemberRemoved", False)
+    if not isinstance(removed, bool):
+        raise GuardInputError(
+            f"{label} reinstall previousMemberRemoved must be a boolean"
+        )
     generation = entry["generation"]
     if (
         not isinstance(generation, int)
@@ -737,7 +758,7 @@ def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None]
         raise GuardInputError(
             f"{label} reinstall role must be one of {list(REINSTALL_ROLES)}"
         )
-    return generation, str(role)
+    return generation, str(role), removed
 
 
 def _parse_node(value: object, label: str) -> StackNode:
@@ -752,7 +773,7 @@ def _parse_node(value: object, label: str) -> StackNode:
     display = node.get("displayName")
     if display is not None and (not isinstance(display, str) or not display.strip()):
         raise GuardInputError(f"{label} displayName must be a non-empty string")
-    generation, role = _parse_reinstall(node.get("reinstall"), label)
+    generation, role, removed = _parse_reinstall(node.get("reinstall"), label)
     return StackNode(
         name,
         _import_id(node, label),
@@ -761,6 +782,7 @@ def _parse_node(value: object, label: str) -> StackNode:
         _wireguard_public_key(node, label),
         generation,
         role,
+        removed,
     )
 
 

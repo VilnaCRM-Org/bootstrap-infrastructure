@@ -20,6 +20,7 @@ the platform tree: [docs/platform-tree.md](platform-tree.md).
   reinstall:
     generation: 1      # ledger generation + 1
     role: init         # init (first server) or join
+    previousMemberRemoved: true   # optional; see "Re-joining a former member"
   ```
 
   A node is pending when its configured generation differs from the applied
@@ -68,13 +69,19 @@ reinstall with a finding code when one is missing.
    buckets without the EU jurisdiction, or change the endpoint together with
    the buckets.
 4. S1.9: the sealing key exists and `sealingKeyFingerprint` in the stack file is
-   its SHA-256 (RI010).
+   the SHA-256 of its certificate's DER; the apply also requires that the
+   private key matches the certificate's public key (RI010, no value printed).
 5. `cluster.nodeCidrs` in `platform/tenancy/values.yaml` equals the sorted set
    of the four live public IPv4 `/32` addresses (RI012). Read them from the
    preview's discover data of `/pulumi test preview` and `/pulumi prod preview`.
 6. `image` in the stack file resolves to exactly one Contabo image (RI007).
 7. `pulumi/clusters/k3s-pin.json` equals the k3d node image tag in
    `platform/versions.yaml` (RI013).
+8. S1.5 (blocking): the 1-day R2 lifecycle expiry rule on the
+   `contabo-bootstrap-objects/` prefix of the state bucket exists, on that
+   prefix only. Do not run the first live reinstall without it: it is the
+   backstop that removes a secret-bearing bootstrap object the helper could
+   not delete. Never put an expiry on `contabo-bootstrap/` (done reports).
 
 ## Rollout order
 
@@ -90,6 +97,21 @@ production stack with `prod` in place of `test`.
 4. main-3: add `reinstall: {generation: 1, role: join}`.
 
 Only one `main` node is reinstalled per apply, and `join` needs a verified peer.
+
+A reinstall PR changes only the node `reinstall` entry. It must not also change
+`scripts/platform_tree.py`, `platform/` or the k3s, helm or kubectl pins: first
+boot runs the platform tree of `main` together with the pins of the PR, so a
+mixed change would install a combination nobody reviewed. Land such changes in
+their own PR first.
+
+### Re-joining a former member (generation 2 or later)
+
+A `join` of a node whose ledger entry is already `accepted` was a cluster
+member (RI017). Before the reinstall, from a healthy server run
+`kubectl delete node <name>`. That removes the k3s node-password Secret and the
+etcd member; otherwise the fresh node is rejected or collides with the stale
+member. Then add `previousMemberRemoved: true` to the node's `reinstall` entry
+in the same reviewed PR. Without it the plan refuses with RI017.
 
 Sequence for each step:
 
@@ -129,8 +151,8 @@ console and rescue path.
 | Situation | Action |
 | --- | --- |
 | Ledger `intent` or `failed` at the configured generation (RI015) | Check the Contabo panel for the instance state. Then bump to generation + 1 in a reviewed PR. Nothing else moves on; there is no manual override. |
-| Helper exit 1 | Failed, or outcome unknown, after a write. The ledger may hold `intent` or `failed`. See the row above. |
-| Helper exit 2 | Refused before any write (finding, stale plan, missing label or input). Fix the cause; nothing was changed. |
+| Helper exit 1 | Failed, or outcome unknown. This includes `contabo reinstall failed: intent outcome unknown` (the intent write failed with a 5xx or transport error, so the ledger may or may not hold `intent`; nothing was uploaded and Contabo was not called) and a failed token refresh after a 401 (no second reinstall call was sent; the bootstrap object is deleted). The ledger may hold `intent` or `failed`. See the row above. |
+| Helper exit 2 | Refused before any write (finding, stale plan, missing label or input), including a ledger conflict (HTTP 412 on the intent write: the ledger changed since the plan). Fix the cause or re-plan; nothing was changed. |
 | First boot exit 3 | `sealing key mismatch`: the cluster holds another sealing key than `sealingKeyFingerprint`. Nothing further was applied. Fix the fingerprint or the key, then bump the generation. |
 | First boot exit 4 | `bootstrap object unavailable; bump the generation`: the URL expired or a partial first boot left no object. Bump the generation. |
 | First boot exit 5 | Post-join k3s version mismatch. First boot stopped k3s and uploaded a failed report. On a healthy server run `kubectl delete node <name>` (k3s removes the etcd member), correct the pin, then bump the generation. |
@@ -161,9 +183,9 @@ and fixture evidence.
 - The first-boot script deletes the R2 bootstrap object right after it fetched
   it. The secret-bearing objects live under
   `contabo-bootstrap-objects/<stack>/<node>/<nonce>.json`, apart from the done
-  reports (`contabo-bootstrap/`). Follow-up for S1.5: add a 1-day R2 lifecycle
-  expiry rule on the `contabo-bootstrap-objects/` prefix of the state bucket
-  only, so a leftover object never outlives its generation. Never put an
+  reports (`contabo-bootstrap/`). The S1.5 1-day R2 lifecycle expiry rule on
+  the `contabo-bootstrap-objects/` prefix of the state bucket (a prerequisite
+  above) keeps a leftover object from outliving its generation. Never put an
   expiry on `contabo-bootstrap/`: the done reports are read later.
 - Contabo user data is readable only by root on the node, and the tenant
   NetworkPolicies already deny `169.254.0.0/16`.

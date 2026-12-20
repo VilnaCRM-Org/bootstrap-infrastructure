@@ -619,7 +619,7 @@ class FirstBoot:
         if self.installed_k3s_version() != self.cfg.k3s.version:
             binary = self.download(self.cfg.k3s, "k3s")
             self.write_file(K3S_BIN, binary, 0o755)
-            self.write_file(K3S_UNIT, K3S_UNIT_TEXT.encode(), 0o644)
+        if self.write_file(K3S_UNIT, K3S_UNIT_TEXT.encode(), 0o644):
             self.run_cmd(["systemctl", "daemon-reload"], "systemctl daemon-reload")
         self.run_cmd(["systemctl", "enable", "--now", "k3s"], "systemctl enable k3s")
         if not self.wait_until(self.node_ready, NODE_WAIT):
@@ -705,11 +705,13 @@ class FirstBoot:
         if result.returncode != 0:
             raise FirstBootError(EXIT_FAILURE, "kubectl get secret failed")
         found = [certificate_fingerprint(cert) for cert in certs]
-        self.facts["fingerprint"] = found[0] if found else None
-        if any(fingerprint != self.cfg.sealing_fingerprint for fingerprint in found):
+        # Key renewal leaves several active keys; the pinned one must be among them.
+        if found and self.cfg.sealing_fingerprint not in found:
             raise FirstBootError(
                 EXIT_SEALING, "sealing key mismatch", check="sealing-fingerprint"
             )
+        if found:
+            self.facts["fingerprint"] = self.cfg.sealing_fingerprint
         return found
 
     def step_sealing(self) -> None:

@@ -24,6 +24,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -36,8 +40,32 @@ INSTANCE_TYPE = "contabo:index/instance:Instance"
 WG_KEY = "B" * 43 + "="
 PIN = "v1.34.13+k3s1"
 REVISION = "ab12" * 10
-DER = b"fake-der-bytes"
-CERT_PEM = ssl.DER_cert_to_PEM_cert(DER)
+
+
+def make_pair() -> tuple[str, str]:
+    """Generate a throwaway self-signed certificate and its private key as PEM."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test-sealing")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(NOW)
+        .not_valid_after(NOW + datetime.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    return cert.public_bytes(serialization.Encoding.PEM).decode(), key_pem
+
+
+CERT_PEM, S_SEALING_KEY = make_pair()
+DER = ssl.PEM_cert_to_DER_cert(CERT_PEM)
 FINGERPRINT = hashlib.sha256(DER).hexdigest()
 IDS = {"main-1": "101", "main-2": "102", "main-3": "103", "rehearsal-1": "104"}
 IPS = {
@@ -60,7 +88,6 @@ IMAGE_ID = "11111111-2222-3333-4444-555555555555"
 S_TOKEN = "sentinel-cluster-token"
 S_ETCD_ID = "sentinel-etcd-id"
 S_ETCD_SECRET = "sentinel-etcd-secret"
-S_SEALING_KEY = "sentinel-sealing-key"
 S_APP_ID = "sentinel-app-id"
 S_APP_INSTALL = "sentinel-app-install"
 S_APP_KEY = "sentinel-app-key"
@@ -1125,7 +1152,7 @@ def _plan(tmp_path: Path, **kw: Any) -> dict[str, Any]:
 
 @pytest.mark.usefixtures("cloud", "seam")
 class TestFindings:
-    """Each finding RI001 to RI016 has a negative case (and the happy cases above)."""
+    """Each finding RI001 to RI017 has a negative case (and the happy cases above)."""
 
     def test_ri001_skip_and_decrease(self, tmp_path: Path) -> None:
         """RI001: only ledger generation + 1 is allowed."""
@@ -1145,7 +1172,10 @@ class TestFindings:
         e1, e2 = ledger_entry("main-1"), ledger_entry("main-2", role="join")
         ledger = make_ledger(main_1=e1, main_2=e2)
         reports = {"main-1": done_report("main-1", e1)}
-        plan = _plan(tmp_path, ledger=ledger, reports=reports, **join_main("main-2", 2))
+        acked = {
+            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": True}
+        }
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, main_reinstall=acked)
         assert plan["findings"] == []
 
     def test_ri002_two_pending_nodes_on_main(self, tmp_path: Path) -> None:
@@ -1465,6 +1495,44 @@ class TestFindings:
         assert codes(plan) == ["RI016"]
         assert "v1.33.0+k3s1" in plan["findings"][0]["message"]
 
+    def test_ri017_former_member_needs_the_removal_acknowledgement(
+        self, tmp_path: Path
+    ) -> None:
+        """RI017: a join of a node with an accepted generation needs the ack."""
+        first = ledger_entry("main-1")
+        second = ledger_entry("main-2", role="join")
+        ledger = make_ledger(main_1=first, main_2=second)
+        reports = {"main-1": done_report("main-1", first)}
+        plan = _plan(
+            tmp_path / "no",
+            ledger=ledger,
+            reports=reports,
+            **join_main("main-2", 2),
+        )
+        assert codes(plan) == ["RI017"]
+        assert "kubectl delete node" in plan["findings"][0]["message"]
+        acked = {
+            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": True}
+        }
+        plan = _plan(
+            tmp_path / "yes", ledger=ledger, reports=reports, main_reinstall=acked
+        )
+        assert plan["findings"] == []
+
+    def test_ri017_not_for_a_first_join_or_a_non_accepted_entry(
+        self, tmp_path: Path
+    ) -> None:
+        """RI017 negative: no ledger entry means the node was never a member."""
+        ledger, reports = verified_main1()
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, **join_main())
+        assert "RI017" not in codes(plan)
+        failed = ledger_entry("main-2", role="join", status="failed")
+        both = make_ledger(main_1=ledger.nodes["main-1"], main_2=failed)
+        plan = _plan(
+            tmp_path / "failed", ledger=both, reports=reports, **join_main("main-2", 2)
+        )
+        assert "RI017" not in codes(plan)
+
     def test_ri016_pin_matches(self, tmp_path: Path) -> None:
         """B12 positive: a peer on the pinned version allows the join."""
         ledger, reports = verified_main1()
@@ -1622,6 +1690,40 @@ def test_apply_env_findings_ri010_certificate_mismatch(
     inputs = build_inputs(tmp_path / "j", **join_main())
     environ = env_for("main-2", K3S_SEALING_CERT_PEM=other)
     assert ri.apply_env_findings(inputs, _entry("main-2", "join"), environ)[1] == []
+
+
+def test_apply_env_findings_ri010_key_does_not_match_the_certificate(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """RI010: a key of another pair, or an unparsable key, refuses; no value printed."""
+    inputs = build_inputs(tmp_path, **init_main1())
+    _other_cert, other_key = make_pair()
+    truncated = S_SEALING_KEY[:60]
+    for key in (other_key, "not a key", truncated):
+        _n, findings = ri.apply_env_findings(
+            inputs, _entry(), env_for(K3S_SEALING_KEY_PEM=key)
+        )
+        assert [(c, m) for c, _n2, m in findings] == [
+            ("RI010", "the sealing key does not match the sealing certificate")
+        ]
+        assert key not in str(findings) and CERT_PEM not in str(findings)
+    assert ri.sealing_key_matches(CERT_PEM, S_SEALING_KEY)
+    assert not ri.sealing_key_matches(CERT_PEM, "")
+    # A missing certificate is RI008's finding, not RI010's.
+    _n, missing = ri.apply_env_findings(
+        inputs, _entry(), env_for(K3S_SEALING_CERT_PEM=None)
+    )
+    assert [c for c, _n2, _m in missing] == ["RI008"]
+
+
+def test_sealing_fingerprint_takes_the_first_certificate_block() -> None:
+    """RI010: leading whitespace or a bundle gives the node's fingerprint."""
+    other_cert, _other_key = make_pair()
+    assert ri.sealing_fingerprint("\n  \t" + CERT_PEM) == FINGERPRINT
+    assert ri.sealing_fingerprint("note\n" + CERT_PEM + other_cert) == FINGERPRINT
+    assert ri.sealing_fingerprint(CERT_PEM.replace("MI", "!!", 1)) is None
+    assert ri.sealing_key_matches("\n" + CERT_PEM + other_cert, S_SEALING_KEY)
+    assert not ri.sealing_key_matches("no certificate", S_SEALING_KEY)
 
 
 def test_bootstrap_object_holds_secrets_only_for_the_role(cloud: FakeCloudInit) -> None:
@@ -1908,6 +2010,30 @@ def test_apply_retries_the_reinstall_once_on_an_expired_token(rig: Rig) -> None:
     ] * 2
 
 
+def test_apply_401_then_failing_token_refresh_discards_the_object(rig: Rig) -> None:
+    """A 401 whose retry token fetch fails: exit 1, intent, own object deleted."""
+    rig.world.put_results.append((401, {}))
+    original = rig.world.hooks.copy()
+
+    def break_token(request: urllib.request.Request, host: str, path: str) -> Any:
+        if host == "auth.contabo.com" and rig.world.events[-1][:2] == (
+            "contabo",
+            "PUT",
+        ):
+            raise urllib.error.HTTPError(request.full_url, 401, "no", {}, None)  # type: ignore[arg-type]
+        return None
+
+    rig.world.hooks[:] = [*original, break_token]
+    assert rig.run() == 1
+    entry = rig.ledger()["nodes"]["main-1"]
+    assert entry["status"] == "intent"
+    assert entry["objectKey"] not in rig.world.objects
+    assert [e for e in rig.world.events if e[0] == "contabo"] == [
+        ("contabo", "PUT", "101")
+    ]
+    assert "ReinstallError after the intent write" in rig.text
+
+
 def test_apply_ledger_write_failure_after_the_put_keeps_intent(rig: Rig) -> None:
     """B8: the final ledger write fails after Contabo accepted: exit 1, intent stays."""
     state = {"puts": 0}
@@ -1968,6 +2094,23 @@ def test_apply_intent_conflict_aborts_before_any_delete_or_write(rig: Rig) -> No
     assert not [e for e in rig.world.events if e[0] == "contabo"]
     assert not rig.world.r2_events("DELETE")
     assert set(rig.world.objects) == {leftover}
+
+
+def test_apply_intent_write_failure_exits_1_with_unknown_outcome(rig: Rig) -> None:
+    """A 500 on the intent write exits 1 before any upload or Contabo call."""
+    rig.world.hooks.append(
+        lambda req, host, path: (
+            FakeResponse(500)
+            if req.get_method() == "PUT"
+            and path.endswith("contabo-reinstall/main.json")
+            else None
+        )
+    )
+    assert rig.run() == 1
+    assert "contabo reinstall failed: intent outcome unknown" in rig.text
+    assert not [e for e in rig.world.events if e[0] == "contabo"]
+    assert not rig.world.r2_events("DELETE")
+    assert not [k for k in rig.world.objects if "contabo-bootstrap-objects" in k]
 
 
 def test_cleanup_never_deletes_done_reports(rig: Rig) -> None:

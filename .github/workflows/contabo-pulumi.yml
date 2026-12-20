@@ -249,16 +249,19 @@ jobs:
           reinstall_status=0
           if [ -n "${R2_ACCOUNT_ID}" ]; then
             .venv/bin/python scripts/contabo_reinstall.py fetch \
-              --root . --stack "${STACK}" --output-dir "${out}/reinstall"
-            .venv/bin/python scripts/contabo_reinstall.py plan \
-              --root . --stack "${STACK}" \
-              --preview "${out}/preview.redacted.json" \
-              --instances "${out}/instances.json" \
-              --ledger "${out}/reinstall/ledger.json" \
-              --done-reports "${out}/reinstall/done-reports.json" \
-              --images "${out}/reinstall/images.json" \
-              --destructive-ack "${DESTRUCTIVE_ACK}" \
-              --output "${out}/reinstall-plan.json" || reinstall_status=$?
+              --root . --stack "${STACK}" --output-dir "${out}/reinstall" \
+              || reinstall_status=$?
+            if [ "${reinstall_status}" -eq 0 ]; then
+              .venv/bin/python scripts/contabo_reinstall.py plan \
+                --root . --stack "${STACK}" \
+                --preview "${out}/preview.redacted.json" \
+                --instances "${out}/instances.json" \
+                --ledger "${out}/reinstall/ledger.json" \
+                --done-reports "${out}/reinstall/done-reports.json" \
+                --images "${out}/reinstall/images.json" \
+                --destructive-ack "${DESTRUCTIVE_ACK}" \
+                --output "${out}/reinstall-plan.json" || reinstall_status=$?
+            fi
             # A plan refusal (exit 2) may leave no file; keep that status.
             if [ -f "${out}/reinstall-plan.json" ]; then
               sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \

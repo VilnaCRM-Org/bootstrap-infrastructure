@@ -1215,3 +1215,16 @@ def test_preview_run_guards_the_plan_hash_and_stays_fail_closed_for_up() -> None
     assert guarded < run.index('sha256sum "${out}/reinstall-plan.json"')
     assert run.index('"${ACTION}" = "up"') > guarded
     assert 'exit "${reinstall_status}"' in run
+
+
+def test_preview_run_captures_the_fetch_status_and_skips_plan_on_failure() -> None:
+    """A failed fetch is captured, skips plan, and still fails closed for up."""
+    run = _secret_step("preview-run")["run"]
+    fetch = run.index("contabo_reinstall.py fetch")
+    plan = run.index("contabo_reinstall.py plan")
+    captured = run.index("|| reinstall_status=$?", fetch)
+    assert captured < plan
+    assert 'if [ "${reinstall_status}" -eq 0 ]; then' in run[captured:plan]
+    assert run.index('"${ACTION}" = "up"') > plan
+    assert 'exit "${reinstall_status}"' in run
+    assert "${{" not in run
