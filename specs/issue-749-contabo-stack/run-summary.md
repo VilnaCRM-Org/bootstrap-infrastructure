@@ -1145,3 +1145,11 @@ CodeRabbit replied on its earlier threads and raised a minor docs finding. Handl
 - Its architecture note on the `apply-run` backend recheck and on resuming one stack is already fixed in `5bd2a0f`; no change.
 - Local gate scope: code changed after the gate passed (a refusal in `check_live_products`); iteration cap of 5 is spent, so the owner should weigh this one small, fully tested change.
 - CodeRabbit re-check of the product check: a node with no live server, no state id and no `create` step in the preview is now also refused on `up` (`_node_up_findings`, helper `_new_server_names`), with tests; coverage stays at 100%. The rotation runbook fix was verified by CodeRabbit.
+
+## Targeted re-check of da6e2f5 (not a gate iteration): BOTH PASS
+
+- Scope: the new `up` refusal in `check_live_products` (`_node_up_findings`, `_new_server_names`, `_state_unresolved_names`), its tests, the P2 row and the rotation runbook text. CI on da6e2f5: all checks pass (CodeRabbit skipped).
+- Runtime evidence on da6e2f5, host: `uv run pytest tests/unit/test_contabo_*.py` gave 432 passed; line and branch coverage 100% on `contabo_stack.py` (524/152), `contabo_preapply_guard.py` (598/226) and `contabo_state_backend.py` (213/36); ruff and xenon exit 0.
+- FR/NFR reviewer (Opus): OVERALL PASS (static). FR-6, FR-8, FR-17 and NFR-4 hold; no false refusal for the first import of main-1 or rehearsal-1, creates of main-2 and main-3, a steady-state `same`, a panel rename, or a placeholder import id; it never runs on preview.
+- Code review (high effort): VERDICT PASS, zero findings; 432 tests passed.
+- Non-blocking notes left unfixed so the reviewed code stays fixed: the `_node_up_findings` docstring omits the no-create-step rule; the P2 row does not restate the imported-node-not-listed refusal; no test runs a panel rename on `up` or the first import of rehearsal-1 on `up`; whether `--show-sames` JSON carries `oldState.id` stays PENDING-until-merge (needs the live preview).
