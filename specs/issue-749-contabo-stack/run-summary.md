@@ -1098,3 +1098,9 @@ The code under review is unchanged since 5bd2a0f; nothing after iteration 5 chan
 ## Local final gate, owner decision: CodeRabbit approval replaced by the local gate (new loop, iteration 1/5, code head 38f88b6)
 
 Owner decision relayed by the coordinator: do not wait for CodeRabbit; once CI is green, run the FR/NFR reviewer (Opus) and the high-effort code review in parallel; at most 5 iterations; when both pass, the local gate replaces CodeRabbit approval. CodeRabbit findings are still fixed and answered but do not block. CI on 38f88b6: 32 checks passed, CodeRabbit skipped, 0 open code-scanning alerts. Evidence: `specs/issue-749-contabo-stack/validation-38f88b6.log` (sha256 `c75420c4c593db96bb9af547e8c39a08afded8ddab3e9cddb3e3094629fcee4e`, with the unit coverage table and per-check CI status). The earlier 5/5 loop (iterations 1 to 5 above) is closed; its iteration 5 findings were fixed in 38f88b6.
+
+## Local final gate iteration 1/5 result (head 90c5872): both reviews FAILED on documentation only
+
+- FR/NFR reviewer (Opus): every FR/NFR PASS; F1 failed the runbook line of the PRD: `docs/state-backend.md` did not name the "R2 enabled with billing" owner-setup step. Info items: the `contabo_stack.py` module docstring omitted the state-tracked accounting rule; N3 and N5 accepted as before.
+- Code review (high effort): one doc statement contradicted the code. Import step 3 of `docs/contabo-provider.md` said the preview refuses live-name duplicates, unaccounted live ids and cap breaches, but `check_duplicate_servers` runs only for `up`.
+- Fixed: the R2 billing prerequisite added to prerequisite 2 of the runbook, import step 3 now says those refusals run on `up` only, and the module docstring now states the state-tracked rule. Code unchanged. Iteration 2 follows on the new head.

@@ -12,8 +12,9 @@ Subcommands:
   ``pulumi preview --json`` document and the ``discover`` summary. For ``up``
   it also refuses an Instance ``create`` whose name or displayName is already
   a live server, and refuses any create at all while a live instance is not
-  accounted for by a committed ``importId``, so lost, tampered or renamed
-  state can never order a duplicate.
+  accounted for, by a committed ``importId`` or by the ``oldState.id`` of a
+  ``same``, ``update`` or ``refresh`` Instance step already in Pulumi state, so
+  lost, tampered or renamed state can never order a duplicate.
 * ``redact-preview`` writes the trusted redacted copy of a preview, the only
   form of it that a workflow hashes and uploads.
 * ``digest`` hashes the sorted preview entries ``(op, type, urn, sorted

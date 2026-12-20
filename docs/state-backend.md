@@ -10,8 +10,11 @@ in CI.** Follow the sections in order; each command is complete as written.
 
 1. Tools: `secret-tool` (package `libsecret-tools`), `gh`, the Pulumi CLI
    3.223.0 and the repository's `uv` environment (AGENTS.md rule 6).
-2. Cloudflare bootstrap token. In the Cloudflare dashboard create an
-   **account-owned** API token with exactly two permissions, *Account API
+2. Cloudflare bootstrap token. First make sure R2 is enabled with billing:
+   in the Cloudflare dashboard open R2 for the account and enable it, which
+   needs a billing (payment) method on the account; the bucket creation in
+   the first `make state-backend-up` fails otherwise. Then, in the dashboard,
+   create an **account-owned** API token with exactly two permissions, *Account API
    Tokens Edit* and *Workers R2 Storage Edit*, and a short TTL. Store it in
    the keyring; `secret-tool` prompts for the value, so it never appears on a
    command line or in shell history:

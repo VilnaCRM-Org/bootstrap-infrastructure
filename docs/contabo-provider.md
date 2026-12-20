@@ -172,14 +172,15 @@ the owner on a monthly term. No second server is ordered for either.
    `userData`, `imageId`, `rootPassword` or `sshKeys`, and `create` only for
    `main-2` and `main-3`. The `rehearsal` preview must show `import` for
    `rehearsal-1` and no `create` at all (the `rehearsal` create cap is 0).
-   The guard refuses a `create` in place of an import, a `create` whose name
-   matches a live server, more creates than allowed, any delete or replace,
-   any step for a resource type outside the Instance/Firewall/Pulumi-stack/
-   provider allowlist, and a non-empty `existingInstanceId` on an Instance
-   step, and any `create` while a live instance's id is neither recorded as an
-   `importId` in the committed stack config nor already tracked in Pulumi state
-   (import it first): servers are adopted only through the committed
-   `importId`. A server that Pulumi created stays accounted through its state;
+   The guard refuses a `create` in place of an import, more creates than
+   allowed, any delete or replace, any step for a resource type outside the
+   Instance/Firewall/Pulumi-stack/provider allowlist, and a non-empty
+   `existingInstanceId` on an Instance step. On `up` only (not on a preview),
+   it also refuses a `create` whose name matches a live server, any `create`
+   while a live instance's id is neither recorded as an `importId` in the
+   committed stack config nor already tracked in Pulumi state (import it
+   first), and a set of creates that would push live plus proposed servers
+   over 4: servers are adopted only through the committed `importId`. A server that Pulumi created stays accounted through its state;
    record its id as `importId` as well so that recovery after a state loss
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
