@@ -17,7 +17,8 @@ order on a fresh setup:
 * ``init-stacks`` creates the Contabo stacks ``test`` and ``prod`` on the R2
   backend with the passphrase secrets provider, keyed with the CI passphrase
   the bootstrap stack generated (the one CI reads as
-  ``PULUMI_CONFIG_PASSPHRASE``).
+  ``PULUMI_CONFIG_PASSPHRASE``); ``--stack test|prod`` creates only that stack,
+  to resume an interrupted first setup.
 
 Credentials: the account-owned Cloudflare bootstrap token and the
 state-backend passphrase come from the Linux keyring through ``secret-tool
@@ -423,7 +424,7 @@ COMMANDS: dict[str, Callable[[Context], int]] = {
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    """Build the command-line parser; no subcommand takes an argument."""
+    """Build the command-line parser; only init-stacks takes an option (--stack)."""
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create the state stack on the local backend")

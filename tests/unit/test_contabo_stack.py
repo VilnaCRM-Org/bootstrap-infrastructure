@@ -1632,6 +1632,6 @@ def test_guard_module_is_shared() -> None:
 
 
 def test_redact_step_passes_a_non_mapping_entry_through_the_scrubber() -> None:
-    """Redaction runs before validation, so a malformed step is scrubbed."""
+    """The step scrubber stays total: a non-mapping entry is scrubbed, not trusted."""
     assert stack._redact_step("junk", ("junk",)) == "[redacted]"
     assert stack._redact_step("kept", ("junk",)) == "kept"

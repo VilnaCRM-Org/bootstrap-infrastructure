@@ -1087,3 +1087,10 @@ The final gate must run again on the new head (iteration 5/5).
 ## Final gate iteration 5/5 (code head 5bd2a0f)
 
 Evidence: `specs/issue-749-contabo-stack/validation-5bd2a0f.log` (sha256 `9a3e23f2cc45639224d5963369592fde116b9156b7c92a51ed250a24cc1746ed`) replaces the earlier log. It records working directory, UTC time and full code head, then each command with key output and exit code (unit 100 percent branch coverage on the three contabo scripts, tests/pulumi, ruff, deptry, xenon, bandit over pulumi policy scripts, the Makefile ty invocation, dispatch inventory, actionlint, yamllint, gitleaks, vulture raw output with exit 3 limited to an unchanged file) and the completed check runs of the code head. The PR reached 33 passing checks and 0 open code-scanning alerts on 5bd2a0f.
+
+## Final gate iteration 5/5 result: both reviews FAILED on documentation only; budget exhausted
+
+Head 2a53f29 (code 5bd2a0f). The code review (high effort) found one correctness-adjacent doc gap: the rotation runbook omitted `GITHUB_TOKEN` (needed for the organization secret writes in step 3). The FR/NFR reviewer returned OVERALL FAIL on one doc drift (F1: the P2 row of `docs/contabo-provider.md` still said created nodes are product-checked by display name) and listed minor notes (N1 parser docstring, N2 test docstring, N3 plan not shredded on the new early exit, N4 log lacks the coverage table, N5 runbook formatting).
+
+Fixed afterwards on the host, without a sixth gate pass because the budget of 5 is spent: `GITHUB_TOKEN` added to the rotation context, P2 row reworded to the durable-id rule, parser and module docstrings and the test docstring corrected. N3 and N5 are cosmetic and left as is (the runner is ephemeral and the plan is never uploaded in cleartext). N4: the 100 percent coverage gate is enforced by the CI `Unit` and `Coverage` checks (`--fail-under=100`), both green on 5bd2a0f.
+The code under review is unchanged since 5bd2a0f; nothing after iteration 5 changes behavior. These fixes are NOT independently re-reviewed.

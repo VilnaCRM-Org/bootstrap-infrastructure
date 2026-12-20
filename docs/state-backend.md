@@ -223,7 +223,8 @@ backend URL printed by `uv run python scripts/contabo_stack.py backend-url
 (`PULUMI_CONFIG_PASSPHRASE`, read from the keyring, never typed on the command
 line) and the independent S3 key pair as `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY`, set `CLOUDFLARE_API_TOKEN` to the fresh bootstrap
-token, and run every command with `pulumi -C pulumi/state-backend --stack
+token, set `GITHUB_TOKEN` from `gh auth token` (scope `admin:org`, needed to write
+the organization secrets in step 3, never typed on the command line), and run every command with `pulumi -C pulumi/state-backend --stack
 state`. Open a new shell for the session and close it afterwards, so none of
 those values stays in the global Pulumi login or the environment.
 
