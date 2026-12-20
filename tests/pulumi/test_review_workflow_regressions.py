@@ -18,7 +18,7 @@ def workflow(name: str, *, service: bool = False) -> dict:
 def test_advisory_evidence_executes_without_privileged_loader() -> None:
     """No PR-controlled local collector runs after a cloud credential request."""
     jobs = workflow("well-architected-evidence.yml")["jobs"]
-    assert set(jobs) == {"dispatch-guard", "evidence_data"}
+    assert set(jobs) == {"changes", "dispatch-guard", "evidence_data"}
     job = jobs["evidence_data"]
     assert job["permissions"] == {"contents": "read"}
     assert not any(step.get("id") == "ci_config" for step in job["steps"])

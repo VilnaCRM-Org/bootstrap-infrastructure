@@ -103,8 +103,14 @@ def test_well_architected_data_workflow_is_unprivileged_and_advisory() -> None:
     triggers = _triggers(workflow)
     assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert triggers["push"]["branches"] == ["main"]
-    assert set(workflow["jobs"]) == {"dispatch-guard", "evidence_data"}
+    assert set(workflow["jobs"]) == {"changes", "dispatch-guard", "evidence_data"}
     assert workflow["permissions"] == {"contents": "read"}
+    changes = workflow["jobs"]["changes"]
+    assert changes["name"] == "Detect changes"
+    assert changes["permissions"] == {"contents": "read"}
+    assert "needs.changes.outputs.evidence == 'true'" in str(
+        workflow["jobs"]["evidence_data"]["if"]
+    )
     job = workflow["jobs"]["evidence_data"]
     assert job["name"] == "Well-Architected Data Validation (Advisory)"
     assert job["permissions"] == {"contents": "read"}

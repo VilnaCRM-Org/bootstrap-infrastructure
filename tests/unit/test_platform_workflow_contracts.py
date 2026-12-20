@@ -316,8 +316,14 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
 
 def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() -> None:
     jobs = load_library_workflow()["jobs"]
-    assert list(jobs) == ["lint-and-test"]
+    assert list(jobs) == ["changes", "lint-and-test"]
+    assert jobs["changes"]["name"] == "Detect changes"
     job = jobs["lint-and-test"]
+    assert job["needs"] == "changes"
+    assert job["if"] == (
+        "${{ !cancelled() && (needs.changes.result != 'success' "
+        "|| needs.changes.outputs.platform == 'true') }}"
+    )
     assert job["name"] == "Lint and test library chart"
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == 20
