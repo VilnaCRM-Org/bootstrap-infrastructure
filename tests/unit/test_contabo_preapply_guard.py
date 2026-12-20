@@ -295,13 +295,13 @@ def _rule(**overrides: Any) -> dict[str, Any]:
     rule: dict[str, Any] = {
         "protocol": "udp",
         "dest_ports": ["51820"],
-        "src_cidr": [{"ipv4": ["8.8.8.8/32"]}],
+        "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
     }
     rule.update(overrides)
     return rule
 
 
-def _firewall(rule: object, rules_key: str = "inbound") -> dict[str, Any]:
+def _firewall(rule: object, rules_key: str = "inbounds") -> dict[str, Any]:
     """Return a firewall spec in the block-list shape with one inbound rule."""
     return {"rules": [{rules_key: [rule]}]}
 
@@ -320,8 +320,8 @@ def test_allowed_ports_match_the_cluster_network_module() -> None:
         _rule(),
         _rule(protocol="UDP", dest_ports=[51820]),
         _rule(destPorts=["51820"], dest_ports=None),
-        _rule(srcCidr=[{"ipv4s": ["1.1.1.1", "8.8.8.8/32"]}], src_cidr=None),
-        _rule(src_cidr=[{"ipv4": ["8.8.8.8/32"]}, {"ipv4": ["1.1.1.1/32"]}]),
+        _rule(srcCidrs=[{"ipv4s": ["1.1.1.1", "8.8.8.8/32"]}], src_cidrs=None),
+        _rule(src_cidrs=[{"ipv4s": ["8.8.8.8/32"]}, {"ipv4s": ["1.1.1.1/32"]}]),
     ],
 )
 def test_check_firewall_accepts_valid_rules(rule: dict[str, Any]) -> None:
@@ -333,21 +333,21 @@ def test_check_firewall_accepts_valid_rules(rule: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("rule", "fragment"),
     [
-        (_rule(src_cidr=None), "has no src_cidr"),
-        (_rule(src_cidr={}), "malformed src_cidr"),
-        (_rule(src_cidr="unknown-sentinel"), "malformed src_cidr"),
-        (_rule(src_cidr=[]), "has an empty src_cidr"),
-        (_rule(src_cidr=[{"ipv4": []}, {"ipv6": []}]), "has an empty src_cidr"),
-        (_rule(src_cidr=[{"ipv4": [""]}]), "empty ipv4 source"),
-        (_rule(src_cidr=[{"ipv4": [None]}]), "empty ipv4 source"),
-        (_rule(src_cidr=[{"ipv4": ["300.1.1.1/8"]}]), "invalid ipv4 source"),
-        (_rule(src_cidr=[{"ipv6": ["10.0.0.0/8"]}]), "under ipv6"),
-        (_rule(src_cidr=[{"ipv4": ["0.0.0.0/0"]}]), "to the internet"),
-        (_rule(src_cidr=[{"ipv6": ["::/0"]}]), "to the internet"),
-        (_rule(src_cidr=[{"ipv4": ["8.8.8.0/24"]}]), "not a single IPv4 /32"),
-        (_rule(src_cidr=[{"ipv4": "8.8.8.8/32"}]), "malformed src_cidr"),
-        (_rule(src_cidr=[{"ipv6": ["2001:db8::1/128"]}]), "not a single IPv4 /32"),
-        (_rule(src_cidr=["not-a-block"]), "malformed src_cidr"),
+        (_rule(src_cidrs=None), "has no src_cidr"),
+        (_rule(src_cidrs={}), "malformed src_cidr"),
+        (_rule(src_cidrs="unknown-sentinel"), "malformed src_cidr"),
+        (_rule(src_cidrs=[]), "has an empty src_cidr"),
+        (_rule(src_cidrs=[{"ipv4s": []}, {"ipv6s": []}]), "has an empty src_cidr"),
+        (_rule(src_cidrs=[{"ipv4s": [""]}]), "empty ipv4 source"),
+        (_rule(src_cidrs=[{"ipv4s": [None]}]), "empty ipv4 source"),
+        (_rule(src_cidrs=[{"ipv4s": ["300.1.1.1/8"]}]), "invalid ipv4 source"),
+        (_rule(src_cidrs=[{"ipv6s": ["10.0.0.0/8"]}]), "under ipv6"),
+        (_rule(src_cidrs=[{"ipv4s": ["0.0.0.0/0"]}]), "to the internet"),
+        (_rule(src_cidrs=[{"ipv6s": ["::/0"]}]), "to the internet"),
+        (_rule(src_cidrs=[{"ipv4s": ["8.8.8.0/24"]}]), "not a single IPv4 /32"),
+        (_rule(src_cidrs=[{"ipv4s": "8.8.8.8/32"}]), "malformed src_cidr"),
+        (_rule(src_cidrs=[{"ipv6s": ["2001:db8::1/128"]}]), "not a single IPv4 /32"),
+        (_rule(src_cidrs=["not-a-block"]), "malformed src_cidr"),
         (_rule(protocol="tcp", dest_ports=["6443"]), "is not allowed"),
         (_rule(protocol="icmp"), "is not allowed"),
         (_rule(protocol=None), "is not allowed"),
@@ -371,13 +371,13 @@ def test_check_firewall_rejects_bad_rules(rule: object, fragment: str) -> None:
 
 def test_check_firewall_reports_port_and_source_findings_together() -> None:
     """A rule with a bad port and no source reports both problems."""
-    findings = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidr=None)))
+    findings = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidrs=None)))
     assert len(findings.findings) == 2
     both = guard.check_firewall(
-        _firewall(_rule(dest_ports=["22"], src_cidr=[{"ipv4": []}]))
+        _firewall(_rule(dest_ports=["22"], src_cidrs=[{"ipv4s": []}]))
     )
     assert len(both.findings) == 2
-    bad = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidr=["x"])))
+    bad = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidrs=["x"])))
     assert len(bad.findings) == 2
 
 
@@ -385,9 +385,9 @@ def test_check_firewall_reports_port_and_source_findings_together() -> None:
     ("inputs", "fragment"),
     [
         ({"rules": "unknown-sentinel"}, "rules are not a list"),
-        ({"rules": {"inbound": []}}, "rules are not a list"),
+        ({"rules": {"inbounds": []}}, "rules are not a list"),
         ({"rules": ["junk"]}, "rules block is not an object"),
-        ({"rules": [{"inbound": "unknown-sentinel"}]}, "inbound is not a list"),
+        ({"rules": [{"inbounds": "unknown-sentinel"}]}, "inbounds is not a list"),
         ({"rules": [{"inbounds": {"x": 1}}]}, "inbounds is not a list"),
     ],
 )
@@ -408,7 +408,7 @@ def test_check_firewall_fails_closed_on_unknown_shapes(
         {"rules": None},
         {"rules": []},
         {"rules": [{}]},
-        {"rules": [{"inbound": None}]},
+        {"rules": [{"inbounds": None}]},
     ],
 )
 def test_check_firewall_accepts_no_inbound_rule(inputs: dict[str, Any]) -> None:
@@ -419,7 +419,7 @@ def test_check_firewall_accepts_no_inbound_rule(inputs: dict[str, Any]) -> None:
 
 def test_check_firewall_reads_preview_steps() -> None:
     """Firewall steps are checked; deletes, non-firewalls and junk are skipped."""
-    bad = {"rules": [{"inbound": [_rule(dest_ports=["22"])]}]}
+    bad = {"rules": [{"inbounds": [_rule(dest_ports=["22"])]}]}
     document = {
         "steps": [
             "junk",
@@ -449,15 +449,19 @@ def test_check_firewall_refuses_a_document_without_steps_or_rules() -> None:
     ("spec", "fragment"),
     [
         (
-            {"rules": [{"inbound": [_rule()], "outbound": []}]},
+            {"rules": [{"inbounds": [_rule()], "outbound": []}]},
             "rules block has unknown",
         ),
         ({"rules": [{"srcCidrs": []}]}, "rules block has unknown"),
-        ({"rules": [{"inbound": [_rule(extra="x")]}]}, "has unknown keys ['extra']"),
-        ({"rules": [{"inbound": [_rule(src_cidrs=[])]}]}, "unknown keys"),
+        ({"rules": [{"inbounds": [_rule(extra="x")]}]}, "has unknown keys ['extra']"),
+        ({"rules": [{"inbounds": [_rule(mystery=1)]}]}, "has unknown keys ['mystery']"),
         (
-            {"rules": [{"inbound": [_rule(src_cidr=[{"ipv4": ["8.8.8.8"], "x": 1}])]}]},
-            "malformed src_cidr",
+            {
+                "rules": [
+                    {"inbounds": [_rule(src_cidrs=[{"ipv4s": ["8.8.8.8"], "x": 1}])]}
+                ]
+            },
+            "has unknown keys ['x']",
         ),
     ],
 )
@@ -728,16 +732,89 @@ def test_stack_name_and_load(tmp_path: Path) -> None:
         guard.stack_name(tmp_path / "Pulumi.yaml")
 
 
-@pytest.mark.parametrize("attach", [None, True, False])
+# Provider schema names pinned from the generated SDK (pulumi_contabo
+# _inputs.py: FirewallRuleArgsDict.inbounds; FirewallRuleInboundArgsDict
+# .protocol/.dest_ports/.src_cidrs/.action/.status; FirewallRuleInboundSrcCidrArgsDict
+# .ipv4s/.ipv6s). The singular spellings are ignored silently by the bridge.
+SDK_SHAPE = {
+    "rules": [
+        {
+            "inbounds": [
+                {
+                    "protocol": "udp",
+                    "dest_ports": ["51820"],
+                    "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
+                    "action": "accept",
+                    "status": "active",
+                }
+            ]
+        }
+    ]
+}
+
+
+def test_program_rules_use_the_provider_schema_names() -> None:
+    """The emitted rules equal the SDK-named shape and pass the guard."""
+    emitted = _cluster_network().firewall_rules(["8.8.8.8", "1.1.1.1"])
+    assert (
+        emitted[0]["inbounds"][0].keys() == SDK_SHAPE["rules"][0]["inbounds"][0].keys()
+    )
+    assert emitted[0].keys() == SDK_SHAPE["rules"][0].keys()
+    assert emitted[0]["inbounds"][0]["src_cidrs"][0].keys() == {"ipv4s"}
+    assert guard.check_firewall(SDK_SHAPE).ok
+    camel = json.loads(
+        json.dumps(SDK_SHAPE)
+        .replace("dest_ports", "destPorts")
+        .replace("src_cidrs", "srcCidrs")
+    )
+    assert guard.check_firewall(camel).ok
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"rules": [{"inbound": [_rule()]}]},
+        {
+            "rules": [
+                {
+                    "inbounds": [
+                        _rule(src_cidr=[{"ipv4s": ["8.8.8.8/32"]}], src_cidrs=None)
+                    ]
+                }
+            ]
+        },
+        {
+            "rules": [
+                {
+                    "inbounds": [
+                        _rule(srcCidr=[{"ipv4s": ["8.8.8.8/32"]}], src_cidrs=None)
+                    ]
+                }
+            ]
+        },
+        {"rules": [{"inbounds": [_rule(src_cidrs=[{"ipv4": ["8.8.8.8/32"]}])]}]},
+        {"rules": [{"inbounds": [_rule(src_cidrs=[{"ipv6": ["::1/128"]}])]}]},
+    ],
+)
+def test_check_firewall_refuses_singular_keys_the_provider_ignores(
+    spec: dict[str, Any],
+) -> None:
+    """A rule written with singular keys is silently dropped; it never passes."""
+    findings = guard.check_firewall(spec).findings
+    assert findings
+    assert any("ignores silently" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("attach", [None, True, False, "true", "false"])
 def test_stack_firewall_check_accepts_absent_or_boolean_attach(
     attach: object,
 ) -> None:
-    """firewallAttach may be absent or a boolean."""
+    """firewallAttach may be absent, a boolean or the strings pulumi parses."""
     config = _config("main", MAIN_NODES, attach=attach)
     assert guard.check_stack_firewall(config).ok
 
 
-@pytest.mark.parametrize("attach", ["false", 0, 1, [], "yes"])
+@pytest.mark.parametrize("attach", ["False", "TRUE", " true", 0, 1, [], "yes", ""])
 def test_stack_firewall_check_rejects_a_non_boolean_attach(attach: object) -> None:
     """Negative: a string or number is not a boolean."""
     findings = guard.check_stack_firewall(
@@ -1148,12 +1225,12 @@ def test_main_sign_writes_record(tmp_path: Path) -> None:
 
 def test_main_firewall_and_product(tmp_path: Path) -> None:
     """The firewall and product commands map findings to exit code 1."""
-    firewall = _write(tmp_path, "fw.json", _firewall(_rule(src_cidr=[{"ipv4": []}])))
+    firewall = _write(tmp_path, "fw.json", _firewall(_rule(src_cidrs=[{"ipv4s": []}])))
     assert guard.main(["firewall", "--input", str(firewall)]) == guard.EXIT_FINDINGS
     open_fw = _write(
         tmp_path,
         "open.json",
-        _firewall(_rule(srcCidr=[{"ipv4": ["0/0"]}], src_cidr=None)),
+        _firewall(_rule(srcCidrs=[{"ipv4s": ["0/0"]}], src_cidrs=None)),
     )
     assert guard.main(["firewall", "--input", str(open_fw)]) == guard.EXIT_FINDINGS
     config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
@@ -1220,7 +1297,7 @@ def test_guard_has_no_override_flag(tmp_path: Path) -> None:
 def test_firewall_command_has_no_allow_open_override(tmp_path: Path) -> None:
     """L1: --allow-open-cidr is removed entirely, so no override exists."""
     open_fw = _write(
-        tmp_path, "open.json", _firewall({"src_cidr": {"ipv4": ["0.0.0.0/0"]}})
+        tmp_path, "open.json", _firewall({"src_cidrs": {"ipv4s": ["0.0.0.0/0"]}})
     )
     argv = ["firewall", "--input", str(open_fw), "--allow-open-cidr"]
     with pytest.raises(SystemExit) as raised:

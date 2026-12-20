@@ -135,11 +135,11 @@ def firewall_rules(peers: Iterable[object]) -> list[dict[str, Any]]:
         return []
     return [
         {
-            "inbound": [
+            "inbounds": [
                 {
                     "protocol": "udp",
                     "dest_ports": [WIREGUARD_UDP_PORT],
-                    "src_cidr": [{"ipv4": sources}],
+                    "src_cidrs": [{"ipv4s": sources}],
                     "action": "accept",
                     "status": "active",
                 }

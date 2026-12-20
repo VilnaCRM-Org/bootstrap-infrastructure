@@ -405,11 +405,11 @@ GOOD_PREVIEW = {
                 "inputs": {
                     "rules": [
                         {
-                            "inbound": [
+                            "inbounds": [
                                 {
                                     "protocol": "udp",
                                     "dest_ports": ["51820"],
-                                    "src_cidr": [{"ipv4": ["8.8.8.8/32"]}],
+                                    "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
                                 }
                             ]
                         }

@@ -104,11 +104,11 @@ def test_firewall_rules_have_one_udp_rule_and_no_tcp_rule() -> None:
     """The only inbound rule is UDP 51820 from the peer /32 addresses."""
     assert net.firewall_rules(["8.8.8.8", "1.1.1.1"]) == [
         {
-            "inbound": [
+            "inbounds": [
                 {
                     "protocol": "udp",
                     "dest_ports": ["51820"],
-                    "src_cidr": [{"ipv4": ["1.1.1.1/32", "8.8.8.8/32"]}],
+                    "src_cidrs": [{"ipv4s": ["1.1.1.1/32", "8.8.8.8/32"]}],
                     "action": "accept",
                     "status": "active",
                 }

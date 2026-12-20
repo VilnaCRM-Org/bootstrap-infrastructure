@@ -148,6 +148,12 @@ still pass). Until then the live check is tracked in the follow-up issue.
 Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
 layers; scrape through pods or add peer ports in a reviewed change.
 
+The #791 firewall rule used singular keys (`inbound`, `src_cidr`, `ipv4`) that
+the provider ignores silently, so the firewall was created without effective
+rules. The guard now accepts only the provider names (`inbounds`, `dest_ports`,
+`src_cidrs`, `ipv4s`, `ipv6s`, in either snake or camel case) and refuses the
+singular keys and any other non-provider key.
+
 Creating a new node cannot pass the firewall guard in one run: its public
 address is unknown at preview, so the rules are an unknown value and the guard
 refuses them. Use two phases. First create the instance with the firewall

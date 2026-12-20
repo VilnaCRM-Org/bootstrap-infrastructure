@@ -82,6 +82,7 @@ REGION_KEY = f"{CONFIG_NAMESPACE}:region"
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
+ATTACH_STRINGS = ("true", "false")
 LEGACY_SOURCE_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
@@ -113,10 +114,18 @@ ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
 # and camelCase nested names (``srcCidr``); accept both spellings. The 0.1.44
 # schema declares ``rules``, ``inbound`` and ``src_cidr`` as block lists, so a
 # rule source may arrive as an object or as a list of blocks (``srcCidrs``).
-FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
-INBOUND_KEYS = ("inbound", "inbounds")
-SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
+# Provider schema names, pinned to the generated SDK (``pulumi_contabo``
+# ``_inputs.py``, ``FirewallRuleArgsDict`` -> ``inbounds``,
+# ``FirewallRuleInboundArgsDict`` -> ``dest_ports``, ``src_cidrs``, ``protocol``,
+# ``action``, ``status``, ``FirewallRuleInboundSrcCidrArgsDict`` -> ``ipv4s``,
+# ``ipv6s``); the wire form is camelCase. The singular spellings below are NOT
+# provider names: the Terraform bridge drops them silently, so a rule written
+# with them is no rule at all (the #791 firewall was created that way).
+FAMILY_KEYS = {"ipv4": ("ipv4s",), "ipv6": ("ipv6s",)}
+INBOUND_KEYS = ("inbounds",)
+SOURCE_KEYS = ("src_cidrs", "srcCidrs")
 PORT_KEYS = ("dest_ports", "destPorts")
+LEGACY_KEYS = frozenset({"inbound", "src_cidr", "srcCidr", "ipv4", "ipv6"})
 # Keys the guard understands; any other key is refused (fail closed), so a
 # provider-side spelling it does not read can never carry an unchecked source.
 RULES_BLOCK_KEYS = frozenset(INBOUND_KEYS)
@@ -450,6 +459,23 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     return firewalls
 
 
+def _key_findings(
+    label: str, block: Mapping[str, Any], allowed: frozenset[str]
+) -> list[str]:
+    """Refuse keys outside the provider schema; legacy names are ignored silently."""
+    findings: list[str] = []
+    legacy = sorted(str(key) for key in set(block) & LEGACY_KEYS)
+    if legacy:
+        findings.append(
+            f"{label} uses {legacy}, which the provider ignores silently; the rule "
+            "would be dropped. Use inbounds, src_cidrs, ipv4s and ipv6s"
+        )
+    unknown = sorted(str(key) for key in set(block) - allowed - LEGACY_KEYS)
+    if unknown:
+        findings.append(f"{label} has unknown keys {unknown}")
+    return findings
+
+
 def _inbound_rules(firewall: Mapping[str, Any]) -> tuple[list[Any], list[str]]:
     """Return every inbound rule of a firewall spec and the shape findings.
 
@@ -468,9 +494,9 @@ def _inbound_rules(firewall: Mapping[str, Any]) -> tuple[list[Any], list[str]]:
         if not isinstance(block, Mapping):
             findings.append("a firewall rules block is not an object")
             continue
-        unknown = sorted(str(key) for key in set(block) - RULES_BLOCK_KEYS)
-        if unknown:
-            findings.append(f"a firewall rules block has unknown keys {unknown}")
+        findings.extend(
+            _key_findings("a firewall rules block", block, RULES_BLOCK_KEYS)
+        )
         for key in INBOUND_KEYS:
             value = block.get(key)
             if value is None:
@@ -505,7 +531,7 @@ def _source_entries(src: object) -> list[tuple[str, object]] | None:
         return None
     entries: list[tuple[str, object]] = []
     for block in src:
-        if not isinstance(block, Mapping) or set(block) - SOURCE_BLOCK_KEYS:
+        if not isinstance(block, Mapping):
             return None
         for family, keys in FAMILY_KEYS.items():
             for key in keys:
@@ -552,10 +578,12 @@ def check_inbound_rule(label: str, rule: object) -> list[str]:
     findings = _check_ports(
         label, typed.get("protocol"), _first_value(typed, PORT_KEYS)
     )
-    unknown = sorted(str(key) for key in set(typed) - RULE_KEYS)
-    if unknown:
-        findings.append(f"{label} has unknown keys {unknown}")
+    findings.extend(_key_findings(label, typed, RULE_KEYS))
     src = _first_value(typed, SOURCE_KEYS)
+    if isinstance(src, list):
+        for block in src:
+            if isinstance(block, Mapping):
+                findings.extend(_key_findings(label, block, SOURCE_BLOCK_KEYS))
     if src is None:
         return [
             *findings,
@@ -589,8 +617,10 @@ def check_firewall(document: object) -> GuardResult:
 def check_stack_firewall(config: StackConfig) -> GuardResult:
     """Check the committed firewall settings of one stack file.
 
-    ``firewallAttach``, when present, must be a boolean (a string such as
-    ``"false"`` is truthy in some readers), and the retired
+    ``firewallAttach``, when present, must be a boolean or the exact strings
+    ``"true"`` or ``"false"`` (Pulumi stores config values as strings and
+    ``pulumi.Config.get_bool`` parses only those two); anything else, such as
+    ``"False"`` or ``"yes"``, is refused. The retired
     ``firewallSourceIpv4`` key must be gone.
     """
     findings: list[str] = []
@@ -599,8 +629,9 @@ def check_stack_firewall(config: StackConfig) -> GuardResult:
             f"Pulumi.{config.stack}.yaml still sets {LEGACY_SOURCE_KEY}; peers "
             "come from the instance outputs, remove the key"
         )
-    if config.firewall_attach is not None and not isinstance(
-        config.firewall_attach, bool
+    attach = config.firewall_attach
+    if attach is not None and not (
+        isinstance(attach, bool) or attach in ATTACH_STRINGS
     ):
         findings.append(
             f"Pulumi.{config.stack}.yaml {ATTACH_KEY} must be a boolean, "
