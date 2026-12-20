@@ -1,0 +1,14 @@
+# H10 client switch: one replica bound to node ports 80/443 through hostPort.
+# maxSurge 0 keeps the rolling update from leaving a second pod Pending next
+# to the one holding the host ports.
+deployment:
+  replicas: 1
+updateStrategy:
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+ports:
+  web:
+    hostPort: 80
+  websecure:
+    hostPort: 443

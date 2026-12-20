@@ -141,6 +141,7 @@ CI checks are split into focused workflows that run inside the Docker workspace:
 - `bats-tests.yml` validates the Makefile CLI surface.
 - `pulumi-local.yml` runs `make ci-pr`, the non-mutation pull-request battery inside Docker.
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
+- `k8s-edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
 These checks do not require AWS or Pulumi credentials by default. They use
 concurrency groups, bounded job timeouts, pinned actions, and a shared
@@ -162,10 +163,14 @@ fallback is permitted.
 See the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
 and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup,
 protected cleanup and operations-alert reconciliation.
-The PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
+The AWS PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
 `/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
-deleted with AWS and these comments no longer start anything in this
-repository.
+deleted with AWS and no comment starts an AWS deployment. `plan` no longer
+exists as a command. A separate, narrower path remains for the Contabo hosting
+stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): an eligible
+maintainer can still request `/pulumi test|prod preview` or `up` on a pull
+request, and it touches only `pulumi/clusters` and the R2 state backend, never
+an AWS account. See `docs/contabo-provider.md`.
 
 ## CI Quality Gates
 

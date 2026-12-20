@@ -1,0 +1,52 @@
+# The edge Gateway. Listener ports are the Traefik entryPoint container
+# ports (web 8000, websecure 8443, tlspass 8444); exposure, replicas and PDB
+# come from the Helm values in values/, not from this Gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: edge
+spec:
+  gatewayClassName: "@{traefik.gateway_class}"
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 8000
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              edge-spike.vilnacrm.dev/routes: allowed
+    - name: https
+      protocol: HTTPS
+      port: 8443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: edge-tls
+      allowedRoutes:
+        kinds:
+          - kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              edge-spike.vilnacrm.dev/routes: allowed
+    - name: tls-passthrough
+      protocol: TLS
+      port: 8444
+      hostname: tls.edge-spike.test
+      tls:
+        mode: Passthrough
+      allowedRoutes:
+        kinds:
+          - kind: TLSRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              edge-spike.vilnacrm.dev/routes: allowed

@@ -94,6 +94,8 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-well-architected-closeout \
         report-dependabot-exception report-alert-route-observation \
         report-security-account-attestation report-production-dr-owner-evidence \
+        state-backend-init state-backend-preview state-backend-up \
+        state-backend-migrate state-backend-init-stacks \
         test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
@@ -254,6 +256,8 @@ test-ruff: ## Run Ruff lint and format checks against Python sources.
 # Ty still needs a few targeted ignores for Pulumi's dynamic resource APIs and
 # the coverage bootstrap shim: missing-argument, invalid-argument-type, and
 # conflicting-declarations are false positives there, not blanket suppressions.
+# pulumi/clusters and pulumi/state-backend import SDKs that are generated or
+# installed per project at run time (issue 749), so ty cannot resolve them.
 test-ty: ## Run the Ty static type checker against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ty check \
 		--extra-search-path policy \
@@ -262,7 +266,24 @@ test-ty: ## Run the Ty static type checker against Python sources.
 		--ignore missing-argument \
 		--ignore invalid-argument-type \
 		--ignore conflicting-declarations \
+		--exclude pulumi/clusters \
+		--exclude pulumi/state-backend \
 		pulumi policy scripts
+
+state-backend-init: ## Create the bootstrap stack on the local ~/.pulumi-bootstrap backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init
+
+state-backend-preview: ## Preview the Cloudflare R2 state-backend bootstrap stack (owner-run).
+	uv run python scripts/contabo_state_backend.py preview
+
+state-backend-up: ## Save the guarded preview's plan, refuse destroy/replace, apply that plan (owner-run).
+	uv run python scripts/contabo_state_backend.py up
+
+state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (owner-run, after up).
+	uv run python scripts/contabo_state_backend.py migrate
+
+state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts
@@ -622,6 +643,21 @@ report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 
 nightly-quality: ## Alias for the scheduled quality-report battery.
 	$(MAKE) report-quality
+
+# k3d edge harness (issue #623). Runs on the host with `uv run` (honours
+# UV_PROJECT_ENVIRONMENT) because it needs the host Docker socket; it is
+# intentionally not part of test, ci, ci-pr, ci-pr-unprivileged or test-battery.
+EDGE_SPIKE_REPORT_DIR ?= .artifacts/edge-spike
+.PHONY: test-edge-spike edge-spike-render edge-spike-report
+
+test-edge-spike: ## Run the k3d edge harness on the host (Docker, k3d, kubectl, helm).
+	uv run python scripts/k8s_edge_spike.py run --report-dir $(EDGE_SPIKE_REPORT_DIR) --commit-sha "$${EDGE_SPIKE_COMMIT_SHA:-$$(git rev-parse HEAD)}"
+
+edge-spike-render: ## Validate edge harness pins and render its manifests.
+	uv run python scripts/k8s_edge_spike.py render
+
+edge-spike-report: ## Recompute the verdict of a saved edge harness report.
+	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
 
 test-battery:
 	$(MAKE) test-pulumi

@@ -1,0 +1,13 @@
+name: contabo-state-backend
+description: >-
+  Cloudflare R2 state-backend bootstrap stack (issue 749, S38.1,
+  FR-12..FR-16): the R2 bucket, its scoped API token, a random passphrase and
+  the GitHub organization secrets/variable the Contabo PR-commands workflow
+  logs in with. The owner runs its first apply locally; see
+  docs/state-backend.md. Creates no Contabo
+  resource and no AWS resource.
+runtime:
+  name: python
+  options:
+    toolchain: pip
+    virtualenv: venv

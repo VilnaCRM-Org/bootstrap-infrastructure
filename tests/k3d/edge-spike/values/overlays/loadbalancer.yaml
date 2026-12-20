@@ -1,0 +1,4 @@
+# H9 control overlay: Service type LoadBalancer instead of the base ClusterIP.
+service:
+  spec:
+    type: LoadBalancer
