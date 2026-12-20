@@ -39,6 +39,7 @@ URN = "urn:pulumi:main::contabo-clusters::"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 BRANCH = "feature/contabo-up"
 FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
+IGNORED = [*FOUR, "region"]
 API_INSTANCE = {
     "instanceId": 100200300,
     "displayName": "vmi-bench",
@@ -372,7 +373,7 @@ def _step(name: str, op: str = "same", **extra: Any) -> dict[str, Any]:
             "type": INSTANCE_TYPE,
             "protect": True,
             "retainOnDelete": True,
-            "ignoreChanges": list(FOUR),
+            "ignoreChanges": list(IGNORED),
         },
     }
     step.update(extra)
@@ -388,7 +389,7 @@ GOOD_PREVIEW = {
                 "type": INSTANCE_TYPE,
                 "protect": True,
                 "retainOnDelete": True,
-                "ignoreChanges": list(FOUR),
+                "ignoreChanges": list(IGNORED),
                 "id": "100200300",
             },
         ),
@@ -1586,7 +1587,7 @@ RAW_PREVIEW = {
                 "type": INSTANCE_TYPE,
                 "protect": True,
                 "retainOnDelete": True,
-                "ignoreChanges": list(FOUR),
+                "ignoreChanges": list(IGNORED),
                 "inputs": {
                     "displayName": "vmi-two",
                     "userData": "#cloud-config secret",

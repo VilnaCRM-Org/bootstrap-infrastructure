@@ -33,6 +33,7 @@ URN_PREFIX = "urn:pulumi:main::contabo-clusters::"
 INSTANCE_URN = f"{URN_PREFIX}{INSTANCE_TYPE}::main-1"
 FIREWALL_URN = f"{URN_PREFIX}{FIREWALL_TYPE}::cluster-fw"
 FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
+IGNORED = [*FOUR, "region"]
 
 
 def _record(
@@ -64,7 +65,7 @@ def _instance_step(name: str = "main-1", **overrides: Any) -> dict[str, Any]:
             "type": INSTANCE_TYPE,
             "protect": True,
             "retainOnDelete": True,
-            "ignoreChanges": list(FOUR),
+            "ignoreChanges": list(IGNORED),
         },
     }
     step.update(overrides)
@@ -901,13 +902,14 @@ def test_check_preview_requires_protect_and_retain(option: str, factory: Any) ->
         None,
         "userData",
         ["userData", "imageId"],
-        [*FOUR, "displayName"],
+        [*IGNORED, "displayName"],
+        list(FOUR),
         ["userData[0]", "imageId", "rootPassword", "sshKeys"],
         ["user_data", "imageId", "rootPassword", "sshKeys"],
     ],
 )
 def test_check_preview_requires_exact_ignore_changes(ignored: object) -> None:
-    """Negative: ignoreChanges must be exactly the four whole property names."""
+    """Negative: ignoreChanges must be exactly the four reinstall names and region."""
     step = _instance_step()
     step["newState"]["ignoreChanges"] = ignored
     findings = guard.check_preview({"steps": [step]}).findings
@@ -919,7 +921,7 @@ def test_check_preview_requires_exact_ignore_changes(ignored: object) -> None:
 def test_check_preview_accepts_ignore_changes_in_any_order() -> None:
     """Order does not matter for the exact comparison."""
     step = _instance_step()
-    step["newState"]["ignoreChanges"] = list(reversed(FOUR))
+    step["newState"]["ignoreChanges"] = list(reversed(IGNORED))
     assert guard.check_preview({"steps": [step]}).ok
 
 

@@ -46,6 +46,10 @@ REVIEW_KEYS = ("reviewed_by", "reviewed_on")
 # Changing any of these reinstalls a Contabo server and wipes its disk. They
 # must be exactly the ``ignoreChanges`` of every instance and never change.
 REINSTALL_PROPERTIES = ("userData", "imageId", "rootPassword", "sshKeys")
+# Instances ignore the reinstall properties and region. The provider never
+# reads region back, so an imported server would otherwise always plan a
+# region update; a live server cannot move region.
+IGNORED_PROPERTIES = (*REINSTALL_PROPERTIES, "region")
 # Operations that delete, replace or forget a protected resource. The last
 # three are the import-replacement and state-removal (discard) variants.
 DESTRUCTIVE_OPS = frozenset(
@@ -874,10 +878,10 @@ def _option_findings(step: Mapping[str, Any], kind: str, urn: str) -> list[str]:
     if kind == "Instance":
         raw = state.get("ignoreChanges")
         ignored = sorted(str(name) for name in _as_list(raw) if name is not None)
-        if ignored != sorted(REINSTALL_PROPERTIES):
+        if ignored != sorted(IGNORED_PROPERTIES):
             findings.append(
                 f"{urn} ignoreChanges is {ignored}; it must be exactly "
-                f"{sorted(REINSTALL_PROPERTIES)}"
+                f"{sorted(IGNORED_PROPERTIES)}"
             )
     return findings
 

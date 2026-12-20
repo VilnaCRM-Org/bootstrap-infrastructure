@@ -29,6 +29,9 @@ import pulumi
 
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 REINSTALL_PROPERTIES = ["userData", "imageId", "rootPassword", "sshKeys"]
+# The provider never reads region back, so an imported server would always
+# show a region diff. A live server cannot move region; ignore it after create.
+IGNORED_PROPERTIES = [*REINSTALL_PROPERTIES, "region"]
 # SSH and the k3s API server; other cluster ports follow with the k3s work.
 CLUSTER_TCP_PORTS = ["22", "6443"]
 
@@ -57,7 +60,7 @@ def _instance(node: dict[str, Any], product_id: str, region: str) -> contabo.Ins
         opts=pulumi.ResourceOptions(
             protect=True,
             retain_on_delete=True,
-            ignore_changes=list(REINSTALL_PROPERTIES),
+            ignore_changes=list(IGNORED_PROPERTIES),
             import_=_import_id(node),
         ),
     )
