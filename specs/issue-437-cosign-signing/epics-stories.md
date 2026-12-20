@@ -40,7 +40,7 @@ step locally.
 | attest spdxjson x2 and slsaprovenance1 x2, verify-attestation | positive | 2 envelopes per type, subject = index digest |
 | helm push `--plain-http`, cosign sign and verify the chart digest | positive | digest line parsed from combined stdout and stderr; verify exit 0 |
 | build with `--attest type=provenance,mode=max,version=v1` | positive (F7) | each platform predicate is SLSA v1 with a non-empty `buildDefinition.buildType`; `--type slsaprovenance1` accepts it |
-| compare the per-platform SPDX files and provenance predicates | boundary (F8) | each pair differs after `jq -S -c` |
+| compare the per-platform provenance predicates | boundary (F8) | the pair differs after `jq -S -c`; no SPDX difference check (identical package lists are legitimate, CI run 50642405331) |
 | record attestation sizes of the fixture | info | sizes written to research.md (Rekor limit note) |
 
 ### T1 Pins, PV014 rows and PV015 (SG-FR12, SG-FR13, SG-NFR4, SG-NFR5)
@@ -78,7 +78,7 @@ Files: `.github/workflows/service-publish.yml`.
 | decoy or wrong-repository verify fails with another error (for example network) | negative | step fails (contract test of the matcher) |
 | provenance predicate empty, missing `buildDefinition.buildType`, or not SLSA v1 | negative | "Sign and attest the image" fails before any attest call (contract test on sample JSON) |
 | decoded provenance `buildType` differs from the `imagetools inspect` value, or the decoded predicates differ from the per-platform inputs | negative | "Verify the image signatures and attestations" fails (contract test on sample JSON) |
-| the two per-platform SBOMs or provenance predicates are equal | negative | step fails: per-platform coverage cannot be proven |
+| the two per-platform provenance predicates are equal | negative | step fails: per-platform coverage cannot be proven; identical SBOM package lists pass (SBOM coverage: two `syft scan --platform` exports plus the attested-equals-exported check) |
 | build step without `version=v1` | negative | `test_build_step_flags_are_atomic_and_attested` fails |
 | main push of this repository | positive | same as `ok`, keyless identity with `refs/heads/main` |
 | fork PR, Dependabot PR | boundary | keyless skipped with a warning and reason; `signatures=key`; job green |

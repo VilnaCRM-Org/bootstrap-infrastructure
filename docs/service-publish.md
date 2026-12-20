@@ -281,10 +281,14 @@ newer commit of this repository.
 - The GHCR signing path is unproven until the owner creates the key (O1) and the
   first service pushes to `main` (S24.2, then S16.2).
 - Chart tags are mutable: pushing the same chart version again overwrites the tag
-  (the signature is bound to the digest). Chart tag immutability is S7.11.
-- On GHCR, `helm push` repoints the chart version tag on every main push when the
-  chart's `version` in `Chart.yaml` is unchanged. S7.11 owns tag immutability, and
-  the S6.3 release PR bumps the chart version.
+  (the signature is bound to the digest), and on GHCR `helm push` repoints the
+  chart version tag on every main push when the chart's `version` in `Chart.yaml`
+  is unchanged. S7.11 owns tag immutability, and the S6.3 release PR bumps the
+  chart version.
+- The chart package step reads `Chart.yaml` with the system PyYAML of the
+  `ubuntu-24.04` runner image, which this repository does not pin. A preflight
+  (`python3 -I -c 'import yaml'`) fails the step closed with a clear error if it
+  is missing.
 - The chart tag is pushed before the chart is signed (cosign needs the pushed
   digest). A signing failure can therefore leave a tagged, unsigned chart in the
   registry. Consumers must verify the signature, S6.4 admission rejects unsigned

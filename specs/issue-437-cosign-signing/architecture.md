@@ -164,10 +164,13 @@ Permissions: top-level `contents: read`; job `publish` gets `contents: read`,
      JSON object with a non-empty string `.buildDefinition.buildType`; otherwise
      the step fails before any attest call ("provenance predicate for <platform>
      is empty or not SLSA v1").
-   - Per-platform coverage check before attesting: the two SPDX files must differ
-     after `jq -S -c`, and so must the two provenance predicates (research.md F8;
-     fallback recorded there). Equal inputs fail the step, because two equal
-     statements could not prove that both platforms are covered.
+   - Per-platform coverage check before attesting: the two provenance
+     `.buildDefinition` objects must differ after `jq -S -c`, because two equal
+     statements could not prove that both platforms are covered. There is no SPDX
+     difference check: a multi-arch image can list the same packages on both
+     platforms (research.md F8, CI run 50642405331). SBOM per-platform coverage
+     comes from the two `syft scan --platform` exports plus the
+     attested-equals-exported check in the verify step.
    - Key: `cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$IMAGE@$DIGEST"`;
      then for each platform `cosign attest --yes --key … --type spdxjson --predicate <sbom>`
      and `--type slsaprovenance1 --predicate <provenance>` on `"$IMAGE@$DIGEST"`.
@@ -279,7 +282,7 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
     predicate-extraction and verify-content jq filters on sample JSON in
     `tmp_path`: a predicate with a non-empty `buildDefinition.buildType` passes;
     an empty object, a missing or empty `buildType`, a `buildType` that differs
-    from the inspect value, two equal per-platform predicates, and a decoded set
+    from the inspect value, two equal per-platform provenance predicates, and a decoded set
     that differs from the input files each fail;
   - keyless eligibility: local target with owner other than `vilnacrm-org`
     gives `keyless=no` with its reason; `ghcr` never gives `keyless=no`;

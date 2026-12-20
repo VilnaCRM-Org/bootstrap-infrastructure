@@ -1400,6 +1400,17 @@ def test_quoted_values_and_trailing_comments_are_accepted(
     assert out["chart_version"] == "0.1.0"
 
 
+def test_chart_step_fails_with_a_clear_error_when_pyyaml_is_missing(
+    tmp_path: Path,
+) -> None:
+    env = package_env(tmp_path)
+    write_stub(tmp_path / "bin", "python3", "exit 1\n")
+    result, out = run_step(tmp_path, "Package the chart", env)
+    assert result.returncode == 1 and out == {}
+    assert "PyYAML is required to read Chart.yaml" in result.stdout
+    assert not (tmp_path / "calls.log").exists()
+
+
 def test_missing_package_file_fails(tmp_path: Path) -> None:
     result, _ = run_step(
         tmp_path, "Package the chart", package_env(tmp_path, STUB_NO_PACKAGE="1")
