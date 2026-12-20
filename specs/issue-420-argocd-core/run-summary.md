@@ -73,7 +73,7 @@ Iterations are recorded below: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) ve
 | 4 | d88a397 | PASS (no failures, no evidence gaps; G4-1/G4-2 Info: record the 7cba69d QA and current-head CI here) | PASS: 0 findings | G4-1/G4-2 recorded below |
 | 5 | b27e014 | CONDITIONAL: no failing requirement; G5-1 Low (e2e boundary wording in `docs/platform-tree.md` and `architecture.md`), G5-2 Medium (no runtime evidence at the head yet), G5-3 Low (dry-run fails when the CRDs outlive namespace `argocd`) | PASS: 0 findings | G5-1/G5-3 in 825f10b; G5-2 by CI at 96babc8 (below) |
 
-Gate passed at iteration 4. Iteration 5 was needed because the CodeRabbit review of e94a355 (rate-limited until then) led to code fixes in b27e014. It is the last allowed iteration. Its FR/NFR verdict was CONDITIONAL; every finding was then fixed or evidenced (825f10b, 96babc8, CI below), but no sixth independent pass is allowed, so a final FR/NFR PASS on 96babc8 is an owner item. 96babc8 only moves the PT009 per-image check into `_image_problem` (xenon rank fix, same messages).
+Gate passed at iteration 4. Iteration 5 was needed because the CodeRabbit review of e94a355 (rate-limited until then) led to code fixes in b27e014. It is the last allowed iteration. Its FR/NFR verdict was CONDITIONAL; every finding was then fixed or evidenced (825f10b, 96babc8, CI below), but no sixth independent pass is allowed, so a final FR/NFR PASS on 96babc8 was an owner item; it is settled by the post-merge gate below (PASS at fec5f82). 96babc8 only moves the PT009 per-image check into `_image_problem` (xenon rank fix, same messages).
 
 Earlier note: `git diff --stat 7cba69d d88a397`: only `specs/issue-420-argocd-core/prd.md` (1 line) and `run-summary.md` (3 lines) changed, so the QA run at 7cba69d covers all code, manifests, tests and workflows at d88a397.
 
@@ -130,6 +130,9 @@ On 2026-12-20 the owner (@Kravalg), through the coordinating session "Kubernetes
 | --- | --- | --- | --- | --- |
 | 1 | fc07212 | CONDITIONAL: G6-1 Medium (code changed during the review), G6-2 Medium (no runtime proof at the merge head), G6-3 Low (run-summary), G6-4 Info (AC2 says three negative cases) | FAIL: 1 nit (PV009 covered only `syft` and `buildx`; cluster tools and node images unchecked) | c9a2e9f (PV009), 37900d4 (G6-4), CI and local evidence below (G6-2), this section (G6-3) |
 | 2 | 37900d4 | CONDITIONAL: no failing requirement; G7-1 Low (repo/dependency hygiene, guardrails and Mutation not saved at the head), G7-2 Low (record this decision), G7-3 Info (PV009 test omits `kubeconform`) | PASS: 0 findings | G7-1 local runs at 9d120ab below and CI at the final head; G7-2 this section; G7-3 9d120ab |
+| 3 | fec5f82 | PASS: G7-1 to G7-3 and G6-3 closed; G8-1/G8-2 Low and G8-3 Info are run-summary wording only | PASS: 0 findings | G8-1 to G8-3 in the docs-only commit after fec5f82 (this record) |
+
+The post-merge gate passed at iteration 3. Its evidence is split: local runs at 9d120ab (code-identical to fec5f82) and CI at fec5f82.
 
 ### Evidence at 37900d4
 
@@ -156,13 +159,15 @@ Local runs at 37900d4 (each log starts with `sha=37900d4… dirty=0` and ends wi
 | `make test-platform-versions` | `78a0f9271daac708b6f425d55d91662b8851d42f0d74d39afe51c6bb68328a66` |
 | `make test-unit` (7332 passed, 3 skipped) | `e7090faa42598dcf4a91c64fb9562e572c94d4a93752632e4f41c13b3bc0381c` |
 
-The full `gh pr checks` list, Mutation included, is saved at the head that follows this record.
+### Evidence at fec5f82
+
+All 35 PR checks pass, CodeRabbit shows `skipping` (`gate6-fec5f82/ci-pr-checks.txt`, sha256 `a659a656e61a2b4e940d34bbe04a72e9df92f224d61c171075b2bf867557846e`): Mutation 9m27s, Coverage 5m49s, Argo CD e2e k3d 5m8s and kind 4m27s. Platform CI run 50610604271 (`gate6-fec5f82/platform-ci-run.json`, sha256 `98cd4204056067af974f49c0ef62f3a8c522baf04452120e4b1dfb58258a82b7`): headSha fec5f82, conclusion success, all three jobs successful. Only the e2e job results were captured at fec5f82; the e2e log content (run 2 changed nothing, Synced/Healthy, four rejections) comes from the 37900d4 logs above, and the only code change since 37900d4 is one unit-test parameter.
 
 ### Decisions and owner items
 
 - `bootstrap` dry-runs the AppProjects when their CRD exists and the root Application when its CRD exists; it skips both when namespace `argocd` is absent or neither CRD exists, since nothing can conflict yet.
 - `platform/` gets no deployment stack in `deployment_scopes.py`; CODEOWNERS and `GOVERNANCE_PATH_GLOBS` cover it.
 - Owner item: the `Infrastructure Promotion Scope` workflow (`pull_request_target`) ends in `startup_failure` on every head; it is not a PR check and needs the `governance-evidence` environment and its GitHub App key, which agents may not change.
-- Final review gate iteration 5 (the last allowed) returned FR/NFR CONDITIONAL. That is now settled by the post-merge gate below, which the owner authorised as a separate loop.
+- Final review gate iteration 5 (the last allowed) returned FR/NFR CONDITIONAL. That is now settled by the post-merge gate above, which the owner authorised as a separate loop.
 
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
