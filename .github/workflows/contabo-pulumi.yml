@@ -485,6 +485,17 @@ jobs:
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --json --show-sames --show-replacement-steps \
             --save-plan "${out}/plan.json" > "${out}/preview.raw.json"
+          # The committed stack file has no encryptionsalt, so Pulumi made one
+          # for this job and encrypted the plan's secret values with it. Hand
+          # that non-secret salt to the apply job, or the plan cannot be read.
+          cfg="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          dflt="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${TARGET_ENVIRONMENT}.yaml"
+          grep -h '^encryptionsalt:' "${cfg}" "${dflt}" 2>/dev/null | head -n 1 \
+            > "${out}/encryptionsalt.yaml" || true
+          if [ ! -s "${out}/encryptionsalt.yaml" ]; then
+            echo "::error::no encryptionsalt was recorded for the saved plan"
+            exit 1
+          fi
           status=0
           .venv/bin/python scripts/contabo_stack.py check \
             --root . --stack "${STACK}" --operation up \
@@ -537,6 +548,7 @@ jobs:
             ${{ runner.temp }}/contabo/preview.redacted.json.sha256
             ${{ runner.temp }}/contabo/plan.json.gpg
             ${{ runner.temp }}/contabo/plan.json.gpg.sha256
+            ${{ runner.temp }}/contabo/encryptionsalt.yaml
           if-no-files-found: ignore
           retention-days: 7
 
@@ -750,6 +762,12 @@ jobs:
             --root . --stack "${STACK}" --operation up \
             --preview "${out}/preview.redacted.json" \
             --instances "${out}/instances.json"
+          # Reuse the salt the plan was encrypted with (see apply-plan).
+          cfg="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          if ! grep -q '^encryptionsalt:' "${cfg}"; then
+            grep -E '^encryptionsalt: v1:[A-Za-z0-9+/=:]+$' "${out}/encryptionsalt.yaml" \
+              >> "${cfg}"
+          fi
           status=0
           pulumi -C "${PROJECT_DIR}" --non-interactive up \
             --stack "${TARGET_ENVIRONMENT}" \

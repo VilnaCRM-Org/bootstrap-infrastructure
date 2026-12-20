@@ -619,6 +619,7 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/preview.redacted.json.sha256",
             f"{temp}/plan.json.gpg",
             f"{temp}/plan.json.gpg.sha256",
+            f"{temp}/encryptionsalt.yaml",
         },
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/summary/summary.md"
@@ -970,3 +971,13 @@ def test_pulumi_apply_run_rechecks_the_planned_backend_is_still_authorized() -> 
     assert run.index("planned backend is no longer authorized") < run.index(
         "pulumi login"
     )
+
+
+def test_apply_reuses_the_salt_the_saved_plan_was_encrypted_with() -> None:
+    """The plan's secrets use the plan job's salt; the apply job must reuse it."""
+    assert "no encryptionsalt was recorded for the saved plan" in PULUMI_TEXT
+    assert '> "${out}/encryptionsalt.yaml"' in PULUMI_TEXT
+    record = PULUMI_TEXT.index("no encryptionsalt was recorded")
+    reuse = PULUMI_TEXT.index("grep -E '^encryptionsalt: v1:")
+    apply = PULUMI_TEXT.index('--yes --plan "${out}/plan.json"')
+    assert record < reuse < apply
