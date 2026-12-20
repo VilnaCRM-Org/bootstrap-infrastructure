@@ -491,6 +491,7 @@ def _node_up_findings(
     node: guard.StackNode,
     tracked: Mapping[str, str],
     unresolved: set[str],
+    creating: set[str] | None,
     matches: Sequence[Mapping[str, Any]],
 ) -> list[str]:
     """Refuse an ``up`` for a node whose live server cannot be resolved.
@@ -517,6 +518,11 @@ def _node_up_findings(
             f"node {name} is tracked in Pulumi state as instance {tracked[name]}, "
             "which the Contabo API does not list; reconcile before applying"
         ]
+    if creating is not None and not matches and name not in creating:
+        return [
+            f"node {name} has no live server, no state id and no create step in "
+            "the preview; it would be skipped silently"
+        ]
     return []
 
 
@@ -532,11 +538,14 @@ def check_live_products(
     instances = _live_instances(document)
     tracked = _state_tracked_by_name(preview) if preview is not None else {}
     unresolved = _state_unresolved_names(preview) if preview is not None else set()
+    creating = _new_server_names(preview) if preview is not None else None
     findings: list[str] = []
     for node in config.nodes:
         matches = _node_instances(node, instances, tracked)
         if operation == "up":
-            findings.extend(_node_up_findings(node, tracked, unresolved, matches))
+            findings.extend(
+                _node_up_findings(node, tracked, unresolved, creating, matches)
+            )
         for match in matches:
             live = match.get("productId")
             result = guard.check_product(config.product_id, str(live), node.name)
@@ -613,6 +622,15 @@ def _state_tracked_by_name(preview: object) -> dict[str, str]:
         if isinstance(state, Mapping) and state.get("id"):
             ids[guard.resource_name(guard.step_urn(step))] = str(state["id"])
     return ids
+
+
+def _new_server_names(preview: object) -> set[str]:
+    """Return logical names of Instance steps the preview creates."""
+    return {
+        guard.resource_name(guard.step_urn(step))
+        for step in guard.preview_steps(preview)
+        if guard.protected_kind(step) == "Instance" and step.get("op") == "create"
+    }
 
 
 def _state_unresolved_names(preview: object) -> set[str]:

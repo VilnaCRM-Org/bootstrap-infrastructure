@@ -1144,3 +1144,4 @@ CodeRabbit replied on its earlier threads and raised a minor docs finding. Handl
 - `docs/state-backend.md` token rotation: selects the R2 backend with `PULUMI_BACKEND_URL` instead of `pulumi login`, so the global login is untouched.
 - Its architecture note on the `apply-run` backend recheck and on resuming one stack is already fixed in `5bd2a0f`; no change.
 - Local gate scope: code changed after the gate passed (a refusal in `check_live_products`); iteration cap of 5 is spent, so the owner should weigh this one small, fully tested change.
+- CodeRabbit re-check of the product check: a node with no live server, no state id and no `create` step in the preview is now also refused on `up` (`_node_up_findings`, helper `_new_server_names`), with tests; coverage stays at 100%. The rotation runbook fix was verified by CodeRabbit.

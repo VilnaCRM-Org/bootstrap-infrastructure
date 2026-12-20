@@ -855,17 +855,26 @@ def test_check_live_products_up_requires_a_resolvable_managed_node(
     """An up refuses a state-managed node whose live server cannot be resolved."""
     config = stack.load_stack_configs(_root(tmp_path))["main"]
     live = {"data": [{"instanceId": "100200300", "productId": "V91"}]}
-    gone = {"steps": [_step("main-2", "same", oldState={"id": "777"})]}
+    gone = {
+        "steps": [
+            _step("main-2", "same", oldState={"id": "777"}),
+            _step("main-3", "create"),
+        ]
+    }
     findings = stack.check_live_products(config, live, "up", gone).findings
     assert len(findings) == 1
     assert "main-2" in findings[0] and "777" in findings[0]
     assert stack.check_live_products(config, live, "preview", gone).ok
-    no_id = {"steps": [_step("main-2", "update")]}
+    no_id = {"steps": [_step("main-2", "update"), _step("main-3", "create")]}
     findings = stack.check_live_products(config, live, "up", no_id).findings
     assert len(findings) == 1
     assert "no oldState.id" in findings[0]
-    new = {"steps": [_step("main-2", "create")]}
+    new = {"steps": [_step("main-2", "create"), _step("main-3", "create")]}
     assert stack.check_live_products(config, live, "up", new).ok
+    missing = {"steps": [_step("main-2", "create")]}
+    findings = stack.check_live_products(config, live, "up", missing).findings
+    assert len(findings) == 1
+    assert "main-3" in findings[0] and "no create step" in findings[0]
 
 
 def test_check_live_products_skips_placeholder_products(tmp_path: Path) -> None:
