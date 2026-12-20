@@ -200,7 +200,8 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
   `vilnacrm-org` repository, and every other run pushes to the job-local registry.
 - The Dockerfile may select its BuildKit frontend with a syntax directive (`#`, `//`
   or JSON, optionally after a UTF-8 byte-order mark). The confine step strips the
-  mark, rejects a file that starts with `{` (a JSON key can be escaped, so it is not
+  mark and one leading `#!` shebang line (as BuildKit `DetectSyntax` does), rejects a
+  file whose remaining body starts with `{` (a JSON key can be escaped, so it is not
   matched as text), finds every comment directive anywhere in the file and accepts it
   only when it names a sha256-pinned image, so
   the frontend cannot change without a change to the service source; the GITHUB_TOKEN of a caller repository can push

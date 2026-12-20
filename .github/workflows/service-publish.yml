@@ -144,12 +144,17 @@ jobs:
             fi
           done
           # A syntax directive selects the BuildKit frontend that runs the build. BuildKit
-          # drops a UTF-8 byte-order mark and accepts "#" and "//" comment directives and a
-          # JSON document with a "syntax" key. A JSON key can be escaped or case-folded,
-          # so a file that starts with "{" is rejected outright; every comment directive
-          # anywhere in the file must name a digest-pinned frontend.
+          # (parser.DetectSyntax, v0.35.1) drops a UTF-8 byte-order mark and one leading
+          # "#!" shebang line, then accepts "#" and "//" comment directives and a JSON
+          # document with a "syntax" key. A JSON key can be escaped, so a file whose body
+          # starts with "{" is rejected outright; every comment directive anywhere in
+          # the file must name a digest-pinned frontend.
           content="$(LC_ALL=C sed '1s/^\xEF\xBB\xBF//' "$dockerfile_path")"
-          if [[ "$content" =~ ^[[:space:]]*\{ ]]; then
+          body="$content"
+          if [[ "$body" == '#!'* ]]; then
+            if [[ "$body" == *$'\n'* ]]; then body="${body#*$'\n'}"; else body=""; fi
+          fi
+          if [[ "$body" =~ ^[[:space:]]*\{ ]]; then
             echo "::error::a Dockerfile must not be a JSON document (it could select an unpinned frontend)"
             exit 1
           fi

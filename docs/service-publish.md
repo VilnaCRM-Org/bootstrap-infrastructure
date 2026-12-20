@@ -156,8 +156,9 @@ newer commit of this repository.
   are inside `$GITHUB_WORKSPACE`, which blocks symlink escapes.
 - Frontend pinning: a syntax directive in the Dockerfile must name a sha256-pinned
   frontend (`docker/dockerfile:1.x@sha256:<64 hex>`). The check strips a UTF-8
-  byte-order mark, inspects `#`, `//` and `/*` directives anywhere in the file and
-  rejects a Dockerfile that is a JSON document (BuildKit reads a `"syntax"` key from
+  byte-order mark and one leading `#!` shebang line as BuildKit does, inspects `#`,
+  `//` and `/*` directives anywhere in the file and rejects a Dockerfile whose body is
+  a JSON document (BuildKit reads a `"syntax"` key from
   one, and escaped keys cannot be matched as text); an unpinned or empty directive
   fails the confine step before any build.
 - GHCR credentials: the GHCR target logs in with `GITHUB_TOKEN` through stdin and a
