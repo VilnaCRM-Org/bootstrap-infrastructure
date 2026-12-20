@@ -26,7 +26,9 @@ Node names come from `contabo-clusters:nodes[].name` of that stack file;
   keys, standard base64.
 - Sealing: RSA 4096, self-signed X.509 (CN `sealed-secret`, O
   `sealed-secret`, 10-year validity, CA false), PEM; fingerprint is
-  `sha256(cert DER)` hex. Escrow: PKCS#8 with `BestAvailableEncryption`.
+  `sha256(cert DER)` hex. Escrow: one PKCS#12 bundle
+  `sealing-<env>-<fp16>.p12` with key and certificate, PBES2 AES-256-CBC,
+  PBKDF2-SHA256 600000 rounds, SHA-256 MAC, mode 0600, opened with `O_EXCL`.
 - All values are built in memory first, then each is passed to
   `gh secret set NAME --env contabo-ENV --repo REPO` through `input=`
   (stdin). On a failed set the helper stops and lists the names already set,
@@ -44,19 +46,24 @@ requests a value (the API does not return values).
 Injected runner and prompt (tests use fakes). `subprocess.run` with list
 argv, `shell=False`, `check=False`, captured output; error messages carry
 only the command name and exit code, never stdin. The escrow directory must
-exist, be outside the repository root, and files open with
-`O_CREAT|O_EXCL|O_WRONLY`, mode 0600.
+exist, be outside any git work tree, be owned by the user and not be
+group/world-writable; the bundle opens with `O_CREAT|O_EXCL|O_WRONLY`, mode
+0600.
 
 ## Gate round 1 revisions (REVISE, folded in)
 
 1. Ordering and partial failure. `generate` builds every value in memory,
-   then writes the escrow files (sealing key encrypted, certificate) and
-   re-reads them (decrypt with the same passphrase, compare fingerprint)
+   then writes the escrow bundle (one PKCS#12 file holding the sealing key and
+   certificate) and re-reads it (decrypt with the same passphrase, compare
+   fingerprint)
    BEFORE any `gh secret set`. The sealing pair is one item: the key is set
    first, then the certificate, with no other set in between. On any set
    failure the helper prints the names already set, the names not set and
    the escrow paths, and states that the escrow files are stale unless both
-   sealing names were set. `--rotate` accepts the pseudo-item `sealing`
+   sealing names were set. The rerun advice lists the item labels to rotate
+   (a pair is named by its label, `sealing` or `argocd`). An item that is
+   not rotated and only partly present in the environment is refused, with
+   or without other `--rotate` items. `--rotate` accepts the pseudo-item `sealing`
    (meaning both `K3S_SEALING_KEY_PEM` and `K3S_SEALING_CERT_PEM`) and
    refuses either sealing name alone.
 2. Environment protection. `check` also reads
@@ -72,15 +79,18 @@ exist, be outside the repository root, and files open with
    (not the git remote).
 4. Escrow directory is resolved with `Path.resolve(strict=True)` before the
    outside-the-repository check.
-5. `verify-escrow --environment E` compares the decrypted key, its
-   certificate and the stack file's `sealingKeyFingerprint` itself and
-   fails on any mismatch (a `REPLACE_WITH_` placeholder or absent key is
-   reported as "not yet committed", exit 1).
+5. `verify-escrow --environment E` decrypts each bundle, compares its key
+   with its certificate and the certificate fingerprint with the stack
+   file's `sealingKeyFingerprint`. A bundle that cannot be opened or
+   mismatches is reported as `<name>: cannot open (wrong passphrase or
+   file)` and the run continues; it passes if any bundle matches and exits 1
+   otherwise (a `REPLACE_WITH_` placeholder or absent key is reported as
+   "not yet committed", exit 1).
 6. The etcd S3 keys are their own per-cluster R2 key (S1.5 purpose
    `etcd`), never the state-backend key; the contract source is
    `r2-etcd-key`.
 
-## Owner decision 2026-12-21 (supersedes gate revision 2)
+## Owner decision 2026-12-20 (recorded 2026-12-21; supersedes gate revision 2)
 
 `check` accepts the current environment settings. It requires only a
 `required_reviewers` rule with at least one reviewer, every reviewer a User

@@ -24,3 +24,19 @@
   workflow-derived name test once #794 merges.
 - Consumer note sent to the S1.8 session: RI010 should also check the sealing
   key matches the certificate.
+- fix round 2: d99d1ee (docs: subshell + mktemp for the environment PUT).
+  Security review round 2 on 62084ca: PASS (lows only).
+- Owner decision relayed by the orchestrating session (2026-12-20): keep the
+  current environment settings; `check` requires only reviewers drawn from
+  Kravalg and dmytrocraft. Hardening listed as optional follow-up.
+- abd507e: module split for qlty complexity (78 -> < 50 per file), `\w`
+  regex, owner-decision check scope. CI 51/51 green. CodeRabbit rate-limited,
+  re-requested.
+
+## Final gate
+
+- Iteration 1/5 on abd507e (CI green): fr-nfr-reviewer FAIL (docs/spec only:
+  G1 PKCS#12 not in FR-5, G2/G3 deferred list incomplete, date mismatch);
+  code review high: 5 nits (partial-failure advice names, partly present
+  pair skipped, WireGuard peer re-render docs, verify-escrow aborts on a
+  stale bundle, check ENV default). All sent to one fix batch.

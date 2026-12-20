@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,11 +50,30 @@ def refuse_existing(present: Sequence[Item], existing: set[str]) -> UsageError:
     )
 
 
+def refuse_partial(items: Sequence[Item], existing: set[str], chosen: set[str]) -> None:
+    """Refuse an item that is not rotated and has only some of its names set."""
+    for item in items:
+        found = sorted(existing.intersection(item.names))
+        if item.label not in chosen and 0 < len(found) < len(item.names):
+            missing = [name for name in item.names if name not in existing]
+            raise UsageError(
+                f"{item.label} is only partly set in the environment "
+                f"(set: {', '.join(found)}; missing: {', '.join(missing)}); "
+                f"rerun with --rotate {item.label}"
+            )
+
+
+def labels_of(items: Sequence[Item]) -> dict[str, str]:
+    """Map every stored name to the label its item is rotated by."""
+    return {name: item.label for item in items for name in item.names}
+
+
 def select_items(
     items: Sequence[Item], existing: set[str], tokens: Sequence[str]
 ) -> list[Item]:
     """Pick what to store: missing items, plus rotated ones; refuse silent overwrite."""
     chosen = resolve_rotate(items, tokens)
+    refuse_partial(items, existing, chosen)
     present = [i for i in items if existing.intersection(i.names)]
     if present and not tokens:
         raise refuse_existing(present, existing)
@@ -74,23 +93,36 @@ def escrow_state(done: Sequence[str], env_name: str) -> str:
     return "STALE (neither sealing name was set)"
 
 
+def rerun_advice(done: Sequence[str], labels: Mapping[str, str]) -> str:
+    """The rerun hint: the item labels of the names that were set."""
+    rotate = list(dict.fromkeys(labels.get(name, name) for name in done))
+    if not rotate:
+        return "nothing was set; rerun the same command"
+    return f"rerun with --rotate {' '.join(rotate)}"
+
+
 def failure_report(
     done: Sequence[str],
     pending: Sequence[str],
     escrow: Sequence[Path],
     env_name: str = "",
+    labels: Mapping[str, str] | None = None,
 ) -> str:
-    """Names set, names not set and the escrow state after a failed set."""
+    """Names set, names not set, the items to rotate and the escrow state."""
     lines = [f"set: {', '.join(done) or 'none'}", f"not set: {', '.join(pending)}"]
     if escrow:
         paths = ", ".join(str(path) for path in escrow)
         lines.append(f"escrow files {escrow_state(done, env_name)}: {paths}")
-    lines.append("rerun with --rotate for the names that were set")
+    lines.append(rerun_advice(done, labels or {}))
     return "; ".join(lines)
 
 
 def store(
-    gh: Gh, env: str, values: dict[str, str], escrow: Sequence[Path] = ()
+    gh: Gh,
+    env: str,
+    values: dict[str, str],
+    escrow: Sequence[Path] = (),
+    labels: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Store values in order; on a failure report names and escrow paths only."""
     done: list[str] = []
@@ -100,7 +132,7 @@ def store(
         except ClusterSecretsError as error:
             pending = [n for n in values if n not in done]
             raise ClusterSecretsError(
-                f"{error}; {failure_report(done, pending, escrow, env)}"
+                f"{error}; {failure_report(done, pending, escrow, env, labels)}"
             ) from None
         done.append(name)
     return done

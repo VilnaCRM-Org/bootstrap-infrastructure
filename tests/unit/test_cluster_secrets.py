@@ -429,6 +429,44 @@ def test_rotate_refuses_one_sealing_name_alone(
     assert gh.sets == []
 
 
+@pytest.mark.parametrize("half", [cs.SEALING_KEY, cs.SEALING_CERT])
+@pytest.mark.parametrize("extra", [[], ["--rotate", "K3S_CLUSTER_TOKEN"]])
+def test_generate_refuses_a_partly_present_item_that_is_not_rotated(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    half: str,
+    extra: list[str],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """C2: half a sealing pair is refused with or without other rotate tokens."""
+    gh.env_secrets["contabo-test"] = {half}
+    assert generate(gh, clusters, escrow, "test", *extra) == 2
+    err = capsys.readouterr().err
+    assert "sealing is only partly set" in err and "rerun with --rotate sealing" in err
+    assert half in err and gh.sets == [] and _env_files(escrow) == []
+
+
+def test_generate_repairs_a_partly_present_item_when_it_is_rotated(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """C2: rotating the partial item replaces the pair and fills missing items."""
+    gh.env_secrets["contabo-test"] = {cs.SEALING_KEY}
+    assert generate(gh, clusters, escrow, "test", "--rotate", "sealing") == 0
+    assert [n for _, n, _ in gh.sets][-2:] == [cs.SEALING_KEY, cs.SEALING_CERT]
+
+
+def test_argocd_refuses_a_partly_present_item(
+    gh: FakeGh, clusters: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C2: the Argo CD triple follows the same rule."""
+    gh.env_secrets["contabo-test"] = {"ARGOCD_GITHUB_APP_ID"}
+    assert argocd(gh, clusters, app_key_file(tmp_path)) == 2
+    err = capsys.readouterr().err
+    assert "argocd is only partly set" in err and "rerun with --rotate argocd" in err
+    assert gh.sets == []
+
+
 def test_rotate_refuses_an_unknown_item(
     gh: FakeGh, clusters: Path, escrow: Path
 ) -> None:
@@ -463,8 +501,24 @@ def test_set_failure_reports_names_and_stale_escrow(
     else:
         assert "STALE" in err and "INCONSISTENT" not in err
     assert "denied" not in err and "boom" not in err
+    labels = [order[0], order[1], "sealing"][:position]
+    expected = (
+        f"rerun with --rotate {' '.join(labels)}" if labels else "nothing was set"
+    )
+    assert expected in err
+    assert "--rotate K3S_SEALING" not in err
     for _, _, value in gh.sets:
         assert value not in err
+
+
+def test_rerun_advice_names_item_labels_not_pair_members() -> None:
+    """C1: set names map to item labels, once each, in storage order."""
+    labels = {"A": "a", "P1": "pair", "P2": "pair"}
+    advice = st.rerun_advice(["A", "P1", "P2", "OTHER"], labels)
+    assert advice == "rerun with --rotate a pair OTHER"
+    assert st.rerun_advice([], labels) == "nothing was set; rerun the same command"
+    report = st.failure_report(["P1"], ["P2"], [], "e", labels)
+    assert report.endswith("rerun with --rotate pair")
 
 
 def test_failure_report_distinguishes_valid_inconsistent_and_stale_escrow(
@@ -679,26 +733,48 @@ def test_verify_escrow_detects_a_key_and_certificate_mismatch(
     monkeypatch.setattr(
         ks.pkcs12, "load_key_and_certificates", lambda *_: (key, other, [])
     )
+    with pytest.raises(es.ClusterSecretsError, match="does not match its cert"):
+        ks.open_escrow(path, PASSPHRASE)
     assert verify(gh, clusters, escrow) == 1
-    assert "does not match its certificate" in capsys.readouterr().err
+    assert f"{path.name}: cannot open" in capsys.readouterr().out
     monkeypatch.setattr(ks.pkcs12, "load_key_and_certificates", real)
     path.write_bytes(bundle_of(key, None))
+    with pytest.raises(es.ClusterSecretsError, match="lacks a key or a cert"):
+        ks.open_escrow(path, PASSPHRASE)
     assert verify(gh, clusters, escrow) == 1
-    assert "lacks a key or a certificate" in capsys.readouterr().err
+    assert f"{path.name}: cannot open" in capsys.readouterr().out
 
 
 def test_verify_escrow_errors(
     gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """No key, a wrong passphrase and a missing certificate all fail with exit 1."""
+    """No bundle, a wrong passphrase and a corrupt file all fail with exit 1."""
     assert verify(gh, clusters, escrow) == 1
     assert "no escrow bundle" in capsys.readouterr().err
-    path, _ = make_pair(escrow)
+    path, digest = make_pair(escrow)
+    write_stack_fingerprint(clusters, "rehearsal", digest)
     assert verify(gh, clusters, escrow, ["wrong-passphrase-0000"]) == 1
-    assert "wrong passphrase" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert f"{path.name}: cannot open (wrong passphrase or file)" in captured.out
+    assert "no escrow fingerprint matches" in captured.err
     path.write_bytes(b"not a bundle")
     assert verify(gh, clusters, escrow) == 1
     assert path.exists()
+
+
+def test_verify_escrow_continues_past_an_unreadable_bundle(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """C3: a bundle that cannot be opened does not hide a matching copy."""
+    bad, _ = make_pair(escrow)
+    good, digest = make_pair(escrow)
+    bad.write_bytes(b"not a bundle")
+    write_stack_fingerprint(clusters, "rehearsal", digest)
+    assert verify(gh, clusters, escrow) == 0
+    out = capsys.readouterr().out
+    assert f"{bad.name}: cannot open (wrong passphrase or file)" in out
+    assert f"{good.name}: fingerprint {digest}" in out and "OK:" in out
+    assert "not a bundle" not in out
 
 
 # ------------------------------------------------------------------ check
@@ -906,6 +982,7 @@ def test_argocd_set_failure_names_no_escrow(
     assert argocd(gh, clusters, app_key_file(tmp_path)) == 1
     err = capsys.readouterr().err
     assert "set: ARGOCD_GITHUB_APP_ID;" in err and "escrow" not in err
+    assert "rerun with --rotate argocd" in err
 
 
 @pytest.mark.parametrize("bad", ["12a", "", "١٢٣"])
@@ -1036,3 +1113,9 @@ def test_makefile_passes_each_rotate_item_quoted() -> None:
     text = (ks.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     item = "$(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')"
     assert text.count(item) == 2 and "comma := ," in text
+
+
+def test_makefile_check_defaults_the_environment_to_all() -> None:
+    """C4: `make cluster-secrets-check` without ENV checks every environment."""
+    text = (ks.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert 'check --environment "$(or $(ENV),all)"' in text

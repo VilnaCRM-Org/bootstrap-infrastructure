@@ -73,6 +73,7 @@ from _cluster_secrets_keys import (
 from _cluster_secrets_store import (
     SEALING_NAMES,
     Item,
+    labels_of,
     select_items,
     store,
 )
@@ -170,7 +171,7 @@ def cmd_generate(ctx: Context, args: argparse.Namespace) -> int:
     values, publics, digest, written = build_values(
         args.environment, chosen, nodes, escrow
     )
-    done = store(gh, env, values, written)
+    done = store(gh, env, values, written, labels_of(chosen))
     print(f"Set in {env}: {', '.join(done)}")
     for path in written:
         print(f"Escrow bundle (copy offline to two custodians): {path}")
@@ -192,7 +193,7 @@ def cmd_argocd(ctx: Context, args: argparse.Namespace) -> int:
     item = Item(ARGOCD, ARGOCD_NAMES)
     select_items([item], existing(gh, env), args.rotate or [])
     values = dict(zip(ARGOCD_NAMES, (args.app_id, args.installation_id, private)))
-    print(f"Set in {env}: {', '.join(store(gh, env, values))}")
+    print(f"Set in {env}: {', '.join(store(gh, env, values, (), labels_of([item])))}")
     return EXIT_OK
 
 
@@ -231,8 +232,12 @@ def cmd_verify_escrow(ctx: Context, args: argparse.Namespace) -> int:
     passphrase = read_passphrase(ctx.prompt, confirm=False)
     digests = []
     for bundle in bundles:
-        digests.append(open_escrow(bundle, passphrase))
-        print(f"{bundle.name}: fingerprint {digests[-1]}")
+        try:
+            digests.append(open_escrow(bundle, passphrase))
+        except ClusterSecretsError:
+            print(f"{bundle.name}: cannot open (wrong passphrase or file)")
+        else:
+            print(f"{bundle.name}: fingerprint {digests[-1]}")
     if committed is None:
         raise ClusterSecretsError("sealingKeyFingerprint is not yet committed")
     if committed not in digests:

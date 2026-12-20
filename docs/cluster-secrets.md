@@ -24,7 +24,7 @@ every value differs per environment.
 | `ARGOCD_GITHUB_APP_ID` | environment: test, prod | owner | reinstall-run, init node | `make cluster-secrets-argocd ENV=<env> APP_ID=<digits> INSTALLATION_ID=<digits> KEY_FILE=<pem> ROTATE=argocd` |
 | `ARGOCD_GITHUB_APP_INSTALLATION_ID` | environment: test, prod | owner | reinstall-run, init node | as above |
 | `ARGOCD_GITHUB_APP_PRIVATE_KEY` | environment: test, prod | owner | reinstall-run, init node | new App private key, then as above |
-| `CONTABO_WG_PRIVATE_KEY_MAIN_1` .. `_MAIN_3` | environment: prod only | generated | reinstall-run, node main-N | `make cluster-secrets-generate ENV=prod ESCROW_DIR=<dir> ROTATE=<name>`, then commit the new `wireguardPublicKey` |
+| `CONTABO_WG_PRIVATE_KEY_MAIN_1` .. `_MAIN_3` | environment: prod only | generated | reinstall-run, node main-N | `make cluster-secrets-generate ENV=prod ESCROW_DIR=<dir> ROTATE=<name>`, then commit the new `wireguardPublicKey` AND reinstall (or re-render `wg0`) every peer node of the same stack, because each peer's `wg0.conf` embeds it |
 | `CONTABO_WG_PRIVATE_KEY_REHEARSAL_1` | environment: test only | generated | reinstall-run, node rehearsal-1 | as above |
 | `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`, `CONTABO_API_USER`, `CONTABO_API_PASSWORD` | organization | state-backend | credentialed steps of `contabo-pulumi.yml` | see human step H1 |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `PULUMI_CONFIG_PASSPHRASE` | organization | state-backend | credentialed steps of `contabo-pulumi.yml` | see `docs/state-backend.md` |
@@ -55,7 +55,11 @@ make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=/path/outside/repo
   refused). Order: all values are built in memory, the encrypted escrow bundle
   is written and re-read, and only then are secrets stored (sealing key then
   certificate, consecutively). If a store fails the command lists names set,
-  names not set and the escrow path. If neither sealing name was set it calls
+  names not set and the escrow path, and advises
+  `--rotate <item labels of the names that were set>` (a pair is named by its
+  label, `sealing` or `argocd`). An item that is not rotated and only partly
+  present (for example one sealing name) is refused with
+  `--rotate <label>`, with or without other `--rotate` items. If neither sealing name was set it calls
   the escrow STALE. If only one was set, the stored sealing pair in
   `contabo-<env>` is INCONSISTENT: the escrow file matches the new key, so
   rerun with `ROTATE=sealing` before any reinstall.
@@ -70,9 +74,12 @@ make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=/path/outside/repo
   on the owner's offline machine only:
   `openssl pkcs12 -in <file> -nodes` (prompts for the passphrase). Never write
   the plaintext into the repository or any synced folder.
-- `verify-escrow` reads every `*.p12` of the environment, decrypts in memory, checks key against certificate and
-  compares the fingerprint with the committed `sealingKeyFingerprint`. A
-  placeholder or absent value fails as "not yet committed".
+- `verify-escrow` reads every `*.p12` of the environment, decrypts in memory,
+  checks key against certificate and compares each fingerprint with the
+  committed `sealingKeyFingerprint`. A bundle that cannot be opened or
+  mismatches prints `<bundle name>: cannot open (wrong passphrase or file)`
+  and the run continues. It passes (exit 0) if any bundle matches and exits 1
+  otherwise. A placeholder or absent value fails as "not yet committed".
 - `check` reads names and environment metadata through the API (never
   values). It fails on a missing name, a WireGuard name of another stack, a
   bootstrap name at repository or organization level, an environment without
@@ -144,12 +151,25 @@ compares the fingerprint printed by `verify-escrow` with the committed
 ## Rotation
 
 See the contract table. After rotating a WireGuard key, commit the new
-`wireguardPublicKey` through a PR. After rotating the sealing pair, commit the
+`wireguardPublicKey` through a PR, and reinstall (or re-render `wg0` on)
+every peer node of the same stack: rotating one node's WireGuard key needs the
+new public key committed AND a reinstall of every peer, because each peer's
+`wg0.conf` embeds it. After rotating the sealing pair, commit the
 new `sealingKeyFingerprint`, store a new custody row and re-seal every
 SealedSecret. Rotation of the k3s token takes effect on the next reinstall of
 every node.
 
 ## Deferred
 
-Not claimed here: the live grant review of the Cloudflare token, the Pulumi
-state-export scan, the unseal after a rebuild and the strict-scope check (S1.13).
+Not claimed here:
+
+- the live grant review of the Cloudflare token, the Pulumi state-export scan,
+  the unseal after a rebuild and the strict-scope check (S1.13);
+- the owner-recorded H1 to H3 steps and the custody dates and fingerprints;
+- that test and prod values actually differ: `check` sees names only and the
+  generator creates fresh values per run;
+- that the GitHub secret equals the offline copy: `verify-escrow` compares the
+  offline copy with the committed `sealingKeyFingerprint`, and #794 RI010
+  compares the GitHub certificate with that fingerprint, so equality holds by
+  transitivity once both pass;
+- first boot refusing a wrong fingerprint (#794).

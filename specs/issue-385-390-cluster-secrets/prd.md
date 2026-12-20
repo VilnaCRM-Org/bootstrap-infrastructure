@@ -17,13 +17,19 @@
   private value except to the escrow copy of FR-5.
 - FR-4 No silent overwrite. The generator refuses when a target name
   already exists in the environment, unless `--rotate NAME` names it.
-- FR-5 Escrow. The sealing key is also written once, as a passphrase
-  encrypted PKCS#8 PEM (passphrase typed twice, not echoed), with its
-  certificate, to an owner-given directory outside the repository, mode
-  0600, never overwriting a file. Two custodians hold copies offline.
-- FR-6 Escrow verify. `make cluster-secrets-verify-escrow` decrypts the
-  escrow copy in memory, checks it matches its certificate and prints the
-  fingerprint, so custodians compare it with `sealingKeyFingerprint`.
+- FR-5 Escrow. The sealing key and its certificate are also written once,
+  as one PKCS#12 bundle `sealing-<env>-<fp16>.p12` (passphrase typed twice,
+  not echoed; PBES2 AES-256-CBC, PBKDF2-SHA256 with 600000 rounds, SHA-256
+  MAC), to an owner-given directory outside any git work tree that is owned
+  by the user and not group/world-writable. The file has mode 0600, is
+  opened with `O_EXCL` (never overwritten), and is written and re-read
+  before any `gh secret set`. Two custodians hold copies offline.
+- FR-6 Escrow verify. `make cluster-secrets-verify-escrow` decrypts each
+  escrow bundle in memory, checks key against certificate and prints the
+  fingerprint. A bundle that cannot be opened or mismatches is reported as
+  `<bundle name>: cannot open (wrong passphrase or file)` and does not stop
+  the run; the command passes if any bundle's fingerprint equals the
+  committed `sealingKeyFingerprint`, otherwise it exits 1.
 - FR-7 Owner-provided values. `make cluster-secrets-argocd` validates the
   Argo CD GitHub App ID, installation ID (digits) and private key file (RSA
   private key PEM) and stores the three secrets. The etcd S3 keys come from
@@ -60,9 +66,20 @@
 - AC-4 `generate` refuses an existing name without `--rotate` (test).
 - AC-5 `check` fails on a missing name, a foreign WireGuard name and a
   repository/organization bootstrap name, and passes on a full set (test).
-- AC-6 Escrow file is encrypted, mode 0600, outside the repository, never
-  overwritten; verify-escrow detects a key/cert mismatch (test).
+- AC-6 The escrow file is one PKCS#12 bundle (PBES2 AES-256-CBC,
+  PBKDF2-SHA256 600000 rounds, SHA-256 MAC), mode 0600, opened with
+  `O_EXCL` (never overwritten), in a directory outside any git work tree
+  that is owned by the user and not group/world-writable, written and
+  re-read before any set; verify-escrow detects a key/cert mismatch and
+  continues past an unreadable bundle (test).
 
 Deferred to the owner and later stories (recorded, not claimed): live grant
 review of the Cloudflare token, the Pulumi state-export scan, the unseal
-after rebuild and the strict-scope check (S1.13).
+after rebuild and the strict-scope check (S1.13); the owner-recorded H1 to H3
+steps and the custody dates and fingerprints; proof that test and prod values
+actually differ (`check` sees names only and the generator creates fresh
+values per run); proof that the GitHub secret equals the offline copy
+(`verify-escrow` compares the offline copy with the committed
+`sealingKeyFingerprint`, and #794 RI010 compares the GitHub certificate with
+that fingerprint, so equality holds by transitivity once both pass); first
+boot refusing a wrong fingerprint (#794).
