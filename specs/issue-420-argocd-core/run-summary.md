@@ -1,6 +1,6 @@
 # run-summary: issue-420-argocd-core (S4.2)
 
-Updated: 2026-12-20. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `origin/main` at 84a326c (S4.1 merged).
+Updated: 2026-12-20. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `origin/main` at 84a326c (S4.1 merged); `origin/main` at a256546 (S6.1 merged) was merged in at fc07212.
 
 ## Identity and scope
 
@@ -109,11 +109,60 @@ All 32 PR checks pass; CodeRabbit shows `skipping` (`ci-pr-checks-96babc8.txt`, 
 
 Five inline findings and four summary findings were fixed in b27e014 (PT011 exact git keys, PT009 missing images, per-CRD preflight, empty tool mappings, docs hand-over and first-boot wait, FR-10 pipe, post-run-2 boundary). CodeRabbit verified each fix and resolved all five threads. It then reported the Maintainability failure, which 96babc8 fixed. Revision agreement during the first sync is deferred to S1.8.
 
+### Merge with main (fc07212)
+
+`main` at a256546 (S6.1 image-publish pins, #784) was merged into the branch at fc07212; no rebase, no force-push. Conflicted files and resolution:
+
+| File | Resolution |
+| --- | --- |
+| `platform/versions.yaml` | Both pin sets kept: S4.2 `kubectl`, `k3d`, `kind`, node images and `addons.argocd`; S6.1 `syft`, `buildx` and `build_images`. |
+| `docs/platform-versions.md` | Both sides' text, layout example and refresh steps kept and merged. |
+| `scripts/platform_versions.py` | `TOOL_NAMES`, `DEFAULT_INSTALL_TOOLS`, `NODE_IMAGE_TOOLS` and `PUBLISH_TOOL_NAMES` kept; per-tool checks moved into `_check_tool` (xenon rank). |
+| `tests/unit/test_platform_versions.py`, `tests/unit/test_platform_versions_cli.py` | Both sides' tests kept; S6.1 assertion on `TOOL_NAMES` updated to the five required tools. |
+
+Two S6.1 fixtures with a `tools` block (`fail/PV007-syft-young.yaml`, `pass/build-images-and-publish-tools.yaml`) gained the now-required `kubectl`, `k3d` and `kind` pins; their expected results are unchanged. Still enforced after the merge: S6.1 PV007, PV009 (publish tools and `build_images`), PV011 and PV014; S4.2 node-image rules, PV030 and `install-tools --only`. c9a2e9f extends PV009 to every tool and to the `k3d` and `kind` node images.
+
+### Post-merge gate (owner decision)
+
+On 2026-12-20 the owner (@Kravalg), through the coordinating session "Kubernetes migration and GitHub app permissions", decided: after merging main and getting CI green, run `devops-sdlc:fr-nfr-reviewer` (Opus) and `code-review` (high) on the new head instead of waiting for a CodeRabbit re-review; this pair replaces CodeRabbit approval as the readiness signal, runs at most 5 iterations, and settles the iteration-5 CONDITIONAL above. It is a separate loop: it does not reset or replace the five iterations above or the do-sdlc-review count in `attempts.json`, which is left unchanged. The post-merge iteration count is tracked in this table only.
+
+| Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
+| --- | --- | --- | --- | --- |
+| 1 | fc07212 | CONDITIONAL: G6-1 Medium (code changed during the review), G6-2 Medium (no runtime proof at the merge head), G6-3 Low (run-summary), G6-4 Info (AC2 says three negative cases) | FAIL: 1 nit (PV009 covered only `syft` and `buildx`; cluster tools and node images unchecked) | c9a2e9f (PV009), 37900d4 (G6-4), CI and local evidence below (G6-2), this section (G6-3) |
+| 2 | 37900d4 | CONDITIONAL: no failing requirement; G7-1 Low (repo/dependency hygiene, guardrails and Mutation not saved at the head), G7-2 Low (record this decision), G7-3 Info (PV009 test omits `kubeconform`) | PASS: 0 findings | G7-1 local runs at 9d120ab below and CI at the final head; G7-2 this section; G7-3 9d120ab |
+
+### Evidence at 37900d4
+
+Platform CI run 50608794571 (`gate6-37900d4/platform-ci-run.json`, sha256 `f4f8936de789a1e9fe2ffa7c5ffff20858396ae4fe1aa63a87419255d656245f`): headSha 37900d4, conclusion success; e2e k3d 5m09s, e2e kind 6m17s, Platform tree checks success. The e2e source is the PR merge commit 7246713 (parents a256546 and 37900d4; its tree is the 37900d4 tree). Both e2e logs show `bootstrap run 2 changed nothing (8 objects compared)`, root and argocd Synced/Healthy, five workloads at replicas=1 with digest-pinned images, and the four rejections with the messages above. e2e log sha256: k3d `ddedf1e9574243d2571b4e31441e58821d7bdbfd202bf8adc790ae7837da1811`, kind `78915efee79e834778e37605e0dc0438c479dd7a11e6effe892f552a1dec7f67`.
+
+Local runs at 37900d4 (each log starts with `sha=37900d4… dirty=0` and ends with `rc=0`):
+
+| Command | Log sha256 |
+| --- | --- |
+| `make test-platform-versions` | `0e77fb740112f3903c0039f33cc8f715cbd01b7c4183fb103deeaecfb10b006e` |
+| `make test-platform-tree` (334 passed, 100%) | `f6e7ced60cf7efefc53d49b3932f2554501e2252eb3a305f62f25a1e75fad08d` |
+| `make test-maintainability` | `fc2f52470509e9dfa1c9c59f3ebc26085185881dda0fd36c981b3d90497a067b` |
+| `make test-unit test-integration test-policy test-coverage` (7331 passed, 3 skipped / 167 / 249; 100% total) | `e854417e832240bc1db4983783dd7c836896bdf7412000cca34a4e46a58c3758` |
+
+### Evidence at 9d120ab (G7-1)
+
+9d120ab adds `kubeconform` to the PV009 test only. Local runs (each log starts with `sha=9d120ab… dirty=0` and ends with `rc=0`):
+
+| Command | Log sha256 |
+| --- | --- |
+| `make test-repo-hygiene` | `32d538a0aef26000b59f18dddef41e442c764ac56330d19558c9ed9f44ba0b3c` |
+| `make test-dependency-hygiene` | `77bd47b6f081b77711b96c08a500d0296d6541405209d4bdbca2711700321afb` |
+| `make test-guardrails-unprivileged` | `9c37115bc1a0006188f1ac051186fadde9255c3a21feb5193ce80782242dd0d6` |
+| `make test-platform-versions` | `78a0f9271daac708b6f425d55d91662b8851d42f0d74d39afe51c6bb68328a66` |
+| `make test-unit` (7332 passed, 3 skipped) | `e7090faa42598dcf4a91c64fb9562e572c94d4a93752632e4f41c13b3bc0381c` |
+
+The full `gh pr checks` list, Mutation included, is saved at the head that follows this record.
+
 ### Decisions and owner items
 
 - `bootstrap` dry-runs the AppProjects when their CRD exists and the root Application when its CRD exists; it skips both when namespace `argocd` is absent or neither CRD exists, since nothing can conflict yet.
 - `platform/` gets no deployment stack in `deployment_scopes.py`; CODEOWNERS and `GOVERNANCE_PATH_GLOBS` cover it.
 - Owner item: the `Infrastructure Promotion Scope` workflow (`pull_request_target`) ends in `startup_failure` on every head; it is not a PR check and needs the `governance-evidence` environment and its GitHub App key, which agents may not change.
-- Owner item: final review gate iteration 5 (the last allowed) returned FR/NFR CONDITIONAL; all its findings are fixed or evidenced at 96babc8, but there is no sixth independent pass.
+- Final review gate iteration 5 (the last allowed) returned FR/NFR CONDITIONAL. That is now settled by the post-merge gate below, which the owner authorised as a separate loop.
 
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
