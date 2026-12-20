@@ -230,10 +230,14 @@ def test_t16_stale_work_files_are_removed_and_no_shell_is_used(
     old_render = out / "render" / "old.yaml"
     old_render.parent.mkdir(parents=True)
     old_render.write_text("kind: Old\n", encoding="utf-8")
+    cached = out / "kubeconform-cache" / "planted.json"
+    cached.parent.mkdir(parents=True)
+    cached.write_text("{}", encoding="utf-8")
     runner = FakeRunner()
     code, _ = run(repo, runner, out)
     assert code == 0
     assert not stale.exists() and not other.exists() and not old_render.exists()
+    assert not cached.exists()
     assert all(isinstance(argv, list) for argv, _ in runner.calls)
     assert all("shell" not in kwargs for _, kwargs in runner.calls)
 
@@ -851,3 +855,31 @@ def test_lc007_fails_when_renders_of_this_run_disappear(
     message = report_of(out)["findings"][0]["message"]
     assert message.startswith("renders of this run are missing: ")
     assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+@pytest.mark.parametrize(("kind", "rule"), [("valid", "LC006"), ("invalid", "LC008")])
+def test_fixture_with_another_suffix_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], kind: str, rule: str
+) -> None:
+    folder = repo / "tests/charts/vilna-service-consumer/values" / kind
+    (folder / "extra.yml").write_text("vilna-service: {}\n", encoding="utf-8")
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == [rule]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"].endswith(f"values/{kind}/extra.yml")
+    assert finding["message"] == "fixture must end in .yaml"
+
+
+@pytest.mark.parametrize(("kind", "rule"), [("valid", "LC006"), ("invalid", "LC008")])
+def test_stray_fixture_is_reported_even_without_yaml_fixtures(
+    repo: Path, installs: list[tuple[Any, ...]], kind: str, rule: str
+) -> None:
+    folder = repo / "tests/charts/vilna-service-consumer/values" / kind
+    for path in folder.glob("*.yaml"):
+        path.unlink()
+    (folder / "only.yml").write_text("x: 1\n", encoding="utf-8")
+    code, out = run(repo, FakeRunner())
+    assert code == 1
+    messages = [f["message"] for f in report_of(out)["findings"] if f["rule"] == rule]
+    assert messages[0] == "fixture must end in .yaml"
+    assert messages[1] in ("no valid fixtures", "no invalid fixtures")

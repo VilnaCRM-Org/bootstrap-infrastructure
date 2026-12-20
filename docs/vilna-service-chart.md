@@ -41,6 +41,11 @@ Root and nested objects use `additionalProperties: false`. A typo such as
 The exact patterns live in `values.schema.json`. A key that a template uses must
 exist in the schema.
 
+`commonLabels` cannot override the standard labels
+(`app.kubernetes.io/name`, `app.kubernetes.io/instance`,
+`app.kubernetes.io/managed-by`, `app.kubernetes.io/part-of` and
+`helm.sh/chart`): a `commonLabels` entry with one of those keys is ignored.
+
 A null `serviceAccount` means the defaults. The ServiceAccount name, namespace
 and the name and instance label values render as quoted strings, so a name such
 as `true` stays a string. The `helm.sh/chart` label is `<chart>-<version>` with
@@ -133,8 +138,11 @@ library's `ci/` directory. Helm renders from that copy only.
 `make test-library-chart` runs in the `charts` Compose service. That service
 mounts only what the check reads, read-only: `pyproject.toml`, `uv.lock`,
 `scripts/`, `platform/`, `charts/` and `tests/charts/`, plus the output
-directory. `.env`, `~/.aws`, `.git` and every other checkout-local file stay
-out of the container, and it gets no cloud variables. Its Compose profile keeps it out of `make start`. The helper locks
+directory `.artifacts/platform-library-chart`. `.env`, `~/.aws`, `.git` and
+every other checkout-local file stay out of the container, and it gets no cloud
+variables. Only that default output directory is mounted, so a run in this
+service with another `--output-dir` loses its report when the container exits.
+Its Compose profile keeps it out of `make start`. The helper locks
 the output directory, so a second run on the same directory fails with exit
 code 3. LC007 checks exactly the renders that LC006 wrote in this run, and it
 fails when one of them is missing.
@@ -148,9 +156,10 @@ directory. It uses a closed environment and no shell. kubeconform gets only
 `SSL_CERT_DIR`) it needs to fetch
 schemas.
 
-Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`
-and `render/` in the output directory and recreates them, so stale or planted
-files cannot survive. It refuses a symlink at any of those paths, and it
+Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`,
+`render/` and `kubeconform-cache/` in the output directory and recreates the
+ones it needs, so stale or planted files, including cached schemas, cannot
+survive. It refuses a symlink at any of those paths, and it
 refuses symlinks anywhere in the consumer or library source trees (exit 3). The
 output directory must not be the repository root, one of its ancestors, or
 inside the library or consumer chart (exit 2). An unreadable or non-UTF-8 file that the
@@ -205,9 +214,9 @@ check and its source path (for LC007, the real `render/` directory under
 | LC003 | `helm lint --strict` on the library with `charts/vilna-service/ci/lint-values.yaml`. |
 | LC004 | `helm lint --strict` on the staged consumer with `values/valid/minimal.yaml`. |
 | LC005 | The consumer `templates/` holds only `all.yaml`, with the one include line. |
-| LC006 | `helm template` succeeds for each `values/valid/*.yaml`. |
+| LC006 | `helm template` succeeds for each `values/valid/*.yaml`. Any other file in `values/valid/`, such as `*.yml`, is a finding. |
 | LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas. The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
-| LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. |
+| LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest` passes on the staged consumer. |
 
 ### Exit codes

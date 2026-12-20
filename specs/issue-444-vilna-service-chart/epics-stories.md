@@ -38,7 +38,8 @@ Files: `charts/vilna-service/**`, `tests/charts/vilna-service-consumer/**`.
   global), `no-serviceaccount.yaml`.
 - Invalid fixtures with headers: `missing-name.yaml`,
   `missing-image.yaml`, `missing-image-digest.yaml`, `unknown-key.yaml`,
-  `bad-digest.yaml`, `bad-name.yaml`, `repository-with-tag.yaml`.
+  `bad-digest.yaml`, `bad-name.yaml`, `bad-label-value.yaml`,
+  `repository-with-tag.yaml`.
 - helm-unittest suites: `serviceaccount_test.yaml` (T1, T5, T7, T8, T9, T17, T18) and
   `schema_test.yaml` (`failedTemplate` with `errorPattern` for T2 to T6 and T17).
 - Acceptance:
@@ -52,7 +53,8 @@ Files: `charts/vilna-service/**`, `tests/charts/vilna-service-consumer/**`.
 Files: `scripts/platform_library_chart.py`,
 `tests/unit/test_platform_library_chart.py`, `Makefile`,
 `.github/workflows/platform-library-chart.yml`,
-`tests/unit/test_platform_workflow_contracts.py`.
+`tests/unit/test_platform_workflow_contracts.py`, `docker-compose.yml`
+(`charts` service), `tests/pulumi/test_delivery_contracts.py`.
 
 - Steps LC001 to LC009 (architecture 5), Make target and workflow (6).
 - Acceptance:
@@ -90,7 +92,7 @@ order on this branch; an independent Opus reviewer checks the result.
 | S71-FR11, NFR1 | A | T14, A1 to A5 |
 | S71-FR13 | D | D1 |
 | S71-NFR3 | A, C | A5, C2 |
-| S71-NFR6 | all | no credentials in any step |
+| S71-NFR6 | all, C | no credentials in any step; `test_docker_compose_charts_service_has_no_credentials` pins the `charts` service mounts |
 
 ## Deferred to S7.2
 

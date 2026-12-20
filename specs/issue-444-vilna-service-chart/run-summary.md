@@ -118,6 +118,17 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Trivial (plugin rollback): docs/platform-versions.md now says to remove `<dest>/helm-plugins/unittest` or stop pointing `HELM_PLUGINS` at it, and how to verify with `helm plugin list`.
 - Trivial (Platform Versions render depends on the plugin pin): not changed. Decision: `platform/versions.yaml` is one pin contract and the policy fails closed on any invalid entry; keeping render evidence when a pin is broken is not a goal of S4.1 or S7.1.
 
+### Merge of main (#784 service-publish pins) at 5f7bec1
+- Conflicts in `scripts/platform_versions.py`, `platform/versions.yaml` and `docs/platform-versions.md` resolved by keeping both sides: `TOOL_NAMES = (helm, kubeconform, helm-unittest)` stays required and installable, `CI_TOOL_NAMES = (helm, kubeconform)`, `PUBLISH_TOOL_NAMES = (syft, buildx)` stays optional. The two #784 tool fixtures (`pass/build-images-and-publish-tools.yaml`, `fail/PV007-syft-young.yaml`) gained the required helm-unittest pin; the `TOOL_NAMES` assertion includes helm-unittest.
+- Local evidence at the merged tree (identical to 5f7bec1): 887 affected tests passed; both helpers 100% branch coverage; `make test-platform-versions` exit 0 (log sha256 d3cf33d70020400f...); `make test-library-chart` exit 0, LC001-LC009 all 0 (log 8513479d9b047f2a...); `make test-quality` exit 0 (c14f06c0e013bc23...); `make test-repo-hygiene` exit 0 (c9732f55a503f5ee...). The 71e8c9f container check (log 319fed75316deedc...) is superseded by these runs and the CI run below.
+- CI bound to headRefOid 5f7bec1: 32 check runs success (34 pass in `gh pr checks`), `Lint and test library chart` success, CodeRabbit skipping.
+
+### Local review gate (owner decision 2026-12-20: replaces CodeRabbit approval, max 5 iterations)
+#### Iteration 1 at 5f7bec1 (CI green)
+- FR/NFR reviewer (Opus, static): FAIL with three P4 record findings. FRN-16: architecture.md LC007 row, the output-dir lock and prd FR12 (charts service) lagged the code. FRN-17: epics-stories Story B missed `bad-label-value.yaml`, Story C missed `docker-compose.yml` and `test_delivery_contracts.py`, NFR6 row lacked the charts-service contract test. FRN-18: no SHA-bound evidence for 5f7bec1. FR1-FR13, NFR1-NFR7, AC1, AC2 trace correctly; FRN-3 deferral still accepted.
+- Code review (high): FAIL with four nits. `kubeconform-cache/` survived the output-dir reset; a `*.yml` fixture was skipped silently; the user docs did not say `commonLabels` cannot override standard labels; the `charts` service mounts only the default output directory.
+- Fixed in the next commit: `_install` also removes `kubeconform-cache/` (unit test extended); any non-`.yaml` file in `values/valid` or `values/invalid` is an LC006/LC008 finding (two new parametrized tests); docs state the label precedence and the default-output-dir limit; FRN-16/17 spec text updated; FRN-18 recorded above.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
 - The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.

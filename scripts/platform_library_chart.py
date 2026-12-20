@@ -170,7 +170,7 @@ def _reset_dir(path: Path, out: Path, *, create: bool = True) -> None:
 
 
 def _install(ctx: Context) -> list[Finding]:
-    for stale in (ctx.work, ctx.render):
+    for stale in (ctx.work, ctx.render, ctx.out / "kubeconform-cache"):
         _reset_dir(stale, ctx.out, create=False)
     _reset_dir(ctx.tools, ctx.out)
     _reset_dir(ctx.helm_home, ctx.out)
@@ -235,6 +235,17 @@ def _fixtures(ctx: Context, kind: str) -> list[Path]:
     return sorted((ctx.root / CONSUMER / "values" / kind).glob("*.yaml"))
 
 
+def _stray_fixtures(ctx: Context, kind: str, rule: str) -> list[Finding]:
+    """Report files that the fixture glob would skip, such as ``*.yml``."""
+    folder = ctx.root / CONSUMER / "values" / kind
+    names = sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+    return [
+        Finding(rule, f"{CONSUMER}/values/{kind}/{name}", "fixture must end in .yaml")
+        for name in names
+        if not name.endswith(".yaml")
+    ]
+
+
 def _render_one(ctx: Context, values: Path) -> list[Finding]:
     label = f"{CONSUMER}/values/valid/{values.name}"
     result = _helm(ctx, "template", RELEASE, str(ctx.consumer), "-f", str(values))
@@ -248,10 +259,14 @@ def _render_one(ctx: Context, values: Path) -> list[Finding]:
 
 def _render_valid(ctx: Context) -> list[Finding]:
     _reset_dir(ctx.render, ctx.out)
+    stray = _stray_fixtures(ctx, "valid", "LC006")
     files = _fixtures(ctx, "valid")
     if not files:
-        return [Finding("LC006", f"{CONSUMER}/values/valid", "no valid fixtures")]
-    return [item for values in files for item in _render_one(ctx, values)]
+        return [
+            *stray,
+            Finding("LC006", f"{CONSUMER}/values/valid", "no valid fixtures"),
+        ]
+    return [*stray, *(item for values in files for item in _render_one(ctx, values))]
 
 
 def _kubeconform_file(ctx: Context, stdout: str) -> str:
@@ -306,10 +321,12 @@ def _invalid_one(ctx: Context, values: Path) -> list[Finding]:
 
 
 def _check_invalid(ctx: Context) -> list[Finding]:
+    stray = _stray_fixtures(ctx, "invalid", "LC008")
     files = _fixtures(ctx, "invalid")
     if not files:
-        return [Finding("LC008", f"{CONSUMER}/values/invalid", "no invalid fixtures")]
-    return [item for values in files for item in _invalid_one(ctx, values)]
+        label = f"{CONSUMER}/values/invalid"
+        return [*stray, Finding("LC008", label, "no invalid fixtures")]
+    return [*stray, *(item for values in files for item in _invalid_one(ctx, values))]
 
 
 def _unittest(ctx: Context) -> list[Finding]:

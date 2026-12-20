@@ -150,15 +150,20 @@ for usage errors):
 | LC003 | `helm lint --strict charts/vilna-service -f charts/vilna-service/ci/lint-values.yaml`. |
 | LC004 | `helm lint --strict <work>/consumer -f values/valid/minimal.yaml`. |
 | LC005 | Thin check: `templates/` of the consumer holds exactly `all.yaml` whose stripped content equals `{{ include "vilna-service.all" . }}`. |
-| LC006 | For each `values/valid/*.yaml`: `helm template` exits 0; render saved to `<out>/render/<name>.yaml`. |
-| LC007 | kubeconform `-strict -summary` with the pinned `kubernetes_version` and `schema_location` on every saved render. |
-| LC008 | For each `values/invalid/*.yaml`: header present, `helm template` exits non-zero, stderr contains the expected text. |
+| LC006 | For each `values/valid/*.yaml`: `helm template` exits 0; render saved to `<out>/render/<name>.yaml`. Any other file in `values/valid/` is a finding. |
+| LC007 | kubeconform `-strict -summary` with the pinned `kubernetes_version` and `schema_location` on exactly the renders LC006 wrote in this run; a missing one is a finding. |
+| LC008 | For each `values/invalid/*.yaml`: header present, `helm template` exits non-zero, stderr contains the expected text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest <work>/consumer`. |
 
 Helm runs with isolated `HELM_CACHE_HOME`, `HELM_CONFIG_HOME`, `HELM_DATA_HOME`
 under `<out>/helm-home` and `HELM_PLUGINS` under the tools dir, a timeout, and
 a closed environment (PATH, HOME, the HELM_* values). Subprocesses use argument
 lists, never a shell. Exit codes: 0 pass, 1 findings, 2 usage, 3 tool.
+
+The helper holds an exclusive, non-blocking `flock` on `<out>/.lock` for the
+whole run, so a second run on the same output directory exits 3 at once.
+Before LC001 it removes `work/`, `render/` and `kubeconform-cache/`, then
+recreates `tools/` and `helm-home/`.
 
 The module reuses `platform_versions` for pins loading, tool installation,
 HTTPS download and the kubeconform argument rules (import, no copy). All
