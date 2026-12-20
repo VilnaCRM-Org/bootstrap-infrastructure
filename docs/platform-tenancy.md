@@ -21,7 +21,7 @@ tenant:
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
   scrapePorts: []       # 0-4 TCP ports that observability may scrape
   egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, external
-  kafka: false          # true adds the Kafka provisioning projects
+  kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
 ```
@@ -29,7 +29,16 @@ tenant:
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
 `sizes` or `cluster`. Names may not end in `-test` or `-kafka`, may not start
 with `addon-` or `platform-`, and may not be a reserved platform namespace or an
-add-on directory name (TN001).
+add-on directory name (TN001). The reserved names include the k3s and system
+namespaces `default`, `kube-public`, `kube-node-lease` and `local-path-storage`
+(and every `kube-*` name). Every entry of `platform/tenancy/tenants/` must be a
+regular top-level `*.yaml` file: a subdirectory, a `.yml` file, a symlink or any
+other file fails TN001.
+
+`kafka: true` is rejected in the real catalog (TN001) until the Kafka admission
+controls exist (S5.3 and S6.5). The fixture catalog
+(`--catalog-extra tests/fixtures/platform/tenancy/tenants`) and the e2e stage
+copies of the fixture tenants keep `kafka: true` allowed.
 
 ## What each namespace gets
 
@@ -67,13 +76,31 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
-| `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` and the node CIDRs |
+| `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 
 `169.254.0.0/16` (including the metadata address `169.254.169.254`) is denied
 everywhere: no rendered rule may allow it, and no IPv6 block exists (TN008). The
 class table lives in `platform/tenancy/values.yaml` and must equal the constants
 in `scripts/platform_tenancy.py` (TN007), so a port change needs both edits in
-one reviewed change.
+one reviewed change. The external `except` list is compared for exact equality
+(TN008), so the `100.64.0.0/10` entry cannot be dropped or reordered silently.
+
+`cluster.nodeCidrs` is empty until S1.8 fills it with one `/32` per node. Until
+then the external class can reach the node public IPs on TCP 443 and 587.
+
+## Rendering like Argo CD
+
+The checker renders each tenant as Argo CD does: `helm template tenancy-<name>
+platform/tenancy --namespace <name> --kube-version <pinned k3s version>`, with
+the version taken from `tools.k3d.node_image.tag` in `platform/versions.yaml`
+(`v1.34.13-k3s1` gives `1.34.13`). Templates must not depend on anything that
+differs between that render and the controller's, so TN002 scans every file
+under `platform/tenancy/templates/` and rejects `.Capabilities`,
+`.Release.Namespace`, `.Release.IsInstall`, `.Release.IsUpgrade` (and any
+`.Release` field except `.Release.Name`), `.Files`, `lookup`, `now`, `rand*`,
+`uuidv4`, `getHostByName` and `gen*` inside template actions. In the e2e, each
+`tenancy-<name>` Application's `status.resources` (kind, namespace, name) must
+equal the objects the chart contract expects.
 
 ## Projects
 
@@ -115,6 +142,14 @@ the removal of the catalog file and of the Application.
   in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).
 
 ## Limits
+
+- The e2e writes `netpol.txt` with the tested source HEAD, its clean or dirty
+  state and the snapshot SHA on the first line; on kind the file holds the skip
+  line instead of probes.
+- The e2e also proves two more rejections: an Application in
+  `platform-tenancy` rendering Namespace `fixture-escape-ns` (T22c) and a
+  service Application whose `managedNamespaceMetadata` relabels its namespace
+  (T33, the `pod-security.kubernetes.io/enforce` label must stay `restricted`).
 
 - The external class admits any public host on 443 and 587. IP policy cannot
   name FQDNs; the class is label-gated and allow-listed per tenant in a reviewed
