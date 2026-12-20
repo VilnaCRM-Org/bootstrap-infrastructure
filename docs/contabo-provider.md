@@ -127,6 +127,14 @@ committed addresses.
 | Host `nftables` (`inet vilna_host`) | UDP 51820 | The public peer addresses |
 | Host `nftables` | TCP 6443, 2379, 2380, 10250 and UDP 8472 (VXLAN), only on `iifname "wg0"` | The peers' WireGuard addresses |
 
+Preview evidence on PR #793 (head 0cb6d50): `main` plans an in-place
+`update` of `cluster-fw` (`rules` only) to UDP 51820 from three `/32` peers
+and no `instanceIds`; `rehearsal` shows `same`, because the provider does
+not diff an empty `rules` list. The rehearsal firewall keeps Contabo's
+default rule (one inactive-port `drop`, no accept). An empty list therefore
+never removes existing accept rules; remove them with a reviewed rule change
+instead.
+
 No rule accepts SSH (22), HTTP (80), HTTPS (443) or any other port. All
 k3s, etcd, kubelet and pod traffic between nodes is inside WireGuard (R63).
 The host table also accepts loopback, established and related traffic, the
