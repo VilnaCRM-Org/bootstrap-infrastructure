@@ -36,16 +36,13 @@ reinstall, order or create function.
 
 ## Signature status
 
-The committed record is **unsigned**: `reviewed_by`, `reviewed_on` and
-`content_sha256` stay empty until @Kravalg, or a reviewer @Kravalg names,
-runs `contabo_preapply_guard.py sign` after reading it. Until then the `pin`
-guard fails and blocks every `up`, by design. Nobody else signs it, and no
-automation signs it. The guard checks the reviewer name, date and content
-hash that the record supplies. It does not authenticate who wrote them, so a
-pull request author can enter another person's name. The record is therefore
-not proof that the named person reviewed it; CODEOWNERS review at merge is the
-control that involves a second person. The environment approval for `up` is a
-human approval, but it can come from the person who posted `up`.
+The review signature (`reviewed_by`, `reviewed_on`, `content_sha256`) is
+optional (owner decision 2026-12-20). The `pin` guard only requires that
+`provider_version` in this file's front matter equals the exact pin in
+`Pulumi.yaml`. `contabo_preapply_guard.py sign` still records a review when
+someone wants one. CODEOWNERS review at merge is the control that involves a
+second person. The environment approval for `up` is a human approval, but it
+can come from the person who posted `up`.
 
 ## Pin and bump procedure
 
@@ -188,9 +185,9 @@ the owner on a monthly term. No second server is ordered for either.
    record its id as `importId` as well so that recovery after a state loss
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
-   a maintainer other than @Kravalg. @Kravalg then approves the environment
-   twice, once for `apply-plan` (re-preview and saved plan) and once for
-   `apply-run` (the apply itself); see "Workflow and availability".
+   a maintainer other than @Kravalg. A required reviewer then approves the
+   environment once, for `apply-plan`; `apply-run` follows without a second
+   approval. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
    preview still runs: `__main__.py` omits a node whose `importId` is still a
    placeholder, with a warning, so the preview shows no `create` for it.
@@ -269,8 +266,9 @@ on every `pulumi preview` and `pulumi up`.
   the plan in clear. The credential-free analysis jobs (`preview-check`,
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
-- `up` needs **two environment approvals** from a required reviewer per request: one
-  for `apply-plan` and one for `apply-run`. `apply-plan`, before any secret,
+- `up` needs **one environment approval** from a required reviewer per
+  request, on `apply-plan` (owner decision 2026-12-20). `apply-run` has no
+  environment and replays only the plan that `apply-guard` digest-checked. `apply-plan`, before any secret,
   checks the environment (at least one required reviewer, drawn only
   from @Kravalg and @dmytrocraft) and that the PR is still open
   at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
@@ -280,7 +278,7 @@ on every `pulumi preview` and `pulumi up`.
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
   plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
   Apply concurrency never cancels a run in progress.
-- `apply-plan` and `apply-run` use the dedicated `contabo-test` and
+- `apply-plan` uses the dedicated `contabo-test` and
   `contabo-prod` GitHub Environments, never the shared `test` and `prod`
   ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
   runs on the PR's own branch (it is dispatched with `--ref`). The

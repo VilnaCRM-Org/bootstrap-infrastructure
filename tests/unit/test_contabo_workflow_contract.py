@@ -908,9 +908,7 @@ def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None
     assert "needs.verify.outputs.action == 'up'" in apply_plan["if"]
     assert "needs.preview-run.result == 'success'" in apply_plan["if"]
     assert "needs.preview-check.result == 'success'" in apply_plan["if"]
-    assert PULUMI_JOBS["apply-run"]["environment"] == (
-        "contabo-${{ needs.verify.outputs.environment }}"
-    )
+    assert "environment" not in PULUMI_JOBS["apply-run"]
     protection = _index(
         PULUMI_JOBS,
         "apply-plan",
