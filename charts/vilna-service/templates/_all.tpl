@@ -3,15 +3,15 @@ Renders every enabled component in a fixed order. Each component template
 returns an empty string or one YAML document; only non-empty results are
 joined with "---".
 
-The consumer chart must not alias any dependency. Helm lists an aliased
-dependency under its alias, so the guard cannot tell which entry is this
-library and rejects any non-empty alias.
+The consumer must load this library as a subchart named "vilna-service".
+Helm lists an aliased or renamed dependency under its new name, and the schema
+and library defaults then apply to that key only, so a stray top-level
+"vilna-service:" key would render unvalidated. Other dependencies may still use
+an alias.
 */}}
 {{- define "vilna-service.all" -}}
-{{- range $dep := .Chart.Dependencies -}}
-{{- if $dep.Alias -}}
-{{- fail (printf "vilna-service: the dependency must not use an alias (found alias %q); values are read only from the \"vilna-service\" key, so an aliased dependency would bypass validation" $dep.Alias) -}}
-{{- end -}}
+{{- if not (hasKey .Subcharts "vilna-service") -}}
+{{- fail (printf "vilna-service: the dependency must not use an alias or a rename (found subcharts %v); values are read only from the \"vilna-service\" key, so an aliased dependency would bypass validation" (keys .Subcharts | sortAlpha)) -}}
 {{- end -}}
 {{- if not (hasKey .Values "vilna-service") -}}
 {{- fail "vilna-service: values must be set under the \"vilna-service\" key; renaming or aliasing the dependency is not supported" -}}

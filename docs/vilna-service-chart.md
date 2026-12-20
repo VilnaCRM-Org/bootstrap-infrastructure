@@ -110,11 +110,13 @@ The library only supports the `vilna-service:` key. `vilna-service.all` fails
 in two cases, because the schema alone cannot catch a renamed dependency and
 neither can `--skip-schema-validation`:
 
-- The consumer `Chart.yaml` gives a dependency an `alias`. The error is
-  `the dependency must not use an alias`. Helm lists an aliased dependency under
-  its alias, so the guard cannot tell which entry is this library and rejects
-  any alias. The check runs first, so a stray top-level `vilna-service:` key
-  cannot hide unvalidated values under the alias.
+- The consumer does not load this library as a subchart named
+  `vilna-service`, because its dependency has an `alias` or the library copy
+  was renamed. The error is `the dependency must not use an alias or a rename`.
+  The guard checks `.Subcharts`, where Helm lists the library under its alias or
+  new name. The check runs first, so a stray top-level `vilna-service:` key
+  cannot hide unvalidated values under the alias. Other dependencies of the
+  consumer may still use an alias.
 - The `vilna-service` subtree is missing: `values must be set under the
   "vilna-service" key`.
 
