@@ -1,0 +1,13 @@
+# a name ending in -kafka
+tenant:
+  name: foo-kafka
+  team: web
+  ingress:
+    from: edge
+    ports:
+    - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

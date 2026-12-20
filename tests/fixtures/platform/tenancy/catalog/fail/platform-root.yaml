@@ -1,0 +1,13 @@
+# the root project name
+tenant:
+  name: platform-root
+  team: web
+  ingress:
+    from: edge
+    ports:
+    - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

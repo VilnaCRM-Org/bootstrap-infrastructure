@@ -1,0 +1,36 @@
+{{- $t := .Values.tenant }}
+{{- range $env := list "prod" "test" }}
+{{- $ns := include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+{{- $s := index (index $.Values.sizes $t.size) $env }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenancy
+  namespace: {{ $ns }}
+spec:
+  hard:
+    requests.cpu: {{ $s.cpu | quote }}
+    requests.memory: {{ $s.memory | quote }}
+    limits.memory: {{ $s.memoryLimit | quote }}
+    pods: {{ $s.pods | quote }}
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+{{- if eq $env "test" }}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: deny-prod-priority
+  namespace: {{ $ns }}
+spec:
+  hard:
+    pods: "0"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values:
+          - vilna-prod
+{{- end }}
+{{- end }}

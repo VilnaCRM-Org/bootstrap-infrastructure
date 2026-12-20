@@ -33,6 +33,9 @@ jobs:
       - name: Check the platform tree
         run: make test-platform-tree
 
+      - name: Check the tenancy templates
+        run: make test-platform-tenancy
+
   cluster:
     name: Argo CD e2e (${{ matrix.cluster }})
     runs-on: ubuntu-latest

@@ -1,0 +1,58 @@
+# Platform-owned values. A tenant file (tenants/<name>.yaml) may only hold the
+# key `tenant`; it cannot override classes, sizes or cluster.
+cluster:
+  # S1.8 adds one /32 per node; entries are excluded from the external class.
+  nodeCidrs: []
+sharedNamespaces:
+  - edge
+  - observability
+classes:
+  observability:
+    namespace: observability
+    shared: true
+    ports: [8428, 9428]
+  flags:
+    namespace: flags
+    ports: [1031]
+  kafka:
+    namespace: kafka
+    ports: [9093]
+  valkey:
+    namespace: valkey
+    ports: [6379]
+  valkey-history:
+    namespace: valkey
+    ports: [6379, 16379]
+  databases:
+    namespace: databases
+    ports: [5432]
+  gateway-control:
+    namespace: api-gateway
+    ports: [8081]
+  external:
+    ports: [443, 587]
+    except:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 169.254.0.0/16
+sizes:
+  small:
+    test:
+      cpu: 500m
+      memory: 512Mi
+      memoryLimit: 1Gi
+      pods: 10
+      defaultCpu: 50m
+      defaultMemory: 64Mi
+      defaultMemoryLimit: 256Mi
+      maxMemory: 1Gi
+    prod:
+      cpu: "1"
+      memory: 1Gi
+      memoryLimit: 2Gi
+      pods: 20
+      defaultCpu: 50m
+      defaultMemory: 64Mi
+      defaultMemoryLimit: 256Mi
+      maxMemory: 2Gi

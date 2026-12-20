@@ -84,6 +84,12 @@ build_images:
     digest: sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
     released: 2026-01-28
     adopted: 2026-12-17
+  netpol-probe:
+    image: alpine
+    tag: 3.22.8
+    digest: sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+    released: 2026-11-08
+    adopted: 2026-12-18
 addons:
   argocd:
     chart:

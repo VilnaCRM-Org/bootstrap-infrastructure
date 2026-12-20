@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import importlib
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 pt = importlib.import_module("platform_tree")
+tpt = importlib.import_module("platform_tenancy")
+FIXTURES = ROOT / "tests/fixtures/platform/tenancy"
 
 CANONICAL = pt.CANONICAL_REPO
 CHART_BYTES = b"fake argo-cd chart archive"
@@ -262,10 +265,24 @@ def make_tree(root: Path) -> Path:
     )
     write(root, "platform/projects/platform-root.yaml", copy.deepcopy(ROOT_PROJECT))
     write(root, "platform/projects/addon-argocd.yaml", copy.deepcopy(ADDON_PROJECT))
-    appsets = {"resources": ["addons.yaml"]}
+    appsets = {"resources": ["addons.yaml", "tenancy.yaml"]}
     write(root, "platform/applicationsets/kustomization.yaml", appsets)
     write(root, "platform/applicationsets/addons.yaml", copy.deepcopy(APPSET))
+    write(root, "platform/applicationsets/tenancy.yaml", tpt.expected_appset())
     return root
+
+
+def add_tenancy(root: Path, *extra: str) -> Path:
+    """Add the real chart and catalog plus fixture tenants and generated projects."""
+    shutil.copytree(ROOT / "platform/tenancy", root / "platform/tenancy")
+    for name in extra:
+        shutil.copy(FIXTURES / f"tenants/{name}.yaml", root / TENANTS / f"{name}.yaml")
+    code = tpt.main(["projects", "--write", "--root", str(root)])
+    assert code == 0
+    return root
+
+
+TENANTS = "platform/tenancy/tenants"
 
 
 def load(root: Path, rel: str) -> Any:

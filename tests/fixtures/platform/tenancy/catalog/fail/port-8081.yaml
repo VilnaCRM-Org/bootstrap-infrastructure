@@ -1,0 +1,14 @@
+# port 8081 in ingress.ports
+tenant:
+  name: port-8081
+  team: web
+  ingress:
+    from: edge
+    ports:
+    - 8080
+    - 8081
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

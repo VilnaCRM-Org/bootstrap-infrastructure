@@ -47,6 +47,9 @@ ARTIFACT_DIR = ".artifacts/platform-tree"
 UPSTREAM_ANNOTATION = "vilnacrm.io/upstream-sha256"
 ROOT_PROJECT = "platform-root"
 ADDON_PROJECT_PREFIX = "addon-"
+TENANCY_DIR = "platform/tenancy"
+TENANTS_DIR = f"{TENANCY_DIR}/tenants"
+TENANCY_PROJECT = "platform-tenancy"
 SELF_ADDON = "argocd"
 MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -87,6 +90,7 @@ OVERLAY_RESOURCES = ["../../projects", "../../applicationsets"]
 ARGO_KINDS = frozenset({"AppProject", "Application", "ApplicationSet"})
 FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
+TENANCY_APPSET_NAME = "tenancy"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -601,6 +605,36 @@ def _manifest_files(root: Path) -> list[str]:
     return sorted(files)
 
 
+def _tenant_projects(root: Path) -> frozenset[str]:
+    """Expected tenant project names, from the catalog file stems and kafka flags.
+
+    Only stems and the ``kafka`` flag are read (an unreadable file counts as
+    ``kafka: false``); TN001 owns the catalog schema in ``platform_tenancy``.
+    """
+    base = root / TENANTS_DIR
+    names: set[str] = set()
+    for item in sorted(base.glob("*.yaml")) if base.is_dir() else []:
+        try:
+            data = _yaml().safe_load(item.read_text(encoding="utf-8"))
+        except (OSError, ValueError, _yaml().YAMLError):
+            data = None
+        kafka = _dig(data, "tenant", "kafka") is True
+        names.update(_tenant_project_names(item.stem, kafka))
+    return frozenset(names)
+
+
+def _tenant_project_names(name: str, kafka: bool) -> list[str]:
+    names = [name, f"{name}-test"]
+    return names + [f"{name}-kafka", f"{name}-test-kafka"] if kafka else names
+
+
+def _tenant_project(name: str, tenants: frozenset[str]) -> bool:
+    """Whether ``name`` gets the tenant exemption; root and add-on rules go first."""
+    if name == ROOT_PROJECT or name.startswith(ADDON_PROJECT_PREFIX):
+        return False
+    return name in tenants
+
+
 def _source_problem(key: Any, value: Any) -> str:
     """Return the PT007 message for one manifest entry, or ``""``."""
     if key == "repoURL" and value != CANONICAL_REPO:
@@ -613,10 +647,20 @@ def _source_problem(key: Any, value: Any) -> str:
 
 
 def _check_sources(ck: Checker) -> None:
-    """PT007: only the canonical repository URL and the ``main`` revision."""
+    """PT007: only the canonical repository URL and the ``main`` revision.
+
+    The ``sourceRepos`` of a tenant project are skipped here: they are the OCI
+    chart repository, which TN011 checks exactly.
+    """
+    tenants = _tenant_projects(ck.root)
     for rel in _manifest_files(ck.root):
         for doc in ck.docs(rel) or []:
+            exempt = doc.get("kind") == "AppProject" and _tenant_project(
+                str(_dig(doc, "metadata", "name")), tenants
+            )
             for path, key, value in _walk(doc):
+                if exempt and key == "sourceRepos":
+                    continue
                 message = _source_problem(key, value)
                 if message:
                     ck.add("PT007", rel, path, message)
@@ -670,30 +714,47 @@ def _check_root_project(ck: Checker, file: str, spec: Any) -> None:
         ck.add("PT008", file, "spec.namespaceResourceWhitelist", message)
 
 
-def _check_project_common(ck: Checker, name: str, file: str, spec: Any) -> None:
-    """PT008 rules shared by every project: name, wildcards, Namespace."""
+def _check_project_name(
+    ck: Checker, name: str, file: str, tenants: frozenset[str]
+) -> None:
+    """PT008: root and add-on rules go first; then ``platform-tenancy``, tenants."""
+    known = name in (ROOT_PROJECT, TENANCY_PROJECT)
+    known = known or name.startswith(ADDON_PROJECT_PREFIX)
+    if not (known or _tenant_project(name, tenants)):
+        message = (
+            f"project {name} must be {ROOT_PROJECT}, {ADDON_PROJECT_PREFIX}<dir>, "
+            f"{TENANCY_PROJECT} or a catalog tenant project"
+        )
+        ck.add("PT008", file, "metadata.name", message)
+
+
+def _check_project_common(
+    ck: Checker, name: str, file: str, spec: Any, tenants: frozenset[str]
+) -> None:
+    """PT008 rules shared by every project: name, wildcards, Namespace.
+
+    ``Namespace`` is allowed only in ``platform-tenancy``.
+    """
     for path, _key, value in _walk(spec, "spec"):
         if path == "spec.description":
             continue
         if isinstance(value, str) and GLOB_CHARS.search(value):
             ck.add("PT008", file, path, "wildcards are not allowed")
     for key in ("clusterResourceWhitelist", "namespaceResourceWhitelist"):
-        if _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS:
+        forbidden = _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS
+        if forbidden and name != TENANCY_PROJECT:
             ck.add("PT008", file, f"spec.{key}", "Namespace is not allowed")
-    if not (name == ROOT_PROJECT or name.startswith(ADDON_PROJECT_PREFIX)):
-        message = (
-            f"project {name} must be {ROOT_PROJECT} or {ADDON_PROJECT_PREFIX}<dir>"
-        )
-        ck.add("PT008", file, "metadata.name", message)
+    _check_project_name(ck, name, file, tenants)
 
 
 def _check_projects(
     ck: Checker, projects: Mapping[str, tuple[str, dict[Any, Any]]]
 ) -> None:
     """PT008: project names, no wildcards or Namespace; per-project limits."""
+    tenants = _tenant_projects(ck.root)
     for name, (file, doc) in sorted(projects.items()):
         spec = doc.get("spec")
-        _check_project_common(ck, name, file, spec)
+        _check_project_common(ck, name, file, spec, tenants)
         if name.startswith(ADDON_PROJECT_PREFIX):
             _check_addon_project(ck, name, file, spec)
         elif name == ROOT_PROJECT:
@@ -760,8 +821,7 @@ def _appset_generator_problems(spec: Any) -> list[tuple[str, str]]:
     return problems
 
 
-def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly one ApplicationSet ``addons`` with the fixed add-on shape."""
+def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
     found = []
     for rel in _manifest_files(ck.root):
         if not rel.startswith(f"{APPSETS_DIR}/") or rel.endswith("/kustomization.yaml"):
@@ -771,12 +831,26 @@ def _check_applicationsets(ck: Checker) -> None:
             for doc in ck.docs(rel) or []
             if doc.get("kind") == "ApplicationSet"
         ]
-    names = [str(_dig(doc, "metadata", "name")) for _rel, doc in found]
-    if names != [APPSET_NAME]:
-        message = f"expected exactly one ApplicationSet {APPSET_NAME}, got {names}"
+    return found
+
+
+def _check_applicationsets(ck: Checker) -> None:
+    """PT011: exactly the ApplicationSets ``addons`` (fixed shape) and ``tenancy``.
+
+    The shape of ``tenancy`` is owned by TN013 in ``platform_tenancy``.
+    """
+    found = _applicationsets(ck)
+    names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
+    if names != sorted([APPSET_NAME, TENANCY_APPSET_NAME]):
+        message = (
+            f"expected exactly the ApplicationSets {APPSET_NAME} and "
+            f"{TENANCY_APPSET_NAME}, got {names}"
+        )
         ck.add("PT011", APPSETS_DIR, "", message)
         return
-    rel, doc = found[0]
+    rel, doc = next(
+        item for item in found if _dig(item[1], "metadata", "name") == APPSET_NAME
+    )
     spec = doc.get("spec")
     problems = _appset_generator_problems(spec) + _appset_template_problems(spec)
     for path, message in problems + _appset_pin_problems(doc):
@@ -861,17 +935,21 @@ def _stray_candidates(ck: Checker) -> list[str]:
 
 
 def _chart_internal(rel: str) -> bool:
-    """Only ``platform/addons/<dir>/charts/`` (vendored subcharts) is chart-internal.
+    """Whether ``rel`` is chart-internal and not parsed as a manifest.
 
-    ``templates/`` is not exempt: bootstrap applies the argocd render directly.
+    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts) and
+    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render).
+    Add-on ``templates/`` is not exempt: bootstrap applies the argocd render
+    directly.
     """
     parts = rel.split("/")
     base = ADDONS_DIR.split("/")
-    return (
+    vendored = (
         parts[: len(base)] == base
         and len(parts) > len(base) + 2
         and parts[len(base) + 1] == "charts"
     )
+    return vendored or rel.startswith(f"{TENANCY_DIR}/templates/")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:

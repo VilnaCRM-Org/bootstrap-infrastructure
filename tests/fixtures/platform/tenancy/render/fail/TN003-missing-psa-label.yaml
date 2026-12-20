@@ -1,0 +1,245 @@
+# tenant: website
+# case: T17: PSA enforce label missing
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: website
+  labels:
+    vilna.io/service: website
+    vilna.io/env: prod
+    vilna.io/team: web
+    vilna.io/tier: service
+    policy.sigstore.dev/include: 'true'
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: website-test
+  labels:
+    vilna.io/service: website
+    vilna.io/env: test
+    vilna.io/team: web
+    vilna.io/tier: service
+    policy.sigstore.dev/include: 'true'
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: website
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: website
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: website
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: {}
+  egress:
+  - to:
+    - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-edge
+  namespace: website
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: edge
+    ports:
+    - protocol: TCP
+      port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: website-test
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: website-test
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: website-test
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector: {}
+  egress:
+  - to:
+    - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-edge
+  namespace: website-test
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: edge
+    ports:
+    - protocol: TCP
+      port: 8080
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenancy
+  namespace: website
+spec:
+  hard:
+    requests.cpu: '1'
+    requests.memory: 1Gi
+    limits.memory: 2Gi
+    pods: '20'
+    services.loadbalancers: '0'
+    services.nodeports: '0'
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: tenancy
+  namespace: website-test
+spec:
+  hard:
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.memory: 1Gi
+    pods: '10'
+    services.loadbalancers: '0'
+    services.nodeports: '0'
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: deny-prod-priority
+  namespace: website-test
+spec:
+  hard:
+    pods: '0'
+  scopeSelector:
+    matchExpressions:
+    - scopeName: PriorityClass
+      operator: In
+      values:
+      - vilna-prod
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenancy
+  namespace: website
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+    default:
+      memory: 256Mi
+    max:
+      memory: 2Gi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenancy
+  namespace: website-test
+spec:
+  limits:
+  - type: Container
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+    default:
+      memory: 256Mi
+    max:
+      memory: 1Gi

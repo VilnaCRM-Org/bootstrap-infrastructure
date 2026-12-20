@@ -1,0 +1,13 @@
+# the file stem differs from tenant.name
+tenant:
+  name: other
+  team: web
+  ingress:
+    from: edge
+    ports:
+    - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

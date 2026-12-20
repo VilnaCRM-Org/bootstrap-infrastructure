@@ -1,0 +1,178 @@
+{{- $t := .Values.tenant }}
+{{- range $env := list "prod" "test" }}
+{{- $ns := include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-same-namespace
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector: {}
+  egress:
+    - to:
+        - podSelector: {}
+{{- if eq $t.ingress.from "edge" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-edge
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: edge
+      ports:
+        {{- include "vilna-tenancy.ports" $t.ingress.ports | nindent 8 }}
+{{- else }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-api-gateway
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "vilna-tenancy.ns" (dict "name" "api-gateway" "env" $env) }}
+      ports:
+        {{- include "vilna-tenancy.ports" $t.ingress.ports | nindent 8 }}
+{{- end }}
+{{- if $t.scrapePorts }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-observability
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        {{- include "vilna-tenancy.ports" $t.scrapePorts | nindent 8 }}
+{{- end }}
+{{- if $t.gateway }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ingress-gateway-control
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              vilna.io/tier: service
+              vilna.io/env: {{ $env | quote }}
+          podSelector:
+            matchLabels:
+              vilna.io/egress-gateway-control: "true"
+      ports:
+        - protocol: TCP
+          port: 8081
+{{- end }}
+{{- range $class := $t.egress }}
+{{- $c := index $.Values.classes $class }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-{{ $class }}
+  namespace: {{ $ns }}
+spec:
+  {{- if eq $class "external" }}
+  podSelector:
+    matchLabels:
+      vilna.io/egress: external
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- range $c.except }}
+              - {{ . }}
+              {{- end }}
+              {{- range $.Values.cluster.nodeCidrs }}
+              - {{ . }}
+              {{- end }}
+      ports:
+        {{- include "vilna-tenancy.ports" $c.ports | nindent 8 }}
+  {{- else }}
+  podSelector:
+    matchLabels:
+      vilna.io/egress-{{ $class }}: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "vilna-tenancy.classNs" (dict "class" $c "env" $env) }}
+      ports:
+        {{- include "vilna-tenancy.ports" $c.ports | nindent 8 }}
+  {{- end }}
+{{- end }}
+{{- end }}

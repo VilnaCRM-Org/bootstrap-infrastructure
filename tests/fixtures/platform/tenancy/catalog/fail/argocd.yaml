@@ -1,0 +1,13 @@
+# a platform namespace and add-on name
+tenant:
+  name: argocd
+  team: web
+  ingress:
+    from: edge
+    ports:
+    - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

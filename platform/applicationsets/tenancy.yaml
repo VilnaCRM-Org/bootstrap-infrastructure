@@ -1,0 +1,45 @@
+# One Application tenancy-<name> per platform/tenancy/tenants/<name>.yaml, in
+# project platform-tenancy. The same tenancy layer applies to every root env.
+# preserveResourcesOnDeletion plus Prune=false,Delete=false on the Namespaces
+# keep namespaces and workloads when a catalog file or the Application goes.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: tenancy
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+        revision: main
+        files:
+          - path: platform/tenancy/tenants/*.yaml
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: 'tenancy-{{ .tenant.name }}'
+      namespace: argocd
+    spec:
+      project: platform-tenancy
+      source:
+        repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+        targetRevision: main
+        path: platform/tenancy
+        helm:
+          releaseName: 'tenancy-{{ .tenant.name }}'
+          valueFiles:
+            - values.yaml
+            - 'tenants/{{ .path.filename }}'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .tenant.name }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true

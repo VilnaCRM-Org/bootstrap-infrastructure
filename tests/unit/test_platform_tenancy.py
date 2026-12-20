@@ -1,0 +1,961 @@
+"""Rules TN001-TN014 and the projects generator of scripts/platform_tenancy.py."""
+
+from __future__ import annotations
+
+import copy
+import re
+import shutil
+import subprocess  # nosec B404
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_platform_tree_support import (
+    FIXTURES,
+    ROOT,
+    add_tenancy,
+    load,
+    make_tree,
+    pt,
+    tpt,
+    write,
+)
+
+RENDER_PASS = FIXTURES / "render/pass"
+RENDER_FAIL = FIXTURES / "render/fail"
+CATALOG_FAIL = FIXTURES / "catalog/fail"
+TENANT_FILES = FIXTURES / "tenants"
+HELM = shutil.which("helm")
+TN012_MISSING = (
+    "TN012 platform/projects platform-tenancy: AppProject platform-tenancy is missing"
+)
+PASS = {item.stem: item.read_text(encoding="utf-8") for item in RENDER_PASS.glob("*")}
+
+
+def runner_for(texts: dict[str, str], calls: list[Any] | None = None) -> Any:
+    """A fake ``helm template`` that returns the recorded render per release."""
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        if calls is not None:
+            calls.append((argv, kwargs))
+        name = argv[2].removeprefix("tenancy-")
+        return subprocess.CompletedProcess(argv, 0, texts[name], "")
+
+    return run
+
+
+def render_for(texts: dict[str, str]) -> Any:
+    def render(name: str, chart: Path, tenant_file: Path) -> str:
+        return texts[name]
+
+    return render
+
+
+def cli(
+    args: list[str], runner: Any, capsys: pytest.CaptureFixture[str]
+) -> tuple[int, str]:
+    code = tpt.main(args, tpt.Deps(runner=runner))
+    return code, capsys.readouterr().err
+
+
+def check_args(root: Path = ROOT, *extras: Path) -> list[str]:
+    args = ["check", "--helm", sys.executable, "--root", str(root)]
+    for extra in extras:
+        args += ["--catalog-extra", str(extra)]
+    return args
+
+
+def codes(err: str) -> set[str]:
+    return set(re.findall(r"^(TN\d{3}) ", err, re.MULTILINE))
+
+
+def run_rules(root: Path, texts: dict[str, str] | None = None) -> list[str]:
+    render = render_for(texts or PASS)
+    return [item.render() for item in tpt.run_check(root, render)]
+
+
+@pytest.fixture
+def tenancy(tmp_path: Path) -> Path:
+    """A synthetic tree with the real chart and website plus both fixtures."""
+    return add_tenancy(make_tree(tmp_path / "repo"), "api-gateway", "probe-svc")
+
+
+@pytest.fixture
+def site(tmp_path: Path) -> Path:
+    """A synthetic tree with the real chart and website only."""
+    return add_tenancy(make_tree(tmp_path / "repo"))
+
+
+def edit(root: Path, rel: str, change: Any) -> None:
+    data = load(root, rel)
+    change(data)
+    write(root, rel, data)
+
+
+# ---------------------------------------------------------------- T1, parity
+
+
+def test_constants_match_platform_tree() -> None:
+    pairs = {
+        "CANONICAL_REPO": "CANONICAL_REPO",
+        "REVISION": "REVISION",
+        "IN_CLUSTER": "IN_CLUSTER",
+        "ARGOCD_NAMESPACE": "ARGOCD_NAMESPACE",
+        "TENANCY_DIR": "TENANCY_DIR",
+        "TENANTS_DIR": "TENANTS_DIR",
+        "PROJECTS_DIR": "PROJECTS_DIR",
+        "APPSETS_DIR": "APPSETS_DIR",
+        "ADDONS_DIR": "ADDONS_DIR",
+        "ROOT_PROJECT": "ROOT_PROJECT",
+        "ADDON_PREFIX": "ADDON_PROJECT_PREFIX",
+        "TENANCY_PROJECT": "TENANCY_PROJECT",
+        "TENANCY_APPSET": "TENANCY_APPSET_NAME",
+    }
+    for mine, theirs in pairs.items():
+        assert getattr(tpt, mine) == getattr(pt, theirs), mine
+
+
+def test_t1_repository_passes_with_recorded_renders() -> None:
+    assert run_rules(ROOT) == []
+    extras = [TENANT_FILES]
+    assert tpt.run_check(ROOT, render_for(PASS), extras) == []
+
+
+def test_cli_check_passes_and_runs_helm_per_tenant(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    calls: list[Any] = []
+    code, err = cli(check_args(ROOT, TENANT_FILES), runner_for(PASS, calls), capsys)
+    assert (code, err) == (0, "")
+    names = [argv[2] for argv, _kwargs in calls]
+    assert sorted(names) == [
+        "tenancy-api-gateway",
+        "tenancy-probe-svc",
+        "tenancy-website",
+    ]
+    argv, kwargs = calls[0]
+    assert argv[0] == sys.executable and argv[1] == "template"
+    assert argv[3:5] == [str(ROOT / "platform/tenancy"), "-f"]
+    assert kwargs["env"]["HELM_CACHE_HOME"] == kwargs["env"]["HOME"]
+    assert kwargs["check"] is False and kwargs["timeout"] == 120
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path))
+    chart = ROOT / "platform/tenancy"
+    files = {
+        "website": chart / "tenants/website.yaml",
+        "api-gateway": TENANT_FILES / "api-gateway.yaml",
+        "probe-svc": TENANT_FILES / "probe-svc.yaml",
+    }
+    for name, tenant_file in files.items():
+        text = PASS[name].split("\n", 1)[1]
+        assert render(name, chart, tenant_file) == text, name
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_real_helm_passes_the_repository(tmp_path: Path) -> None:
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path))
+    assert tpt.run_check(ROOT, render, [TENANT_FILES]) == []
+
+
+# ----------------------------------------------------- render fixtures T12-T17
+
+
+def tenant_of(text: str) -> str:
+    match = re.match(r"# tenant: (\S+)", text)
+    assert match
+    return match.group(1)
+
+
+def test_every_render_rule_has_a_fail_fixture() -> None:
+    found = {item.name.split("-")[0] for item in RENDER_FAIL.glob("*.yaml")}
+    assert found == {f"TN{n:03d}" for n in (2, 3, 4, 5, 6, 7, 8, 9, 10, 14)}
+
+
+@pytest.mark.parametrize(
+    "fixture", sorted(RENDER_FAIL.glob("*.yaml")), ids=lambda path: path.stem
+)
+def test_render_fail_fixture_yields_exactly_its_rule(
+    fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = fixture.read_text(encoding="utf-8")
+    tenant = tenant_of(text)
+    extras = []
+    if tenant != "website":
+        extras = [tmp_path / "extra"]
+        extras[0].mkdir()
+        shutil.copy(TENANT_FILES / f"{tenant}.yaml", extras[0])
+    runner = runner_for({**PASS, tenant: text})
+    code, err = cli(check_args(ROOT, *extras), runner, capsys)
+    assert code == 1, err
+    assert codes(err) == {fixture.name.split("-")[0]}, err
+
+
+def test_pass_fixtures_are_valid_for_every_tenant() -> None:
+    for name, text in PASS.items():
+        tenant = {
+            "website": ROOT / "platform/tenancy/tenants/website.yaml",
+            "api-gateway": TENANT_FILES / "api-gateway.yaml",
+            "probe-svc": TENANT_FILES / "probe-svc.yaml",
+        }[name]
+        data = yaml.safe_load(tenant.read_text(encoding="utf-8"))["tenant"]
+        ck = tpt.Collector(ROOT)
+        objects = [doc for doc in yaml.safe_load_all(text) if doc]
+        tpt.check_render(
+            ck,
+            tpt.Tenant(name, str(tenant), data),
+            objects,
+            yaml.safe_load((ROOT / tpt.VALUES_FILE).read_text(encoding="utf-8")),
+        )
+        assert ck.findings == [], name
+
+
+def test_t12_gateway_render_has_only_the_expected_rules() -> None:
+    objects = [doc for doc in yaml.safe_load_all(PASS["api-gateway"]) if doc]
+    policies = {
+        doc["metadata"]["name"]: doc["spec"]["ingress"]
+        for doc in objects
+        if doc["kind"] == "NetworkPolicy"
+        and doc["metadata"]["namespace"] == "api-gateway"
+        and "ingress" in doc["spec"]
+        and doc["metadata"]["name"].startswith("ingress-")
+    }
+    assert policies["ingress-edge"] == [
+        {
+            "from": [
+                {
+                    "namespaceSelector": {
+                        "matchLabels": {"kubernetes.io/metadata.name": "edge"}
+                    }
+                }
+            ],
+            "ports": [{"protocol": "TCP", "port": 8080}],
+        }
+    ]
+    assert "ipBlock" not in yaml.safe_dump(policies["ingress-edge"])
+    with_8081 = [name for name, rules in policies.items() if "8081" in str(rules)]
+    assert with_8081 == ["ingress-gateway-control"]
+
+
+def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
+    objects = [doc for doc in yaml.safe_load_all(PASS["website"]) if doc]
+    duplicate = copy.deepcopy(objects[2])
+    ck = tpt.Collector(site)
+    tenant = tpt.Tenant("website", "w.yaml", {})
+    index = tpt._index_render(ck, tenant, [*objects, duplicate])
+    assert [item.message for item in ck.findings] == ["duplicate object"]
+    assert len(index) == len(objects)
+
+
+def test_tn003_identity_pair_shared_by_two_tenants() -> None:
+    first = {
+        "kind": "Namespace",
+        "metadata": {
+            "name": "a",
+            "labels": {"vilna.io/service": "svc", "vilna.io/env": "prod"},
+        },
+    }
+    second = copy.deepcopy(first)
+    second["metadata"]["name"] = "b"
+    other = {"kind": "ConfigMap", "metadata": {"name": "ignored"}}
+    ck = tpt.Collector(ROOT)
+    one, two = tpt.Tenant("a", "a.yaml", {}), tpt.Tenant("b", "b.yaml", {})
+    tpt._namespace_pairs(ck, [(one, [first, other]), (two, [second])])
+    assert [item.render() for item in ck.findings] == [
+        "TN003 b.yaml Namespace/b: labels ('svc', 'prod') also select namespace a"
+    ]
+
+
+# --------------------------------------------------------------- TN001, T14
+
+CATALOG_MESSAGES = {
+    "stem-mismatch": "must equal the file stem",
+    "foo-test": "may not end in -test or -kafka",
+    "foo-kafka": "may not end in -test or -kafka",
+    "kafka": "is a reserved name",
+    "a" * 46: "at most 45 characters",
+    "gateway-on-other-name": "is true only for api-gateway",
+    "api-gateway": "must use ingress.from edge",
+    "port-8081": "port 8081 is reserved",
+    "scrape-8081": "port 8081 is reserved",
+    "unknown-class": "unknown classes ['bogus']",
+    "unknown-key": "keys must be exactly",
+    "unknown-size": "must be one of ['small']",
+    "top-level-classes": "exactly one top-level key tenant",
+    "platform-root": "may not start with addon- or platform-",
+    "platform-tenancy": "may not start with addon- or platform-",
+    "addon-x": "may not start with addon- or platform-",
+    "argocd": "is a reserved name",
+    "cloudflared": "is a reserved name",
+    "databases-test": "is a reserved name",
+    "tenancy-open": "is a reserved name",
+}
+
+
+def test_every_catalog_fail_fixture_has_an_expectation() -> None:
+    assert {item.stem for item in CATALOG_FAIL.glob("*.yaml")} == set(CATALOG_MESSAGES)
+
+
+@pytest.mark.parametrize("stem", sorted(CATALOG_MESSAGES))
+def test_t14_catalog_fail_fixture_yields_tn001(
+    stem: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    shutil.copy(CATALOG_FAIL / f"{stem}.yaml", extra)
+    code, err = cli(check_args(ROOT, extra), runner_for(PASS), capsys)
+    assert code == 1
+    assert codes(err) == {"TN001"}, err
+    assert CATALOG_MESSAGES[stem] in err
+
+
+def test_tn001_duplicate_name_across_catalogs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    shutil.copy(ROOT / "platform/tenancy/tenants/website.yaml", extra)
+    code, err = cli(check_args(ROOT, extra), runner_for(PASS), capsys)
+    assert code == 1
+    assert "duplicate tenant name, also in platform/tenancy/tenants/website.yaml" in err
+
+
+def test_tn001_add_on_directory_names_are_reserved(site: Path) -> None:
+    tenant = load(site, "platform/tenancy/tenants/website.yaml")
+    tenant["tenant"]["name"] = "somechart"
+    write(site, "platform/tenancy/tenants/somechart.yaml", tenant)
+    ck = tpt.Collector(site)
+    assert [item.name for item in tpt._load_catalog(ck, None, [])] == [
+        "somechart",
+        "website",
+    ]
+    (site / "platform/addons/somechart").mkdir()
+    ck = tpt.Collector(site)
+    assert [item.name for item in tpt._load_catalog(ck, None, [])] == ["website"]
+    assert [(f.rule, f.message) for f in ck.findings] == [
+        ("TN001", "is a reserved name")
+    ]
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda t: t.update(team="Bad_Team"), "tenant.team"),
+        (lambda t: t.update(team=5), "tenant.team"),
+        (lambda t: t.update(name=5), "tenant.name: must be a string"),
+        (lambda t: t.update(ingress="edge"), "tenant.ingress: must have exactly"),
+        (lambda t: t["ingress"].update(**{"from": "ghost"}), "tenant.ingress.from"),
+        (lambda t: t["ingress"].update(ports="8080"), "must be a list of ports"),
+        (lambda t: t["ingress"].update(ports=[]), "needs 1-4 ports"),
+        (lambda t: t["ingress"].update(ports=[1, 2, 3, 4, 5]), "needs 1-4 ports"),
+        (lambda t: t["ingress"].update(ports=[True]), "every port must be 1-65535"),
+        (lambda t: t["ingress"].update(ports=[0]), "every port must be 1-65535"),
+        (lambda t: t["ingress"].update(ports=[80, 80]), "ports must be unique"),
+        (lambda t: t.update(egress="none"), "tenant.egress: must be a list"),
+        (lambda t: t.update(egress=["kafka", "kafka"]), "classes must be unique"),
+        (lambda t: t.update(kafka="yes"), "tenant.kafka: must be a boolean"),
+        (lambda t: t.update(gateway=1), "tenant.gateway: must be a boolean"),
+        (lambda t: t.update(size=None), "tenant.size"),
+    ],
+)
+def test_tn001_field_rules(change: Any, message: str) -> None:
+    tenant = yaml.safe_load(
+        (ROOT / "platform/tenancy/tenants/website.yaml").read_text(encoding="utf-8")
+    )["tenant"]
+    change(tenant)
+    problems = tpt.tenant_problems(
+        "website", tenant, tpt.RESERVED_NAMES, frozenset({"small"})
+    )
+    assert any(message in f"{path}: {text}" for path, text in problems), problems
+
+
+def test_tn001_tenant_must_be_a_mapping_and_sizes_may_be_unknown() -> None:
+    assert tpt.tenant_problems("x", "text", frozenset(), None) == [
+        ("tenant", "must be a mapping")
+    ]
+    tenant = yaml.safe_load(
+        (ROOT / "platform/tenancy/tenants/website.yaml").read_text(encoding="utf-8")
+    )["tenant"]
+    tenant["size"] = "anything"
+    assert tpt.tenant_problems("website", tenant, frozenset(), None) == []
+
+
+def test_catalog_reports_unreadable_files_and_skips_missing_dirs(
+    tmp_path: Path,
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    write(root, "platform/tenancy/tenants/broken.yaml", "tenant: [unclosed\n")
+    write(root, "platform/tenancy/tenants/binary.yaml", b"\xff\xfe\x00")
+    ck = tpt.Collector(root)
+    assert tpt._load_catalog(ck, None, [tmp_path / "absent"]) == []
+    assert sorted((f.rule, f.file) for f in ck.findings) == [
+        ("TN014", "platform/tenancy/tenants/binary.yaml"),
+        ("TN014", "platform/tenancy/tenants/broken.yaml"),
+    ]
+    assert tpt._reserved(tmp_path / "nowhere") == tpt.RESERVED_NAMES
+
+
+# --------------------------------------------------- chart and values, TN002/7/8/10
+
+
+def test_chart_and_values_problems(site: Path) -> None:
+    assert run_rules(site) == []
+    edit(site, "platform/tenancy/Chart.yaml", lambda d: d.update(name="other"))
+    edit(
+        site,
+        "platform/tenancy/Chart.yaml",
+        lambda d: d.update(dependencies=[{"name": "x"}], type="library"),
+    )
+    found = run_rules(site)
+    assert [f for f in found if "must be" in f or "dependencies" in f] == [
+        "TN002 platform/tenancy/Chart.yaml : name must be vilna-tenancy",
+        "TN002 platform/tenancy/Chart.yaml : type must be application",
+        "TN002 platform/tenancy/Chart.yaml : dependencies must be empty",
+    ]
+
+
+def test_missing_chart_and_values_files(site: Path) -> None:
+    (site / "platform/tenancy/Chart.yaml").unlink()
+    (site / "platform/tenancy/values.yaml").unlink()
+    found = run_rules(site)
+    assert "TN002 platform/tenancy/Chart.yaml : file is missing" in found
+    assert "TN002 platform/tenancy/values.yaml : file is missing" in found
+    assert not any(item.startswith(("TN007", "TN010")) for item in found)
+
+
+def test_values_must_be_a_mapping(site: Path) -> None:
+    write(site, "platform/tenancy/values.yaml", "- a\n")
+    assert "TN002 platform/tenancy/values.yaml : values.yaml must be a mapping" in (
+        run_rules(site)
+    )
+
+
+def test_unreadable_chart_is_tn014(site: Path) -> None:
+    write(site, "platform/tenancy/Chart.yaml", "a: [unclosed\n")
+    found = run_rules(site)
+    assert any(item.startswith("TN014 platform/tenancy/Chart.yaml") for item in found)
+
+
+def test_tn007_classes_must_equal_the_reviewed_table(site: Path) -> None:
+    edit(
+        site,
+        "platform/tenancy/values.yaml",
+        lambda d: d["classes"]["kafka"].update(ports=[9094]),
+    )
+    found = run_rules(site)
+    assert len([f for f in found if f.startswith("TN007")]) == 1
+    assert "kafka.ports[0]: expected 9093, got 9094" in found[0]
+
+
+@pytest.mark.parametrize(
+    "value, message",
+    [
+        ("10.0.0.0/8", "is not an IPv4 /32"),
+        ("not-an-ip", "is not an IPv4 /32"),
+        ("2001:db8::1/128", "is not an IPv4 /32"),
+        ("203.0.113.7", "valid"),
+        ("203.0.113.7/32", "valid"),
+    ],
+)
+def test_tn008_node_cidrs_are_ipv4_hosts(site: Path, value: str, message: str) -> None:
+    edit(
+        site,
+        "platform/tenancy/values.yaml",
+        lambda d: d["cluster"].update(nodeCidrs=[value]),
+    )
+    found = [f for f in run_rules(site) if f.startswith("TN008")]
+    if message == "valid":
+        assert found == []
+    else:
+        assert len(found) == 1 and message in found[0]
+
+
+def test_tn008_node_cidrs_must_be_a_list(site: Path) -> None:
+    edit(
+        site,
+        "platform/tenancy/values.yaml",
+        lambda d: d["cluster"].update(nodeCidrs="x"),
+    )
+    found = [f for f in run_rules(site) if f.startswith("TN008")]
+    assert found == [
+        "TN008 platform/tenancy/values.yaml cluster.nodeCidrs: "
+        "cluster.nodeCidrs must be a list of IPv4 /32 addresses"
+    ]
+
+
+def test_node_cidrs_are_excluded_from_the_external_class(tenancy: Path) -> None:
+    node = "203.0.113.7/32"
+    edit(
+        tenancy,
+        "platform/tenancy/values.yaml",
+        lambda d: d["cluster"].update(nodeCidrs=[node]),
+    )
+    probe = PASS["probe-svc"]
+    stale = [f for f in run_rules(tenancy, {**PASS}) if "egress-external" in f]
+    assert stale and all(f.startswith("TN008") for f in stale)
+    text = probe.replace(
+        "- 169.254.0.0/16\n", f"- 169.254.0.0/16\n{' ' * 14}- {node}\n"
+    )
+    assert text != probe
+    assert [
+        f for f in run_rules(tenancy, {**PASS, "probe-svc": text}) if "TN" in f
+    ] == []
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [None, {}, {"small": {"test": {}, "prod": {}}}, {"small": {"prod": "x"}}],
+)
+def test_tn010_sizes_must_be_complete(site: Path, sizes: Any) -> None:
+    edit(site, "platform/tenancy/values.yaml", lambda d: d.update(sizes=sizes))
+    found = [f for f in run_rules(site) if f.startswith("TN010")]
+    assert found
+    assert not any(f.startswith("TN014") for f in run_rules(site))
+
+
+# -------------------------------------------------------- helm runner, TN014
+
+
+def test_helm_render_runs_the_runner_and_reports_failures(tmp_path: Path) -> None:
+    ok = tpt.helm_render(
+        "helm", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "out", ""), "h"
+    )
+    assert ok("web", tmp_path, tmp_path / "t.yaml") == "out"
+    failing = tpt.helm_render(
+        "helm",
+        lambda argv, **kw: subprocess.CompletedProcess(
+            argv, 1, "", "\n".join(f"line {n}" for n in range(9))
+        ),
+        "h",
+    )
+    with pytest.raises(tpt.RenderError) as raised:
+        failing("web", tmp_path, tmp_path / "t.yaml")
+    assert str(raised.value) == "line 4\nline 5\nline 6\nline 7\nline 8"
+
+
+@pytest.mark.parametrize(
+    "error", [FileNotFoundError("no helm"), subprocess.TimeoutExpired("helm", 1)]
+)
+def test_helm_render_tool_errors(tmp_path: Path, error: Exception) -> None:
+    def broken(argv: list[str], **kwargs: Any) -> Any:
+        raise error
+
+    render = tpt.helm_render("helm", broken, "h")
+    with pytest.raises(tpt.ToolError, match="cannot run helm"):
+        render("web", tmp_path, tmp_path / "t.yaml")
+
+
+def test_helm_failure_is_tn014_and_tool_error_is_exit_3(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def failing(argv: list[str], **kwargs: Any) -> Any:
+        return subprocess.CompletedProcess(argv, 1, "", "template: boom\n")
+
+    code, err = cli(check_args(), failing, capsys)
+    assert code == 1
+    assert err.strip() == (
+        "TN014 platform/tenancy/tenants/website.yaml : helm template failed: "
+        "template: boom"
+    )
+
+    def missing(argv: list[str], **kwargs: Any) -> Any:
+        raise FileNotFoundError("nope")
+
+    code, err = cli(check_args(), missing, capsys)
+    assert code == 3 and "cannot run" in err
+
+
+def test_cli_check_usage_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, err = cli(
+        ["check", "--helm", str(tmp_path / "nope")], runner_for(PASS), capsys
+    )
+    assert code == 2 and "is not a file" in err
+    args = check_args(ROOT, tmp_path / "absent")
+    code, err = cli(args, runner_for(PASS), capsys)
+    assert code == 2 and "is not a directory" in err
+
+
+def test_cli_requires_a_command() -> None:
+    with pytest.raises(SystemExit):
+        tpt.main([])
+
+
+def test_finding_render() -> None:
+    assert tpt.Finding("TN001", "a", "b", "c").render() == "TN001 a b: c"
+
+
+def test_diff_covers_every_shape() -> None:
+    assert tpt._diff({"a": [1, 2]}, {"a": [1, 3], "b": 1}) == [
+        "a[1]: expected 2, got 3",
+        "b: expected None, got 1",
+    ]
+    assert tpt._diff([1], [1, 2]) == [
+        ". : expected [1], got [1, 2]".replace(". :", ".:")
+    ]
+    assert tpt._diff("a", "a") == []
+    assert tpt._differs({"a": 1}, {"a": 1}) == ""
+
+
+# ------------------------------------------------- detectors on odd render shapes
+
+
+def odd(name: str, spec: Any) -> dict[str, Any]:
+    return {"kind": "NetworkPolicy", "metadata": {"name": name}, "spec": spec}
+
+
+def test_detectors_ignore_malformed_shapes_and_leave_them_to_the_family_rule() -> None:
+    weird = [
+        odd("p", None),
+        odd("p", {"egress": "x", "ingress": [None, {"from": [1]}]}),
+        odd("p", {"egress": [{"to": [{"ipBlock": "x", "podSelector": {}}]}]}),
+        odd(
+            "p",
+            {"egress": [{"to": [{"ipBlock": {"cidr": "10.0.0.0/8", "except": 5}}]}]},
+        ),
+        odd("p", {"ingress": [{"from": [{"namespaceSelector": "x"}], "ports": "x"}]}),
+        odd("p", {"egress": [{"to": [{"namespaceSelector": {"matchLabels": "x"}}]}]}),
+    ]
+    for item in weird:
+        found = tpt._policy_findings("allow-x", item, {}, "prod", [])
+        assert [rule for rule, _message in found] == ["TN004"]
+
+
+def test_family_rules_and_missing_rules() -> None:
+    assert tpt._family_rule("default-deny") == "TN004"
+    assert tpt._family_rule("allow-dns") == "TN004"
+    assert tpt._family_rule("ingress-edge") == "TN006"
+    assert tpt._family_rule("egress-kafka") == "TN007"
+    assert tpt._family_rule("surprise") == "TN005"
+    assert tpt._missing_rule(("Namespace", "", "x")) == "TN003"
+    assert tpt._missing_rule(("NetworkPolicy", "x", "ingress-edge")) == "TN006"
+    assert tpt._missing_rule(("LimitRange", "x", "tenancy")) == "TN010"
+
+
+def test_external_class_rules_on_an_unusual_rule() -> None:
+    policy = odd(
+        "egress-external",
+        {"egress": [{"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["x"]}}]}]},
+    )
+    found = tpt._external_problems(policy, [])
+    assert len(found) == 2 and "only TCP 443 and 587" in found[0]
+    peerless = odd("egress-external", {"egress": [{"to": "x", "ports": []}]})
+    assert tpt._external_problems(peerless, []) == [
+        "external egress must allow only TCP 443 and 587"
+    ]
+    mixed = odd("egress-external", {"egress": [{"to": [1, {"podSelector": {}}]}]})
+    assert list(tpt._blocks(mixed["spec"]["egress"][0])) == []
+
+
+def test_ipblock_rules() -> None:
+    assert tpt._ipblock_problems({"cidr": "nonsense"}) == [
+        "ipBlock cidr is not a network"
+    ]
+    assert tpt._ipblock_problems({"cidr": "::/0"}) == ["an IPv6 ipBlock is not allowed"]
+    assert tpt._ipblock_problems({"cidr": "169.254.169.254/32"}) == [
+        "ipBlock 169.254.169.254/32 allows 169.254.0.0/16 without excepting it"
+    ]
+    broad = {"cidr": "0.0.0.0/0", "except": ["::/0", "bogus", "169.254.0.0/16"]}
+    assert tpt._ipblock_problems(broad) == []
+    assert tpt._ipblock_problems({"cidr": "10.0.0.0/8"}) == []
+
+
+def test_selectors_are_found_anywhere() -> None:
+    doc = {
+        "a": [{"namespaceSelector": {"matchLabels": {}}}, {"namespaceSelector": 3}],
+        "b": {"c": {"namespaceSelector": {"x": 1}}},
+    }
+    assert list(tpt._selectors(doc)) == [{"matchLabels": {}}, {"x": 1}]
+
+
+# ------------------------------------------- projects, ApplicationSet, T25, T26, T30
+
+
+def test_synthetic_tenancy_tree_passes_both_validators(tenancy: Path) -> None:
+    texts = {**PASS}
+    assert run_rules(tenancy, texts) == []
+    assert pt.run_check(tenancy) == []
+
+
+def test_t30_projects_write_is_idempotent_and_passes_the_rules(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
+    capsys.readouterr()
+    assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
+    first = capsys.readouterr().out
+    assert "wrote platform/projects/probe-svc-test-kafka.yaml" in first
+    snapshot = {
+        path.name: path.read_bytes() for path in (site / "platform/projects").iterdir()
+    }
+    assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
+    assert capsys.readouterr().out == ""
+    assert snapshot == {
+        path.name: path.read_bytes() for path in (site / "platform/projects").iterdir()
+    }
+    assert run_rules(site) == []
+    assert pt.run_check(site) == []
+    resources = load(site, "platform/projects/kustomization.yaml")["resources"]
+    assert resources[:3] == [
+        "platform-root.yaml",
+        "addon-argocd.yaml",
+        "platform-tenancy.yaml",
+    ]
+    assert resources[3:] == [
+        "probe-svc.yaml",
+        "probe-svc-test.yaml",
+        "probe-svc-kafka.yaml",
+        "probe-svc-test-kafka.yaml",
+        "website.yaml",
+        "website-test.yaml",
+    ]
+
+
+def test_repository_projects_are_what_the_generator_writes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert tpt.main(["projects", "--root", str(ROOT)]) == 0
+    out = capsys.readouterr().out
+    assert out.count("# --- platform/projects/") == 4
+    assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
+    kustomization = load(ROOT, "platform/projects/kustomization.yaml")
+    assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
+    assert tpt.generated_files(
+        ROOT,
+        [
+            tpt.Tenant(
+                "website",
+                "x",
+                load(ROOT, "platform/tenancy/tenants/website.yaml")["tenant"],
+            )
+        ],
+    ) == {
+        rel: (ROOT / rel).read_text(encoding="utf-8")
+        for rel in (
+            "platform/projects/website.yaml",
+            "platform/projects/website-test.yaml",
+            "platform/projects/platform-tenancy.yaml",
+            "platform/projects/kustomization.yaml",
+        )
+    }
+
+
+def test_projects_refuses_an_invalid_catalog_and_missing_values(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.copy(CATALOG_FAIL / "kafka.yaml", site / "platform/tenancy/tenants")
+    before = (site / "platform/projects/website.yaml").read_bytes()
+    assert tpt.main(["projects", "--write", "--root", str(site)]) == 1
+    assert "TN001 platform/tenancy/tenants/kafka.yaml" in capsys.readouterr().err
+    assert (site / "platform/projects/website.yaml").read_bytes() == before
+    (site / "platform/tenancy/values.yaml").unlink()
+    assert tpt.main(["projects", "--root", str(site)]) == 1
+    assert "values.yaml : file is missing" in capsys.readouterr().err
+
+
+def test_projects_handles_a_kustomization_without_resources(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(site, "platform/projects/kustomization.yaml", {"resources": "x"})
+    assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
+    resources = load(site, "platform/projects/kustomization.yaml")["resources"]
+    assert resources[0] == "platform-tenancy.yaml"
+
+
+def project_cases() -> list[tuple[str, Any, str, str]]:
+    """Mutations of tenant projects: (id, change, project file, expected rule)."""
+
+    def extra_destination(doc: Any) -> None:
+        doc["spec"]["destinations"].append(
+            {"server": "https://kubernetes.default.svc", "namespace": "kube-system"}
+        )
+
+    def cluster_kind(doc: Any) -> None:
+        doc["spec"]["clusterResourceWhitelist"] = [
+            {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"}
+        ]
+
+    def namespace_kind(doc: Any) -> None:
+        doc["spec"]["clusterResourceWhitelist"] = [{"group": "", "kind": "Namespace"}]
+
+    def drop_blacklist(doc: Any) -> None:
+        doc["spec"]["namespaceResourceBlacklist"].pop()
+
+    def wildcard(doc: Any) -> None:
+        doc["spec"]["destinations"][0]["namespace"] = "*"
+
+    def fourth_kind(doc: Any) -> None:
+        doc["spec"]["namespaceResourceWhitelist"].append(
+            {"group": "apps", "kind": "Deployment"}
+        )
+
+    def other_source(doc: Any) -> None:
+        doc["spec"]["sourceRepos"] = ["oci://ghcr.io/other/charts/website"]
+
+    def description(doc: Any) -> None:
+        doc["spec"]["description"] = "changed"
+
+    return [
+        ("extra-destination", extra_destination, "website-test", "TN011"),
+        ("cluster-kind", cluster_kind, "website", "TN011"),
+        ("namespace-kind", namespace_kind, "website", "TN011"),
+        ("blacklist", drop_blacklist, "website", "TN011"),
+        ("wildcard", wildcard, "website", "TN011"),
+        ("kafka-fourth-kind", fourth_kind, "probe-svc-test-kafka", "TN011"),
+        ("source", other_source, "probe-svc", "TN011"),
+        ("description", description, "probe-svc-kafka", "TN011"),
+    ]
+
+
+@pytest.mark.parametrize("case", project_cases(), ids=lambda case: case[0])
+def test_t25_tenant_project_mutations(tenancy: Path, case: Any) -> None:
+    _name, change, project, rule = case
+    edit(tenancy, f"platform/projects/{project}.yaml", change)
+    found = run_rules(tenancy)
+    assert found and {item.split()[0] for item in found} == {rule}, found
+    assert all(f"platform/projects/{project}.yaml" in item for item in found)
+    assert {item.rule for item in pt.run_check(tenancy)} == (
+        {"PT008"} if _name in {"namespace-kind", "wildcard"} else set()
+    )
+
+
+def test_t25_platform_tenancy_mutations(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/projects/platform-tenancy.yaml",
+        lambda d: d["spec"]["namespaceResourceWhitelist"].append(
+            {"group": "apps", "kind": "Deployment"}
+        ),
+    )
+    found = run_rules(tenancy)
+    assert [item.split()[0] for item in found] == ["TN012"]
+    assert "spec.namespaceResourceWhitelist: expected [" in found[0]
+    assert found[0].endswith("...")
+    edit(
+        tenancy,
+        "platform/projects/platform-tenancy.yaml",
+        lambda d: d["spec"].update(destinations=d["spec"]["destinations"][:-1]),
+    )
+    assert [item.split()[0] for item in run_rules(tenancy)] == ["TN012"]
+
+
+def test_tn012_missing_project_and_tn011_missing_and_extra(tenancy: Path) -> None:
+    (tenancy / "platform/projects/platform-tenancy.yaml").unlink()
+    (tenancy / "platform/projects/probe-svc.yaml").unlink()
+    extra = load(tenancy, "platform/projects/website.yaml")
+    extra["metadata"]["name"] = "website-kafka"
+    write(tenancy, "platform/projects/website-kafka.yaml", extra)
+    write(tenancy, "platform/projects/notes.yaml", "- not a project\n")
+    write(tenancy, "platform/projects/broken.yaml", "a: [unclosed\n")
+    found = run_rules(tenancy)
+    assert TN012_MISSING in found
+    assert (
+        "TN011 platform/projects probe-svc: tenant project probe-svc is missing"
+        in found
+    )
+    assert (
+        "TN011 platform/projects/website-kafka.yaml metadata.name: "
+        "website-kafka is not a catalog tenant project"
+    ) in found
+    assert any(item.startswith("TN014 platform/projects/broken.yaml") for item in found)
+
+
+def test_tn011_unlisted_file_and_missing_kustomization(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/projects/kustomization.yaml",
+        lambda d: d["resources"].remove("website.yaml"),
+    )
+    assert run_rules(tenancy) == [
+        "TN011 platform/projects/website.yaml : "
+        "project file is not listed in the kustomization"
+    ]
+    (tenancy / "platform/projects/kustomization.yaml").unlink()
+    assert sum(item.startswith("TN011") for item in run_rules(tenancy)) == 10
+    write(tenancy, "platform/projects/kustomization.yaml", {"resources": "x"})
+    assert sum(item.startswith("TN011") for item in run_rules(tenancy)) == 10
+
+
+def test_tn011_and_tn012_without_any_project_directory(tmp_path: Path) -> None:
+    root = tmp_path / "bare"
+    root.mkdir()
+    found = [item.render() for item in tpt.run_check(root, render_for(PASS))]
+    assert TN012_MISSING in found
+    assert (
+        "TN013 platform/applicationsets tenancy: ApplicationSet tenancy is missing"
+        in found
+    )
+    assert {item.split()[0] for item in found} == {"TN002", "TN012", "TN013"}
+
+
+def appset_cases() -> list[tuple[str, Any]]:
+    return [
+        (
+            "path",
+            lambda d: d["spec"]["template"]["spec"]["source"].update(path="platform"),
+        ),
+        (
+            "value-file",
+            lambda d: d["spec"]["template"]["spec"]["source"]["helm"][
+                "valueFiles"
+            ].append("extra.yaml"),
+        ),
+        ("template-patch", lambda d: d["spec"].update(templatePatch="spec: {}")),
+        ("project", lambda d: d["spec"]["template"]["spec"].update(project="default")),
+        (
+            "generator-revision",
+            lambda d: d["spec"]["generators"][0]["git"].update(revision="dev"),
+        ),
+        (
+            "preserve",
+            lambda d: d["spec"]["syncPolicy"].update(preserveResourcesOnDeletion=False),
+        ),
+        (
+            "generator-template",
+            lambda d: d["spec"]["generators"][0]["git"].update(template={}),
+        ),
+    ]
+
+
+@pytest.mark.parametrize("case", appset_cases(), ids=lambda case: case[0])
+def test_t26_appset_mutations_are_tn013(tenancy: Path, case: Any) -> None:
+    edit(tenancy, "platform/applicationsets/tenancy.yaml", case[1])
+    found = run_rules(tenancy)
+    assert [item.split()[0] for item in found] == ["TN013"], found
+    tree_rules = [item.rule for item in pt.run_check(tenancy)]
+    assert tree_rules == (["PT007"] if case[0] == "generator-revision" else [])
+
+
+def test_tn013_other_applicationset_named_differently_is_missing(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/applicationsets/tenancy.yaml",
+        lambda d: d["metadata"].update(name="renamed"),
+    )
+    assert run_rules(tenancy) == [
+        "TN013 platform/applicationsets tenancy: ApplicationSet tenancy is missing"
+    ]
+
+
+def test_expected_appset_equals_the_repository_file() -> None:
+    assert load(ROOT, "platform/applicationsets/tenancy.yaml") == tpt.expected_appset()
+
+
+def test_tenant_header_variants() -> None:
+    assert "Kafka provisioning" in tpt._tenant_header("web", "web-kafka", True)
+    assert "Service project" in tpt._tenant_header("web", "web", False)
+    assert tpt._header("website") == ""
+
+
+def test_write_files_only_touches_changed_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "a.txt").write_text("same", encoding="utf-8")
+    assert tpt._write_files(tmp_path, {"a.txt": "same", "b.txt": "new"}) == 1
+    assert capsys.readouterr().out == "wrote b.txt\n"
+    assert (tmp_path / "b.txt").read_text(encoding="utf-8") == "new"
