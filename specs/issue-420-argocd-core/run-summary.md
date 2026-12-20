@@ -15,7 +15,7 @@ Updated: 2026-12-20. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `
 - do-sdlc-issue: 1/5, finished PASSED.
 - do-sdlc-plan: 1/5, finished PASSED.
 - do-sdlc-implement: 1/5, finished PASSED.
-- do-sdlc-review: 1/5, finished PASSED (final review gate iteration 4 at d88a397), key `[issue-420,do-sdlc-review,caller,target-1,<no-environment>]`.
+- do-sdlc-review: 1/5, finished PASSED (final review gate iteration 4 at d88a397; iteration 5 at b27e014 CONDITIONAL, findings fixed in 825f10b and 96babc8), key `[issue-420,do-sdlc-review,caller,target-1,<no-environment>]`.
 - do-sdlc-qa: 1/5, finished PASSED at 39aa43a; re-run PASS at 7cba69d (same reservation history, see below).
 
 ## Plan artifacts (sha256)
@@ -71,8 +71,11 @@ Iterations are recorded below: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) ve
 | 2 | f4b27f6 | not run: the code-review FAIL made the head stale before QA finished (QA at f4b27f6 stopped) | FAIL: 1 important (teardown could `killpg` the group of a reaped, possibly reused daemon pid) | 7cba69d |
 | 3 | 7cba69d | CONDITIONAL: no failing requirement; G3-1 Low evidence gap (CI run for the head not inspectable), G3-2 run-summary rows, G3-3 Info QA transcription, G3-4 Low FR-9 flag wording | PASS: 0 findings | G3-1 CI evidence saved to the QA evidence dir; G3-2/G3-4 in d88a397; G3-3 evidence.md corrected |
 | 4 | d88a397 | PASS (no failures, no evidence gaps; G4-1/G4-2 Info: record the 7cba69d QA and current-head CI here) | PASS: 0 findings | G4-1/G4-2 recorded below |
+| 5 | b27e014 | CONDITIONAL: no failing requirement; G5-1 Low (e2e boundary wording in `docs/platform-tree.md` and `architecture.md`), G5-2 Medium (no runtime evidence at the head yet), G5-3 Low (dry-run fails when the CRDs outlive namespace `argocd`) | PASS: 0 findings | G5-1/G5-3 in 825f10b; G5-2 by CI at 96babc8 (below) |
 
-Gate passed at iteration 4. `git diff --stat 7cba69d d88a397`: only `specs/issue-420-argocd-core/prd.md` (1 line) and `run-summary.md` (3 lines) changed, so the QA run at 7cba69d covers all code, manifests, tests and workflows at d88a397.
+Gate passed at iteration 4. Iteration 5 was needed because the CodeRabbit review of e94a355 (rate-limited until then) led to code fixes in b27e014. It is the last allowed iteration. Its FR/NFR verdict was CONDITIONAL; every finding was then fixed or evidenced (825f10b, 96babc8, CI below), but no sixth independent pass is allowed, so a final FR/NFR PASS on 96babc8 is an owner item. 96babc8 only moves the PT009 per-image check into `_image_problem` (xenon rank fix, same messages).
+
+Earlier note: `git diff --stat 7cba69d d88a397`: only `specs/issue-420-argocd-core/prd.md` (1 line) and `run-summary.md` (3 lines) changed, so the QA run at 7cba69d covers all code, manifests, tests and workflows at d88a397.
 
 ### QA re-run at 7cba69d (devops-sdlc:qa-infrastructure-tester, PASS, T1-T13)
 
@@ -98,10 +101,19 @@ Both e2e logs show `source HEAD 7cba69d… (clean)`, root and argocd Synced/Heal
 
 All 32 PR checks pass (`ci-pr-checks-d88a397.txt`, sha256 `f85504ac4d9147abc99388adff78d3c1982206c9d8b580adcda4c5a394d44dbc`). Platform CI run 50562662057 (`ci-platform-run-d88a397.json`, sha256 `565fb16df78093de216738a17b76afe3baf1fff19484f58c17ab68aaafb894b9`): e2e k3d 5m46s, e2e kind 5m59s, Platform tree checks success.
 
+### CI at 96babc8
+
+All 32 PR checks pass; CodeRabbit shows `skipping` (`ci-pr-checks-96babc8.txt`, sha256 `d1a57acbf713cacf3f9fc984c063f8e1b15bd50c3759c4fd6eb0e9a192d20f2f`). Platform CI run 50587289781 (`ci-platform-run-96babc8.json`, sha256 `6f4afbc372b077a40b053c66b1fadfeccc0b168bc99553899a868a1f33c6d59f`): e2e k3d 5m10s, e2e kind 4m07s, Platform tree checks success. Both e2e logs show `bootstrap run 2 changed nothing (8 objects compared)` with the post-run-2 reconciliation boundary, and all four negative cases rejected with their expected messages. Locally at 96babc8: `make test-platform-tree` 334 passed at 100% coverage, `make test-maintainability` exit 0, `make test-platform-versions` exit 0, ruff clean.
+
+### CodeRabbit (review 6428531420 on e94a355)
+
+Five inline findings and four summary findings were fixed in b27e014 (PT011 exact git keys, PT009 missing images, per-CRD preflight, empty tool mappings, docs hand-over and first-boot wait, FR-10 pipe, post-run-2 boundary). CodeRabbit verified each fix and resolved all five threads. It then reported the Maintainability failure, which 96babc8 fixed. Revision agreement during the first sync is deferred to S1.8.
+
 ### Decisions and owner items
 
-- `bootstrap` skips the server-side dry-run when the Argo CD CRDs are absent (first boot): nothing can conflict yet.
+- `bootstrap` dry-runs the AppProjects when their CRD exists and the root Application when its CRD exists; it skips both when namespace `argocd` is absent or neither CRD exists, since nothing can conflict yet.
 - `platform/` gets no deployment stack in `deployment_scopes.py`; CODEOWNERS and `GOVERNANCE_PATH_GLOBS` cover it.
 - Owner item: the `Infrastructure Promotion Scope` workflow (`pull_request_target`) ends in `startup_failure` on every head; it is not a PR check and needs the `governance-evidence` environment and its GitHub App key, which agents may not change.
+- Owner item: final review gate iteration 5 (the last allowed) returned FR/NFR CONDITIONAL; all its findings are fixed or evidenced at 96babc8, but there is no sixth independent pass.
 
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
