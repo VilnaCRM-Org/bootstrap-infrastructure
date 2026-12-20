@@ -75,7 +75,7 @@ app.kubernetes.io/name: <name>
 app.kubernetes.io/instance: <.Release.Name>
 app.kubernetes.io/managed-by: <.Release.Service>
 app.kubernetes.io/part-of: vilnacrm
-helm.sh/chart: <.Chart.Name>-<.Chart.Version with + replaced by _>
+helm.sh/chart: <.Chart.Name>-<.Chart.Version with + replaced by _>, cut to 63 characters, trailing -._ removed
 # plus commonLabels (cannot override the keys above)
 ```
 
@@ -83,8 +83,9 @@ helm.sh/chart: <.Chart.Name>-<.Chart.Version with + replaced by _>
 consumer's context. `selectorLabels` is name plus instance.
 
 ServiceAccount: `metadata.name: <name>`, `metadata.namespace:
-{{ .Release.Namespace }}`, labels, optional annotations,
-`automountServiceAccountToken: false`.
+{{ .Release.Namespace }}` (both quoted), labels, optional annotations,
+`automountServiceAccountToken: false`. A null `serviceAccount` means the
+defaults. Name and instance label values are quoted.
 
 ## 4. Tool pins and installation
 
@@ -138,7 +139,9 @@ Helm finds the plugin through `HELM_PLUGINS=<out>/tools/helm-plugins`; no
 
 CLI: `ci --repo-root . --output-dir .artifacts/platform-library-chart`. Tools
 are always installed fresh and verified; there is no reuse flag. Steps, each producing findings
-(`LC0nn <file>: <message>`) instead of stopping early, except tool errors:
+(`LC0nn <file>: <message>`) instead of stopping early, except tool errors,
+which stop the run and print `error: LC0nn <path>: <message>` (exit 3, or 2
+for usage errors):
 
 | Code | Step |
 | --- | --- |

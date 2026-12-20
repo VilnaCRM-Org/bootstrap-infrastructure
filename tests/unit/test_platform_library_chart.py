@@ -807,12 +807,12 @@ def test_output_directory_that_is_a_file_is_exit_3(
     assert "cannot create output directory" in capsys.readouterr().err
 
 
-def test_render_step_error_names_the_output_relative_path(
+def test_render_step_error_names_the_real_render_directory(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
-    """LC007 errors must not name the default output directory."""
+    """LC007 errors name the real render directory under --output-dir."""
     runner = FakeRunner()
     runner.when(lambda argv: "kubeconform" in argv[0], FileNotFoundError("gone"))
     code, out = run(repo, runner)
     assert code == 3
-    assert report_of(out)["error"].startswith("LC007 <output-dir>/render: ")
+    assert report_of(out)["error"].startswith(f"LC007 {out / 'render'}: ")

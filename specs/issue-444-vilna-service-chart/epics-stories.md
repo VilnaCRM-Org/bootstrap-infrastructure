@@ -84,7 +84,7 @@ order on this branch; an independent Opus reviewer checks the result.
 
 | Requirement | Stories | Tests |
 | --- | --- | --- |
-| AC1, S71-FR1 to FR8 | B | T1, T7 to T11, B1, B3 |
+| AC1, S71-FR1 to FR8 | B | T1, T7 to T11, T18, B1, B3 |
 | AC2, S71-FR3, FR4, FR9 | B, C | T2 to T6, T17, T13, B2 |
 | S71-FR10, FR12, NFR2, NFR4, NFR5, NFR7 | C | T10 to T13, T15, C1 to C4 |
 | S71-FR11, NFR1 | A | T14, A1 to A5 |

@@ -41,6 +41,12 @@ Root and nested objects use `additionalProperties: false`. A typo such as
 The exact patterns live in `values.schema.json`. A key that a template uses must
 exist in the schema.
 
+A null `serviceAccount` means the defaults. The ServiceAccount name, namespace
+and the name and instance label values render as quoted strings, so a name such
+as `true` stays a string. The `helm.sh/chart` label is `<chart>-<version>` with
+`+` replaced by `_`, cut to 63 characters, with every trailing `-`, `.` or `_`
+removed.
+
 ## Write a thin service chart
 
 `Chart.yaml`:
@@ -163,7 +169,10 @@ on pushes to `main`. It uploads `report.json` as an artifact.
 ### Rules
 
 Each finding prints one line: `LC0nn <file>: <message>`. The helper keeps going
-after a finding, except when a tool fails.
+after a finding, except when a tool fails. A tool, usage or file-system error
+stops the run and prints `error: LC0nn <path>: <message>`, naming the active
+check and its source path (for LC007, the real `render/` directory under
+`--output-dir`). It exits 3, or 2 for a usage error.
 
 | Rule | Check |
 | --- | --- |

@@ -97,6 +97,10 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Head c274389: CI 31 pass. QA re-run PASS: make start, test-library-chart (LC001-LC009 all 0), AC1, AC2 (8/8 name the key), helm unittest 25/25, helm lint --strict, test-unit 6806 passed with 100% coverage, test-quality, test-platform-versions, test-repo-hygiene, test-dispatch-guards. Evidence: /tmp/claude-1000/s/014428635874/scratchpad/qa-c274389/.
 - Code review (high): 1 nit. The LC007 tool-error label named the default output directory even with a custom `--output-dir`. Fixed in the next commit: the label is now `<output-dir>/render`, covered by a unit test.
 
+- FR/NFR reviewer at d14a59f: FAIL. FRN-13 (P2, no runtime evidence at d14a59f), FRN-14 (P4, FR6/FR7 and architecture.md silent on label truncation, null serviceAccount and quoting; four helm-unittest cases untagged), FRN-15 (P4, `error:` line format undocumented; LC007 error named a placeholder). FRN-3 deferral still accepted.
+- Fixed in the next commit: FR6/FR7, architecture.md and the docs now state the truncation, null-serviceAccount and quoting rules; new T18 tags the four cases and is in the traceability table; LC007 errors name the real `<output-dir>/render` path (unit test asserts it); the docs and architecture document the `error: LC0nn <path>: <message>` line. FRN-13 is closed by CI and QA on the new head.
+- Gate budget: iteration 5 was the last of the 5 allowed. Decision (owner directive, recommended option): apply the fixes, then run one verification-only re-check of FRN-13 to FRN-15 on the new head instead of a sixth iteration, and record the result below.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit never produced a review: its fair-usage limit was reached on 2026-12-17 and two later `@coderabbitai full review` requests got no review. Recorded as an owner item; the independent Opus FR/NFR review and the code-review skill stand in as the review gate.
 - FRN-3 (T8 selectorLabels subset) is deferred to S7.2, accepted by the FR/NFR reviewer.

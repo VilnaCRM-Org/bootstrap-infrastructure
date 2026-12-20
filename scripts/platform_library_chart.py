@@ -331,7 +331,6 @@ CHECK_FILES = {
     "LC004": CONSUMER,
     "LC005": f"{CONSUMER}/templates",
     "LC006": f"{CONSUMER}/values/valid",
-    "LC007": "<output-dir>/render",
     "LC008": f"{CONSUMER}/values/invalid",
     "LC009": CONSUMER,
 }
@@ -339,10 +338,11 @@ CHECK_FILES = {
 
 def _run_steps(ctx: Context, report: Report) -> None:
     where = ""
+    files = {**CHECK_FILES, "LC007": str(ctx.render)}
     try:
         _validate_root(ctx.root)
         for code, step in STEPS:
-            where = f"{code} {CHECK_FILES[code]}: "
+            where = f"{code} {files[code]}: "
             report.add(code, step(ctx))
     except pv.ToolError as exc:
         report.error = _safe(where + str(exc))
