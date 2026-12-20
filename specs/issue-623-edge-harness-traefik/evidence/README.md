@@ -1,7 +1,7 @@
 # Evidence: k3d Traefik edge spike (S26.1, #623)
 
-Source: GitHub Actions run https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50564475695
-(workflow `Edge Spike (k3d)`, artifact `edge-spike-report`), clean tree, head `8ec026cdec9c176f2d7fccc1c74279d342683adb`.
+Source: GitHub Actions run https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50611676866
+(workflow `Edge Spike (k3d)`, artifact `edge-spike-report`), clean tree, head `2766bffde8aeae8abdc53c4a5cf7484e0b4cf24f`.
 Edge verdict: **pass** (blocking criteria H2, H3, H4, H5a, H6, H9 all PASS).
 
 | ID | Status | Criterion |

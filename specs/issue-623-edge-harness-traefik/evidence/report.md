@@ -1,24 +1,24 @@
 # k3d edge harness report (S26.1)
 
-**Edge verdict: pass** (blocking criteria only; fail > inconclusive > pass)
+**Edge verdict: pass** (blocking criteria and H1; fail > inconclusive > pass)
 
 | ID | Blocking | Status | Evidence | Findings | Informs |
 | --- | --- | --- | --- | --- | --- |
 | H1 | no | PASS | helm: v4.3.3+gcd79a89<br>k3d: v5.9.0<br>k3d_sha256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0<br>kubectl: v1.32.13<br>gateway: ResolvedRefs=True (ResolvedRefs)<br>gateway: Accepted=True (Accepted)<br>gateway: Programmed=True (Programmed)<br>http: Accepted=True (Accepted)<br>http: ResolvedRefs=True (ResolvedRefs)<br>http: Programmed=True (Programmed)<br>https: Accepted=True (Accepted)<br>https: ResolvedRefs=True (ResolvedRefs)<br>https: Programmed=True (Programmed)<br>tls-passthrough: Accepted=True (Accepted)<br>tls-passthrough: ResolvedRefs=True (ResolvedRefs)<br>tls-passthrough: Programmed=True (Programmed)<br>cleanup: cluster deleted | - | all |
-| H2 | yes | PASS | weight 25: PASS (v2=50 of 200, accepted 32..68; settled after 5.0s)<br>weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)<br>weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 3.5s)<br>after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 0.8s)<br>abort: PASS (v2=200 of 200; v3=0 after abort; settled after 3.5s) | - | S26.5 weights; S19.6 rollback |
+| H2 | yes | PASS | weight 25: PASS (v2=49 of 200, accepted 32..68; settled after 5.0s)<br>weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)<br>weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 4.5s)<br>after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.2s)<br>abort: PASS (v2=200 of 200; v3=0 after abort; settled after 1.3s) | - | S26.5 weights; S19.6 rollback |
 | H3 | yes | PASS | IPv4: PASS (CF-Connecting-IP unchanged)<br>IPv6: PASS (CF-Connecting-IP unchanged)<br>absent: PASS (no CF-Connecting-IP, no Forwarded)<br>not an IP: PASS (CF-Connecting-IP unchanged)<br>comma list: PASS (CF-Connecting-IP unchanged) | edge does not validate CF-Connecting-IP; Cloudflare guarantees a single IP | S3.1, S16.5 |
 | H4 | yes | PASS | forged with CF-Connecting-IP: PASS (CF-Connecting-IP unchanged)<br>forged without CF-Connecting-IP: PASS (no CF-Connecting-IP, no Forwarded)<br>forged alias headers: PASS (every alias header arrived in the direct control)<br>forged CF-Connecting-IP from other: PASS (refused: exit 7)<br>forged after canary: PASS (CF-Connecting-IP unchanged) | - | S3.1, S16.5 |
 | H5a | yes | PASS | H5a: PASS (other to edge blocked; pre-policy other to edge HTTP 200; own-namespace control HTTP 200; post-policy other to edge refused: exit 7; cloudflared to edge HTTP 200)<br>k3s embedded NetworkPolicy controller enabled (no --disable-network-policy) | - | S3.1 NetworkPolicy |
 | H5b | no | FINDING | H5b: FINDING (forged CF-Connecting-IP reached the backend) | NetworkPolicy is the only trust boundary | S16.5 |
-| H6 | yes | PASS | warm-up: PASS (HTTP 200 after 0.4s)<br>apex: PASS (HTTP 200)<br>www: PASS (HTTP 200)<br>hashed asset: PASS (HTTP 200)<br>missing asset: PASS (HTTP 404)<br>unknown host: PASS (HTTP 404)<br>host with port: PASS (HTTP 200)<br>HEAD: PASS (HTTP 200)<br>allowedRoutes: PASS (accepted=False hijacked=0 errors=0 website=20 of 20)<br>website weight 25: PASS (v2=49 of 200, accepted 32..68; settled after 5.0s)<br>website weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)<br>website weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 3.4s)<br>website after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 0.9s) | - | S3.10, S19.5, S19.6 |
-| H7a | no | FINDING | proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\nContent-Length: 455\nContent-Type: application/json\nDate: Sun, 20 Dec 2026 01:32:20 GMT\nConnection: close\n\n{"hostname":"apps-6567b6b7d7-4j5dh","ip":["127.0.0.1","::1","10.42.0.17","fe80')<br>strict without header: FINDING (HTTP 200)<br>untrusted source: PASS (backend saw x-real-ip '10.42.0.11'; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\nContent-Length: 451\nContent-Type: application/json\nDate: Sun, 20 Dec 2026 01:32:24 GMT\nConnection: close\n\n{"hostname":"apps-6567b6b7d7-4j5dh","ip":["127.0.0.1","::1","10.42.0.17","fe80') | no strict PROXY mode: a trusted source may omit the header | S4.10, S16.5 |
+| H6 | yes | PASS | warm-up: PASS (HTTP 200 after 4.4s)<br>apex: PASS (HTTP 200)<br>www: PASS (HTTP 200)<br>hashed asset: PASS (HTTP 200)<br>missing asset: PASS (HTTP 404)<br>unknown host: PASS (HTTP 404)<br>host with port: PASS (HTTP 200)<br>HEAD: PASS (HTTP 200)<br>allowedRoutes: PASS (accepted=False hijacked=0 errors=0 website=20 of 20)<br>website weight 25: PASS (v2=50 of 200, accepted 32..68; settled after 5.0s)<br>website weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)<br>website weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 4.4s)<br>website after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.3s) | - | S3.10, S19.5, S19.6 |
+| H7a | no | FINDING | proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\nContent-Length: 457\nContent-Type: application/json\nDate: Sun, 20 Dec 2026 10:18:37 GMT\nConnection: close\n\n{"hostname":"apps-6567b6b7d7-dz2tz","ip":["127.0.0.1","::1","10.42.0.18","fe80')<br>strict without header: FINDING (HTTP 200)<br>untrusted source: PASS (backend saw x-real-ip '10.42.0.11'; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\nContent-Length: 453\nContent-Type: application/json\nDate: Sun, 20 Dec 2026 10:18:42 GMT\nConnection: close\n\n{"hostname":"apps-6567b6b7d7-dz2tz","ip":["127.0.0.1","::1","10.42.0.18","fe80') | no strict PROXY mode: a trusted source may omit the header | S4.10, S16.5 |
 | H7b | no | N/A | upstream PROXY v2: N/A (not available through the Gateway API path: the HTTP ServersTransport has no proxyProtocol; TCP PROXY needs IngressRouteTCP and ServersTransportTCP) | - | S16.5 |
 | H7c | no | FINDING | matching SNI: PASS (backend certificate edge-spike-tls-backend)<br>unknown SNI: FINDING (certificate organisation ''; unknown SNI answered with a non-backend certificate) | unknown SNI answered with a non-backend certificate | S16.6 |
 | H8 | no | PASS | report.json and report.md written | - | S26.5 |
 | H9 | yes | PASS | ClusterIP: PASS (closed: refused: exit 7, refused: exit 7; control: HTTP 200, TLS handshake ok)<br>ClusterIP state: Service ClusterIP externalTrafficPolicy none, svclb 0/0 ready, edge rollout complete, 0 pending edge pods, hostPorts none<br>control state: Service LoadBalancer externalTrafficPolicy Cluster, svclb 1/1 ready, edge rollout complete, 0 pending edge pods, hostPorts none | - | S4.10, S3.1 |
 | H10 | no | PASS | hostPort: PASS (HTTP 200, TLS handshake ok; Service ClusterIP externalTrafficPolicy none, svclb 0/0 ready, edge rollout complete, 0 pending edge pods, hostPorts 80,443)<br>ServiceLB externalTrafficPolicy Local: PASS (HTTP 200, TLS handshake ok; Service LoadBalancer externalTrafficPolicy Local, svclb 1/1 ready, edge rollout complete, 0 pending edge pods, hostPorts none) | - | S4.10 |
 | H11 | no | PASS | replicas/pdb: PASS (replicas=2 minAvailable=1)<br>rolling restart: PASS (0 of 300 failed)<br>spread: NOT_TESTED (one node; spread not tested) | - | S3.1, S19.6 |
-| H12 | no | FINDING | rotation: PASS (before 4198b7c43ee81bc1 after 96bb47aa7e1497bb)<br>malformed: FINDING (listener drops invalid certificate; previous certificate not kept: served b08ab79611e0adaa; after malformed: TLS handshake ok, fingerprint b08ab79611e0adaa; https listener: ResolvedRefs=False (InvalidCertificateRef), Programmed=False (Invalid))<br>hostname: PASS (certificate SAN covers www.edge-spike.test) | listener drops invalid certificate; previous certificate not kept | S16.6, S3.2 |
+| H12 | no | FINDING | rotation: PASS (before 58749702cca0b567 after fa3fe0cc1f2ec3e0)<br>malformed: FINDING (listener drops invalid certificate; previous certificate not kept: served 079ff84671b0f14c; after malformed: TLS handshake ok, fingerprint 079ff84671b0f14c; https listener: ResolvedRefs=False (InvalidCertificateRef), Programmed=False (Invalid))<br>hostname: PASS (certificate SAN covers www.edge-spike.test) | listener drops invalid certificate; previous certificate not kept | S16.6, S3.2 |
 | H13 | no | PASS | H13: PASS (direct probe blocked; pre-policy other to backend HTTP 200; post-policy other to backend refused: exit 7; cloudflared to edge HTTP 200) | - | S16.5 |
 
 ## Limits
@@ -30,11 +30,11 @@
 
 ## Run metadata
 
-- commit_sha: 8ec026cdec9c176f2d7fccc1c74279d342683adb
+- commit_sha: 2766bffde8aeae8abdc53c4a5cf7484e0b4cf24f
 - dirty: False
-- run_url: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50564475695
-- started_at: 2026-12-20T01:26:08+00:00
-- finished_at: 2026-12-20T01:33:34+00:00
+- run_url: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50611676866
+- started_at: 2026-12-20T10:10:42+00:00
+- finished_at: 2026-12-20T10:19:49+00:00
 
 ## Versions
 

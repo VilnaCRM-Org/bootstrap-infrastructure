@@ -161,8 +161,8 @@ informational and **not a required check**. The job:
 
 The workflow has `permissions: contents: read`, a 45 minute timeout and
 SHA-pinned actions. It uses no secrets, no AWS variables and no OIDC role. A
-live run against Traefik (T7) now exists: CI run 50564475695 at commit
-8ec026c produced an accepted, passing report. The committed evidence for that
+live run against Traefik (T7) now exists: CI run 50611676866 at commit
+2766bff produced an accepted, passing report. The committed evidence for that
 run is under `specs/issue-623-edge-harness-traefik/evidence/`.
 
 ## Reading the report
@@ -202,5 +202,5 @@ run is under `specs/issue-623-edge-harness-traefik/evidence/`.
   `Programmed=True`, and whether the alias case is demonstrable against the
   `whoami` echo backend. A live run (T7) now exists: read results from the
   accepted, committed report under
-  `specs/issue-623-edge-harness-traefik/evidence/` (CI run 50564475695 at
-  commit 8ec026c, edge verdict `pass`).
+  `specs/issue-623-edge-harness-traefik/evidence/` (CI run 50611676866 at
+  commit 2766bff, edge verdict `pass`).

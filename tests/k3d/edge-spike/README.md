@@ -218,8 +218,8 @@ references, not from a live cluster:
 
 Two earlier runs failed and led to fixes before the harness produced an
 accepted, passing report: CI run 50174516812 at commit 7c03ea8, and CI run
-50562168611 at commit e49e490. The accepted run is **CI run 50564475695 at
-commit 8ec026c** (edge verdict `pass`; see
+50562168611 at commit e49e490. The accepted run is **CI run 50611676866 at
+commit 2766bff** (edge verdict `pass`; see
 `specs/issue-623-edge-harness-traefik/evidence/`), and it confirmed the
 following items that were previously only inferred from source and API
 references:

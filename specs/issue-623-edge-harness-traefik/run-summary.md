@@ -35,7 +35,7 @@ The ledger count for implement is 5, so a new reservation is FAILED under the it
 
 ## CI and evidence
 
-- Head `8ec026c`: all 30 checks passed, CodeRabbit skipped. Edge Spike run 50564475695: verdict pass (H2, H3, H4, H5a, H6, H9 PASS). Recorded findings H5b, H7a, H7c, H12 are non-blocking. See `evidence/README.md`.
+- Head `2766bff`: all 33 checks passed, CodeRabbit skipped. Edge Spike run 50611676866 on this head: verdict pass, H1 PASS (all three listeners Accepted), blocking H2, H3, H4, H5a, H6, H9 PASS. The earlier accepted run 50564475695 on `8ec026c` gave the same results. Recorded findings H5b, H7a, H7c, H12 are non-blocking. See `evidence/README.md`.
 - The cloudflared tunnel is emulated in-cluster. No cloud account was used; nothing touched AWS.
 
 ## Owner items
@@ -53,3 +53,4 @@ The ledger count for implement is 5, so a new reservation is FAILED under the it
 - Fixed in the next commit: F1 (listener check in `drive`, tested), F2 (docs and README match the accepted evidence), all 4 nits (edge verdict requires H1 PASS, abort skipped when the canary drive is interrupted, Service/Deployment picked by release name, token match in `forged_leaks`).
 - Gap observations: G1 `git diff --stat 8ec026c 68f541a` shows only specs/ files changed (evidence, run-summary). G2 `git diff --stat origin/main...HEAD` on platform/, renovate.json, scripts/platform_versions.py, spikes/contabo-provider/, scripts/deployment_scopes.py and .github/workflows/ shows only the new `.github/workflows/k8s-edge-spike.yml`. G3 CI at 68f541a: 31 checks passed, 1 skipped (CodeRabbit). G4 CodeRabbit left 0 unresolved threads and reviewed 68f541a as COMMENTED; the owner replaced CodeRabbit approval with this gate. G5 branch protection is the owner's; the workflow comment and docs state the job is informational.
 
+Owner decision on the budget breach: continue with the recommended option; the extra sandbox runs are accepted and stay disclosed here (relayed by the coordinating session).
