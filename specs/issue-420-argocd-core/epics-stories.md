@@ -33,5 +33,5 @@ One epic, delivered as one PR. Stories are ordered; A and B can be built in para
 | AC | Story | Evidence |
 | --- | --- | --- |
 | AC1 root syncs, add-ons Healthy, §3.3 values | B, C | e2e k3d and kind logs; PT009 |
-| AC2 out-of-project Application rejected | C | e2e three negative cases incl. the real projects; T8, T13 |
+| AC2 out-of-project Application rejected | C | e2e four negative cases incl. the real projects; T8, T13 |
 | AC3 kind and k3d install in CI with sync status check | D | `platform-ci.yml` cluster jobs green |
