@@ -40,3 +40,10 @@
   code review high: 5 nits (partial-failure advice names, partly present
   pair skipped, WireGuard peer re-render docs, verify-escrow aborts on a
   stale bundle, check ENV default). All sent to one fix batch.
+- Iteration 2/5 on 9630a22 (fixes of iteration 1): fr-nfr-reviewer PASS
+  (static; runtime from CI), one non-blocking wording note ("must differ")
+  applied; code review high: no findings. Final gate PASS at iteration 2.
+- Deferred and owner-run (not claimed): live Cloudflare token grant review,
+  state-export scan, H1-H3 and custody dates, unseal and strict-scope checks
+  after S1.13, workflow-derived name test once #794 merges (F2), optional
+  environment hardening.

@@ -12,7 +12,7 @@ them. Owner: Kravalg. Issues: #385 (S1.4) and #390 (S1.9).
 Environment secrets live in the GitHub Environments `contabo-test` (stack
 `Pulumi.rehearsal.yaml`) and `contabo-prod` (stack `Pulumi.main.yaml`). No
 repository-level or organization-level secret may use an environment name, and
-every value differs per environment.
+every value must differ per environment (the generator makes fresh values per run; see Deferred).
 
 | Name | Scope and environments | Source | Consumer | Rotation |
 | --- | --- | --- | --- | --- |
