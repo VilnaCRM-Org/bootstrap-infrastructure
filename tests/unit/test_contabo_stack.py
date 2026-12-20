@@ -663,6 +663,59 @@ def test_check_duplicate_servers_counts_a_rehearsal_import_as_accounted() -> Non
     assert stack.check_duplicate_servers(preview, live, configs).ok
 
 
+def test_check_duplicate_servers_accounts_a_state_tracked_instance() -> None:
+    """Fix (issue 749, attempt 4): a server Pulumi state already tracks (a
+    ``same`` step) is accounted even with no declared importId, so a retry
+    after another create failed to order is not refused forever.
+    """
+    preview = {
+        "steps": [
+            _step("main-2", "same", newState={"type": INSTANCE_TYPE, "id": "5"}),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"instanceId": "5", "displayName": "main-2"},
+            {"instanceId": "1", "displayName": "benchmark"},
+            {"instanceId": "2", "displayName": "uk"},
+        ]
+    }
+    assert stack.check_duplicate_servers(preview, live, _configs("1", "2")).ok
+
+
+def test_check_duplicate_servers_ignores_unusable_state_tracking_steps() -> None:
+    """Branch coverage: a non-Instance step, an import step, and a step
+    whose state is not a mapping or carries no id, never count a live
+    instance as state-tracked; the unaccounted live id is still refused.
+    """
+    preview = {
+        "steps": [
+            {
+                "op": "same",
+                "urn": f"{URN}{FIREWALL_TYPE}::cluster-fw",
+                "newState": {"type": FIREWALL_TYPE, "id": "999"},
+            },
+            _step(
+                "main-1",
+                "import",
+                newState={"type": INSTANCE_TYPE, "id": "100200300"},
+            ),
+            {
+                "op": "update",
+                "urn": f"{URN}{INSTANCE_TYPE}::main-5",
+                "oldState": "not-a-mapping",
+                "newState": {"type": INSTANCE_TYPE},
+            },
+            _step("main-2", "create"),
+        ]
+    }
+    live = {"data": [{"instanceId": "999", "displayName": "untracked"}]}
+    result = stack.check_duplicate_servers(preview, live, _configs())
+    assert not result.ok
+    assert "live Contabo instance id(s) 999" in result.findings[0]
+
+
 def test_main_check_up_refuses_a_duplicate_create(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

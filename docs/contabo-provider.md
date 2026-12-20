@@ -268,7 +268,7 @@ on every `pulumi preview` and `pulumi up`.
   requested, so the approver sees what will be applied. `apply-guard`
   requires the previewed digest. `apply-run` re-verifies the encrypted
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
-  plan. Its GitHub token is mapped on the artifact download step only.
+  plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
   Apply concurrency never cancels a run in progress.
 - The `test` and `prod` GitHub Environments currently use a custom
   deployment branch policy that allows only `main`. Because

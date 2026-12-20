@@ -536,15 +536,46 @@ def _name_duplicate_findings(
     return findings
 
 
+def _state_tracked_ids(preview: object) -> frozenset[str]:
+    """Return Instance ids Pulumi state already tracks per the preview.
+
+    A protected Instance step whose op is neither ``create`` nor an import
+    op (for example ``same`` or ``update``) is a server Pulumi itself
+    already manages; its ``oldState.id``/``newState.id`` counts as
+    accounted even without a declared importId. A server missing from
+    state (lost or tampered) produces no such step, so it stays
+    unaccounted and the protection still applies to it.
+    """
+    ids: set[str] = set()
+    for step in guard.preview_steps(preview):
+        if not isinstance(step, Mapping):
+            continue
+        if guard.protected_kind(step) != "Instance":
+            continue
+        if step.get("op") == "create" or step.get("op") in IMPORT_OPS:
+            continue
+        for key in ("oldState", "newState"):
+            state = step.get(key)
+            if isinstance(state, Mapping) and state.get("id"):
+                ids.add(str(state["id"]))
+    return frozenset(ids)
+
+
 def _unaccounted_live_findings(
     creates: Sequence[Mapping[str, Any]],
     live_instances: Sequence[Mapping[str, Any]],
     configs: Mapping[str, guard.StackConfig],
+    preview: object,
 ) -> list[str]:
-    """Refuse every create unless each live instance id is a declared importId."""
+    """Refuse every create unless each live instance id is accounted for.
+
+    An id is accounted for either by a declared importId in a committed
+    stack file, or by already being tracked in Pulumi state (``_state_
+    tracked_ids``).
+    """
     if not creates:
         return []
-    accounted = _accounted_import_ids(configs)
+    accounted = _accounted_import_ids(configs) | _state_tracked_ids(preview)
     unaccounted = sorted(
         {
             str(item["instanceId"])
@@ -591,11 +622,13 @@ def check_duplicate_servers(
     duplicate. A live server that was renamed, or that ``discover`` cannot
     otherwise identify by name, would not match that check. So whenever the
     preview proposes any Instance ``create``, every live instance id must be
-    accounted for by a numeric ``importId`` declared in a committed stack
-    file (``configs``, both ``pulumi/clusters/Pulumi.main.yaml`` and
-    ``Pulumi.rehearsal.yaml``); an unaccounted live instance refuses every
-    create, naming the unaccounted id(s), so the operator restores state or
-    commits that server's id as ``importId`` before ordering anything. The
+    accounted for, either by a numeric ``importId`` declared in a committed
+    stack file (``configs``, both ``pulumi/clusters/Pulumi.main.yaml`` and
+    ``Pulumi.rehearsal.yaml``) or by already being tracked in Pulumi state
+    per the preview (a non-create, non-import Instance step for that id);
+    an unaccounted live instance refuses every create, naming the
+    unaccounted id(s), so the operator restores state or commits that
+    server's id as ``importId`` before ordering anything. The
     durable cap below also refuses any set of creates that would push
     live-plus-proposed instances over ``guard.MAX_NODES``, regardless of
     names or accounting.
@@ -613,7 +646,7 @@ def check_duplicate_servers(
     ]
     findings: list[str] = [
         *_name_duplicate_findings(creates, live),
-        *_unaccounted_live_findings(creates, live_instances, configs),
+        *_unaccounted_live_findings(creates, live_instances, configs, preview),
         *_cap_finding(live_instances, creates),
     ]
     return guard.GuardResult("duplicate-create", tuple(findings))
