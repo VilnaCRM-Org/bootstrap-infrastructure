@@ -195,3 +195,7 @@ Rekor log, so the local smoke wrote entries for throwaway keys and a fixture dig
 - Signing in a second job: the job-local registry is gone by then.
 - Running a Python helper from this repository inside the reusable workflow: no
   trusted ref to check it out at (S6.1 D2).
+
+### F9 update (CI, review round 3)
+
+The text recorded above came from a legacy (non-bundle) signature on the trivy image. Our own signatures are Sigstore bundles, and cosign 3.1.6 verifying them prints (PR CI, run 50627854630): `failed to verify certificate identity: no matching CertificateIdentity found, last error: expected GithubWorkflowRepository to be "VilnaCRM-Org/not-a-repository", got "VilnaCRM-Org/bootstrap-infrastructure"`. The workflow uses the bundle-path text: it requires `expected GithubWorkflowRepository to be "<wrong value>"`, built from the same variable passed to `--certificate-github-workflow-repository` and regex-escaped. Only the image has a wrong-repository check; the chart step has only the decoy check.

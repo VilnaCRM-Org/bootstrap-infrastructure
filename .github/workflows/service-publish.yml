@@ -772,8 +772,11 @@ jobs:
           }
           expect_rejection 'no matching (signatures|attestations)' --key "$key_dir/decoy.pub"
           if [[ "$KEYLESS" == yes ]]; then
-            expect_rejection 'no matching signatures: expected GitHub Workflow Repository not found in certificate' \
-              "${identity_flags[@]}" --certificate-github-workflow-repository VilnaCRM-Org/not-a-repository
+            # The bundle path reports: expected GithubWorkflowRepository to be "<value>", got "<actual>".
+            wrong_repository=VilnaCRM-Org/not-a-repository
+            escaped="$(printf '%s' "$wrong_repository" | sed 's/[].[*^(){}?+|]/\\&/g')"
+            expect_rejection "expected GithubWorkflowRepository to be \"$escaped\"" \
+              "${identity_flags[@]}" --certificate-github-workflow-repository "$wrong_repository"
           fi
           echo "Verified $reference and both platform manifests, SBOM and provenance attestations, decoy key rejected."
 

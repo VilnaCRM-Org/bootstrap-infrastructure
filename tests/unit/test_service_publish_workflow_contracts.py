@@ -868,10 +868,11 @@ def test_keyless_verification_pins_issuer_identity_and_extensions() -> None:
         '--certificate-github-workflow-trigger "$GITHUB_EVENT_NAME"',
         '--certificate-github-workflow-sha "$GITHUB_SHA"',
         "--offline=true",
-        "--certificate-github-workflow-repository VilnaCRM-Org/not-a-repository",
+        "wrong_repository=VilnaCRM-Org/not-a-repository",
+        '--certificate-github-workflow-repository "$wrong_repository"',
         "decoy.pub",
         "no matching (signatures|attestations)",
-        "no matching signatures: expected GitHub Workflow Repository not found",
+        'expected GithubWorkflowRepository to be \\"$escaped\\"',
     ):
         assert needle in script, needle
     assert "length == 2" in script and "$index_hex" in script
@@ -1192,8 +1193,9 @@ case "$cmd" in
     if [[ "$args" == *not-a-repository* ]]; then
       case "${STUB_WRONG_REPO:-reject}" in
         reject)
-          echo "Error: no matching signatures: expected GitHub Workflow Repository" \
-            "not found in certificate" >&2
+          msg="failed to verify certificate identity: no matching CertificateIdentity"
+          msg="$msg found, last error: expected GithubWorkflowRepository to be"
+          echo "$msg \"VilnaCRM-Org/not-a-repository\", got \"VilnaCRM-Org/x\"" >&2
           exit 1
           ;;
         accept) exit 0 ;;
