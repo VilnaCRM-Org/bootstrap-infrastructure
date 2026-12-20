@@ -502,9 +502,9 @@ def test_set_failure_reports_names_and_stale_escrow(
     else:
         assert "STALE" in err and "INCONSISTENT" not in err
     assert "denied" not in err and "boom" not in err
-    labels = [order[0], order[1], "sealing"][:position]
+    labels = [order[0], order[1], "sealing"]
     expected = (
-        f"rerun with --rotate {' '.join(labels)}" if labels else "nothing was set"
+        f"rerun with --rotate {' '.join(labels)}" if position else "nothing was set"
     )
     assert expected in err
     assert "--rotate K3S_SEALING" not in err
@@ -515,9 +515,12 @@ def test_set_failure_reports_names_and_stale_escrow(
 def test_rerun_advice_names_item_labels_not_pair_members() -> None:
     """C1: set names map to item labels, once each, in storage order."""
     labels = {"A": "a", "P1": "pair", "P2": "pair"}
-    advice = st.rerun_advice(["A", "P1", "P2", "OTHER"], labels)
+    advice = st.rerun_advice(["A", "P1", "P2", "OTHER"], [], labels)
     assert advice == "rerun with --rotate a pair OTHER"
-    assert st.rerun_advice([], labels) == "nothing was set; rerun the same command"
+    # Pending labels stay in the advice, so a requested rotation is not lost.
+    assert st.rerun_advice(["A"], ["P1", "P2"], labels) == "rerun with --rotate a pair"
+    nothing = "nothing was set; rerun the same command"
+    assert st.rerun_advice([], ["A"], labels) == nothing
     report = st.failure_report(["P1"], ["P2"], [], "e", labels)
     assert report.endswith("rerun with --rotate pair")
 
@@ -918,7 +921,10 @@ def test_check_reads_documented_api_paths(gh: FakeGh, clusters: Path) -> None:
 
 
 def app_key_file(
-    tmp_path: Path, key: Any = None, password: bytes | None = None
+    tmp_path: Path,
+    key: Any = None,
+    password: bytes | None = None,
+    name: str = "app.pem",
 ) -> Path:
     """Write a throwaway PKCS#1 PEM key and return its path."""
     key = key or rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -930,7 +936,7 @@ def app_key_file(
     pem = key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
     )
-    path = tmp_path / "app.pem"
+    path = tmp_path / name
     path.write_bytes(pem)
     return path
 
@@ -1013,10 +1019,11 @@ def test_argocd_key_must_be_an_unencrypted_rsa_private_key(
     garbage.write_text("SECRET-LOOKING-GARBAGE", encoding="ascii")
     cases = [
         garbage,
-        app_key_file(tmp_path, password=b"pw-for-the-test"),
-        app_key_file(tmp_path, ec.generate_private_key(ec.SECP256R1())),
+        app_key_file(tmp_path, password=b"pw-for-the-test", name="encrypted.pem"),
+        app_key_file(tmp_path, ec.generate_private_key(ec.SECP256R1()), name="ec.pem"),
         tmp_path / "missing.pem",
     ]
+    assert len({path.name for path in cases}) == len(cases)
     for path in cases:
         assert argocd(gh, clusters, path) == 2
     err = capsys.readouterr().err

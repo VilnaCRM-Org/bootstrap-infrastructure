@@ -37,7 +37,10 @@ purpose `etcd`), never the state-backend key.
 
 All run on the owner's host with an authenticated `gh` (`gh auth login`). Each
 prints names and public values only. Values reach GitHub through stdin, never
-argv.
+argv. Only the owner runs `generate` and `argocd`, one run per environment at
+a time: GitHub offers no lock for environment secrets, so two overlapping runs
+would each store their own values. If that ever happens, rerun with
+`ROTATE=` for every item and keep only the newest escrow bundle.
 
 ```bash
 make cluster-secrets-generate ENV=test ESCROW_DIR=/path/outside/repo

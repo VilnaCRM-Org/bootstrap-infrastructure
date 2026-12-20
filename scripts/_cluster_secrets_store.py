@@ -93,11 +93,14 @@ def escrow_state(done: Sequence[str], env_name: str) -> str:
     return "STALE (neither sealing name was set)"
 
 
-def rerun_advice(done: Sequence[str], labels: Mapping[str, str]) -> str:
-    """The rerun hint: the item labels of the names that were set."""
-    rotate = list(dict.fromkeys(labels.get(name, name) for name in done))
-    if not rotate:
+def rerun_advice(
+    done: Sequence[str], pending: Sequence[str], labels: Mapping[str, str]
+) -> str:
+    """The rerun hint: every item label of this run, set or still pending."""
+    if not done:
         return "nothing was set; rerun the same command"
+    names = [*done, *pending]
+    rotate = list(dict.fromkeys(labels.get(name, name) for name in names))
     return f"rerun with --rotate {' '.join(rotate)}"
 
 
@@ -113,7 +116,7 @@ def failure_report(
     if escrow:
         paths = ", ".join(str(path) for path in escrow)
         lines.append(f"escrow files {escrow_state(done, env_name)}: {paths}")
-    lines.append(rerun_advice(done, labels or {}))
+    lines.append(rerun_advice(done, pending, labels or {}))
     return "; ".join(lines)
 
 
