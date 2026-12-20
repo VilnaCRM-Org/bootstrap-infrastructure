@@ -340,7 +340,7 @@ def _stack_text(nodes: list[dict[str, Any]], product: str = "V91") -> str:
             "config": {
                 "contabo-clusters:region": "EU",
                 "contabo-clusters:productId": product,
-                "contabo-clusters:firewallSourceIpv4": ["192.0.2.10/32"],
+                "contabo-clusters:firewallAttach": False,
                 "contabo-clusters:nodes": nodes,
             }
         }
@@ -403,7 +403,17 @@ GOOD_PREVIEW = {
                 "protect": True,
                 "retainOnDelete": True,
                 "inputs": {
-                    "rules": [{"inbound": [{"src_cidr": [{"ipv4": ["192.0.2.1"]}]}]}]
+                    "rules": [
+                        {
+                            "inbounds": [
+                                {
+                                    "protocol": "udp",
+                                    "dest_ports": ["51820"],
+                                    "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
+                                }
+                            ]
+                        }
+                    ]
                 },
             },
         },
@@ -431,6 +441,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
         "product",
@@ -913,6 +924,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
     ]

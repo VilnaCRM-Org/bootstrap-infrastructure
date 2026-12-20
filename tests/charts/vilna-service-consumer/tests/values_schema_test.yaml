@@ -1,0 +1,146 @@
+suite: values schema for the workload keys
+templates:
+  - templates/all.yaml
+tests:
+  - it: rejects an unknown key in ports[0] (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+          bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/ports/0': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in metrics (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.metrics.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/metrics': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in probes (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.bogus: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in probes.liveness (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in lifecycle (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in lifecycle.preStop (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle/preStop': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in lifecycle.preStop.exec (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.exec:
+        command:
+          - /bin/drain
+        bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle/preStop/exec': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in canary (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.canary.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/canary': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in canary.steps[0].pause (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.canary.steps:
+        - pause:
+            bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/canary/steps/0/pause': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in canary.analysis (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.canary.analysis:
+        templates:
+          - templateName: error-rate
+        bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/canary/analysis': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in canary.analysis.templates[0] (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.canary.analysis:
+        templates:
+          - templateName: error-rate
+            bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/canary/analysis/templates/0': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in topologySpread (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.topologySpread.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/topologySpread': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in autoscaling (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.autoscaling.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/autoscaling': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in resources (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.resources.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in resources.requests (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.resources.requests.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources/requests': additional properties 'bogus' not allowed"
+  - it: rejects an unknown key in resources.limits (T24)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.resources.limits.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources/limits': additional properties 'bogus' not allowed"

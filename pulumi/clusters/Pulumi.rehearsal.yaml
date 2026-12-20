@@ -6,8 +6,10 @@
 config:
   contabo-clusters:region: UK
   contabo-clusters:productId: V167
-  contabo-clusters:firewallSourceIpv4:
-    - 212.90.121.155/32
+  # The firewall stays detached until the Cloudflare Access host tunnel
+  # (S38.3) works; the Contabo VNC console is the break-glass path. Attaching
+  # is a reviewed one-line change (see docs/contabo-provider.md).
+  contabo-clusters:firewallAttach: false
   # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry is
   # added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
   contabo-clusters:image: ubuntu-24.04

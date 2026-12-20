@@ -76,6 +76,34 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName 'bad key'"
+  - it: rejects the controller-owned rollouts-pod-template-hash label key (T26)
+    values:
+      - ../values/invalid/controller-label-key.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'rollouts-pod-template-hash'"
+  - it: rejects the controller-owned pod-template-hash label key (T26)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        pod-template-hash: abc123
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'pod-template-hash'"
+  - it: accepts a prefixed label key that ends like a controller key (T26)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        example.com/pod-template-hash: abc123
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["example.com/pod-template-hash"]
+          value: abc123
   - it: rejects a malformed annotation key (T17)
     values:
       - ../values/valid/minimal.yaml
@@ -104,6 +132,9 @@ tests:
       - failedTemplate:
           errorPattern: "invalid propertyName"
   - it: accepts a dotted label key prefix of exactly 253 characters (T17)
+    documentSelector:
+      path: kind
+      value: ServiceAccount
     values:
       - ../values/valid/minimal.yaml
     set:
@@ -121,3 +152,63 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName"
+  - it: rejects a role-arn annotation on the service account (T27)
+    values:
+      - ../values/invalid/sa-identity-annotation.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'eks.amazonaws.com/role-arn'"
+  - it: rejects a GKE workload identity annotation (T27)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        iam.gke.io/gcp-service-account: x@y.iam.gserviceaccount.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'iam.gke.io/gcp-service-account'"
+  - it: rejects an Azure workload identity annotation prefix (T27)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        azure.workload.identity/client-id: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'azure.workload.identity/client-id'"
+  - it: rejects a null resources.limits (memory limit required, T27)
+    values:
+      - ../values/invalid/limits-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources': missing property 'limits'"
+  - it: rejects a null resources.limits.memory (memory limit required, T27)
+    values:
+      - ../values/invalid/limits-memory-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources/limits': missing property 'memory'"
+  - it: rejects a null replicas instead of dropping the default (T27)
+    values:
+      - ../values/invalid/replicas-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'replicas'"
+  - it: rejects a null resources instead of dropping the default (T27)
+    values:
+      - ../values/invalid/resources-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'resources'"
+  - it: rejects a null lifecycle.preStop instead of dropping the default (T27)
+    values:
+      - ../values/invalid/prestop-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle': missing property 'preStop'"
+  - it: rejects a null topologySpread.whenUnsatisfiable instead of dropping the default (T27)
+    values:
+      - ../values/invalid/topology-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/topologySpread': missing property 'whenUnsatisfiable'"
