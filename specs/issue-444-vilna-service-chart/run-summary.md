@@ -85,7 +85,7 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Gate result: both reviews PASS at 3e180de; loop stopped after iteration 4 of 5. The commit that records this is docs-only (run-summary.md).
 
 ### CodeRabbit review at 8bb2b93 (changes requested), fixed in the next commit
-- helm.sh/chart label truncated to 63 characters (trunc + trimSuffix), with a helm-unittest case.
+- helm.sh/chart label truncated to 63 characters with every trailing `-`, `.` or `_` removed (regexReplaceAll, after a CodeRabbit re-check found `-.` could survive trimSuffix), with two helm-unittest cases.
 - A null `serviceAccount` falls back to the default (create true) instead of a nil-pointer render error.
 - ServiceAccount name/namespace and selector label values are quoted, so a name like `true` stays a string.
 - `run_ci` maps an output-directory creation failure to a tool error (exit 3) instead of a traceback.

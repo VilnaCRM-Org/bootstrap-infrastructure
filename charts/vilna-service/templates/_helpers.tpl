@@ -18,7 +18,7 @@ app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
   "app.kubernetes.io/instance" .root.Release.Name
   "app.kubernetes.io/managed-by" .root.Release.Service
   "app.kubernetes.io/part-of" "vilnacrm"
-  "helm.sh/chart" (printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" | trimSuffix "." | trimSuffix "_")
+  "helm.sh/chart" (regexReplaceAll "[-._]+$" (printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace "+" "_" | trunc 63) "")
 -}}
 {{- toYaml (merge $standard (default (dict) .v.commonLabels)) -}}
 {{- end -}}
