@@ -242,7 +242,9 @@ def test_t16_stale_work_files_are_removed_and_no_shell_is_used(
     assert all("shell" not in kwargs for _, kwargs in runner.calls)
 
 
-@pytest.mark.parametrize("name", ["work", "render", "tools", "helm-home"])
+@pytest.mark.parametrize(
+    "name", ["work", "render", "tools", "helm-home", "kubeconform-cache"]
+)
 def test_symlinked_output_directory_is_refused_and_victim_untouched(
     repo: Path,
     installs: list[tuple[Any, ...]],
@@ -861,6 +863,7 @@ def test_lc007_fails_when_renders_of_this_run_disappear(
 def test_fixture_with_another_suffix_is_a_finding(
     repo: Path, installs: list[tuple[Any, ...]], kind: str, rule: str
 ) -> None:
+    """T13: a fixture not ending in .yaml is a finding, not skipped."""
     folder = repo / "tests/charts/vilna-service-consumer/values" / kind
     (folder / "extra.yml").write_text("vilna-service: {}\n", encoding="utf-8")
     code, out = run(repo, FakeRunner())
@@ -874,6 +877,7 @@ def test_fixture_with_another_suffix_is_a_finding(
 def test_stray_fixture_is_reported_even_without_yaml_fixtures(
     repo: Path, installs: list[tuple[Any, ...]], kind: str, rule: str
 ) -> None:
+    """T13: the stray-file finding comes before the empty-folder finding."""
     folder = repo / "tests/charts/vilna-service-consumer/values" / kind
     for path in folder.glob("*.yaml"):
         path.unlink()

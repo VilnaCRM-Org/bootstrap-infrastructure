@@ -22,7 +22,9 @@ This gives three guarantees:
 - Helm adds `global`. The schema allows it, so the schema stays strict
   everywhere else.
 
-Root and nested objects use `additionalProperties: false`. A typo such as
+The root, `image` and `serviceAccount` use `additionalProperties: false`; the
+maps `commonLabels` and `serviceAccount.annotations` constrain their keys and
+values instead, and `global` is free-form. A typo such as
 `replica` fails and names the key.
 
 ## Schema contract

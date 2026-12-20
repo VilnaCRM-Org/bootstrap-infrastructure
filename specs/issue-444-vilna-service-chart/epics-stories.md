@@ -60,8 +60,8 @@ Files: `scripts/platform_library_chart.py`,
 - Acceptance:
   - C1: `make test-library-chart` exits 0 on the branch.
   - C2: unit tests cover every LC finding path (T12, T13), tool failure exit 3,
-    usage exit 2, the isolated Helm environment and the rebuilt work tree
-    (T16), with 100 percent line and branch coverage; no network.
+    usage exit 2, stray non-`.yaml` fixtures (T13), the isolated Helm environment,
+    the rebuilt work tree and the `kubeconform-cache/` reset (T16), with 100 percent line and branch coverage; no network.
   - C3: the workflow contract test passes; `make test-dispatch-guards`,
     actionlint and yamllint pass.
   - C4: the Make target has `.PHONY` and one `## ` help line.

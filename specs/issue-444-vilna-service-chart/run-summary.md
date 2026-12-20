@@ -129,6 +129,11 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Code review (high): FAIL with four nits. `kubeconform-cache/` survived the output-dir reset; a `*.yml` fixture was skipped silently; the user docs did not say `commonLabels` cannot override standard labels; the `charts` service mounts only the default output directory.
 - Fixed in the next commit: `_install` also removes `kubeconform-cache/` (unit test extended); any non-`.yaml` file in `values/valid` or `values/invalid` is an LC006/LC008 finding (two new parametrized tests); docs state the label precedence and the default-output-dir limit; FRN-16/17 spec text updated; FRN-18 recorded above.
 
+#### Iteration 2 at a33c53c (CI bound to a33c53c: all pass, CodeRabbit skipping)
+- Code review (high): PASS, zero findings (delta since iteration 1 plus full re-scan); the four iteration-1 nits are fixed.
+- FR/NFR reviewer (Opus, static): FAIL. FRN-16, FRN-17, FRN-18 CLOSED; FRN-3 deferral accepted. Three new P4 findings: FRN-19 (architecture.md and the user docs said every nested object is strict, while the maps and `global` are not; architecture §2 lacked the key and value rules); FRN-20 (prd FR9/NFR5/T13/T16 and story C2 did not cover the stray-fixture rule and the `kubeconform-cache/` reset; new tests untagged); FRN-21 (no regression test for the symlink refusal at `kubeconform-cache/`).
+- Fixed in the next commit: strictness sentences and §2 rows corrected; FR9, NFR5, T13, T16 and C2 extended; stray-fixture tests tagged T13; `kubeconform-cache` added to the symlink-refusal parametrization (exit 3, victim untouched).
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
 - The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.

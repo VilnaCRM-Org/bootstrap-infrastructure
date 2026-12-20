@@ -53,12 +53,14 @@ passes `(dict "root" . "v" $v)` to helpers. The schema (root object):
 | `image.repository` | string | yes | `^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)+$` |
 | `image.digest` | string | yes | `^sha256:[0-9a-f]{64}$` |
 | `image.tag` | string | no | `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` |
-| `commonLabels` | object | no | values are strings |
-| `serviceAccount` | object | no | `create` boolean, `annotations` map of strings |
+| `commonLabels` | object | no | keys are Kubernetes qualified names (optional DNS-1123 subdomain prefix of at most 253 characters with segments of at most 63, then `/` and a name of at most 63); values are label values of at most 63 characters |
+| `serviceAccount` | object | no | `additionalProperties: false`; `create` boolean; `annotations` map of strings whose keys follow the `commonLabels` key rule |
 | `global` | object | no | Helm-injected |
 
-Root and nested objects set `additionalProperties: false`, so a typo fails
-with the key name. Later stories add keys to this schema; a key used by a
+Only the root, `image` and `serviceAccount` set `additionalProperties: false`,
+so a typo there fails with the key name. The maps `commonLabels` and
+`serviceAccount.annotations` constrain their keys (`propertyNames`) and values
+instead, and `global` is a free-form object. Later stories add keys to this schema; a key used by a
 template must exist in the schema (reviewed per story).
 
 ## 3. Rendering
