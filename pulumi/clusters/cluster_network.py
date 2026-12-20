@@ -47,7 +47,8 @@ _ICMP_TYPES = "destination-unreachable, time-exceeded, parameter-problem"
 _ICMPV6_ND_TYPES = "nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert"
 _ICMPV6_TYPES = (
     "destination-unreachable, packet-too-big, time-exceeded, parameter-problem, "
-    f"{_ICMPV6_ND_TYPES}"
+    f"{_ICMPV6_ND_TYPES}, mld-listener-query, mld-listener-report, "
+    "mld2-listener-report"
 )
 
 
@@ -164,6 +165,74 @@ def _validated_wireguard(addresses: Iterable[object]) -> list[str]:
     return sorted(unique, key=ipaddress.ip_address)
 
 
+def _set_block(name: str, elements: Sequence[str]) -> list[str]:
+    """Return a named IPv4 set; no set at all when it has no element."""
+    if not elements:
+        return []
+    return [
+        f"  set {name} {{",
+        "    type ipv4_addr",
+        f"    elements = {{ {', '.join(elements)} }}",
+        "  }",
+    ]
+
+
+def _public_peer_rules(hosts: Sequence[str]) -> list[str]:
+    """Return the public WireGuard accept; none without peers."""
+    if not hosts:
+        return []
+    return [f"ip saddr @peers_v4 udp dport {WIREGUARD_UDP_PORT} accept"]
+
+
+def _mesh_rules(mesh: Sequence[str]) -> list[str]:
+    """Return the k3s port accepts on wg0; none without WireGuard peers."""
+    if not mesh:
+        return []
+    wg = f'iifname "{WIREGUARD_INTERFACE}" ip saddr @wg_peers_v4'
+    tcp = ", ".join(K3S_TCP_PORTS)
+    return [
+        f"{wg} tcp dport {{ {tcp} }} accept",
+        f"{wg} udp dport {VXLAN_UDP_PORT} accept",
+    ]
+
+
+def _prerouting_chain(public_rules: Sequence[str]) -> list[str]:
+    """Return the chain that drops new connections to local or pod addresses."""
+    all_ifaces = ", ".join(
+        f'"{n}"' for n in ("lo", WIREGUARD_INTERFACE, *POD_INTERFACES)
+    )
+    return [
+        "  chain prerouting {",
+        "    type filter hook prerouting priority dstnat - 10; policy accept;",
+        f"    iifname {{ {all_ifaces} }} accept",
+        *(f"    {rule}" for rule in public_rules),
+        f"    icmpv6 type {{ {_ICMPV6_ND_TYPES} }} accept",
+        f"    ip daddr {{ {POD_CIDR}, {SERVICE_CIDR} }} ct state new drop",
+        "    fib daddr type local ct state new drop",
+        "  }",
+    ]
+
+
+def _input_chain(public_rules: Sequence[str], mesh_rules: Sequence[str]) -> list[str]:
+    """Return the input chain with policy drop."""
+    pod_ifaces = ", ".join(f'"{name}"' for name in POD_INTERFACES)
+    return [
+        "  chain input {",
+        "    type filter hook input priority filter - 10; policy drop;",
+        '    iifname "lo" accept',
+        "    ct state established,related accept",
+        "    ct state invalid drop",
+        f"    iifname {{ {pod_ifaces} }} accept",
+        f'    iifname {{ {pod_ifaces}, "{WIREGUARD_INTERFACE}" }} '
+        f"ip saddr {{ {POD_CIDR}, {SERVICE_CIDR} }} accept",
+        *(f"    {rule}" for rule in public_rules),
+        *(f"    {rule}" for rule in mesh_rules),
+        f"    icmp type {{ {_ICMP_TYPES} }} accept",
+        f"    icmpv6 type {{ {_ICMPV6_TYPES} }} accept",
+        "  }",
+    ]
+
+
 def nftables_ruleset(
     peers: Iterable[object], wireguard_peers: Iterable[object] = ()
 ) -> str:
@@ -177,57 +246,16 @@ def nftables_ruleset(
     """
     hosts = _validated_peers(peers)
     mesh = _validated_wireguard(wireguard_peers)
-    pod_ifaces = ", ".join(f'"{name}"' for name in POD_INTERFACES)
-    all_ifaces = ", ".join(
-        f'"{n}"' for n in ("lo", WIREGUARD_INTERFACE, *POD_INTERFACES)
-    )
-    tcp = ", ".join(K3S_TCP_PORTS)
-    public_rule = [f"ip saddr @peers_v4 udp dport {WIREGUARD_UDP_PORT} accept"]
-    wg = f'iifname "{WIREGUARD_INTERFACE}" ip saddr @wg_peers_v4'
-    mesh_rules = [
-        f"{wg} tcp dport {{ {tcp} }} accept",
-        f"{wg} udp dport {VXLAN_UDP_PORT} accept",
-    ]
+    public_rules = _public_peer_rules(hosts)
     lines = [
         f"table inet {TABLE_NAME} {{}}",
         f"delete table inet {TABLE_NAME}",
         "",
         f"table inet {TABLE_NAME} {{",
-    ]
-    if hosts:
-        lines += [
-            "  set peers_v4 {",
-            "    type ipv4_addr",
-            f"    elements = {{ {', '.join(hosts)} }}",
-            "  }",
-        ]
-    if mesh:
-        lines += [
-            "  set wg_peers_v4 {",
-            "    type ipv4_addr",
-            f"    elements = {{ {', '.join(mesh)} }}",
-            "  }",
-        ]
-    lines += [
-        "  chain prerouting {",
-        "    type filter hook prerouting priority dstnat - 10; policy accept;",
-        f"    iifname {{ {all_ifaces} }} accept",
-        *(f"    {rule}" for rule in public_rule if hosts),
-        f"    icmpv6 type {{ {_ICMPV6_ND_TYPES} }} accept",
-        "    fib daddr type local ct state new drop",
-        "  }",
-        "  chain input {",
-        "    type filter hook input priority filter - 10; policy drop;",
-        '    iifname "lo" accept',
-        "    ct state established,related accept",
-        "    ct state invalid drop",
-        f"    iifname {{ {pod_ifaces} }} accept",
-        f"    ip saddr {{ {POD_CIDR}, {SERVICE_CIDR} }} accept",
-        *(f"    {rule}" for rule in public_rule if hosts),
-        *(f"    {rule}" for rule in mesh_rules if mesh),
-        f"    icmp type {{ {_ICMP_TYPES} }} accept",
-        f"    icmpv6 type {{ {_ICMPV6_TYPES} }} accept",
-        "  }",
+        *_set_block("peers_v4", hosts),
+        *_set_block("wg_peers_v4", mesh),
+        *_prerouting_chain(public_rules),
+        *_input_chain(public_rules, _mesh_rules(mesh)),
         "}",
         "",
     ]
@@ -250,7 +278,16 @@ def host_firewall_unit() -> str:
             f"ExecStart=/usr/sbin/nft -f {RULESET_PATH}",
             "",
             "[Install]",
-            "WantedBy=multi-user.target",
+            "WantedBy=sysinit.target",
             "",
         ]
     )
+
+
+def unit_dropin(unit: str = UNIT_NAME) -> str:
+    """Return a drop-in making a service require the host firewall.
+
+    If the firewall unit fails to load, the dependent service does not start,
+    so the node is never left open with k3s or WireGuard running.
+    """
+    return f"[Unit]\nRequires={unit}\nAfter={unit}\n"

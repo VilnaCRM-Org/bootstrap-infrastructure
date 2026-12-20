@@ -148,6 +148,20 @@ still pass). Until then the live check is tracked in the follow-up issue.
 Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
 layers; scrape through pods or add peer ports in a reviewed change.
 
+Creating a new node cannot pass the firewall guard in one run: its public
+address is unknown at preview, so the rules are an unknown value and the guard
+refuses them. Use two phases. First create the instance with the firewall
+unchanged. Then update the rules in a second reviewed PR, once the address is
+known from the instance outputs.
+
+The `wg0.conf` content returned by `node_network` holds the node's WireGuard
+private key. Put the returned files only into the per-node R2 bootstrap object,
+never into the Instance `userData`, Pulumi state, preview JSON, logs or PR
+comments; anything that reaches a Pulumi input must be wrapped in
+`pulumi.Output.secret`. The result also carries systemd drop-ins that make
+`k3s` and `wg-quick@wg0` require `vilna-host-firewall.service`, so a failed
+firewall load never leaves a running node open.
+
 Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
 Contabo VNC console of the server.
 

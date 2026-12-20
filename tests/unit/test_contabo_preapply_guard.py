@@ -436,6 +436,40 @@ def test_check_firewall_reads_preview_steps() -> None:
     assert "firewall 0 inbound rule 0 accepts udp port '22'" in findings[0]
 
 
+def test_check_firewall_refuses_a_document_without_steps_or_rules() -> None:
+    """Not a preview and not a firewall spec: an input error, never a pass."""
+    with pytest.raises(guard.GuardInputError, match="neither steps nor rules"):
+        guard.check_firewall({})
+    with pytest.raises(guard.GuardInputError, match="neither steps nor rules"):
+        guard.check_firewall({"inputs": {}})
+    assert guard.check_firewall({"rules": []}).ok
+
+
+@pytest.mark.parametrize(
+    ("spec", "fragment"),
+    [
+        (
+            {"rules": [{"inbound": [_rule()], "outbound": []}]},
+            "rules block has unknown",
+        ),
+        ({"rules": [{"srcCidrs": []}]}, "rules block has unknown"),
+        ({"rules": [{"inbound": [_rule(extra="x")]}]}, "has unknown keys ['extra']"),
+        ({"rules": [{"inbound": [_rule(src_cidrs=[])]}]}, "unknown keys"),
+        (
+            {"rules": [{"inbound": [_rule(src_cidr=[{"ipv4": ["8.8.8.8"], "x": 1}])]}]},
+            "malformed src_cidr",
+        ),
+    ],
+)
+def test_check_firewall_refuses_unknown_keys(
+    spec: dict[str, Any], fragment: str
+) -> None:
+    """Unknown keys in a rules block, a rule or a source block are findings."""
+    findings = guard.check_firewall(spec).findings
+    assert len(findings) == 1
+    assert fragment in findings[0]
+
+
 @pytest.mark.parametrize("document", [[], {"steps": "x"}])
 def test_check_firewall_rejects_malformed_documents(document: object) -> None:
     """Non-object input and non-list steps raise input errors."""

@@ -183,6 +183,7 @@ def _golden(
         *public_rule,
         "    icmpv6 type { nd-router-advert, nd-neighbor-solicit, "
         "nd-neighbor-advert } accept",
+        "    ip daddr { 10.42.0.0/16, 10.43.0.0/16 } ct state new drop",
         "    fib daddr type local ct state new drop",
         "  }",
         "  chain input {",
@@ -191,14 +192,16 @@ def _golden(
         "    ct state established,related accept",
         "    ct state invalid drop",
         '    iifname { "cni0", "flannel.1" } accept',
-        "    ip saddr { 10.42.0.0/16, 10.43.0.0/16 } accept",
+        '    iifname { "cni0", "flannel.1", "wg0" } ip saddr '
+        "{ 10.42.0.0/16, 10.43.0.0/16 } accept",
         *public_rule,
         *mesh,
         "    icmp type { destination-unreachable, time-exceeded, "
         "parameter-problem } accept",
         "    icmpv6 type { destination-unreachable, packet-too-big, time-exceeded, "
         "parameter-problem, nd-router-advert, nd-neighbor-solicit, "
-        "nd-neighbor-advert } accept",
+        "nd-neighbor-advert, mld-listener-query, mld-listener-report, "
+        "mld2-listener-report } accept",
         "  }",
         "}",
         "",
@@ -270,6 +273,7 @@ def test_host_firewall_unit_is_ordered_early_and_never_stops_the_policy() -> Non
     assert "Before=network-pre.target shutdown.target" in unit
     assert "Type=oneshot" in unit and "RemainAfterExit=yes" in unit
     assert "ExecStop" not in unit
+    assert "WantedBy=sysinit.target" in unit
     assert "ExecStart=/usr/sbin/nft -f /etc/vilna/host-firewall.nft" in unit
 
 
@@ -320,7 +324,15 @@ def test_node_network_returns_files_units_and_interface() -> None:
         "/etc/wireguard/wg0.conf",
         "/etc/vilna/host-firewall.nft",
         "/etc/systemd/system/vilna-host-firewall.service",
+        "/etc/systemd/system/k3s.service.d/10-vilna-host-firewall.conf",
+        "/etc/systemd/system/wg-quick@wg0.service.d/10-vilna-host-firewall.conf",
     }
+    unit = "vilna-host-firewall.service"
+    dropin = f"[Unit]\nRequires={unit}\nAfter={unit}\n"
+    for path, item in files.items():
+        if ".service.d/" in path:
+            assert item["mode"] == "0644"
+            assert item["content"] == dropin
     assert files["/etc/wireguard/wg0.conf"]["mode"] == "0600"
     assert files["/etc/vilna/host-firewall.nft"]["mode"] == "0600"
     assert files["/etc/systemd/system/vilna-host-firewall.service"]["mode"] == "0644"
@@ -475,3 +487,35 @@ def test_node_network_refuses_missing_fields_nodes_and_names() -> None:
         node_net.node_network("main", "Bad_Name", _environ(), renamed)
     with pytest.raises(ValueError, match="stack name"):
         node_net.node_network("Bad Stack", "main-1", _environ(), _peers())
+
+
+def test_prerouting_drops_pod_and_service_destinations_before_the_local_drop() -> None:
+    """A same-segment host cannot reach pods or ClusterIPs through eth0."""
+    lines = net.nftables_ruleset(PUBLIC, WIREGUARD).splitlines()
+    start = lines.index("  chain prerouting {")
+    chain = lines[start : lines.index("  }", start)]
+    pod_drop = "    ip daddr { 10.42.0.0/16, 10.43.0.0/16 } ct state new drop"
+    local_drop = "    fib daddr type local ct state new drop"
+    accept = next(i for i, line in enumerate(chain) if "iifname" in line)
+    assert accept < chain.index(pod_drop) < chain.index(local_drop)
+
+
+def test_input_pod_source_accept_is_bound_to_interfaces() -> None:
+    """The pod/service source accept names the pod interfaces and wg0."""
+    text = net.nftables_ruleset(PUBLIC, WIREGUARD)
+    assert "\n    ip saddr { 10.42.0.0/16" not in text
+    assert 'iifname { "cni0", "flannel.1", "wg0" } ip saddr {' in text
+
+
+def test_icmpv6_allow_list_has_mld() -> None:
+    """MLD queries and reports are accepted next to neighbour discovery."""
+    text = net.nftables_ruleset([])
+    for kind in ("mld-listener-query", "mld-listener-report", "mld2-listener-report"):
+        assert kind in text
+
+
+def test_unit_dropin_names_the_unit() -> None:
+    """The drop-in requires and orders after the given unit."""
+    assert (
+        net.unit_dropin("x.service") == "[Unit]\nRequires=x.service\nAfter=x.service\n"
+    )

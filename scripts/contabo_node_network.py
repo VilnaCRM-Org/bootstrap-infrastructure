@@ -1,6 +1,7 @@
 """Render the host network files of one Contabo node (issue 384, S1.3 seam).
 
-S1.8 calls :func:`node_network` while it assembles the cloud-init user data.
+S1.8 calls :func:`node_network` while it builds the per-node bootstrap object.
+That object goes to R2, never into the Instance ``userData``.
 The result lists the WireGuard configuration, the host nftables policy and its
 systemd unit, plus the units to enable and the distro unit to mask. The
 WireGuard private key is read only from the ``environ`` argument (GitHub
@@ -16,12 +17,10 @@ import binascii
 import importlib.util
 import re
 from collections.abc import Mapping
+from importlib.abc import Loader
+from importlib.machinery import ModuleSpec
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
-
-if TYPE_CHECKING:
-    from importlib.abc import Loader
-    from importlib.machinery import ModuleSpec
+from typing import Any, cast
 
 _CLUSTERS = Path(__file__).resolve().parent.parent / "pulumi" / "clusters"
 _NAME = "cluster_network"
@@ -30,8 +29,8 @@ _NAME = "cluster_network"
 def _load_cluster_network() -> Any:
     """Load ``pulumi/clusters/cluster_network.py`` without changing sys.path."""
     spec = importlib.util.spec_from_file_location(_NAME, _CLUSTERS / f"{_NAME}.py")
-    module = importlib.util.module_from_spec(cast("ModuleSpec", spec))
-    cast("Loader", cast("ModuleSpec", spec).loader).exec_module(module)
+    module = importlib.util.module_from_spec(cast(ModuleSpec, spec))
+    cast(Loader, cast(ModuleSpec, spec).loader).exec_module(module)
     return module
 
 
@@ -41,6 +40,8 @@ NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 STACK_NAME = re.compile(r"[a-z][a-z0-9-]*")
 PRIVATE_KEY_ENV = "CONTABO_WG_PRIVATE_KEY_"
 KEEPALIVE_SECONDS = 25
+DROPIN = "10-vilna-host-firewall.conf"
+DROPIN_SERVICES = ("k3s", "wg-quick@wg0")
 PEER_FIELDS = ("publicIpv4", "wireguardIp", "publicKey")
 
 
@@ -135,6 +136,12 @@ def node_network(
     only from ``environ[CONTABO_WG_PRIVATE_KEY_<NODE>]``. Raises ``ValueError``
     for a missing key, an address outside the plan, a duplicate address or a
     malformed public key; messages never contain a private key.
+
+    SECRET HANDLING: the content of ``/etc/wireguard/wg0.conf`` holds the
+    node's WireGuard private key. The returned files must go only into the
+    per-node R2 bootstrap object, never into the Instance ``userData``, Pulumi
+    state, preview JSON, logs or PR comments. If any returned content reaches a
+    Pulumi input, it must be wrapped in ``pulumi.Output.secret``.
     """
     table = _validated_peers(stack, node, peers)
     variable = private_key_env(node)
@@ -164,6 +171,14 @@ def node_network(
                 "mode": "0644",
                 "content": network.host_firewall_unit(),
             },
+            *(
+                {
+                    "path": f"/etc/systemd/system/{service}.service.d/{DROPIN}",
+                    "mode": "0644",
+                    "content": network.unit_dropin(),
+                }
+                for service in DROPIN_SERVICES
+            ),
         ],
         "units": ["vilna-host-firewall", "wg-quick@wg0"],
         "mask": ["nftables"],

@@ -117,6 +117,11 @@ FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
 INBOUND_KEYS = ("inbound", "inbounds")
 SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
 PORT_KEYS = ("dest_ports", "destPorts")
+# Keys the guard understands; any other key is refused (fail closed), so a
+# provider-side spelling it does not read can never carry an unchecked source.
+RULES_BLOCK_KEYS = frozenset(INBOUND_KEYS)
+RULE_KEYS = frozenset({"protocol", "action", "status", *PORT_KEYS, *SOURCE_KEYS})
+SOURCE_BLOCK_KEYS = frozenset(key for keys in FAMILY_KEYS.values() for key in keys)
 # S1.3 port set (mirrors ``pulumi/clusters/cluster_network.py``; a unit test
 # keeps them equal). The provider layer accepts only the WireGuard port; the k3s
 # ports are reachable only inside wg0 through the host layer.
@@ -424,6 +429,11 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     document = _require_mapping(value, "the firewall input must be a JSON object")
     steps = document.get("steps")
     if steps is None:
+        if "rules" not in document:
+            raise GuardInputError(
+                "the firewall input has neither steps nor rules; it is not a "
+                "preview or a firewall spec"
+            )
         return [document]
     if not isinstance(steps, list):
         raise GuardInputError("preview steps must be a list")
@@ -458,6 +468,9 @@ def _inbound_rules(firewall: Mapping[str, Any]) -> tuple[list[Any], list[str]]:
         if not isinstance(block, Mapping):
             findings.append("a firewall rules block is not an object")
             continue
+        unknown = sorted(str(key) for key in set(block) - RULES_BLOCK_KEYS)
+        if unknown:
+            findings.append(f"a firewall rules block has unknown keys {unknown}")
         for key in INBOUND_KEYS:
             value = block.get(key)
             if value is None:
@@ -492,7 +505,7 @@ def _source_entries(src: object) -> list[tuple[str, object]] | None:
         return None
     entries: list[tuple[str, object]] = []
     for block in src:
-        if not isinstance(block, Mapping):
+        if not isinstance(block, Mapping) or set(block) - SOURCE_BLOCK_KEYS:
             return None
         for family, keys in FAMILY_KEYS.items():
             for key in keys:
@@ -539,6 +552,9 @@ def check_inbound_rule(label: str, rule: object) -> list[str]:
     findings = _check_ports(
         label, typed.get("protocol"), _first_value(typed, PORT_KEYS)
     )
+    unknown = sorted(str(key) for key in set(typed) - RULE_KEYS)
+    if unknown:
+        findings.append(f"{label} has unknown keys {unknown}")
     src = _first_value(typed, SOURCE_KEYS)
     if src is None:
         return [
