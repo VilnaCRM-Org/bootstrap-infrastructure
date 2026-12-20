@@ -1025,3 +1025,9 @@ this sandbox.
 
 Changed paths (attempt 3): `scripts/contabo_stack.py` (refactor only, no
 behaviour change), this file.
+
+## Final gate iteration 2/5 (code head 8cd6872)
+
+Fixes since iteration 1: finish-pr 2/5 (reconcile live servers by instance id), `actions: read` for apply-plan, PRD/epics deviation, doc corrections (06e3e60); finish-pr 3/5 split `check_duplicate_servers` for the xenon gate (8cd6872). CI on 8cd6872: 29 checks pass, CodeRabbit skipping, 0 open code-scanning alerts.
+
+NFR-1 runtime evidence: `specs/issue-749-contabo-stack/validation-8cd6872.log` (sha256 `6903025888ba7ece471e8ec000ae8047ec76a2f4d33719195555d479dec4904e`) holds each command, its key output lines and its exit code (all exit=0). The commit that adds this log changes only specs, so the code under review is 8cd6872. The ledger entry for `do-sdlc-review` is closed at 5/5 (attempt 5 FAILED); the final gate runs under the coordinator's protocol, not a new ledger attempt.
