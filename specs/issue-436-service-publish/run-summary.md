@@ -92,3 +92,4 @@ Choice recorded (owner directive: take the recommended option): all four finding
 | architecture.md PV014 exemption described by temporary root | Fixed: described by pin path and fixture mode. |
 | run-summary.md regex pipes split the table row | Fixed: pipes escaped. |
 | Follow-up on 6e299a1: the frontend check missed a UTF-8 byte-order mark and `//` / JSON directives | Fixed: the check strips the mark and inspects `#`, `//`, `/*` and JSON `"syntax"` forms; tests cover each form, pinned and unpinned, empty values and CRLF. |
+| Follow-up on 3ee3c1a: an escaped JSON key such as `{"\u0073yntax": ...}` bypassed the text match | Fixed: a Dockerfile that starts with `{` (after the byte-order mark and whitespace) is rejected outright; tests cover escaped, upper-case, pinned and whitespace-prefixed JSON. |

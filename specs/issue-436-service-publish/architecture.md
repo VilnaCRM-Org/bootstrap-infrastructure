@@ -200,8 +200,9 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
   `vilnacrm-org` repository, and every other run pushes to the job-local registry.
 - The Dockerfile may select its BuildKit frontend with a syntax directive (`#`, `//`
   or JSON, optionally after a UTF-8 byte-order mark). The confine step strips the
-  mark, finds every such form anywhere in the file and accepts it only when it names
-  a sha256-pinned image, so
+  mark, rejects a file that starts with `{` (a JSON key can be escaped, so it is not
+  matched as text), finds every comment directive anywhere in the file and accepts it
+  only when it names a sha256-pinned image, so
   the frontend cannot change without a change to the service source; the GITHUB_TOKEN of a caller repository can push
   only packages it has access to; GHCR access control, not the workflow, is the
   barrier against publishing under another name. The workflow adds the owner gate

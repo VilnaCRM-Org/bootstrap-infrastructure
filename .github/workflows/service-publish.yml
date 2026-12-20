@@ -144,18 +144,19 @@ jobs:
             fi
           done
           # A syntax directive selects the BuildKit frontend that runs the build. BuildKit
-          # drops a UTF-8 byte-order mark and accepts "#", "//" and JSON directives, so
-          # every such form anywhere in the file must name a digest-pinned frontend.
+          # drops a UTF-8 byte-order mark and accepts "#" and "//" comment directives and a
+          # JSON document with a "syntax" key. A JSON key can be escaped or case-folded,
+          # so a file that starts with "{" is rejected outright; every comment directive
+          # anywhere in the file must name a digest-pinned frontend.
           content="$(LC_ALL=C sed '1s/^\xEF\xBB\xBF//' "$dockerfile_path")"
+          if [[ "$content" =~ ^[[:space:]]*\{ ]]; then
+            echo "::error::a Dockerfile must not be a JSON document (it could select an unpinned frontend)"
+            exit 1
+          fi
           mapfile -t frontends < <(
-            {
-              printf '%s\n' "$content" \
-                | grep -Eio '^[[:space:]]*(#|//|/\*)[[:space:]]*syntax[[:space:]]*=[[:space:]]*[^[:space:]]*' \
-                | sed -E 's/^[^=]*=[[:space:]]*//'
-              printf '%s\n' "$content" \
-                | grep -Eio '"syntax"[[:space:]]*:[[:space:]]*"[^"]*"' \
-                | sed -E 's/^[^:]*:[[:space:]]*"([^"]*)"$/\1/'
-            } || true
+            printf '%s\n' "$content" \
+              | grep -Eio '^[[:space:]]*(#|//|/\*)[[:space:]]*syntax[[:space:]]*=[[:space:]]*[^[:space:]]*' \
+              | sed -E 's/^[^=]*=[[:space:]]*//' || true
           )
           for frontend in "${frontends[@]}"; do
             if [[ ! "$frontend" =~ ^[^[:space:]@]+@(sha256):[0-9a-f]{64}$ ]]; then
