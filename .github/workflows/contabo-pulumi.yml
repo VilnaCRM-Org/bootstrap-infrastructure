@@ -214,6 +214,19 @@ jobs:
           echo "backend_url=${backend_url}" >> "${GITHUB_OUTPUT}"
           .venv/bin/python scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
+          # TEMPORARY (#749 import): list the non-secret instance identity
+          # fields so the operator can fill importId; no IP address is printed.
+          # Remove this block once main-1 and rehearsal-1 are imported.
+          .venv/bin/python - "${out}/instances.json" >> "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1]))["data"]
+          print("| instanceId | displayName | productId | region | status | benchmark |")
+          print("| --- | --- | --- | --- | --- | --- |")
+          for r in rows:
+              bench = "yes" if r.get("ipv4") == "212.90.121.155" else ""
+              print(f"| {r['instanceId']} | {r.get('displayName')} | {r.get('productId')} "
+                    f"| {r.get('region')} | {r.get('status')} | {bench} |")
+          PY
           pulumi -C "${PROJECT_DIR}" --non-interactive preview \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
