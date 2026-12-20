@@ -23,6 +23,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -114,25 +115,46 @@ KAFKA_BLOCKED = (
     "kafka: true is not allowed in the real catalog until the Kafka admission "
     "controls exist (S5.3, S6.5)"
 )
-# Template constructs that render differently under Argo CD than under a bare
-# ``helm template`` (namespace, cluster version, live lookups, randomness).
-FORBIDDEN_TEMPLATE = (
-    (r"\.Capabilities\b", ".Capabilities"),
-    (r"\.Release\.Namespace\b", ".Release.Namespace"),
-    (r"\.Release\.IsInstall\b", ".Release.IsInstall"),
-    (r"\.Release\.IsUpgrade\b", ".Release.IsUpgrade"),
-    (r"\.Release(?!\.Name\b)", ".Release other than .Release.Name"),
-    (r"\.Files\b", ".Files"),
-    (r"\blookup\b", "lookup"),
-    (r"\bnow\b", "now"),
-    (r"\brand[A-Za-z]*\b", "rand*"),
-    (r"\buuidv4\b", "uuidv4"),
-    (r"\bgetHostByName\b", "getHostByName"),
-    (r"\bgen[A-Z][A-Za-z]*\b", "gen*"),
+# TN002 allow-list: the only words, root-context keys and variables a template
+# action may use. Anything else (index on the root, dig, get, pluck, tpl, lookup,
+# required, date, now, rand*, .Capabilities, .Files, .Template ...) is rejected.
+ALLOWED_TEMPLATE_WORDS = frozenset(
+    {
+        "define", "if", "else", "end", "range", "with", "template", "include",
+        "toYaml", "nindent", "indent", "quote", "default", "eq", "ne", "and",
+        "or", "not", "printf", "list", "dict", "hasKey", "empty", "trimSuffix",
+        "index", "true", "false", "nil",
+    }
+)  # fmt: skip
+ROOT_CONTEXT_KEYS = frozenset(
+    {"Capabilities", "Files", "Template", "Release", "Chart", "Subcharts"}
+)
+PROBE_API_VERSIONS = (
+    "argoproj.io/v1alpha1",
+    "bitnami.com/v1alpha1",
+    "monitoring.coreos.com/v1",
+    "kafka.strimzi.io/v1beta2",
+    "cert-manager.io/v1",
+    "gateway.networking.k8s.io/v1",
+    "policy/v1",
 )
 KUBE_TAG = r"v(\d+\.\d+\.\d+)-k3s\d+"
 ACTION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
-STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
+ACTION_EDGE = re.compile(r"^\{\{-?\s*|\s*-?\}\}$")
+ACTION_COMMENT = re.compile(r"/\*.*\*/", re.DOTALL)
+ACTION_TOKEN = re.compile(
+    r"""(?P<str>"(?:\\.|[^"\\])*"|`[^`]*`)
+    |(?P<var>\$[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)
+    |(?P<root>\$(?:\.[A-Za-z_]\w*)*)
+    |(?P<field>\.[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)
+    |(?P<dot>\.)
+    |(?P<num>\d+)
+    |(?P<ident>[A-Za-z_]\w*)
+    |(?P<punct>[()|,]|:?=)
+    |(?P<space>\s+)
+    |(?P<bad>.)""",
+    re.VERBOSE | re.DOTALL,
+)
 # The reviewed egress class table; values.yaml `classes` must equal it (TN007).
 CLASSES: dict[str, dict[str, Any]] = {
     "observability": {
@@ -200,6 +222,10 @@ class ToolError(Exception):
 
 
 E2EError = pt.E2EError
+
+
+class CapabilityRenderError(Exception):
+    """The helm render changes with the advertised cluster API versions."""
 
 
 class RenderError(Exception):
@@ -976,6 +1002,9 @@ def _render_tenant(
 ) -> list[dict[str, Any]] | None:
     try:
         text = render(tenant.name, ck.root / TENANCY_DIR, _tenant_file(ck, tenant))
+    except CapabilityRenderError as exc:
+        ck.add("TN002", TEMPLATES_DIR, "", str(exc))
+        return None
     except RenderError as exc:
         ck.add("TN014", tenant.file, "", f"helm template failed: {exc}")
         return None
@@ -1066,18 +1095,70 @@ def _load_values(ck: Collector) -> Mapping[str, Any] | None:
     return values
 
 
-def _action_problem(action: str) -> str:
-    """Return the first forbidden construct in one template action, or ``""``."""
-    body = STRING_LITERAL.sub('""', action)
-    if body.startswith(("{{/*", "{{- /*")):
-        return ""
-    return next(
-        (name for pattern, name in FORBIDDEN_TEMPLATE if re.search(pattern, body)), ""
-    )
+def _field_ok(text: str) -> bool:
+    head = text.split(".")[1]
+    return head == "Values" or head not in ROOT_CONTEXT_KEYS or text == ".Release.Name"
+
+
+def _word_ok(kind: str, text: str, declared: set[str]) -> bool:
+    """Whether one token is inside the TN002 allow-list."""
+    parts = text.split(".")
+    checks = {
+        "str": lambda: text[1:-1] not in ROOT_CONTEXT_KEYS,
+        "ident": lambda: text in ALLOWED_TEMPLATE_WORDS,
+        "var": lambda: parts[0] in declared,
+        "root": lambda: parts[1:2] == ["Values"],
+        "field": lambda: _field_ok(text),
+        "bad": lambda: False,
+    }
+    return checks.get(kind, lambda: True)()
+
+
+def _dot_allowed(words: list[str]) -> bool:
+    """A bare ``.`` may only be ranged over, or be the value being emitted."""
+    emitted = words[:1] == ["."] and words[1:2] in ([], ["|"])
+    return emitted or (words[:1] in (["range"], ["with"]) and words[1:] == ["."])
+
+
+def _action_tokens(action: str) -> list[tuple[str, str]]:
+    """Return the ``(kind, text)`` tokens of an action; ``[]`` for a comment."""
+    body = ACTION_EDGE.sub("", action)
+    if ACTION_COMMENT.fullmatch(body):
+        return []
+    return [
+        (match.lastgroup or "", match.group())
+        for match in ACTION_TOKEN.finditer(body)
+        if match.lastgroup != "space"
+    ]
+
+
+def _action_problem(action: str, declared: set[str]) -> str:
+    """Return the first word outside the TN002 allow-list in one action, or ``""``.
+
+    ``declared`` holds the template variables declared so far in the file.
+    """
+    tokens = _action_tokens(action)
+    words = [text for _, text in tokens]
+    assign = next((i for i, text in enumerate(words) if text in (":=", "=")), 0)
+    for index, (kind, text) in enumerate(tokens):
+        if kind == "var" and index < assign:
+            declared.add(text.split(".")[0])
+        elif kind == "dot":
+            if not _dot_allowed(words):
+                return text
+        elif not _word_ok(kind, text, declared):
+            return text
+    return ""
+
+
+def _check_chart_layout(ck: Collector) -> None:
+    """TN002: no vendored subcharts, which Argo CD would render with their own scope."""
+    if (ck.root / TENANCY_DIR / "charts").exists():
+        ck.add("TN002", f"{TENANCY_DIR}/charts", "", "subcharts are not allowed")
 
 
 def _check_templates(ck: Collector) -> None:
-    """TN002: templates avoid constructs Argo CD renders differently from helm."""
+    """TN002: templates only use the reviewed allow-list of actions and values."""
     base = ck.root / TEMPLATES_DIR
     if not base.is_dir():
         ck.add("TN002", TEMPLATES_DIR, "", "templates directory is missing")
@@ -1085,11 +1166,12 @@ def _check_templates(ck: Collector) -> None:
     for path in sorted(item for item in base.rglob("*") if item.is_file()):
         display = path.relative_to(ck.root).as_posix()
         text = path.read_text(encoding="utf-8")
+        declared: set[str] = set()
         for match in ACTION.finditer(text):
-            found = _action_problem(match.group(0))
+            found = _action_problem(match.group(0), declared)
             if found:
                 line = text.count("\n", 0, match.start()) + 1
-                message = f"uses {found}, which renders differently under Argo CD"
+                message = f"uses {found}, which is not on the template allow-list"
                 ck.add("TN002", display, f"line {line}", message)
 
 
@@ -1346,6 +1428,7 @@ def run_check(
     """Run TN001-TN014 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
+    _check_chart_layout(ck)
     _check_templates(ck)
     tenants = _load_catalog(ck, _size_names(values), extras, kafka_ok)
     _namespace_pairs(ck, _render_all(ck, tenants, values, render))
@@ -1383,10 +1466,7 @@ def helm_render(helm: str, runner: Runner, home: str, kube: str) -> Render:
         "HELM_DATA_HOME": home,
     }
 
-    def render(name: str, chart: Path, tenant_file: Path) -> str:
-        argv = [helm, "template", f"tenancy-{name}", str(chart)]
-        argv += ["--namespace", name, "--kube-version", kube]
-        argv += ["-f", str(chart / "values.yaml"), "-f", str(tenant_file)]
+    def run(argv: list[str]) -> str:
         try:
             result = runner(
                 argv,
@@ -1402,6 +1482,19 @@ def helm_render(helm: str, runner: Runner, home: str, kube: str) -> Render:
             tail = "\n".join(result.stderr.strip().splitlines()[-5:])
             raise RenderError(tail)
         return str(result.stdout)
+
+    def render(name: str, chart: Path, tenant_file: Path) -> str:
+        argv = [helm, "template", f"tenancy-{name}", str(chart)]
+        argv += ["--namespace", name, "--kube-version", kube]
+        argv += ["-f", str(chart / "values.yaml"), "-f", str(tenant_file)]
+        plain = run(argv)
+        probed = run([*argv, "--api-versions", ",".join(PROBE_API_VERSIONS)])
+        if plain != probed:
+            raise CapabilityRenderError(
+                "render changes with the advertised cluster API versions "
+                "(helm --api-versions differential)"
+            )
+        return plain
 
     return render
 
@@ -1530,6 +1623,16 @@ def _stage_fixtures(root: Path, fixtures: Path) -> list[str]:
     return staged
 
 
+def _stage_generated(root: Path) -> None:
+    """Step 1b: write the fixture sources that are not committed as manifests."""
+    for case, files in GENERATED_FIXTURES.items():
+        target = root / "fixtures/tenancy" / case
+        target.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (target / name).write_text(text, encoding="utf-8")
+            print(f"stage: fixture source {case}/{name}: generated")
+
+
 def _stage_checks(
     root: Path, helm: str, deps: Deps, kafka_ok: frozenset[str] = frozenset()
 ) -> None:
@@ -1561,6 +1664,7 @@ def _cmd_stage(args: argparse.Namespace, deps: Deps) -> int:
     if not args.helm or not Path(args.helm).is_file():
         raise UsageError("stage steps 1-3 need --helm PATH to an existing file")
     staged = frozenset(_stage_fixtures(root, fixtures))
+    _stage_generated(root)
     projects = argparse.Namespace(
         root=str(root), write=True, allow_kafka=sorted(staged)
     )
@@ -1742,9 +1846,20 @@ TENANT_PROJECT_CASES = (
         NOT_PERMITTED.format(kind="argoproj\\.io:AppProject"),
     ),
 )
+# T19b writes a ResourceQuota: trivy flags every manifest scanned next to a committed
+# quota or limit range, so the source is generated into the snapshot at stage time.
+GENERATED_FIXTURES = {
+    "t19b": {
+        "resourcequota.yaml": (
+            "apiVersion: v1\nkind: ResourceQuota\n"
+            "metadata:\n  name: fixture-escape-quota\n"
+            'spec:\n  hard:\n    pods: "1"\n'
+        )
+    }
+}
 RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
-PSA_LABEL = "pod-security.kubernetes.io/enforce"
-PSA_LEVEL = "restricted"
+RELABEL_TENANT = "probe-svc"
+LIVE_KINDS = "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges"
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
     ("t24-kafka.yaml", "fixture-t24-kafka"),
@@ -2025,24 +2140,44 @@ def _wait_tenancy(session: Session) -> list[str]:
     print(
         f"e2e: tenancy Applications ready at {args.sha}: {', '.join(names)}", flush=True
     )
+    _assert_applications(session, apps)
     _assert_resources(session, apps)
+    _assert_live(session)
     return names
 
 
-def _expected_resources(root: Path, name: str) -> set[tuple[str, str, str]]:
-    """The (kind, namespace, name) set the chart must manage for tenant ``name``."""
+def _load_tenant(root: Path, name: str) -> dict[str, Any]:
+    file = root / TENANTS_DIR / f"{name}.yaml"
+    return dict(_yaml().safe_load(file.read_text(encoding="utf-8"))["tenant"])
+
+
+def _tenant_objects(
+    root: Path, name: str
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    """The objects the chart must render for tenant ``name``, keyed (kind, ns, name)."""
     yaml = _yaml()
-    tenant = yaml.safe_load((root / TENANTS_DIR / f"{name}.yaml").read_text("utf-8"))
     values = yaml.safe_load((root / VALUES_FILE).read_text(encoding="utf-8"))
-    return set(expected_objects(tenant["tenant"], values))
+    return expected_objects(_load_tenant(root, name), values)
 
 
-def _managed_resources(app: Any) -> set[tuple[str, str, str]]:
+def _group(item: Mapping[str, Any]) -> str:
+    """The API group of an object ('' for the core group)."""
+    group, _, version = str(item["apiVersion"]).rpartition("/")
+    return group if version else ""
+
+
+def _expected_resources(root: Path, name: str) -> set[tuple[str, str, str, str]]:
+    """The (group, kind, namespace, name) set the chart manages for tenant ``name``."""
+    return {(_group(item), *key) for key, item in _tenant_objects(root, name).items()}
+
+
+def _managed_resources(app: Any) -> set[tuple[str, str, str, str]]:
     items = pt._dig(app, "status", "resources")
     found = set()
     for item in items if isinstance(items, list) else []:
         found.add(
             (
+                str(pt._dig(item, "group") or ""),
                 str(pt._dig(item, "kind")),
                 str(pt._dig(item, "namespace") or ""),
                 str(pt._dig(item, "name")),
@@ -2064,6 +2199,109 @@ def _assert_resources(session: Session, apps: Mapping[str, Any]) -> None:
                 f"missing {missing}, unexpected {extra}"
             )
     print("e2e: tenancy Application resources equal the contract", flush=True)
+
+
+def _assert_applications(session: Session, apps: Mapping[str, Any]) -> None:
+    """Exactly the catalog ``tenancy-<name>`` Applications use the tenancy project."""
+    want = {f"tenancy-{name}" for name in _tenant_names(session.args.root)}
+    got = {
+        name
+        for name, app in apps.items()
+        if pt._dig(app, "spec", "project") == TENANCY_PROJECT
+    }
+    if got != want:
+        raise E2EError(
+            f"Applications in project {TENANCY_PROJECT} differ from the catalog: "
+            f"missing {sorted(want - got)}, unexpected {sorted(got - want)}"
+        )
+
+
+# Live comparison. Only the fields the chart sets are compared; fields the API
+# server defaults (extra keys inside live specs, quantity spelling such as
+# 1000m versus 1, and the kubernetes.io/metadata.name namespace label) are
+# ignored on purpose. Lists must match in length and order, ResourceQuota
+# spec.hard must carry exactly the contracted resources, and the namespace
+# label map must be equal apart from kubernetes.io/metadata.name.
+QUANTITY = re.compile(r"(\d+(?:\.\d+)?)(m|Ki|Mi|Gi|Ti|k|M|G|T)?")
+QUANTITY_SCALE = {
+    "": Fraction(1),
+    "m": Fraction(1, 1000),
+    "k": Fraction(1000),
+    "M": Fraction(1000**2),
+    "G": Fraction(1000**3),
+    "T": Fraction(1000**4),
+    "Ki": Fraction(1024),
+    "Mi": Fraction(1024**2),
+    "Gi": Fraction(1024**3),
+    "Ti": Fraction(1024**4),
+}
+SERVER_LABEL = "kubernetes.io/metadata.name"
+MISSING = object()
+
+
+def _normal(value: Any) -> Any:
+    text = str(value)
+    found = QUANTITY.fullmatch(text)
+    return Fraction(found[1]) * QUANTITY_SCALE[found[2] or ""] if found else text
+
+
+def _first(found: Iterator[str]) -> str:
+    return next((item for item in found if item), "")
+
+
+def _mismatch(want: Any, live: Any, path: str = "") -> str:
+    """Return the path of the first field of ``want`` that ``live`` does not carry."""
+    if isinstance(want, dict):
+        if not isinstance(live, dict):
+            return path or "."
+        items = want.items()
+        return _first(
+            _mismatch(v, live.get(k, MISSING), f"{path}.{k}") for k, v in items
+        )
+    if isinstance(want, list):
+        if not isinstance(live, list) or len(live) != len(want):
+            return path
+        pairs = enumerate(zip(want, live))
+        return _first(_mismatch(w, v, f"{path}[{i}]") for i, (w, v) in pairs)
+    return "" if _normal(want) == _normal(live) else path
+
+
+def _labels(item: Any) -> dict[str, Any]:
+    labels = pt._dig(item, "metadata", "labels")
+    labels = labels if isinstance(labels, dict) else {}
+    return {key: value for key, value in labels.items() if key != SERVER_LABEL}
+
+
+def _live_problem(want: Mapping[str, Any], live: Any) -> str:
+    """Describe how the live object differs from the contracted one, or ``""``."""
+    if want["kind"] == "Namespace":
+        return "" if _labels(want) == _labels(live) else "labels differ"
+    path = _mismatch(want["spec"], pt._dig(live, "spec"), ".spec")
+    hard = pt._dig(live, "spec", "hard") or {}
+    quota = want["kind"] == "ResourceQuota"
+    if not path and quota and set(hard) != set(want["spec"]["hard"]):
+        path = ".spec.hard"
+    return f"differs at {path}" if path else ""
+
+
+def _assert_live(session: Session) -> None:
+    """Every contracted object exists live with the contracted spec or labels."""
+    data = session.kube.json("get", LIVE_KINDS, "--all-namespaces")
+    live = {
+        _key(item): item for item in data.get("items") or [] if isinstance(item, dict)
+    }
+    problems = []
+    for name in _tenant_names(session.args.root):
+        for key, want in _tenant_objects(session.args.root, name).items():
+            found = live.get(key)
+            problem = "is missing" if found is None else _live_problem(want, found)
+            if problem:
+                problems.append(f"{_where(key)} {problem}")
+    if problems:
+        raise E2EError(
+            "live tenancy objects differ from the contract: " + "; ".join(problems[:5])
+        )
+    print("e2e: live tenancy objects equal the contract", flush=True)
 
 
 def _check_identity(session: Session) -> None:
@@ -2154,26 +2392,19 @@ def _project_cases(session: Session) -> None:
         raise E2EError(f"escape objects exist despite rejection: {', '.join(leaked)}")
 
 
-def _namespace_level(session: Session, namespace: str) -> Any:
-    found = session.kube.json("get", "namespaces", namespace)
-    return pt._dig(found, "metadata", "labels", PSA_LABEL)
-
-
 def _settled(app: Any, project: str) -> str:
-    """Describe a terminal Application state, or ``""`` while it still runs."""
-    phase = pt._dig(app, "status", "operationState", "phase")
-    conditions = pt._dig(app, "status", "conditions")
+    """Describe a terminal T33 state, or ``""`` while the Application keeps trying.
+
+    Only the project rejection of ``:Namespace`` ends the wait on conditions;
+    any other condition or operation failure keeps waiting until the timeout.
+    """
     if pt._rejection(app, project, NOT_PERMITTED.format(kind=":Namespace")):
         return "rejected"
-    if pt._dig(app, "status", "sync", "status") == "Synced":
-        return "synced"
-    if phase in ("Failed", "Error", "Succeeded"):
-        return f"operation {phase}"
-    return "conditions" if conditions else ""
+    return "synced" if pt._dig(app, "status", "sync", "status") == "Synced" else ""
 
 
 def _relabel_case(session: Session) -> None:
-    """T33: managedNamespaceMetadata cannot relax the namespace PSA label."""
+    """T33: managedNamespaceMetadata is rejected and leaves every label untouched."""
     rel, name, namespace = RELABEL_APP
     project = namespace
     session.made.applications.append(name)
@@ -2187,11 +2418,23 @@ def _relabel_case(session: Session) -> None:
         if session.deps.monotonic() >= deadline:
             raise E2EError(f"{name} did not settle: {pt._app_status(name, app)}")
         session.deps.sleep(pt.POLL_SECONDS)
-    level = _namespace_level(session, namespace)
-    if level != PSA_LEVEL:
-        raise E2EError(f"{name} ({state}) changed {PSA_LABEL} of {namespace}: {level}")
+    if state == "synced":
+        raise E2EError(
+            f"{name} synced although project {project} forbids Namespace: "
+            f"managedNamespaceMetadata can escalate the labels of {namespace}"
+        )
+    want = _labels(
+        _namespace_object(_load_tenant(session.args.root, RELABEL_TENANT), "test")
+    )
+    live = _labels(session.kube.json("get", "namespaces", namespace))
+    if live != want:
+        changed = sorted(
+            key for key in want.keys() | live.keys() if want.get(key) != live.get(key)
+        )
+        raise E2EError(f"{name} ({state}) changed labels of {namespace}: {changed}")
     print(
-        f"e2e: {name} left {PSA_LABEL}={PSA_LEVEL} on {namespace} ({state})", flush=True
+        f"e2e: {name} was rejected and left the labels of {namespace} intact",
+        flush=True,
     )
 
 
@@ -2643,7 +2886,10 @@ def _write_artifacts(session: Session) -> None:
     out.mkdir(parents=True, exist_ok=True)
     skipped = [SKIP_LINE] if session.args.cluster != "k3d" else [NOT_RUN_LINE]
     body = session.made.lines or skipped
-    head = f"e2e: {_source_state(session)}; snapshot {session.args.sha}"
+    head = (
+        f"e2e: {_source_state(session)}; snapshot {session.args.sha}; "
+        f"cluster {session.args.cluster}"
+    )
     (out / "netpol.txt").write_text("\n".join([head, *body]) + "\n", encoding="utf-8")
 
 
