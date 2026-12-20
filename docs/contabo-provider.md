@@ -227,8 +227,8 @@ on every `pulumi preview` and `pulumi up`.
 ## Workflow and availability
 
 - Commands: `/pulumi test preview|up` uses the `rehearsal` stack and the
-  `test` environment. `/pulumi prod preview|up` uses the `main` stack and the
-  `prod` environment. This mapping is open question OQ-3.
+  `contabo-test` environment. `/pulumi prod preview|up` uses the `main` stack
+  and the `contabo-prod` environment. This mapping is open question OQ-3.
 - Two workflows split intake from execution (fix-brief-4, a CodeQL
   redesign): `.github/workflows/contabo-pr-commands.yml` (intake,
   `issue_comment`) never checks out a pull request's own head and never
@@ -279,21 +279,15 @@ on every `pulumi preview` and `pulumi up`.
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
   plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
   Apply concurrency never cancels a run in progress.
-- The `test` and `prod` GitHub Environments currently use a custom
-  deployment branch policy that allows only `main`. Because
-  `contabo-pulumi.yml` runs on the PR's own branch (it is dispatched with
-  `--ref`), a run dispatched on a PR branch cannot enter either environment
-  as currently configured, so `apply-plan`/`apply-run` fail closed at the
-  environment gate. The owner must add a branch pattern admitting PR
-  branches (or otherwise widen the policy) to the `test` and `prod`
-  environments before any `up` can succeed on a PR branch. This is a
-  separate, operator-owned GitHub Environment setting; no code change
-  enables it. Widening `test` and `prod` also lets an approved job on a PR
-  branch obtain any identity that trusts the subject
-  `repo:<repo>:environment:test|prod` (for example a leftover AWS OIDC
-  role). Before widening, confirm that no such trust exists, or use dedicated
-  `contabo-test` and `contabo-prod` environments instead (a workflow change
-  plus new environment settings).
+- `apply-plan` and `apply-run` use the dedicated `contabo-test` and
+  `contabo-prod` GitHub Environments, never the shared `test` and `prod`
+  ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
+  runs on the PR's own branch (it is dispatched with `--ref`). The
+  dedicated environments admit PR branches without widening the shared
+  ones, so no identity that trusts `repo:<repo>:environment:test|prod`
+  becomes reachable from a PR branch. Each dedicated environment must
+  require @Kravalg only, keep `prevent_self_review` on and disable admin
+  bypass; `apply-plan` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.

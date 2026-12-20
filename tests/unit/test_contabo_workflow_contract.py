@@ -902,12 +902,14 @@ def test_pulumi_apply_run_re_verifies_the_pr_before_any_secret_and_before_up() -
 def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None:
     """apply-plan needs preview; apply-run runs in the environment after the guard."""
     apply_plan = PULUMI_JOBS["apply-plan"]
-    assert apply_plan["environment"] == "${{ needs.verify.outputs.environment }}"
+    assert apply_plan["environment"] == (
+        "contabo-${{ needs.verify.outputs.environment }}"
+    )
     assert "needs.verify.outputs.action == 'up'" in apply_plan["if"]
     assert "needs.preview-run.result == 'success'" in apply_plan["if"]
     assert "needs.preview-check.result == 'success'" in apply_plan["if"]
     assert PULUMI_JOBS["apply-run"]["environment"] == (
-        "${{ needs.verify.outputs.environment }}"
+        "contabo-${{ needs.verify.outputs.environment }}"
     )
     protection = _index(
         PULUMI_JOBS,
@@ -918,7 +920,9 @@ def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None
     assert protection == 0
     assert protection < first_secret
     run = _steps(PULUMI_JOBS, "apply-plan")[protection]["run"]
-    assert "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" in run
+    assert (
+        "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" in run
+    )
     assert '.reviewer.login] == ["Kravalg"]' in run
     assert "prevent_self_review] == [true]" in run
     assert ".can_admins_bypass == false" in run

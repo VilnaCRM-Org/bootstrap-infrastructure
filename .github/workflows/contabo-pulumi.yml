@@ -372,7 +372,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ needs.verify.outputs.environment }}
+    environment: contabo-${{ needs.verify.outputs.environment }}
     permissions:
       actions: read
       contents: read
@@ -393,7 +393,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" \
+          gh api "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" \
             > "${RUNNER_TEMP}/environment.json"
           if ! jq -e '
             ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
@@ -403,7 +403,7 @@ jobs:
                   | .prevent_self_review] == [true])
             and (.can_admins_bypass == false)
           ' "${RUNNER_TEMP}/environment.json" > /dev/null; then
-            echo "::error::environment ${TARGET_ENVIRONMENT} must require Kravalg only, prevent self-review and disable admin bypass"
+            echo "::error::environment contabo-${TARGET_ENVIRONMENT} must require Kravalg only, prevent self-review and disable admin bypass"
             exit 1
           fi
       - name: Refuse a stale PR head
@@ -625,7 +625,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: ${{ needs.verify.outputs.environment }}
+    environment: contabo-${{ needs.verify.outputs.environment }}
     concurrency:
       group: contabo-apply
       cancel-in-progress: false

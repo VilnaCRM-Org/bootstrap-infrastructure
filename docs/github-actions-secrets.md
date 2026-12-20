@@ -112,12 +112,12 @@ since intake dispatches with its own GitHub token) and by its own `verify`
 job, which re-reads the pull request before any credentialed job runs.
 `issue_comment` workflows always run from the default branch, so a
 deployment branch policy gates nothing in intake; but `contabo-pulumi.yml`
-runs on the dispatched PR branch, and the `test`/`prod` environments'
-current deployment branch policy allows only `main` — see
-`docs/contabo-provider.md` "Workflow and availability" for the operator
-action this requires before any `up` can succeed on a PR branch. The
-approval for `up` is the required reviewer of the `test` and `prod` GitHub
-environments; each `up` asks for two approvals (`apply-plan` and
+runs on the dispatched PR branch, so its apply jobs use the dedicated
+`contabo-test` and `contabo-prod` environments, which admit PR branches;
+the shared `test`/`prod` environments stay limited to `main` (see
+`docs/contabo-provider.md` "Workflow and availability"). The
+approval for `up` is the required reviewer of the `contabo-test` and
+`contabo-prod` GitHub environments; each `up` asks for two approvals (`apply-plan` and
 `apply-run`). Required settings for both environments: required reviewer
 `@Kravalg` only, prevent self-review on, admin bypass off. The `apply-plan`
 job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
