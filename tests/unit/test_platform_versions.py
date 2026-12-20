@@ -1372,3 +1372,47 @@ def test_empty_publish_tool_mapping_fails_pv001(tmp_path: Path, tool: str) -> No
     data = publish_doc()
     data["tools"][tool] = {}
     assert "PV001" in rules_of(run_data(tmp_path, data))
+
+
+# PV009 for the cluster tools and their node images
+
+
+@pytest.mark.parametrize("name", ["helm", "kubectl", "k3d", "kind"])
+def test_cluster_tool_version_change_with_same_checksums_fails_pv009(
+    tmp_path: Path, name: str
+) -> None:
+    head = real_doc()
+    major, minor, _ = str(head["tools"][name]["version"]).split(".")
+    head["tools"][name]["version"] = f"{major}.{minor}.99"
+    found = run_data(tmp_path, head, base_data=real_doc())
+    assert rules_of(found) == ["PV009"]
+    assert len(found) == 4  # two checksums, released and adopted unchanged
+
+
+@pytest.mark.parametrize("name", ["k3d", "kind"])
+def test_node_image_tag_change_with_same_digest_fails_pv009(
+    tmp_path: Path, name: str
+) -> None:
+    head = real_doc()
+    image = head["tools"][name]["node_image"]
+    image["tag"] = image["tag"].replace(".", ".9", 2).replace(".9", ".", 1)
+    found = run_data(tmp_path, head, base_data=real_doc())
+    assert [item.rule for item in found] == ["PV009"] * 3
+    assert {item.path for item in found} == {f"tools.{name}.node_image"}
+
+
+def test_node_image_full_bump_passes_pv009(tmp_path: Path) -> None:
+    head = real_doc()
+    image = head["tools"]["k3d"]["node_image"]
+    image["tag"] = image["tag"].replace(".", ".9", 2).replace(".9", ".", 1)
+    image["digest"] = "sha256:" + "7" * 64
+    image["released"] = image["released"] - dt.timedelta(days=1)
+    image["adopted"] = image["adopted"] - dt.timedelta(days=1)
+    assert run_data(tmp_path, head, base_data=real_doc()) == []
+
+
+def test_new_cluster_tools_against_an_older_base_are_not_bumps(tmp_path: Path) -> None:
+    base = real_doc()
+    for name in ("kubectl", "k3d", "kind"):
+        del base["tools"][name]
+    assert run_data(tmp_path, real_doc(), base_data=base) == []

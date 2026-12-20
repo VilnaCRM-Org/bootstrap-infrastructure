@@ -163,7 +163,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |
 | PV008 | A local chart's tree digest does not match its pinned digest. |
-| PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, `syft`, `buildx` and `build_images`). |
+| PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, every tool, `k3d` and `kind` node images, and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
 | PV011 | Duplicate add-on, image or YAML key. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |

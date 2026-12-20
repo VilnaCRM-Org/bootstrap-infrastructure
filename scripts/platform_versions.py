@@ -510,7 +510,7 @@ def _tool_findings(ctx: Context, name: str, tool: Mapping[Any, Any]) -> list[Fin
 
 
 def _check_node_image(
-    ctx: Context, name: str, tools: Mapping[Any, Any]
+    ctx: Context, name: str, tools: Mapping[Any, Any], base_image: Any = None
 ) -> list[Finding]:
     image = _as_map(tools.get(name)).get("node_image")
     if not isinstance(image, dict):
@@ -519,6 +519,7 @@ def _check_node_image(
     findings = _check_keys(ctx, path, image, _SCHEMA_NODE_IMAGE, {})
     findings.extend(_node_image_findings(ctx, path, image, _kubernetes_minor(tools)))
     findings.extend(_check_dates(ctx, path, image))
+    findings.extend(_build_image_bump_findings(ctx, path, image, _as_map(base_image)))
     return findings
 
 
@@ -558,10 +559,10 @@ def _check_tool(
         findings.extend(_check_keys(ctx, path, tool, schema, optional))
     findings.extend(_tool_findings(ctx, name, tool))
     findings.extend(_check_dates(ctx, path, tool))
+    base = _as_map(base_tool)
+    findings.extend(_tool_bump_findings(ctx, path, tool, base))
     if name in NODE_IMAGE_TOOLS:
-        findings.extend(_check_node_image(ctx, name, present))
-    if name in PUBLISH_TOOL_NAMES:
-        findings.extend(_tool_bump_findings(ctx, path, tool, _as_map(base_tool)))
+        findings.extend(_check_node_image(ctx, name, present, base.get("node_image")))
     return findings
 
 
