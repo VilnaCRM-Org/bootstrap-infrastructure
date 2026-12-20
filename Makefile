@@ -94,6 +94,8 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-well-architected-closeout \
         report-dependabot-exception report-alert-route-observation \
         report-security-account-attestation report-production-dr-owner-evidence \
+        state-backend-init state-backend-preview state-backend-up \
+        state-backend-migrate state-backend-init-stacks \
         test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
@@ -222,18 +224,27 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
+PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 CLUSTER ?= k3d
 
-.PHONY: test-platform-tree test-platform-cluster
+.PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT012) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
-		$(COMPOSE_SERVICE) uv run pytest -q $(PLATFORM_TREE_TESTS)
+		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py' --fail-under=100
+
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind.
 	uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)
@@ -245,6 +256,8 @@ test-ruff: ## Run Ruff lint and format checks against Python sources.
 # Ty still needs a few targeted ignores for Pulumi's dynamic resource APIs and
 # the coverage bootstrap shim: missing-argument, invalid-argument-type, and
 # conflicting-declarations are false positives there, not blanket suppressions.
+# pulumi/clusters and pulumi/state-backend import SDKs that are generated or
+# installed per project at run time (issue 749), so ty cannot resolve them.
 test-ty: ## Run the Ty static type checker against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ty check \
 		--extra-search-path policy \
@@ -253,7 +266,24 @@ test-ty: ## Run the Ty static type checker against Python sources.
 		--ignore missing-argument \
 		--ignore invalid-argument-type \
 		--ignore conflicting-declarations \
+		--exclude pulumi/clusters \
+		--exclude pulumi/state-backend \
 		pulumi policy scripts
+
+state-backend-init: ## Create the bootstrap stack on the local ~/.pulumi-bootstrap backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init
+
+state-backend-preview: ## Preview the Cloudflare R2 state-backend bootstrap stack (owner-run).
+	uv run python scripts/contabo_state_backend.py preview
+
+state-backend-up: ## Save the guarded preview's plan, refuse destroy/replace, apply that plan (owner-run).
+	uv run python scripts/contabo_state_backend.py up
+
+state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (owner-run, after up).
+	uv run python scripts/contabo_state_backend.py migrate
+
+state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
+	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts
@@ -613,6 +643,21 @@ report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 
 nightly-quality: ## Alias for the scheduled quality-report battery.
 	$(MAKE) report-quality
+
+# k3d edge harness (issue #623). Runs on the host with `uv run` (honours
+# UV_PROJECT_ENVIRONMENT) because it needs the host Docker socket; it is
+# intentionally not part of test, ci, ci-pr, ci-pr-unprivileged or test-battery.
+EDGE_SPIKE_REPORT_DIR ?= .artifacts/edge-spike
+.PHONY: test-edge-spike edge-spike-render edge-spike-report
+
+test-edge-spike: ## Run the k3d edge harness on the host (Docker, k3d, kubectl, helm).
+	uv run python scripts/k8s_edge_spike.py run --report-dir $(EDGE_SPIKE_REPORT_DIR) --commit-sha "$${EDGE_SPIKE_COMMIT_SHA:-$$(git rev-parse HEAD)}"
+
+edge-spike-render: ## Validate edge harness pins and render its manifests.
+	uv run python scripts/k8s_edge_spike.py render
+
+edge-spike-report: ## Recompute the verdict of a saved edge harness report.
+	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
 
 test-battery:
 	$(MAKE) test-pulumi

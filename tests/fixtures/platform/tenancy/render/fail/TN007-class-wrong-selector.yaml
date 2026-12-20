@@ -1,0 +1,22 @@
+# egress-flags selects another pod label
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-flags
+    op: delete
+    path:
+      - spec
+      - podSelector
+      - matchLabels
+      - vilna.io/egress-flags
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-flags
+    op: set
+    path:
+      - spec
+      - podSelector
+      - matchLabels
+      - vilna.io/egress-kafka
+    value: 'true'

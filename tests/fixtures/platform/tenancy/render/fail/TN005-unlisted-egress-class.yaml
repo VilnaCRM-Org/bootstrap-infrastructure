@@ -1,0 +1,24 @@
+# egress-kafka for a tenant without that class
+base: website
+patch:
+  - op: add
+    value:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: egress-kafka
+        namespace: website
+      spec:
+        podSelector:
+          matchLabels:
+            vilna.io/egress-kafka: 'true'
+        policyTypes:
+          - Egress
+        egress:
+          - to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: kafka
+            ports:
+              - protocol: TCP
+                port: 9093

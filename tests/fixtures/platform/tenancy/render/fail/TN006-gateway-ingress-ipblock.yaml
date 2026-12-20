@@ -1,0 +1,17 @@
+# T16: gateway ingress by ipBlock
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway
+    name: ingress-edge
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - ipBlock:
+              cidr: 203.0.113.0/24
+        ports:
+          - protocol: TCP
+            port: 8080

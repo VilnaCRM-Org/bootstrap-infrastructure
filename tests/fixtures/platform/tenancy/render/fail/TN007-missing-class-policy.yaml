@@ -1,0 +1,7 @@
+# egress-databases missing
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc-test
+    name: egress-databases
+    op: delete

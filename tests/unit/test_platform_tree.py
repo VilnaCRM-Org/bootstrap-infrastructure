@@ -19,6 +19,7 @@ from test_platform_tree_support import (
     CHART_BYTES,
     PINS,
     ROOT,
+    add_tenancy,
     load,
     make_tree,
     pt,
@@ -554,7 +555,8 @@ def test_pt008_root_project_missing_and_unknown_project_name(tree: Path) -> None
     )
     assert findings(tree, "PT008") == [
         "PT008 platform/projects/platform-root.yaml metadata.name: "
-        "project default must be platform-root or addon-<dir>",
+        "project default must be platform-root, addon-<dir>, platform-tenancy or "
+        "a catalog tenant project",
         "PT008 platform/projects : AppProject platform-root is missing",
     ]
 
@@ -755,8 +757,8 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     extra["metadata"]["name"] = "second"
     write(tree, "platform/applicationsets/second.yaml", extra)
     assert findings(tree, "PT011") == [
-        "PT011 platform/applicationsets : expected exactly one ApplicationSet "
-        "addons, got ['addons', 'second']"
+        "PT011 platform/applicationsets : expected exactly the ApplicationSets "
+        "addons and tenancy, got ['addons', 'second', 'tenancy']"
     ]
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
@@ -855,7 +857,7 @@ def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
         "PT012 platform/applicationsets/evil.yaml kind: every document must be "
         "a ApplicationSet",
         "PT012 platform/applicationsets/kustomization.yaml resources: must list "
-        "exactly the local files ['addons.yaml', 'evil.yaml']",
+        "exactly the local files ['addons.yaml', 'evil.yaml', 'tenancy.yaml']",
     ]
 
 
@@ -1480,3 +1482,215 @@ def test_cli_requires_a_command() -> None:
 
 def test_pins_fixture_is_valid_input() -> None:
     assert PINS["addons"]["argocd"]["chart"]["version"] == "10.20.2"
+
+
+# ------------------------------------------------- tenancy tree (R12, T25, T26)
+
+
+@pytest.fixture
+def tenancy(tmp_path: Path) -> Path:
+    """A synthetic tree with the real chart, website, and fixture tenants."""
+    return add_tenancy(make_tree(tmp_path / "repo"), "api-gateway", "probe-svc")
+
+
+def test_tenancy_tree_passes_every_rule(tenancy: Path) -> None:
+    assert pt.run_check(tenancy) == []
+    names = {item.name for item in (tenancy / "platform/projects").iterdir()}
+    assert {"probe-svc-test-kafka.yaml", "api-gateway-kafka.yaml"} <= names
+
+
+def test_tenant_projects_are_listed_by_stem_and_kafka_flag(tenancy: Path) -> None:
+    write(tenancy, "platform/tenancy/tenants/broken.yaml", "tenant: [unclosed\n")
+    write(tenancy, "platform/tenancy/tenants/scalar.yaml", "just text\n")
+    write(tenancy, "platform/tenancy/tenants/binary.yaml", b"\xff\xfe\x00")
+    assert pt._tenant_projects(tenancy) == {
+        "website",
+        "website-test",
+        "api-gateway",
+        "api-gateway-test",
+        "api-gateway-kafka",
+        "api-gateway-test-kafka",
+        "probe-svc",
+        "probe-svc-test",
+        "probe-svc-kafka",
+        "probe-svc-test-kafka",
+        "broken",
+        "broken-test",
+        "scalar",
+        "scalar-test",
+        "binary",
+        "binary-test",
+    }
+
+
+def test_tenant_projects_without_a_catalog(tree: Path) -> None:
+    assert pt._tenant_projects(tree) == frozenset()
+
+
+def test_pt007_oci_sources_only_in_tenant_projects(tenancy: Path) -> None:
+    assert findings(tenancy, "PT007") == []
+    edit(
+        tenancy,
+        "platform/projects/website.yaml",
+        lambda d: d["spec"].update(sourceRepos=["https://example.com/anything"]),
+    )
+    assert findings(tenancy, "PT007") == []
+    oci = ["oci://ghcr.io/vilnacrm-org/charts/website"]
+    for rel in (
+        "platform/projects/platform-tenancy.yaml",
+        "platform/projects/addon-argocd.yaml",
+        "platform/projects/platform-root.yaml",
+    ):
+        edit(tenancy, rel, lambda d: d["spec"].update(sourceRepos=oci))
+    assert [f.split()[1] for f in findings(tenancy, "PT007")] == [
+        "platform/projects/addon-argocd.yaml",
+        "platform/projects/platform-root.yaml",
+        "platform/projects/platform-tenancy.yaml",
+    ]
+
+
+def test_pt007_other_fields_of_tenant_projects_keep_the_rule(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/projects/website.yaml",
+        lambda d: d.update(revision="dev"),
+    )
+    assert len(findings(tenancy, "PT007")) == 1
+
+
+def test_pt008_tenant_and_tenancy_projects_are_allowed(tenancy: Path) -> None:
+    assert findings(tenancy, "PT008") == []
+
+
+def test_pt008_namespace_only_in_platform_tenancy(tenancy: Path) -> None:
+    namespace = {"group": "", "kind": "Namespace"}
+    for rel in (
+        "platform/projects/website.yaml",
+        "platform/projects/addon-argocd.yaml",
+        "platform/projects/platform-root.yaml",
+    ):
+        edit(
+            tenancy,
+            rel,
+            lambda d: d["spec"].update(clusterResourceWhitelist=[namespace]),
+        )
+    edit(
+        tenancy,
+        "platform/projects/probe-svc-kafka.yaml",
+        lambda d: d["spec"].update(namespaceResourceWhitelist=[namespace]),
+    )
+    assert sorted({f.split()[1] for f in findings(tenancy, "PT008")}) == [
+        "platform/projects/addon-argocd.yaml",
+        "platform/projects/platform-root.yaml",
+        "platform/projects/probe-svc-kafka.yaml",
+        "platform/projects/website.yaml",
+    ]
+    assert "PT008 platform/projects/platform-tenancy.yaml" not in "\n".join(
+        findings(tenancy, "PT008")
+    )
+
+
+def test_pt008_unknown_and_wildcard_tenant_projects(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/projects/website.yaml",
+        lambda d: d["spec"]["destinations"][0].update(namespace="web*"),
+    )
+    other = load(tenancy, "platform/projects/website-test.yaml")
+    other["metadata"]["name"] = "evil"
+    write(tenancy, "platform/projects/evil.yaml", other)
+    edit(
+        tenancy,
+        "platform/projects/kustomization.yaml",
+        lambda d: d["resources"].append("evil.yaml"),
+    )
+    found = findings(tenancy, "PT008")
+    assert any("wildcards are not allowed" in f for f in found)
+    assert any("project evil must be platform-root" in f for f in found)
+
+
+def test_t25_tenant_stem_equal_to_addon_project_keeps_addon_rules(
+    tenancy: Path,
+) -> None:
+    write(
+        tenancy,
+        "platform/tenancy/tenants/addon-argocd.yaml",
+        load(tenancy, "platform/tenancy/tenants/website.yaml"),
+    )
+    shadow = load(tenancy, "platform/projects/website-test.yaml")
+    shadow["metadata"]["name"] = "addon-argocd-test"
+    shadow["spec"]["clusterResourceWhitelist"] = [
+        {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"}
+    ]
+    write(tenancy, "platform/projects/addon-argocd-test.yaml", shadow)
+    edit(
+        tenancy,
+        "platform/projects/kustomization.yaml",
+        lambda d: d["resources"].append("addon-argocd-test.yaml"),
+    )
+    found = findings(tenancy, "PT008")
+    assert any(
+        "addon-argocd-test.yaml spec.destinations: destinations must be exactly" in f
+        for f in found
+    )
+    assert any("not in the addon-argocd-test allowlist" in f for f in found)
+    assert any(
+        "PT007 platform/projects/addon-argocd-test.yaml" in f
+        for f in findings(tenancy, "PT007")
+    )
+
+
+def test_pt011_third_applicationset_and_missing_tenancy(tenancy: Path) -> None:
+    third = load(tenancy, "platform/applicationsets/tenancy.yaml")
+    third["metadata"]["name"] = "third"
+    write(tenancy, "platform/applicationsets/third.yaml", third)
+    edit(
+        tenancy,
+        "platform/applicationsets/kustomization.yaml",
+        lambda d: d["resources"].append("third.yaml"),
+    )
+    assert findings(tenancy, "PT011") == [
+        "PT011 platform/applicationsets : expected exactly the ApplicationSets "
+        "addons and tenancy, got ['addons', 'tenancy', 'third']"
+    ]
+    (tenancy / "platform/applicationsets/third.yaml").unlink()
+    (tenancy / "platform/applicationsets/tenancy.yaml").unlink()
+    assert len(findings(tenancy, "PT011")) == 1
+
+
+def test_pt011_leaves_the_tenancy_shape_to_tn013(tenancy: Path) -> None:
+    edit(
+        tenancy,
+        "platform/applicationsets/tenancy.yaml",
+        lambda d: d["spec"].update(templatePatch="x"),
+    )
+    assert findings(tenancy, "PT011") == []
+
+
+def test_pt012_chart_templates_are_not_parsed(tenancy: Path) -> None:
+    write(tenancy, "platform/tenancy/templates/broken.yaml", "a: {{ .Values.x }}\n")
+    write(
+        tenancy,
+        "platform/tenancy/templates/sub/app.yaml",
+        {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application"},
+    )
+    assert rules(tenancy) == []
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["platform/tenancy/app.yaml", "platform/tenancy/tenants/app.yaml"],
+)
+def test_pt012_other_tenancy_files_are_still_checked(tenancy: Path, rel: str) -> None:
+    write(tenancy, rel, {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application"})
+    assert pt012(tenancy) == [f"PT012 {rel} : argoproj.io objects are not allowed here"]
+
+
+def test_pt010_unparsable_catalog_file(tenancy: Path) -> None:
+    write(tenancy, "platform/tenancy/tenants/bad.yaml", "tenant: [unclosed\n")
+    assert findings(tenancy, "PT010") == [
+        item
+        for item in findings(tenancy, "PT010")
+        if item.startswith("PT010 platform/tenancy/tenants/bad.yaml")
+    ]
+    assert findings(tenancy, "PT010")

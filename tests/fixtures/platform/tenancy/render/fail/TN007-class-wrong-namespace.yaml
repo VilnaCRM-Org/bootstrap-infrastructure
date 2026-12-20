@@ -1,0 +1,18 @@
+# egress-valkey selects another namespace
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-valkey
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: databases
+        ports:
+          - protocol: TCP
+            port: 6379

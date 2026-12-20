@@ -1,0 +1,15 @@
+# an unknown tenant key
+tenant:
+  name: unknown-key
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small
+  quota:
+    pods: 1000

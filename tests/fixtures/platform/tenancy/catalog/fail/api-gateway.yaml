@@ -1,0 +1,13 @@
+# the gateway must use ingress.from edge
+tenant:
+  name: api-gateway
+  team: web
+  ingress:
+    from: api-gateway
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: true
+  size: small

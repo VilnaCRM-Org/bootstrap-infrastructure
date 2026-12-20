@@ -1,0 +1,20 @@
+# T18: a test project may not deploy into the prod namespace.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-t18
+  namespace: argocd
+spec:
+  project: probe-svc-test
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/tenancy/t18
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: probe-svc
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

@@ -1,0 +1,13 @@
+# gateway true on another name
+tenant:
+  name: gateway-on-other-name
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: true
+  size: small

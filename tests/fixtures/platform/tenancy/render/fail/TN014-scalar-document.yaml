@@ -1,0 +1,5 @@
+# case: a rendered document is not a mapping
+base: website
+raw: 'just a string
+
+  '

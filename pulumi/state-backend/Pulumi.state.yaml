@@ -1,0 +1,15 @@
+# Committed, non-secret config of the bootstrap stack's only stack, `state`.
+# accountId is the Cloudflare account id and is not secret (FR-12).
+# github:owner makes the pulumi-github provider manage organization secrets
+# and variables of VilnaCRM-Org. repositoryId is the numeric GitHub id of
+# VilnaCRM-Org/bootstrap-infrastructure (`gh api
+# repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id`); while it is the
+# placeholder below, a preview warns and `up` raises.
+# `make state-backend-init` (`pulumi stack init --secrets-provider
+# passphrase`) adds an `encryptionsalt:` line here; the salt is not secret,
+# commit it. Never add a `secure:` value: this stack has no committed secret.
+config:
+  github:owner: VilnaCRM-Org
+  contabo-state-backend:accountId: fb15399f7f93bedd6ccff4e5b0f27f43
+  contabo-state-backend:repositoryId: "1098568429"
+encryptionsalt: v1:kcKiDF20AlI=:v1:vrg7zHusKYfRZDy3:N7MouJhhvBpl2q1pi6H3DWWtptXheg==

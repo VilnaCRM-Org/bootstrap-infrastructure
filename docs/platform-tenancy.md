@@ -1,0 +1,212 @@
+# Platform tenancy
+
+`platform/tenancy/` is a local Helm chart that gives every service its two
+namespaces (`<name>` and `<name>-test`) with default-deny network policies,
+egress classes, a ResourceQuota, a LimitRange and Pod Security `restricted`.
+One catalog file per service, `platform/tenancy/tenants/<name>.yaml`, is the
+only input. The ApplicationSet `tenancy` renders the chart once per catalog file
+into Application `tenancy-<name>` (project `platform-tenancy`).
+`scripts/platform_tenancy.py` checks the catalog and the render offline
+(TN001-TN014), generates the tenant AppProjects, and runs the e2e tenancy phase.
+
+## Catalog file
+
+```yaml
+# platform/tenancy/tenants/website.yaml
+tenant:
+  name: website         # equals the file stem; a DNS label of at most 45 characters
+  team: web
+  ingress:
+    from: edge          # edge | api-gateway
+    ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
+  scrapePorts: []       # 0-4 TCP ports that observability may scrape
+  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, external
+  kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
+  gateway: false        # true only for api-gateway (ingress.from must be edge)
+  size: small           # a key of sizes in platform/tenancy/values.yaml
+```
+
+A file may hold only the key `tenant`, so a tenant cannot override `classes`,
+`sizes` or `cluster`. Names may not end in `-test` or `-kafka`, may not start
+with `addon-` or `platform-`, and may not be a reserved platform namespace or an
+add-on directory name (TN001). The reserved names include the k3s and system
+namespaces `default`, `kube-public`, `kube-node-lease` and `local-path-storage`
+(and every `kube-*` name). Every entry of `platform/tenancy/tenants/` must be a
+regular top-level `*.yaml` file: a subdirectory, a `.yml` file, a symlink or any
+other file fails TN001.
+
+`kafka: true` is rejected in the real catalog (TN001) until the Kafka admission
+controls exist (S5.3 and S6.5). The fixture catalog
+(`--catalog-extra tests/fixtures/platform/tenancy/tenants`) and the e2e stage
+copies of the fixture tenants keep `kafka: true` allowed.
+
+## What each namespace gets
+
+| Object | Rule |
+| --- | --- |
+| Namespace | labels `vilna.io/service`, `vilna.io/env` (`prod` or `test`), `vilna.io/team`, `vilna.io/tier=service`, `policy.sigstore.dev/include=true` and PSA `enforce`, `audit`, `warn` = `restricted`; annotation `argocd.argoproj.io/sync-options: Prune=false,Delete=false`, so removing a tenant from git never deletes a namespace. The pair `vilna.io/service` + `vilna.io/env` selects exactly one namespace. |
+| NetworkPolicy `default-deny` | all pods, Ingress and Egress, no rules |
+| NetworkPolicy `allow-dns` | egress to CoreDNS in `kube-system` on UDP and TCP 53 |
+| NetworkPolicy `allow-same-namespace` | ingress and egress inside the namespace only |
+| NetworkPolicy `ingress-edge` or `ingress-api-gateway` | from namespace `edge`, or from `api-gateway` of the same env, on `ingress.ports` |
+| NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
+| NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
+| NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
+| ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
+| ResourceQuota `deny-prod-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `vilna-prod` |
+| LimitRange `tenancy` | container default requests and memory limit and a memory maximum |
+
+Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
+`ipBlock`. A test namespace never names a prod namespace and the reverse
+(shared: `edge`, `observability`, `kube-system`). Data-plane class namespaces get
+the `-test` suffix in the test env (`flags-test`, `kafka-test`, `valkey-test`,
+`databases-test`, `api-gateway-test`).
+
+## Egress classes and pod labels
+
+Pods opt in with labels; the platform keeps the only copy of the rules.
+
+| Class | Pod label | Destination |
+| --- | --- | --- |
+| DNS (always) | none | CoreDNS, 53 |
+| `observability` | `vilna.io/egress-observability: "true"` | `observability` 8428, 9428 |
+| `flags` | `vilna.io/egress-flags: "true"` | `flags[-test]` 1031 |
+| `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
+| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
+| `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
+| `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
+| `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
+| `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
+
+`169.254.0.0/16` (including the metadata address `169.254.169.254`) is denied
+everywhere: no rendered rule may allow it, and no IPv6 block exists (TN008). The
+class table lives in `platform/tenancy/values.yaml` and must equal the constants
+in `scripts/platform_tenancy.py` (TN007), so a port change needs both edits in
+one reviewed change. The external `except` list is compared for exact equality
+(TN008), so the `100.64.0.0/10` entry cannot be dropped or reordered silently.
+
+`cluster.nodeCidrs` is empty until S1.8 fills it with one `/32` per node. Until
+then the external class can reach the node public IPs on TCP 443 and 587.
+
+## Rendering like Argo CD
+
+The checker renders each tenant as Argo CD does: `helm template tenancy-<name>
+platform/tenancy --namespace <name> --kube-version <pinned k3s version>`, with
+the version taken from `tools.k3d.node_image.tag` in `platform/versions.yaml`
+(`v1.34.13-k3s1` gives `1.34.13`). Templates must not depend on anything that
+differs between that render and the controller's, so TN002 is an allow-list
+over every file under `platform/tenancy/templates/`. An action may use
+`.Values`, `.Release.Name`, variables declared in the same file, a bare `.` only
+inside a `define` body or a `range`/`with` block (as `{{ . }}`, a `range`/`with`
+operand or the context argument of `include`/`template`; never `. |` and never
+at file level), and a fixed function set
+(`include`, `quote`, `nindent`, `indent`, `index` on values, `default`, `eq`,
+`ne`, `and`, `or`, `not`, `printf`, `list`, `dict`, `hasKey`, `empty`,
+`trimSuffix`). Everything else fails: `index $ "Capabilities"`, `dig`, `get`,
+`pluck`, `tpl`, `lookup`, `required`, `date`, `now`, `rand*`, `.Capabilities`,
+`.Files`, `.Template` and any `.Release` field but `.Release.Name`. Every
+segment of a field or variable path is checked, so `.r.Capabilities` and
+`$root.Capabilities` fail even when `$root` came from a `define` argument; the
+root-context keys are `Capabilities`, `Release`, `Files`, `Template`, `Chart`,
+`Subcharts`, `APIVersions`, `KubeVersion` and `HelmVersion` (`Values` is allowed
+only as the first segment of `.Values`/`$.Values`). String literals naming a
+root-context key also fail. The render also runs a second
+time with `--api-versions` for `argoproj.io/v1alpha1`, `bitnami.com/v1alpha1`,
+`monitoring.coreos.com/v1`, `kafka.strimzi.io/v1beta2`, `cert-manager.io/v1`,
+`gateway.networking.k8s.io/v1` and `policy/v1`; any difference between the two
+renders is TN002. Both renders pass `--include-crds`, and any entry of
+`platform/tenancy/` other than `Chart.yaml`, `values.yaml`, `templates/`,
+`tenants/` and `.helmignore` (for example `charts/` or `crds/`) is TN002, as
+are chart dependencies. Helm parses every template into one set and renders each
+file by its template name, so a `define` named like another file would replace
+it. TN002 therefore also requires: `templates/` holds only `_helpers.tpl`,
+`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml` and
+`limitranges.yaml` (a constant in the reviewed checker); `define` appears only in
+`_`-prefixed partials; every `define`, `include` and `template` name is a string
+literal matching `^vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*$` (no `/`), and each
+included name is defined in the chart. In the e2e, each `tenancy-<name>` Application's
+`status.resources` (group, kind, namespace, name) must equal the objects the
+chart contract expects, exactly the catalog `tenancy-<name>` Applications may
+use project `platform-tenancy`, and each live Namespace, NetworkPolicy,
+ResourceQuota and LimitRange must match the contracted labels or spec. The live
+comparison checks NetworkPolicy and LimitRange specs exactly (an extra key such
+as `ingress: [{}]` or an extra peer selector is reported) and ignores only null
+keys, `policyTypes` order and quantity spelling (`1000m` equals `1`); it requires `ResourceQuota.spec.hard` to carry
+exactly the contracted resources, and requires the namespace label map to be equal apart
+from `kubernetes.io/metadata.name`.
+
+## Projects
+
+`platform_tenancy.py projects [--write]` prints or writes these AppProjects from
+the catalog; the root is their only writer.
+
+| Project | Writes |
+| --- | --- |
+| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, only in catalog namespaces |
+| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange |
+| `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
+
+Through Argo CD a service therefore cannot widen its own network or quota. A
+runtime RBAC path is separate: a service project may write Roles and
+RoleBindings, so a Role granting write on `networkpolicies` would let its pods
+widen egress. The control is the ValidatingAdmissionPolicy `vilna-tenancy-rbac`
+of S6.5 (amended 2026-12-20); no TN rule claims it.
+
+## Adding a tenant
+
+1. Add `platform/tenancy/tenants/<name>.yaml` (one file, schema above).
+2. Run `uv run python scripts/platform_tenancy.py projects --write`. It writes the
+   tenant projects, the `platform-tenancy` destinations and the kustomization
+   entries; a second run changes nothing.
+3. Run `make test-platform-tree` and `make test-platform-tenancy`.
+4. For a service behind the gateway, set the class labels from the table on its
+   pods (the S7.3 library chart does this from values).
+
+Removing a tenant for real is a manual step: namespaces and workloads survive
+the removal of the catalog file and of the Application. Delete a `tenancy-<name>` Application only
+without cascade: a cascade delete removes its NetworkPolicies and quotas (see
+Limits).
+
+## Checks
+
+- `make test-platform-tenancy` installs the pinned helm and runs
+  `platform_tenancy.py check` on the repository and with the fixture catalog
+  (`tests/fixtures/platform/tenancy/tenants/`: `api-gateway` and `probe-svc`).
+- `make test-platform-tree` runs the unit tests of both scripts at 100% coverage.
+- `make test-platform-cluster CLUSTER=k3d|kind` runs the tenancy phase described
+  in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).
+
+## Limits
+
+- The e2e writes `netpol.txt` with the tested source HEAD, its clean or dirty
+  state, the snapshot SHA and `cluster <k3d|kind>` on the first line; on kind
+  the file holds the skip line instead of probes. CI uploads only these
+  `netpol.txt` files (artifact `platform-tenancy-netpol-<cluster>`), always.
+- Every negative probe needs a positive control: `unpaired()` accepts any open
+  probe to the same target and port. For `gw-t:8081` that is the labelled route
+  pod, because `tenancy-open` cannot reach the default-deny gateway namespace.
+- The e2e also proves one more rejection: a service Application whose
+  `managedNamespaceMetadata` relabels its namespace (T33). The Application
+  must be rejected (`:Namespace is not permitted`) and the full namespace label
+  map must stay the tenancy label map; a synced Application is an escalation.
+- Argo CD does not check destinations for cluster-scoped kinds, so
+  `platform-tenancy` may create any Namespace name in Argo CD terms and the
+  e2e has no live rejection case for it. The guard is that its only source is
+  the reviewed tenancy chart path in the canonical repo (the TN/PT static
+  checks) plus the live `status.resources == expected_objects()` comparison
+  (`tenancy Application resources equal the contract`).
+
+- The external class admits any public host on 443 and 587. IP policy cannot
+  name FQDNs; the class is label-gated and allow-listed per tenant in a reviewed
+  catalog. FQDN egress needs a CNI decision.
+- The live NetworkPolicy proof runs on k3d (kube-router) only. kind still proves
+  sync, project scope and admission; its run prints
+  `e2e: netpol probes skipped on kind (enforcement proof runs on k3d with kube-router)`.
+- Only the Namespaces carry `Delete=false`. A manual cascade delete of a
+  `tenancy-<name>` Application (for example from the Argo CD UI) removes its
+  NetworkPolicies, ResourceQuotas and LimitRange while the namespace and its
+  workloads stay, so the namespace loses default-deny. Delete these
+  Applications only without cascade; removing a catalog file is safe because
+  the ApplicationSet sets `preserveResourcesOnDeletion`.
+- Quota numbers are placeholders; S38.5 owns the final sizes and the
+  PriorityClasses.

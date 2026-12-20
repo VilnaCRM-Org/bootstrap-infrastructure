@@ -14,7 +14,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      platform: ${{ steps.detect.outputs.platform }}
+      bats: ${{ steps.detect.outputs.bats }}
+      docker: ${{ steps.detect.outputs.docker }}
+      yaml: ${{ steps.detect.outputs.yaml }}
+      evidence: ${{ steps.detect.outputs.evidence }}
+      service_publish: ${{ steps.detect.outputs.service_publish }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci_changes.py
+
   ok:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
     name: Publish the fixture to the local registry
     permissions:
       contents: read
@@ -27,6 +56,8 @@ jobs:
       chart: tests/fixtures/service-publish/chart
 
   arm64-fails:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
     name: An arm64-only failure pushes nothing
     permissions:
       contents: read
@@ -39,6 +70,8 @@ jobs:
       expect-build-failure: true
 
   key-missing:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
     name: A missing signing key stops the job before the build
     permissions:
       contents: read

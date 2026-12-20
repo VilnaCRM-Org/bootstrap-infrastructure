@@ -58,6 +58,15 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
     assert "C90" in ruff["select"]
     assert data["tool"]["ruff"]["lint"]["mccabe"]["max-complexity"] == 10
     expected_first_party = [
+        "_k8s_edge_spike_cluster",
+        "_k8s_edge_spike_phases",
+        "_k8s_edge_spike_pins",
+        "_k8s_edge_spike_probes",
+        "_k8s_edge_spike_report",
+        "_k8s_edge_spike_run",
+        "_k8s_edge_spike_runner",
+        "_k8s_edge_spike_tls",
+        "_k8s_edge_spike_verdicts",
         "_github_environment_controls",
         "_github_evidence_environment",
         "_github_repository_controls",
@@ -65,6 +74,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_pulumi_stack_config",
         "deployment_account_barrier",
         "deployment_contract_io",
+        "contabo_preapply_guard",
+        "contabo_stack",
+        "contabo_state_backend",
         "deployment_controller",
         "deployment_controller_runtime",
         "deployment_input_validation",
@@ -87,6 +99,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "operator_plan_validation",
         "operator_seed_installation",
         "operator_seed_observation",
+        "platform_tree",
         "platform_versions",
         "pulumi_command_preflight",
         "pulumi_ci_guardrails",

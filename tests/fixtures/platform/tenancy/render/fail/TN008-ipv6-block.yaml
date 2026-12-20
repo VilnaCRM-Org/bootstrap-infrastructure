@@ -1,0 +1,19 @@
+# T15: an IPv6 block
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-external
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - ipBlock:
+              cidr: ::/0
+        ports:
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 587

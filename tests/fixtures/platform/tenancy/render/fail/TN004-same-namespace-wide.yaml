@@ -1,0 +1,14 @@
+# allow-same-namespace also admits every namespace
+base: website
+patch:
+  - kind: NetworkPolicy
+    namespace: website
+    name: allow-same-namespace
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - podSelector: {}
+          - namespaceSelector: {}

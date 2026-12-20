@@ -1,0 +1,9 @@
+# the Prune=false annotation is missing
+base: website
+patch:
+  - kind: Namespace
+    name: website
+    op: delete
+    path:
+      - metadata
+      - annotations

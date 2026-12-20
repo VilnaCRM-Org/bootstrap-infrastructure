@@ -1,0 +1,19 @@
+# T15: an ipBlock for 169.254.169.254/32
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-external
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - ipBlock:
+              cidr: 169.254.169.254/32
+        ports:
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 587

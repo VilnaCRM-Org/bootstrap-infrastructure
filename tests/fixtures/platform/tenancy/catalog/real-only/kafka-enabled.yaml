@@ -1,0 +1,13 @@
+# kafka: true is blocked in the real catalog until the Kafka admission controls exist
+tenant:
+  name: kafka-enabled
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: true
+  gateway: false
+  size: small

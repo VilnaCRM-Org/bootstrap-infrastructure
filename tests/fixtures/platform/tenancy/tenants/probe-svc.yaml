@@ -1,0 +1,19 @@
+tenant:
+  name: probe-svc
+  team: platform
+  ingress:
+    from: api-gateway
+    ports: [8080]
+  scrapePorts: [9090]
+  egress:
+    - observability
+    - flags
+    - kafka
+    - valkey
+    - valkey-history
+    - databases
+    - gateway-control
+    - external
+  kafka: true
+  gateway: false
+  size: small

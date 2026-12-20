@@ -108,6 +108,37 @@ OIDC token permission. Privileged jobs should pass `allowed-account-ids` with
 the active environment's `AWS_ACCOUNT_ID` and use purpose-specific roles:
 preview/drift roles for non-mutating checks and apply roles for deployments.
 
+### Change-based job skipping
+
+Heavy pull request jobs skip themselves when none of the files they read
+changed. Each gated workflow starts with a `Detect changes` job that runs the
+stdlib-only `scripts/ci_changes.py` on `git diff base...head` and exposes
+boolean groups (`python`, `platform`, `bats`, `docker`, `yaml`, `evidence`,
+`service_publish`). Heavy jobs declare `needs: changes` plus the condition
+`!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.<group> == 'true')`,
+so a failed or skipped `Detect changes` job runs the gated jobs instead of
+silently skipping them. The path-to-group
+table lives at the top of the script and is covered by
+`tests/unit/test_ci_changes.py`.
+
+Rules:
+
+- Skipping happens at job level only. Never add `on.pull_request.paths` to a
+  workflow that produces a required check: a check that never reports blocks
+  merge, while a job skipped by `if:` reports `skipped` and satisfies it. Job
+  `name:` values stay unchanged.
+- Only `pull_request` events may skip. `push` to main, `merge_group`,
+  `schedule`, `workflow_dispatch`, a missing base or head SHA and any failed or
+  empty diff enable every group.
+- A change under `.github/`, `Makefile`, `docker-compose*.yml`, `Dockerfile*`,
+  `pyproject.toml`, `uv.lock` or `scripts/ci_changes.py` enables every group.
+- `Secrets Scan`, `Dependency Review` and the CodeQL jobs never skip.
+- The unit suite reads `docs/`, `specs/`, `platform/` and `charts/`, so those
+  paths enable the `python` group. A pull request that only touches other
+  files (for example `CHANGELOG.md`) skips every gated job. When a new gated
+  job reads a path outside the existing groups, add the path to the table
+  before relying on the skip.
+
 ## Local Parity
 
 The repository intentionally avoids workflow-only logic for the core validation

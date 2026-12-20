@@ -32,8 +32,9 @@ the tree digest of the add-on directory (`digest` subcommand). See
 `docs/platform-tree.md` for the platform tree and "Refresh the tool pins" below.
 
 The optional `syft`, `buildx` and `cosign` tools and the `build_images` block
-(adopted 2026-12-17; `cosign` 2026-12-20) feed the image-publish workflow. See "Refresh the publish pins"
-below.
+(adopted 2026-12-17; `cosign` 2026-12-20) feed the image-publish workflow. The
+`netpol-probe` entry (`alpine` 3.22.x) also serves the platform e2e
+network-policy probe. See "Refresh the publish pins" below.
 
 ## File layout
 
@@ -122,7 +123,7 @@ tools:
       linux-arm64: <64 hex>
 # Optional images used by service-publish.yml.
 build_images:
-  buildkit:                   # also: buildkit-syft-scanner, registry
+  buildkit:                   # also: buildkit-syft-scanner, registry, netpol-probe
     image: moby/buildkit      # repository only, no tag or digest
     tag: v0.x.y
     digest: sha256:<64 hex>
