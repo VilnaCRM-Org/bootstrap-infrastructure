@@ -47,7 +47,7 @@ Reviewers: `devops-sdlc:security-reviewer` and `devops-sdlc:fr-nfr-reviewer`, bo
 | 4 | ea60ad4 | FAIL: SEC-17 define named after a template file | not rerun (code-only change) | fe884e5 |
 | 5 | fe884e5 | PASS | (FRN-13 closed by CI run 50651003418 at fe884e5) | - |
 
-Live T22c (Namespace escape through `platform-tenancy`) was dropped because Argo CD does not check destinations for cluster-scoped kinds. The guard is the reviewed chart path plus the live `status.resources` and spec comparison.
+The live T22c checks (`_assert_applications`, `_assert_resources`, `_assert_live`) run; only a live rejection of a Namespace escape through `platform-tenancy` is absent, because Argo CD does not check destinations for cluster-scoped kinds. The guard is the reviewed chart path plus the live `status.resources` and spec comparison.
 
 ## CI fixes
 
@@ -72,3 +72,4 @@ Iterations: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) verdict, `code-review
 
 | Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
 | --- | --- | --- | --- | --- |
+| 1 | 92049e6 | PASS (static traceability complete; runtime rows pending current-head CI). F1 Low: PRD R13 and architecture TN002 render flags out of date. F2 Info: T22c wording. | PASS (0 important, 5 nits). Nit 1 (security): a manual cascade delete of a tenancy Application removes default-deny while the namespace stays. Nits 2-5: rule attribution for extra policies, fixture-project detection by byte equality, PT007/PT008 exemption from invalid catalog stems, ingress `from` mapping iteration. All are non-blocking; each is still rejected by another rule or needs a manual operator action. | F1, F2 and the nit 1 operator warning (docs/platform-tenancy.md Limits) in the next commit; nits 2-5 deferred as follow-ups |
