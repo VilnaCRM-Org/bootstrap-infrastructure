@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import datetime
 import hashlib
+import http.client
 import json
 import ssl
 import sys
@@ -1173,7 +1174,7 @@ class TestFindings:
         ledger = make_ledger(main_1=e1, main_2=e2)
         reports = {"main-1": done_report("main-1", e1)}
         acked = {
-            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": True}
+            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": 2}
         }
         plan = _plan(tmp_path, ledger=ledger, reports=reports, main_reinstall=acked)
         assert plan["findings"] == []
@@ -1512,17 +1513,17 @@ class TestFindings:
         assert codes(plan) == ["RI017"]
         assert "kubectl delete node" in plan["findings"][0]["message"]
         acked = {
-            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": True}
+            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": 2}
         }
         plan = _plan(
             tmp_path / "yes", ledger=ledger, reports=reports, main_reinstall=acked
         )
         assert plan["findings"] == []
 
-    def test_ri017_not_for_a_first_join_or_a_non_accepted_entry(
+    def test_ri017_not_for_a_first_join_or_a_never_member_failure(
         self, tmp_path: Path
     ) -> None:
-        """RI017 negative: no ledger entry means the node was never a member."""
+        """RI017 negative: no entry, or a failure with no acceptance or intent."""
         ledger, reports = verified_main1()
         plan = _plan(tmp_path, ledger=ledger, reports=reports, **join_main())
         assert "RI017" not in codes(plan)
@@ -1532,6 +1533,50 @@ class TestFindings:
             tmp_path / "failed", ledger=both, reports=reports, **join_main("main-2", 2)
         )
         assert "RI017" not in codes(plan)
+        explicit = {**failed, "memberGeneration": None}
+        both = make_ledger(main_1=ledger.nodes["main-1"], main_2=explicit)
+        plan = _plan(
+            tmp_path / "null", ledger=both, reports=reports, **join_main("main-2", 2)
+        )
+        assert "RI017" not in codes(plan)
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"status": "failed", "memberGeneration": 1},
+            {"status": "intent"},
+            {"status": "failed", "memberGeneration": 2},
+        ],
+    )
+    def test_ri017_sticky_membership_survives_later_entries(
+        self, tmp_path: Path, extra: dict[str, Any]
+    ) -> None:
+        """RI017: a later failed or intent entry does not hide earlier membership."""
+        first = ledger_entry("main-1")
+        later = {**ledger_entry("main-2", generation=2, role="join"), **extra}
+        ledger = make_ledger(main_1=first, main_2=later)
+        reports = {"main-1": done_report("main-1", first)}
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, **join_main("main-2", 3))
+        assert "RI017" in codes(plan)
+
+    def test_ri017_a_stale_acknowledgement_does_not_count(self, tmp_path: Path) -> None:
+        """RI017: the ack must equal the node's current generation."""
+        first = ledger_entry("main-1")
+        second = ledger_entry("main-2", generation=2, role="join")
+        ledger = make_ledger(main_1=first, main_2=second)
+        reports = {"main-1": done_report("main-1", first)}
+        stale = {
+            "main-2": {"generation": 3, "role": "join", "previousMemberRemoved": 2}
+        }
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, main_reinstall=stale)
+        assert "RI017" in codes(plan)
+        fresh = {
+            "main-2": {"generation": 3, "role": "join", "previousMemberRemoved": 3}
+        }
+        plan = _plan(
+            tmp_path / "ok", ledger=ledger, reports=reports, main_reinstall=fresh
+        )
+        assert plan["findings"] == []
 
     def test_ri016_pin_matches(self, tmp_path: Path) -> None:
         """B12 positive: a peer on the pinned version allows the join."""
@@ -2010,7 +2055,20 @@ def test_apply_retries_the_reinstall_once_on_an_expired_token(rig: Rig) -> None:
     ] * 2
 
 
-def test_apply_401_then_failing_token_refresh_discards_the_object(rig: Rig) -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("down"),
+        TimeoutError("slow"),
+        OSError("reset"),
+        http.client.IncompleteRead(b"x"),
+        http.client.BadStatusLine("x"),
+        "http401",
+    ],
+)
+def test_apply_401_then_failing_token_refresh_discards_the_object(
+    rig: Rig, failure: Any
+) -> None:
     """A 401 whose retry token fetch fails: exit 1, intent, own object deleted."""
     rig.world.put_results.append((401, {}))
     original = rig.world.hooks.copy()
@@ -2020,7 +2078,9 @@ def test_apply_401_then_failing_token_refresh_discards_the_object(rig: Rig) -> N
             "contabo",
             "PUT",
         ):
-            raise urllib.error.HTTPError(request.full_url, 401, "no", {}, None)  # type: ignore[arg-type]
+            if failure == "http401":
+                raise urllib.error.HTTPError(request.full_url, 401, "no", {}, None)  # type: ignore[arg-type]
+            raise failure
         return None
 
     rig.world.hooks[:] = [*original, break_token]
@@ -2032,6 +2092,38 @@ def test_apply_401_then_failing_token_refresh_discards_the_object(rig: Rig) -> N
         ("contabo", "PUT", "101")
     ]
     assert "ReinstallError after the intent write" in rig.text
+
+
+def test_apply_accepted_entry_records_the_member_generation(rig: Rig) -> None:
+    """The accepted entry carries memberGeneration; a failed rewrite keeps it."""
+    assert rig.run() == 0
+    assert rig.ledger()["nodes"]["main-1"]["memberGeneration"] == 1
+
+
+def test_entry_record_member_generation_is_sticky() -> None:
+    """Intent and accepted raise memberGeneration; failed and legacy keep it."""
+    clock = lambda: datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)  # noqa: E731
+    entry = {
+        "generation": 3,
+        "role": "join",
+        "instanceId": "1",
+        "imageId": "i",
+        "k3sVersion": "v",
+    }
+
+    def record(status: str, previous: dict[str, Any] | None) -> Any:
+        return ri._entry_record(entry, status, "k", clock, previous)["memberGeneration"]
+
+    base = {"generation": 2, "status": "accepted"}
+    assert record("failed", None) is None
+    assert record("failed", {**base, "memberGeneration": None}) is None
+    assert record("failed", base) == 2
+    assert record("failed", {**base, "memberGeneration": 5}) == 5
+    assert record("intent", base) == 3
+    assert record("accepted", {**base, "memberGeneration": 5}) == 5
+    assert record("accepted", {**base, "status": "failed"}) == 3
+    assert ri.member_generation({"generation": 4, "status": "intent"}) == 4
+    assert ri.member_generation({"generation": 4, "status": "failed"}) is None
 
 
 def test_apply_ledger_write_failure_after_the_put_keeps_intent(rig: Rig) -> None:

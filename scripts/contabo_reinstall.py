@@ -492,9 +492,14 @@ class ContaboReinstallClient:
                 return images
             page += 1
 
-    def _put_once(self, instance_id: str, payload: bytes) -> tuple[int, bytes]:
-        """Send the one reinstall request."""
-        headers = {**self._headers(), "Content-Type": "application/json"}
+    def _put_once(
+        self,
+        instance_id: str,
+        payload: bytes,
+        auth: Mapping[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        """Send the one reinstall request (with ``auth`` headers when given)."""
+        headers = {**(auth or self._headers()), "Content-Type": "application/json"}
         request = urllib.request.Request(  # nosec B310 - fixed https base URL
             stack_helpers.API_BASE + INSTANCE_PATH.format(instance_id=instance_id),
             data=payload,
@@ -505,14 +510,19 @@ class ContaboReinstallClient:
         return status, body
 
     def _retry_put(self, instance_id: str, payload: bytes) -> tuple[int, bytes]:
-        """Repeat the PUT after a 401; a failed token fetch sent no second PUT."""
+        """Repeat the PUT after a 401; a failed token fetch sent no second PUT.
+
+        Any failure of the refresh (API refusal, transport error, timeout or a
+        broken HTTP exchange) is a definite rejection, not an unknown outcome.
+        """
         try:
-            return self._put_once(instance_id, payload)
-        except stack_helpers.StackError as error:
+            auth = self._headers()
+        except (stack_helpers.StackError, OSError, http.client.HTTPException) as error:
             raise ReinstallError(
                 "the Contabo token refresh failed after a 401; no second reinstall "
                 f"call was sent ({type(error).__name__})"
             ) from error
+        return self._put_once(instance_id, payload, auth)
 
     def put_instance(
         self, instance_id: str, document: Mapping[str, Any]
@@ -583,6 +593,21 @@ def _entry_problem(node: str, entry: object) -> str | None:
         isinstance(entry.get(name), str) for name in ("instanceId", "objectKey")
     ):
         return f"ledger entry {node} lacks instanceId or objectKey"
+    return None
+
+
+def member_generation(entry: Mapping[str, Any]) -> int | None:
+    """Return the highest generation that may have joined the cluster, or None.
+
+    ``memberGeneration`` is sticky. An entry written before the field existed
+    counts as a member at its own generation when it was accepted or still an
+    intent (outcome unknown).
+    """
+    if "memberGeneration" in entry:
+        value = entry["memberGeneration"]
+        return None if value is None else int(value)
+    if entry["status"] in ("accepted", "intent"):
+        return int(entry["generation"])
     return None
 
 
@@ -888,8 +913,8 @@ def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[F
     previous = inputs.ledger.nodes.get(node.name)
     if (
         previous is None
-        or previous["status"] != "accepted"
-        or node.previous_member_removed
+        or member_generation(previous) is None
+        or node.previous_member_removed == node.reinstall_generation
     ):
         return []
     return [
@@ -897,7 +922,8 @@ def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[F
             "RI017",
             node.name,
             "the node was a cluster member; run kubectl delete node from a healthy "
-            "server, then set reinstall.previousMemberRemoved: true",
+            "server, then set reinstall.previousMemberRemoved to the reinstall "
+            "generation",
         )
     ]
 
@@ -1362,9 +1388,20 @@ class ApplyContext:
 
 
 def _entry_record(
-    entry: Mapping[str, Any], status: str, object_key: str, clock: Clock
+    entry: Mapping[str, Any],
+    status: str,
+    object_key: str,
+    clock: Clock,
+    previous: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Return the ledger record of a pending node in one status."""
+    """Return the ledger record of a pending node in one status.
+
+    ``memberGeneration`` is carried forward and raised by an intent or an
+    acceptance; a failure never lowers it.
+    """
+    member = None if previous is None else member_generation(previous)
+    if status in ("intent", "accepted"):
+        member = max(member or 0, int(entry["generation"]))
     return {
         "generation": entry["generation"],
         "role": entry["role"],
@@ -1373,6 +1410,7 @@ def _entry_record(
         "k3sVersion": entry["k3sVersion"],
         "status": status,
         "objectKey": object_key,
+        "memberGeneration": member,
         "updatedAt": clock().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
@@ -1468,7 +1506,12 @@ def _record_outcome(
 ) -> Ledger:
     """Write the ledger entry of the final status of one attempt."""
     return write_entry(
-        ctx.r2, ledger, str(entry["node"]), _entry_record(entry, status, key, ctx.clock)
+        ctx.r2,
+        ledger,
+        str(entry["node"]),
+        _entry_record(
+            entry, status, key, ctx.clock, ledger.nodes.get(str(entry["node"]))
+        ),
     )
 
 

@@ -365,6 +365,14 @@ Runbook: S1.5 adds the expiry rule on `contabo-bootstrap-objects/`.
 - **PR code with credentials.** As for the existing Contabo jobs, the code of
   the approved PR head runs in `reinstall-run` with the bootstrap secrets; the
   environment approval is the control.
+- **Accepted deviation from NFR-389-4 (final gate, 2026-12-21).** First boot
+  SHA-256-checks every download it makes itself (k3s, helm, kubectl, the
+  bootstrap object) and checks out the repository at a pinned commit. Two
+  inputs are not hash-pinned: the cloud-init apt packages (`ca-certificates`,
+  `git`, `nftables`, `wireguard-tools`), which rely on Ubuntu archive
+  signatures, and the k3s packaged system images, which k3s pulls by tag for
+  the pinned release. Pinning them is a follow-up; the runbook records the
+  same deviation.
 
 ## 12. Cross-story code contracts (Story A provides, Story B consumes)
 

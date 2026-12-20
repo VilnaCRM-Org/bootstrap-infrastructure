@@ -894,6 +894,8 @@ def _result_lines(results: Any) -> list[str]:
 
 DESTRUCTIVE_HEADLINE = "DESTRUCTIVE: reinstall wipes the disk"
 NO_WIPE_LINE = "Reinstall: none"
+UNAVAILABLE_WIPE_LINE = "Reinstall: unavailable (plan could not be computed)"
+DURABLE_BACKEND = "durable"
 
 
 def _wipe_lines(plan: object) -> list[str]:
@@ -966,7 +968,11 @@ def summarize(
             import_id or "-",
         )
         lines.append("| " + " | ".join(escape_markdown(c) for c in cells) + " |")
-    lines.extend(["", *_wipe_lines(wipe_plan)])
+    if wipe_plan is None and header.get("backend", "").startswith(DURABLE_BACKEND):
+        # The durable backend always yields a plan; none means fetch or plan failed.
+        lines.extend(["", UNAVAILABLE_WIPE_LINE])
+    else:
+        lines.extend(["", *_wipe_lines(wipe_plan)])
     lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"

@@ -20,7 +20,7 @@ the platform tree: [docs/platform-tree.md](platform-tree.md).
   reinstall:
     generation: 1      # ledger generation + 1
     role: init         # init (first server) or join
-    previousMemberRemoved: true   # optional; see "Re-joining a former member"
+    previousMemberRemoved: 2      # optional, equals generation; see "Re-joining a former member"
   ```
 
   A node is pending when its configured generation differs from the applied
@@ -46,6 +46,14 @@ the platform tree: [docs/platform-tree.md](platform-tree.md).
 
 All of these must hold before the first rollout PR. The plan refuses the
 reinstall with a finding code when one is missing.
+
+Accepted deviation (NFR-389-4): the first-boot script SHA-256-checks every
+download it makes itself (k3s, helm, kubectl and the bootstrap object), and the
+repo checkout is pinned to a commit. Two things are not hash-pinned: the
+cloud-init apt packages (`ca-certificates`, `git`, `nftables`,
+`wireguard-tools`), which rely on Ubuntu archive signatures, and the k3s
+packaged system images, which are pulled by tag and tied to the pinned k3s
+release. Pinning them is a follow-up.
 
 1. S1.3: the module `scripts/contabo_node_network.py` is merged and every node
    has `wireguardIp` and a real `wireguardPublicKey` in its stack file
@@ -106,12 +114,14 @@ their own PR first.
 
 ### Re-joining a former member (generation 2 or later)
 
-A `join` of a node whose ledger entry is already `accepted` was a cluster
-member (RI017). Before the reinstall, from a healthy server run
+A `join` of a node whose ledger entry ever reached `accepted` or `intent` was
+or may have been a cluster member (RI017). The ledger keeps this as the sticky
+`memberGeneration`, so a later `failed` entry does not clear it. Before the reinstall, from a healthy server run
 `kubectl delete node <name>`. That removes the k3s node-password Secret and the
 etcd member; otherwise the fresh node is rejected or collides with the stale
-member. Then add `previousMemberRemoved: true` to the node's `reinstall` entry
-in the same reviewed PR. Without it the plan refuses with RI017.
+member. Then set `previousMemberRemoved` in the node's `reinstall` entry to the same
+number as its `generation`, in the same reviewed PR. Any other value, including
+one left from an earlier generation, keeps RI017 active.
 
 Sequence for each step:
 

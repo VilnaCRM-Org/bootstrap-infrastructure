@@ -610,7 +610,7 @@ class StackNode:
     wireguard_public_key: str | None = None
     reinstall_generation: int | None = None
     reinstall_role: str | None = None
-    previous_member_removed: bool = False
+    previous_member_removed: int | None = None
 
     @property
     def import_unset(self) -> bool:
@@ -716,14 +716,30 @@ def _wireguard_public_key(node: Mapping[str, Any], label: str) -> str | None:
     return value
 
 
-def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None, bool]:
+def _parse_removed(entry: Mapping[str, Any], label: str) -> int | None:
+    """Return the optional ``previousMemberRemoved`` integer (at least 1)."""
+    if "previousMemberRemoved" not in entry:
+        return None
+    removed = entry["previousMemberRemoved"]
+    if not isinstance(removed, int) or isinstance(removed, bool) or removed < 1:
+        raise GuardInputError(
+            f"{label} reinstall previousMemberRemoved must be an integer of at "
+            "least 1 equal to the reinstall generation"
+        )
+    return removed
+
+
+def _parse_reinstall(
+    value: object, label: str
+) -> tuple[int | None, str | None, int | None]:
     """Validate a node's optional ``reinstall`` trigger.
 
     Returns the generation, the role and the reviewed ``previousMemberRemoved``
-    acknowledgement (an optional boolean, valid only inside ``reinstall``).
+    acknowledgement (an optional integer that must equal the generation to count;
+    valid only inside ``reinstall``).
     """
     if value is None:
-        return None, None, False
+        return None, None, None
     entry = _require_mapping(value, f"{label} reinstall must be a mapping")
     if (
         not {"generation", "role"}
@@ -737,11 +753,6 @@ def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None,
         raise GuardInputError(
             f"{label} reinstall needs exactly generation and role, plus the optional "
             "previousMemberRemoved"
-        )
-    removed = entry.get("previousMemberRemoved", False)
-    if not isinstance(removed, bool):
-        raise GuardInputError(
-            f"{label} reinstall previousMemberRemoved must be a boolean"
         )
     generation = entry["generation"]
     if (
@@ -758,7 +769,7 @@ def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None,
         raise GuardInputError(
             f"{label} reinstall role must be one of {list(REINSTALL_ROLES)}"
         )
-    return generation, str(role), removed
+    return generation, str(role), _parse_removed(entry, label)
 
 
 def _parse_node(value: object, label: str) -> StackNode:

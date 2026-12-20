@@ -1329,8 +1329,8 @@ def test_parse_stack_config_reads_the_reinstall_keys() -> None:
 
 
 def test_parse_stack_config_reads_previous_member_removed() -> None:
-    """The reviewed acknowledgement is an optional boolean inside reinstall."""
-    for value, expected in ((True, True), (False, False), (None, False)):
+    """The reviewed acknowledgement is an optional integer inside reinstall."""
+    for value, expected in ((2, 2), (7, 7), (None, None)):
         reinstall: dict[str, Any] = {"generation": 2, "role": "join"}
         if value is not None:
             reinstall["previousMemberRemoved"] = value
@@ -1341,13 +1341,13 @@ def test_parse_stack_config_reads_previous_member_removed() -> None:
         guard.parse_stack_config(_reinstall_config(), "main")
         .nodes[0]
         .previous_member_removed
-        is False
+        is None
     )
 
 
 def test_parse_stack_config_refuses_previous_member_removed_outside_reinstall() -> None:
     """The key is not a node key of its own."""
-    document = json.loads(_stack_yaml([{"name": "a", "previousMemberRemoved": True}]))
+    document = json.loads(_stack_yaml([{"name": "a", "previousMemberRemoved": 1}]))
     with pytest.raises(guard.GuardInputError, match="unsupported keys"):
         guard.parse_stack_config(json.dumps(document), "main")
 
@@ -1394,10 +1394,40 @@ def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
                 "reinstall": {
                     "generation": 2,
                     "role": "join",
-                    "previousMemberRemoved": 1,
+                    "previousMemberRemoved": True,
                 }
             },
-            "previousMemberRemoved must be a boolean",
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": False,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": 0,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": "2",
+                }
+            },
+            "previousMemberRemoved must be an integer",
         ),
         ({"reinstall": {"generation": 1, "role": "leader"}}, "role must be one of"),
         ({"reinstall": {"generation": 1, "role": None}}, "role must be one of"),

@@ -1707,6 +1707,16 @@ def test_summarize_shows_reinstall_none_without_a_plan() -> None:
         assert "DESTRUCTIVE" not in text
 
 
+def test_summarize_says_unavailable_when_the_durable_plan_is_missing() -> None:
+    """L2: a durable backend without a plan file is not "none"."""
+    durable = {**HEADER, "backend": "durable (R2)"}
+    text = stack.summarize(GOOD_PREVIEW, [], durable)
+    assert "Reinstall: unavailable (plan could not be computed)" in text
+    assert "Reinstall: none" not in text
+    empty = stack.summarize(GOOD_PREVIEW, [], durable, wipe_plan={"pending": []})
+    assert "\nReinstall: none\n" in empty
+
+
 def test_summarize_shows_the_destructive_block_for_pending_nodes() -> None:
     """B6: each pending node is listed under the DESTRUCTIVE headline."""
     text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)

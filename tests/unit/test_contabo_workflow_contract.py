@@ -1217,6 +1217,21 @@ def test_preview_run_guards_the_plan_hash_and_stays_fail_closed_for_up() -> None
     assert 'exit "${reinstall_status}"' in run
 
 
+def test_preview_summary_reads_the_backend_and_passes_a_plan_only_when_present() -> (
+    None
+):
+    """L2: a missing plan reaches summarize as no argument plus the durable backend."""
+    analyse = next(
+        s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "analyse"
+    )
+    run = analyse["run"]
+    assert 'if [ -f "${out}/reinstall-plan.json" ]' in run
+    assert '--backend "$(cat "${out}/backend.txt")"' in run
+    assert "${{" not in run
+    preview = _secret_step("preview-run")["run"]
+    assert 'echo "durable (R2)" > "${out}/backend.txt"' in preview
+
+
 def test_preview_run_captures_the_fetch_status_and_skips_plan_on_failure() -> None:
     """A failed fetch is captured, skips plan, and still fails closed for up."""
     run = _secret_step("preview-run")["run"]
