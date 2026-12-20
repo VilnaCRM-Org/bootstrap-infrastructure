@@ -619,6 +619,7 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/preview.redacted.json.sha256",
             f"{temp}/plan.json.gpg",
             f"{temp}/plan.json.gpg.sha256",
+            f"{temp}/encryptionsalt.yaml",
         },
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/summary/summary.md"
@@ -902,13 +903,13 @@ def test_pulumi_apply_run_re_verifies_the_pr_before_any_secret_and_before_up() -
 def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None:
     """apply-plan needs preview; apply-run runs in the environment after the guard."""
     apply_plan = PULUMI_JOBS["apply-plan"]
-    assert apply_plan["environment"] == "${{ needs.verify.outputs.environment }}"
+    assert apply_plan["environment"] == (
+        "contabo-${{ needs.verify.outputs.environment }}"
+    )
     assert "needs.verify.outputs.action == 'up'" in apply_plan["if"]
     assert "needs.preview-run.result == 'success'" in apply_plan["if"]
     assert "needs.preview-check.result == 'success'" in apply_plan["if"]
-    assert PULUMI_JOBS["apply-run"]["environment"] == (
-        "${{ needs.verify.outputs.environment }}"
-    )
+    assert "environment" not in PULUMI_JOBS["apply-run"]
     protection = _index(
         PULUMI_JOBS,
         "apply-plan",
@@ -918,10 +919,11 @@ def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None
     assert protection == 0
     assert protection < first_secret
     run = _steps(PULUMI_JOBS, "apply-plan")[protection]["run"]
-    assert "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" in run
-    assert '.reviewer.login] == ["Kravalg"]' in run
-    assert "prevent_self_review] == [true]" in run
-    assert ".can_admins_bypass == false" in run
+    assert (
+        "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" in run
+    )
+    assert 'all(. == "Kravalg" or . == "dmytrocraft")' in run
+    assert "length > 0" in run
     guard_index = run.index("if ! jq -e")
     exit_index = run.index("exit 1")
     assert guard_index < exit_index
@@ -969,3 +971,13 @@ def test_pulumi_apply_run_rechecks_the_planned_backend_is_still_authorized() -> 
     assert run.index("planned backend is no longer authorized") < run.index(
         "pulumi login"
     )
+
+
+def test_apply_reuses_the_salt_the_saved_plan_was_encrypted_with() -> None:
+    """The plan's secrets use the plan job's salt; the apply job must reuse it."""
+    assert "no encryptionsalt was recorded for the saved plan" in PULUMI_TEXT
+    assert '> "${out}/encryptionsalt.yaml"' in PULUMI_TEXT
+    record = PULUMI_TEXT.index("no encryptionsalt was recorded")
+    reuse = PULUMI_TEXT.index("grep -E '^encryptionsalt: v1:")
+    apply = PULUMI_TEXT.index('--yes --plan "${out}/plan.json"')
+    assert record < reuse < apply

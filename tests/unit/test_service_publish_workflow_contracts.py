@@ -330,11 +330,17 @@ def test_selftest_wiring() -> None:
     assert workflow["concurrency"]["cancel-in-progress"] is True
     assert "github.workflow" in workflow["concurrency"]["group"]
     jobs = workflow["jobs"]
-    assert set(jobs) == {"ok", "arm64-fails", "assert"}
+    assert set(jobs) == {"changes", "ok", "arm64-fails", "assert"}
+    assert jobs["changes"]["name"] == "Detect changes"
     for name in ("ok", "arm64-fails"):
         assert jobs[name]["uses"] == "./.github/workflows/service-publish.yml"
         assert jobs[name]["permissions"] == {"contents": "read", "packages": "write"}
         assert jobs[name]["with"]["target"] == "local"
+        assert jobs[name]["needs"] == "changes"
+        assert jobs[name]["if"] == (
+            "${{ !cancelled() && (needs.changes.result != 'success' "
+            "|| needs.changes.outputs.service_publish == 'true') }}"
+        )
         assert "timeout-minutes" not in jobs[name]
     assert jobs["ok"]["with"] == {
         "context": "tests/fixtures/service-publish/ok",

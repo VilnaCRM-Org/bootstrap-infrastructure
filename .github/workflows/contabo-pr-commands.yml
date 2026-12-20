@@ -34,8 +34,7 @@ env:
 jobs:
   intake:
     name: Contabo command intake
-    # Re-runs by anyone but the original commenter are refused, so the sole
-    # approver cannot re-run another maintainer's `up` request.
+    # Re-runs by anyone but the original commenter are refused.
     if: >-
       github.event.issue.pull_request != null &&
       github.event.issue.state == 'open' &&
@@ -132,5 +131,5 @@ jobs:
         run: |
           set -euo pipefail
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
-            "Contabo command rejected (${REASON}). Commands need write permission, an open same-repository pull request, and one of /pulumi test|prod preview|up; up must come from a maintainer other than the sole approver."
+            "Contabo command rejected (${REASON}). Commands need write permission, an open same-repository pull request, and one of /pulumi test|prod preview|up."
           exit 1
