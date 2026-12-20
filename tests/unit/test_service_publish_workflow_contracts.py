@@ -871,7 +871,7 @@ def test_keyless_verification_pins_issuer_identity_and_extensions() -> None:
         "--certificate-github-workflow-repository VilnaCRM-Org/not-a-repository",
         "decoy.pub",
         "no matching (signatures|attestations)",
-        "GitHub Workflow Repository not found in certificate",
+        "no matching signatures: expected GitHub Workflow Repository not found",
     ):
         assert needle in script, needle
     assert "length == 2" in script and "$index_hex" in script
@@ -922,7 +922,6 @@ def test_cleanup_step_always_runs_and_removes_the_key_directory() -> None:
         ({}, "secret"),
         ({"EVENT_NAME": "pull_request", "REF": "refs/pull/1/merge"}, "ephemeral"),
         ({"INPUT_TARGET": "local"}, "ephemeral"),
-        ({"INPUT_TARGET": "local", "INPUT_SIGNING_KEY": "secret"}, "secret"),
         (
             {
                 "EVENT_NAME": "pull_request",
@@ -1193,10 +1192,15 @@ case "$cmd" in
     if [[ "$args" == *not-a-repository* ]]; then
       case "${STUB_WRONG_REPO:-reject}" in
         reject)
-          echo "Error: expected GitHub Workflow Repository not found in certificate" >&2
+          echo "Error: no matching signatures: expected GitHub Workflow Repository" \
+            "not found in certificate" >&2
           exit 1
           ;;
         accept) exit 0 ;;
+        other)
+          echo "Error: no matching signatures: other identity" >&2
+          exit 1
+          ;;
         *) echo "Error: dial tcp: connection refused" >&2; exit 1 ;;
       esac
     fi
@@ -1621,9 +1625,8 @@ def test_signing_without_keyless_records_only_the_key_signature(tmp_path: Path) 
 
 def test_signing_in_secret_mode_uses_the_step_environment_key(tmp_path: Path) -> None:
     seed_image(tmp_path)
-    env = sign_env(
-        tmp_path, "no", KEY_MODE="secret", COSIGN_PRIVATE_KEY="p", COSIGN_PASSWORD="w"
-    )
+    env = sign_env(tmp_path, "no", KEY_MODE="secret")
+    env.update(dict.fromkeys(("COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"), "placeholder"))
     shutil.rmtree(tmp_path / "runner/cosign")
     result, out = run_step(tmp_path, "Sign and attest the image", env)
     assert result.returncode == 0 and out == {"signatures": "key"}
@@ -1807,7 +1810,7 @@ def test_decoy_key_must_be_rejected_for_the_expected_reason(
     assert result.returncode == 1
 
 
-@pytest.mark.parametrize("mode", ["accept", "network"])
+@pytest.mark.parametrize("mode", ["accept", "network", "other"])
 def test_wrong_repository_must_be_rejected_for_the_expected_reason(
     tmp_path: Path, mode: str
 ) -> None:
@@ -1937,3 +1940,37 @@ def test_chart_decoy_key_must_be_rejected_for_the_expected_reason(
         tmp_path, "Sign and verify the chart", chart_env(tmp_path, STUB_DECOY=mode)
     )
     assert result.returncode == 1
+
+
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        ("push", "refs/heads/main"),
+        ("push", "refs/heads/feature"),
+        ("pull_request", "refs/pull/1/merge"),
+        ("workflow_dispatch", "refs/heads/main"),
+    ],
+)
+def test_secret_key_is_refused_on_the_local_target_for_every_event(
+    tmp_path: Path, event: str, ref: str
+) -> None:
+    code, out = run_resolve(
+        tmp_path,
+        INPUT_TARGET="local",
+        INPUT_SIGNING_KEY="secret",
+        EVENT_NAME=event,
+        REF=ref,
+    )
+    assert code == 1 and out == {}
+
+
+def test_secret_key_is_refused_when_ghcr_falls_back_to_local(tmp_path: Path) -> None:
+    code, out = run_resolve(
+        tmp_path,
+        INPUT_SIGNING_KEY="secret",
+        EVENT_NAME="pull_request",
+        REF="refs/pull/1/merge",
+    )
+    assert code == 1 and out == {}
+    code, out = run_resolve(tmp_path, INPUT_SIGNING_KEY="secret")
+    assert code == 0 and out["key_mode"] == "secret" and out["target"] == "ghcr"

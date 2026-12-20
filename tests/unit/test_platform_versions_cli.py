@@ -236,10 +236,10 @@ def _align_helm_pin(workflow: Path) -> None:
     helm = tools_block()["helm"]
     text = workflow.read_text(encoding="utf-8")
     text = re.sub(
-        r"^(  HELM_VERSION: ).*$", rf"\g<1>{helm['version']}", text, flags=re.M
+        r"^( {2}HELM_VERSION: ).*$", rf"\g<1>{helm['version']}", text, flags=re.M
     )
     text = re.sub(
-        r"^(  HELM_SHA256: ).*$",
+        r"^( {2}HELM_SHA256: ).*$",
         rf"\g<1>{helm['sha256']['linux-amd64']}",
         text,
         flags=re.M,
@@ -1574,7 +1574,7 @@ def _tamper_workflow(root: Path) -> None:
     target = root / ".github/workflows/service-publish.yml"
     before = target.read_text(encoding="utf-8")
     after = re.sub(
-        r"^(  SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
+        r"^( {2}SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
     )
     assert after != before
     target.write_text(after, encoding="utf-8")

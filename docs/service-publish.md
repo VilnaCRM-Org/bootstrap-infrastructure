@@ -115,7 +115,7 @@ or more `-`, the Docker component grammar; other names fail closed), for example
 | `chart` | `<registry>/charts/<chart name>`, empty without a chart. |
 | `chart-digest` | Chart manifest digest (`sha256:` and 64 hex), empty without a chart. |
 | `signatures` | `key+keyless`, `key`, or empty when nothing was signed. |
-| `signing-key` | `present` or `missing` (`missing` is only reachable in the self-test). |
+| `signing-key` | `present` or `missing` (a successful job reports `missing` only in the self-test). |
 
 ## Targets
 
@@ -152,8 +152,14 @@ the public Rekor log too, which makes every use of the key visible.
 | `signing-key` | Effective target `ghcr` | Effective target `local` |
 | --- | --- | --- |
 | `auto` | `secret` | `ephemeral` |
-| `secret` | secrets, public key pin and OIDC required | secrets and public key pin required |
+| `secret` | secrets, public key pin and OIDC required | refused in the first step (only `expect-signing-key-failure: true` is allowed, and it never loads the secret) |
 | `ephemeral` | fails in the first step | a key pair is generated inside the job |
+
+`secret` is therefore accepted only when the effective target is `ghcr` (a main
+push of a `vilnacrm-org` repository); a caller cannot sign pull request, branch or
+manual-run code with the production key by passing `signing-key: secret`. Keeping
+the secrets in a protected `publish` environment is deferred to S6.3, which adds
+the job-level `environment:`.
 
 `auto` keeps the real key away from pull request runs: dry runs sign with a
 throwaway key. In `secret` mode the step "Require the signing key" fails the job
@@ -266,18 +272,32 @@ newer commit of this repository.
   first service pushes to `main` (S24.2, then S16.2).
 - Chart tags are mutable: pushing the same chart version again overwrites the tag
   (the signature is bound to the digest). Chart tag immutability is S7.11.
+- The chart tag is pushed before the chart is signed (cosign needs the pushed
+  digest). A signing failure can therefore leave a tagged, unsigned chart in the
+  registry. Consumers must verify the signature, S6.4 admission rejects unsigned
+  charts, and S7.11 covers chart tag immutability.
 - Fork pull requests and forks of this repository skip keyless signing and sign
   with the key only.
-- Rekor exposure: keyless certificates in the public log name the calling
-  repository, ref and workflow, so a private repository leaks its name; adopt the
-  workflow in a private repository only after an owner decision. Very large SBOM
+- Rekor exposure (accepted): keyless certificates in the public log name the calling
+  repository, ref and workflow, so a private repository leaks its name; a private
+  caller must not adopt the workflow until S6.4 and an owner decision cover it. Very large SBOM
   attestations may hit Rekor size limits (the fixture SBOM is about 235 KB).
+- The self-test jobs `arm64-fails` and `key-missing` need `packages: write` and
+  `id-token: write` although they publish nothing, because the reusable job
+  declares those permissions and a called workflow cannot exceed its caller's
+  grant (accepted).
 - cosign v3.1.6 reports `--offline` as deprecated but still honours it; custom
   trust roots and air-gapped verification are S6.8.
 - The keyless certificate identity is the reusable workflow at the caller's ref,
   not the service workflow. S6.4 admission policy must match
   `.../service-publish.yml@<pinned ref>` and the repository, ref and trigger
-  extensions. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  extensions. The required consumer and admission policy for keyless signatures is:
+  issuer `https://token.actions.githubusercontent.com`; identity anchored to the
+  bootstrap `service-publish.yml` workflow; and the extensions
+  `workflow-trigger=push`, `workflow-ref=refs/heads/main` and
+  `workflow-repository=<the listed service repository>`. Certificates from pull
+  requests, branches and the self-test (other trigger or ref) must be rejected by
+  that policy; the anchored identity alone is not enough. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
   rotation), S20.1 (the organisation secrets must list `ui-toolkit`).
 - Image-name policy and vulnerability gating belong to S6.3.

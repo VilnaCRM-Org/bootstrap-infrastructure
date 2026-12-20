@@ -39,3 +39,15 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 - Local smoke wrote Rekor entries for throwaway keys (cosign 3 logs key signatures); no real key or secret was created or read.
 - Validation (exit codes): make test-platform-versions 0; make test-unit 0 (100% line coverage of the unit scope); make test-integration-unprivileged 0; make test-policy 0; make test-coverage 0 (total 100%); make test-quality 0; make test-repo-hygiene 0 (actionlint, yamllint, hadolint); make test-dispatch-guards 0; make test-security 0 (gitleaks, dependency audit, bandit). No zizmor target exists in the Makefile.
 - Not run: PR CI run of service-publish-selftest.yml (AC1 evidence, includes keyless and F9), real GHCR path (blocked on O1).
+
+## Review round 1 fixes (attempt 2/5)
+| Finding | Disposition | Test |
+| --- | --- | --- |
+| Security M1: `signing-key: secret` on the local target | Fixed: resolve fails when key_mode is secret and the target is not ghcr, unless `expect-signing-key-failure` is true; docs state the rule and defer a protected `publish` environment to S6.3 | `test_secret_key_is_refused_on_the_local_target_for_every_event` (push, branch push, pull_request, workflow_dispatch), `test_secret_key_is_refused_when_ghcr_falls_back_to_local`, `test_self_test_mode_and_chart_are_accepted_on_the_local_secret_path` |
+| qlty gitleaks generic-api-key at contracts test line 1625 | Fixed: no literal key or password assignment (`dict.fromkeys` with a placeholder); gitleaks run per changed file | gitleaks `--no-git --config=.gitleaks.toml` exit 0 for each changed file |
+| radarlint "Replace spaces with quantifier {2}" | Fixed: three regexes in test_platform_versions_cli.py use ` {2}` | ruff and unit run |
+| F9 matcher too broad | Fixed: exact text `no matching signatures: expected GitHub Workflow Repository not found in certificate`, determined locally against a public GitHub-signed image; recorded in research.md F9 | `test_wrong_repository_must_be_rejected_for_the_expected_reason[accept\|network\|other]` |
+| Security L1 tag before signature | Documented (docs/service-publish.md limitations) | n/a |
+| Security L2 required keyless consumer policy | Documented in the S6.4 handoff | n/a |
+| Security L3/L4 Rekor exposure, selftest permissions | Documented as accepted | n/a |
+| Doc nit line 118 | Fixed wording | n/a |
