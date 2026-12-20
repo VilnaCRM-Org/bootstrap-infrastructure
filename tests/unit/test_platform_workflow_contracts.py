@@ -285,7 +285,7 @@ def test_fr11_platform_tree_targets_are_phony_and_documented() -> None:
 def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     block = makefile_block("test-platform-tree")
     assert "uv run python ./scripts/platform_tree.py check" in block
-    assert "uv run pytest -q $(PLATFORM_TREE_TESTS)" in block
+    assert "uv run pytest -q -rs $(PLATFORM_TREE_TESTS)" in block
     assert "scripts/platform_tenancy.py" in block
     include = "--include='scripts/platform_tree.py,scripts/platform_tenancy.py'"
     assert f"{include} --fail-under=100" in block
