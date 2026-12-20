@@ -1887,12 +1887,13 @@ As a security reviewer, I want VAPs for `@sha256` references, no `:latest`, reso
 
 - **Given** each fixture, **When** admitted, **Then** it is admitted or denied as expected
 - **Given** a Secret with data created by the Argo CD controller from a service repository, **When** applied, **Then** it is rejected
+- Amended by S4.4 (#422), 2026-12-20: **Given** a namespace labelled `vilna.io/tier=service`, **When** a RoleBinding is admitted, **Then** the ValidatingAdmissionPolicy `vilna-tenancy-rbac` admits it only if its `roleRef` is a namespaced Role or the ClusterRole `view`; **When** a Role is admitted, **Then** it is rejected if any rule grants a write verb (`create`, `update`, `patch`, `delete`, `deletecollection`, `bind`, `escalate` or `*`) on `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`, or uses `*` in `resources` or `apiGroups`. Unlike the rest of S6.5, which warns until S6.6, `vilna-tenancy-rbac` is bound with `validationActions: [Deny]` from the day S6.5 ships, and S6.5 must ship before S8.1 deploys the first service. It closes the runtime RBAC path around the S4.4 rule that service AppProjects cannot write NetworkPolicy, ResourceQuota or LimitRange through Argo CD.
 
-**Verification:** k3d fixtures; warn mode in P1
+**Verification:** k3d fixtures; warn mode in P1, except `vilna-tenancy-rbac` (Deny)
 
 **Depends on:** S4.8
 
-**Traces:** FR-37, NFR-14
+**Traces:** FR-37, NFR-14, FR-29, NFR-13
 
 ### S6.6 Enforcement flip and the signed-versus-unsigned test on prod
 
@@ -2003,6 +2004,7 @@ As a security reviewer, I want NetworkPolicy templates by destination class, the
 - **Given** a service needing Kafka and the database, **When** rendered, **Then** egress rules name those namespaces and ports only
 - **Given** a pod without the `vilna.io/egress=external` label, **When** rendered, **Then** no external egress rule is generated
 - **Given** a service that lists peers through EndpointSlices, **When** rendered, **Then** a namespaced read-only Role is created and nothing cluster-wide is granted
+- Amended by S4.4 (#422), 2026-12-20: on our clusters the namespace objects and NetworkPolicies come from `platform/tenancy/` (project `platform-tenancy`), and service AppProjects cannot write NetworkPolicy, ResourceQuota or LimitRange through Argo CD. **Given** the default values, **When** rendered, **Then** the chart renders no NetworkPolicy, ResourceQuota or LimitRange and only sets pod labels: `vilna.io/egress: external` and `vilna.io/egress-<class>: "true"` from values, and `vilna.io/egress-gateway-control: "true"` on the route-register Job. **Given** a client cluster that sets the off-by-default switch for chart-owned policies and namespace objects, **When** rendered, **Then** the three criteria above apply.
 
 **Verification:** helm-unittest; k3d denied-connection fixture
 
@@ -2213,10 +2215,11 @@ As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider ge
 
 - **Given** a repository with a release file and an AppProject, **When** the set syncs, **Then** Application `<service>-<env>` exists with the chart version and digest
 - **Given** a repository without an AppProject, **When** the set syncs, **Then** it is rejected
+- Amended by S4.4 (#422), 2026-12-20: **Given** a service in the tenant catalog `platform/tenancy/tenants/`, **When** the set syncs, **Then** Application `<service>-prod` uses AppProject `<service>` and Application `<service>-test` uses AppProject `<service>-test`. **Given** a service with `kafka: true`, **When** the set syncs, **Then** a second Application per env holds only the Kafka provisioning objects (Job `provision-<service>`, its ConfigMap, SealedSecret `kafka-user-<service>`) in AppProject `<service>-kafka` or `<service>-test-kafka`, because Argo CD kind lists apply to a whole project, not per destination. The allow-list is the set of tenant project files, derived from the catalog.
 
 **Verification:** kind test with fixture repositories
 
-**Depends on:** S7.11, S4.2
+**Depends on:** S7.11, S4.2, S6.5 (amended by S4.4 (#422), 2026-12-20: the Deny-mode policy `vilna-tenancy-rbac` must be enforced before the first service is deployed)
 
 **Traces:** FR-44
 
@@ -9305,7 +9308,7 @@ Every requirement of `prd.md` maps to the active stories that trace it (supersed
 | FR-26  | Add-ons, version pins, tenancy            | E4                                               | S4.1                                                                                                                         |
 | FR-27  | Add-ons, version pins, tenancy            | E4, E9                                           | S4.2, S4.3, S9.1, S9.6                                                                                                       |
 | FR-28  | Add-ons, version pins, tenancy            | E4, E8                                           | S4.6, S8.10                                                                                                                  |
-| FR-29  | Add-ons, version pins, tenancy            | E4, E7, E5                                       | S4.4, S5.3, S5.6, S7.3, S38.5                                                                                                |
+| FR-29  | Add-ons, version pins, tenancy            | E4, E7, E5                                       | S4.4, S5.3, S5.6, S6.5, S7.3, S38.5                                                                                          |
 | FR-30  | Kafka and Valkey                          | E5, E27                                          | S5.3, S27.1                                                                                                                  |
 | FR-31  | Kafka and Valkey                          | E27, E5, E7                                      | S5.3, S7.6, S27.2, S27.3, S27.4                                                                                              |
 | FR-32  | Kafka and Valkey                          | E5, E12, E13                                     | S5.2, S12.2, S12.7, S12.8, S13.2, S13.3                                                                                      |
@@ -9418,7 +9421,7 @@ Every requirement of `prd.md` maps to the active stories that trace it (supersed
 | NFR-10 | E1, E11            | E1, E39            | S1.5, S39.6, S1.14                         |
 | NFR-11 | E6, E4             | E6, E4             | S4.8, S6.4, S6.6                           |
 | NFR-12 | E4, E1             | E4, E1             | S1.8, S1.9, S2.6, S4.3, S39.9, S1.13       |
-| NFR-13 | E4, E1             | E4, E1             | S1.3, S4.4, S38.3                          |
+| NFR-13 | E4, E1             | E4, E1             | S1.3, S4.4, S6.5, S38.3                    |
 | NFR-14 | E6, E7             | E6, E7             | S6.5, S6.7, S7.3, S7.11, S13.1             |
 | NFR-15 | E2, E5, E25, E27   | E2, E5, E25, E27   | S25.2, S2.3, S5.1, S5.6, S27.2, S27.4      |
 | NFR-16 | E1, E3             | E1, E39            | S39.2, S39.5, S1.3, S1.4, S39.8            |
