@@ -21,7 +21,7 @@
 
 | ID | Requirement | Evidence |
 | --- | --- | --- |
-| SP-NFR1 Security | Top-level `permissions: contents: read`; only the publish job has `packages: write`; GHCR login uses `GITHUB_TOKEN` through stdin; no other secrets; no third-party actions beyond `actions/checkout` and `actions/upload-artifact` at the repository's existing SHAs; every image pinned by digest; downloads checked by sha256 before execution. | Contract tests; CodeQL (actions); actionlint. |
+| SP-NFR1 Security | Top-level `permissions: contents: read`; only the publish job has `packages: write`; GHCR login uses `GITHUB_TOKEN` through stdin; no other secrets; no third-party actions beyond `actions/checkout` and `actions/upload-artifact` at the repository's existing SHAs; every image pinned by digest; downloads checked by sha256 before execution; a Dockerfile syntax directive must name a sha256-pinned frontend and a JSON Dockerfile is rejected (confine step). | Contract tests; CodeQL (actions); actionlint. |
 | SP-NFR2 Injection safety | No `${{ inputs.* }}`, `${{ github.event.* }}` or `${{ github.head_ref }}` in `run:`; values pass through `env:` and are validated with anchored regexes. | `workflow_dispatch_inventory.py --check`; contract test. |
 | SP-NFR3 Atomicity | Nothing is pushed unless every platform solved; verified by the arm64-only failure fixture. | Self-test. |
 | SP-NFR4 Reproducibility | All tools and images come from `platform/versions.yaml`; PV014 blocks drift; 14-day rule. | `make test-platform-versions`. |

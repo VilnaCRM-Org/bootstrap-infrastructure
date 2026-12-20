@@ -144,7 +144,7 @@ jobs:
             fi
           done
           # A syntax directive selects the BuildKit frontend that runs the build. BuildKit
-          # (parser.DetectSyntax, v0.35.1) drops a UTF-8 byte-order mark and one leading
+          # (parser.DetectSyntax via parseDirective, v0.35.1) drops a UTF-8 byte-order mark and one leading
           # "#!" shebang line, reads comment directives with Unicode whitespace and reads
           # a JSON document with a (possibly escaped) "syntax" key. Rather than copy that
           # parser, the check is a strict superset: a body that starts with "{" is

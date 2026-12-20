@@ -155,8 +155,9 @@ newer commit of this repository.
   After checkout, a step resolves both paths with `realpath -e` and fails unless they
   are inside `$GITHUB_WORKSPACE`, which blocks symlink escapes.
 - Frontend pinning: a syntax directive in the Dockerfile must name a sha256-pinned
-  frontend (`docker/dockerfile:1.x@sha256:<64 hex>`). The check strips a UTF-8
-  byte-order mark and one leading `#!` shebang line as BuildKit does. It is a
+  frontend (`docker/dockerfile:1.x@sha256:<64 hex>`). Before the JSON check it
+  strips a UTF-8 byte-order mark and one leading `#!` shebang line, as BuildKit does;
+  the directive scan reads every line, the shebang line included. It is a
   deliberate superset of BuildKit's parser: any line that starts with non-word
   characters (comment markers and any Unicode whitespace) followed by `syntax` and
   `=` anywhere in the file is a directive. The check also rejects a Dockerfile whose
