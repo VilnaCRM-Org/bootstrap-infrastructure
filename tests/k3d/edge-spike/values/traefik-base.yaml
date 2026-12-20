@@ -2,7 +2,7 @@
 # (H9, H10) and the PROXY overlay (H7a) is applied as base plus exactly one
 # overlay from overlays/, with --reset-values, so every state is reproducible.
 image:
-  tag: "@{traefik.version}"
+  tag: "@{traefik.version}@@{traefik.image_digest}"
 providers:
   kubernetesGateway:
     enabled: true

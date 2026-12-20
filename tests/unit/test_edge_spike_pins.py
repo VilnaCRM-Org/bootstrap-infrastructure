@@ -105,9 +105,12 @@ def test_routes_remove_forwarded_on_apps_and_website():
 
 
 def test_base_values_shape():
-    rendered = render_values(HARNESS_ROOT, committed_pins(), "traefik-base.yaml", None)
+    pins = committed_pins()
+    rendered = render_values(HARNESS_ROOT, pins, "traefik-base.yaml", None)
     values = yaml.safe_load(rendered)
-    assert values["image"]["tag"] == "v3.8.3"
+    assert values["image"]["tag"] == (
+        f"v3.8.3@{pin_text(pins, 'traefik.image_digest')}"
+    )
     assert values["providers"]["kubernetesGateway"] == {
         "enabled": True,
         "gatewayClass": "traefik",

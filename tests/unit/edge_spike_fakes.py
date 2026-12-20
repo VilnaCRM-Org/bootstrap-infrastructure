@@ -47,7 +47,7 @@ HELM_VERSION = "v4.3.3+g0123456"
 WHOAMI_IMAGE = "docker.io/traefik/whoami:v1.12.0"
 TRAEFIK_IMAGE_ID = (
     "docker.io/traefik:v3.8.3"
-    "@sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4"
+    "@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7"
 )
 PEER_IPS = {"cloudflared": "10.42.0.7", "other": "10.42.0.9"}
 Response = tuple[int, str, str]
@@ -660,7 +660,7 @@ def all_pods() -> dict[str, Any]:
         "spec": whoami_spec,
         "status": {"containerStatuses": [whoami_status]},
     }
-    traefik_spec = {"containers": [{"name": "traefik", "image": "traefik:v3.8.3"}]}
+    traefik_spec = {"containers": [{"name": "traefik", "image": TRAEFIK_IMAGE_ID}]}
     traefik_status = {
         "name": "traefik",
         "image": "sha256:4567",

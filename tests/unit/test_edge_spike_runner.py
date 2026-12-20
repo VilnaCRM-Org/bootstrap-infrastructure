@@ -652,7 +652,7 @@ def test_discovery_helpers_and_failures(tmp_path):
     assert "enabled" in cluster.netpol_controller_state(h)
     assert cluster.image_digests(h) == {
         "docker.io/traefik/whoami:v1.12.0": "sha256:abc",
-        "traefik:v3.8.3": TRAEFIK_IMAGE_ID,
+        TRAEFIK_IMAGE_ID: TRAEFIK_IMAGE_ID,
     }
     node = {
         "metadata": {

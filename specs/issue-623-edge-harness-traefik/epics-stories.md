@@ -44,7 +44,7 @@ Epic E26-H2: re-point the k3d edge harness to Traefik.
 
 **Pins (prerequisite closed; resolved read-only by the coordinator on 2026-12-18):**
 - `traefik.chart`: `name` `traefik`, `repo` `https://traefik.github.io/charts` (a classic Helm repository, not OCI), `version` `43.3.1`, `sha256` `dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142` (the sha256 of `traefik-43.3.1.tgz`).
-- `traefik.gateway_class` `traefik` (needed by the rewritten `10-gateway.yaml`); `traefik.version` `v3.8.3`; `traefik.image` `traefik:v3.8.3`; `traefik.image_digest` `sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4` (index digest).
+- `traefik.gateway_class` `traefik` (needed by the rewritten `10-gateway.yaml`); `traefik.version` `v3.8.3`; `traefik.image` `traefik:v3.8.3`; `traefik.image_digest` `sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7` (index digest).
 
 **Acceptance:**
 - Given the pins (agentgateway and traefik both present), when `k8s_edge_spike render` runs, then every committed manifest and every values file renders. Runtime values are redacted.

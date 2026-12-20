@@ -6,7 +6,7 @@ This document lists only what changes. The rest of `specs/issue-623-edge-harness
 
 | Area | agentgateway (current on PR #780) | Traefik (target) |
 | --- | --- | --- |
-| Pins | `agentgateway.{version,namespace,gateway_class,policy_variant,crds_chart,chart}` | `traefik.{version,image,image_digest,namespace,release,gateway_class,chart.{name,repo,version,sha256}}`. Known values: chart `traefik` 43.3.1 from `https://traefik.github.io/charts`, archive sha256 `dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142`; image `traefik:v3.8.3`, index digest `sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4`. |
+| Pins | `agentgateway.{version,namespace,gateway_class,policy_variant,crds_chart,chart}` | `traefik.{version,image,image_digest,namespace,release,gateway_class,chart.{name,repo,version,sha256}}`. Known values: chart `traefik` 43.3.1 from `https://traefik.github.io/charts`, archive sha256 `dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142`; image `traefik:v3.8.3`, index digest `sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7`. |
 | Install | Two OCI charts into `agentgateway-system`; wait GatewayClass `agentgateway` | One chart `traefik` 43.3.1 into `edge` through `helm upgrade --install` with rendered base values, `image.tag` v3.8.3 and `--reset-values --wait`; wait GatewayClass `traefik` Accepted |
 | Gateway API CRDs | v1.7.0 standard | unchanged (the chart ships none) |
 | Gateway | `10-gateway.yaml` with `infrastructure.parametersRef`, ports 80/443/8443 | No `infrastructure` block. Listener ports are entryPoint container ports: `http` 8000, `https` 8443 (Terminate, Secret `edge-tls`), `tls-passthrough` 8444 (Passthrough). `allowedRoutes` unchanged. |

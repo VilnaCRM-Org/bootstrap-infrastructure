@@ -133,7 +133,7 @@ def test_full_run_passes_writes_report_and_deletes_cluster(tmp_path):
     )
     assert document["image_digests"] == {
         "docker.io/traefik/whoami:v1.12.0": "sha256:abc",
-        "traefik:v3.8.3": TRAEFIK_IMAGE_ID,
+        TRAEFIK_IMAGE_ID: TRAEFIK_IMAGE_ID,
     }
     assert document["metadata"]["commit_sha"] == "abc"
     assert "PRIVATE KEY" not in json.dumps(document) + markdown

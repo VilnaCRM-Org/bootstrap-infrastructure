@@ -25,7 +25,7 @@ The first harness iteration evaluated agentgateway v1.8.1. The bundle is `specs/
 | Traefik release | v3.8.3 (2026-12-17); v3.7 line at v3.7.23 | [V] | github.com/traefik/traefik/releases |
 | Helm chart | v43.3.1 (2026-12-17); `appVersion` v3.8.2, so v3.8.3 needs `image.tag: v3.8.3` | [V] | traefik-helm-chart tag v43.3.1, `Chart.yaml` |
 | Chart pin | Classic Helm repository `https://traefik.github.io/charts`, chart `traefik`, version `43.3.1`. The archive `traefik-43.3.1.tgz` has sha256 `dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142`. | [V] resolved read-only by the coordinator on 2026-12-18 | repo `index.yaml`, downloaded archive |
-| Image pin | `traefik:v3.8.3`, index digest `sha256:f64656aa6d46c0df3d5fe4640a87de20272bcda164babfb6c4e61b523dfc8ef4` | [V] resolved read-only by the coordinator on 2026-12-18 | registry manifest |
+| Image pin | `traefik:v3.8.3`, index digest `sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7` | [V] resolved read-only by the coordinator on 2026-12-18 | registry manifest |
 | Image ID form seen by containerd (index digest or platform digest) | not observed | [U] | settled in the live run |
 | Gateway API version | v3.8.2 and v3.8.3 pin `sigs.k8s.io/gateway-api v1.7.0`; docs: "supports Standard version v1.7.0" | [V] | `go.mod`; doc.traefik.io kubernetes-gateway provider |
 | Standard channel is enough | TLSRoute is served as `v1` in v1.7.0 `standard-install.yaml` (`v1alpha2` deprecated, not served); Traefik `features.go` puts TLSRoute and TCPRoute in the standard set | [V] | gateway-api v1.7.0; `pkg/provider/kubernetes/gateway/features.go` |
