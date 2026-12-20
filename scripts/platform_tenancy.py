@@ -1186,18 +1186,24 @@ def _check_chart_layout(ck: Collector) -> None:
             ck.add("TN002", f"{TENANCY_DIR}/{entry.name}", "", message)
 
 
-def _next_frames(frames: list[bool], action: str) -> None:
-    """Track whether ``.`` is non-root: define bodies and range/with blocks."""
+def _next_frames(frames: list[tuple[bool, bool]], action: str) -> None:
+    """Track whether ``.`` is non-root: define bodies and range/with blocks.
+
+    A frame is ``(safe, else_safe)``: the ``else`` branch of a range/with sees the
+    enclosing dot again, so it takes the enclosing frame's value.
+    """
     words = [text for _, text in _action_tokens(action)]
-    head = words[0] if words else ""
+    head, outer = (words[:1] or [""])[0], frames[-1][0]
     if head == "end" and len(frames) > 1:
         frames.pop()
+    elif head == "else":
+        frames[-1] = (frames[-1][1], frames[-1][1])
     elif head == "define":
-        frames.append(True)
+        frames.append((True, True))
     elif head in ("range", "with"):
-        frames.append(frames[-1] if "." in words else True)
+        frames.append((outer if "." in words else True, outer))
     elif head == "if":
-        frames.append(frames[-1])
+        frames.append((outer, outer))
 
 
 def _check_templates(ck: Collector) -> None:
@@ -1210,9 +1216,9 @@ def _check_templates(ck: Collector) -> None:
         display = path.relative_to(ck.root).as_posix()
         text = path.read_text(encoding="utf-8")
         declared: set[str] = set()
-        frames = [False]
+        frames = [(False, False)]
         for match in ACTION.finditer(text):
-            found = _action_problem(match.group(0), declared, frames[-1])
+            found = _action_problem(match.group(0), declared, frames[-1][0])
             _next_frames(frames, match.group(0))
             if found:
                 line = text.count("\n", 0, match.start()) + 1
