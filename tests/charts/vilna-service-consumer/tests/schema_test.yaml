@@ -85,15 +85,33 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName 'a/b/c'"
-  - it: rejects a label key prefix longer than 253 characters (T17)
+  - it: rejects a dotted label key prefix of 254 characters with valid segments (T17)
     values:
       - ../values/valid/minimal.yaml
     set:
       vilna-service.commonLabels:
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/x": x
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName"
+  - it: rejects a dotted annotation key prefix of 254 characters with valid segments (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName"
+  - it: accepts a dotted label key prefix of exactly 253 characters (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
+    asserts:
+      - isKind:
+          of: ServiceAccount
   - it: rejects a label key prefix segment longer than 63 characters (T17)
     values:
       - ../values/valid/minimal.yaml
