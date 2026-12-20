@@ -23,6 +23,7 @@ DEFAULT_OUTPUT_DIR = ".artifacts/platform-library-chart"
 LIBRARY = "charts/vilna-service"
 CONSUMER = "tests/charts/vilna-service-consumer"
 RELEASE = "consumer"
+CHART_TOOLS = ("helm", "kubeconform", "helm-unittest")
 THIN_TEMPLATE = '{{ include "vilna-service.all" . }}'
 _EXPECT_HEADER = re.compile(r"# expect-error: (\S.*)")
 _MAX_LINE = 300
@@ -174,7 +175,7 @@ def _install(ctx: Context) -> list[Finding]:
         _reset_dir(stale, ctx.out, create=False)
     _reset_dir(ctx.tools, ctx.out)
     _reset_dir(ctx.helm_home, ctx.out)
-    pv.install_tools(ctx.root / pv.PINS_PATH, ctx.tools, ctx.deps)
+    pv.install_tools(ctx.root / pv.PINS_PATH, ctx.tools, ctx.deps, CHART_TOOLS)
     return []
 
 

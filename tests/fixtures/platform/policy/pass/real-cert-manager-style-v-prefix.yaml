@@ -24,6 +24,39 @@ tools:
     sha256:
       linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
       linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  kubectl:
+    version: 1.33.5
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  k3d:
+    version: 5.9.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    node_image:
+      name: rancher/k3s
+      tag: v1.33.4-k3s1
+      digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
+      released: 2026-09-01
+      adopted: 2026-10-01
+  kind:
+    version: 0.33.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    node_image:
+      name: kindest/node
+      tag: v1.33.4
+      digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
+      released: 2026-09-01
+      adopted: 2026-10-01
 addons:
   cert-manager:
     chart:

@@ -64,6 +64,17 @@ HU_URL = (
     "https://github.com/helm-unittest/helm-unittest/releases/download/"
     f"v{HU_VERSION}/helm-unittest-linux-amd64-{HU_VERSION}.tgz"
 )
+KUBECTL_VERSION = "1.33.5"
+K3D_VERSION = "5.9.0"
+KIND_VERSION = "0.33.0"
+KUBECTL_URL = f"https://dl.k8s.io/release/v{KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+K3D_URL = (
+    f"https://github.com/k3d-io/k3d/releases/download/v{K3D_VERSION}/k3d-linux-amd64"
+)
+KIND_URL = (
+    "https://github.com/kubernetes-sigs/kind/releases/download/"
+    f"v{KIND_VERSION}/kind-linux-amd64"
+)
 
 
 def make_tarball(
@@ -120,6 +131,12 @@ def _archives() -> dict[str, bytes]:
         KC_URL.replace("amd64", "arm64"): make_tarball("kubeconform", b"kc-arm64"),
         HU_URL: make_plugin_tarball("linux-amd64"),
         HU_URL.replace("amd64", "arm64"): make_plugin_tarball("linux-arm64"),
+        KUBECTL_URL: b"kubectl-amd64",
+        KUBECTL_URL.replace("amd64", "arm64"): b"kubectl-arm64",
+        K3D_URL: b"k3d-amd64",
+        K3D_URL.replace("amd64", "arm64"): b"k3d-arm64",
+        KIND_URL: b"kind-amd64",
+        KIND_URL.replace("amd64", "arm64"): b"kind-arm64",
     }
 
 
@@ -163,7 +180,49 @@ def tools_block(blobs: dict[str, bytes] | None = None) -> dict[str, Any]:
                 "linux-arm64": sha(blobs[HU_URL.replace("amd64", "arm64")]),
             },
         },
+        "kubectl": _plain_tool(KUBECTL_VERSION, KUBECTL_URL, blobs),
+        "k3d": {
+            **_plain_tool(K3D_VERSION, K3D_URL, blobs),
+            "node_image": _node_image("rancher/k3s", "v1.33.4-k3s1"),
+        },
+        "kind": {
+            **_plain_tool(KIND_VERSION, KIND_URL, blobs),
+            "node_image": _node_image("kindest/node", "v1.33.4"),
+        },
     }
+
+
+def _plain_tool(version: str, url: str, blobs: dict[str, bytes]) -> dict[str, Any]:
+    return {
+        "version": version,
+        "released": dt.date(2026, 9, 1),
+        "adopted": dt.date(2026, 10, 1),
+        "sha256": {
+            "linux-amd64": sha(blobs[url]),
+            "linux-arm64": sha(blobs[url.replace("amd64", "arm64")]),
+        },
+    }
+
+
+def _node_image(name: str, tag: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "tag": tag,
+        "digest": "sha256:" + "9" * 64,
+        "released": dt.date(2026, 9, 1),
+        "adopted": dt.date(2026, 10, 1),
+    }
+
+
+def committed_renovate_without_addon_rules() -> dict[str, Any]:
+    """The committed config minus per-add-on rules, which follow real add-ons."""
+    config = json.loads((ROOT / ".github/renovate.json").read_text())
+    config["packageRules"] = [
+        rule
+        for rule in config["packageRules"]
+        if not str(rule.get("groupName", "")).startswith(pv.RENOVATE_GROUP_PREFIX)
+    ]
+    return config
 
 
 class FakeOpener:
@@ -224,7 +283,9 @@ def make_repo(
     root = tmp_path / name
     (root / "platform").mkdir(parents=True)
     (root / ".github").mkdir()
-    shutil.copy(ROOT / ".github/renovate.json", root / ".github/renovate.json")
+    (root / ".github/renovate.json").write_text(
+        json.dumps(committed_renovate_without_addon_rules()), encoding="utf-8"
+    )
     (root / ".github/workflows").mkdir()
     shutil.copy(PUBLISH_WORKFLOW, root / ".github/workflows/service-publish.yml")
     published = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
@@ -641,6 +702,26 @@ def test_u43_kubeconform_argv_and_success(tmp_path: Path) -> None:
     assert "-ignore-missing-schemas" not in argv
 
 
+def test_kubeconform_fallback_location_follows_the_primary(tmp_path: Path) -> None:
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    fallback = SCHEMA_LOCATION.replace("-standalone{{.StrictSuffix}}", "")
+    pins_path = root / "platform/versions.yaml"
+    pins = yaml.safe_load(pins_path.read_text())
+    pins["tools"]["kubeconform"]["fallback_schema_location"] = fallback
+    pins_path.write_text(yaml.safe_dump(pins, sort_keys=False), encoding="utf-8")
+    runner = FakeRunner()
+    assert run_main(_kc_args(root, render, tools), runner=runner) == 0
+    argv = runner.calls[0]["argv"]
+    assert argv[7:11] == [
+        "-schema-location",
+        SCHEMA_LOCATION,
+        "-schema-location",
+        fallback,
+    ]
+    assert argv[11] == "-cache"
+    assert "-ignore-missing-schemas" not in argv and "-skip" not in argv
+
+
 def test_kubeconform_run_is_bounded_by_a_timeout(tmp_path: Path) -> None:
     root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
     runner = FakeRunner()
@@ -890,8 +971,9 @@ def test_diff_command_writes_the_file(tmp_path: Path) -> None:
 
 
 def _install(tmp_path: Path, pins: Path, opener: Any) -> int:
+    """Install the library-chart tool set (helm, kubeconform, helm-unittest)."""
     argv = ["install-tools", "--pins", str(pins), "--dest", str(tmp_path / "tools")]
-    return run_main(argv, opener=opener)
+    return run_main([*argv, "--only", "helm,kubeconform,helm-unittest"], opener=opener)
 
 
 def test_u47_installs_verified_binaries_with_mode_0755(tmp_path: Path) -> None:
@@ -1036,6 +1118,73 @@ def test_write_file_os_errors_are_tool_errors(tmp_path: Path) -> None:
     (tmp_path / "bin").write_text("a file, not a directory", encoding="utf-8")
     with pytest.raises(pv.ToolError, match="cannot write"):
         pv._write_file(tmp_path / "bin" / "helm", b"x", 0o755)
+
+
+def _install_only(tmp_path: Path, pins: Path, opener: Any, only: str) -> int:
+    argv = ["install-tools", "--pins", str(pins), "--dest", str(tmp_path / "tools")]
+    return run_main([*argv, "--only", only], opener=opener)
+
+
+def test_install_only_all_installs_plain_binaries_verbatim(tmp_path: Path) -> None:
+    root = make_repo(tmp_path)
+    opener = FakeOpener()
+    only = "kind,k3d,kubectl,kubeconform,helm"
+    assert _install_only(tmp_path, root / "platform/versions.yaml", opener, only) == 0
+    assert [call[0] for call in opener.calls] == [
+        HELM_URL,
+        KC_URL,
+        KUBECTL_URL,
+        K3D_URL,
+        KIND_URL,
+    ]
+    for name in ("kubectl", "k3d", "kind"):
+        binary = tmp_path / "tools/bin" / name
+        assert binary.read_bytes() == f"{name}-amd64".encode()
+        assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+
+
+def test_install_only_a_subset_downloads_nothing_else(tmp_path: Path) -> None:
+    root = make_repo(tmp_path)
+    opener = FakeOpener()
+    pins = root / "platform/versions.yaml"
+    assert _install_only(tmp_path, pins, opener, " kubectl , kubectl") == 0
+    assert [call[0] for call in opener.calls] == [KUBECTL_URL]
+    assert sorted(p.name for p in (tmp_path / "tools/bin").iterdir()) == ["kubectl"]
+
+
+def test_install_only_kubectl_uses_os_and_arch_path_segments_on_arm64(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = make_repo(tmp_path)
+    monkeypatch.setattr(pv, "_machine", lambda: "aarch64")
+    opener = FakeOpener()
+    pins = root / "platform/versions.yaml"
+    assert _install_only(tmp_path, pins, opener, "kubectl,kind") == 0
+    assert [call[0] for call in opener.calls] == [
+        KUBECTL_URL.replace("/amd64/", "/arm64/"),
+        KIND_URL.replace("amd64", "arm64"),
+    ]
+    assert (tmp_path / "tools/bin/kind").read_bytes() == b"kind-arm64"
+
+
+@pytest.mark.parametrize("only", ["", "helm,", "kubectl,minikube", "HELM"])
+def test_install_only_unknown_names_are_usage_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], only: str
+) -> None:
+    root = make_repo(tmp_path)
+    opener = FakeOpener()
+    assert _install_only(tmp_path, root / "platform/versions.yaml", opener, only) == 2
+    assert opener.calls == []
+    assert "--only: unknown tool" in capsys.readouterr().err
+
+
+def test_install_only_plain_binary_sha_mismatch_exits_3(tmp_path: Path) -> None:
+    root = make_repo(tmp_path)
+    blobs = archives()
+    blobs[K3D_URL] = b"tampered"
+    pins = root / "platform/versions.yaml"
+    assert _install_only(tmp_path, pins, FakeOpener(blobs), "k3d") == 3
+    assert not (tmp_path / "tools/bin/k3d").exists()
 
 
 def test_u47_sha_mismatch_exits_3_and_installs_nothing(tmp_path: Path) -> None:
@@ -1286,6 +1435,10 @@ def test_u48_ci_runs_every_stage_and_writes_the_report(tmp_path: Path) -> None:
     ]
     assert report["exit_code"] == 0 and report["findings"] == []
     assert (out / "tools/bin/helm").exists()
+    assert sorted(p.name for p in (out / "tools/bin").iterdir()) == [
+        "helm",
+        "kubeconform",
+    ]
     assert (out / "render/head/fixture-echo/test.yaml").exists()
     text = (out / "diff.md").read_text()
     assert "# Platform versions diff" in text
@@ -1426,7 +1579,7 @@ def real_pins_text(
 
 
 def renovate_config(rules: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    config = json.loads((ROOT / ".github/renovate.json").read_text())
+    config = committed_renovate_without_addon_rules()
     config["packageRules"] = config["packageRules"] + (
         rules
         if rules is not None

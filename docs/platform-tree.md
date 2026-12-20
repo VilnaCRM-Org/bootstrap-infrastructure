@@ -1,0 +1,279 @@
+# Platform tree
+
+`platform/` holds the Kubernetes platform that Argo CD reconciles: the Argo CD
+add-on itself, the AppProjects, the add-on ApplicationSet and one root
+Application per environment. `scripts/platform_tree.py` checks the tree
+offline, installs it on a fresh cluster (`bootstrap`), refreshes a vendored
+chart after a pin bump (`vendor`) and proves the whole flow on a disposable
+k3d or kind cluster (`e2e`). Versions come only from
+[`platform/versions.yaml`](platform-versions.md).
+
+## Layout
+
+```text
+platform/
+├── versions.yaml                    # pins (see platform-versions.md)
+├── addons/
+│   └── argocd/                      # umbrella chart over the vendored upstream chart
+│       ├── Chart.yaml               # one dependency argo-cd; vilnacrm.io/upstream-sha256
+│       ├── charts/argo-cd-<v>.tgz   # vendored upstream chart (sha256 = upstream index digest)
+│       ├── values.yaml              # Argo CD core mode, digest-pinned images
+│       └── values-{local,test,prod}.yaml
+├── projects/
+│   ├── kustomization.yaml
+│   ├── platform-root.yaml           # project of the root Application
+│   └── addon-argocd.yaml            # one project per add-on: addon-<dir>
+├── applicationsets/
+│   ├── kustomization.yaml
+│   └── addons.yaml                  # one Application per platform/addons/<dir>
+└── root/
+    ├── local.yaml, test.yaml, prod.yaml       # root Applications
+    └── local/, test/, prod/kustomization.yaml # overlays: projects + applicationsets + env
+```
+
+Every manifest names the canonical repository
+`https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git` and the revision
+`main`.
+
+Argo CD runs in core mode (strategy §3.3): no API server, UI or Dex. The
+application controller, repo server, ApplicationSet controller, notifications
+controller and Redis each run one replica in every environment. The CRDs are
+kept when the release is removed (`crds.keep` and the `Delete=false` sync
+option), so deleting the `argocd` Application never deletes every Application.
+
+## Projects
+
+| Project | May deploy | Notes |
+| --- | --- | --- |
+| `platform-root` | `argoproj.io` `AppProject` and `ApplicationSet` in `argocd` | Destinations are exactly the in-cluster `argocd` namespace. No cluster-scoped kinds. The root can't deploy workloads. |
+| `addon-<dir>` | Only that add-on's namespaces and the cluster-scoped kinds in its reviewed allowlist | Each blacklists `argoproj.io` `AppProject`, `Application` and `ApplicationSet`, so an add-on can't create projects or Applications to widen its own privileges. |
+
+No other project name is allowed in `platform/projects` (`default` included).
+The cluster-scoped kinds of each add-on are the explicit per-add-on allowlist
+`ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py`. Each add-on story appends
+its own entry in a reviewed pull request. `Namespace` and wildcards are never
+allowed in any project. Today only `argocd` has an entry
+(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`).
+
+`addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
+change to `platform/addons/argocd` can grant itself any permission. The control
+is CODEOWNERS review: `/platform/` is owned by `@Kravalg` like the other
+governance paths. PT008 rejects any widening of `platform-root` or of an
+add-on project beyond its allowlist, but changes still need CODEOWNERS review.
+Admission control (policy-controller and ValidatingAdmissionPolicy against
+`cluster-admin` bindings and wildcard ClusterRoles, §3.10) is a required
+follow-up and is not part of this story. Other add-on projects must not list
+`argocd` as a destination, so `argocd-cm`, `argocd-rbac-cm` and repository
+Secrets are out of their reach. An add-on dir without its project is rejected
+at sync.
+
+## Ownership after first boot
+
+1. `bootstrap` renders `platform/addons/argocd` with the pinned helm, using the
+   same release name (`argocd`), namespace and value files as the `argocd`
+   Application, and with the cluster's own Kubernetes version
+   (`--kube-version` from `kubectl version`) and API list (one `--api-versions`
+   per entry of `kubectl api-versions`), as Argo CD's repo-server does. The
+   hand-over therefore matches Argo CD's render. Before it changes anything,
+   `bootstrap` server-side dry-runs `platform/projects` and
+   `platform/root/<env>.yaml` with field manager `argocd-bootstrap`; a conflict
+   aborts with exit 3 before the Argo CD release is touched, so a re-run after
+   fixing it starts clean. Each dry-run runs when its CRD exists
+   (`appprojects.argoproj.io` for the projects, `applications.argoproj.io` for
+   the root Application), so a partial CRD install is still checked. On a
+   cluster with neither CRD, such as first boot, or without namespace `argocd`
+   (CRDs kept after the namespace was deleted), there is nothing to conflict
+   with and the dry-run is skipped.
+   It then server-side applies the render with that field manager.
+2. `bootstrap` applies `platform/projects` and `platform/root/<env>.yaml`.
+3. The root Application syncs `platform/root/<env>/`: the projects and the
+   `addons` ApplicationSet. The ApplicationSet creates Application `argocd`,
+   which takes over the Argo CD release with `ServerSideApply=true`. The
+   hand-over is a no-op diff only when the checkout `bootstrap` ran from is the
+   revision Argo CD tracks (`targetRevision: main`). From an older checkout,
+   Argo CD applies `main` right after the hand-over: the checkout pins the
+   first install, not later reconciliation.
+
+From then on git is the only writer, and `selfHeal` reverts drift. A second
+`bootstrap` run on the same revision changes nothing and succeeds.
+
+## Bootstrap contract for first boot (S1.8)
+
+The first-boot script on the first server runs, after k3s is Ready:
+
+```bash
+python3 -I scripts/platform_tree.py bootstrap \
+  --env <test|prod> \
+  --helm /path/to/pinned/helm --kubectl /path/to/pinned/kubectl \
+  --kubeconfig /etc/rancher/k3s/k3s.yaml [--timeout 300]
+```
+
+- Run it from a checkout of the current `main` HEAD of this repository.
+  `--root` defaults to that checkout. The root and add-on Applications track
+  `main`, so an older checkout is not kept: Argo CD syncs `main` as soon as it
+  takes over.
+- `bootstrap` imports only the Python standard library, so the system
+  `python3 -I` is enough. Install `helm` and `kubectl` from the pins in
+  `platform/versions.yaml` (sha256-verified) before running it.
+- `--kubeconfig` is required and must name an existing file (exit 2 otherwise), so `bootstrap` never falls back to whatever
+  cluster `KUBECONFIG` or the default context points at. Before it applies
+  anything it prints the target API server from that kubeconfig. First boot
+  passes `/etc/rancher/k3s/k3s.yaml`. It reads and prints no secret.
+- Every apply is server-side (the Argo CD CRDs exceed the client-side
+  annotation limit). It waits for the CRDs and for every Argo CD Deployment and
+  StatefulSet to roll out. A wait that fails is retried every 2 seconds, because
+  a CRD has no status right after the apply. `--timeout` is one bootstrap-wide
+  deadline for the CRD wait and all rollouts together; each kubectl attempt's
+  own `--timeout` is the remaining budget (at least 1 second), and the failure
+  message starts with `bootstrap did not finish within <n>s`. It exits 0 on
+  success, 2 on a usage error and 3 on a tool or cluster error.
+- Exit 0 means the cluster accepted Argo CD, the projects and the root
+  Application. It does not prove that Argo CD reached git and took over. The
+  first-boot caller must then wait until Applications `root` and `argocd` in
+  namespace `argocd` report `status.sync.status` `Synced` and
+  `status.health.status` `Healthy` (the e2e does this), and fail first boot
+  otherwise. A repeat `bootstrap` does not prove a later recovery either.
+
+## Offline check
+
+```bash
+uv run python scripts/platform_tree.py check
+make test-platform-tree        # check + unit tests at 100% coverage, in Docker
+```
+
+| Rule | Fails when |
+| --- | --- |
+| PT001 | An add-on dir has no pin, its pin path differs, or it has no AppProject `addon-<dir>`. Also fails for an `addon-*` project without a dir. |
+| PT002 | A pin has no add-on dir. |
+| PT003 | The umbrella dependency name or version differs from the pin, or its repository is not https. |
+| PT004 | The vendored `.tgz` is missing, extra, empty, or its sha256 differs from `vilnacrm.io/upstream-sha256`. |
+| PT005 | `values.yaml` or `values-{local,test,prod}.yaml` is missing. |
+| PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't set `values-<env>.yaml`. A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
+| PT007 | A manifest names another repository URL or a revision other than `main`. |
+| PT008 | A project is not named `platform-root` or `addon-<dir>`, uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind, has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
+| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
+| PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
+| PT011 | `platform/applicationsets` does not hold exactly one ApplicationSet `addons` with one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` are excepted; an add-on's own `templates/` is not, because bootstrap applies its render directly) also fails. |
+
+## Local end-to-end run
+
+Needs Docker and network access to download the pinned tools and images. Run
+one cluster at a time on a workstation.
+
+```bash
+make test-platform-cluster CLUSTER=k3d
+make test-platform-cluster CLUSTER=kind
+uv run python scripts/platform_tree.py e2e --cluster k3d --keep   # keep it for debugging
+```
+
+The run:
+
+1. Installs the pinned helm, kubectl and k3d or kind into a temporary dir
+   (`platform_versions.py install-tools --only ...`).
+2. Creates a cluster named `ptree-<pid>-<random>` from the pinned node image
+   (k3d without traefik). Parallel runs don't collide.
+3. Copies the working tree's `platform/` and the fixture sources into a
+   throwaway git repository. In that copy only, it replaces the canonical URL
+   with `git://<gateway>:<port>/platform.git`, then serves the copy with
+   `git daemon`. `<gateway>` is the IPv4 gateway of the cluster's Docker network
+   (`k3d-<cluster>` on k3d, `kind` on kind), read after the cluster exists. The
+   daemon listens on that address only, never on all interfaces, and the free
+   port is probed on that address. k3d publishes its API on `127.0.0.1` only.
+   Before bootstrap the run requires the daemon to be alive and `git ls-remote`
+   on that URL to return the snapshot SHA. Before the snapshot it records the
+   source checkout and prints `e2e: source HEAD <sha> (clean|dirty)`; the final
+   `passed at snapshot` line repeats it.
+4. Runs `bootstrap --env local` twice, under `python3 -I -S` to prove that it
+   needs no third-party module. After each run it waits until `root` and every
+   add-on Application are Synced and Healthy. Before run 2 it records
+   `metadata.generation` and a sha256 of `spec` for the Argo CD Deployments and
+   StatefulSet, the AppProjects and Application `root` (for the Application only the spec digest,
+   because that CRD has no status subresource and status writes bump its
+   generation). After run 2 every Application must show a `status.reconciledAt`
+   newer than the latest one read after run 2 exits, and the recorded values must be
+   unchanged, otherwise the run fails naming the object. It prints
+   `e2e: bootstrap run 2 changed nothing (<n> objects compared)`.
+5. Checks that every Application synced the snapshot URL at the snapshot HEAD
+   SHA rather than GitHub `main`. It checks the live Argo CD workloads
+   (names, one replica, pinned images, no server or Dex). It checks that no
+   add-on Application owns an `argoproj.io` object. It prints one line per
+   Application (`e2e: app <name> sync=<s> health=<h> revision=<rev>`) and per
+   core workload (`e2e: workload <kind>/<name> replicas=<n> images=<...>`).
+6. Applies the four escape fixtures from `tests/fixtures/platform/argocd/`:
+   a tenant project targeting `kube-system`, the real `addon-argocd` project
+   targeting `kube-system`, the real `platform-root` project syncing a
+   ConfigMap, and the real `addon-argocd` project syncing an AppProject. Each
+   must be rejected with the real Argo CD message of its case, naming the
+   expected project ("do not match any of the allowed destinations in project"
+   for the first two, "resource :ConfigMap is not permitted" and "resource
+   argoproj.io:AppProject is not permitted" for the others). ConfigMap `fixture-escape` and AppProject
+   `fixture-injected` must exist nowhere.
+7. Deletes the cluster, stops the daemon and removes the temporary dir on every
+   exit path, including SIGTERM and SIGHUP. The git daemon's whole process group
+   is terminated (SIGKILL after 10 seconds), because it forks a child per
+   connection. The teardown itself ignores SIGTERM, SIGHUP and SIGINT. With `--keep`, the cluster, kubeconfig and daemon stay, and their
+   names are printed.
+
+On failure, Application, ApplicationSet and AppProject YAML, events, pod
+listings and Argo CD pod logs are written to
+`.artifacts/platform-tree/<run-name>/`. Secrets are never dumped. CI uploads
+that dir as the `platform-tree-<cluster>` artifact.
+
+The `Platform CI` workflow (`.github/workflows/platform-ci.yml`) runs
+`make test-platform-tree` and the e2e on both k3d and kind for every pull
+request and every push to `main`.
+
+## Adding an add-on
+
+1. Create `platform/addons/<dir>/` with `Chart.yaml`, the vendored chart,
+   `values.yaml` and `values-{local,test,prod}.yaml`.
+2. Pin it under `addons.<dir>` in `platform/versions.yaml` (see
+   [platform versions](platform-versions.md)) and add its Renovate package
+   rule.
+3. Add the AppProject `addon-<dir>` to `platform/projects/` and list it in
+   `kustomization.yaml`. Allow only the add-on's own namespaces (never
+   `argocd`) and only the cluster-scoped kinds it needs. Add those kinds to
+   `ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py` in the same reviewed
+   pull request (never `Namespace`, never a wildcard). Keep the `argoproj.io`
+   blacklist.
+4. Run `make test-platform-tree`, `make test-platform-versions` and the e2e.
+
+Namespace constraint for S4.3: the ApplicationSet deploys each add-on to the
+namespace equal to its dir name, and the S4.1 render uses `--namespace <dir>`.
+That doesn't fit metrics-server (`kube-system`) or a shared `observability`
+namespace. S4.3 must add a per-add-on namespace, for example a git files
+generator over an `addon.yaml`, and decide how namespaces are created. Today
+`argocd` is created by `bootstrap`, and the ApplicationSet doesn't set
+`CreateNamespace`.
+
+## Bumping Argo CD
+
+Renovate edits only `platform/versions.yaml`: the chart version and the image
+tags and digests. That pin-only change fails `check` with PT003, PT004 and
+PT009, and fails `platform_versions.py check` with PV020 (the render still uses
+the old images). Once the chart tree changes, `platform_versions.py check`
+also fails with PV008 until the pin digest is updated. To finish the bump:
+
+```bash
+uv run python scripts/platform_tree.py vendor --addon argocd
+```
+
+`vendor` downloads `argo-cd-<version>.tgz` from the dependency repository in
+`Chart.yaml` over HTTPS only. A redirect that leaves https is refused. It
+verifies the archive against that repository's `index.yaml` digest. That digest
+comes from the same host, so the bumper must also compare it with an
+independent source, the `argo-cd-<version>.tgz` asset of the matching argo-helm
+GitHub release, before merging. It then replaces `charts/*.tgz`, rewrites the `Chart.yaml`
+version, dependency version and `vilnacrm.io/upstream-sha256`, and rewrites the
+image tags in `values.yaml` to the pinned `tag@digest`. It exits 3 and
+changes nothing when a pinned image has no `tag:` line in `values.yaml`.
+Finally it prints the new tree digest. Then:
+
+1. Set `addons.argocd.chart.digest` in `platform/versions.yaml` to the printed
+   digest.
+2. Review new upstream values; keep core mode and the replica counts.
+3. Run `make test-platform-tree`, `make test-platform-versions` and the e2e,
+   and review the rendered diff comment on the pull request.
+
+`vendor` needs no cluster and no credentials.

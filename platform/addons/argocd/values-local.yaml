@@ -1,0 +1,2 @@
+# local values for Argo CD core. Strategy 3.3: 1 replica per component.
+argo-cd: {}

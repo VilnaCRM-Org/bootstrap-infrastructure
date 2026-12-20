@@ -191,6 +191,96 @@ def test_b52_recipe_runs_ci_and_passes_base_root_only_when_set() -> None:
     assert "$(COMPOSE) run --rm $(COMPOSE_SERVICE)" in block
 
 
+# --- Platform CI (S4.2, FR-11)
+
+PLATFORM_CI = ROOT / ".github/workflows/platform-ci.yml"
+
+
+def load_platform_ci() -> dict[Any, Any]:
+    return yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
+
+
+def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
+    workflow = load_platform_ci()
+    triggers = workflow[True]
+    assert set(triggers) == {"pull_request", "push"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert triggers["pull_request"] is None
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["defaults"] == {"run": {"shell": "bash"}}
+    assert workflow["concurrency"] == load_workflow()["concurrency"]
+    text = PLATFORM_CI.read_text(encoding="utf-8")
+    assert "pull_request_target" not in text
+    assert "secrets." not in text and "github.token" not in text
+
+
+def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
+    job = load_platform_ci()["jobs"]["static"]
+    assert "permissions" not in job
+    assert job["timeout-minutes"] == 20
+    first = steps(job)[0]
+    assert first["uses"].startswith("actions/checkout@")
+    assert first["with"] == {"persist-credentials": False}
+    runs = [step.get("run") for step in steps(job)]
+    assert runs[1:] == ["make start", "make test-platform-tree"]
+
+
+def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
+    job = load_platform_ci()["jobs"]["cluster"]
+    assert "permissions" not in job
+    assert job["timeout-minutes"] == 25
+    matrix = {"cluster": ["k3d", "kind"]}
+    assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
+    assert steps(job)[0]["with"] == {"persist-credentials": False}
+    gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
+    assert gate["env"] == {"CLUSTER": "${{ matrix.cluster }}"}
+    install = next(s for s in steps(job) if "ARG UV_SHA256_AMD64" in s.get("run", ""))
+    assert "sha256sum -c -" in install["run"]
+    assert "--proto '=https'" in install["run"]
+    upload = next(
+        s
+        for s in steps(job)
+        if s.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    assert upload["if"] == "failure()"
+    assert upload["with"]["path"] == ".artifacts/platform-tree/"
+    assert upload["with"]["retention-days"] == 7
+
+
+def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
+    jobs = load_platform_ci()["jobs"]
+    uses = [
+        step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step
+    ]
+    assert uses and all(FULL_SHA.match(value) for value in uses), uses
+    for name, job in jobs.items():
+        for step in job["steps"]:
+            assert not EXPRESSION.search(step.get("run", "")), (name, step)
+
+
+def test_fr11_platform_tree_targets_are_phony_and_documented() -> None:
+    text = MAKEFILE.read_text(encoding="utf-8")
+    assert ".PHONY: test-platform-tree test-platform-cluster\n" in text
+    for target in ("test-platform-tree", "test-platform-cluster"):
+        assert re.search(rf"^{target}: ## \S", text, re.MULTILINE)
+        assert len(re.findall(rf"^{target}:", text, re.MULTILINE)) == 1
+    assert re.search(r"^CLUSTER \?= k3d$", text, re.MULTILINE)
+
+
+def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
+    block = makefile_block("test-platform-tree")
+    assert "uv run python ./scripts/platform_tree.py check" in block
+    assert "uv run pytest -q $(PLATFORM_TREE_TESTS)" in block
+    assert "--include='scripts/platform_tree.py' --fail-under=100" in block
+    assert block.count("$(COMPOSE) run --rm") == 3
+
+
+def test_fr11_cluster_target_runs_e2e_on_the_host() -> None:
+    block = makefile_block("test-platform-cluster")
+    assert "uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)" in block
+    assert "$(COMPOSE)" not in block
+
+
 LIBRARY_WORKFLOW = ROOT / ".github/workflows/platform-library-chart.yml"
 
 

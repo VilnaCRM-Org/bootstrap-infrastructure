@@ -1,0 +1,23 @@
+# Negative case (c): an Application in the real root project platform-root
+# whose source is a ConfigMap in argocd. platform-root permits only
+# argoproj.io AppProject and ApplicationSet, so the sync must fail with
+# "not permitted in project" and the ConfigMap must not be created.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-escape-root
+  namespace: argocd
+spec:
+  project: platform-root
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/escape
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

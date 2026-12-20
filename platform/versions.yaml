@@ -1,4 +1,4 @@
-# Platform pin file; see docs/platform-versions.md. Tool pins verified against upstream checksums on 2026-12-17 (helm, kubeconform) and 2026-12-17 (syft, buildx, build images).
+# Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17.
 schema_version: 1
 tools:
   helm:
@@ -14,6 +14,7 @@ tools:
     adopted: 2026-12-17
     kubernetes_version: 1.34.0
     schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
+    fallback_schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}{{.KindSuffix}}.json
     sha256:
       linux-amd64: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
       linux-arm64: 1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87
@@ -24,6 +25,39 @@ tools:
     sha256:
       linux-amd64: 086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
       linux-arm64: 166bb056a03bd3d06bd7621157c01a3d386b17461a0a0f776311fe2670346e52
+  kubectl:
+    version: 1.34.13
+    released: 2026-10-28
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: b4bb494e9466a7a94bb851414548bc0d3e2f8da90757e6eccc3371e648648591
+      linux-arm64: 66e8283d52d9bc1f9c0e9daade7c971cd20db5a379306862897dfb25395f3e03
+  k3d:
+    version: 5.9.0
+    released: 2026-06-02
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+      linux-arm64: 03cde5cf23e6e8e67de5a039ecf26e5b85aca82fba3e5d13dadf904cd218a250
+    node_image:
+      name: rancher/k3s
+      tag: v1.34.13-k3s1
+      digest: sha256:fb940fd33b04fe6894e5c09ca1d976e25a5eb378e2ee49144401d660dd1d306f
+      released: 2026-11-03
+      adopted: 2026-12-17
+  kind:
+    version: 0.33.0
+    released: 2026-08-26
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      linux-arm64: 20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+    node_image:
+      name: kindest/node
+      tag: v1.34.11
+      digest: sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+      released: 2026-08-26
+      adopted: 2026-12-17
   syft:
     version: 1.57.2
     released: 2026-11-16
@@ -57,4 +91,23 @@ build_images:
     digest: sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
     released: 2026-01-28
     adopted: 2026-12-17
-addons: {}
+addons:
+  argocd:
+    chart:
+      name: argo-cd
+      source: local
+      path: platform/addons/argocd
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
+      version: 10.20.2
+      digest: sha256:605bd6d926d85dd1ae30a59b31b2f4b2c4aa3110942a9d169ef93f3ab27b2b19
+    released: 2026-11-30
+    adopted: 2026-12-17
+    images:
+      - name: quay.io/argoproj/argocd
+        # renovate: datasource=docker depName=quay.io/argoproj/argocd addon=argocd
+        tag: v3.6.3
+        digest: sha256:f2e45010dbd6aeff01b845d212b436b2d8e7f44d90d437274906c2ab21e59e0d
+      - name: ecr-public.aws.com/docker/library/redis
+        # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
+        tag: 8.6.4-alpine
+        digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763

@@ -17,6 +17,7 @@
 /pulumi/infra/pulumi_secrets.py                  @Kravalg
 /pulumi/repositories.governance.json             @Kravalg
 /policy/                                         @Kravalg
+/platform/                                       @Kravalg
 /scripts/governance_paths.py                     @Kravalg
 /scripts/run_pulumi_command.py                   @Kravalg
 /scripts/_pulumi_command_support.py              @Kravalg
