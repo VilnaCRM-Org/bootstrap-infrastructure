@@ -215,7 +215,7 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 CLUSTER ?= k3d

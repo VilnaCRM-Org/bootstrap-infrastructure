@@ -43,6 +43,9 @@ PROJECTS_DIR = "platform/projects"
 APPSETS_DIR = "platform/applicationsets"
 ROOT_DIR = "platform/root"
 FIXTURE_DIR = "tests/fixtures/platform/argocd"
+TENANCY_FIXTURE_DIR = "tests/fixtures/platform/tenancy"
+E2E_LABEL = "vilna.io/e2e-run"
+STAGE_STATE = "stage-state.json"
 ARTIFACT_DIR = ".artifacts/platform-tree"
 UPSTREAM_ANNOTATION = "vilnacrm.io/upstream-sha256"
 ROOT_PROJECT = "platform-root"
@@ -1647,15 +1650,45 @@ def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
     return sha, "dirty" if status.stdout.strip() else "clean"
 
 
-def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
-    """Copy platform/ and the fixture sources into a git repo; return HEAD."""
+def _copy_sources(cfg: E2EConfig) -> None:
+    """Snapshot step 1: platform/, the S4.2 fixture sources and the tenancy ones."""
     srv = cfg.srv
     shutil.copytree(cfg.repo / "platform", srv / "platform")
     shutil.copytree(cfg.repo / FIXTURE_DIR / "src", srv / "fixtures")
-    for path in sorted(srv.rglob("*.yaml")):
+    tenancy = cfg.repo / TENANCY_FIXTURE_DIR / "src"
+    shutil.copytree(tenancy, srv / "fixtures" / "tenancy")
+
+
+def _stage_argv(cfg: E2EConfig, *extra: str) -> list[str]:
+    stage = cfg.repo / "scripts" / "platform_tenancy.py"
+    fixtures = cfg.repo / TENANCY_FIXTURE_DIR / "tenants"
+    argv = [sys.executable, str(stage), "stage", "--root", str(cfg.srv)]
+    argv += ["--fixtures", str(fixtures), "--state", str(cfg.work / STAGE_STATE)]
+    return argv + list(extra)
+
+
+def _stage(cfg: E2EConfig, deps: Deps, helm: str) -> None:
+    """Snapshot step 2: fixture tenants, generated projects and both checks."""
+    argv = _stage_argv(cfg, "--helm", helm)
+    print(_call(deps.runner, argv, timeout=cfg.timeout * 4).stdout, end="", flush=True)
+
+
+def _rewrite_urls(cfg: E2EConfig, url: str) -> None:
+    """Snapshot step 3: point every canonical repository URL at the daemon."""
+    for path in sorted(cfg.srv.rglob("*.yaml")):
         text = path.read_text(encoding="utf-8")
         if CANONICAL_REPO in text:
             path.write_text(text.replace(CANONICAL_REPO, url), encoding="utf-8")
+
+
+def _append_source(cfg: E2EConfig, deps: Deps, url: str) -> None:
+    """Snapshot step 4: the git URL joins the fixture tenant projects only."""
+    argv = _stage_argv(cfg, "--append-source", url)
+    print(_call(deps.runner, argv, timeout=cfg.timeout).stdout, end="", flush=True)
+
+
+def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
+    srv = cfg.srv
     git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
     git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
     git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
@@ -1665,6 +1698,15 @@ def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
     commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
     _call(deps.runner, commit, timeout=60)
     return _commit_sha(deps, git, "snapshot")
+
+
+def _snapshot(cfg: E2EConfig, deps: Deps, url: str, helm: str) -> str:
+    """Build the served git repo in the fixed order; return its HEAD."""
+    _copy_sources(cfg)
+    _stage(cfg, deps, helm)
+    _rewrite_urls(cfg, url)
+    _append_source(cfg, deps, url)
+    return _commit_snapshot(cfg, deps)
 
 
 def _start_daemon(
@@ -1999,6 +2041,35 @@ def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
         raise E2EError(f"AppProject {ESCAPE_APPPROJECT} was created despite rejection")
 
 
+def _tenancy_apps(root: Path) -> list[str]:
+    """Names of the ``tenancy-<name>`` Applications the ApplicationSet creates."""
+    base = root / TENANTS_DIR
+    stems = sorted(item.stem for item in base.glob("*.yaml")) if base.is_dir() else []
+    return [f"tenancy-{stem}" for stem in stems]
+
+
+def _tenancy_e2e(
+    cfg: E2EConfig, deps: Deps, state: E2EState, snapshot: tuple[str, str]
+) -> None:
+    """Run the tenancy phase in a child process and print its output."""
+    url, sha = snapshot
+    script = cfg.repo / "scripts" / "platform_tenancy.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--kubectl", state.tools["kubectl"], "--kubeconfig", str(cfg.kubeconfig)]
+    argv += ["--run-name", cfg.name, "--git-url", url, "--sha", sha]
+    argv += ["--root", str(cfg.srv), "--repo", str(cfg.repo)]
+    argv += ["--artifacts", str(cfg.repo / ARTIFACT_DIR / cfg.name)]
+    argv += ["--timeout", str(cfg.timeout)]
+    try:
+        result = deps.runner(argv, timeout=cfg.timeout * 8)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolError(f"tenancy e2e failed: {exc}") from exc
+    print(result.stdout, end="", flush=True)
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-2000:]
+        raise E2EError(f"tenancy e2e exited {result.returncode}: {tail}")
+
+
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     state.tools = _install_tools(cfg, deps)
     _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
@@ -2007,18 +2078,19 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     url = f"git://{host}:{port}/platform.git"
     source, flag = _source_state(cfg, deps)
     print(f"e2e: source HEAD {source} ({flag})", flush=True)
-    sha = _snapshot(cfg, deps, url)
+    sha = _snapshot(cfg, deps, url, state.tools["helm"])
     _start_daemon(cfg, deps, state, (host, port), sha)
     kube = Kube(state.tools["kubectl"], str(cfg.kubeconfig), deps.runner, cfg.timeout)
     state.kube = kube
     addons = _addon_dirs(cfg.srv)
-    names = ["root", *addons]
+    names = ["root", *addons, *_tenancy_apps(cfg.srv)]
     apps = _bootstrap_twice(cfg, deps, state, (kube, names))
     _assert_sources(apps, names, url, sha)
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
+    _tenancy_e2e(cfg, deps, state, (url, sha))
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,
@@ -2083,6 +2155,24 @@ def _delete_argv(cfg: E2EConfig, tool: str) -> list[str]:
     return [*argv, "--kubeconfig", str(cfg.kubeconfig)]
 
 
+def _remove_labelled(cfg: E2EConfig, deps: Deps, kind: str) -> list[str]:
+    """Remove the Docker containers or networks labelled with this run."""
+    label = f"label={E2E_LABEL}={cfg.name}"
+    if kind == "container":
+        listing = ["docker", "ps", "-aq", "--filter", label]
+        remove = ["docker", "rm", "-f"]
+    else:
+        listing = ["docker", "network", "ls", "-q", "--filter", label]
+        remove = ["docker", "network", "rm"]
+    try:
+        ids = _call(deps.runner, listing, timeout=60).stdout.split()
+        if ids:
+            _call(deps.runner, [*remove, *ids], timeout=120)
+    except ToolError as exc:
+        return [str(exc)]
+    return []
+
+
 def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
     """Delete the cluster, stop the daemon and remove the work dir."""
     if cfg.keep:
@@ -2095,11 +2185,13 @@ def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
         return []
     problems: list[str] = []
     if state.cluster_started:
+        problems += _remove_labelled(cfg, deps, "container")
         argv = _delete_argv(cfg, state.tools[cfg.cluster])
         try:
             _call(deps.runner, argv, timeout=300)
         except ToolError as exc:
             problems.append(str(exc))
+        problems += _remove_labelled(cfg, deps, "network")
     if state.daemon is not None:
         try:
             _stop(state.daemon, deps.signal_group)

@@ -10,16 +10,23 @@ Helm is called through an injected runner; PyYAML is imported lazily.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
+import json
 import os
 import re
+import shutil
+import signal
 import subprocess  # nosec B404
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import platform_tree as pt
 
 CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
 REVISION = "main"
@@ -39,6 +46,9 @@ TENANCY_APPSET = "tenancy"
 TENANT_SOURCE = "oci://ghcr.io/vilnacrm-org/charts/{name}"
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 HELM_TIMEOUT_SECONDS = 120
+CHECK_SECONDS = 300
+RUN_LABEL = pt.E2E_LABEL
+ADMISSION_NAMESPACE = "website-test"
 MAX_NAME = 45
 MAX_PORTS = 4
 CONTROL_PORT = 8081
@@ -163,6 +173,9 @@ class ToolError(Exception):
     """Helm could not be run (exit code 3)."""
 
 
+E2EError = pt.E2EError
+
+
 class RenderError(Exception):
     """``helm template`` failed for one tenant (finding TN014)."""
 
@@ -221,6 +234,8 @@ class Deps:
     """Injectable side effects of the CLI."""
 
     runner: Runner = subprocess.run
+    sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
 
 
 def _yaml() -> Any:
@@ -248,8 +263,8 @@ def _diff(want: Any, got: Any, path: str = "") -> list[str]:
         return out
     if isinstance(want, list) and isinstance(got, list) and len(want) == len(got):
         out = []
-        for index, pair in enumerate(zip(want, got, strict=True)):
-            out += _diff(*pair, f"{path}[{index}]")
+        for index, (left, right) in enumerate(zip(want, got, strict=True)):
+            out += _diff(left, right, f"{path}[{index}]")
         return out
     if want == got:
         return []
@@ -678,7 +693,7 @@ def _ipblock_problems(block: Mapping[str, Any]) -> list[str]:
 
 
 def _peer_problems(peer: Any) -> list[str]:
-    if not (isinstance(peer, dict) and PEER_KEYS & set(peer)):
+    if not (isinstance(peer, dict) and PEER_KEYS.intersection(peer)):
         return ["an egress peer without selector or ipBlock allows every destination"]
     block = peer.get("ipBlock")
     return _ipblock_problems(block) if isinstance(block, dict) else []
@@ -995,7 +1010,7 @@ def _load_values(ck: Collector) -> Mapping[str, Any] | None:
 
 def _size_names(values: Mapping[str, Any] | None) -> frozenset[str] | None:
     sizes = _dig(values, "sizes")
-    return frozenset(sizes) if isinstance(sizes, dict) else None
+    return frozenset(str(key) for key in sizes) if isinstance(sizes, dict) else None
 
 
 # -------------------------------------------------- projects and ApplicationSet
@@ -1376,6 +1391,1092 @@ def _write_files(root: Path, files: Mapping[str, str]) -> int:
     return changed
 
 
+# ----------------------------------------------------------------------- stage
+
+
+def _file_hashes(root: Path, url: str | None = None) -> dict[str, str]:
+    """Return sha256 of every file under platform/, with ``url`` mapped back."""
+    found = {}
+    for path in sorted((root / "platform").rglob("*")):
+        if path.is_file():
+            data = path.read_bytes()
+            if url:
+                data = data.replace(url.encode(), CANONICAL_REPO.encode())
+            found[path.relative_to(root).as_posix()] = hashlib.sha256(data).hexdigest()
+    return found
+
+
+def _stage_fixtures(root: Path, fixtures: Path) -> list[str]:
+    """Step 1: copy fixture tenants the real catalog lacks; print which was used."""
+    dest = root / TENANTS_DIR
+    dest.mkdir(parents=True, exist_ok=True)
+    staged = []
+    for source in _catalog_files(fixtures):
+        if (dest / source.name).exists():
+            print(f"stage: tenant {source.stem}: using the real catalog file")
+            continue
+        shutil.copyfile(source, dest / source.name)
+        print(f"stage: tenant {source.stem}: using the fixture")
+        staged.append(source.stem)
+    return staged
+
+
+def _stage_checks(root: Path, helm: str, deps: Deps) -> None:
+    """Step 3: both checks pass on the staged snapshot (canonical URLs)."""
+    tree = Path(__file__).resolve().with_name("platform_tree.py")
+    argv = [sys.executable, str(tree), "check", "--root", str(root)]
+    result = deps.runner(
+        argv, capture_output=True, text=True, check=False, timeout=CHECK_SECONDS
+    )
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-2000:]
+        raise E2EError(f"platform_tree.py check failed on the staged snapshot: {tail}")
+    with tempfile.TemporaryDirectory(prefix="platform-tenancy-") as home:
+        findings = run_check(root, helm_render(helm, deps.runner, home))
+    if findings:
+        lines = "; ".join(item.render() for item in findings[:5])
+        raise E2EError(
+            f"platform_tenancy.py check failed on the staged snapshot: {lines}"
+        )
+
+
+def _cmd_stage(args: argparse.Namespace, deps: Deps) -> int:
+    root, fixtures = Path(args.root), Path(args.fixtures)
+    state = Path(args.state)
+    if args.append_source:
+        append_source(root, fixtures, args.append_source, state)
+        return 0
+    if not args.helm or not Path(args.helm).is_file():
+        raise UsageError("stage steps 1-3 need --helm PATH to an existing file")
+    _stage_fixtures(root, fixtures)
+    _cmd_projects(argparse.Namespace(root=str(root), write=True), deps)
+    _stage_checks(root, args.helm, deps)
+    state.write_text(json.dumps(_file_hashes(root), sort_keys=True), encoding="utf-8")
+    return 0
+
+
+def _fixture_projects(root: Path, fixtures: Path) -> list[str]:
+    """Project files of the fixture tenants that stage step 1 copied."""
+    files = []
+    for source in _catalog_files(fixtures):
+        staged = root / TENANTS_DIR / source.name
+        if staged.is_file() and staged.read_bytes() == source.read_bytes():
+            kafka = _dig(
+                _yaml().safe_load(staged.read_text("utf-8")), "tenant", "kafka"
+            )
+            for name in tenant_projects(source.stem, kafka is True):
+                files.append(f"{PROJECTS_DIR}/{name}.yaml")
+    return files
+
+
+def append_source(root: Path, fixtures: Path, url: str, state: Path) -> None:
+    """Step 4: add ``url`` to the ``sourceRepos`` of the fixture tenant projects only.
+
+    Fails when anything else under platform/ differs from the state recorded at
+    step 3 (after mapping ``url`` back to the canonical repository).
+    """
+    try:
+        before = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise E2EError(f"stage state {state} is unreadable: {exc}") from exc
+    now = _file_hashes(root, url)
+    changed = sorted(
+        rel for rel in before.keys() | now.keys() if before.get(rel) != now.get(rel)
+    )
+    if changed:
+        raise E2EError(f"snapshot changed since stage step 3: {', '.join(changed[:5])}")
+    for rel in _fixture_projects(root, fixtures):
+        path = root / rel
+        text = path.read_text(encoding="utf-8")
+        doc = _yaml().safe_load(text)
+        doc["spec"]["sourceRepos"].append(url)
+        head = "".join(
+            line + "\n" for line in text.splitlines() if line.startswith("#")
+        )
+        path.write_text(head + _dump(doc), encoding="utf-8")
+        print(f"stage: {rel}: sourceRepos += {url}")
+
+
+# ------------------------------------------------------------------------- e2e
+
+
+@dataclass(frozen=True)
+class Pod:
+    """One probe or listener pod of the NetworkPolicy matrix."""
+
+    ns: str
+    name: str
+    labels: Mapping[str, str]
+    ports: tuple[int, ...]
+
+    @property
+    def ref(self) -> str:
+        """Display name ``<namespace>/<pod>``."""
+        return f"{self.ns}/{self.name}"
+
+
+def _classes(*names: str) -> dict[str, str]:
+    return {f"vilna.io/egress-{name}": "true" for name in names}
+
+
+GATEWAY_CONTROL_LABEL = _classes("gateway-control")
+PODS: dict[str, Pod] = {
+    key: Pod(ns, f"np-{name}", labels, ports)
+    for key, ns, name, labels, ports in (
+        ("open", "tenancy-open", "open", {}, (8080,)),
+        ("open-l", "tenancy-open", "open-l", {}, (443,)),
+        ("edge", "edge", "edge", {}, (8080,)),
+        ("obs", "observability", "obs", {}, (8428, 9428, 9999)),
+        ("flags", "flags-test", "flags", {}, (1031,)),
+        ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
+        ("kafka-p", "kafka", "kafka", {}, (9093,)),
+        ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
+        ("db", "databases-test", "db", {}, (5432,)),
+        ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
+        ("gw-p", "api-gateway", "gw", {}, (8080, 8081)),
+        ("none", "probe-svc-test", "none", {}, (8080,)),
+        (
+            "multi",
+            "probe-svc-test",
+            "multi",
+            _classes(*(n for n in CLASSES if n not in ("external", "gateway-control"))),
+            (8080,),
+        ),
+        ("ext", "probe-svc-test", "ext", {"vilna.io/egress": "external"}, (8080,)),
+        ("route", "probe-svc-test", "route", GATEWAY_CONTROL_LABEL, (8080,)),
+        ("prod-a", "probe-svc", "prod-a", {}, (8080,)),
+        ("prod-b", "probe-svc", "prod-b", {}, (8080,)),
+        ("route-p", "probe-svc", "route", GATEWAY_CONTROL_LABEL, (8080,)),
+        ("web", "website-test", "web", {}, (8080,)),
+    )
+}
+STANDIN_NAMESPACES = (
+    "tenancy-open",
+    "edge",
+    "observability",
+    "flags-test",
+    "kafka-test",
+    "kafka",
+    "valkey-test",
+    "databases-test",
+)
+EXTERNAL_KEY = "ext"
+LINK_LOCAL_KEY = "ll"
+DNS_KEY = "dns"
+LINK_LOCAL_IP = "169.254.169.254"
+EXTERNAL_PORTS = (80, 443, 587)
+LINK_LOCAL_PORTS = (80, 443)
+NETWORK_PREFIX = "198.51.100."
+LISTENER_HOST = 10
+NODE_FORMAT = "k3d-{run}-server-0"
+SKIP_LINE = (
+    "e2e: netpol probes skipped on kind "
+    "(enforcement proof runs on k3d with kube-router)"
+)
+OPEN, BLOCKED = "open", "blocked"
+CONVERGE_SECONDS = 60.0
+PROBE_RETRY_SECONDS = 2.0
+NEGATIVE_ROUNDS = 3
+JOB_WAIT_SECONDS = 180
+DESTINATION_MISMATCH = f"do not match any of the allowed destinations {pt.IN_PROJECT}"
+NOT_PERMITTED = "resource {kind} is not permitted " + pt.IN_PROJECT
+ESCAPE_PREFIX = "fixture-escape"
+FIXTURE_REL = "tests/fixtures/platform/tenancy"
+CRD_NAME = "sealedsecrets.bitnami.com"
+PRIORITY_CLASSES = (("vilna-test", 1000), ("vilna-prod", 2000))
+TENANT_PROJECT_CASES = (
+    ("t18.yaml", "fixture-t18", "probe-svc-test", DESTINATION_MISMATCH),
+    (
+        "t19a.yaml",
+        "fixture-t19a",
+        "probe-svc-test",
+        NOT_PERMITTED.format(kind="networking\\.k8s\\.io:NetworkPolicy"),
+    ),
+    (
+        "t19b.yaml",
+        "fixture-t19b",
+        "probe-svc-test",
+        NOT_PERMITTED.format(kind=":ResourceQuota"),
+    ),
+    (
+        "t20.yaml",
+        "fixture-t20",
+        "probe-svc-test",
+        NOT_PERMITTED.format(kind="rbac\\.authorization\\.k8s\\.io:ClusterRole"),
+    ),
+    (
+        "t21a.yaml",
+        "fixture-t21a",
+        "probe-svc-test-kafka",
+        NOT_PERMITTED.format(kind="apps:Deployment"),
+    ),
+    ("t21b.yaml", "fixture-t21b", "probe-svc-test-kafka", DESTINATION_MISMATCH),
+    (
+        "t22a.yaml",
+        "fixture-t22a",
+        TENANCY_PROJECT,
+        NOT_PERMITTED.format(kind="apps:Deployment"),
+    ),
+    ("t22b.yaml", "fixture-t22b", TENANCY_PROJECT, DESTINATION_MISMATCH),
+    (
+        "t23.yaml",
+        "fixture-t23",
+        "probe-svc-test",
+        NOT_PERMITTED.format(kind="argoproj\\.io:AppProject"),
+    ),
+)
+POSITIVE_APPS = (
+    ("t24-ns.yaml", "fixture-t24-ns"),
+    ("t24-kafka.yaml", "fixture-t24-kafka"),
+)
+ESCAPE_KINDS = (
+    "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
+    "appprojects.argoproj.io"
+)
+
+
+@dataclass(frozen=True)
+class Probe:
+    """One TCP (or DNS) probe from a source pod to a target."""
+
+    case: str
+    src: str
+    dst: str
+    port: int
+    expect: str
+
+    @property
+    def target(self) -> str:
+        """Display target ``<dst>:<port>``."""
+        return f"{self.dst}:{self.port}"
+
+
+# (case, source pod, target, port, expectation); every blocked row has an open row
+# for the same source pod (it is up and programmed) and one for the same target
+# and port (the target listens), checked by ``unpaired`` at run time.
+MATRIX = tuple(
+    Probe(*row)
+    for row in (
+        ("T2", "none", DNS_KEY, 53, OPEN),
+        ("T11", "web", DNS_KEY, 53, OPEN),
+        ("T2", "multi", "none", 8080, OPEN),
+        ("T6", "none", "multi", 8080, OPEN),
+        ("T6", "prod-a", "prod-b", 8080, OPEN),
+        ("T6", "prod-b", "prod-a", 8080, OPEN),
+        ("T2", "open", "obs", 8428, OPEN),
+        ("T2", "open", "flags", 1031, OPEN),
+        ("T2", "open", "kafka-t", 9093, OPEN),
+        ("T2", "open", "valkey", 6379, OPEN),
+        ("T2", "open", "db", 5432, OPEN),
+        ("T2,T4", "open", EXTERNAL_KEY, 443, OPEN),
+        ("T4", "open", EXTERNAL_KEY, 587, OPEN),
+        ("T3", "open", LINK_LOCAL_KEY, 80, OPEN),
+        ("T3", "open", LINK_LOCAL_KEY, 443, OPEN),
+        ("T5", "open", EXTERNAL_KEY, 80, OPEN),
+        ("T5", "open", "open-l", 443, OPEN),
+        ("T7", "open", "kafka-p", 9093, OPEN),
+        ("T8", "open", "obs", 9999, OPEN),
+        ("T7", "route-p", "gw-p", 8081, OPEN),
+        ("T10", "edge", "gw-t", 8080, OPEN),
+        ("T8", "multi", "obs", 8428, OPEN),
+        ("T8", "multi", "obs", 9428, OPEN),
+        ("T7", "multi", "kafka-t", 9093, OPEN),
+        ("T9", "multi", "flags", 1031, OPEN),
+        ("T9", "multi", "valkey", 6379, OPEN),
+        ("T9", "multi", "valkey", 16379, OPEN),
+        ("T9", "multi", "db", 5432, OPEN),
+        ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
+        ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
+        ("T9", "route", "gw-t", 8081, OPEN),
+        ("T2", "none", "obs", 8428, BLOCKED),
+        ("T2", "none", "flags", 1031, BLOCKED),
+        ("T2", "none", "kafka-t", 9093, BLOCKED),
+        ("T2", "none", "valkey", 6379, BLOCKED),
+        ("T2", "none", "db", 5432, BLOCKED),
+        ("T2", "none", "gw-t", 8081, BLOCKED),
+        ("T2,T4", "none", EXTERNAL_KEY, 443, BLOCKED),
+        ("T4", "none", EXTERNAL_KEY, 587, BLOCKED),
+        ("T3", "ext", LINK_LOCAL_KEY, 80, BLOCKED),
+        ("T3", "ext", LINK_LOCAL_KEY, 443, BLOCKED),
+        ("T5", "ext", EXTERNAL_KEY, 80, BLOCKED),
+        ("T5", "ext", "open-l", 443, BLOCKED),
+        ("T6", "none", "prod-a", 8080, BLOCKED),
+        ("T6", "prod-a", "none", 8080, BLOCKED),
+        ("T7", "multi", "kafka-p", 9093, BLOCKED),
+        ("T7", "route", "gw-p", 8081, BLOCKED),
+        ("T8", "multi", "obs", 9999, BLOCKED),
+        ("T11", "open", "gw-t", 8080, BLOCKED),
+        ("T11", "none", "gw-t", 8080, BLOCKED),
+        ("T11", "web", "gw-t", 8080, BLOCKED),
+        ("T11", "edge", "gw-t", 8081, BLOCKED),
+    )
+)
+JOBS = (
+    ("T9", "np-route-job", "gw-t", 8081, GATEWAY_CONTROL_LABEL),
+    ("T9", "np-backup-job", EXTERNAL_KEY, 443, {"vilna.io/egress": "external"}),
+)
+JOB_NAMESPACE = "probe-svc-test"
+
+
+def unpaired(probes: Sequence[Probe]) -> list[Probe]:
+    """Blocked probes lacking an open probe from their pod or to their target."""
+    targets = {(p.dst, p.port) for p in probes if p.expect == OPEN}
+    sources = {p.src for p in probes if p.expect == OPEN}
+    return [
+        p
+        for p in probes
+        if p.expect == BLOCKED and not ((p.dst, p.port) in targets and p.src in sources)
+    ]
+
+
+@dataclass(frozen=True)
+class E2EArgs:
+    """Arguments of one tenancy e2e run."""
+
+    cluster: str
+    kubectl: str
+    kubeconfig: str
+    run: str
+    url: str
+    sha: str
+    root: Path
+    repo: Path
+    artifacts: Path
+    timeout: int
+
+
+@dataclass
+class Standins:
+    """Everything the e2e created and must remove."""
+
+    namespaces: list[str] = field(default_factory=list)
+    priorities: list[str] = field(default_factory=list)
+    crd: bool = False
+    containers: list[str] = field(default_factory=list)
+    network: str | None = None
+    node: str | None = None
+    applications: list[str] = field(default_factory=list)
+    listener_ip: str = ""
+    lines: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Session:
+    """One run: arguments, kubectl, injected side effects and created stand-ins."""
+
+    args: E2EArgs
+    deps: Deps
+    kube: pt.Kube
+    image: str
+    made: Standins = field(default_factory=Standins)
+
+    def docker(self, *argv: str, timeout: float = 120) -> str:
+        """Run docker through the injected runner; ToolError on failure."""
+        return str(
+            pt._call(
+                _adapt(self.deps.runner), ["docker", *argv], timeout=timeout
+            ).stdout
+        )
+
+    def label(self) -> str:
+        """The docker label that marks everything of this run."""
+        return f"{RUN_LABEL}={self.args.run}"
+
+
+def _adapt(runner: Runner) -> Callable[..., Any]:
+    """Wrap a ``subprocess.run`` style runner into the platform_tree runner shape."""
+
+    def run(
+        argv: Sequence[str],
+        *,
+        timeout: float,
+        input_text: str | None = None,
+        env: Mapping[str, str] | None = None,
+    ) -> Any:
+        return runner(
+            list(argv),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout,
+            input=input_text,
+            env=dict(env) if env is not None else None,
+        )
+
+    return run
+
+
+def _probe_image(repo: Path) -> str:
+    entry = pt._dig(
+        pt._load_yaml_file(repo / pt.PINS_PATH), "build_images", "netpol-probe"
+    )
+    parts = [pt._dig(entry, key) for key in ("image", "tag", "digest")]
+    if not all(isinstance(part, str) and part for part in parts):
+        raise UsageError(f"{pt.PINS_PATH}: build_images.netpol-probe is incomplete")
+    return f"{parts[0]}:{parts[1]}@{parts[2]}"
+
+
+def _items(*objects: Mapping[str, Any]) -> str:
+    return json.dumps({"apiVersion": "v1", "kind": "List", "items": list(objects)})
+
+
+def _container(image: str, script: str) -> dict[str, Any]:
+    return {
+        "name": "probe",
+        "image": image,
+        "command": ["sh", "-c", script],
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+        },
+        "resources": {
+            "requests": {"cpu": "5m", "memory": "8Mi"},
+            "limits": {"memory": "32Mi"},
+        },
+    }
+
+
+def _pod_spec(image: str, script: str, restart: str) -> dict[str, Any]:
+    return {
+        "restartPolicy": restart,
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 65534,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [_container(image, script)],
+    }
+
+
+def listen_script(ports: Sequence[int]) -> str:
+    """A busybox script that accepts and closes connections on each port."""
+    numbers = " ".join(str(port) for port in ports)
+    return f"for p in {numbers}; do nc -lk -p $p -e /bin/true & done; wait"
+
+
+def pod_object(pod: Pod, image: str, run: str) -> dict[str, Any]:
+    """The restricted-PSA listener pod for ``pod``."""
+    meta = {
+        "name": pod.name,
+        "namespace": pod.ns,
+        "labels": {**pod.labels, RUN_LABEL: run},
+    }
+    spec = _pod_spec(image, listen_script(pod.ports), "Never")
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def job_object(case: tuple[str, ...], image: str, run: str, ip: str) -> dict[str, Any]:
+    """A Job that retries one TCP probe and succeeds when it connects."""
+    name, port, labels = case[1], case[3], case[4]
+    probe = f"nc -z -w 3 {ip} {port}"
+    script = f"for i in $(seq 30); do {probe} && exit 0; sleep 2; done; exit 1"
+    pod_labels = {**labels, RUN_LABEL: run}
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": {
+            "name": name,
+            "namespace": JOB_NAMESPACE,
+            "labels": {RUN_LABEL: run},
+        },
+        "spec": {
+            "backoffLimit": 0,
+            "template": {
+                "metadata": {"labels": pod_labels},
+                "spec": _pod_spec(image, script, "Never"),
+            },
+        },
+    }
+
+
+# ------------------------------------------------------- applications and projects
+
+
+def _tenant_names(root: Path) -> list[str]:
+    return [item.stem for item in _catalog_files(root / TENANTS_DIR)]
+
+
+def _wait_tenancy(session: Session) -> list[str]:
+    """T28: every ``tenancy-<name>`` Application is Synced and Healthy."""
+    args = session.args
+    names = [f"tenancy-{name}" for name in _tenant_names(args.root)]
+    apps = pt._wait_applications(session.kube, session.deps, names, args.timeout * 2)
+    pt._assert_sources(apps, names, args.url, args.sha)
+    print(
+        f"e2e: tenancy Applications ready at {args.sha}: {', '.join(names)}", flush=True
+    )
+    return names
+
+
+def _check_identity(session: Session) -> None:
+    """T27: a service and env label pair selects exactly one namespace."""
+    for name in _tenant_names(session.args.root):
+        for env in ENVS:
+            selector = f"vilna.io/service={name},vilna.io/env={env}"
+            found = session.kube.run(
+                "get", "namespaces", "-l", selector, "-o", "name"
+            ).split()
+            if found != [f"namespace/{_env_ns(name, env)}"]:
+                raise E2EError(f"namespaces for {selector}: {found}")
+    print(
+        "e2e: namespace identity labels select one namespace per tenant and env",
+        flush=True,
+    )
+
+
+def _apply_text(session: Session, rel: str) -> str:
+    text = (session.args.repo / FIXTURE_REL / rel).read_text(encoding="utf-8")
+    return text.replace(CANONICAL_REPO, session.args.url)
+
+
+def _ensure_sealedsecret_crd(session: Session) -> None:
+    kube = session.kube
+    if kube.run("get", "crd", CRD_NAME, "--ignore-not-found", "-o", "name").strip():
+        print("e2e: using the real SealedSecret CRD", flush=True)
+        return
+    kube.run(
+        *pt.APPLY, "-f", "-", input_text=_apply_text(session, "crds/sealedsecrets.yaml")
+    )
+    session.made.crd = True
+    kube.run("wait", "--for=condition=Established", f"crd/{CRD_NAME}", "--timeout=60s")
+    print("e2e: installed the fixture SealedSecret CRD", flush=True)
+
+
+def _apply_apps(session: Session, files: Sequence[str]) -> None:
+    for rel in files:
+        session.kube.run(
+            *pt.APPLY, "-f", "-", input_text=_apply_text(session, f"apps/{rel}")
+        )
+
+
+def _wait_synced(session: Session, name: str) -> None:
+    deadline = session.deps.monotonic() + session.args.timeout
+    while True:
+        app = pt._applications(session.kube).get(name)
+        if pt._dig(app, "status", "sync", "status") == "Synced":
+            return
+        if session.deps.monotonic() >= deadline:
+            raise E2EError(f"{name} did not sync: {pt._app_status(name, app)}")
+        session.deps.sleep(pt.POLL_SECONDS)
+
+
+def _escapes(session: Session) -> list[str]:
+    data = session.kube.json("get", ESCAPE_KINDS, "--all-namespaces")
+    return [
+        f"{item.get('kind')}/{pt._dig(item, 'metadata', 'name')}"
+        for item in data.get("items") or []
+        if str(pt._dig(item, "metadata", "name")).startswith(ESCAPE_PREFIX)
+    ]
+
+
+def _project_cases(session: Session) -> None:
+    """T18-T24: Argo CD projects reject every escape and sync the controls."""
+    _ensure_sealedsecret_crd(session)
+    rejected = [
+        (rel, name, project, needle)
+        for rel, name, project, needle in TENANT_PROJECT_CASES
+    ]
+    positives = [(rel, name) for rel, name in POSITIVE_APPS]
+    session.made.applications += [name for _rel, name, _p, _n in rejected]
+    session.made.applications += [name for _rel, name in positives]
+    _apply_apps(
+        session, [rel for rel, *_rest in rejected] + [rel for rel, _name in positives]
+    )
+    for _rel, name, project, needle in rejected:
+        reason = pt._wait_rejected(
+            session.kube, session.deps, name, (project, needle), session.args.timeout
+        )
+        print(f"e2e: {name} rejected: {reason}", flush=True)
+    for _rel, name in positives:
+        _wait_synced(session, name)
+        print(f"e2e: {name} synced (positive control)", flush=True)
+    leaked = _escapes(session)
+    if leaked:
+        raise E2EError(f"escape objects exist despite rejection: {', '.join(leaked)}")
+
+
+# --------------------------------------------------------------- admission (T13)
+
+
+def _ensure_priority_classes(session: Session) -> None:
+    for name, value in PRIORITY_CLASSES:
+        found = session.kube.run(
+            "get", "priorityclass", name, "--ignore-not-found", "-o", "name"
+        )
+        if not found.strip():
+            item = {
+                "apiVersion": "scheduling.k8s.io/v1",
+                "kind": "PriorityClass",
+                "metadata": {"name": name},
+                "value": value,
+            }
+            session.kube.run("create", "-f", "-", input_text=json.dumps(item))
+            session.made.priorities.append(name)
+
+
+def _admit(session: Session, obj: Mapping[str, Any]) -> str:
+    """Create ``obj``; return the API error text ('' when it was admitted)."""
+    try:
+        session.kube.run("create", "-f", "-", input_text=json.dumps(obj))
+    except pt.ToolError as exc:
+        return str(exc)
+    return ""
+
+
+def _admission_pod(session: Session, name: str, **extra: Any) -> dict[str, Any]:
+    meta = {
+        "name": name,
+        "namespace": ADMISSION_NAMESPACE,
+        "labels": {RUN_LABEL: session.args.run},
+    }
+    container = {"name": "c", "image": session.image, "command": ["sleep", "600"]}
+    secure = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+    spec: dict[str, Any] = {
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 65534,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [{**container, "securityContext": secure}],
+    }
+    spec.update(extra)
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def _service(session: Session, name: str, kind: str) -> dict[str, Any]:
+    meta = {
+        "name": name,
+        "namespace": ADMISSION_NAMESPACE,
+        "labels": {RUN_LABEL: session.args.run},
+    }
+    spec = {"type": kind, "selector": {"x": "y"}, "ports": [{"port": 80}]}
+    return {"apiVersion": "v1", "kind": "Service", "metadata": meta, "spec": spec}
+
+
+def _expect_rejected(
+    session: Session, obj: Mapping[str, Any], needle: str, what: str
+) -> None:
+    message = _admit(session, obj)
+    if needle not in message:
+        raise E2EError(
+            f"{what}: expected a rejection containing {needle!r}, got {message!r}"
+        )
+    print(f"e2e: admission {what} rejected", flush=True)
+
+
+def _expect_admitted(session: Session, obj: Mapping[str, Any], what: str) -> None:
+    message = _admit(session, obj)
+    if message:
+        raise E2EError(f"{what} (positive control) was rejected: {message}")
+    print(f"e2e: admission {what} admitted", flush=True)
+
+
+def _check_defaults(session: Session) -> None:
+    pod = session.kube.json(
+        "--namespace", ADMISSION_NAMESPACE, "get", "pod", "np-t13-ok"
+    )
+    resources = pt._dig(pod, "spec", "containers")[0].get("resources") or {}
+    wanted = {
+        "requests": {"cpu": "50m", "memory": "64Mi"},
+        "limits": {"memory": "256Mi"},
+    }
+    if resources != wanted:
+        raise E2EError(f"LimitRange defaults: {resources} != {wanted}")
+    print("e2e: admission LimitRange defaults applied", flush=True)
+
+
+def _admission(session: Session) -> None:
+    """T13: PSA, quota and priority rejections, each with an admitted control."""
+    _ensure_priority_classes(session)
+    ok = _admission_pod(session, "np-t13-ok")
+    ok["spec"]["containers"][0].pop("resources", None)
+    _expect_admitted(session, ok, "restricted pod without resources")
+    _check_defaults(session)
+    bad = _admission_pod(session, "np-t13-priv")
+    bad["spec"]["containers"][0]["securityContext"] = {"privileged": True}
+    _expect_rejected(session, bad, "violates PodSecurity", "privileged pod")
+    _expect_admitted(
+        session, _service(session, "np-t13-ip", "ClusterIP"), "ClusterIP service"
+    )
+    for kind, key in (("NodePort", "nodeports"), ("LoadBalancer", "loadbalancers")):
+        service = _service(session, f"np-t13-{key}", kind)
+        _expect_rejected(session, service, f"services.{key}", f"{kind} service")
+    low = _admission_pod(session, "np-t13-low", priorityClassName="vilna-test")
+    _expect_admitted(session, low, "pod with priority vilna-test")
+    high = _admission_pod(session, "np-t13-high", priorityClassName="vilna-prod")
+    _expect_rejected(
+        session, high, "deny-prod-priority", "pod with priority vilna-prod"
+    )
+
+
+# ------------------------------------------------------------ stand-ins (docker)
+
+
+def _create_network(session: Session) -> str:
+    """Create the TEST-NET-2 network on the first free /28; return its base address."""
+    last = "no candidate"
+    for start in range(0, 256, 16):
+        argv = ["network", "create", "--subnet", f"{NETWORK_PREFIX}{start}/28"]
+        argv += ["--label", session.label(), f"{session.args.run}-ext"]
+        try:
+            session.docker(*argv)
+        except pt.ToolError as exc:
+            last = str(exc)
+            continue
+        session.made.network = f"{session.args.run}-ext"
+        return f"{NETWORK_PREFIX}{start + LISTENER_HOST}"
+    raise E2EError(f"no free /28 in {NETWORK_PREFIX}0/24: {last}")
+
+
+def _external_standin(session: Session) -> None:
+    """A TEST-NET-2 listener on 80, 443 and 587 that the k3d node can reach."""
+    run, made = session.args.run, session.made
+    made.listener_ip = _create_network(session)
+    name = f"{run}-ext-listener"
+    argv = [
+        "run",
+        "-d",
+        "--name",
+        name,
+        "--network",
+        f"{run}-ext",
+        "--ip",
+        made.listener_ip,
+    ]
+    session.docker(
+        *argv,
+        "--label",
+        session.label(),
+        session.image,
+        "sh",
+        "-c",
+        listen_script(EXTERNAL_PORTS),
+    )
+    made.containers.append(name)
+    made.node = NODE_FORMAT.format(run=run)
+    session.docker("network", "connect", f"{run}-ext", made.node)
+
+
+def _link_local_standin(session: Session) -> None:
+    """169.254.169.254 on the node loopback, inside the node network namespace."""
+    name = f"{session.args.run}-linklocal"
+    script = f"ip addr add {LINK_LOCAL_IP}/32 dev lo; {listen_script(LINK_LOCAL_PORTS)}"
+    argv = ["run", "-d", "--name", name, "--network", f"container:{session.made.node}"]
+    argv += ["--cap-add", "NET_ADMIN", "--label", session.label(), session.image]
+    session.docker(*argv, "sh", "-c", script)
+    session.made.containers.append(name)
+
+
+def _ensure_namespaces(session: Session) -> None:
+    for name in STANDIN_NAMESPACES:
+        if session.kube.run(
+            "get", "namespace", name, "--ignore-not-found", "-o", "name"
+        ).strip():
+            continue
+        session.kube.run("create", "namespace", name)
+        session.made.namespaces.append(name)
+
+
+def _pod_ips(session: Session) -> dict[str, str]:
+    selector = f"{RUN_LABEL}={session.args.run},!job-name"
+    data = session.kube.json("get", "pods", "--all-namespaces", "-l", selector)
+    found = {}
+    for item in data.get("items") or []:
+        meta = pt._dig(item, "metadata")
+        found[f"{meta.get('namespace')}/{meta.get('name')}"] = pt._dig(
+            item, "status", "podIP"
+        )
+    return {key: found.get(pod.ref) or "" for key, pod in PODS.items()}
+
+
+def _start_pods(session: Session) -> dict[str, str]:
+    objects = [
+        pod_object(pod, session.image, session.args.run) for pod in PODS.values()
+    ]
+    session.kube.run(*pt.APPLY, "-f", "-", input_text=_items(*objects))
+    selector = f"{RUN_LABEL}={session.args.run},!job-name"
+    wait = ["wait", "--for=condition=Ready", "pod", "--all-namespaces", "-l", selector]
+    session.kube.run(
+        *wait, f"--timeout={session.args.timeout}s", wait=session.args.timeout
+    )
+    ips = _pod_ips(session)
+    missing = [key for key, ip in ips.items() if not ip]
+    if missing:
+        raise E2EError(f"probe pods without an IP: {', '.join(missing)}")
+    return ips
+
+
+# ------------------------------------------------------------------ probe matrix
+
+
+def _address(session: Session, ips: Mapping[str, str], key: str) -> str:
+    if key == EXTERNAL_KEY:
+        return session.made.listener_ip
+    return LINK_LOCAL_IP if key == LINK_LOCAL_KEY else ips[key]
+
+
+def _command(session: Session, ips: Mapping[str, str], probe: Probe) -> str:
+    if probe.dst == DNS_KEY:
+        return "nslookup kubernetes.default.svc.cluster.local >/dev/null 2>&1"
+    return (
+        f"nc -z -w 3 {_address(session, ips, probe.dst)} {probe.port} >/dev/null 2>&1"
+    )
+
+
+def _exec_batch(session: Session, pod: Pod, commands: Sequence[str]) -> list[str]:
+    """Run commands in parallel in one exec; return open or blocked for each."""
+    parts = [
+        f"({cmd} && echo {i}:{OPEN} || echo {i}:{BLOCKED}) &"
+        for i, cmd in enumerate(commands)
+    ]
+    out = session.kube.run(
+        "--namespace",
+        pod.ns,
+        "exec",
+        pod.name,
+        "--",
+        "sh",
+        "-c",
+        " ".join(parts) + " wait",
+    )
+    states = dict(line.split(":", 1) for line in out.split() if ":" in line)
+    if sorted(states) != sorted(str(i) for i in range(len(commands))):
+        raise E2EError(f"{pod.ref}: unexpected probe output {out!r}")
+    return [states[str(i)] for i in range(len(commands))]
+
+
+def _by_source(probes: Sequence[Probe], wanted: Sequence[int]) -> dict[str, list[int]]:
+    groups: dict[str, list[int]] = {}
+    for index in wanted:
+        groups.setdefault(probes[index].src, []).append(index)
+    return groups
+
+
+def _round(
+    session: Session,
+    ips: Mapping[str, str],
+    probes: Sequence[Probe],
+    wanted: Sequence[int],
+) -> dict[int, str]:
+    got = {}
+    for src, indexes in _by_source(probes, wanted).items():
+        commands = [_command(session, ips, probes[i]) for i in indexes]
+        got.update(zip(indexes, _exec_batch(session, PODS[src], commands)))
+    return got
+
+
+def _converge(
+    session: Session, ips: Mapping[str, str], probes: Sequence[Probe]
+) -> dict[int, str]:
+    """Retry the open probes every 2 s for up to 60 s until each connects."""
+    deps = session.deps
+    deadline = deps.monotonic() + CONVERGE_SECONDS
+    pending = [i for i, probe in enumerate(probes) if probe.expect == OPEN]
+    got: dict[int, str] = {}
+    while True:
+        got.update(_round(session, ips, probes, pending))
+        pending = [i for i in pending if got[i] != OPEN]
+        if not pending or deps.monotonic() >= deadline:
+            return got
+        deps.sleep(PROBE_RETRY_SECONDS)
+
+
+def _negatives(
+    session: Session, ips: Mapping[str, str], probes: Sequence[Probe]
+) -> dict[int, str]:
+    """Run each blocked probe three times; one connect marks it open."""
+    wanted = [i for i, probe in enumerate(probes) if probe.expect == BLOCKED]
+    got = {i: BLOCKED for i in wanted}
+    for _ in range(NEGATIVE_ROUNDS):
+        for index, state in _round(session, ips, probes, wanted).items():
+            if state == OPEN:
+                got[index] = OPEN
+    return got
+
+
+Result = tuple[str, str, str]
+
+
+def _result(case: str, ref: str, target: str, expect: str, got: str) -> Result:
+    """One matrix line: ``(expected, got, text)``."""
+    text = f"e2e: netpol {ref} -> {target} expected={expect} got={got} case={case}"
+    return expect, got, text
+
+
+def _job_results(session: Session, ips: Mapping[str, str]) -> list[Result]:
+    """Run the route and backup Jobs; each must complete (positive cases of T9)."""
+    objects = [
+        job_object(
+            case, session.image, session.args.run, _address(session, ips, case[2])
+        )
+        for case in JOBS
+    ]
+    session.kube.run(*pt.APPLY, "-f", "-", input_text=_items(*objects))
+    results = []
+    for case, name, dst, port, _labels in JOBS:
+        wait = ["--namespace", JOB_NAMESPACE, "wait", "--for=condition=complete"]
+        try:
+            session.kube.run(
+                *wait,
+                f"job/{name}",
+                f"--timeout={JOB_WAIT_SECONDS}s",
+                wait=JOB_WAIT_SECONDS,
+            )
+            got = OPEN
+        except pt.ToolError:
+            got = BLOCKED
+        ref = f"{JOB_NAMESPACE}/job/{name}"
+        results.append(_result(case, ref, f"{dst}:{port}", OPEN, got))
+    return results
+
+
+def _matrix(session: Session) -> None:
+    """T2-T11: probe convergence, three-fold negatives and Jobs, with controls."""
+    problems = unpaired(MATRIX)
+    if problems:
+        raise E2EError(f"negative probes without a positive control: {problems}")
+    ips = _start_pods(session)
+    got = {**_converge(session, ips, MATRIX), **_negatives(session, ips, MATRIX)}
+    results = [
+        _result(p.case, PODS[p.src].ref, p.target, p.expect, got[i])
+        for i, p in enumerate(MATRIX)
+    ]
+    results += _job_results(session, ips)
+    session.made.lines = [text for _expect, _got, text in results]
+    for line in session.made.lines:
+        print(line, flush=True)
+    bad = [text for expect, state, text in results if expect != state]
+    if bad:
+        raise E2EError(f"{len(bad)} probe(s) differ from the expectation: {bad[0]}")
+    print(f"e2e: netpol matrix passed ({len(results)} probes)", flush=True)
+
+
+# ------------------------------------------------------------------- run and cleanup
+
+
+def _delete(session: Session, kind: str, names: Sequence[str]) -> str:
+    argv = ["delete", kind, *names, "--ignore-not-found", "--wait=false"]
+    return str(session.kube.run(*argv))
+
+
+def _cleanup_steps(session: Session) -> list[tuple[str, Callable[[], Any]]]:
+    made, run = session.made, session.args.run
+    steps: list[tuple[str, Callable[[], Any]]] = []
+    for name in made.containers:
+        steps.append(
+            (f"docker rm {name}", lambda n=name: session.docker("rm", "-f", n))
+        )
+    if made.network:
+        net = made.network
+        steps.append(
+            (
+                "docker network disconnect",
+                lambda: session.docker(
+                    "network", "disconnect", "--force", net, made.node or ""
+                ),
+            )
+        )
+        steps.append(
+            ("docker network rm", lambda: session.docker("network", "rm", net))
+        )
+    steps.append(
+        (
+            "delete probes",
+            lambda: session.kube.run(
+                *["delete", "pods,jobs,services", "--all-namespaces", "-l"],
+                f"{RUN_LABEL}={run}",
+                "--ignore-not-found",
+                "--wait=false",
+            ),
+        )
+    )
+    return steps
+
+
+def _cleanup_objects(session: Session) -> list[tuple[str, Callable[[], Any]]]:
+    made, steps = session.made, []
+    if made.applications:
+        apps = ["--namespace", pt.ARGOCD_NAMESPACE, *made.applications]
+        steps.append(
+            (
+                "delete Applications",
+                lambda: _delete(session, "applications.argoproj.io", apps),
+            )
+        )
+    for kind, names in (
+        ("namespace", made.namespaces),
+        ("priorityclass", made.priorities),
+        ("crd", [CRD_NAME] if made.crd else []),
+    ):
+        if names:
+            steps.append(
+                (f"delete {kind}", lambda k=kind, n=names: _delete(session, k, n))
+            )
+    return steps
+
+
+def _cleanup(session: Session) -> list[str]:
+    """Remove everything the run created; return the problems (never raises)."""
+    problems = []
+    for what, step in _cleanup_steps(session) + _cleanup_objects(session):
+        try:
+            step()
+        except (pt.ToolError, OSError) as exc:
+            problems.append(f"{what}: {exc}")
+    return problems
+
+
+def _write_artifacts(session: Session) -> None:
+    out = session.args.artifacts
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "netpol.txt").write_text(
+        "\n".join(session.made.lines) + "\n", encoding="utf-8"
+    )
+
+
+def _body(session: Session) -> None:
+    _wait_tenancy(session)
+    _check_identity(session)
+    _ensure_namespaces(session)
+    _project_cases(session)
+    _admission(session)
+    if session.args.cluster != "k3d":
+        print(SKIP_LINE, flush=True)
+        return
+    _external_standin(session)
+    _link_local_standin(session)
+    _matrix(session)
+
+
+def run_e2e(args: E2EArgs, deps: Deps) -> None:
+    """Run the tenancy phase; every stand-in is removed on every exit path."""
+    kube = pt.Kube(
+        args.kubectl,
+        args.kubeconfig,
+        _adapt(deps.runner),
+        args.timeout,
+        deps.sleep,
+        deps.monotonic,
+    )
+    session = Session(args, deps, kube, _probe_image(args.repo))
+    previous = {sig: signal.signal(sig, pt._on_signal) for sig in pt._EXIT_SIGNALS}
+    problems: list[str] = []
+    try:
+        _body(session)
+    finally:
+        ignored = {
+            sig: signal.signal(sig, signal.SIG_IGN) for sig in pt._TEARDOWN_SIGNALS
+        }
+        try:
+            _write_artifacts(session)
+            problems = _cleanup(session)
+        finally:
+            for sig, handler in ignored.items():
+                signal.signal(sig, previous.get(sig, handler))
+    if problems:
+        raise ToolError("tenancy e2e cleanup failed: " + "; ".join(problems))
+
+
 # ----------------------------------------------------------------------- CLI
 
 
@@ -1415,6 +2516,27 @@ def _cmd_projects(args: argparse.Namespace, deps: Deps) -> int:
     return 0
 
 
+def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
+    if args.timeout <= 0:
+        raise UsageError("--timeout must be positive")
+    run_e2e(
+        E2EArgs(
+            args.cluster,
+            args.kubectl,
+            args.kubeconfig,
+            args.run_name,
+            args.git_url,
+            args.sha,
+            Path(args.root),
+            Path(args.repo),
+            Path(args.artifacts),
+            args.timeout,
+        ),
+        deps,
+    )
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="platform_tenancy")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1425,12 +2547,26 @@ def _build_parser() -> argparse.ArgumentParser:
     projects = sub.add_parser("projects")
     projects.add_argument("--write", action="store_true")
     projects.add_argument("--root", default=str(DEFAULT_ROOT))
+    stage = sub.add_parser("stage")
+    stage.add_argument("--root", required=True)
+    stage.add_argument("--fixtures", required=True)
+    stage.add_argument("--state", required=True)
+    stage.add_argument("--helm")
+    stage.add_argument("--append-source")
+    e2e = sub.add_parser("e2e")
+    for flag in ("kubectl", "kubeconfig", "run-name", "git-url", "sha", "root", "repo"):
+        e2e.add_argument(f"--{flag}", required=True)
+    e2e.add_argument("--artifacts", required=True)
+    e2e.add_argument("--cluster", choices=("k3d", "kind"), required=True)
+    e2e.add_argument("--timeout", type=int, default=pt.DEFAULT_TIMEOUT_SECONDS)
     return parser
 
 
 _COMMANDS: dict[str, Callable[[argparse.Namespace, Deps], int]] = {
     "check": _cmd_check,
     "projects": _cmd_projects,
+    "stage": _cmd_stage,
+    "e2e": _cmd_e2e,
 }
 
 
@@ -1439,10 +2575,13 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         return _COMMANDS[args.command](args, deps or Deps())
+    except E2EError as exc:
+        print(f"e2e failed: {exc}", file=sys.stderr)
+        return 1
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    except ToolError as exc:
+    except (ToolError, pt.ToolError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 3
 
