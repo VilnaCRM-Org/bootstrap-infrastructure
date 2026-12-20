@@ -86,6 +86,10 @@ class Lab:
         self.signal_on: str | None = None
         self.job_fails = False
         self.listener = LISTENER_IP
+        self.psa_level = "restricted"
+        self.resources: dict[str, Any] = {}
+        self.dirty = False
+        self.relabel_state = "Synced"
 
     # -- runner ------------------------------------------------------------
     def __call__(self, argv: list[str], **kwargs: Any) -> Any:
@@ -103,6 +107,8 @@ class Lab:
                 return result
         if argv[0] == "docker":
             return self.docker(argv)
+        if argv[0] == "git":
+            return reply(0, "a" * 40 + "\n" if "rev-parse" in argv else self.status())
         return self.kubectl(argv, kwargs.get("input"))
 
     def ran(self, needle: str) -> int:
@@ -110,6 +116,9 @@ class Lab:
 
     def position(self, needle: str) -> int:
         return next(i for i, c in enumerate(self.calls) if needle in " ".join(c))
+
+    def status(self) -> str:
+        return " M scripts/x.py\n" if self.dirty else ""
 
     # -- docker ------------------------------------------------------------
     def docker(self, argv: list[str]) -> Any:
@@ -129,6 +138,7 @@ class Lab:
         for needle, handler in (
             ("get applications.argoproj.io", self.applications),
             ("get namespaces -l", self.namespaces),
+            ("get namespaces probe-svc-test", self.psa),
             ("get namespace ", self.namespace),
             ("get crd ", self.crd),
             ("get priorityclass", self.priority),
@@ -147,8 +157,12 @@ class Lab:
             f"tenancy-{p.stem}" for p in (self.root / pt.TENANTS_DIR).glob("*.yaml")
         ]
         items = [self.app(name, self.source, self.revision) for name in names]
+        for item in items:
+            stem = item["metadata"]["name"].removeprefix("tenancy-")
+            item["status"]["resources"] = self.resources.get(stem, self.managed(stem))
         for case in tpt.TENANT_PROJECT_CASES:
             items.append(self.rejection(*case))
+        items.append(self.relabel())
         for _rel, name in tpt.POSITIVE_APPS:
             status = "Synced" if name in self.synced or not self.synced else "OutOfSync"
             items.append(
@@ -157,6 +171,35 @@ class Lab:
         if self.garbage:
             items.append("not-an-app")
         return reply(0, json.dumps({"items": items}))
+
+    def managed(self, stem: str) -> list[Any]:
+        return [
+            {"kind": kind, "namespace": namespace, "name": name}
+            for kind, namespace, name in sorted(
+                tpt._expected_resources(self.root, stem)
+            )
+        ]
+
+    def relabel(self) -> Any:
+        status: dict[str, Any] = {"sync": {"status": self.relabel_state}}
+        if self.relabel_state == "Failed":
+            status = {
+                "sync": {"status": "OutOfSync"},
+                "operationState": {"phase": "Failed"},
+            }
+        if self.relabel_state == "Rejected":
+            message = "tasks are not valid: resource :Namespace is not permitted in project 'probe-svc-test'. Retrying"
+            status = {
+                "sync": {"status": "OutOfSync"},
+                "operationState": {"phase": "Running", "message": message},
+            }
+        if self.relabel_state == "Running":
+            status = {"sync": {"status": "OutOfSync"}}
+        return {"metadata": {"name": "fixture-t33"}, "status": status}
+
+    def psa(self, _joined: str) -> Any:
+        labels = {tpt.PSA_LABEL: self.psa_level}
+        return reply(0, json.dumps({"metadata": {"labels": labels}}))
 
     @staticmethod
     def app(name: str, source: str, revision: str) -> Any:
@@ -473,9 +516,12 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     )
     assert "fixture-t18 rejected" in out and "fixture-t24-kafka synced" in out
     assert "e2e: admission privileged pod rejected" in out
-    assert (env.artifacts / "netpol.txt").read_text(
-        encoding="utf-8"
-    ).splitlines() == found
+    artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
+    assert artifact[0] == f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}"
+    assert artifact[1:] == found
+    assert "fixture-t22c rejected" in out
+    assert "e2e: fixture-t33 left pod-security.kubernetes.io/enforce=restricted" in out
+    assert "e2e: tenancy Application resources equal the contract" in out
     lab = env.lab
     assert (
         lab.ran(
@@ -610,6 +656,9 @@ def test_kind_prints_the_skip_line_and_runs_no_probes(env: Env, capsys: Any) -> 
     assert env.lab.ran("exec") == 0
     assert "e2e: admission LimitRange defaults applied" in out
     assert "fixture-t23 rejected" in out
+    skipped = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
+    assert skipped[1:] == [tpt.SKIP_LINE]
+    assert skipped[0].startswith("e2e: source HEAD ")
 
 
 # ---------------------------------------------------------- stand-ins that pre-exist
@@ -623,7 +672,8 @@ def test_existing_namespaces_crd_and_priority_classes_are_kept(
     assert env.run() == 0
     assert "using the real SealedSecret CRD" in capsys.readouterr().out
     assert env.lab.ran("create namespace") == 0
-    assert env.lab.ran("delete namespace") == 0
+    assert env.lab.ran("delete namespace tenancy-open") == 0
+    assert env.lab.ran("delete namespace fixture-escape-ns") == 1
     assert env.lab.ran("delete priorityclass") == 0
     assert env.lab.ran("delete crd") == 0
     assert env.lab.ran("condition=Established") == 0
@@ -741,6 +791,7 @@ def test_every_project_case_has_a_fixture_application(env: Env) -> None:
     }
     cases = {rel.removesuffix(".yaml") for rel, *_rest in tpt.TENANT_PROJECT_CASES}
     cases |= {rel.removesuffix(".yaml") for rel, _name in tpt.POSITIVE_APPS}
+    cases.add(tpt.RELABEL_APP[0].removesuffix(".yaml"))
     assert apps == cases
     for case in apps:
         doc = pt._yaml().safe_load(
@@ -758,6 +809,7 @@ def test_project_cases_cover_the_planned_rejections() -> None:
     assert by_name["fixture-t18"][0] == "probe-svc-test"
     assert by_name["fixture-t21a"][0] == "probe-svc-test-kafka"
     assert by_name["fixture-t22a"][0] == "platform-tenancy"
+    assert by_name["fixture-t22c"][0] == "platform-tenancy"
     for _name, (project, needle) in by_name.items():
         assert pt.IN_PROJECT in needle
         assert (
@@ -967,6 +1019,7 @@ class Stager:
         self.helm.write_text("#!/bin/sh\n", encoding="utf-8")
         self.calls: list[list[str]] = []
         self.tree_code = 0
+        self.kafka_ok: Any = None
 
     def runner(self, argv: list[str], **kwargs: Any) -> Any:
         self.calls.append(argv)
@@ -990,8 +1043,15 @@ class Stager:
 @pytest.fixture
 def stager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stager:
     stage = Stager(tmp_path)
-    monkeypatch.setattr(tpt, "helm_render", lambda helm, runner, home: lambda *a: "")
-    monkeypatch.setattr(tpt, "run_check", lambda root, render, extras=(): [])
+    monkeypatch.setattr(
+        tpt, "helm_render", lambda helm, runner, home, kube: lambda *a: ""
+    )
+
+    def check(root: Path, render: Any, extras: Any = (), kafka_ok: Any = ()) -> list:
+        stage.kafka_ok = kafka_ok
+        return []
+
+    monkeypatch.setattr(tpt, "run_check", check)
     return stage
 
 
@@ -1006,6 +1066,7 @@ def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     assert "stage: tenant probe-svc: using the fixture" in out
     tenants = sorted(p.name for p in (stager.root / tpt.TENANTS_DIR).glob("*.yaml"))
     assert tenants == ["api-gateway.yaml", "probe-svc.yaml", "website.yaml"]
+    assert stager.kafka_ok == frozenset({"api-gateway", "probe-svc"})
     projects = {p.name for p in (stager.root / tpt.PROJECTS_DIR).glob("*.yaml")}
     assert {
         "probe-svc-test-kafka.yaml",
@@ -1027,7 +1088,8 @@ def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> Non
     real.write_text(
         (FIXTURE_TENANTS / "api-gateway.yaml")
         .read_text(encoding="utf-8")
-        .replace("size: small", "size: small  # real"),
+        .replace("size: small", "size: small  # real")
+        .replace("kafka: true", "kafka: false"),
         encoding="utf-8",
     )
     assert stage_run(stager, "--helm", str(stager.helm)) == 0
@@ -1067,7 +1129,7 @@ def test_stage_fails_when_the_tenancy_check_finds_something(
     stager: Stager, capsys: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     finding = tpt.Finding("TN003", "f.yaml", "p", "bad")
-    monkeypatch.setattr(tpt, "run_check", lambda root, render, extras=(): [finding])
+    monkeypatch.setattr(tpt, "run_check", lambda *a, **k: [finding])
     assert stage_run(stager, "--helm", str(stager.helm)) == 1
     assert (
         "platform_tenancy.py check failed on the staged snapshot: TN003 f.yaml p: bad"
@@ -1188,3 +1250,97 @@ def test_script_entrypoint_runs_the_cli() -> None:
     )
     assert result.returncode == 2
     assert "--cluster" in result.stderr
+
+
+# ------------------------------------------------ review round 1: resources, T22c, T33
+
+
+def test_tenancy_resources_must_equal_the_contract(env: Env, capsys: Any) -> None:
+    env.lab.resources["website"] = [
+        {"kind": "Namespace", "namespace": "", "name": "website"},
+        {"kind": "Secret", "namespace": "website", "name": "extra"},
+    ]
+    assert env.run() == 1
+    err = capsys.readouterr().err
+    assert "tenancy-website resources differ from the contract" in err
+    assert "unexpected [('Secret', 'website', 'extra')]" in err
+
+
+def test_missing_status_resources_fail(env: Env, capsys: Any) -> None:
+    env.lab.resources["website"] = "none"
+    assert env.run() == 1
+    assert "tenancy-website resources differ" in capsys.readouterr().err
+
+
+def test_a_relabelled_namespace_fails(env: Env, capsys: Any) -> None:
+    env.lab.psa_level = "privileged"
+    assert env.run() == 1
+    assert (
+        "fixture-t33 (synced) changed pod-security.kubernetes.io/enforce of "
+        "probe-svc-test: privileged" in capsys.readouterr().err
+    )
+
+
+def test_a_rejected_relabel_application_keeps_the_label(env: Env, capsys: Any) -> None:
+    env.lab.relabel_state = "Failed"
+    assert env.run() == 0
+    assert "fixture-t33 left" in capsys.readouterr().out
+
+
+def test_a_relabel_application_that_never_settles_fails(env: Env, capsys: Any) -> None:
+    env.lab.relabel_state = "Running"
+    assert env.run() == 1
+    assert "fixture-t33 did not settle" in capsys.readouterr().err
+
+
+def test_a_leaked_escape_namespace_fails(env: Env, capsys: Any) -> None:
+    env.lab.leaks = ["fixture-escape-ns"]
+    assert env.run() == 1
+    assert "fixture-escape-ns" in capsys.readouterr().err
+
+
+def test_t22c_and_t33_apply_their_fixture_applications(env: Env) -> None:
+    assert env.run("kind") == 0
+    applied = [text for text in env.lab.inputs if text and "fixture-t" in text]
+    joined = "\n".join(applied)
+    assert "name: fixture-t22c" in joined and "project: platform-tenancy" in joined
+    assert "name: fixture-t33" in joined and "CreateNamespace=true" in joined
+    assert "pod-security.kubernetes.io/enforce: privileged" in joined
+    assert (ROOT / "tests/fixtures/platform/tenancy/src/t22c/namespace.yaml").is_file()
+
+
+def test_source_state_reports_dirty_and_unknown(env: Env) -> None:
+    env.lab.dirty = True
+    assert env.run() == 0
+    first = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert "(dirty)" in first
+    env.lab.fail["rev-parse"] = reply(1, "", "not a repo")
+    assert env.run() == 0
+    second = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert second.startswith("e2e: source HEAD unknown (")
+
+
+def test_stage_fails_when_the_staged_catalog_is_invalid(
+    stager: Stager, capsys: Any
+) -> None:
+    (stager.root / tpt.TENANTS_DIR / "notes.txt").write_text("x", encoding="utf-8")
+    assert stage_run(stager, "--helm", str(stager.helm)) == 1
+    err = capsys.readouterr().err
+    assert "TN001 platform/tenancy/tenants/notes.txt" in err
+    assert "the staged catalog is invalid" in err
+
+
+def test_a_namespace_rejected_by_the_service_project_is_a_pass(
+    env: Env, capsys: Any
+) -> None:
+    env.lab.relabel_state = "Rejected"
+    assert env.run() == 0
+    out = capsys.readouterr().out
+    assert "fixture-t33 left" in out and "(rejected)" in out
+
+
+def test_a_k3d_run_that_fails_early_does_not_claim_a_skip(env: Env) -> None:
+    env.lab.revision = "0" * 40
+    assert env.run() == 1
+    lines_ = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
+    assert lines_[1:] == [tpt.NOT_RUN_LINE]

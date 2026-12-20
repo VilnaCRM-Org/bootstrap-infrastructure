@@ -5,9 +5,9 @@ tenant:
   ingress:
     from: edge
     ports:
-    - 8080
+      - 8080
   scrapePorts:
-  - 8081
+    - 8081
   egress: []
   kafka: false
   gateway: false

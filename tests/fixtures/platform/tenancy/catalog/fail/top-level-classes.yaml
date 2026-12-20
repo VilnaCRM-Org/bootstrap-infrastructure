@@ -5,7 +5,7 @@ tenant:
   ingress:
     from: edge
     ports:
-    - 8080
+      - 8080
   scrapePorts: []
   egress: []
   kafka: false
@@ -14,4 +14,4 @@ tenant:
 classes:
   external:
     ports:
-    - 1
+      - 1

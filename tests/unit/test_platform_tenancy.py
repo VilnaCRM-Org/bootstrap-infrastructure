@@ -27,11 +27,14 @@ RENDER_PASS = FIXTURES / "render/pass"
 RENDER_FAIL = FIXTURES / "render/fail"
 CATALOG_FAIL = FIXTURES / "catalog/fail"
 TENANT_FILES = FIXTURES / "tenants"
-HELM = shutil.which("helm")
 TN012_MISSING = (
     "TN012 platform/projects platform-tenancy: AppProject platform-tenancy is missing"
 )
 PASS = {item.stem: item.read_text(encoding="utf-8") for item in RENDER_PASS.glob("*")}
+FIXTURE_KAFKA = frozenset({"api-gateway", "probe-svc"})
+PINNED_HELM = ROOT / ".artifacts/platform-tenancy/tools/bin/helm"
+HELM = str(PINNED_HELM) if PINNED_HELM.is_file() else shutil.which("helm")
+KUBE = tpt.kube_version(ROOT)
 
 
 def runner_for(texts: dict[str, str], calls: list[Any] | None = None) -> Any:
@@ -73,7 +76,7 @@ def codes(err: str) -> set[str]:
 
 def run_rules(root: Path, texts: dict[str, str] | None = None) -> list[str]:
     render = render_for(texts or PASS)
-    return [item.render() for item in tpt.run_check(root, render)]
+    return [item.render() for item in tpt.run_check(root, render, (), FIXTURE_KAFKA)]
 
 
 @pytest.fixture
@@ -137,14 +140,17 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
     ]
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
-    assert argv[3:5] == [str(ROOT / "platform/tenancy"), "-f"]
+    assert argv[3] == str(ROOT / "platform/tenancy")
+    assert argv[4:8] == ["--namespace", argv[2].removeprefix("tenancy-"), *argv[6:8]]
+    assert argv[6:8] == ["--kube-version", "1.34.13"]
+    assert argv[8] == "-f"
     assert kwargs["env"]["HELM_CACHE_HOME"] == kwargs["env"]["HOME"]
     assert kwargs["check"] is False and kwargs["timeout"] == 120
 
 
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
-    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path))
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
     chart = ROOT / "platform/tenancy"
     files = {
         "website": chart / "tenants/website.yaml",
@@ -152,28 +158,71 @@ def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
         "probe-svc": TENANT_FILES / "probe-svc.yaml",
     }
     for name, tenant_file in files.items():
-        text = PASS[name].split("\n", 1)[1]
-        assert render(name, chart, tenant_file) == text, name
+        want = [doc for doc in yaml.safe_load_all(PASS[name]) if doc]
+        got = [
+            doc for doc in yaml.safe_load_all(render(name, chart, tenant_file)) if doc
+        ]
+        assert got == want, name
 
 
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_real_helm_passes_the_repository(tmp_path: Path) -> None:
-    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path))
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
     assert tpt.run_check(ROOT, render, [TENANT_FILES]) == []
 
 
 # ----------------------------------------------------- render fixtures T12-T17
 
 
-def tenant_of(text: str) -> str:
-    match = re.match(r"# tenant: (\S+)", text)
-    assert match
-    return match.group(1)
+def selected(doc: dict[str, Any], op: dict[str, Any]) -> bool:
+    meta = doc.get("metadata") or {}
+    return (
+        doc.get("kind") == op["kind"]
+        and meta.get("namespace", "") == op.get("namespace", "")
+        and meta.get("name") == op["name"]
+    )
+
+
+def apply_op(docs: list[dict[str, Any]], op: dict[str, Any]) -> list[dict[str, Any]]:
+    """Apply one compact patch operation (add, delete or set) to the render."""
+    if op["op"] == "add":
+        return [*docs, copy.deepcopy(op["value"])]
+    if "path" not in op:
+        assert op["op"] == "delete"
+        return [doc for doc in docs if not selected(doc, op)]
+    target = next(doc for doc in docs if selected(doc, op))
+    *parents, last = op["path"]
+    node: Any = target
+    for key in parents:
+        node = node[key]
+    if op["op"] == "delete":
+        del node[last]
+    else:
+        node[last] = copy.deepcopy(op["value"])
+    return docs
+
+
+def patched_render(fixture: Path) -> tuple[str, str]:
+    """Return ``(tenant, render text)`` of a compact fail fixture."""
+    case = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    if "raw" in case:
+        return case["base"], case["raw"]
+    docs = [doc for doc in yaml.safe_load_all(PASS[case["base"]]) if doc]
+    for op in case["patch"]:
+        docs = apply_op(docs, op)
+    return case["base"], yaml.safe_dump_all(docs)
 
 
 def test_every_render_rule_has_a_fail_fixture() -> None:
     found = {item.name.split("-")[0] for item in RENDER_FAIL.glob("*.yaml")}
     assert found == {f"TN{n:03d}" for n in (2, 3, 4, 5, 6, 7, 8, 9, 10, 14)}
+
+
+def test_fail_fixtures_are_compact_patches() -> None:
+    for fixture in RENDER_FAIL.glob("*.yaml"):
+        case = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+        assert set(case) in ({"base", "patch"}, {"base", "raw"}), fixture.name
+        assert len(fixture.read_text(encoding="utf-8").splitlines()) < 60, fixture.name
 
 
 @pytest.mark.parametrize(
@@ -182,8 +231,7 @@ def test_every_render_rule_has_a_fail_fixture() -> None:
 def test_render_fail_fixture_yields_exactly_its_rule(
     fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    text = fixture.read_text(encoding="utf-8")
-    tenant = tenant_of(text)
+    tenant, text = patched_render(fixture)
     extras = []
     if tenant != "website":
         extras = [tmp_path / "extra"]
@@ -293,6 +341,10 @@ CATALOG_MESSAGES = {
     "cloudflared": "is a reserved name",
     "databases-test": "is a reserved name",
     "tenancy-open": "is a reserved name",
+    "local-path-storage": "is a reserved name",
+    "kube-public": "is a reserved name",
+    "kube-node-lease": "is a reserved name",
+    "default": "is a reserved name",
 }
 
 
@@ -497,8 +549,8 @@ def test_node_cidrs_are_excluded_from_the_external_class(tenancy: Path) -> None:
     probe = PASS["probe-svc"]
     stale = [f for f in run_rules(tenancy, {**PASS}) if "egress-external" in f]
     assert stale and all(f.startswith("TN008") for f in stale)
-    text = probe.replace(
-        "- 169.254.0.0/16\n", f"- 169.254.0.0/16\n{' ' * 14}- {node}\n"
+    text = re.sub(
+        r"^( +)- 100\.64\.0\.0/10\n", rf"\g<0>\1- {node}\n", probe, flags=re.MULTILINE
     )
     assert text != probe
     assert [
@@ -522,7 +574,10 @@ def test_tn010_sizes_must_be_complete(site: Path, sizes: Any) -> None:
 
 def test_helm_render_runs_the_runner_and_reports_failures(tmp_path: Path) -> None:
     ok = tpt.helm_render(
-        "helm", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "out", ""), "h"
+        "helm",
+        lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "out", ""),
+        "h",
+        KUBE,
     )
     assert ok("web", tmp_path, tmp_path / "t.yaml") == "out"
     failing = tpt.helm_render(
@@ -531,6 +586,7 @@ def test_helm_render_runs_the_runner_and_reports_failures(tmp_path: Path) -> Non
             argv, 1, "", "\n".join(f"line {n}" for n in range(9))
         ),
         "h",
+        KUBE,
     )
     with pytest.raises(tpt.RenderError) as raised:
         failing("web", tmp_path, tmp_path / "t.yaml")
@@ -544,7 +600,7 @@ def test_helm_render_tool_errors(tmp_path: Path, error: Exception) -> None:
     def broken(argv: list[str], **kwargs: Any) -> Any:
         raise error
 
-    render = tpt.helm_render("helm", broken, "h")
+    render = tpt.helm_render("helm", broken, "h", KUBE)
     with pytest.raises(tpt.ToolError, match="cannot run helm"):
         render("web", tmp_path, tmp_path / "t.yaml")
 
@@ -687,13 +743,14 @@ def test_t30_projects_write_is_idempotent_and_passes_the_rules(
 ) -> None:
     shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
     capsys.readouterr()
-    assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
+    write = ["projects", "--write", "--allow-kafka", "probe-svc", "--root", str(site)]
+    assert tpt.main(write) == 0
     first = capsys.readouterr().out
     assert "wrote platform/projects/probe-svc-test-kafka.yaml" in first
     snapshot = {
         path.name: path.read_bytes() for path in (site / "platform/projects").iterdir()
     }
-    assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
+    assert tpt.main(write) == 0
     assert capsys.readouterr().out == ""
     assert snapshot == {
         path.name: path.read_bytes() for path in (site / "platform/projects").iterdir()
@@ -959,3 +1016,205 @@ def test_write_files_only_touches_changed_files(
     assert tpt._write_files(tmp_path, {"a.txt": "same", "b.txt": "new"}) == 1
     assert capsys.readouterr().out == "wrote b.txt\n"
     assert (tmp_path / "b.txt").read_text(encoding="utf-8") == "new"
+
+
+# ------------------------------------------------ review round 1: SEC-1, 2, 4, 5
+
+REAL_ONLY = FIXTURES / "catalog/real-only"
+KAFKA_TEXT = "kafka: true is not allowed in the real catalog"
+
+
+def test_external_class_excepts_the_cgnat_range() -> None:
+    assert tpt.CLASSES["external"]["except"][-1] == "100.64.0.0/10"
+    values = load(ROOT, tpt.VALUES_FILE)
+    assert values["classes"] == tpt.CLASSES
+    assert "100.64.0.0/10" in PASS["probe-svc"]
+
+
+def test_external_policy_without_the_cgnat_except_is_tn008(
+    tenancy: Path,
+) -> None:
+    text = PASS["probe-svc"]
+    stale = re.sub(r"^ +- 100\.64\.0\.0/10\n", "", text, flags=re.MULTILINE)
+    assert stale != text
+    found = run_rules(tenancy, {**PASS, "probe-svc": stale})
+    assert found and {item.split()[0] for item in found} == {"TN008"}
+
+
+def test_tn001_rejects_kafka_true_in_the_real_catalog(
+    site: Path, tmp_path: Path
+) -> None:
+    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
+    ck = tpt.Collector(site)
+    assert [t.name for t in tpt._load_catalog(ck, None, [])] == [
+        "kafka-enabled",
+        "website",
+    ]
+    assert [(f.rule, f.path, f.message) for f in ck.findings] == [
+        ("TN001", "tenant.kafka", tpt.KAFKA_BLOCKED)
+    ]
+    assert "S5.3" in tpt.KAFKA_BLOCKED and "S6.5" in tpt.KAFKA_BLOCKED
+    allowed = frozenset({"kafka-enabled"})
+    ck = tpt.Collector(site)
+    tpt._load_catalog(ck, None, [], allowed)
+    assert ck.findings == []
+
+
+def test_projects_refuses_kafka_true_in_the_real_catalog(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
+    assert tpt.main(["projects", "--root", str(site)]) == 1
+    assert KAFKA_TEXT in capsys.readouterr().err
+
+
+def test_kafka_true_stays_allowed_in_an_extra_catalog(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", extra)
+    render = render_for({**PASS, "kafka-enabled": PASS["website"]})
+    found = [item.rule for item in tpt.run_check(ROOT, render, [extra])]
+    assert "TN001" not in found
+
+
+def test_check_cli_reports_the_real_catalog_kafka_block(
+    site: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.copy(REAL_ONLY / "kafka-enabled.yaml", site / "platform/tenancy/tenants")
+    code, err = cli(
+        check_args(site), runner_for({**PASS, "kafka-enabled": "x"}), capsys
+    )
+    assert code == 1
+    assert (
+        "TN001 platform/tenancy/tenants/kafka-enabled.yaml tenant.kafka: " + KAFKA_TEXT
+        in err
+    )
+
+
+def test_tn001_rejects_irregular_catalog_entries(site: Path) -> None:
+    tenants = site / "platform/tenancy/tenants"
+    (tenants / "subdir.yaml").mkdir()
+    (tenants / "nested").mkdir()
+    (tenants / "other.yml").write_text("tenant: {}\n", encoding="utf-8")
+    (tenants / "notes.txt").write_text("x", encoding="utf-8")
+    (tenants / "link.yaml").symlink_to(tenants / "website.yaml")
+    ck = tpt.Collector(site)
+    loaded = tpt._load_catalog(ck, None, [])
+    assert [t.name for t in loaded] == ["website"]
+    flagged = sorted(f.file.rsplit("/", 1)[1] for f in ck.findings)
+    assert flagged == ["link.yaml", "nested", "notes.txt", "other.yml", "subdir.yaml"]
+    assert {f.rule for f in ck.findings} == {"TN001"}
+
+
+def test_tn001_regular_catalog_has_no_irregular_findings(site: Path) -> None:
+    ck = tpt.Collector(site)
+    tpt._irregular(ck, site / tpt.TENANTS_DIR)
+    tpt._irregular(ck, site / "platform/missing")
+    assert ck.findings == []
+
+
+# ------------------------------------------------- TN002 template constructs
+
+
+def template_tree(site: Path, name: str, text: str) -> list[str]:
+    write(site, f"platform/tenancy/templates/{name}", text)
+    return [f for f in run_rules(site) if f.startswith("TN")]
+
+
+@pytest.mark.parametrize(
+    ("action", "construct"),
+    [
+        ('{{- if ne .Release.Namespace "default" }}x{{- end }}', ".Release.Namespace"),
+        ("{{ .Release.IsInstall }}", ".Release.IsInstall"),
+        ("{{ .Release.IsUpgrade }}", ".Release.IsUpgrade"),
+        ("{{ .Release.Revision }}", ".Release other than .Release.Name"),
+        ("{{ .Capabilities.KubeVersion }}", ".Capabilities"),
+        ('{{ .Files.Get "x" }}', ".Files"),
+        ('{{ lookup "v1" "Namespace" "" "x" }}', "lookup"),
+        ("{{ now | date }}", "now"),
+        ("{{ randAlphaNum 8 }}", "rand*"),
+        ("{{ uuidv4 }}", "uuidv4"),
+        ('{{ getHostByName "x" }}', "getHostByName"),
+        ("{{ genCA }}", "gen*"),
+    ],
+)
+def test_tn002_forbids_constructs_argo_renders_differently(
+    site: Path, action: str, construct: str
+) -> None:
+    found = template_tree(site, "extra.yaml", f"# header\n{action}\n")
+    assert found == [
+        "TN002 platform/tenancy/templates/extra.yaml line 2: "
+        f"uses {construct}, which renders differently under Argo CD"
+    ]
+
+
+def test_tn002_ignores_comments_strings_and_release_name(site: Path) -> None:
+    text = (
+        "{{/* lookup now .Capabilities */}}\n"
+        '{{- /* .Release.Namespace */ -}}\n{{ "now" }} {{ .Release.Name }}\n'
+    )
+    assert template_tree(site, "ok.tpl", text) == []
+
+
+def test_tn002_scans_nested_template_files(site: Path) -> None:
+    found = template_tree(site, "sub/deep.yaml", "{{ lookup }}")
+    assert len(found) == 1 and "sub/deep.yaml line 1" in found[0]
+
+
+def test_tn002_templates_directory_missing(site: Path) -> None:
+    shutil.rmtree(site / "platform/tenancy/templates")
+    assert "TN002 platform/tenancy/templates : templates directory is missing" in (
+        run_rules(site)
+    )
+
+
+def test_real_templates_pass_the_construct_scan() -> None:
+    ck = tpt.Collector(ROOT)
+    tpt._check_templates(ck)
+    assert ck.findings == []
+
+
+# ------------------------------------------------------- Argo-like helm render
+
+
+def test_helm_render_uses_the_tenant_namespace_and_pinned_kube_version(
+    tmp_path: Path,
+) -> None:
+    calls: list[Any] = []
+    run = runner_for({"web": "x"}, calls)
+    render = tpt.helm_render("helm", run, "h", "1.34.13")
+    render("web", tmp_path / "chart", tmp_path / "t.yaml")
+    argv = calls[0][0]
+    assert argv[:4] == ["helm", "template", "tenancy-web", str(tmp_path / "chart")]
+    assert argv[4:8] == ["--namespace", "web", "--kube-version", "1.34.13"]
+    assert argv[8:] == [
+        "-f",
+        str(tmp_path / "chart/values.yaml"),
+        "-f",
+        str(tmp_path / "t.yaml"),
+    ]
+
+
+def test_kube_version_comes_from_the_pinned_k3s_image(tmp_path: Path) -> None:
+    assert tpt.kube_version(ROOT) == "1.34.13"
+    root = make_tree(tmp_path / "repo")
+    assert tpt.kube_version(root) == "1.34.13"
+    edit(
+        root,
+        "platform/versions.yaml",
+        lambda d: d["tools"]["k3d"]["node_image"].update(tag="latest"),
+    )
+    with pytest.raises(tpt.UsageError, match="not a k3s tag"):
+        tpt.kube_version(root)
+    (root / "platform/versions.yaml").unlink()
+    with pytest.raises(tpt.UsageError, match="cannot load"):
+        tpt.kube_version(root)
+
+
+def test_check_cli_exits_2_without_a_pinned_kube_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, err = cli(check_args(tmp_path), runner_for(PASS), capsys)
+    assert code == 2 and "cannot load" in err

@@ -1,3 +1,5 @@
-# tenant: website
 # case: the render is not valid YAML
-kind: [unclosed
+base: website
+raw: 'kind: [unclosed
+
+  '

@@ -1,42 +1,37 @@
 # tenant: probe-svc
 ---
-# Source: vilna-tenancy/templates/namespaces.yaml
 apiVersion: v1
 kind: Namespace
 metadata:
   name: probe-svc
   labels:
-    vilna.io/service: "probe-svc"
-    vilna.io/env: "prod"
-    vilna.io/team: "platform"
+    vilna.io/service: probe-svc
+    vilna.io/env: prod
+    vilna.io/team: platform
     vilna.io/tier: service
-    policy.sigstore.dev/include: "true"
+    policy.sigstore.dev/include: 'true'
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-
 ---
-# Source: vilna-tenancy/templates/namespaces.yaml
 apiVersion: v1
 kind: Namespace
 metadata:
   name: probe-svc-test
   labels:
-    vilna.io/service: "probe-svc"
-    vilna.io/env: "test"
-    vilna.io/team: "platform"
+    vilna.io/service: probe-svc
+    vilna.io/env: test
+    vilna.io/team: platform
     vilna.io/tier: service
-    policy.sigstore.dev/include: "true"
+    policy.sigstore.dev/include: 'true'
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -47,9 +42,7 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -72,9 +65,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -91,9 +82,7 @@ spec:
   egress:
     - to:
         - podSelector: {}
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -109,12 +98,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: api-gateway
       ports:
-        
         - protocol: TCP
           port: 8080
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -130,12 +116,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: observability
       ports:
-        
         - protocol: TCP
           port: 9090
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -144,7 +127,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-observability: "true"
+      vilna.io/egress-observability: 'true'
   policyTypes:
     - Egress
   egress:
@@ -153,14 +136,11 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: observability
       ports:
-        
         - protocol: TCP
           port: 8428
         - protocol: TCP
           port: 9428
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -169,7 +149,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-flags: "true"
+      vilna.io/egress-flags: 'true'
   policyTypes:
     - Egress
   egress:
@@ -178,12 +158,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: flags
       ports:
-        
         - protocol: TCP
           port: 1031
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -192,7 +169,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-kafka: "true"
+      vilna.io/egress-kafka: 'true'
   policyTypes:
     - Egress
   egress:
@@ -201,12 +178,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: kafka
       ports:
-        
         - protocol: TCP
           port: 9093
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -215,7 +189,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-valkey: "true"
+      vilna.io/egress-valkey: 'true'
   policyTypes:
     - Egress
   egress:
@@ -224,12 +198,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: valkey
       ports:
-        
         - protocol: TCP
           port: 6379
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -238,7 +209,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-valkey-history: "true"
+      vilna.io/egress-valkey-history: 'true'
   policyTypes:
     - Egress
   egress:
@@ -247,14 +218,11 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: valkey
       ports:
-        
         - protocol: TCP
           port: 6379
         - protocol: TCP
           port: 16379
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -263,7 +231,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-databases: "true"
+      vilna.io/egress-databases: 'true'
   policyTypes:
     - Egress
   egress:
@@ -272,12 +240,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: databases
       ports:
-        
         - protocol: TCP
           port: 5432
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -286,7 +251,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-gateway-control: "true"
+      vilna.io/egress-gateway-control: 'true'
   policyTypes:
     - Egress
   egress:
@@ -295,12 +260,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: api-gateway
       ports:
-        
         - protocol: TCP
           port: 8081
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -321,15 +283,13 @@ spec:
               - 172.16.0.0/12
               - 192.168.0.0/16
               - 169.254.0.0/16
+              - 100.64.0.0/10
       ports:
-        
         - protocol: TCP
           port: 443
         - protocol: TCP
           port: 587
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -340,9 +300,7 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -365,9 +323,7 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -384,9 +340,7 @@ spec:
   egress:
     - to:
         - podSelector: {}
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -402,12 +356,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: api-gateway-test
       ports:
-        
         - protocol: TCP
           port: 8080
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -423,12 +374,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: observability
       ports:
-        
         - protocol: TCP
           port: 9090
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -437,7 +385,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-observability: "true"
+      vilna.io/egress-observability: 'true'
   policyTypes:
     - Egress
   egress:
@@ -446,14 +394,11 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: observability
       ports:
-        
         - protocol: TCP
           port: 8428
         - protocol: TCP
           port: 9428
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -462,7 +407,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-flags: "true"
+      vilna.io/egress-flags: 'true'
   policyTypes:
     - Egress
   egress:
@@ -471,12 +416,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: flags-test
       ports:
-        
         - protocol: TCP
           port: 1031
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -485,7 +427,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-kafka: "true"
+      vilna.io/egress-kafka: 'true'
   policyTypes:
     - Egress
   egress:
@@ -494,12 +436,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: kafka-test
       ports:
-        
         - protocol: TCP
           port: 9093
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -508,7 +447,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-valkey: "true"
+      vilna.io/egress-valkey: 'true'
   policyTypes:
     - Egress
   egress:
@@ -517,12 +456,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: valkey-test
       ports:
-        
         - protocol: TCP
           port: 6379
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -531,7 +467,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-valkey-history: "true"
+      vilna.io/egress-valkey-history: 'true'
   policyTypes:
     - Egress
   egress:
@@ -540,14 +476,11 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: valkey-test
       ports:
-        
         - protocol: TCP
           port: 6379
         - protocol: TCP
           port: 16379
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -556,7 +489,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-databases: "true"
+      vilna.io/egress-databases: 'true'
   policyTypes:
     - Egress
   egress:
@@ -565,12 +498,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: databases-test
       ports:
-        
         - protocol: TCP
           port: 5432
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -579,7 +509,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      vilna.io/egress-gateway-control: "true"
+      vilna.io/egress-gateway-control: 'true'
   policyTypes:
     - Egress
   egress:
@@ -588,12 +518,9 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: api-gateway-test
       ports:
-        
         - protocol: TCP
           port: 8081
-
 ---
-# Source: vilna-tenancy/templates/networkpolicies.yaml
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -614,15 +541,13 @@ spec:
               - 172.16.0.0/12
               - 192.168.0.0/16
               - 169.254.0.0/16
+              - 100.64.0.0/10
       ports:
-        
         - protocol: TCP
           port: 443
         - protocol: TCP
           port: 587
-
 ---
-# Source: vilna-tenancy/templates/resourcequotas.yaml
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -630,15 +555,13 @@ metadata:
   namespace: probe-svc
 spec:
   hard:
-    requests.cpu: "1"
-    requests.memory: "1Gi"
-    limits.memory: "2Gi"
-    pods: "20"
-    services.loadbalancers: "0"
-    services.nodeports: "0"
-
+    requests.cpu: '1'
+    requests.memory: 1Gi
+    limits.memory: 2Gi
+    pods: '20'
+    services.loadbalancers: '0'
+    services.nodeports: '0'
 ---
-# Source: vilna-tenancy/templates/resourcequotas.yaml
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -646,15 +569,13 @@ metadata:
   namespace: probe-svc-test
 spec:
   hard:
-    requests.cpu: "500m"
-    requests.memory: "512Mi"
-    limits.memory: "1Gi"
-    pods: "10"
-    services.loadbalancers: "0"
-    services.nodeports: "0"
-
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.memory: 1Gi
+    pods: '10'
+    services.loadbalancers: '0'
+    services.nodeports: '0'
 ---
-# Source: vilna-tenancy/templates/resourcequotas.yaml
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -662,16 +583,14 @@ metadata:
   namespace: probe-svc-test
 spec:
   hard:
-    pods: "0"
+    pods: '0'
   scopeSelector:
     matchExpressions:
       - scopeName: PriorityClass
         operator: In
         values:
           - vilna-prod
-
 ---
-# Source: vilna-tenancy/templates/limitranges.yaml
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -681,15 +600,13 @@ spec:
   limits:
     - type: Container
       defaultRequest:
-        cpu: "50m"
-        memory: "64Mi"
+        cpu: 50m
+        memory: 64Mi
       default:
-        memory: "256Mi"
+        memory: 256Mi
       max:
-        memory: "2Gi"
-
+        memory: 2Gi
 ---
-# Source: vilna-tenancy/templates/limitranges.yaml
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -699,9 +616,9 @@ spec:
   limits:
     - type: Container
       defaultRequest:
-        cpu: "50m"
-        memory: "64Mi"
+        cpu: 50m
+        memory: 64Mi
       default:
-        memory: "256Mi"
+        memory: 256Mi
       max:
-        memory: "1Gi"
+        memory: 1Gi

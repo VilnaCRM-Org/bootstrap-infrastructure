@@ -1,3 +1,5 @@
-# tenant: website
 # case: a rendered document is not a mapping
-just a string
+base: website
+raw: 'just a string
+
+  '

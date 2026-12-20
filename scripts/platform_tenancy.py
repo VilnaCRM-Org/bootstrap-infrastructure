@@ -34,6 +34,7 @@ IN_CLUSTER = "https://kubernetes.default.svc"
 ARGOCD_NAMESPACE = "argocd"
 TENANCY_DIR = "platform/tenancy"
 TENANTS_DIR = f"{TENANCY_DIR}/tenants"
+TEMPLATES_DIR = f"{TENANCY_DIR}/templates"
 CHART_FILE = f"{TENANCY_DIR}/Chart.yaml"
 VALUES_FILE = f"{TENANCY_DIR}/values.yaml"
 PROJECTS_DIR = "platform/projects"
@@ -93,6 +94,7 @@ RESERVED_NAMES = frozenset(
         "kube-public",
         "kube-node-lease",
         "default",
+        "local-path-storage",
         "edge",
         "cloudflared",
         "observability",
@@ -108,6 +110,29 @@ RESERVED_NAMES = frozenset(
     }
 )
 LINK_LOCAL = ipaddress.ip_network("169.254.0.0/16")
+KAFKA_BLOCKED = (
+    "kafka: true is not allowed in the real catalog until the Kafka admission "
+    "controls exist (S5.3, S6.5)"
+)
+# Template constructs that render differently under Argo CD than under a bare
+# ``helm template`` (namespace, cluster version, live lookups, randomness).
+FORBIDDEN_TEMPLATE = (
+    (r"\.Capabilities\b", ".Capabilities"),
+    (r"\.Release\.Namespace\b", ".Release.Namespace"),
+    (r"\.Release\.IsInstall\b", ".Release.IsInstall"),
+    (r"\.Release\.IsUpgrade\b", ".Release.IsUpgrade"),
+    (r"\.Release(?!\.Name\b)", ".Release other than .Release.Name"),
+    (r"\.Files\b", ".Files"),
+    (r"\blookup\b", "lookup"),
+    (r"\bnow\b", "now"),
+    (r"\brand[A-Za-z]*\b", "rand*"),
+    (r"\buuidv4\b", "uuidv4"),
+    (r"\bgetHostByName\b", "getHostByName"),
+    (r"\bgen[A-Z][A-Za-z]*\b", "gen*"),
+)
+KUBE_TAG = r"v(\d+\.\d+\.\d+)-k3s\d+"
+ACTION = re.compile(r"\{\{.*?\}\}", re.DOTALL)
+STRING_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|`[^`]*`')
 # The reviewed egress class table; values.yaml `classes` must equal it (TN007).
 CLASSES: dict[str, dict[str, Any]] = {
     "observability": {
@@ -128,6 +153,7 @@ CLASSES: dict[str, dict[str, Any]] = {
             "172.16.0.0/12",
             "192.168.0.0/16",
             "169.254.0.0/16",
+            "100.64.0.0/10",
         ],
     },
 }
@@ -395,12 +421,33 @@ def _reserved(root: Path) -> frozenset[str]:
     return RESERVED_NAMES | dirs
 
 
+def _regular(path: Path) -> bool:
+    return path.is_file() and not path.is_symlink()
+
+
 def _catalog_files(directory: Path) -> list[Path]:
-    return sorted(directory.glob("*.yaml")) if directory.is_dir() else []
+    """Regular top-level ``*.yaml`` files of a catalog directory."""
+    found = directory.glob("*.yaml") if directory.is_dir() else ()
+    return sorted(item for item in found if _regular(item))
+
+
+def _irregular(ck: Collector, directory: Path) -> None:
+    """TN001: every entry of the real catalog is a regular top-level ``*.yaml``."""
+    entries = sorted(directory.iterdir()) if directory.is_dir() else []
+    for item in entries:
+        if not (_regular(item) and item.suffix == ".yaml"):
+            display = str(item.relative_to(ck.root))
+            message = "catalog entries must be regular top-level *.yaml files"
+            ck.add("TN001", display, "", message)
 
 
 def _catalog_entry(
-    ck: Collector, path: Path, display: str, reserved: frozenset[str], sizes: Any
+    ck: Collector,
+    path: Path,
+    display: str,
+    reserved: frozenset[str],
+    sizes: Any,
+    kafka_ok: bool,
 ) -> dict[str, Any] | None:
     """Validate one catalog file; return the tenant mapping when it is valid."""
     doc = ck.read(path, display)
@@ -412,21 +459,32 @@ def _catalog_entry(
     problems = tenant_problems(path.stem, doc["tenant"], reserved, sizes)
     for where, message in problems:
         ck.add("TN001", display, where, message)
+    if not problems and doc["tenant"]["kafka"] and not kafka_ok:
+        ck.add("TN001", display, "tenant.kafka", KAFKA_BLOCKED)
     return None if problems else doc["tenant"]
 
 
 def _load_catalog(
-    ck: Collector, sizes: frozenset[str] | None, extras: Sequence[Path]
+    ck: Collector,
+    sizes: frozenset[str] | None,
+    extras: Sequence[Path],
+    kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Tenant]:
-    """Read the real catalog and the extra fixture catalogs; TN001."""
+    """Read the real catalog and the extra fixture catalogs; TN001.
+
+    ``kafka: true`` is rejected in the real catalog except for the tenant names
+    in ``kafka_ok`` (fixture tenants staged by the e2e) and in extra catalogs.
+    """
     reserved = _reserved(ck.root)
+    _irregular(ck, ck.root / TENANTS_DIR)
     sources = [(ck.root / TENANTS_DIR, False), *((Path(item), True) for item in extras)]
     seen: dict[str, str] = {}
     tenants = []
     for directory, extra in sources:
         for path in _catalog_files(directory):
             display = str(path.relative_to(ck.root)) if not extra else str(path)
-            data = _catalog_entry(ck, path, display, reserved, sizes)
+            allowed = extra or path.stem in kafka_ok
+            data = _catalog_entry(ck, path, display, reserved, sizes, allowed)
             if data is None:
                 continue
             if data["name"] in seen:
@@ -1008,6 +1066,33 @@ def _load_values(ck: Collector) -> Mapping[str, Any] | None:
     return values
 
 
+def _action_problem(action: str) -> str:
+    """Return the first forbidden construct in one template action, or ``""``."""
+    body = STRING_LITERAL.sub('""', action)
+    if body.startswith(("{{/*", "{{- /*")):
+        return ""
+    return next(
+        (name for pattern, name in FORBIDDEN_TEMPLATE if re.search(pattern, body)), ""
+    )
+
+
+def _check_templates(ck: Collector) -> None:
+    """TN002: templates avoid constructs Argo CD renders differently from helm."""
+    base = ck.root / TEMPLATES_DIR
+    if not base.is_dir():
+        ck.add("TN002", TEMPLATES_DIR, "", "templates directory is missing")
+        return
+    for path in sorted(item for item in base.rglob("*") if item.is_file()):
+        display = path.relative_to(ck.root).as_posix()
+        text = path.read_text(encoding="utf-8")
+        for match in ACTION.finditer(text):
+            found = _action_problem(match.group(0))
+            if found:
+                line = text.count("\n", 0, match.start()) + 1
+                message = f"uses {found}, which renders differently under Argo CD"
+                ck.add("TN002", display, f"line {line}", message)
+
+
 def _size_names(values: Mapping[str, Any] | None) -> frozenset[str] | None:
     sizes = _dig(values, "sizes")
     return frozenset(str(key) for key in sizes) if isinstance(sizes, dict) else None
@@ -1252,11 +1337,17 @@ def _render_all(
     return rendered
 
 
-def run_check(root: Path, render: Render, extras: Sequence[Path] = ()) -> list[Finding]:
+def run_check(
+    root: Path,
+    render: Render,
+    extras: Sequence[Path] = (),
+    kafka_ok: frozenset[str] = frozenset(),
+) -> list[Finding]:
     """Run TN001-TN014 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
-    tenants = _load_catalog(ck, _size_names(values), extras)
+    _check_templates(ck)
+    tenants = _load_catalog(ck, _size_names(values), extras, kafka_ok)
     _namespace_pairs(ck, _render_all(ck, tenants, values, render))
     real = [item for item in tenants if not item.extra]
     _check_projects(ck, real)
@@ -1265,8 +1356,25 @@ def run_check(root: Path, render: Render, extras: Sequence[Path] = ()) -> list[F
     return list(dict.fromkeys(ck.findings))
 
 
-def helm_render(helm: str, runner: Runner, home: str) -> Render:
-    """Return a render function that runs ``helm template`` through ``runner``."""
+def kube_version(root: Path) -> str:
+    """Return the pinned k3s Kubernetes version (``1.34.13``) of ``root``."""
+    try:
+        pins = pt._load_yaml_file(root / pt.PINS_PATH)
+    except pt.UsageError as exc:
+        raise UsageError(str(exc)) from exc
+    tag = pt._dig(pins, "tools", "k3d", "node_image", "tag")
+    found = re.fullmatch(KUBE_TAG, tag) if isinstance(tag, str) else None
+    if not found:
+        raise UsageError(f"{pt.PINS_PATH}: tools.k3d.node_image.tag is not a k3s tag")
+    return found.group(1)
+
+
+def helm_render(helm: str, runner: Runner, home: str, kube: str) -> Render:
+    """Return a render function that runs ``helm template`` through ``runner``.
+
+    The render mirrors Argo CD: the release namespace is the tenant name (the
+    ApplicationSet destination) and the Kubernetes version is the pinned k3s one.
+    """
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": home,
@@ -1277,6 +1385,7 @@ def helm_render(helm: str, runner: Runner, home: str) -> Render:
 
     def render(name: str, chart: Path, tenant_file: Path) -> str:
         argv = [helm, "template", f"tenancy-{name}", str(chart)]
+        argv += ["--namespace", name, "--kube-version", kube]
         argv += ["-f", str(chart / "values.yaml"), "-f", str(tenant_file)]
         try:
             result = runner(
@@ -1421,7 +1530,9 @@ def _stage_fixtures(root: Path, fixtures: Path) -> list[str]:
     return staged
 
 
-def _stage_checks(root: Path, helm: str, deps: Deps) -> None:
+def _stage_checks(
+    root: Path, helm: str, deps: Deps, kafka_ok: frozenset[str] = frozenset()
+) -> None:
     """Step 3: both checks pass on the staged snapshot (canonical URLs)."""
     tree = Path(__file__).resolve().with_name("platform_tree.py")
     argv = [sys.executable, str(tree), "check", "--root", str(root)]
@@ -1432,7 +1543,8 @@ def _stage_checks(root: Path, helm: str, deps: Deps) -> None:
         tail = (result.stderr or "").strip()[-2000:]
         raise E2EError(f"platform_tree.py check failed on the staged snapshot: {tail}")
     with tempfile.TemporaryDirectory(prefix="platform-tenancy-") as home:
-        findings = run_check(root, helm_render(helm, deps.runner, home))
+        render = helm_render(helm, deps.runner, home, kube_version(root))
+        findings = run_check(root, render, kafka_ok=kafka_ok)
     if findings:
         lines = "; ".join(item.render() for item in findings[:5])
         raise E2EError(
@@ -1448,9 +1560,13 @@ def _cmd_stage(args: argparse.Namespace, deps: Deps) -> int:
         return 0
     if not args.helm or not Path(args.helm).is_file():
         raise UsageError("stage steps 1-3 need --helm PATH to an existing file")
-    _stage_fixtures(root, fixtures)
-    _cmd_projects(argparse.Namespace(root=str(root), write=True), deps)
-    _stage_checks(root, args.helm, deps)
+    staged = frozenset(_stage_fixtures(root, fixtures))
+    projects = argparse.Namespace(
+        root=str(root), write=True, allow_kafka=sorted(staged)
+    )
+    if _cmd_projects(projects, deps) != 0:
+        raise E2EError("the staged catalog is invalid (see the TN findings above)")
+    _stage_checks(root, args.helm, deps, staged)
     state.write_text(json.dumps(_file_hashes(root), sort_keys=True), encoding="utf-8")
     return 0
 
@@ -1573,6 +1689,7 @@ SKIP_LINE = (
     "e2e: netpol probes skipped on kind "
     "(enforcement proof runs on k3d with kube-router)"
 )
+NOT_RUN_LINE = "e2e: netpol matrix did not complete"
 OPEN, BLOCKED = "open", "blocked"
 CONVERGE_SECONDS = 60.0
 PROBE_RETRY_SECONDS = 2.0
@@ -1619,19 +1736,29 @@ TENANT_PROJECT_CASES = (
     ),
     ("t22b.yaml", "fixture-t22b", TENANCY_PROJECT, DESTINATION_MISMATCH),
     (
+        "t22c.yaml",
+        "fixture-t22c",
+        TENANCY_PROJECT,
+        NOT_PERMITTED.format(kind=":Namespace"),
+    ),
+    (
         "t23.yaml",
         "fixture-t23",
         "probe-svc-test",
         NOT_PERMITTED.format(kind="argoproj\\.io:AppProject"),
     ),
 )
+RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
+PSA_LABEL = "pod-security.kubernetes.io/enforce"
+PSA_LEVEL = "restricted"
+ESCAPE_NAMESPACE = "fixture-escape-ns"
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
     ("t24-kafka.yaml", "fixture-t24-kafka"),
 )
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
-    "appprojects.argoproj.io"
+    "appprojects.argoproj.io,namespaces"
 )
 
 
@@ -1905,7 +2032,45 @@ def _wait_tenancy(session: Session) -> list[str]:
     print(
         f"e2e: tenancy Applications ready at {args.sha}: {', '.join(names)}", flush=True
     )
+    _assert_resources(session, apps)
     return names
+
+
+def _expected_resources(root: Path, name: str) -> set[tuple[str, str, str]]:
+    """The (kind, namespace, name) set the chart must manage for tenant ``name``."""
+    yaml = _yaml()
+    tenant = yaml.safe_load((root / TENANTS_DIR / f"{name}.yaml").read_text("utf-8"))
+    values = yaml.safe_load((root / VALUES_FILE).read_text(encoding="utf-8"))
+    return set(expected_objects(tenant["tenant"], values))
+
+
+def _managed_resources(app: Any) -> set[tuple[str, str, str]]:
+    items = pt._dig(app, "status", "resources")
+    found = set()
+    for item in items if isinstance(items, list) else []:
+        found.add(
+            (
+                str(pt._dig(item, "kind")),
+                str(pt._dig(item, "namespace") or ""),
+                str(pt._dig(item, "name")),
+            )
+        )
+    return found
+
+
+def _assert_resources(session: Session, apps: Mapping[str, Any]) -> None:
+    """Each tenancy Application manages exactly the objects the chart contract names."""
+    for name in _tenant_names(session.args.root):
+        want = _expected_resources(session.args.root, name)
+        got = _managed_resources(apps[f"tenancy-{name}"])
+        if got != want:
+            missing = sorted(want - got)[:3]
+            extra = sorted(got - want)[:3]
+            raise E2EError(
+                f"tenancy-{name} resources differ from the contract: "
+                f"missing {missing}, unexpected {extra}"
+            )
+    print("e2e: tenancy Application resources equal the contract", flush=True)
 
 
 def _check_identity(session: Session) -> None:
@@ -1990,9 +2155,51 @@ def _project_cases(session: Session) -> None:
     for _rel, name in positives:
         _wait_synced(session, name)
         print(f"e2e: {name} synced (positive control)", flush=True)
+    _relabel_case(session)
     leaked = _escapes(session)
     if leaked:
         raise E2EError(f"escape objects exist despite rejection: {', '.join(leaked)}")
+
+
+def _namespace_level(session: Session, namespace: str) -> Any:
+    found = session.kube.json("get", "namespaces", namespace)
+    return pt._dig(found, "metadata", "labels", PSA_LABEL)
+
+
+def _settled(app: Any, project: str) -> str:
+    """Describe a terminal Application state, or ``""`` while it still runs."""
+    phase = pt._dig(app, "status", "operationState", "phase")
+    conditions = pt._dig(app, "status", "conditions")
+    if pt._rejection(app, project, NOT_PERMITTED.format(kind=":Namespace")):
+        return "rejected"
+    if pt._dig(app, "status", "sync", "status") == "Synced":
+        return "synced"
+    if phase in ("Failed", "Error", "Succeeded"):
+        return f"operation {phase}"
+    return "conditions" if conditions else ""
+
+
+def _relabel_case(session: Session) -> None:
+    """T33: managedNamespaceMetadata cannot relax the namespace PSA label."""
+    rel, name, namespace = RELABEL_APP
+    project = namespace
+    session.made.applications.append(name)
+    _apply_apps(session, [rel])
+    deadline = session.deps.monotonic() + session.args.timeout
+    while True:
+        app = pt._applications(session.kube).get(name)
+        state = _settled(app, project)
+        if state:
+            break
+        if session.deps.monotonic() >= deadline:
+            raise E2EError(f"{name} did not settle: {pt._app_status(name, app)}")
+        session.deps.sleep(pt.POLL_SECONDS)
+    level = _namespace_level(session, namespace)
+    if level != PSA_LEVEL:
+        raise E2EError(f"{name} ({state}) changed {PSA_LABEL} of {namespace}: {level}")
+    print(
+        f"e2e: {name} left {PSA_LABEL}={PSA_LEVEL} on {namespace} ({state})", flush=True
+    )
 
 
 # --------------------------------------------------------------- admission (T13)
@@ -2403,6 +2610,13 @@ def _cleanup_objects(session: Session) -> list[tuple[str, Callable[[], Any]]]:
                 lambda: _delete(session, "applications.argoproj.io", apps),
             )
         )
+    if made.applications:
+        steps.append(
+            (
+                "delete escape namespace",
+                lambda: _delete(session, "namespace", [ESCAPE_NAMESPACE]),
+            )
+        )
     for kind, names in (
         ("namespace", made.namespaces),
         ("priorityclass", made.priorities),
@@ -2426,12 +2640,25 @@ def _cleanup(session: Session) -> list[str]:
     return problems
 
 
+def _source_state(session: Session) -> str:
+    """The tested checkout: ``source HEAD <sha> (clean|dirty)``; never raises."""
+    git = ["git", "-C", str(session.args.repo)]
+    runner = _adapt(session.deps.runner)
+    try:
+        sha = pt._call(runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+        status = pt._call(runner, [*git, "status", "--porcelain"], timeout=60).stdout
+    except (pt.ToolError, OSError) as exc:
+        return f"source HEAD unknown ({exc})"
+    return f"source HEAD {sha} ({'dirty' if status.strip() else 'clean'})"
+
+
 def _write_artifacts(session: Session) -> None:
     out = session.args.artifacts
     out.mkdir(parents=True, exist_ok=True)
-    (out / "netpol.txt").write_text(
-        "\n".join(session.made.lines) + "\n", encoding="utf-8"
-    )
+    skipped = [SKIP_LINE] if session.args.cluster != "k3d" else [NOT_RUN_LINE]
+    body = session.made.lines or skipped
+    head = f"e2e: {_source_state(session)}; snapshot {session.args.sha}"
+    (out / "netpol.txt").write_text("\n".join([head, *body]) + "\n", encoding="utf-8")
 
 
 def _body(session: Session) -> None:
@@ -2494,8 +2721,9 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
         if not extra.is_dir():
             raise UsageError(f"--catalog-extra {extra} is not a directory")
     with tempfile.TemporaryDirectory(prefix="platform-tenancy-") as home:
-        render = helm_render(args.helm, deps.runner, home)
-        return _emit(run_check(Path(args.root), render, extras))
+        root = Path(args.root)
+        render = helm_render(args.helm, deps.runner, home, kube_version(root))
+        return _emit(run_check(root, render, extras))
 
 
 def _cmd_projects(args: argparse.Namespace, deps: Deps) -> int:
@@ -2504,7 +2732,7 @@ def _cmd_projects(args: argparse.Namespace, deps: Deps) -> int:
     values = _load_values(ck)
     if values is None:
         return _emit(ck.findings)
-    tenants = _load_catalog(ck, _size_names(values), ())
+    tenants = _load_catalog(ck, _size_names(values), (), frozenset(args.allow_kafka))
     if ck.findings:
         return _emit(list(dict.fromkeys(ck.findings)))
     files = generated_files(root, tenants)
@@ -2546,6 +2774,7 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--catalog-extra", action="append", default=[])
     projects = sub.add_parser("projects")
     projects.add_argument("--write", action="store_true")
+    projects.add_argument("--allow-kafka", action="append", default=[])
     projects.add_argument("--root", default=str(DEFAULT_ROOT))
     stage = sub.add_parser("stage")
     stage.add_argument("--root", required=True)

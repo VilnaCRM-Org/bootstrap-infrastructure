@@ -277,7 +277,10 @@ def add_tenancy(root: Path, *extra: str) -> Path:
     shutil.copytree(ROOT / "platform/tenancy", root / "platform/tenancy")
     for name in extra:
         shutil.copy(FIXTURES / f"tenants/{name}.yaml", root / TENANTS / f"{name}.yaml")
-    code = tpt.main(["projects", "--write", "--root", str(root)])
+    argv = ["projects", "--write", "--root", str(root)]
+    for name in extra:
+        argv += ["--allow-kafka", name]
+    code = tpt.main(argv)
     assert code == 0
     return root
 
