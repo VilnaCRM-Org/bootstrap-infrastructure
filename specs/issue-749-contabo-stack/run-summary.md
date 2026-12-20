@@ -1094,3 +1094,7 @@ Head 2a53f29 (code 5bd2a0f). The code review (high effort) found one correctness
 
 Fixed afterwards on the host, without a sixth gate pass because the budget of 5 is spent: `GITHUB_TOKEN` added to the rotation context, P2 row reworded to the durable-id rule, parser and module docstrings and the test docstring corrected. N3 and N5 are cosmetic and left as is (the runner is ephemeral and the plan is never uploaded in cleartext). N4: the 100 percent coverage gate is enforced by the CI `Unit` and `Coverage` checks (`--fail-under=100`), both green on 5bd2a0f.
 The code under review is unchanged since 5bd2a0f; nothing after iteration 5 changes behavior. These fixes are NOT independently re-reviewed.
+
+## Local final gate, owner decision: CodeRabbit approval replaced by the local gate (new loop, iteration 1/5, code head 38f88b6)
+
+Owner decision relayed by the coordinator: do not wait for CodeRabbit; once CI is green, run the FR/NFR reviewer (Opus) and the high-effort code review in parallel; at most 5 iterations; when both pass, the local gate replaces CodeRabbit approval. CodeRabbit findings are still fixed and answered but do not block. CI on 38f88b6: 32 checks passed, CodeRabbit skipped, 0 open code-scanning alerts. Evidence: `specs/issue-749-contabo-stack/validation-38f88b6.log` (sha256 `c75420c4c593db96bb9af547e8c39a08afded8ddab3e9cddb3e3094629fcee4e`, with the unit coverage table and per-check CI status). The earlier 5/5 loop (iterations 1 to 5 above) is closed; its iteration 5 findings were fixed in 38f88b6.

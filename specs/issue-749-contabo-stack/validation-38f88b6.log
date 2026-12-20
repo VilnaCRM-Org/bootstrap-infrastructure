@@ -1,27 +1,17 @@
 evidence-type: observed local command output (host), not fixture
-code-head: 5bd2a0f70569d9faa7f7d944cae7e7f2ec7890ef
+code-head: 38f88b6d89a47bd20d5fd1e27706e86c12ddc10a
 cwd: /home/kravtsov/Documents/VilnaCRM/bootstrap-infrastructure/.claude/worktrees/749-contabo-provider-66e6c0
-utc: 2026-12-20T10:37:22Z
+utc: 2026-12-20T10:58:04Z
 
 $ uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch --cov-report=term-missing
-=============================== warnings summary ===============================
-    warnings.warn("""aws.s3/bucketaccelerateconfigurationv2.BucketAccelerateConfigurationV2 has been deprecated in favor of aws.s3/bucketaccelerateconfiguration.BucketAccelerateConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketaccelerateconfigurationv2.BucketAccelerateConfigurationV2 has been deprecated in favor of aws.s3/bucketaccelerateconfiguration.BucketAccelerateConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketaclv2.BucketAclV2 has been deprecated in favor of aws.s3/bucketacl.BucketAcl""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketaclv2.BucketAclV2 has been deprecated in favor of aws.s3/bucketacl.BucketAcl""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketcorsconfigurationv2.BucketCorsConfigurationV2 has been deprecated in favor of aws.s3/bucketcorsconfiguration.BucketCorsConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketcorsconfigurationv2.BucketCorsConfigurationV2 has been deprecated in favor of aws.s3/bucketcorsconfiguration.BucketCorsConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketlifecycleconfigurationv2.BucketLifecycleConfigurationV2 has been deprecated in favor of aws.s3/bucketlifecycleconfiguration.BucketLifecycleConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketlifecycleconfigurationv2.BucketLifecycleConfigurationV2 has been deprecated in favor of aws.s3/bucketlifecycleconfiguration.BucketLifecycleConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketloggingv2.BucketLoggingV2 has been deprecated in favor of aws.s3/bucketlogging.BucketLogging""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketloggingv2.BucketLoggingV2 has been deprecated in favor of aws.s3/bucketlogging.BucketLogging""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketobjectlockconfigurationv2.BucketObjectLockConfigurationV2 has been deprecated in favor of aws.s3/bucketobjectlockconfiguration.BucketObjectLockConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketobjectlockconfigurationv2.BucketObjectLockConfigurationV2 has been deprecated in favor of aws.s3/bucketobjectlockconfiguration.BucketObjectLockConfiguration""", DeprecationWarning)
-    warnings.warn("""aws.s3/bucketrequestpaymentconfigurationv2.BucketRequestPaymentConfigurationV2 has been deprecated in favor of aws.s3/bucketrequestpaymentconfiguration.BucketRequestPaymentConfiguration""", DeprecationWarning)
+scripts/contabo_preapply_guard.py                           598      0    226      0   100%
+scripts/contabo_stack.py                                    496      0    134      0   100%
+scripts/contabo_state_backend.py                            213      0     36      0   100%
+7149 passed, 3 skipped, 26 warnings in 179.84s (0:02:59)
 exit=0
 
 $ uv run pytest tests/pulumi -q -p no:cacheprovider
-262 passed in 13.83s
+262 passed in 13.88s
 exit=0
 
 $ uv run ruff check .
@@ -68,7 +58,7 @@ $ uv run yamllint -s .github/workflows/contabo-pr-commands.yml .github/workflows
 exit=0
 
 $ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
-2:41PM INF no leaks found
+3:01PM INF no leaks found
 exit=0
 
 $ uv run vulture --config pyproject.toml
@@ -78,8 +68,8 @@ scripts/_well_architected_publisher_app.py:20: unused variable 'newurl' (100% co
 scripts/_well_architected_publisher_app.py:20: unused variable 'req' (100% confidence)
 exit=3
 
-note: vulture paths exclude pulumi/clusters and pulumi/state-backend; non-gating (exit 3 accepted by make report-dead-code); findings only in scripts/_well_architected_publisher_app.py, which is unchanged versus origin/main.
-$ gh api commits/5bd2a0f/check-runs (name, status, conclusion)
+note: vulture is non-gating (exit 3 accepted by make report-dead-code), its paths exclude pulumi/clusters and pulumi/state-backend, and its findings are only in scripts/_well_architected_publisher_app.py, unchanged versus origin/main. 100 percent coverage is also enforced by the CI Unit and Coverage checks (--fail-under=100).
+$ gh api commits/38f88b6/check-runs (name, status, conclusion)
 Actionlint	completed	success
 An arm64-only failure pushes nothing / Build, attest and push	completed	success
 Architecture	completed	success
@@ -105,7 +95,6 @@ Publish the fixture to the local registry / Build, attest and push	completed	suc
 Ruff	completed	success
 Run Bats Tests	completed	success
 Secrets Scan	completed	success
-signal	completed	success
 Structural	completed	success
 Ty	completed	success
 Unit	completed	success
