@@ -142,7 +142,10 @@ Permissions: top-level `contents: read`; job `publish` gets `contents: read`,
      password saved to `$KEY_DIR/password`.
    - Both: a decoy pair at `$KEY_DIR/decoy` with its own random password.
 7. **Package the chart** (chart set). `helm package "$CHART" --destination "$RUNNER_TEMP/chart"`
-   (no `--dependency-update`); read `name` and `version` with `helm show chart`;
+   (no `--dependency-update`). A preflight `python3 -I -c 'import yaml'` fails the
+   step closed with a clear error when the runner has no PyYAML. Read `name` and
+   `version` from `Chart.yaml` with `python3 -I` and the PyYAML safe loader
+   (duplicate keys rejected; `name` and `version` must be strings);
    `name` must match `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` and equal the last path
    component of the image. Outputs `chart_tgz`, `chart_name`, `chart_version`.
 8. Local registry or GHCR login (S6.1). **GHCR target with a chart** also runs
@@ -200,11 +203,12 @@ Permissions: top-level `contents: read`; job `publish` gets `contents: read`,
       that `imagetools inspect` reports for its platform. Any empty, missing,
       extra or mismatched predicate fails the step.
     - Negatives: `cosign verify --key "$KEY_DIR/decoy.pub"` on the index must exit
-      non-zero and its output must contain the "no matching signatures" error
-      (text fixed by T0 F4). Keyless verify with
+      non-zero and its output must match `no matching (signatures|attestations)`
+      (research.md F4). Keyless verify with
       `--certificate-github-workflow-repository VilnaCRM-Org/not-a-repository`
-      must exit non-zero and its output must contain the certificate-extension
-      mismatch error (text fixed by F9 in the first PR CI run). A success, or a
+      must exit non-zero and its output must contain
+      `expected GithubWorkflowRepository to be "<wrong repo>"`, built from the same
+      variable as the flag (the bundle-path text, research.md F9 update). A success, or a
       failure with a different error (for example a network error), fails the
       step.
 18. **Push the chart** (chart set). `helm push "$CHART_TGZ" "oci://$REGISTRY/charts"`,
@@ -260,7 +264,7 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
   - the key requirement step is step 2, has no `if:` and no `continue-on-error`,
     and reads secrets only as `!= ''` booleans;
   - every later step carries the `key == 'present'` guard, except summary,
-    failure catalog and cleanup;
+    failure catalog, cleanup and Log out of GHCR (four exceptions);
   - run the resolve and requirement scripts in `tmp_path` (S6.1 pattern) for:
     ghcr + auto + no secrets → exit 1 and no `key=present`; ghcr + ephemeral →
     exit 1; ghcr + secrets + empty pin → exit 1; ghcr + secrets + pin, no OIDC →

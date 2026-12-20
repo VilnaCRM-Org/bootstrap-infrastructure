@@ -3,7 +3,7 @@
 Date: 2026-12-20. Author: BMAD planner (do-sdlc-plan). Revised after the
 independent Opus readiness gate (round 1: REVISE, 1 blocker, 7 advisories).
 
-## Verdict: READY (revision 2, pending gate round 2)
+## Verdict: READY (revision 2, gate round 2 READY)
 
 The story can start. Every acceptance criterion maps to a CI job and step on the
 PR head and to named Make targets and tests. No real key is needed for any CI

@@ -68,8 +68,12 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 ### CI evidence for head 6d39d32 (final-gate iteration 2)
 All 37 PR checks pass. Runs: Service Publish Self-test 50648610830 (ok, key-missing, arm64-fails and assert all success), Pulumi Unit Tests 50648610776, Python Quality Checks 50648610839, Security Scans 50648610947, Platform Versions 50648610808, Pulumi Local Test Battery 50648611047. "Infrastructure Promotion Scope" ends in startup_failure on every recent run repo-wide (11/11, including other branches); it is pre-existing and not a PR check.
 
+### CI evidence for head 4875c83 (final-gate iteration 3)
+All 37 PR checks pass. Runs: Service Publish Self-test 50652223434, Pulumi Unit Tests 50652223136, Python Quality Checks 50652223291, Security Scans 50652223344, Platform Versions 50652223239, Pulumi Local Test Battery 50652223282, Pulumi Integration Tests 50652223215, Mutation 50652223209, CodeQL 50652223238. "Infrastructure Promotion Scope" is startup_failure again; it is pre-existing.
+
 ### Final gate
 | Iteration | Head | fr-nfr-reviewer | code-review high | Disposition |
 | --- | --- | --- | --- | --- |
 | 1 | 3784f4e | PASS with 1 low (stale F9 text in this file and research.md) | 0 important, 3 nits (vacuous SPDX differ check; quoted or commented Chart.yaml values rejected; chart tag repoint undocumented) | All fixed in the next commit: item 1 (SPDX differ check) was first changed to compare `.packages`, which failed in CI (run 50642405331, job 156265330228: identical package lists on a multi-arch fixture) and was resolved by removing the SPDX difference check (provenance `.buildDefinition` check and attested-equals-exported check kept); chart metadata read with PyYAML (duplicate keys fail), limitation documented, F9 text superseded |
 | 2 | 6d39d32 | PASS (Opus), 4 findings (2 low, 1 info, 1 nit) | 0 findings; the iteration-1 nits are reported as fixed | All fixed in the next commit: planning docs aligned with the SBOM coverage decision (prd, readiness, architecture, epics-stories), chart-tag limitation bullets merged, PyYAML dependency documented with a fail-closed preflight and a contract test, CI evidence logged |
+| 3 | 4875c83 | PASS (Opus), 4 findings (3 nit, 1 info) | 0 findings | All fixed in the next commit: key-guard exceptions list, step 7 PyYAML read, readiness status, final negative matchers |
