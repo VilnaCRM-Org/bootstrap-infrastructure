@@ -1118,7 +1118,9 @@ def test_local_keyless_runs_only_for_the_canonical_repository(
         tmp_path, KEY_MODE="ephemeral", TARGET="local", KEYLESS_OK="false"
     )
     assert code == 0 and out["keyless"] == "no"
-    assert out["keyless_reason"] == "not the canonical bootstrap-infrastructure repository"
+    assert out["keyless_reason"] == (
+        "not the canonical bootstrap-infrastructure repository"
+    )
     assert "::warning::" in stdout
     code, out, stdout = run_require(tmp_path, KEY_MODE="ephemeral", TARGET="local")
     assert code == 0 and out["keyless"] == "yes" and "::warning::" not in stdout
