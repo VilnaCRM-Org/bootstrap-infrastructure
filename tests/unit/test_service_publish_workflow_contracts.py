@@ -1717,28 +1717,15 @@ def test_signing_rejects_equal_provenance_predicates_even_with_other_key_order(
     assert calls_of(tmp_path) == []
 
 
-def test_signing_rejects_equal_sboms(tmp_path: Path) -> None:
-    seed_image(tmp_path, sboms={"arm64": spdx_doc("amd64")})
-    result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
-    assert (
-        result.returncode == 1
-        and "SPDX package lists of both platforms are equal" in result.stdout
-    )
-    assert calls_of(tmp_path) == []
-
-
-def test_signing_rejects_sboms_that_differ_only_in_namespace_or_created(
+def test_signing_accepts_identical_package_lists_on_both_platforms(
     tmp_path: Path,
 ) -> None:
-    other = spdx_doc("amd64")
-    other["documentNamespace"] = "https://example.test/another-scan"
-    other["creationInfo"] = {"created": "2030-01-01T00:00:00Z"}
-    other["packages"] = list(reversed(other["packages"]))
-    seed_image(tmp_path, sboms={"arm64": other})
-    result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
-    assert result.returncode == 1
-    assert "SPDX package lists of both platforms are equal" in result.stdout
-    assert calls_of(tmp_path) == []
+    same = spdx_doc("amd64")
+    other = dict(same, documentNamespace="https://example.test/other-scan")
+    seed_image(tmp_path, sboms={"amd64": same, "arm64": other})
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out == {"signatures": "key+keyless"}
 
 
 # Verify the image signatures and attestations (stub cosign and docker)

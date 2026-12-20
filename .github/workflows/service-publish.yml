@@ -670,14 +670,12 @@ jobs:
             jq -e '(type == "object") and ((.buildDefinition.buildType // "") | (type == "string") and (length > 0))' "$file" > /dev/null \
               || fail "provenance predicate for $platform is empty or not SLSA v1"
           done
-          # Two equal statements could not prove that both platforms are covered.
+          # Two equal provenance statements could not prove that both platforms are covered. SBOMs of a
+          # multi-arch image can legitimately list the same packages, so their coverage rests on the two
+          # per-platform syft exports and the attested-equals-exported check in the verify step.
           differs() {
             [[ "$(jq -S -c "$3" "$1")" != "$(jq -S -c "$3" "$2")" ]]
           }
-          # Compare the package lists: the SPDX documentNamespace and created time differ on every scan.
-          differs "$sbom_dir/sbom-linux-amd64-$SHORT.spdx.json" "$sbom_dir/sbom-linux-arm64-$SHORT.spdx.json" \
-            '[.packages[] | {name, versionInfo}] | sort_by(.name, .versionInfo)' \
-            || fail "the SPDX package lists of both platforms are equal; per-platform coverage cannot be proven"
           differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
             || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
           load_key
