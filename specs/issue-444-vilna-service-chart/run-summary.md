@@ -78,6 +78,18 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - code-review skill (high): 1 finding (important): label key prefix segments were unbounded, so a single 253-character DNS label was accepted. Fixed in 2540a41: segments bounded to 63 characters (RFC 1123; stricter than the API server's IsDNS1123Subdomain, stated as the FR4 contract), accepting case uses a dotted 253-character prefix, new case rejects a 64-character segment.
 - devops-sdlc:fr-nfr-reviewer (Opus), told of 2540a41: FAIL. FRN-3 deferral ACCEPTED; FRN-10 and FRN-11 CLOSED. New FRN-12 (P4): docs schema table lacked the segment rule. Fixed in the next commit. Runtime evidence at 2540a41 pending.
 
+### Iteration 4 at 3e180defa4f1e3afe20d3efbbe628e30c4faa747 (CI all pass, bound to headRefOid; CodeRabbit skipping)
+- code-review skill (high): PASS, zero findings.
+- devops-sdlc:fr-nfr-reviewer (Opus): PASS. FRN-12 CLOSED, FRN-3 deferral ACCEPTED, no evidence gaps, no new findings.
+- Independent QA at the same SHA (/tmp/claude-1000/s/014428635874/scratchpad/qa-3e180de): make start, test-library-chart (a4073a445140f14c12dd4b116b875536298ee8556ca2604cac1f1184ed63e6c0; report.json 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1, LC001-LC009 all 0), test-unit (7eeab8aa977e1f2c8143e4eefd1ec79dbe814744082b00cda2320541ae31f886; 6804 passed, TOTAL 100%), test-quality (7d51b093de8a40322876a8697342d31b88b4bc14dd90d08d08c740fda3adfd25), test-platform-versions, test-repo-hygiene, test-dispatch-guards all exit 0; AC1 one ServiceAccount; AC2 8/8 fixtures exit 1 naming the key; helm unittest 21/21 (4226688e13addf42f13de70d644da75add082b93d8da1b77407a1c096ce84cbe); label key boundaries 253 dotted accepted, 254 and 64-character segment rejected; ci.txt 095f033d67030a0e941e4abafecfd3c8d662eb5f3a4e80383b3c863f559ca1a1.
+- Gate result: both reviews PASS at 3e180de; loop stopped after iteration 4 of 5. The commit that records this is docs-only (run-summary.md).
+
+### Decisions taken without the owner (owner directive 2026-12-20)
+- CodeRabbit never produced a review: its fair-usage limit was reached on 2026-12-17 and two later `@coderabbitai full review` requests got no review. Recorded as an owner item; the independent Opus FR/NFR review and the code-review skill stand in as the review gate.
+- FRN-3 (T8 selectorLabels subset) is deferred to S7.2, accepted by the FR/NFR reviewer.
+- Label key prefix segments are bounded to 63 characters (RFC 1123), stricter than the API server's IsDNS1123Subdomain; stated in FR4.
+- SEC-5 (urlopen redirect to non-https in S4.1 code) stays deferred; sha256 still enforced.
+
 ### QA re-run at d02cc091c8db1a2a5139428c2053250f5288aa7d
 devops-sdlc:qa-infrastructure-tester; evidence directory /tmp/claude-1000/s/014428635874/scratchpad/qa-d02cc09; exit codes captured inside each log.
 
