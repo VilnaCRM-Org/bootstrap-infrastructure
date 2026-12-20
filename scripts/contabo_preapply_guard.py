@@ -80,6 +80,18 @@ NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
 PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
 REGION_KEY = f"{CONFIG_NAMESPACE}:region"
 FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
+IMAGE_KEY = f"{CONFIG_NAMESPACE}:image"
+ETCD_BUCKET_KEY = f"{CONFIG_NAMESPACE}:etcdS3Bucket"
+SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingKeyFingerprint"
+SSH_KEYS_KEY = f"{CONFIG_NAMESPACE}:sshKeySecretIds"
+# Issue 389 (S1.8): the non-secret reinstall inputs of the stack files.
+WIREGUARD_NETWORK = ipaddress.ip_network("10.89.0.0/16")
+WIREGUARD_PUBLIC_KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
+IMAGE_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+SEALING_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+REINSTALL_ROLES = ("init", "join")
+REINSTALL_GENERATIONS = range(1, 1001)
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
 STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
@@ -102,6 +114,16 @@ INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})
 STACK_FILE = re.compile(r"Pulumi\.([a-z][a-z0-9-]*)\.yaml")
 NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 IMPORT_ID = re.compile(r"\d{1,20}")
+NODE_KEYS = frozenset(
+    {
+        "name",
+        "importId",
+        "displayName",
+        "wireguardIp",
+        "wireguardPublicKey",
+        "reinstall",
+    }
+)
 OPEN_NETWORKS = frozenset(
     {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
 )
@@ -584,6 +606,10 @@ class StackNode:
     name: str
     import_id: str | None = None
     display_name: str | None = None
+    wireguard_ip: str | None = None
+    wireguard_public_key: str | None = None
+    reinstall_generation: int | None = None
+    reinstall_role: str | None = None
 
     @property
     def import_unset(self) -> bool:
@@ -605,6 +631,10 @@ class StackConfig:
     product_id: str
     region: str
     source_ipv4: tuple[str, ...]
+    image: str | None = None
+    etcd_s3_bucket: str | None = None
+    sealing_key_fingerprint: str | None = None
+    ssh_key_secret_ids: tuple[int, ...] = ()
 
 
 def stack_name(path: Path) -> str:
@@ -654,10 +684,66 @@ def _import_id(node: Mapping[str, Any], label: str) -> str | None:
     return value
 
 
+def _wireguard_ip(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard address inside 10.89.0.0/16; None if absent."""
+    value = node.get("wireguardIp")
+    if value is None:
+        return None
+    try:
+        address = ipaddress.IPv4Address(value) if isinstance(value, str) else None
+    except ValueError:
+        address = None
+    if address is None or address not in WIREGUARD_NETWORK:
+        raise GuardInputError(
+            f"{label} wireguardIp must be an IPv4 address inside {WIREGUARD_NETWORK}"
+        )
+    return str(address)
+
+
+def _wireguard_public_key(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard public key or its placeholder; None if absent."""
+    value = node.get("wireguardPublicKey")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or WIREGUARD_PUBLIC_KEY.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} wireguardPublicKey must be a 44-character base64 key or a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_reinstall(value: object, label: str) -> tuple[int | None, str | None]:
+    """Validate a node's optional ``reinstall`` trigger (generation and role)."""
+    if value is None:
+        return None, None
+    entry = _require_mapping(value, f"{label} reinstall must be a mapping")
+    if set(entry) != {"generation", "role"}:
+        raise GuardInputError(f"{label} reinstall needs exactly generation and role")
+    generation = entry["generation"]
+    if (
+        not isinstance(generation, int)
+        or isinstance(generation, bool)
+        or generation not in REINSTALL_GENERATIONS
+    ):
+        raise GuardInputError(
+            f"{label} reinstall generation must be an integer from "
+            f"{REINSTALL_GENERATIONS.start} to {REINSTALL_GENERATIONS.stop - 1}"
+        )
+    role = entry["role"]
+    if role not in REINSTALL_ROLES:
+        raise GuardInputError(
+            f"{label} reinstall role must be one of {list(REINSTALL_ROLES)}"
+        )
+    return generation, str(role)
+
+
 def _parse_node(value: object, label: str) -> StackNode:
     """Validate one entry of the ``nodes`` list."""
     node = _require_mapping(value, f"{label} must be a mapping")
-    unknown = sorted(set(node) - {"name", "importId", "displayName"})
+    unknown = sorted(set(node) - NODE_KEYS)
     if unknown:
         raise GuardInputError(f"{label} has unsupported keys {unknown}")
     name = node.get("name")
@@ -666,7 +752,16 @@ def _parse_node(value: object, label: str) -> StackNode:
     display = node.get("displayName")
     if display is not None and (not isinstance(display, str) or not display.strip()):
         raise GuardInputError(f"{label} displayName must be a non-empty string")
-    return StackNode(name, _import_id(node, label), display)
+    generation, role = _parse_reinstall(node.get("reinstall"), label)
+    return StackNode(
+        name,
+        _import_id(node, label),
+        display,
+        _wireguard_ip(node, label),
+        _wireguard_public_key(node, label),
+        generation,
+        role,
+    )
 
 
 def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
@@ -689,6 +784,38 @@ def _parse_ipv4(value: object, label: str) -> tuple[str, ...]:
     return tuple(str(item) for item in value)
 
 
+def _optional_pattern(
+    config: Mapping[str, Any], key: str, pattern: re.Pattern[str], label: str
+) -> str | None:
+    """Return an optional string config value matching a pattern or placeholder."""
+    value = config.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or pattern.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} {key} must match {pattern.pattern} or be a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_ssh_key_ids(value: object, label: str) -> tuple[int, ...]:
+    """Return the optional Contabo secret ids (integers) of the rescue keys."""
+    if value is None:
+        return ()
+    items = value if isinstance(value, list) else None
+    ids = tuple(
+        item
+        for item in items or ()
+        if isinstance(item, int) and not isinstance(item, bool) and item > 0
+    )
+    if items is None or len(ids) != len(items):
+        raise GuardInputError(f"{label} {SSH_KEYS_KEY} must be a list of integers")
+    return ids
+
+
 def parse_stack_config(text: str, stack: str) -> StackConfig:
     """Parse and validate the non-secret config of one stack file."""
     label = f"Pulumi.{stack}.yaml"
@@ -704,6 +831,12 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         product_id=_config_string(config, PRODUCT_KEY, label),
         region=_config_string(config, REGION_KEY, label),
         source_ipv4=_parse_ipv4(config.get(FIREWALL_KEY), label),
+        image=_optional_pattern(config, IMAGE_KEY, IMAGE_NAME, label),
+        etcd_s3_bucket=_optional_pattern(config, ETCD_BUCKET_KEY, BUCKET_NAME, label),
+        sealing_key_fingerprint=_optional_pattern(
+            config, SEALING_KEY, SEALING_FINGERPRINT, label
+        ),
+        ssh_key_secret_ids=_parse_ssh_key_ids(config.get(SSH_KEYS_KEY), label),
     )
 
 
@@ -759,6 +892,45 @@ def _duplicate_import_findings(configs: Sequence[StackConfig]) -> list[str]:
     return findings
 
 
+def _duplicate_wireguard_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard address given to two nodes across both stacks."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            if node.wireguard_ip is None:
+                continue
+            if node.wireguard_ip.endswith((".0", ".255")):
+                findings.append(
+                    f"{config.stack}/{node.name} wireguardIp {node.wireguard_ip} "
+                    "looks like a network or broadcast address"
+                )
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(node.wireguard_ip, owner)
+            if first != owner:
+                findings.append(
+                    f"{owner} uses wireguardIp {node.wireguard_ip} already "
+                    f"used by {first}"
+                )
+    return findings
+
+
+def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard public key on two nodes; placeholders are exempt."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            key = node.wireguard_public_key
+            if key is None or is_placeholder(key):
+                continue
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(key, owner)
+            if first != owner:
+                findings.append(f"{owner} reuses the wireguardPublicKey of {first}")
+    return findings
+
+
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
     """Cap the declared servers across every committed stack file."""
     findings = _stack_set_findings(configs)
@@ -769,6 +941,8 @@ def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
             "NVMe servers are approved in total"
         )
     findings.extend(_duplicate_import_findings(configs))
+    findings.extend(_duplicate_wireguard_findings(configs))
+    findings.extend(_duplicate_public_key_findings(configs))
     return GuardResult("nodes", tuple(findings))
 
 

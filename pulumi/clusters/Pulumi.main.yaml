@@ -9,10 +9,22 @@ config:
   contabo-clusters:productId: V167
   contabo-clusters:firewallSourceIpv4:
     - 212.90.121.155/32
+  # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry per
+  # node is added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
+  contabo-clusters:image: ubuntu-24.04
+  contabo-clusters:etcdS3Bucket: backups-etcd
+  contabo-clusters:sealingKeyFingerprint: REPLACE_WITH_SEALING_KEY_SHA256
+  contabo-clusters:sshKeySecretIds: []
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"
+      wireguardIp: 10.89.0.1
+      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
     - name: main-2
       importId: "203859931"
+      wireguardIp: 10.89.0.2
+      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
     - name: main-3
       importId: "203859932"
+      wireguardIp: 10.89.0.3
+      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY

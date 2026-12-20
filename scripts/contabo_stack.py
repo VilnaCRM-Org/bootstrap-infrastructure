@@ -892,11 +892,57 @@ def _result_lines(results: Any) -> list[str]:
     return lines or ["Guard results: none."]
 
 
+DESTRUCTIVE_HEADLINE = "DESTRUCTIVE: reinstall wipes the disk"
+NO_WIPE_LINE = "Reinstall: none"
+
+
+def _wipe_lines(plan: object) -> list[str]:
+    """Render the pending-wipe block of ``reinstall-plan.json``, every value escaped.
+
+    A missing, unreadable or empty plan renders ``Reinstall: none``; a plan that
+    names pending nodes renders the DESTRUCTIVE block and its findings.
+    """
+    pending = plan.get("pending") if isinstance(plan, Mapping) else None
+    rows = [item for item in pending or [] if isinstance(item, Mapping)]
+    if not rows:
+        return [NO_WIPE_LINE]
+    lines = [
+        f"**{DESTRUCTIVE_HEADLINE}** on these nodes; the label "
+        "`allow-destructive-infra-change` and a second approval are required:",
+        "",
+        "| node | instance | generation | role | join server |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    lines.extend(_wipe_row(row) for row in rows)
+    return lines + _wipe_findings(plan)
+
+
+def _wipe_row(row: Mapping[str, Any]) -> str:
+    """Render one pending node as a escaped table row."""
+    keys = ("node", "instanceId", "generation", "role", "joinServer")
+    cells = (escape_markdown(row.get(key) or "-") for key in keys)
+    return "| " + " | ".join(cells) + " |"
+
+
+def _wipe_findings(plan: object) -> list[str]:
+    """Render the plan findings as escaped bullet lines."""
+    findings = plan.get("findings") if isinstance(plan, Mapping) else None
+    lines = []
+    for item in findings if isinstance(findings, list) else []:
+        if isinstance(item, Mapping):
+            text = (
+                f"{item.get('code')} {item.get('node') or '-'}: {item.get('message')}"
+            )
+            lines.append(f"- {escape_markdown(text)}")
+    return lines
+
+
 def summarize(
     preview: object,
     results: object,
     header: Mapping[str, str],
     secret_values: Iterable[str] = (),
+    wipe_plan: object = None,
 ) -> str:
     """Return the redacted Markdown PR comment for one preview."""
     head = {key: escape_markdown(value) for key, value in header.items()}
@@ -920,6 +966,7 @@ def summarize(
             import_id or "-",
         )
         lines.append("| " + " | ".join(escape_markdown(c) for c in cells) + " |")
+    lines.extend(["", *_wipe_lines(wipe_plan)])
     lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
@@ -1096,6 +1143,7 @@ def _build_parser() -> argparse.ArgumentParser:
     summary = commands.add_parser("summarize", help="render the PR comment")
     summary.add_argument("--preview", type=Path, required=True)
     summary.add_argument("--results", type=Path)
+    summary.add_argument("--reinstall-plan", type=Path)
     summary.add_argument("--output", type=Path, required=True)
     for key in ("environment", "action", "stack", "head-sha", "backend"):
         summary.add_argument(f"--{key}", required=True)
@@ -1201,7 +1249,12 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
         "head_sha": args.head_sha,
         "backend": args.backend,
     }
-    text = summarize(guard.read_json(args.preview), results, header, context.hidden)
+    wipe_plan = (
+        None if args.reinstall_plan is None else guard.read_json(args.reinstall_plan)
+    )
+    text = summarize(
+        guard.read_json(args.preview), results, header, context.hidden, wipe_plan
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8")
     return EXIT_OK

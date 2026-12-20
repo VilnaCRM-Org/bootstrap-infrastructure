@@ -380,6 +380,7 @@ class NodeSpec:
     etcd_s3_bucket: str
     sealing_fingerprint: str   # 64 lowercase hex
     repo_url: str              # https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    repo_revision: str         # 40 lowercase hex commit of main; first boot fetches exactly this commit
 
 @dataclass(frozen=True)
 class BootstrapUrls:

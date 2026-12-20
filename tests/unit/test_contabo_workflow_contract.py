@@ -38,7 +38,7 @@ PINNED_ACTIONS = {
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
 }
-CREDENTIALED_JOBS = {"preview-run", "apply-plan", "apply-run"}
+CREDENTIALED_JOBS = {"preview-run", "apply-plan", "apply-run", "reinstall-run"}
 CREDENTIAL_FREE_JOBS = {"preview-check", "apply-guard"}
 SECRET_STEPS = {
     (
@@ -47,6 +47,29 @@ SECRET_STEPS = {
     ),
     ("apply-plan", "Log in, re-preview, check and save the plan with credentials"),
     ("apply-run", "Apply only the re-verified saved plan"),
+    (
+        "reinstall-run",
+        "Reinstall the approved pending node with the bootstrap secrets",
+    ),
+}
+REINSTALL_JOB = "reinstall-run"
+REINSTALL_STEP = "Reinstall the approved pending node with the bootstrap secrets"
+BOOTSTRAP_SECRETS = {
+    f"{name}": f"${{{{ secrets.{name} }}}}"
+    for name in (
+        "K3S_CLUSTER_TOKEN",
+        "K3S_ETCD_S3_ACCESS_KEY_ID",
+        "K3S_ETCD_S3_SECRET_ACCESS_KEY",
+        "K3S_SEALING_CERT_PEM",
+        "K3S_SEALING_KEY_PEM",
+        "ARGOCD_GITHUB_APP_ID",
+        "ARGOCD_GITHUB_APP_INSTALLATION_ID",
+        "ARGOCD_GITHUB_APP_PRIVATE_KEY",
+        "CONTABO_WG_PRIVATE_KEY_MAIN_1",
+        "CONTABO_WG_PRIVATE_KEY_MAIN_2",
+        "CONTABO_WG_PRIVATE_KEY_MAIN_3",
+        "CONTABO_WG_PRIVATE_KEY_REHEARSAL_1",
+    )
 }
 CONTABO_SECRETS = {
     "CNTB_OAUTH2_CLIENT_ID": "${{ secrets.CONTABO_CLIENT_ID }}",
@@ -349,6 +372,14 @@ def test_pulumi_secrets_appear_only_on_named_steps() -> None:
         assert len(matches) == 1, (job, name)
         step = matches[0]
         assert set(step) <= {"name", "id", "env", "run"}
+        if job == REINSTALL_JOB:
+            # The reinstall step never needs the Pulumi passphrase.
+            for key, value in {**CONTABO_SECRETS, **BOOTSTRAP_SECRETS}.items():
+                assert step["env"][key] == value
+            for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+                assert step["env"][key] == R2_SECRETS[key]
+            assert "PULUMI_CONFIG_PASSPHRASE" not in step["env"]
+            continue
         for key, value in {**CONTABO_SECRETS, **R2_SECRETS}.items():
             assert step["env"][key] == value
 
@@ -387,6 +418,11 @@ def test_pulumi_permissions_are_least_privilege() -> None:
         "actions": "read",
         "pull-requests": "read",
     }
+    assert PULUMI_JOBS[REINSTALL_JOB]["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "pull-requests": "read",
+    }
     assert PULUMI_JOBS["report"]["permissions"] == {
         "actions": "read",
         "issues": "write",
@@ -420,6 +456,7 @@ def test_pulumi_every_job_has_exactly_one_checkout_pinned_to_github_sha() -> Non
         "apply-plan",
         "apply-guard",
         "apply-run",
+        "reinstall-run",
     ]
     for job in checkout_jobs:
         checkouts = [
@@ -613,6 +650,8 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/preview.redacted.json",
             f"{temp}/preview.redacted.json.sha256",
             f"{temp}/backend.txt",
+            f"{temp}/reinstall-plan.json",
+            f"{temp}/reinstall-plan.json.sha256",
         },
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/preview.redacted.json",
@@ -620,12 +659,14 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/plan.json.gpg",
             f"{temp}/plan.json.gpg.sha256",
             f"{temp}/encryptionsalt.yaml",
+            f"{temp}/reinstall-plan.json",
+            f"{temp}/reinstall-plan.json.sha256",
         },
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/summary/summary.md"
         },
     }
-    assert PULUMI_TEXT.count("instances.json") == 6  # written and read, never uploaded
+    assert PULUMI_TEXT.count("instances.json") == 8  # written and read, never uploaded
 
 
 @pytest.mark.parametrize("job", ["preview-run", "apply-plan"])
@@ -794,7 +835,9 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
         "${{ steps.backend.outputs.backend_url }}"
     )
     calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", PULUMI_TEXT)
-    assert len(calls) == 3  # preview-run, apply-plan and the apply-run recheck
+    assert (
+        len(calls) == 4
+    )  # preview-run, apply-plan, apply-run and reinstall-run rechecks
     assert "vars.PULUMI_BACKEND_URL" not in PULUMI_TEXT
     assert (
         PULUMI_JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"]
@@ -806,7 +849,7 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
     assert (
         PULUMI_JOBS["apply-run"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
     )
-    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 3
+    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 4
 
 
 def test_pulumi_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
@@ -981,3 +1024,194 @@ def test_apply_reuses_the_salt_the_saved_plan_was_encrypted_with() -> None:
     reuse = PULUMI_TEXT.index("grep -E '^encryptionsalt: v1:")
     apply = PULUMI_TEXT.index('--yes --plan "${out}/plan.json"')
     assert record < reuse < apply
+
+
+# ----------------------------------------------------- issue 389: node reinstall
+
+RERUN = (
+    "(github.event_name != 'workflow_dispatch' || "
+    "github.triggering_actor == github.actor)"
+)
+BOOTSTRAP_PREFIXES = ("K3S_", "ARGOCD_", "CONTABO_WG_")
+
+
+def _reinstall_step(name_part: str) -> dict[str, Any]:
+    """Return the one reinstall-run step whose name contains a fragment."""
+    matches = [
+        s for s in _steps(PULUMI_JOBS, REINSTALL_JOB) if name_part in s.get("name", "")
+    ]
+    assert len(matches) == 1, name_part
+    return matches[0]
+
+
+def test_bootstrap_secrets_appear_only_on_the_reinstall_apply_step() -> None:
+    """C2: K3S_*, ARGOCD_* and CONTABO_WG_* are mapped on exactly one step."""
+    owners = {
+        (job, step.get("name"))
+        for job, step in _all_steps(PULUMI_JOBS)
+        if any(
+            f"secrets.{prefix}" in yaml.safe_dump(step) for prefix in BOOTSTRAP_PREFIXES
+        )
+    }
+    assert owners == {(REINSTALL_JOB, REINSTALL_STEP)}
+    assert len(
+        re.findall(r"secrets\.(?:K3S_|ARGOCD_|CONTABO_WG_)", PULUMI_TEXT)
+    ) == len(BOOTSTRAP_SECRETS)
+    assert not any(
+        step.get("name") != REINSTALL_STEP and "K3S_" in yaml.safe_dump(step.get("env"))
+        for _job, step in _all_steps(PULUMI_JOBS)
+    )
+
+
+def test_reinstall_run_is_environment_gated_serial_and_runs_after_apply() -> None:
+    """C5: second approval, no cancel, only after apply-run succeeded."""
+    job = PULUMI_JOBS[REINSTALL_JOB]
+    assert job["environment"] == "contabo-${{ needs.verify.outputs.environment }}"
+    assert job["concurrency"] == {"group": "contabo-apply", "cancel-in-progress": False}
+    assert job["needs"] == ["verify", "apply-plan", "apply-guard", "apply-run"]
+    assert "needs.apply-run.result == 'success'" in job["if"]
+    assert "needs.apply-plan.outputs.reinstall_pending == 'true'" in job["if"]
+    assert RERUN in job["if"]
+    assert "always()" not in job["if"]
+    assert PULUMI_JOBS["apply-plan"]["outputs"]["reinstall_pending"] == (
+        "${{ steps.summary.outputs.reinstall_pending }}"
+    )
+    assert isinstance(job["timeout-minutes"], int)
+    assert "GH_TOKEN" not in job.get("env", {})
+    first = _steps(PULUMI_JOBS, REINSTALL_JOB)[0]
+    assert first["name"] == "Verify environment protection without secrets"
+    assert 'all(. == "Kravalg" or . == "dmytrocraft")' in first["run"]
+
+
+def test_reinstall_run_rechecks_pr_and_label_before_any_secret() -> None:
+    """C3: verify-dispatch and the label are re-read before the secret step."""
+    steps = _steps(PULUMI_JOBS, REINSTALL_JOB)
+    recheck = _reinstall_step("destructive acknowledgement label")
+    assert steps.index(recheck) < _index(PULUMI_JOBS, REINSTALL_JOB, _uses_secrets)
+    assert "scripts/contabo_stack.py verify-dispatch" in recheck["run"]
+    assert "grep -qx 'authorized=true'" in recheck["run"]
+    assert "[.labels[]?.name] | index($label)" in recheck["run"]
+    assert recheck["env"]["ACK_LABEL"] == "allow-destructive-infra-change"
+    assert "secrets." not in yaml.safe_dump(recheck)
+    apply_step = _reinstall_step("Reinstall the approved pending node")
+    assert apply_step["env"]["DESTRUCTIVE_ACK"] == (
+        "${{ steps.recheck.outputs.destructive_ack }}"
+    )
+    assert '--destructive-ack "${DESTRUCTIVE_ACK}"' in apply_step["run"]
+    assert "GH_TOKEN" not in apply_step["env"]
+    assert "contabo_reinstall.py apply" in apply_step["run"]
+    assert '--approved-plan "${out}/reinstall-plan.json"' in apply_step["run"]
+
+
+def test_reinstall_run_resolves_the_main_revision_without_credentials() -> None:
+    """The first boot checkout revision is a validated 40-hex main commit."""
+    step = _reinstall_step("Resolve the current main commit")
+    assert step["id"] == "revision"
+    assert "secrets." not in yaml.safe_dump(step)
+    assert "env" not in step
+    run = step["run"]
+    assert (
+        "git ls-remote \\\n  https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
+        " \\\n  refs/heads/main" in run
+    )
+    assert "[0-9a-f]{40}" in run
+    assert "exit 1" in run
+    assert "${{" not in run
+    apply_step = _reinstall_step("Reinstall the approved pending node")
+    assert apply_step["env"]["REPO_REVISION"] == (
+        "${{ steps.revision.outputs.repo_revision }}"
+    )
+    assert '--repo-revision "${REPO_REVISION}"' in apply_step["run"]
+    steps = _steps(PULUMI_JOBS, REINSTALL_JOB)
+    assert steps.index(step) < steps.index(apply_step)
+
+
+def test_reinstall_run_maps_the_github_token_only_on_credential_free_steps() -> None:
+    """The helper never sees GH_TOKEN; the plan hash is verified before it runs."""
+    steps = _steps(PULUMI_JOBS, REINSTALL_JOB)
+    for step in steps:
+        if "GH_TOKEN" in step.get("env", {}):
+            assert "secrets." not in yaml.safe_dump(step)
+    download = _reinstall_step("Download the approved reinstall plan")
+    assert '"${actual}" != "${REINSTALL_PLAN_SHA256}"' in download["run"]
+    assert PULUMI_JOBS[REINSTALL_JOB]["env"]["REINSTALL_PLAN_SHA256"] == (
+        "${{ needs.apply-guard.outputs.reinstall_plan_sha256 }}"
+    )
+    apply_step = _reinstall_step("Reinstall the approved pending node")
+    assert steps.index(download) < steps.index(apply_step)
+    assert "pulumi" not in apply_step["run"]
+
+
+def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
+    """C1: preview-run and apply-plan plan; apply-guard compares the hashes."""
+    for job in ("preview-run", "apply-plan"):
+        run = _secret_step(job)["run"]
+        fetch = run.index("scripts/contabo_reinstall.py fetch")
+        plan = run.index("scripts/contabo_reinstall.py plan")
+        assert fetch < plan
+        assert "--destructive-ack" in run
+        assert "reinstall-plan.json.sha256" in run
+        assert "contabo_reinstall.py apply" not in run
+    assert PULUMI_JOBS["verify"]["outputs"]["destructive_ack"] == (
+        "${{ steps.verify.outputs.destructive_ack }}"
+    )
+    assert PULUMI_JOBS["preview-run"]["env"]["DESTRUCTIVE_ACK"] == (
+        "${{ needs.verify.outputs.destructive_ack }}"
+    )
+    ack = next(s for s in _steps(PULUMI_JOBS, "apply-plan") if s.get("id") == "ack")
+    assert "secrets." not in yaml.safe_dump(ack)
+    assert _secret_step("apply-plan")["env"]["DESTRUCTIVE_ACK"] == (
+        "${{ steps.ack.outputs.destructive_ack }}"
+    )
+    guard_steps = _steps(PULUMI_JOBS, "apply-guard")
+    compare = next(s for s in guard_steps if s.get("id") == "reinstall")
+    assert PULUMI_JOBS["apply-guard"]["env"]["PREVIEW_REINSTALL_SHA256"] == (
+        "${{ needs.preview-check.outputs.reinstall_plan_sha256 }}"
+    )
+    assert '"${applied}" != "${PREVIEW_REINSTALL_SHA256}"' in compare["run"]
+    assert "exit 1" in compare["run"]
+    assert PULUMI_JOBS["apply-guard"]["outputs"]["reinstall_plan_sha256"] == (
+        "${{ steps.reinstall.outputs.reinstall_plan_sha256 }}"
+    )
+    summary = next(
+        s for s in _steps(PULUMI_JOBS, "apply-plan") if s.get("id") == "summary"
+    )
+    assert "--reinstall-plan" in summary["run"]
+    analyse = next(
+        s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "analyse"
+    )
+    assert "--reinstall-plan" in analyse["run"]
+
+
+def test_apply_report_includes_the_reinstall_result() -> None:
+    """The apply comment names the reinstall-run result."""
+    job = PULUMI_JOBS["apply-report"]
+    assert "reinstall-run" in job["needs"]
+    step = _steps(PULUMI_JOBS, "apply-report")[0]
+    assert step["env"]["REINSTALL_RESULT"] == "${{ needs.reinstall-run.result }}"
+    assert "reinstall=${REINSTALL_RESULT}" in step["run"]
+
+
+def test_repo_revision_is_logged_and_reported() -> None:
+    """The resolved main revision is a job output, logged and in the comment."""
+    assert PULUMI_JOBS[REINSTALL_JOB]["outputs"]["repo_revision"] == (
+        "${{ steps.revision.outputs.repo_revision }}"
+    )
+    assert (
+        'echo "first boot checks out main at ${revision}"'
+        in (_reinstall_step("Resolve the current main commit")["run"])
+    )
+    step = _steps(PULUMI_JOBS, "apply-report")[0]
+    assert step["env"]["REPO_REVISION"] == (
+        "${{ needs.reinstall-run.outputs.repo_revision }}"
+    )
+    assert "revision=${REPO_REVISION:-none}" in step["run"]
+
+
+def test_preview_run_guards_the_plan_hash_and_stays_fail_closed_for_up() -> None:
+    """A plan refusal without output keeps its status; up still fails on it."""
+    run = _secret_step("preview-run")["run"]
+    guarded = run.index('if [ -f "${out}/reinstall-plan.json" ]')
+    assert guarded < run.index('sha256sum "${out}/reinstall-plan.json"')
+    assert run.index('"${ACTION}" = "up"') > guarded
+    assert 'exit "${reinstall_status}"' in run

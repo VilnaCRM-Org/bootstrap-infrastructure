@@ -1673,3 +1673,72 @@ def test_redact_step_passes_a_non_mapping_entry_through_the_scrubber() -> None:
     """The step scrubber stays total: a non-mapping entry is scrubbed, not trusted."""
     assert stack._redact_step("junk", ("junk",)) == "[redacted]"
     assert stack._redact_step("kept", ("junk",)) == "kept"
+
+
+# ------------------------------------------------------- wipe block (S1.8, B6)
+
+WIPE_PLAN = {
+    "schema": 1,
+    "stack": "main",
+    "pending": [
+        {
+            "node": "main-2",
+            "instanceId": "203859931",
+            "generation": 3,
+            "role": "join",
+            "joinServer": "10.89.0.1",
+        },
+        "junk",
+    ],
+    "findings": [
+        {"code": "RI011", "node": "", "message": "the label is absent"},
+        {"code": "RI006", "node": "main-2", "message": "x | <b>@team</b>"},
+        "junk",
+    ],
+}
+
+
+def test_summarize_shows_reinstall_none_without_a_plan() -> None:
+    """B6: no plan, an empty plan or a malformed plan render `Reinstall: none`."""
+    assert "\nReinstall: none\n" in stack.summarize(GOOD_PREVIEW, [], HEADER)
+    for plan in ({"pending": []}, {"pending": "main-1"}, {"pending": ["x"]}, [1]):
+        text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+        assert "Reinstall: none" in text
+        assert "DESTRUCTIVE" not in text
+
+
+def test_summarize_shows_the_destructive_block_for_pending_nodes() -> None:
+    """B6: each pending node is listed under the DESTRUCTIVE headline."""
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)
+    assert "DESTRUCTIVE: reinstall wipes the disk" in text
+    assert "| main-2 | 203859931 | 3 | join | 10.89.0.1 |" in text
+    assert "Reinstall: none" not in text
+    assert "- RI011 -: the label is absent" in text
+
+
+def test_summarize_wipe_block_escapes_untrusted_values() -> None:
+    """The plan derives from PR code; Markdown, HTML and mentions stay inert."""
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)
+    assert "<b>" not in text and "@team" not in text
+    assert "x &#124; &lt;b&gt;&#64;team&lt;/b&gt;" in text
+
+
+def test_summarize_wipe_block_without_findings_or_node_fields() -> None:
+    """A pending row with missing fields renders dashes; no findings are fine."""
+    plan = {"pending": [{"node": "rehearsal-1"}]}
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "| rehearsal-1 | - | - | - | - |" in text
+    plan = {"pending": [{"node": "a"}], "findings": "x"}
+    assert "DESTRUCTIVE" in stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+
+
+def test_main_summarize_reads_the_reinstall_plan(tmp_path: Path) -> None:
+    """The CLI takes the plan file through --reinstall-plan."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    plan = _write(tmp_path / "reinstall-plan.json", WIPE_PLAN)
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    assert stack.main([*argv, "--reinstall-plan", str(plan)], environ=FAKE_ENV) == 0
+    assert "DESTRUCTIVE: reinstall wipes the disk" in output.read_text("utf-8")
