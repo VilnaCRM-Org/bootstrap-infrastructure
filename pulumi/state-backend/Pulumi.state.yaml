@@ -11,4 +11,5 @@
 config:
   github:owner: VilnaCRM-Org
   contabo-state-backend:accountId: fb15399f7f93bedd6ccff4e5b0f27f43
-  contabo-state-backend:repositoryId: REPLACE_WITH_BOOTSTRAP_INFRASTRUCTURE_REPOSITORY_ID
+  contabo-state-backend:repositoryId: "1098568429"
+encryptionsalt: v1:kcKiDF20AlI=:v1:vrg7zHusKYfRZDy3:N7MouJhhvBpl2q1pi6H3DWWtptXheg==
