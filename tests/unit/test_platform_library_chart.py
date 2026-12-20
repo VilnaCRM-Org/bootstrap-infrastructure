@@ -268,7 +268,7 @@ def test_render_path_that_is_a_regular_file_is_exit_3_with_a_report(
     code, _ = run(repo, FakeRunner(), out)
     assert code == 3
     data = report_of(out)
-    assert data["exit_code"] == 3 and data["error"].startswith("cannot reset")
+    assert data["exit_code"] == 3 and "cannot reset" in data["error"]
 
 
 def test_reset_dir_refuses_paths_outside_the_output_directory(tmp_path: Path) -> None:
@@ -388,7 +388,8 @@ def test_usage_error_inside_a_step_still_writes_a_report(
     code, out = run(repo, FakeRunner())
     assert code == 2
     data = report_of(out)
-    assert data["error"] == "bad usage" and data["exit_code"] == 2
+    assert data["error"] == "LC001 platform/versions.yaml: bad usage"
+    assert data["exit_code"] == 2
 
 
 def test_tool_text_is_neutralised_against_workflow_commands(
@@ -415,8 +416,9 @@ def test_error_text_is_neutralised(
     monkeypatch.setattr(plc.pv, "install_tools", fail)
     code, out = run(repo, FakeRunner())
     assert code == 3
-    assert report_of(out)["error"] == ": :error::injected::warning::more"
-    assert capsys.readouterr().err == "error: : :error::injected::warning::more\n"
+    message = "LC001 platform/versions.yaml: ::error::injected::warning::more"
+    assert report_of(out)["error"] == message
+    assert capsys.readouterr().err == f"error: {message}\n"
 
 
 def test_lc003_library_lint_failure(
@@ -668,9 +670,10 @@ def test_tool_install_failure_exits_3_with_a_report(
     assert code == 3
     assert runner.calls == []
     data = report_of(out)
-    assert data["error"] == "helm: sha256 mismatch" and data["exit_code"] == 3
+    assert data["error"] == "LC001 platform/versions.yaml: helm: sha256 mismatch"
+    assert data["exit_code"] == 3
     assert data["checks"] == []
-    assert "error: helm: sha256 mismatch" in capsys.readouterr().err
+    assert "helm: sha256 mismatch" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -684,7 +687,12 @@ def test_runner_failures_exit_3(
     runner.when(helm("lint"), failure)
     code, out = run(repo, runner)
     assert code == 3
-    assert report_of(out)["error"].startswith(("helm timed out", "cannot run helm"))
+    assert report_of(out)["error"].startswith(
+        (
+            "LC003 charts/vilna-service: helm timed out",
+            "LC003 charts/vilna-service: cannot run helm",
+        )
+    )
 
 
 def test_staging_failure_exits_3(
@@ -769,3 +777,31 @@ def test_report_write_failure_exits_3(
     code, _ = run(repo, FakeRunner(), out)
     assert code == 3
     assert "cannot write" in capsys.readouterr().err
+
+
+def test_stale_work_and_render_are_removed_before_install(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed install must not leave the previous run's outputs behind."""
+    out = repo.parent / "out"
+    for name in ("work", "render"):
+        (out / name).mkdir(parents=True)
+        (out / name / "old.yaml").write_text("stale", encoding="utf-8")
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise pv.ToolError("download failed")
+
+    monkeypatch.setattr(plc.pv, "install_tools", fail)
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    assert not (out / "work").exists() and not (out / "render").exists()
+
+
+def test_output_directory_that_is_a_file_is_exit_3(
+    repo: Path, installs: list[tuple[Any, ...]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = repo.parent / "out"
+    out.write_text("not a directory", encoding="utf-8")
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    assert "cannot create output directory" in capsys.readouterr().err

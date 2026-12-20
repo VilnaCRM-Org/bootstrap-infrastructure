@@ -84,6 +84,15 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Independent QA at the same SHA (/tmp/claude-1000/s/014428635874/scratchpad/qa-3e180de): make start, test-library-chart (a4073a445140f14c12dd4b116b875536298ee8556ca2604cac1f1184ed63e6c0; report.json 688daa69fed8d0e916e340eba46bc83cb3e2e52037e9b6f3b8116faacaa5b0f1, LC001-LC009 all 0), test-unit (7eeab8aa977e1f2c8143e4eefd1ec79dbe814744082b00cda2320541ae31f886; 6804 passed, TOTAL 100%), test-quality (7d51b093de8a40322876a8697342d31b88b4bc14dd90d08d08c740fda3adfd25), test-platform-versions, test-repo-hygiene, test-dispatch-guards all exit 0; AC1 one ServiceAccount; AC2 8/8 fixtures exit 1 naming the key; helm unittest 21/21 (4226688e13addf42f13de70d644da75add082b93d8da1b77407a1c096ce84cbe); label key boundaries 253 dotted accepted, 254 and 64-character segment rejected; ci.txt 095f033d67030a0e941e4abafecfd3c8d662eb5f3a4e80383b3c863f559ca1a1.
 - Gate result: both reviews PASS at 3e180de; loop stopped after iteration 4 of 5. The commit that records this is docs-only (run-summary.md).
 
+### CodeRabbit review at 8bb2b93 (changes requested), fixed in the next commit
+- helm.sh/chart label truncated to 63 characters (trunc + trimSuffix), with a helm-unittest case.
+- A null `serviceAccount` falls back to the default (create true) instead of a nil-pointer render error.
+- ServiceAccount name/namespace and selector label values are quoted, so a name like `true` stays a string.
+- `run_ci` maps an output-directory creation failure to a tool error (exit 3) instead of a traceback.
+- Tool, usage and OS errors now carry the active check and its source path (for example `LC003 charts/vilna-service: helm timed out ...`), per S71-NFR7.
+- FR3 text distinguishes structured objects, constrained maps and the free-form `global`.
+- Architecture notes: stale `work/` and `render/` are removed before tool install, so a failed install cannot leave old outputs next to a new report; the helm-unittest binary is written before its `plugin.yaml`, so the new manifest only appears after the new binary.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit never produced a review: its fair-usage limit was reached on 2026-12-17 and two later `@coderabbitai full review` requests got no review. Recorded as an owner item; the independent Opus FR/NFR review and the code-review skill stand in as the review gate.
 - FRN-3 (T8 selectorLabels subset) is deferred to S7.2, accepted by the FR/NFR reviewer.

@@ -152,8 +152,8 @@ def _failure(rule: str, file: str, result: Any, prefix: str) -> list[Finding]:
     return [Finding(rule, file, f"{prefix}: {_first_line(result)}")]
 
 
-def _reset_dir(path: Path, out: Path) -> None:
-    """Recreate one output directory, refusing symlinks and escapes."""
+def _reset_dir(path: Path, out: Path, *, create: bool = True) -> None:
+    """Remove and (by default) recreate one output directory safely."""
     if path.is_symlink():
         raise pv.ToolError(f"{path} is a symlink; refusing to reset it")
     if not path.resolve().is_relative_to(out) or path.resolve() == out:
@@ -161,12 +161,15 @@ def _reset_dir(path: Path, out: Path) -> None:
     try:
         if path.exists():
             shutil.rmtree(path)
-        path.mkdir(parents=True)
+        if create:
+            path.mkdir(parents=True)
     except OSError as exc:
         raise pv.ToolError(f"cannot reset {path}: {exc}") from exc
 
 
 def _install(ctx: Context) -> list[Finding]:
+    for stale in (ctx.work, ctx.render):
+        _reset_dir(stale, ctx.out, create=False)
     _reset_dir(ctx.tools, ctx.out)
     _reset_dir(ctx.helm_home, ctx.out)
     pv.install_tools(ctx.root / pv.PINS_PATH, ctx.tools, ctx.deps)
@@ -321,17 +324,32 @@ def _validate_root(root: Path) -> None:
             raise pv.UsageError(f"{root} has no {relative}")
 
 
+CHECK_FILES = {
+    "LC001": pv.PINS_PATH,
+    "LC002": CONSUMER,
+    "LC003": LIBRARY,
+    "LC004": CONSUMER,
+    "LC005": f"{CONSUMER}/templates",
+    "LC006": f"{CONSUMER}/values/valid",
+    "LC007": DEFAULT_OUTPUT_DIR + "/render",
+    "LC008": f"{CONSUMER}/values/invalid",
+    "LC009": CONSUMER,
+}
+
+
 def _run_steps(ctx: Context, report: Report) -> None:
+    where = ""
     try:
         _validate_root(ctx.root)
         for code, step in STEPS:
+            where = f"{code} {CHECK_FILES[code]}: "
             report.add(code, step(ctx))
     except pv.ToolError as exc:
-        report.error = _safe(str(exc))
+        report.error = _safe(where + str(exc))
     except pv.UsageError as exc:
-        report.error, report.error_exit = _safe(str(exc)), 2
+        report.error, report.error_exit = _safe(where + str(exc)), 2
     except (OSError, ValueError, RecursionError) as exc:
-        report.error = _safe(f"{type(exc).__name__}: {exc}")
+        report.error = _safe(f"{where}{type(exc).__name__}: {exc}")
 
 
 def _validate_out(root: Path, out: Path) -> None:
@@ -350,7 +368,10 @@ def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
     ctx = Context(root, out, deps)
     report = Report()
     _run_steps(ctx, report)
-    ctx.out.mkdir(parents=True, exist_ok=True)
+    try:
+        ctx.out.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise pv.ToolError(f"cannot create output directory {ctx.out}: {exc}") from exc
     pv._write_file(ctx.out / "report.json", report.to_json().encode(), 0o644)
     for item in report.findings:
         print(item.render(), file=sys.stderr)

@@ -1,13 +1,14 @@
 {{- define "vilna-service.serviceaccount" -}}
-{{- if .v.serviceAccount.create -}}
+{{- $sa := .v.serviceAccount | default dict -}}
+{{- if dig "create" true $sa -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ include "vilna-service.name" . }}
-  namespace: {{ .root.Release.Namespace }}
+  name: {{ include "vilna-service.name" . | quote }}
+  namespace: {{ .root.Release.Namespace | quote }}
   labels:
     {{- include "vilna-service.labels" . | nindent 4 }}
-  {{- with .v.serviceAccount.annotations }}
+  {{- with $sa.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}

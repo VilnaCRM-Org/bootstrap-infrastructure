@@ -82,8 +82,8 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "https://github.com/helm-unittest/helm-unittest/releases/download/"
         "v{version}/helm-unittest-{arch}-{version}.tgz",
         (
-            ("plugin.yaml", "helm-plugins/unittest/plugin.yaml", 0o644),
             ("untt-{arch}", "helm-plugins/unittest/untt-{arch}", 0o755),
+            ("plugin.yaml", "helm-plugins/unittest/plugin.yaml", 0o644),
         ),
     ),
 }
