@@ -24,3 +24,27 @@ Updated: 2026-12-20 (Asia/Tbilisi). Branch feat/445-vilna-service-workload on or
   - tests/unit full with .coveragerc: 7459 passed, 3 skipped, 100% line and branch. ruff, xenon, lint-imports, ty, deptry, uv lock --check, yamllint, actionlint, hadolint, gitleaks: exit 0.
 - CI on the PR head is the runtime gate for the make targets.
 - PASSED.
+
+## Review (do-sdlc-review 1/5)
+- Round 1 at 1b6f32e: devops-sdlc:fr-nfr-reviewer (Opus) FAIL (P2 consumer `null` removed defaults; P3 ConfigMap keys unquoted; P3 evidence not at head; P4 admission-fixture check). devops-sdlc:security-reviewer (Opus) FAIL (F1 medium unquoted `whenUnsatisfiable`/ConfigMap keys with alias or `--skip-schema-validation` bypass; F2 identity-binding SA annotations; F3 removable memory limit; F4 CRD TypeError; F5 CRD provenance; two info notes documented). Qlty: `_strict` complexity, `\d`, file complexity.
+- Fixes in 92f26e3 (all of the above; CRD parsing moved to scripts/platform_library_chart_crd.py; admission-fixture check recorded as deferred in epics-stories.md).
+- 9d23a19: merged origin/main (#780) so the new Edge Spike check finds its files.
+- Round 2: claude-router:audit (Opus) REFUTED at 92f26e3 (P3 alias guard failed open with a stray top-level key; P4 no guard test; P4 docs required column; P4 HPA switch-over not documented; P4 NaN in CRD JSON). Fixed in c360ab6 (alias guard, aliased test consumer and LC010, docs, `allow_nan=False`).
+- Round 3: same auditor CONFIRMED at c360ab6; no consumer-only bypass (disabled dependency, `name:` rename, undeclared copy all fail or validate). Its two P4 notes applied in 552d5d8: the guard checks `.Subcharts` for `vilna-service`, so an alias or renamed library copy fails and other aliased dependencies still render (verified by hand with the auditor's charts).
+- PASSED at 552d5d8.
+
+## QA (do-sdlc-qa 1/5)
+devops-sdlc:qa-infrastructure-tester (Opus) at 552d5d86d35deec687315dbee53070e3aff3d477. Evidence: session scratchpad `qa/` (local; hashes below). Local Docker networking is broken, so inner commands ran instead of `make`.
+
+| check | command | exit | evidence sha256 | verdict |
+| --- | --- | --- | --- | --- |
+| library chart | `uv run python scripts/platform_library_chart.py ci --repo-root . --output-dir <qa>/lc` | 0 | report.json 0e76aa66876265320c370743ffc2c494864c6b9d033d206436e146b0c946aa1a (LC001-LC010 0 findings) | PASSED |
+| helm-unittest | `helm unittest .` on the staged consumer | 0 | 02-unittest.log cd46ea9a... (9 suites, 139 tests) | PASSED |
+| kubeconform | pinned `-strict` k8s 1.34.0 + Rollout CRD schema on 9 renders | 0 | 07-kubeconform.log 83fbd190... (39 valid, 0 invalid) | PASSED |
+| unit (library) | `uv run pytest tests/unit/test_platform_library_chart.py --cov-branch --cov-fail-under=100` | 0 | 08-pytest.log 68b58158... (103 passed, 100%) | PASSED |
+| unit (full) | `uv run pytest tests/unit --cov=./pulumi --cov=./scripts --cov-branch` at c360ab6 (552d5d8 changes only a Helm template) | 0 | 7827 passed, 3 skipped, TOTAL 100% line and branch | PASSED |
+| ruff, xenon, deptry | as in the Makefile quality target | 0 | 09-11 logs | PASSED |
+| protected files | `git diff --stat origin/main -- platform/versions.yaml scripts/platform_versions.py Makefile docker-compose.yml .github/workflows .qlty/qlty.toml` | 0 | empty | PASSED |
+
+Black-box: AC1 PASS (minimal: 4 kinds, replicas 2, PDB maxUnavailable 1, hostname spread DoNotSchedule, grace 45 > 10 + 20, canary maxUnavailable 0; test-replicas: 1). AC2 PASS (host, URL, exec, tcpSocket, unknown port, `//`, `..`, empty path each fail naming the cause). AC3 PASS (overrides: probe paths, exec preStop, Service ports 80 and 9000 plus metrics 9464, kubeconform-valid). Edges PASS (HPA on: 5 kinds, no spec.replicas; config: ConfigMap, envFrom, checksum; null defaults named; aliased consumer rejected).
+PR CI on the head is the remaining runtime gate; results are recorded under the final review gate.
