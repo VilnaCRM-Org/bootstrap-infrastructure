@@ -886,6 +886,8 @@ def test_missing_build_image_fields_fail_pv001(
         "Moby/BuildKit",
         "",
         "ghcr.io:\u0661\u0662/x",
+        "registry:123",
+        "localhost:5000",
     ],
 )
 def test_build_image_name_must_be_a_bare_repository(tmp_path: Path, image: str) -> None:
@@ -1155,3 +1157,10 @@ def test_pin_value_formats_images_and_scalars() -> None:
     assert pv._pin_value(data, ("build_images", "nope")) is None
     assert pv._pin_value(data, ("tools", "syft", "released")) is None
     assert pv._pin_value(None, ("tools",)) is None
+
+
+@pytest.mark.parametrize("tool", ["syft", "buildx"])
+def test_empty_publish_tool_mapping_fails_pv001(tmp_path: Path, tool: str) -> None:
+    data = publish_doc()
+    data["tools"][tool] = {}
+    assert "PV001" in rules_of(run_data(tmp_path, data))

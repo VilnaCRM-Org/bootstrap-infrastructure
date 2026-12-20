@@ -67,3 +67,14 @@ QA stage status: BLOCKED only on the AC1 live-GHCR case (external prerequisite: 
 | 3 | 40ef20a3b03780001cc9f2413afb9d3c8348981e | PASS: AC1 accepted on registry-substitution evidence (self-test run 50171126320 calls service-publish.yml with target local; (a) push by digest, (b) amd64+arm64 index, (c) SPDX SBOM + SLSA provenance per platform, (d) arm64-only failure pushes nothing, all proven; 32/32 checks). Literal GHCR main push: BLOCKED (external), follow-up S24.2 then S16.2, per coordinator decision. | PASS: 0 correctness findings, 1 nit (PV014 non-string message, skipped) | F4: run-summary lines 30, 57, 59 re-pointed to S24.2 then S16.2. Both reviews pass; loop stops. |
 
 AC1 on real GHCR stays open until the first real main push (S24.2, then S16.2). The PR body says "Refs #436", so the merge does not close #436.
+
+## CodeRabbit review (2026-12-20, head 6808057, CHANGES_REQUESTED)
+
+| Finding | Disposition |
+| --- | --- |
+| Organisation-owned fork could select GHCR on its own main push | Fixed: GHCR gate also requires `github.event.repository.fork == false` (empty fails closed); tests for `true` and empty. Docs and SP-FR5 updated. |
+| Repository names with `--` or `__` rejected (service-publish.yml:103) | Fixed: Docker component grammar `(\.|_|__|-+)`; positive tests for `service--api`, `service__api`; `a___b`, `a_`, `_a` still rejected. SP-FR2 updated. |
+| `_IMAGE_REPOSITORY` accepted `registry:123` (platform_versions.py:62) | Fixed: a port is allowed only when a repository path follows; tests for `registry:123` and `localhost:5000`. |
+| Empty `syft: {}` / `buildx: {}` skipped field checks (platform_versions.py:469) | Fixed: every present mapping is key-checked, including an empty one; tests for both tools. |
+
+Choice recorded (owner directive: take the recommended option): all four findings accepted as valid and fixed in code; no scope change.

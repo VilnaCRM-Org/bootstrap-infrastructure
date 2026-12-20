@@ -74,6 +74,7 @@ jobs:
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
           OWNER: ${{ github.repository_owner }}
+          FORK: ${{ github.event.repository.fork }}
         run: |
           set -euo pipefail
           fail() {
@@ -100,9 +101,9 @@ jobs:
           owner="${OWNER,,}"
           name="${REPOSITORY#*/}"
           name="${name,,}"
-          [[ "$name" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]] || fail "repository name is not a valid image name"
+          [[ "$name" =~ ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$ ]] || fail "repository name is not a valid image name"
           target=local
-          if [[ "$INPUT_TARGET" == ghcr && "$EVENT_NAME" == push && "$REF" == refs/heads/main && "$owner" == vilnacrm-org ]]; then
+          if [[ "$INPUT_TARGET" == ghcr && "$EVENT_NAME" == push && "$REF" == refs/heads/main && "$owner" == vilnacrm-org && "$FORK" == false ]]; then
             target=ghcr
           fi
           if [[ "$INPUT_EXPECT_FAILURE" == true && "$INPUT_TARGET" != local ]]; then

@@ -95,7 +95,9 @@ The effective target is `ghcr` only when all of these hold; otherwise it is `loc
 
 - the input `target` is `ghcr`,
 - the event is `push` and the ref is `refs/heads/main`,
-- the lowercased repository owner is `vilnacrm-org`.
+- the lowercased repository owner is `vilnacrm-org`,
+- the calling repository is not a fork (`github.event.repository.fork` is `false`;
+  an organisation-owned fork stays local).
 
 Pull requests, manual runs, tags, other branches and forks therefore never log in to
 or push to GHCR. The `local` target pushes to a pinned `registry` container on

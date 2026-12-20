@@ -119,6 +119,7 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
         "REF": "${{ github.ref }}",
         "REPOSITORY": "${{ github.repository }}",
         "OWNER": "${{ github.repository_owner }}",
+        "FORK": "${{ github.event.repository.fork }}",
     }
     for item in publish_steps():
         if item.get("name") != "Resolve and validate inputs":
@@ -128,7 +129,8 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
 def test_ghcr_gate_lives_only_in_the_resolve_step_with_the_owner_condition() -> None:
     gate = (
         '[[ "$INPUT_TARGET" == ghcr && "$EVENT_NAME" == push '
-        '&& "$REF" == refs/heads/main && "$owner" == vilnacrm-org ]]'
+        '&& "$REF" == refs/heads/main && "$owner" == vilnacrm-org '
+        '&& "$FORK" == false ]]'
     )
     assert gate in step("Resolve and validate inputs")["run"]
     assert 'owner="${OWNER,,}"' in step("Resolve and validate inputs")["run"]
@@ -154,7 +156,7 @@ def test_resolve_step_validates_paths_target_and_names() -> None:
         "^[A-Za-z0-9._/-]+$",
         '[[ "$value" != /* ]]',
         '[[ "/$value/" != *"/../"* ]]',
-        "^[a-z0-9]+([._-][a-z0-9]+)*$",
+        "^[a-z0-9]+((\\.|_|__|-+)[a-z0-9]+)*$",
         "ghcr | local",
         "true | false",
         "registry=ghcr.io/vilnacrm-org",
@@ -379,6 +381,7 @@ def run_resolve(tmp_path: Path, **overrides: str) -> tuple[int, dict[str, str]]:
         "REF": "refs/heads/main",
         "REPOSITORY": "VilnaCRM-Org/Website",
         "OWNER": "VilnaCRM-Org",
+        "FORK": "false",
         **overrides,
     }
     output = tmp_path / "output"
@@ -421,6 +424,8 @@ def test_main_push_of_the_organisation_targets_ghcr(tmp_path: Path) -> None:
         {"REF": "refs/pull/7/merge", "EVENT_NAME": "pull_request"},
         {"OWNER": "someone-else", "REPOSITORY": "someone-else/Website"},
         {"INPUT_TARGET": "local"},
+        {"FORK": "true"},
+        {"FORK": ""},
     ],
 )
 def test_everything_but_a_main_push_of_the_organisation_stays_local(
@@ -431,6 +436,21 @@ def test_everything_but_a_main_push_of_the_organisation_stays_local(
     assert out["target"] == "local"
     assert out["registry"] == "localhost:5000/vilnacrm-org"
     assert out["image"].startswith("localhost:5000/vilnacrm-org/")
+
+
+@pytest.mark.parametrize(
+    ("repository", "image"),
+    [
+        ("VilnaCRM-Org/service--api", "ghcr.io/vilnacrm-org/service--api"),
+        ("VilnaCRM-Org/service__api", "ghcr.io/vilnacrm-org/service__api"),
+        ("VilnaCRM-Org/a.b_c-d", "ghcr.io/vilnacrm-org/a.b_c-d"),
+    ],
+)
+def test_docker_separator_grammar_is_accepted(
+    tmp_path: Path, repository: str, image: str
+) -> None:
+    code, out = run_resolve(tmp_path, REPOSITORY=repository)
+    assert code == 0 and out["image"] == image
 
 
 def test_owner_comparison_is_case_insensitive(tmp_path: Path) -> None:
@@ -466,6 +486,9 @@ def test_owner_comparison_is_case_insensitive(tmp_path: Path) -> None:
         {"INPUT_EXPECT_FAILURE": "true", "INPUT_TARGET": "ghcr"},
         {"REPOSITORY": "VilnaCRM-Org/-bad"},
         {"REPOSITORY": "VilnaCRM-Org/a..b"},
+        {"REPOSITORY": "VilnaCRM-Org/a___b"},
+        {"REPOSITORY": "VilnaCRM-Org/a_"},
+        {"REPOSITORY": "VilnaCRM-Org/_a"},
         {"REPOSITORY": "VilnaCRM-Org/bad name"},
     ],
 )

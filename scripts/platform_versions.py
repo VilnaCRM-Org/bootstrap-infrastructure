@@ -58,7 +58,8 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _ADDON_KEY = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
 _IMAGE_REPOSITORY = re.compile(
-    r"[a-z0-9][a-z0-9._-]*(:\d+)?(/[a-z0-9][a-z0-9._-]*)*", re.ASCII
+    r"[a-z0-9][a-z0-9._-]*(:\d+/[a-z0-9][a-z0-9._-]*)?(/[a-z0-9][a-z0-9._-]*)*",
+    re.ASCII,
 )
 _SCHEMA_LOCATION = re.compile(
     r"https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/"
@@ -472,7 +473,7 @@ def _check_tools(ctx: Context, tools: Any, base: Any = None) -> list[Finding]:
             **_SCHEMA_TOOL,
             **(_SCHEMA_KUBECONFORM if name == "kubeconform" else {}),
         }
-        if tool:
+        if isinstance(present.get(name), dict):
             findings.extend(_check_keys(ctx, path, tool, schema, {}))
         findings.extend(_tool_findings(ctx, name, tool))
         findings.extend(_check_dates(ctx, path, tool))
