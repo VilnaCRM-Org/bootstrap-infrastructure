@@ -771,7 +771,8 @@ def test_daemon_exits_during_start(k3d: Harness, capsys: Any) -> None:
     k3d.process.poll_result = 1
     assert k3d.run() == 3
     assert "git daemon exited" in capsys.readouterr().err
-    assert k3d.process.terminated
+    # The daemon was reaped by poll(): its pid may be reused, so it is not signalled.
+    assert not k3d.process.terminated
 
 
 def test_daemon_never_listens(k3d: Harness, capsys: Any) -> None:
@@ -787,7 +788,8 @@ def test_daemon_dead_after_port_opens(k3d: Harness, capsys: Any) -> None:
     assert k3d.run() == 3
     assert "another process owns the port" in capsys.readouterr().err
     assert k3d.fake.ran("git ls-remote") == 0
-    assert_cleaned(k3d)
+    assert k3d.fake.ran("cluster delete ptree-test") == 1
+    assert not k3d.process.terminated and not k3d.work.exists()
 
 
 def test_daemon_serves_a_different_snapshot(k3d: Harness, capsys: Any) -> None:
@@ -1217,6 +1219,13 @@ def test_stop_tolerates_a_vanished_process_group() -> None:
 
     pt._stop(process, gone)
     assert seen == [signal.SIGTERM]
+
+
+def test_stop_skips_a_reaped_daemon() -> None:
+    process = FakeProcess(poll_result=1)
+    seen: list[int] = []
+    pt._stop(process, lambda pid, signum: seen.append(signum))
+    assert seen == []
 
 
 def alive(pid: int) -> bool:

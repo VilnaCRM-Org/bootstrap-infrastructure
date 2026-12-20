@@ -1373,8 +1373,12 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def _signal_group(pid: int, signum: int) -> None:
-    """Signal the whole process group of ``pid`` (the daemon forks per connection)."""
-    os.killpg(os.getpgid(pid), signum)
+    """Signal the process group led by ``pid`` (the daemon forks per connection).
+
+    The daemon starts a new session, so its group id is its own pid; the pid is
+    used directly instead of looking up the group of a pid that may be reused.
+    """
+    os.killpg(pid, signum)
 
 
 def _run_name() -> str:
@@ -1947,7 +1951,13 @@ def _dump_diagnostics(cfg: E2EConfig, state: E2EState) -> None:
 
 
 def _stop(process: Any, signal_group: Callable[[int, int], None]) -> None:
-    """Terminate the daemon's whole process group, then kill it after 10 seconds."""
+    """Terminate the daemon's whole process group, then kill it after 10 seconds.
+
+    A daemon that already exited (and was reaped by ``poll``) is not signalled:
+    its pid may belong to another process by now.
+    """
+    if process.poll() is not None:
+        return
 
     def send(signum: int) -> None:
         try:
