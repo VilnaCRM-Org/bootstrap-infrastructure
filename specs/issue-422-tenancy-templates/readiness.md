@@ -62,10 +62,21 @@ Every requirement has a positive and a negative or boundary case. Every live neg
 | same | traceability matrix | S6.5 added to the FR-29 and NFR-13 rows |
 | same | S7.3 | Pod labels only on our clusters; chart-owned policies and namespace objects behind an off-by-default switch |
 | same | S8.1 | Projects `<service>` and `<service>-test`; second Application in `<ns>-kafka` for Kafka provisioning |
+| same | S5.3 | Amended by S4.4 (#422), 2026-12-20: Deny-mode `vilna-kafka-tenant` in `kafka`/`kafka-test` (names from the tracking annotation, no `kafka-grants` write, fixed `serviceAccountName`, own Secret/ConfigMap references only); lifting the TN001 `kafka: true` block depends on it; Traces + NFR-13 |
+| same | S6.5 | Amended by S4.4 (#422), 2026-12-20: sibling Deny policy `vilna-tenancy-externalips` (no `spec.externalIPs` in service namespaces) |
+| same | S1.8 | Amended by S4.4 (#422), 2026-12-20: fill `cluster.nodeCidrs` with node `/32`s (and any VPC CIDR) before an external-class tenant runs; Traces + FR-29, NFR-13 |
+| same | S8.1 Depends on | + S1.8 for external-class tenants, + S5.3 for `kafka: true` tenants |
+| same | S38.5 | Amended by S4.4 (#422), 2026-12-20: storage, ephemeral-storage and object-count quota |
+| same | traceability matrix | FR-29 row + S1.8; NFR-13 row + S1.8, S5.3 |
 | `specs/issue-307-k8s-native-platform/prd.md` | FR-29 row | Project split rationale (kind lists are project-wide) and the S6.5 runtime control |
 
 ## Open risks accepted
 
+- Kafka tenants (Amended by S4.4 (#422), 2026-12-20): blocked in the real catalog (TN001) until S5.3 `vilna-kafka-tenant` enforces in Deny mode; only fixture tenants exercise the kafka projects.
+- `spec.externalIPs` (CVE-2020-8554): closed by the S6.5 Deny policy `vilna-tenancy-externalips`, with the same residual window as `vilna-tenancy-rbac` (until S6.5 ships, before S8.1's first service).
+- Node public IPs: `cluster.nodeCidrs` stays empty until S1.8; no external-class tenant may run on real nodes before then. `100.64.0.0/10` is now excluded as well.
+- Storage, ephemeral storage and object-count quotas are handed to S38.5.
+- NFR-13 provider-API clause is partial: external-class pods can reach provider APIs on 443 (owner: S38.3 / FQDN-egress decision; risk owner @Kravalg).
 - Runtime RBAC escalation: service projects may write Roles and RoleBindings. The control is the S6.5 ValidatingAdmissionPolicy `vilna-tenancy-rbac` (allow-list: RoleBindings only to namespaced Roles or ClusterRole `view`; Roles with no write verb on `networkpolicies`, `resourcequotas`, `limitranges`, `roles`, `rolebindings` and no wildcard resources or apiGroups), enforced in Deny mode from the day S6.5 ships. S8.1 now depends on S6.5. Residual window: until S6.5 ships, which is before S8.1 deploys the first service, so no service workload exists during the window. This story blocks the Argo CD path only.
 - kind runs no live NetworkPolicy probes. The AC names k3d with kube-router; kindnet enforcement in kind 0.33 is not verified here.
 - The external class cannot block provider APIs by name; it is label-gated and allow-listed per tenant.
@@ -84,6 +95,8 @@ Every requirement has a positive and a negative or boundary case. Every live neg
   4. Medium, name collisions: TN001 reserves `addon-*`, `platform-*` and every platform, system and add-on namespace name; PT008 applies root and add-on rules before the tenant exemption; T14 and T25 gain the cases.
   - Non-blocking: `ingress-gateway-control` selecting on `vilna.io` namespace labels is explained (only `platform-tenancy` writes Namespace); helper subprocesses use `sys.executable`, not `uv run`.
   - Gate round 2 (finding 1 wording): the S6.5 AC is now an allow-list (RoleBinding → namespaced Role or ClusterRole `view` only; Role rejected for write verbs on `networkpolicies`, `resourcequotas`, `limitranges`, `roles`, `rolebindings` or wildcard resources/apiGroups); `vilna-tenancy-rbac` enforces Deny from day one; S8.1 depends on S6.5; residual window stated in FR-29 and here; S6.5 Traces gain FR-29, NFR-13; matrix rows FR-29 and NFR-13 gain S6.5.
+
+  - Review round 1 (SEC-1, SEC-2, SEC-3, SEC-4, SEC-6, FRN-2, FRN-3, FRN-6): S5.3 Kafka Deny policy and TN001 `kafka: true` block; S6.5 `vilna-tenancy-externalips`; S1.8 `nodeCidrs` AC, S8.1 dependency, `100.64.0.0/10` excluded; NFR-13 provider-API clause marked partial with owner; S38.5 storage/object-count note; architecture risk rows; `unpaired()` control wording for `gw-t:8081`; new cases T22c, T33-T39 (render flags and TN002 template-construct ban, live `status.resources` comparison, CreateNamespace relabel, kafka block, non-top-level entries, reserved k3s names, `netpol.txt` header and kind skip line); traceability rows in `epics.md` kept consistent.
 
 ## Verdict
 

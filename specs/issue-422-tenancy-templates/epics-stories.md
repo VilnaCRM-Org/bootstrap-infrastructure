@@ -30,7 +30,7 @@ Acceptance:
 
 - `make test-platform-tree` passes with 100% coverage of `scripts/platform_tree.py` and `scripts/platform_tenancy.py`.
 - `make test-platform-tenancy` passes on the repository and with the fixture catalog (T1, T12).
-- Every fail fixture yields exactly its TN or PT rule and exit 1 (T14-T17, T25, T26); `projects --write` is idempotent (T30).
+- Every fail fixture yields exactly its TN or PT rule and exit 1 (T14-T17, T25, T26, T34, T36-T38, static part of T22c); `projects --write` is idempotent (T30); the helm argv uses the fixed R13 flags (T34); the `netpol.txt` header and kind form are unit-tested (T39).
 - `make test-maintainability`, `make test-dependency-hygiene` and `make test-repo-hygiene` pass.
 
 ## Story C: probe image pin (R15, N4) - 0.25 day
@@ -56,8 +56,8 @@ Snapshot order (fixed, T31): `copytree` of `platform/`, the S4.2 fixture sources
 Acceptance:
 
 - `tests/unit/test_platform_tree_cluster.py` asserts the snapshot order and that the tenancy fixture sources exist in the snapshot (T31).
-- `make test-platform-cluster CLUSTER=k3d` passes locally and in CI: every T2-T11 probe line shows `expected == got`, T13 and T18-T24 pass, T27 and T28 pass, and the run takes under 15 minutes.
-- `make test-platform-cluster CLUSTER=kind` passes: T13, T18-T24, T27, T28, and the printed netpol skip line.
+- `make test-platform-cluster CLUSTER=k3d` passes locally and in CI: every T2-T11 probe line shows `expected == got`, T13, T18-T24, T22c (live part), T33 and T35 pass, T27 and T28 pass, `netpol.txt` carries the T39 header, and the run takes under 15 minutes.
+- `make test-platform-cluster CLUSTER=kind` passes: T13, T18-T24, T22c, T33, T35, T27, T28, and the printed netpol skip line, also written to `netpol.txt` under the T39 header.
 - After each run, `docker network ls`, `docker ps -a` and `k3d cluster list` / `kind get clusters` show nothing from the run.
 
 ## Story E: cross-story amendments (planning; done 2026-12-20)
