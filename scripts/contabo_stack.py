@@ -902,13 +902,15 @@ DURABLE_BACKEND = "durable"
 def _wipe_lines(plan: object) -> list[str]:
     """Render the pending-wipe block of ``reinstall-plan.json``, every value escaped.
 
-    A missing, unreadable or empty plan renders ``Reinstall: none``; a plan that
-    names pending nodes renders the DESTRUCTIVE block and its findings.
+    A missing, unreadable or empty plan renders ``Reinstall: none`` (``summarize``
+    renders the unavailable line instead when the durable backend has no plan);
+    findings of a plan without pending nodes follow that line; a plan that names
+    pending nodes renders the DESTRUCTIVE block and its findings.
     """
     pending = plan.get("pending") if isinstance(plan, Mapping) else None
     rows = [item for item in pending or [] if isinstance(item, Mapping)]
     if not rows:
-        return [NO_WIPE_LINE]
+        return [NO_WIPE_LINE, *_wipe_findings(plan)]
     lines = [
         f"**{DESTRUCTIVE_HEADLINE}** on these nodes; the label "
         "`allow-destructive-infra-change` and a second approval are required:",

@@ -1729,6 +1729,17 @@ def test_summarize_says_unavailable_when_the_durable_plan_is_missing() -> None:
     assert "\nReinstall: none\n" in empty
 
 
+def test_summarize_renders_findings_under_reinstall_none() -> None:
+    """A plan with findings but no pending nodes still shows the findings."""
+    plan = {
+        "pending": [],
+        "findings": [{"code": "RI015", "node": "main-1", "message": "stale"}, "junk"],
+    }
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "\nReinstall: none\n- RI015 main-1: stale\n" in text
+    assert "DESTRUCTIVE" not in text
+
+
 def test_summarize_shows_the_destructive_block_for_pending_nodes() -> None:
     """B6: each pending node is listed under the DESTRUCTIVE headline."""
     text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)

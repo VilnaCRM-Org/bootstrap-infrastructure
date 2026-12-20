@@ -133,6 +133,10 @@ class OutcomeUnknown(ReinstallError):
     """Raised when the Contabo call may or may not have started a reinstall."""
 
 
+class DefiniteRejection(ReinstallError):
+    """Raised when the reinstall PUT was definitely never repeated or applied."""
+
+
 class TransportError(OSError):
     """Raised for a protocol-level HTTP failure (for example a truncated body)."""
 
@@ -518,7 +522,7 @@ class ContaboReinstallClient:
         try:
             auth = self._headers()
         except (stack_helpers.StackError, OSError, http.client.HTTPException) as error:
-            raise ReinstallError(
+            raise DefiniteRejection(
                 "the Contabo token refresh failed after a 401; no second reinstall "
                 f"call was sent ({type(error).__name__})"
             ) from error
@@ -593,7 +597,16 @@ def _entry_problem(node: str, entry: object) -> str | None:
         isinstance(entry.get(name), str) for name in ("instanceId", "objectKey")
     ):
         return f"ledger entry {node} lacks instanceId or objectKey"
+    if not _member_generation_valid(entry.get("memberGeneration")):
+        return f"ledger entry {node} has an invalid memberGeneration"
     return None
+
+
+def _member_generation_valid(value: object) -> bool:
+    """Return whether a ``memberGeneration`` is absent, None or an int of 1 or more."""
+    if value is None:
+        return True
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
 def member_generation(entry: Mapping[str, Any]) -> int | None:
@@ -1503,15 +1516,18 @@ def _record_outcome(
     entry: Mapping[str, Any],
     key: str,
     status: str,
+    previous: Mapping[str, Any] | None,
 ) -> Ledger:
-    """Write the ledger entry of the final status of one attempt."""
+    """Write the ledger entry of the final status of one attempt.
+
+    ``previous`` is the entry from before this attempt's intent write, so a
+    definite rejection (no wipe happened) cannot mark the node a member.
+    """
     return write_entry(
         ctx.r2,
         ledger,
         str(entry["node"]),
-        _entry_record(
-            entry, status, key, ctx.clock, ledger.nodes.get(str(entry["node"]))
-        ),
+        _entry_record(entry, status, key, ctx.clock, previous),
     )
 
 
@@ -1527,8 +1543,9 @@ def _wipe(
     key, payload, user_data = _prepare(ctx, inputs, entry, network, ctx.repo_revision)
     # The conditional intent write comes first: a changed ledger aborts before
     # anything is deleted or written. It carries the new object key.
+    before = ledger.nodes.get(node)
     try:
-        ledger = _record_outcome(ctx, ledger, entry, key, "intent")
+        ledger = _record_outcome(ctx, ledger, entry, key, "intent", before)
     except LedgerConflict:
         raise
     except (ReinstallError, stack_helpers.StackError, OSError) as error:
@@ -1537,7 +1554,9 @@ def _wipe(
         ctx.out("contabo reinstall failed: intent outcome unknown")
         return EXIT_FAILED, ledger
     try:
-        return _run_wipe(ctx, inputs, entry, ledger, (key, payload, user_data))
+        return _run_wipe(
+            ctx, inputs, entry, (ledger, before), (key, payload, user_data)
+        )
     except (ReinstallError, stack_helpers.StackError, OSError) as error:
         _discard(ctx, key)
         ctx.out(
@@ -1559,10 +1578,14 @@ def _run_wipe(
     ctx: ApplyContext,
     inputs: PlanInputs,
     entry: Mapping[str, Any],
-    ledger: Ledger,
+    state: tuple[Ledger, Mapping[str, Any] | None],
     material: tuple[str, bytes, str],
 ) -> tuple[int, Ledger]:
-    """Clean up, upload the object and call Contabo once; the intent is written."""
+    """Clean up, upload the object and call Contabo once; the intent is written.
+
+    ``state`` is the ledger after the intent write and the node's entry before it.
+    """
+    ledger, before = state
     key, payload, user_data = material
     node = str(entry["node"])
     prefix = f"{BOOTSTRAP_OBJECT_PREFIX}/{inputs.stack}/{node}/"
@@ -1582,13 +1605,18 @@ def _run_wipe(
     except OutcomeUnknown as error:
         ctx.out(f"outcome unknown for {node}: {error}; the ledger keeps status intent")
         return EXIT_FAILED, ledger
+    except DefiniteRejection as error:
+        _discard(ctx, key)
+        ledger, _saved = _settle(ctx, ledger, entry, key, "failed", before)
+        ctx.out(f"rejected {node}: {error}")
+        return EXIT_FAILED, ledger
     if _accepted(status, response, instance_id):
-        ledger, saved = _settle(ctx, ledger, entry, key, "accepted")
+        ledger, saved = _settle(ctx, ledger, entry, key, "accepted", before)
         ctx.out(f"accepted {node} generation {entry['generation']}")
         return (EXIT_OK if saved else EXIT_FAILED), ledger
     if 400 <= status < 500:
         _discard(ctx, key)
-        ledger, _saved = _settle(ctx, ledger, entry, key, "failed")
+        ledger, _saved = _settle(ctx, ledger, entry, key, "failed", before)
         ctx.out(f"rejected {node} with HTTP {status}")
         return EXIT_FAILED, ledger
     ctx.out(f"unconfirmed {node} (HTTP {status}); the ledger keeps status intent")
@@ -1601,10 +1629,11 @@ def _settle(
     entry: Mapping[str, Any],
     key: str,
     status: str,
+    before: Mapping[str, Any] | None,
 ) -> tuple[Ledger, bool]:
     """Write the final ledger status; a failed write leaves the intent record."""
     try:
-        return _record_outcome(ctx, ledger, entry, key, status), True
+        return _record_outcome(ctx, ledger, entry, key, status, before), True
     except (ReinstallError, OSError) as error:
         ctx.out(
             f"the ledger write of status {status} failed ({error}); the ledger keeps "

@@ -9,10 +9,12 @@ secret values are obvious sentinels that must never reach stdout, stderr or a fi
 from __future__ import annotations
 
 import ast
+import base64
 import datetime
 import hashlib
 import http.client
 import json
+import os
 import ssl
 import sys
 import urllib.error
@@ -882,6 +884,14 @@ def test_parse_ledger_accepts_none_and_valid_documents() -> None:
             "stack": "main",
             "nodes": {"main-1": {**ledger_entry("main-1"), "objectKey": 1}},
         },
+        *(
+            {
+                "schema": 1,
+                "stack": "main",
+                "nodes": {"main-1": {**ledger_entry("main-1"), "memberGeneration": v}},
+            }
+            for v in ("x", True, 2.7, 0, -1)
+        ),
     ],
 )
 def test_parse_ledger_refuses_malformed_documents(document: object) -> None:
@@ -1601,6 +1611,7 @@ def test_load_network_module_finds_or_misses_the_seam(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The seam is an optional module found by name."""
+    monkeypatch.setattr(ri.importlib.util, "find_spec", lambda name: None)
     assert ri.load_network_module() is None
     fake = SimpleNamespace(node_network=lambda *a: {})
     monkeypatch.setitem(sys.modules, "contabo_node_network", fake)
@@ -2069,7 +2080,7 @@ def test_apply_retries_the_reinstall_once_on_an_expired_token(rig: Rig) -> None:
 def test_apply_401_then_failing_token_refresh_discards_the_object(
     rig: Rig, failure: Any
 ) -> None:
-    """A 401 whose retry token fetch fails: exit 1, intent, own object deleted."""
+    """A 401 whose retry token fetch fails: exit 1, failed, own object deleted."""
     rig.world.put_results.append((401, {}))
     original = rig.world.hooks.copy()
 
@@ -2086,18 +2097,77 @@ def test_apply_401_then_failing_token_refresh_discards_the_object(
     rig.world.hooks[:] = [*original, break_token]
     assert rig.run() == 1
     entry = rig.ledger()["nodes"]["main-1"]
-    assert entry["status"] == "intent"
+    assert entry["status"] == "failed"
+    assert entry["memberGeneration"] is None
     assert entry["objectKey"] not in rig.world.objects
     assert [e for e in rig.world.events if e[0] == "contabo"] == [
         ("contabo", "PUT", "101")
     ]
-    assert "ReinstallError after the intent write" in rig.text
+    assert "rejected main-1: the Contabo token refresh failed" in rig.text
 
 
 def test_apply_accepted_entry_records_the_member_generation(rig: Rig) -> None:
     """The accepted entry carries memberGeneration; a failed rewrite keeps it."""
     assert rig.run() == 0
     assert rig.ledger()["nodes"]["main-1"]["memberGeneration"] == 1
+
+
+def test_a_valid_member_generation_is_accepted() -> None:
+    """Absent, None and an int of at least 1 are valid ledger fields."""
+    for extra in ({}, {"memberGeneration": None}, {"memberGeneration": 3}):
+        entry = {**ledger_entry("main-1"), **extra}
+        assert ri._entry_problem("main-1", entry) is None
+    bad = {**ledger_entry("main-1"), "memberGeneration": "x"}
+    assert "memberGeneration" in str(ri._entry_problem("main-1", bad))
+
+
+def test_a_rejection_of_a_never_joined_node_does_not_make_it_a_member(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """Low A: HTTP 4xx at generation 1 leaves no membership, so gen 2 has no RI017."""
+    rig = make_rig(tmp_path / "a", cloud)
+    rig.world.put_results.append((400, {}))
+    assert rig.run() == 1
+    entry = rig.ledger()["nodes"]["main-1"]
+    assert entry["status"] == "failed" and entry["memberGeneration"] is None
+    ledger = ri.parse_ledger(rig.ledger(), "main")
+    plan = _plan(
+        tmp_path / "b",
+        ledger=ledger,
+        main_reinstall={"main-1": {"generation": 2, "role": "init"}},
+    )
+    assert "RI017" not in codes(plan)
+
+
+def test_a_rejection_of_a_former_member_keeps_its_membership(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """Low A: accepted at gen 1, rejected at gen 2 keeps memberGeneration 1."""
+    first = ledger_entry("main-1")
+    second = ledger_entry("main-2", role="join")
+    ledger = make_ledger(main_1=first, main_2=second)
+    reports = {"main-1": done_report("main-1", first)}
+    ack = {"main-2": {"generation": 2, "role": "join", "previousMemberRemoved": 2}}
+    rig = make_rig(
+        tmp_path / "a",
+        cloud,
+        "main-2",
+        "join",
+        ledger=ledger,
+        reports=reports,
+        main_reinstall=ack,
+    )
+    rig.world.put_results.append((400, {}))
+    assert rig.run() == 1
+    entry = rig.ledger()["nodes"]["main-2"]
+    assert entry["status"] == "failed" and entry["memberGeneration"] == 1
+    plan = _plan(
+        tmp_path / "b",
+        ledger=ri.parse_ledger(rig.ledger(), "main"),
+        reports=reports,
+        main_reinstall={"main-2": {"generation": 3, "role": "join"}},
+    )
+    assert "RI017" in codes(plan)
 
 
 def test_entry_record_member_generation_is_sticky() -> None:
@@ -2825,6 +2895,73 @@ def test_the_real_renderer_accepts_what_apply_builds(
     assert user_data.startswith("#cloud-config")
     assert real.scan_user_data(user_data, ri.scan_secrets(environ)) == []
     assert key.startswith("contabo-bootstrap-objects/main/main-1/")
+
+
+def _wireguard_key() -> str:
+    """Return a fresh WireGuard-shaped key: 32 random bytes in base64."""
+    return base64.b64encode(os.urandom(32)).decode("ascii")
+
+
+def test_the_real_s13_seam_feeds_the_bootstrap_object_not_the_user_data(
+    tmp_path: Path,
+) -> None:
+    """Integration: the real contabo_node_network and the real renderer, no fakes."""
+    import contabo_cloud_init as real
+
+    assert ri.load_network_module() is not None
+    private = _wireguard_key()
+    publics = {name: _wireguard_key() for name in ("main-1", "main-2", "main-3")}
+    overrides = {name: {"wireguardPublicKey": key} for name, key in publics.items()}
+    environ = env_for(**{ri.wg_env_name("main-1"): private})
+    public = {"101": "8.8.4.1", "102": "8.8.4.2", "103": "8.8.4.3", "104": "8.8.4.4"}
+    instances = {
+        "data": [
+            {"instanceId": i, "displayName": n, "ipv4": public[i]}
+            for n, i in IDS.items()
+        ]
+    }
+    kwargs = {
+        **init_main1(),
+        "node_overrides": overrides,
+        "cidrs": [f"{ip}/32" for ip in public.values()],
+    }
+    inputs = replace(build_inputs(tmp_path, instances=instances, **kwargs), root=ROOT)
+    entry = ri.build_plan(replace(inputs, destructive_ack=True))["pending"][0]
+    network, findings = ri.apply_env_findings(inputs, entry, environ)
+    assert findings == [] and network is not None
+    assert network["units"] == ["vilna-host-firewall", "wg-quick@wg0"]
+    assert network["mask"] == ["nftables"] and network["interface"] == "wg0"
+    files = {item["path"]: item for item in network["files"]}
+    wg0 = files["/etc/wireguard/wg0.conf"]
+    assert wg0["mode"] == "0600" and f"PrivateKey = {private}" in wg0["content"]
+    for peer in ("main-2", "main-3"):
+        assert f"PublicKey = {publics[peer]}" in wg0["content"]
+    assert f"PublicKey = {publics['main-1']}" not in wg0["content"]
+    dropins = [path for path in files if path.endswith("10-vilna-host-firewall.conf")]
+    assert sorted(dropins) == [
+        "/etc/systemd/system/k3s.service.d/10-vilna-host-firewall.conf",
+        "/etc/systemd/system/wg-quick@wg0.service.d/10-vilna-host-firewall.conf",
+    ]
+    assert len(files) == 5
+
+    world = World()
+    out: list[str] = []
+    client = ri.ContaboReinstallClient(stack.credentials_from_env(environ), world)
+    r2 = ri.R2Client(ACCOUNT, S_R2_ID, S_R2_SECRET, world, lambda: NOW)
+    hidden = ri.scan_secrets(environ)
+    assert private in hidden
+    ctx = ri.ApplyContext(
+        r2, client, environ, lambda: NOW, hidden, out.append, REVISION
+    )
+    _key, payload, user_data = ri._prepare(ctx, inputs, entry, network, REVISION)
+    document = json.loads(payload)
+    assert document["network"] == network
+    assert real.scan_user_data(user_data, hidden) == []
+    assert private not in user_data
+    for item in network["files"]:
+        assert item["content"] not in user_data
+    assert "[Interface]" not in user_data
+    assert private in payload.decode("utf-8")
 
 
 def test_s13_seam_files_reach_only_the_bootstrap_object(
