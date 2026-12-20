@@ -97,25 +97,35 @@ the version taken from `tools.k3d.node_image.tag` in `platform/versions.yaml`
 differs between that render and the controller's, so TN002 is an allow-list
 over every file under `platform/tenancy/templates/`. An action may use
 `.Values`, `.Release.Name`, variables declared in the same file, a bare `.` only
-as a `range`/`with` operand or emitted value, and a fixed function set
+inside a `define` body or a `range`/`with` block (as `{{ . }}`, a `range`/`with`
+operand or the context argument of `include`/`template`; never `. |` and never
+at file level), and a fixed function set
 (`include`, `quote`, `nindent`, `indent`, `index` on values, `default`, `eq`,
 `ne`, `and`, `or`, `not`, `printf`, `list`, `dict`, `hasKey`, `empty`,
 `trimSuffix`). Everything else fails: `index $ "Capabilities"`, `dig`, `get`,
 `pluck`, `tpl`, `lookup`, `required`, `date`, `now`, `rand*`, `.Capabilities`,
-`.Files`, `.Template` and any `.Release` field but `.Release.Name`. String
-literals naming a root-context key also fail. The render also runs a second
+`.Files`, `.Template` and any `.Release` field but `.Release.Name`. Every
+segment of a field or variable path is checked, so `.r.Capabilities` and
+`$root.Capabilities` fail even when `$root` came from a `define` argument; the
+root-context keys are `Capabilities`, `Release`, `Files`, `Template`, `Chart`,
+`Subcharts`, `APIVersions`, `KubeVersion` and `HelmVersion` (`Values` is allowed
+only as the first segment of `.Values`/`$.Values`). String literals naming a
+root-context key also fail. The render also runs a second
 time with `--api-versions` for `argoproj.io/v1alpha1`, `bitnami.com/v1alpha1`,
 `monitoring.coreos.com/v1`, `kafka.strimzi.io/v1beta2`, `cert-manager.io/v1`,
 `gateway.networking.k8s.io/v1` and `policy/v1`; any difference between the two
-renders is TN002. A `platform/tenancy/charts/` directory or chart dependencies
-is TN002 as well. In the e2e, each `tenancy-<name>` Application's
+renders is TN002. Both renders pass `--include-crds`, and any entry of
+`platform/tenancy/` other than `Chart.yaml`, `values.yaml`, `templates/`,
+`tenants/` and `.helmignore` (for example `charts/` or `crds/`) is TN002, as
+are chart dependencies. In the e2e, each `tenancy-<name>` Application's
 `status.resources` (group, kind, namespace, name) must equal the objects the
 chart contract expects, exactly the catalog `tenancy-<name>` Applications may
 use project `platform-tenancy`, and each live Namespace, NetworkPolicy,
 ResourceQuota and LimitRange must match the contracted labels or spec. The live
-comparison ignores server-defaulted extra spec keys and quantity spelling
-(`1000m` equals `1`), requires `ResourceQuota.spec.hard` to carry exactly the
-contracted resources, and requires the namespace label map to be equal apart
+comparison checks NetworkPolicy and LimitRange specs exactly (an extra key such
+as `ingress: [{}]` or an extra peer selector is reported) and ignores only null
+keys, `policyTypes` order and quantity spelling (`1000m` equals `1`); it requires `ResourceQuota.spec.hard` to carry
+exactly the contracted resources, and requires the namespace label map to be equal apart
 from `kubernetes.io/metadata.name`.
 
 ## Projects
