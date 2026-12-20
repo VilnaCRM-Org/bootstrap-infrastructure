@@ -100,12 +100,12 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
 - Steps (all `run:` steps use `set -euo pipefail` and only `env:` values):
   1. **Resolve target.** env `INPUT_TARGET`, `INPUT_EXPECT_FAILURE`, `INPUT_CONTEXT`,
      `INPUT_DOCKERFILE`, `EVENT_NAME: ${{ github.event_name }}`, `REF: ${{ github.ref }}`,
-     `REPOSITORY: ${{ github.repository }}`, `OWNER: ${{ github.repository_owner }}`. Validate paths (regex
-     `^[A-Za-z0-9._/-]+$`, no leading `/`, no `..` segment), target in
+     `REPOSITORY: ${{ github.repository }}`, `OWNER: ${{ github.repository_owner }}`, `FORK: ${{ github.event.repository.fork }}`. Validate paths (regex
+     `^[A-Za-z0-9._/-]+$`, no leading `/`, no `..` segment, no segment starting with `-`), target in
      {ghcr, local}, expect-failure boolean, repository name
-     `^[a-z0-9]+([._-][a-z0-9]+)*$` after lowercasing. Effective target is `ghcr`
+     `^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*$` (Docker component grammar) after lowercasing. Effective target is `ghcr`
      only if input `ghcr`, event `push`, ref `refs/heads/main` and lowercased
-     owner `vilnacrm-org`; otherwise `local` (forks and branches never touch GHCR). GHCR +
+     owner `vilnacrm-org` and `FORK == false` (empty fails closed); otherwise `local` (forks, including organisation-owned forks, and branches never touch GHCR). GHCR +
      expect-failure fails. Write `registry`, `image`, `target` to `GITHUB_OUTPUT`.
   2. `actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5`, `persist-credentials: false`.
   3. **Install tools.** Download buildx and syft release assets for linux-amd64
