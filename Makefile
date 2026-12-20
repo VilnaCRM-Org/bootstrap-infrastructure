@@ -290,6 +290,11 @@ state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 
 comma := ,
 
 # Paths reach the helper as quoted shell variables, never as shell source.
+# Make expands a `$` in a command-line or environment value before export, so
+# such a path would change silently; refuse it instead.
+ifneq ($(findstring $$,$(value ESCROW_DIR)$(value KEY_FILE)),)
+$(error ESCROW_DIR and KEY_FILE must not contain a dollar sign)
+endif
 cluster-secrets-generate cluster-secrets-argocd cluster-secrets-verify-escrow: export ESCROW_DIR := $(ESCROW_DIR)
 cluster-secrets-generate cluster-secrets-argocd cluster-secrets-verify-escrow: export KEY_FILE := $(KEY_FILE)
 

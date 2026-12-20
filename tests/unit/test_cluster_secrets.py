@@ -1127,3 +1127,22 @@ def test_makefile_check_defaults_the_environment_to_all() -> None:
     """C4: `make cluster-secrets-check` without ENV checks every environment."""
     text = (ks.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     assert 'check --environment "$(or $(ENV),all)"' in text
+
+
+def test_makefile_passes_paths_as_quoted_exported_variables() -> None:
+    """ESCROW_DIR and KEY_FILE reach the recipe as quoted shell variables."""
+    text = (ks.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert text.count('--escrow-dir "$${ESCROW_DIR}"') == 2
+    assert text.count('--private-key-file "$${KEY_FILE}"') == 1
+    assert "export ESCROW_DIR := $(ESCROW_DIR)" in text
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+@pytest.mark.parametrize("variable", ["ESCROW_DIR", "KEY_FILE"])
+def test_makefile_refuses_a_dollar_sign_in_paths(variable: str) -> None:
+    """A `$` would be expanded by make before export, so make stops instead."""
+    argv = ["make", "-n", "-C", str(ks.REPO_ROOT), "cluster-secrets-verify-escrow"]
+    argv += ["ENV=test", f"{variable}=/tmp/escrow$x"]
+    done = subprocess.run(argv, capture_output=True, text=True, check=False)  # noqa: S603
+    assert done.returncode != 0
+    assert "must not contain a dollar sign" in done.stderr
