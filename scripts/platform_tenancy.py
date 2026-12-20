@@ -127,7 +127,15 @@ ALLOWED_TEMPLATE_WORDS = frozenset(
     }
 )  # fmt: skip
 ROOT_CONTEXT_KEYS = frozenset(
-    {"Capabilities", "Files", "Template", "Release", "Chart", "Subcharts"}
+    {
+        "APIVersions", "KubeVersion", "HelmVersion", "Capabilities", "Files",
+        "Template", "Release", "Chart", "Subcharts",
+    }
+)  # fmt: skip
+# The only entries platform/tenancy may hold; crds/, charts/ and the rest would be
+# rendered or vendored by Argo CD without going through the template allow-list.
+CHART_ENTRIES = frozenset(
+    {"Chart.yaml", "values.yaml", "templates", "tenants", ".helmignore"}
 )
 PROBE_API_VERSIONS = (
     "argoproj.io/v1alpha1",
@@ -1095,9 +1103,15 @@ def _load_values(ck: Collector) -> Mapping[str, Any] | None:
     return values
 
 
+def _path_ok(parts: list[str]) -> bool:
+    """No segment of a field or variable path may name a root-context key."""
+    return not ROOT_CONTEXT_KEYS.intersection(parts)
+
+
 def _field_ok(text: str) -> bool:
-    head = text.split(".")[1]
-    return head == "Values" or head not in ROOT_CONTEXT_KEYS or text == ".Release.Name"
+    parts = text.split(".")[1:]
+    values = parts[:1] == ["Values"]
+    return text == ".Release.Name" or _path_ok(parts[1:] if values else parts)
 
 
 def _word_ok(kind: str, text: str, declared: set[str]) -> bool:
@@ -1106,18 +1120,27 @@ def _word_ok(kind: str, text: str, declared: set[str]) -> bool:
     checks = {
         "str": lambda: text[1:-1] not in ROOT_CONTEXT_KEYS,
         "ident": lambda: text in ALLOWED_TEMPLATE_WORDS,
-        "var": lambda: parts[0] in declared,
-        "root": lambda: parts[1:2] == ["Values"],
+        "var": lambda: parts[0] in declared and _path_ok(parts[1:]),
+        "root": lambda: parts[1:2] == ["Values"] and _path_ok(parts[2:]),
         "field": lambda: _field_ok(text),
         "bad": lambda: False,
     }
     return checks.get(kind, lambda: True)()
 
 
-def _dot_allowed(words: list[str]) -> bool:
-    """A bare ``.`` may only be ranged over, or be the value being emitted."""
-    emitted = words[:1] == ["."] and words[1:2] in ([], ["|"])
-    return emitted or (words[:1] in (["range"], ["with"]) and words[1:] == ["."])
+def _dot_allowed(tokens: list[tuple[str, str]], index: int, safe: bool) -> bool:
+    """A bare ``.`` is never the file-level root.
+
+    It is allowed only where ``.`` is not the render root (``safe``: a define body or
+    a range/with block) and only as ``{{ . }}``, the ``range``/``with`` operand or the
+    context argument of ``include``/``template``; ``. |`` pipelines never pass.
+    """
+    words = [text for _, text in tokens]
+    ranged = words[:1] in (["range"], ["with"]) and words[1:] == ["."]
+    emitted = words == ["."] or ranged
+    named = index >= 2 and tokens[index - 1][0] == "str"
+    argument = named and words[index - 2] in ("include", "template")
+    return safe and (emitted or argument)
 
 
 def _action_tokens(action: str) -> list[tuple[str, str]]:
@@ -1132,10 +1155,11 @@ def _action_tokens(action: str) -> list[tuple[str, str]]:
     ]
 
 
-def _action_problem(action: str, declared: set[str]) -> str:
+def _action_problem(action: str, declared: set[str], safe: bool = False) -> str:
     """Return the first word outside the TN002 allow-list in one action, or ``""``.
 
-    ``declared`` holds the template variables declared so far in the file.
+    ``declared`` holds the template variables declared so far in the file; ``safe``
+    says whether ``.`` is something other than the render root here.
     """
     tokens = _action_tokens(action)
     words = [text for _, text in tokens]
@@ -1144,7 +1168,7 @@ def _action_problem(action: str, declared: set[str]) -> str:
         if kind == "var" and index < assign:
             declared.add(text.split(".")[0])
         elif kind == "dot":
-            if not _dot_allowed(words):
+            if not _dot_allowed(tokens, index, safe):
                 return text
         elif not _word_ok(kind, text, declared):
             return text
@@ -1152,9 +1176,28 @@ def _action_problem(action: str, declared: set[str]) -> str:
 
 
 def _check_chart_layout(ck: Collector) -> None:
-    """TN002: no vendored subcharts, which Argo CD would render with their own scope."""
-    if (ck.root / TENANCY_DIR / "charts").exists():
-        ck.add("TN002", f"{TENANCY_DIR}/charts", "", "subcharts are not allowed")
+    """TN002: only the reviewed chart entries; no subcharts, no crds/."""
+    base = ck.root / TENANCY_DIR
+    for entry in sorted(base.iterdir() if base.is_dir() else [], key=lambda p: p.name):
+        if entry.name == "charts":
+            ck.add("TN002", f"{TENANCY_DIR}/charts", "", "subcharts are not allowed")
+        elif entry.name not in CHART_ENTRIES:
+            message = f"{entry.name} is not allowed (only {sorted(CHART_ENTRIES)})"
+            ck.add("TN002", f"{TENANCY_DIR}/{entry.name}", "", message)
+
+
+def _next_frames(frames: list[bool], action: str) -> None:
+    """Track whether ``.`` is non-root: define bodies and range/with blocks."""
+    words = [text for _, text in _action_tokens(action)]
+    head = words[0] if words else ""
+    if head == "end" and len(frames) > 1:
+        frames.pop()
+    elif head == "define":
+        frames.append(True)
+    elif head in ("range", "with"):
+        frames.append(frames[-1] if "." in words else True)
+    elif head == "if":
+        frames.append(frames[-1])
 
 
 def _check_templates(ck: Collector) -> None:
@@ -1167,8 +1210,10 @@ def _check_templates(ck: Collector) -> None:
         display = path.relative_to(ck.root).as_posix()
         text = path.read_text(encoding="utf-8")
         declared: set[str] = set()
+        frames = [False]
         for match in ACTION.finditer(text):
-            found = _action_problem(match.group(0), declared)
+            found = _action_problem(match.group(0), declared, frames[-1])
+            _next_frames(frames, match.group(0))
             if found:
                 line = text.count("\n", 0, match.start()) + 1
                 message = f"uses {found}, which is not on the template allow-list"
@@ -1487,6 +1532,7 @@ def helm_render(helm: str, runner: Runner, home: str, kube: str) -> Render:
         argv = [helm, "template", f"tenancy-{name}", str(chart)]
         argv += ["--namespace", name, "--kube-version", kube]
         argv += ["-f", str(chart / "values.yaml"), "-f", str(tenant_file)]
+        argv += ["--include-crds"]
         plain = run(argv)
         probed = run([*argv, "--api-versions", ",".join(PROBE_API_VERSIONS)])
         if plain != probed:
@@ -2216,12 +2262,14 @@ def _assert_applications(session: Session, apps: Mapping[str, Any]) -> None:
         )
 
 
-# Live comparison. Only the fields the chart sets are compared; fields the API
-# server defaults (extra keys inside live specs, quantity spelling such as
-# 1000m versus 1, and the kubernetes.io/metadata.name namespace label) are
-# ignored on purpose. Lists must match in length and order, ResourceQuota
-# spec.hard must carry exactly the contracted resources, and the namespace
-# label map must be equal apart from kubernetes.io/metadata.name.
+# Live comparison. NetworkPolicy and LimitRange specs are compared exactly: an
+# extra key anywhere (``ingress: [{}]``, an extra selector key in a peer) is a
+# difference. The only server normalisations ignored are keys the API server
+# reports as null and the order of ``policyTypes``. ResourceQuota compares only
+# the fields the chart sets (spec.hard must carry exactly the contracted
+# resources), and quantity spelling (1000m versus 1) is ignored everywhere. Lists
+# must match in length and order, and the namespace label map must be equal apart
+# from the server label kubernetes.io/metadata.name.
 QUANTITY = re.compile(r"(\d+(?:\.\d+)?)(m|Ki|Mi|Gi|Ti|k|M|G|T)?")
 QUANTITY_SCALE = {
     "": Fraction(1),
@@ -2249,20 +2297,30 @@ def _first(found: Iterator[str]) -> str:
     return next((item for item in found if item), "")
 
 
-def _mismatch(want: Any, live: Any, path: str = "") -> str:
-    """Return the path of the first field of ``want`` that ``live`` does not carry."""
+def _mismatch_map(want: dict[Any, Any], live: Any, path: str, exact: bool) -> str:
+    if not isinstance(live, dict):
+        return path or "."
+    extra = [k for k, v in live.items() if exact and v is not None and k not in want]
+    if extra:
+        return f"{path}.{extra[0]}"
+    items = want.items()
+    return _first(
+        _mismatch(v, live.get(k, MISSING), f"{path}.{k}", exact) for k, v in items
+    )
+
+
+def _mismatch(want: Any, live: Any, path: str = "", exact: bool = False) -> str:
+    """Return the path of the first difference between ``want`` and ``live``.
+
+    With ``exact`` a non-null key of ``live`` that ``want`` lacks is a difference.
+    """
     if isinstance(want, dict):
-        if not isinstance(live, dict):
-            return path or "."
-        items = want.items()
-        return _first(
-            _mismatch(v, live.get(k, MISSING), f"{path}.{k}") for k, v in items
-        )
+        return _mismatch_map(want, live, path, exact)
     if isinstance(want, list):
         if not isinstance(live, list) or len(live) != len(want):
             return path
         pairs = enumerate(zip(want, live))
-        return _first(_mismatch(w, v, f"{path}[{i}]") for i, (w, v) in pairs)
+        return _first(_mismatch(w, v, f"{path}[{i}]", exact) for i, (w, v) in pairs)
     return "" if _normal(want) == _normal(live) else path
 
 
@@ -2272,11 +2330,21 @@ def _labels(item: Any) -> dict[str, Any]:
     return {key: value for key, value in labels.items() if key != SERVER_LABEL}
 
 
+def _canonical(spec: Any) -> Any:
+    """Sort ``policyTypes``, whose order the API server does not preserve."""
+    types = spec.get("policyTypes") if isinstance(spec, dict) else None
+    if isinstance(types, list):
+        return {**spec, "policyTypes": sorted(types, key=str)}
+    return spec
+
+
 def _live_problem(want: Mapping[str, Any], live: Any) -> str:
     """Describe how the live object differs from the contracted one, or ``""``."""
     if want["kind"] == "Namespace":
         return "" if _labels(want) == _labels(live) else "labels differ"
-    path = _mismatch(want["spec"], pt._dig(live, "spec"), ".spec")
+    exact = want["kind"] in ("NetworkPolicy", "LimitRange")
+    wanted, found = _canonical(want["spec"]), _canonical(pt._dig(live, "spec"))
+    path = _mismatch(wanted, found, ".spec", exact)
     hard = pt._dig(live, "spec", "hard") or {}
     quota = want["kind"] == "ResourceQuota"
     if not path and quota and set(hard) != set(want["spec"]["hard"]):
