@@ -43,8 +43,10 @@ SENTINELS = {
     "app": "SENTINEL-APP-KEY-5",
     "wg": "SENTINEL-WG-PRIVATE-6",
 }
-GET_URL = "https://r2.test/bucket/contabo-bootstrap/main/main-1/n1.json?sig=get"
-DELETE_URL = "https://r2.test/bucket/contabo-bootstrap/main/main-1/n1.json?sig=del"
+GET_URL = "https://r2.test/bucket/contabo-bootstrap-objects/main/main-1/n1.json?sig=get"
+DELETE_URL = (
+    "https://r2.test/bucket/contabo-bootstrap-objects/main/main-1/n1.json?sig=del"
+)
 DONE_URL = "https://r2.test/bucket/contabo-bootstrap/main/main-1/n1.done.json?sig=put"
 K3S_URL = "https://dl.test/k3s"
 HELM_URL = "https://dl.test/helm.tgz"

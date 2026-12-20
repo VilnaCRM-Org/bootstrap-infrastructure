@@ -434,7 +434,7 @@ class World:
 
 def object_key(stack_name: str, node: str, nonce: str = "a" * 32) -> str:
     """Return a bootstrap object key."""
-    return f"contabo-bootstrap/{stack_name}/{node}/{nonce}.json"
+    return f"contabo-bootstrap-objects/{stack_name}/{node}/{nonce}.json"
 
 
 def ledger_entry(
@@ -719,9 +719,9 @@ def test_r2_client_targets_the_eu_state_bucket_host() -> None:
     """The host and the path style follow the state backend (EU jurisdiction)."""
     client = _r2(World())
     assert client.host == STATE_HOST
-    url = client.presign("GET", "contabo-bootstrap/main/main-1/x.json", 3600)
+    url = client.presign("GET", "contabo-bootstrap-objects/main/main-1/x.json", 3600)
     assert url.startswith(
-        f"https://{STATE_HOST}/vilnacrm-pulumi-state/contabo-bootstrap/"
+        f"https://{STATE_HOST}/vilnacrm-pulumi-state/contabo-bootstrap-objects/"
     )
     assert "X-Amz-Expires=3600" in url and "X-Amz-SignedHeaders=host" in url
 
@@ -905,7 +905,9 @@ def test_nonce_and_done_key_follow_the_object_key() -> None:
     """The done report key and nonce derive from the bootstrap object key."""
     key = object_key("main", "main-1", "f" * 32)
     assert ri.nonce_of(key) == "f" * 32
-    assert ri.done_key(key) == key.replace(".json", ".done.json")
+    assert ri.done_key(key) == (
+        "contabo-bootstrap/main/main-1/" + "f" * 32 + ".done.json"
+    )
     assert ri.nonce_of("elsewhere/x.json") == ""
 
 
@@ -1717,9 +1719,11 @@ def rig(tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam) -> Rig:
 
 def test_apply_reinstalls_in_two_phases(rig: Rig, cloud: FakeCloudInit) -> None:
     """B3 and B8: leftovers, object, intent, one Contabo PUT, accepted."""
-    stale = "contabo-bootstrap/main/main-1/" + "0" * 32 + ".json"
+    stale = "contabo-bootstrap-objects/main/main-1/" + "0" * 32 + ".json"
     rig.world.put_json(stale, {})
-    rig.world.put_json("contabo-bootstrap/main/main-2/" + "1" * 32 + ".json", {})
+    rig.world.put_json(
+        "contabo-bootstrap-objects/main/main-2/" + "1" * 32 + ".json", {}
+    )
     assert rig.run() == 0
     kinds = [(e[0], e[1]) for e in rig.world.events if e[1] in ("PUT", "DELETE")]
     assert kinds == [
@@ -1949,7 +1953,7 @@ def test_apply_failed_write_after_a_rejection_still_exits_1(rig: Rig) -> None:
 
 def test_apply_intent_conflict_aborts_before_any_delete_or_write(rig: Rig) -> None:
     """Review 1: a 412 on the intent write deletes and writes nothing."""
-    leftover = "contabo-bootstrap/main/main-1/" + "0" * 32 + ".json"
+    leftover = "contabo-bootstrap-objects/main/main-1/" + "0" * 32 + ".json"
     rig.world.put_json(leftover, {})
     rig.world.hooks.append(
         lambda req, host, path: (
@@ -1966,9 +1970,25 @@ def test_apply_intent_conflict_aborts_before_any_delete_or_write(rig: Rig) -> No
     assert set(rig.world.objects) == {leftover}
 
 
+def test_cleanup_never_deletes_done_reports(rig: Rig) -> None:
+    """Done reports and old-prefix keys survive the leftover cleanup."""
+    done = "contabo-bootstrap/main/main-1/" + "0" * 32 + ".done.json"
+    old = "contabo-bootstrap/main/main-1/" + "0" * 32 + ".json"
+    leftover = "contabo-bootstrap-objects/main/main-1/" + "1" * 32 + ".json"
+    for key in (done, old, leftover):
+        rig.world.put_json(key, {})
+    assert rig.run() == 0
+    deleted = {e[2] for e in rig.world.r2_events("DELETE")}
+    assert leftover in deleted
+    assert done not in deleted and old not in deleted
+    assert done in rig.world.objects
+
+
 def test_apply_intent_precedes_cleanup_and_keeps_the_new_object(rig: Rig) -> None:
     """Review 1: intent first, leftovers deleted except the new key, then the object."""
-    rig.world.put_json("contabo-bootstrap/main/main-1/" + "0" * 32 + ".json", {})
+    rig.world.put_json(
+        "contabo-bootstrap-objects/main/main-1/" + "0" * 32 + ".json", {}
+    )
     assert rig.run() == 0
     r2_writes = [e for e in rig.world.events if e[0] == "r2" and e[1] != "GET"]
     assert r2_writes[0][2] == "contabo-reinstall/main.json"
@@ -2569,7 +2589,7 @@ def test_the_real_renderer_accepts_what_apply_builds(
     key, _payload, user_data = ri._prepare(ctx, inputs, entry, network, REVISION)
     assert user_data.startswith("#cloud-config")
     assert real.scan_user_data(user_data, ri.scan_secrets(environ)) == []
-    assert key.startswith("contabo-bootstrap/main/main-1/")
+    assert key.startswith("contabo-bootstrap-objects/main/main-1/")
 
 
 def test_s13_seam_files_reach_only_the_bootstrap_object(
@@ -2712,7 +2732,7 @@ def test_apply_never_deletes_the_new_object_key(
 ) -> None:
     """Review 1: the cleanup skips the new key even if it is already listed."""
     monkeypatch.setattr(ri.secrets, "token_hex", lambda _n: "c" * 32)
-    key = "contabo-bootstrap/main/main-1/" + "c" * 32 + ".json"
+    key = "contabo-bootstrap-objects/main/main-1/" + "c" * 32 + ".json"
     rig.world.put_json(key, {})
     assert rig.run() == 0
     assert not [e for e in rig.world.r2_events("DELETE") if e[2] == key]
@@ -2746,7 +2766,7 @@ class TestPostIntentFailures:
         world.hooks.append(
             lambda req, host, path: (
                 FakeResponse(500)
-                if req.get_method() == "PUT" and "contabo-bootstrap/" in path
+                if req.get_method() == "PUT" and "contabo-bootstrap" in path
                 else None
             )
         )
@@ -2758,7 +2778,9 @@ class TestPostIntentFailures:
     def test_leftover_delete_500_exits_1_with_intent(self, tmp_path: Path) -> None:
         """A failing leftover DELETE keeps intent and exits 1."""
         world = World()
-        world.put_json("contabo-bootstrap/main/main-1/" + "0" * 32 + ".json", {})
+        world.put_json(
+            "contabo-bootstrap-objects/main/main-1/" + "0" * 32 + ".json", {}
+        )
         world.hooks.append(
             lambda req, host, path: (
                 FakeResponse(500) if req.get_method() == "DELETE" else None
@@ -2772,7 +2794,7 @@ class TestPostIntentFailures:
         """An OSError after the intent write is also exit 1."""
 
         def broken(req: urllib.request.Request, host: str, path: str) -> Any:
-            if req.get_method() == "PUT" and "contabo-bootstrap/" in path:
+            if req.get_method() == "PUT" and "contabo-bootstrap" in path:
                 raise urllib.error.URLError("down")
             return None
 
@@ -2802,7 +2824,7 @@ class TestPostIntentFailures:
         calls = {"n": 0}
 
         def fail_once(req: urllib.request.Request, host: str, path: str) -> Any:
-            if req.get_method() == "PUT" and "contabo-bootstrap/" in path:
+            if req.get_method() == "PUT" and "contabo-bootstrap" in path:
                 calls["n"] += 1
                 return FakeResponse(500)
             return None

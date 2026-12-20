@@ -112,10 +112,10 @@ one on main):
 
 1. Recompute the plan; refuse unless its canonical JSON SHA-256 equals the
    approved plan from apply-plan (stale ledger, label removed, config drift).
-2. Delete leftover objects under `contabo-bootstrap/<stack>/<node>/`.
+2. Delete leftover objects under `contabo-bootstrap-objects/<stack>/<node>/` (never `.done.json` reports).
 3. Build the bootstrap object (JSON: token, etcd-s3 keys, sealing cert/key for
    init only, GitHub App credential for init only, network seam output), PUT it
-   to `contabo-bootstrap/<stack>/<node>/<random-128-bit>.json`.
+   to `contabo-bootstrap-objects/<stack>/<node>/<random-128-bit>.json`.
 4. Presign GET and DELETE (expiry 3600 s), render user data, run
    `scan_user_data` (refuses any secret value, any URL other than the two
    presigned ones, any expiry > 3600).
@@ -281,7 +281,7 @@ the committed list with discover output.
 
 ### 9.6 Non-blocking items taken
 
-- Bootstrap objects live in the R2 state bucket under `contabo-bootstrap/`.
+- Bootstrap objects live in the R2 state bucket under `contabo-bootstrap-objects/` (Revision 3).
   Readers: holders of the R2 state key (CI jobs and the owner). The sealing
   private key stays there for at most the first-boot time, and
   `reinstall-run` deletes leftovers of earlier generations.
@@ -336,6 +336,19 @@ These rules replace the matching text of sections 4, 6 and 9.
    any write (C3 covers apply-plan, apply-run and reinstall-run).
 5. RI015 covers ledger status `intent` and `failed` at the configured
    generation: only a bump to generation + 1 moves on.
+
+### 10.3 Revision 3 (2026-12-21, agreed with S1.5)
+
+The per-node bootstrap object (it holds secrets) moves to the separate prefix
+`contabo-bootstrap-objects/<stack>/<node>/<nonce>.json`, so S1.5 can put a
+1-day R2 lifecycle expiry on that prefix alone. Done reports stay at
+`contabo-bootstrap/<stack>/<node>/<nonce>.done.json`; leftover cleanup and the
+expiry never touch them (RI016 reads them later). `scan_user_data` requires the
+GET and DELETE path to be exactly
+`/<bucket>/contabo-bootstrap-objects/<stack>/<node>/<nonce>.json` and the PUT
+path exactly `/<bucket>/contabo-bootstrap/<stack>/<node>/<nonce>.done.json`,
+all with the same nonce. The ledger `objectKey` carries the new prefix.
+Runbook: S1.5 adds the expiry rule on `contabo-bootstrap-objects/`.
 
 ## 11. Recorded seams and risks (gate round 3)
 

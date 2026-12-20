@@ -51,6 +51,7 @@ ALLOWED_HOSTS = frozenset({"github.com", "get.helm.sh", "dl.k8s.io"})
 PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 PRESIGN_HOST_SUFFIX = ".r2.cloudflarestorage.com"
 BOOTSTRAP_PREFIX = "contabo-bootstrap"
+BOOTSTRAP_OBJECT_PREFIX = "contabo-bootstrap-objects"
 DONE_SUFFIX = ".done.json"
 WIREGUARD_NET = ipaddress.ip_network("10.89.0.0/16")
 
@@ -476,12 +477,12 @@ def _check_bootstrap(document: dict[str, Any]) -> list[str]:
     findings: list[str] = []
     if not host.endswith(PRESIGN_HOST_SUFFIX) or not bucket:
         findings.append("get URL is not an R2 bucket URL")
-    directory = "/".join(
-        [bucket, BOOTSTRAP_PREFIX, document["stack"], document["node"]]
-    )
-    stem = re.escape(f"/{directory}/{bootstrap['nonce']}")
-    plain = re.compile(rf"^{stem}\.json$")
-    done = re.compile(rf"^{stem}{re.escape(DONE_SUFFIX)}$")
+    tail = [document["stack"], document["node"]]
+    plain_dir = "/".join([bucket, BOOTSTRAP_OBJECT_PREFIX, *tail])
+    done_dir = "/".join([bucket, BOOTSTRAP_PREFIX, *tail])
+    nonce = bootstrap["nonce"]
+    plain = re.compile(rf"^{re.escape(f'/{plain_dir}/{nonce}')}\.json$")
+    done = re.compile(rf"^{re.escape(f'/{done_dir}/{nonce}')}{re.escape(DONE_SUFFIX)}$")
     findings += _check_presigned(
         "get", bootstrap["getUrl"], GET_DELETE_MAX_EXPIRY, host, plain
     )

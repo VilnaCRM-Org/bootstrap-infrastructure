@@ -159,9 +159,12 @@ and fixture evidence.
   `K10<ca-hash>::server:<secret>` form is not pinned. Optional hardening after
   the init node is verified: rotate the token to the `K10` form.
 - The first-boot script deletes the R2 bootstrap object right after it fetched
-  it. Follow-up for S1.5: add an R2 lifecycle expiry rule on the
-  `contabo-bootstrap/` prefix of the state bucket, so a leftover object never
-  outlives its generation.
+  it. The secret-bearing objects live under
+  `contabo-bootstrap-objects/<stack>/<node>/<nonce>.json`, apart from the done
+  reports (`contabo-bootstrap/`). Follow-up for S1.5: add a 1-day R2 lifecycle
+  expiry rule on the `contabo-bootstrap-objects/` prefix of the state bucket
+  only, so a leftover object never outlives its generation. Never put an
+  expiry on `contabo-bootstrap/`: the done reports are read later.
 - Contabo user data is readable only by root on the node, and the tenant
   NetworkPolicies already deny `169.254.0.0/16`.
 - `reinstall-run` resolves the current `main` commit (`git ls-remote`), prints

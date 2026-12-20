@@ -74,9 +74,12 @@ R2_STATE_HOST = "{account}.eu.r2.cloudflarestorage.com"
 # The etcd snapshot bucket endpoint written into the k3s config (S1.5).
 R2_ETCD_ENDPOINT = "{account}.r2.cloudflarestorage.com"
 LEDGER_PREFIX = "contabo-reinstall"
+# Done reports stay under ``BOOTSTRAP_PREFIX``; the secret-bearing per-node
+# objects live under their own prefix so a 1-day R2 expiry rule can cover it.
 BOOTSTRAP_PREFIX = "contabo-bootstrap"
+BOOTSTRAP_OBJECT_PREFIX = "contabo-bootstrap-objects"
 OBJECT_KEY = re.compile(
-    r"contabo-bootstrap/(?P<stack>[a-z0-9-]+)/(?P<node>[a-z0-9-]+)/"
+    r"contabo-bootstrap-objects/(?P<stack>[a-z0-9-]+)/(?P<node>[a-z0-9-]+)/"
     r"(?P<nonce>[0-9a-f]{32})\.json"
 )
 GET_EXPIRY = 3600
@@ -629,7 +632,8 @@ def nonce_of(object_key: str) -> str:
 
 def done_key(object_key: str) -> str:
     """Return the done-report key that belongs to a bootstrap object key."""
-    return object_key.removesuffix(".json") + ".done.json"
+    report = object_key.removesuffix(".json") + ".done.json"
+    return report.replace(f"{BOOTSTRAP_OBJECT_PREFIX}/", f"{BOOTSTRAP_PREFIX}/", 1)
 
 
 def fetch_done_reports(r2: R2Client, ledger: Ledger) -> dict[str, Any]:
@@ -1354,7 +1358,7 @@ def _prepare(
     """
     stack = inputs.stack
     nonce = secrets.token_hex(16)
-    key = f"{BOOTSTRAP_PREFIX}/{stack}/{entry['node']}/{nonce}.json"
+    key = f"{BOOTSTRAP_OBJECT_PREFIX}/{stack}/{entry['node']}/{nonce}.json"
     document = bootstrap_object(entry, stack, network, ctx.environ)
     payload = canonical_json(document).encode("utf-8")
     urls = cloud_init.BootstrapUrls(
@@ -1430,7 +1434,7 @@ def _run_wipe(
     """Clean up, upload the object and call Contabo once; the intent is written."""
     key, payload, user_data = material
     node = str(entry["node"])
-    prefix = f"{BOOTSTRAP_PREFIX}/{inputs.stack}/{node}/"
+    prefix = f"{BOOTSTRAP_OBJECT_PREFIX}/{inputs.stack}/{node}/"
     for leftover in ctx.r2.list_keys(prefix):
         if leftover != key:
             ctx.r2.delete_object(leftover)

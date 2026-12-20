@@ -26,13 +26,18 @@ REVISION = "0123456789abcdef0123456789abcdef01234567"
 SENTINEL_TOKEN = "SENTINEL-CLUSTER-TOKEN-0001"
 SENTINEL_KEY = "SENTINEL-S3-SECRET-0002"
 HOST = "acct.r2.cloudflarestorage.com"
-PREFIX = f"https://{HOST}/bucket/contabo-bootstrap/main/main-2"
+PREFIX = f"https://{HOST}/bucket/contabo-bootstrap-objects/main/main-2"
 
 
 def presigned(name: str, expires: int, host: str = HOST) -> str:
-    """Return a fake presigned URL."""
+    """Return a fake presigned URL (done reports live under their own prefix)."""
+    prefix = (
+        "contabo-bootstrap"
+        if name.endswith(".done.json")
+        else ("contabo-bootstrap-objects")
+    )
     return (
-        f"https://{host}/bucket/contabo-bootstrap/main/main-2/{name}"
+        f"https://{host}/bucket/{prefix}/main/main-2/{name}"
         f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires={expires}"
         "&X-Amz-Signature=deadbeef"
     )
@@ -314,7 +319,7 @@ def scan_with(user_data: str, **changes: str) -> list[str]:
 
 
 def test_scan_refuses_wrong_key_suffix_nonce_stack_and_bucket() -> None:
-    """Paths must be exactly /<bucket>/contabo-bootstrap/<stack>/<node>/<nonce>."""
+    """GET/DELETE live under contabo-bootstrap-objects, PUT under contabo-bootstrap."""
     user_data = ci.render_user_data(spec(), urls())
     swapped = scan_with(
         user_data,
@@ -330,6 +335,19 @@ def test_scan_refuses_wrong_key_suffix_nonce_stack_and_bucket() -> None:
     assert BAD_KEY in scan_with(user_data, getUrl=wrong_node)
     elsewhere = presigned("n1.json", 60).replace("contabo-bootstrap", "state")
     assert BAD_KEY in scan_with(user_data, getUrl=elsewhere)
+    old_prefix = presigned("n1.json", 60).replace(
+        "contabo-bootstrap-objects", "contabo-bootstrap"
+    )
+    assert BAD_KEY in scan_with(user_data, getUrl=old_prefix)
+    assert "delete URL path is not the expected bootstrap object key" in scan_with(
+        user_data, deleteUrl=old_prefix
+    )
+    done_in_objects = presigned("n1.done.json", 60).replace(
+        "contabo-bootstrap/", "contabo-bootstrap-objects/"
+    )
+    assert "done URL path is not the expected bootstrap object key" in scan_with(
+        user_data, doneUrl=done_in_objects
+    )
     other_bucket = presigned("n1.json", 60).replace("/bucket/", "/other/")
     assert "delete URL path is not the expected bootstrap object key" in scan_with(
         user_data, getUrl=other_bucket
