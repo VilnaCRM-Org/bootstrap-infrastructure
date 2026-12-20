@@ -1,0 +1,7 @@
+# finish-pr attempt 5/5 brief (issue 749): tighten state-tracked id accounting
+
+Automated security review of the previous change: the helper in scripts/contabo_stack.py that collects Instance ids from the preview (added in attempt 4 so state-tracked servers count as accounted; it skips `create` and import ops and then reads `oldState` and `newState`) fails open: any other op, such as `read`, `read-replacement`, `delete`, `discard` or the replace family, can contribute an id. Same sandbox rules (no network, fixtures only, max 2 test processes, foreground, no commits). WRITABLE: scripts/contabo_*.py, tests/unit/test_contabo_*.py, specs/issue-749-contabo-stack/*.
+
+Fix: use an allowlist. Only steps of protected kind Instance whose `op` is in {"same", "update", "refresh"} contribute, and only the id from `oldState` (the id already in Pulumi state), never `newState`. Name the allowlist as a module constant. Keep the helpers small (xenon `--max-absolute B --max-modules B --max-average A pulumi policy scripts` must stay clean) and 100 percent branch coverage on all three contabo scripts.
+
+Tests: `same` and `update` steps with oldState id X count as accounted (create for main-3 with live {X, benchmark, UK} passes); the same id only in `newState`, or on a `read`, `delete`, `replace`, `read-replacement` or `discard` step, does NOT count (the create is refused); the earlier renamed-server scenario is still refused. Append the attempt 5/5 report to run-summary.md.
