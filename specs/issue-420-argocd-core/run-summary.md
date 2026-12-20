@@ -1,6 +1,6 @@
 # run-summary: issue-420-argocd-core (S4.2)
 
-Updated: 2026-12-18. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `origin/main` at 84a326c (S4.1 merged).
+Updated: 2026-12-20. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `origin/main` at 84a326c (S4.1 merged).
 
 ## Identity and scope
 
@@ -15,8 +15,8 @@ Updated: 2026-12-18. Source: branch `claude/s4-2-argocd-core-b81dba`, based on `
 - do-sdlc-issue: 1/5, finished PASSED.
 - do-sdlc-plan: 1/5, finished PASSED.
 - do-sdlc-implement: 1/5, finished PASSED.
-- do-sdlc-review: 1/5 reserved and started, owner `claude-session-420-argocd-core`, key `[issue-420,do-sdlc-review,caller,target-1,<no-environment>]`.
-- do-sdlc-qa: 1/5, finished PASSED at 39aa43a.
+- do-sdlc-review: 1/5, finished PASSED (final review gate iteration 4 at d88a397), key `[issue-420,do-sdlc-review,caller,target-1,<no-environment>]`.
+- do-sdlc-qa: 1/5, finished PASSED at 39aa43a; re-run PASS at 7cba69d (same reservation history, see below).
 
 ## Plan artifacts (sha256)
 
@@ -69,6 +69,39 @@ Iterations are recorded below: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) ve
 | --- | --- | --- | --- | --- |
 | 1 | 48c32a3 | FAIL: G1-2 Medium (FR-9/T9 second-run proof); G1-1, G1-3, G1-8 spec wording; G1-7 log evidence; G1-4/5/6 evidence gaps (repo/dependency hygiene not observed by QA, current-head CI timings, QA at 39aa43a) | FAIL: 1 important (governance promotion scope; dismissed with evidence: the active `Infrastructure Promotion Scope` workflow uses `deployment_scopes.py`, where `platform/` has no stack; `governance_promotion.py` is not wired), 6 nits (templates/ exemption, helm Capabilities, bootstrap deadline, dry-run before apply, daemon process group, source HEAD in e2e output) | 8704399 |
 | 2 | f4b27f6 | not run: the code-review FAIL made the head stale before QA finished (QA at f4b27f6 stopped) | FAIL: 1 important (teardown could `killpg` the group of a reaped, possibly reused daemon pid) | 7cba69d |
-| 3 | 7cba69d | CONDITIONAL: no failing requirement; G3-1 Low evidence gap (CI run for the head not inspectable), G3-2 run-summary rows, G3-3 Info QA transcription, G3-4 Low FR-9 flag wording | PASS: 0 findings | G3-1 CI evidence saved to the QA evidence dir; G3-2/G3-4 in this commit; G3-3 evidence.md corrected |
+| 3 | 7cba69d | CONDITIONAL: no failing requirement; G3-1 Low evidence gap (CI run for the head not inspectable), G3-2 run-summary rows, G3-3 Info QA transcription, G3-4 Low FR-9 flag wording | PASS: 0 findings | G3-1 CI evidence saved to the QA evidence dir; G3-2/G3-4 in d88a397; G3-3 evidence.md corrected |
+| 4 | d88a397 | PASS (no failures, no evidence gaps; G4-1/G4-2 Info: record the 7cba69d QA and current-head CI here) | PASS: 0 findings | G4-1/G4-2 recorded below |
+
+Gate passed at iteration 4. `git diff --stat 7cba69d d88a397`: only `specs/issue-420-argocd-core/prd.md` (1 line) and `run-summary.md` (3 lines) changed, so the QA run at 7cba69d covers all code, manifests, tests and workflows at d88a397.
+
+### QA re-run at 7cba69d (devops-sdlc:qa-infrastructure-tester, PASS, T1-T13)
+
+2026-12-20 UTC, worktree root, clean tree before and after, no `ptree-*` cluster left. Logs in the session scratchpad `qa-420-7cba69d/`.
+
+| Command | Exit | Log sha256 |
+| --- | --- | --- |
+| `make test-platform-cluster CLUSTER=k3d` (6m19s) | 0 | `9016244a3034c2e1a800f963df5beca8a52945b1e1524ffd525f2bffc8662f38` |
+| `make test-platform-cluster CLUSTER=kind` (4m28s) | 0 | `2b59c37df15e31fa362cc81722e02e82e181261167492ae6f46fa1a4a9ff9f2e` |
+| `make test-platform-tree` (318 passed, 100%) | 0 | `071a9bfbdd13897b74c72e5174cd0dc83cd9d3768e133ef2b633f09ef4bceddb` |
+| `make test-platform-versions` | 0 | `9cffd5cac17027f0ab806a21110e70e0918396e4cfdb6b170ff8d70a09297d36` |
+| `make test-unit` (7095 passed) | 0 | `8deeb50b70093f9f5619cd1bdcebc8db95274c645362a2f402419cc9e5754f97` |
+| `make test-integration` | 0 | `35d8437eb6b4b41c8816fe62bde7e83a9a86f1327912b473ae71aca19f566206` |
+| `make test-policy` | 0 | `ca0d551099fdc0ba1ff985bea71c54591ba8905e13b5e3ef5e8db964dc6d2bfd` |
+| `make test-coverage` (100%) | 0 | `f242b79c617d9f78f8d947fd0f5e072e17cc1de23b877ada5efb99dff0c2cf69` |
+| `make test-guardrails-unprivileged` | 0 | `36c150a1003d48f6cf3678111a1d4a7a38ea3aba82217e4dbac48ed1269474b4` |
+| `make test-repo-hygiene` | 0 | `18c09681ac475a9a9d321e6bcda18dc4eef276add24cc3fa2d690a48258aa126` |
+| `make test-dependency-hygiene` | 0 | `4d5247716ce949937d68e08d837a6a352a0a34154ce8527aa00e6e60b13c1eb6` |
+
+Both e2e logs show `source HEAD 7cba69d… (clean)`, root and argocd Synced/Healthy, five workloads at replicas=1 with digest-pinned images, `bootstrap run 2 changed nothing (8 objects compared)` and the four rejections.
+
+### CI at d88a397
+
+All 32 PR checks pass (`ci-pr-checks-d88a397.txt`, sha256 `f85504ac4d9147abc99388adff78d3c1982206c9d8b580adcda4c5a394d44dbc`). Platform CI run 50562662057 (`ci-platform-run-d88a397.json`, sha256 `565fb16df78093de216738a17b76afe3baf1fff19484f58c17ab68aaafb894b9`): e2e k3d 5m46s, e2e kind 5m59s, Platform tree checks success.
+
+### Decisions and owner items
+
+- `bootstrap` skips the server-side dry-run when the Argo CD CRDs are absent (first boot): nothing can conflict yet.
+- `platform/` gets no deployment stack in `deployment_scopes.py`; CODEOWNERS and `GOVERNANCE_PATH_GLOBS` cover it.
+- Owner item: the `Infrastructure Promotion Scope` workflow (`pull_request_target`) ends in `startup_failure` on every head; it is not a PR check and needs the `governance-evidence` environment and its GitHub App key, which agents may not change.
 
 Generated state (`attempts.json`, `attempts.lock`, `initialization-evidence-*`) is never committed.
