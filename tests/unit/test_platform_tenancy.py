@@ -273,6 +273,40 @@ def test_pass_fixtures_are_valid_for_every_tenant() -> None:
         assert ck.findings == [], name
 
 
+def test_unknown_network_policy_metadata_egress_yields_tn005_and_tn008() -> None:
+    tenant_file = ROOT / "platform/tenancy/tenants/website.yaml"
+    data = yaml.safe_load(tenant_file.read_text(encoding="utf-8"))["tenant"]
+    objects = [doc for doc in yaml.safe_load_all(PASS["website"]) if doc]
+    namespace = next(d for d in objects if d["kind"] == "NetworkPolicy")["metadata"][
+        "namespace"
+    ]
+    objects.append(
+        {
+            "apiVersion": "networking.k8s.io/v1",
+            "kind": "NetworkPolicy",
+            "metadata": {"name": "egress-metadata", "namespace": namespace},
+            "spec": {
+                "podSelector": {},
+                "policyTypes": ["Egress"],
+                "egress": [
+                    {
+                        "to": [{"ipBlock": {"cidr": "169.254.169.254/32"}}],
+                        "ports": [{"protocol": "TCP", "port": 80}],
+                    }
+                ],
+            },
+        }
+    )
+    ck = tpt.Collector(ROOT)
+    tpt.check_render(
+        ck,
+        tpt.Tenant("website", str(tenant_file), data),
+        objects,
+        yaml.safe_load((ROOT / tpt.VALUES_FILE).read_text(encoding="utf-8")),
+    )
+    assert {f.rule for f in ck.findings} == {"TN005", "TN008"}
+
+
 def test_t12_gateway_render_has_only_the_expected_rules() -> None:
     objects = [doc for doc in yaml.safe_load_all(PASS["api-gateway"]) if doc]
     policies = {

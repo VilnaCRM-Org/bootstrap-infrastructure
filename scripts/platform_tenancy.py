@@ -970,6 +970,9 @@ def check_render(
     for key in sorted(set(actual) - set(want)):
         message = "is not part of the tenancy contract"
         ck.add(KIND_RULES[key[0]], tenant.file, _where(key), message)
+        if key[0] == "NetworkPolicy":
+            for problem in _destination_problems(actual[key]):
+                ck.add("TN008", tenant.file, _where(key), problem)
     for key in sorted(set(actual) & set(want)):
         env = "test" if (key[1] or key[2]) == f"{tenant.name}-test" else "prod"
         for rule, message in _object_findings(
