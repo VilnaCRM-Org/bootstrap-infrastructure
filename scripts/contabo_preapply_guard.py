@@ -63,6 +63,19 @@ DESTRUCTIVE_OPS = frozenset(
     }
 )
 PROTECTED_KINDS = ("Instance", "Firewall")
+# Issue 386: Cloudflare R2 resources of ``pulumi/clusters``. The first three
+# may be created or updated (with protect and retainOnDelete); the zone is
+# protected from any destructive step but stays off the allowlist until a story
+# that declares one.
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+R2_LIFECYCLE_TYPE = "cloudflare:index/r2BucketLifecycle:R2BucketLifecycle"
+R2_LOCK_TYPE = "cloudflare:index/r2BucketLock:R2BucketLock"
+CLOUDFLARE_ZONE_TYPE = "cloudflare:index/zone:Zone"
+CLOUDFLARE_ALLOWED_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
+CLOUDFLARE_PROTECTED_TYPES = frozenset(
+    {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
+)
+DELETE_TRANSITION_KEY = "deleteobjectstransition"
 # fix-brief-5: every non-same/read preview step must carry a resource type on
 # this allowlist. Anything else (an unexpected Contabo resource type such as
 # ObjectStorage or PrivateNetwork, which this stack never declares) is
@@ -350,6 +363,8 @@ def is_allowlisted_type(type_token: object) -> bool:
     package install/configure step, never a Contabo server or firewall).
     """
     if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
+        return True
+    if type_token in CLOUDFLARE_ALLOWED_TYPES:
         return True
     return isinstance(type_token, str) and (
         type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
@@ -917,6 +932,49 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
     return findings
 
 
+def cloudflare_type(step: Mapping[str, Any]) -> str | None:
+    """Return the protected Cloudflare type token of a step, if it has one."""
+    type_token = step_state(step).get("type")
+    if isinstance(type_token, str) and type_token in CLOUDFLARE_PROTECTED_TYPES:
+        return type_token
+    return None
+
+
+def _has_delete_transition(value: object) -> bool:
+    """Return True when a non-null delete-objects transition is nested anywhere."""
+    if isinstance(value, Mapping):
+        return any(
+            (_normalized_key(key) == DELETE_TRANSITION_KEY and item is not None)
+            or _has_delete_transition(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_has_delete_transition(item) for item in value)
+    return False
+
+
+def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
+    """Return the findings for one R2 bucket, lifecycle, lock or zone step."""
+    urn = step_urn(step)
+    op = step.get("op")
+    if op in DESTRUCTIVE_OPS:
+        return [
+            f"{urn} plans {op}; deleting, replacing or forgetting a Cloudflare "
+            f"resource of type {type_token} is refused"
+        ]
+    if op not in ("create", "update"):
+        return []
+    findings = _option_findings(step, "Cloudflare", urn)
+    if type_token == R2_LOCK_TYPE and op == "update":
+        findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
+    if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(step_state(step)):
+        findings.append(
+            f"{urn} {op} sets a delete-objects transition; lifecycle rules may "
+            "only abort multipart uploads"
+        )
+    return findings
+
+
 def check_preview(document: object) -> GuardResult:
     """Validate every preview step against the resource-type allowlist and the
     protected-type rules for Contabo instances and firewalls (fix-brief-5).
@@ -935,6 +993,9 @@ def check_preview(document: object) -> GuardResult:
         kind = protected_kind(step)
         if kind is not None:
             findings.extend(_protected_step_findings(step, kind))
+        cloudflare = cloudflare_type(step)
+        if cloudflare is not None:
+            findings.extend(_cloudflare_step_findings(step, cloudflare))
     return GuardResult("preview", tuple(findings))
 
 

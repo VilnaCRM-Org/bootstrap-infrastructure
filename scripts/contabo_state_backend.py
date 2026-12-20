@@ -9,11 +9,16 @@ order on a fresh setup:
 * ``up`` previews with ``--json --save-plan``, refuses any delete, replace or
   discard step (no override), and applies exactly that saved plan with
   ``up --plan``.
+* After ``migrate`` (the marker file exists) ``preview`` and ``up`` run the
+  same flow against the R2 backend instead: backend URL from the committed
+  account id, the bootstrap passphrase, the R2 S3 keys read in memory from the
+  stale-but-readable local stack outputs, and the Cloudflare/GitHub tokens.
+  They print one line naming the backend URL, never a secret.
 * ``migrate`` moves the bootstrap stack into the R2 bucket it created: it
   reads the stack's secret outputs ``r2AccessKeyId``/``r2SecretAccessKey`` in
   memory, exports the local state, creates ``state`` on the R2 backend and
   imports the export there, then marks the local copy as migrated so
-  ``preview``/``up`` refuse the stale local state afterwards.
+  ``preview``/``up`` switch to R2 and ``migrate`` refuses to run again.
 * ``init-stacks`` creates the Contabo stacks ``test`` and ``prod`` on the R2
   backend with the passphrase secrets provider, keyed with the CI passphrase
   the bootstrap stack generated (the one CI reads as
@@ -309,17 +314,22 @@ def destructive_findings(preview_json: str) -> list[str]:
 
 
 def _bootstrap_env(context: Context) -> dict[str, str]:
-    """Return the local-backend env with every bootstrap credential."""
-    cloudflare_token = context.readers.cloudflare(context.runner)
-    github_token = context.readers.github(context.runner)
+    """Return the env with every bootstrap credential for preview and up.
+
+    On the local backend until the migration marker exists; afterwards on the
+    R2 backend, with its S3 keys read in memory from the local stack outputs.
+    """
+    tokens = {
+        "CLOUDFLARE_API_TOKEN": context.readers.cloudflare(context.runner),
+        "GITHUB_TOKEN": context.readers.github(context.runner),
+    }
     passphrase = context.readers.passphrase(context.runner)
-    return _child_env(
-        context.environ,
-        context.local_url,
-        passphrase,
-        CLOUDFLARE_API_TOKEN=cloudflare_token,
-        GITHUB_TOKEN=github_token,
-    )
+    if not context.marker.exists():
+        return _child_env(context.environ, context.local_url, passphrase, **tokens)
+    outputs = _read_stack_outputs(context, passphrase, _r2_output_names())
+    backend_url, env = _r2_env(context, passphrase, outputs, **tokens)
+    print(f"using the R2 backend {backend_url} for these child processes only")
+    return env
 
 
 def _run_init_command(context: Context) -> int:
@@ -332,14 +342,12 @@ def _run_init_command(context: Context) -> int:
 
 def _run_preview_command(context: Context) -> int:
     """Run a human-readable preview on the local backend."""
-    _refuse_if_migrated(context)
     env = _bootstrap_env(context)
     return _run_sequence(context.runner, [(_pulumi_argv("preview"), env)])
 
 
 def _run_up_command(context: Context) -> int:
     """Save the guarded preview's plan; refuse destroy/replace; apply that plan."""
-    _refuse_if_migrated(context)
     env = _bootstrap_env(context)
     runner = context.runner
     with tempfile.TemporaryDirectory(prefix="state-backend-plan-") as staging:
@@ -364,12 +372,16 @@ def _run_up_command(context: Context) -> int:
 
 
 def _r2_env(
-    context: Context, passphrase: str, outputs: Mapping[str, str]
+    context: Context,
+    passphrase: str,
+    outputs: Mapping[str, str],
+    **extra: str,
 ) -> tuple[str, dict[str, str]]:
     """Return the R2 backend URL and a child env with the R2 S3 keys."""
     backend_url = r2_backend_url(read_account_id(context.state_config))
     keys = {name: outputs[output] for name, output in R2_OUTPUTS}
-    return backend_url, _child_env(context.environ, backend_url, passphrase, **keys)
+    env = _child_env(context.environ, backend_url, passphrase, **keys, **extra)
+    return backend_url, env
 
 
 def _r2_output_names() -> tuple[str, ...]:

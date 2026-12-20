@@ -11,6 +11,7 @@ import hashlib
 
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 R2_JURISDICTION = "eu"
+DEFAULT_JURISDICTION = "default"
 
 
 def sha256_hex(value: str) -> str:
@@ -36,6 +37,11 @@ def r2_bucket_resource_key(
     ``com.cloudflare.edge.r2.bucket.<account>_eu_<bucket>``.
     """
     return f"com.cloudflare.edge.r2.bucket.{account_id}_{jurisdiction}_{bucket}"
+
+
+def account_resource_key(account_id: str) -> str:
+    """Return the Cloudflare token resource key of the whole account."""
+    return f"com.cloudflare.api.account.{account_id}"
 
 
 def repository_ids(repository_id: str, *, dry_run: bool) -> list[int]:

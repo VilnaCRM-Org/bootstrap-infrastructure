@@ -1279,3 +1279,135 @@ def test_preview_steps_rejects_malformed_step_entries(steps: list[Any]) -> None:
     with pytest.raises(guard.GuardInputError):
         guard.preview_steps({"steps": steps})
     assert guard.preview_steps({"steps": []}) == []
+
+
+# ------------------------------------------------------- Cloudflare R2 (issue 386)
+
+R2_TYPES = (
+    guard.R2_BUCKET_TYPE,
+    guard.R2_LIFECYCLE_TYPE,
+    guard.R2_LOCK_TYPE,
+)
+ALL_CF_TYPES = (*R2_TYPES, guard.CLOUDFLARE_ZONE_TYPE)
+
+
+def _cf_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
+    new_state: dict[str, Any] = {
+        "type": type_token,
+        "protect": True,
+        "retainOnDelete": True,
+        **state,
+    }
+    return {
+        "op": op,
+        "urn": f"urn:pulumi:prod::contabo-clusters::{type_token}::res",
+        "newState": new_state,
+    }
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("op", ["create", "same", "read"])
+def test_b1_r2_steps_with_protect_and_retain_pass(type_token: str, op: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token, op)]}).ok
+
+
+@pytest.mark.parametrize("type_token", [guard.R2_BUCKET_TYPE, guard.R2_LIFECYCLE_TYPE])
+def test_b1_bucket_and_lifecycle_updates_pass(type_token: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token, "update")]}).ok
+
+
+@pytest.mark.parametrize("type_token", ALL_CF_TYPES)
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_b2_destructive_ops_are_refused(type_token: str, op: str) -> None:
+    findings = guard.check_preview({"steps": [_cf_step(type_token, op)]}).findings
+    assert any(f"plans {op}" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("type_token", ALL_CF_TYPES)
+def test_b2_forced_replace_fixture_is_refused(type_token: str) -> None:
+    old = {"type": type_token, "protect": True, "retainOnDelete": True}
+    steps = [
+        {"op": "create-replacement", "urn": "urn:x::a", "newState": old},
+        {"op": "replace", "urn": "urn:x::a", "newState": old},
+        {"op": "delete-replaced", "urn": "urn:x::a", "oldState": old},
+    ]
+    findings = guard.check_preview({"steps": steps}).findings
+    assert sum("Cloudflare resource" in finding for finding in findings) == 3
+
+
+def test_b3_lock_update_is_refused() -> None:
+    findings = guard.check_preview(
+        {"steps": [_cf_step(guard.R2_LOCK_TYPE, "update")]}
+    ).findings
+    assert any("updates an R2 bucket lock" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_b4_missing_options_are_refused(type_token: str, missing: str) -> None:
+    step = _cf_step(type_token)
+    step["newState"][missing] = False
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(f"lacks {missing}=True" in finding for finding in findings)
+
+
+def test_b4_missing_new_state_is_refused() -> None:
+    step = {
+        "op": "create",
+        "urn": "urn:x::a",
+        "oldState": {"type": guard.R2_BUCKET_TYPE},
+    }
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5_other_cloudflare_types_and_zone_create_are_refused() -> None:
+    other = "cloudflare:index/r2CustomDomain:R2CustomDomain"
+    for type_token in (other, guard.CLOUDFLARE_ZONE_TYPE):
+        findings = guard.check_preview({"steps": [_cf_step(type_token)]}).findings
+        assert any("not on the allowed" in finding for finding in findings)
+
+
+def test_b5_allowlist_helper() -> None:
+    assert all(guard.is_allowlisted_type(item) for item in R2_TYPES)
+    assert not guard.is_allowlisted_type(guard.CLOUDFLARE_ZONE_TYPE)
+
+
+@pytest.mark.parametrize("op", ["create", "update"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "deleteObjectsTransition",
+        "delete_objects_transition",
+        "Delete-Objects-Transition",
+    ],
+)
+def test_b5a_delete_transition_is_refused(op: str, key: str) -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        op,
+        inputs={"rules": [{"id": "x", key: {"condition": {"type": "Age"}}}]},
+    )
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("delete-objects transition" in finding for finding in findings)
+
+
+def test_b5a_null_or_absent_delete_transition_passes() -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        inputs={
+            "rules": [
+                {
+                    "id": "x",
+                    "deleteObjectsTransition": None,
+                    "abortMultipartUploadsTransition": {"a": 1},
+                }
+            ],
+            "other": "text",
+        },
+    )
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5a_delete_transition_only_matters_on_lifecycles() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, inputs={"deleteObjectsTransition": {"a": 1}})
+    assert guard.check_preview({"steps": [step]}).ok

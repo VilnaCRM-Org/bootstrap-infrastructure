@@ -186,8 +186,8 @@ the owner on a monthly term. No second server is ordered for either.
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
    any maintainer with write permission. A required reviewer then approves the
-   environment once, for `apply-plan`; `apply-run` follows without a second
-   approval. See "Workflow and availability".
+   environment once, for `apply-run`, after `apply-plan` and `apply-guard`
+   have finished. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
    preview still runs: `__main__.py` omits a node whose `importId` is still a
    placeholder, with a warning, so the preview shows no `create` for it.
@@ -267,18 +267,21 @@ on every `pulumi preview` and `pulumi up`.
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
 - `up` needs **one environment approval** from a required reviewer per
-  request, on `apply-plan` (owner decision 2026-12-20). `apply-run` has no
-  environment and replays only the plan that `apply-guard` digest-checked. `apply-plan`, before any secret,
-  checks the environment (at least one required reviewer, drawn only
-  from @Kravalg and @dmytrocraft) and that the PR is still open
-  at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
-  re-preview summary and digest to the PR before the second approval is
-  requested, so the approver sees what will be applied. `apply-guard`
+  request, on `apply-run` (owner decision 2026-12-20; issue 386 moved the
+  gate there from `apply-plan`). `apply-plan` has no environment: it runs
+  before the approval with the same code and credentials as the preview. It
+  checks that the PR is still open at the previewed head, then re-previews
+  and saves the plan, and posts the re-preview summary and digest to the PR
+  so the approver sees what will be applied. `apply-run` declares the
+  environment; its first step, before any secret, checks the environment (at
+  least one required reviewer, drawn only from @Kravalg and @dmytrocraft).
+  A pending approval holds the `contabo-apply` concurrency group, so a
+  pending test `up` blocks a prod `up`. `apply-guard`
   requires the previewed digest. `apply-run` re-verifies the encrypted
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
-  plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
+  plan. Its GitHub token is mapped on three credential-free steps only: the environment check, the pull request re-verify step and the artifact download step. The Cloudflare token `CLOUDFLARE_API_TOKEN` comes from the org secret `CLOUDFLARE_R2_READ_TOKEN` on the Pulumi step of `preview-run` and `apply-plan`, and from the environment secret `CLOUDFLARE_R2_ADMIN_TOKEN` only on the `up --plan` step of `apply-run`. See `docs/r2-buckets.md`.
   Apply concurrency never cancels a run in progress.
-- `apply-plan` uses the dedicated `contabo-test` and
+- `apply-run` uses the dedicated `contabo-test` and
   `contabo-prod` GitHub Environments, never the shared `test` and `prod`
   ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
   runs on the PR's own branch (it is dispatched with `--ref`). The
@@ -287,7 +290,7 @@ on every `pulumi preview` and `pulumi up`.
   becomes reachable from a PR branch. Each dedicated environment must
   require a reviewer drawn only from @Kravalg and @dmytrocraft (owner
   decision 2026-12-20: self-review and admin bypass are not enforced, so
-  one person can post and approve an `up`); `apply-plan` fails closed otherwise.
+  one person can post and approve an `up`); `apply-run` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.

@@ -14,6 +14,13 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   provider is reported to panic on an empty one). It is not attached to any
   instance; attaching it is a separate reviewed change.
 
+* the R2 buckets of the stack (issue 386, S1.5; layout in ``_r2_layout.py``),
+  each with a lifecycle that only aborts stale multipart uploads (a follow-up
+  story adds the other buckets and their locks). Every R2 resource is protected and
+  retained on delete. The Cloudflare provider is declared explicitly without
+  ``api_token``: the Terraform provider reads ``CLOUDFLARE_API_TOKEN`` from the
+  environment, so the token never enters Pulumi state.
+
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Tests never
 import this module.
@@ -23,7 +30,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pulumi_cloudflare as cloudflare
 import pulumi_contabo as contabo
+from _r2_layout import (
+    JURISDICTION,
+    LOCATION,
+    BucketSpec,
+    buckets_for_stack,
+    lifecycle_rules,
+)
 
 import pulumi
 
@@ -91,6 +106,39 @@ def _firewall(source_ipv4: list[str]) -> contabo.Firewall:
     )
 
 
+def _r2_buckets(
+    account_id: str, specs: tuple[BucketSpec, ...], provider: cloudflare.Provider
+) -> list[str]:
+    """Declare each bucket and its lifecycle; return the names."""
+    for spec in specs:
+        options = pulumi.ResourceOptions(
+            provider=provider, protect=True, retain_on_delete=True
+        )
+        bucket = cloudflare.R2Bucket(
+            f"r2-{spec.name}",
+            account_id=account_id,
+            name=spec.name,
+            jurisdiction=JURISDICTION,
+            location=LOCATION,
+            opts=options,
+        )
+        dependent = pulumi.ResourceOptions(
+            provider=provider,
+            protect=True,
+            retain_on_delete=True,
+            depends_on=[bucket],
+        )
+        cloudflare.R2BucketLifecycle(
+            f"r2-lifecycle-{spec.name}",
+            account_id=account_id,
+            bucket_name=spec.name,
+            jurisdiction=JURISDICTION,
+            rules=lifecycle_rules(),
+            opts=dependent,
+        )
+    return [spec.name for spec in specs]
+
+
 def main() -> None:
     """Declare every node and the firewall of the selected stack."""
     product_id = config.require("productId")
@@ -108,6 +156,13 @@ def main() -> None:
         instances.append(_instance(node, product_id, region))
     _firewall([str(item) for item in config.require_object("firewallSourceIpv4")])
     pulumi.export("instanceIds", [instance.id for instance in instances])
+    # Resolve the layout first: an unknown stack declares no R2 resource.
+    specs = buckets_for_stack(pulumi.get_stack())
+    provider = cloudflare.Provider("cloudflare")
+    pulumi.export(
+        "r2Buckets",
+        _r2_buckets(config.require("cloudflareAccountId"), specs, provider),
+    )
 
 
 main()

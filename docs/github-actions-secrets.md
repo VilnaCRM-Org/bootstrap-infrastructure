@@ -79,7 +79,18 @@ limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
 repository can read them from any branch without an approval, and fork pull
 requests do not receive them. The
 owner accepted this risk on 2026-12-17, because only maintainers with write
-access can push. No environment secrets and no migration are planned.
+access can push.
+
+Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
+`contabo-pulumi.yml` maps it to `CLOUDFLARE_API_TOKEN` and reads it from two
+places. The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected
+repository: this one) goes to the Pulumi step of `preview-run` and
+`apply-plan`. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
+`contabo-test` and `contabo-prod` only, goes to the `up --plan` step of
+`apply-run`, after the environment approval. The environment secrets
+`K3S_ETCD_S3_ACCESS_KEY_ID` and `K3S_ETCD_S3_SECRET_ACCESS_KEY` live in the
+same two environments and are not read by any workflow yet. The bootstrap
+project writes all of them; see `docs/r2-buckets.md`.
 
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and

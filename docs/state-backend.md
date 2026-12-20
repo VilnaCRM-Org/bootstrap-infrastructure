@@ -36,16 +36,18 @@ in CI.** Follow the sections in order; each command is complete as written.
    Keep the same passphrase in your offline password store as well (see
    "Disaster recovery"). Losing it makes the bootstrap stack's state
    undecryptable.
-4. GitHub login with the `admin:org` scope. The `pulumi-github` provider
-   creates and updates organization Actions secrets and variables, so a
-   read-only token is not enough:
+4. GitHub login with the `admin:org` and `repo` scopes, from an account that
+   is a repository admin. The `pulumi-github` provider creates and updates
+   organization Actions secrets and variables, and since issue 386 also
+   environment secrets, which need repository admin. A read-only token is not
+   enough:
 
    ```bash
-   gh auth login --scopes admin:org
+   gh auth login --scopes admin:org,repo
    gh auth status
    ```
 
-   `gh auth status` must list `admin:org` among the token scopes.
+   `gh auth status` must list `admin:org` and `repo` among the token scopes.
 5. Repository id. Look up the numeric id and set it in
    `pulumi/state-backend/Pulumi.state.yaml` (`contabo-state-backend:repositoryId`)
    through a reviewed PR:
@@ -83,7 +85,9 @@ message naming the exact `secret-tool store` or `gh auth login` command.
    *creates*: the R2 bucket (jurisdiction `eu`), the account token, the
    random passphrase, three organization secrets and one organization
    variable. Anything else is a sign of stale state or changed config; stop
-   and investigate.
+   and investigate. For an existing deployment that adds issue 386, the
+   preview must show only creates: four tokens, one organization secret, six
+   environment secrets and one lifecycle.
 3. `make state-backend-up` previews again with `--json --save-plan`, refuses
    if any step would delete, replace or discard a resource (there is no
    override), and then applies exactly that saved plan with `up --plan`.
@@ -129,6 +133,30 @@ local `up` between the export and the marker.
    `bootstrap-infrastructure` selected: `gh secret list --org VilnaCRM-Org`
    and `gh variable list --org VilnaCRM-Org`. Nobody needs to see a secret
    value.
+
+## 2a. Issue 386 additions (R2 buckets and scoped tokens)
+
+The same bootstrap project now also creates, all `protect=True`:
+
+- Four account-owned tokens: `contabo-clusters-r2-read`,
+  `contabo-clusters-r2-admin`, `k3s-etcd-main` and `k3s-etcd-rehearsal`.
+- The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected repository:
+  this one).
+- The environment secrets `CLOUDFLARE_R2_ADMIN_TOKEN`,
+  `K3S_ETCD_S3_ACCESS_KEY_ID` and `K3S_ETCD_S3_SECRET_ACCESS_KEY` in
+  `contabo-test` and `contabo-prod`. The admin token goes to both; the etcd
+  keys of `k3s-etcd-main` go to `contabo-prod` and those of
+  `k3s-etcd-rehearsal` to `contabo-test`.
+- A lifecycle on the state bucket: abort multipart uploads after 7 days and
+  expire objects under `contabo-bootstrap-objects/` after 1 day (best effort).
+  Done reports and the reinstall ledger are kept.
+
+Creating environment secrets needs the GitHub scopes `admin:org` and `repo`
+and a repository admin. Run it from the PR head: `make state-backend-preview`,
+then `make state-backend-up`, then revoke the bootstrap token. Once the
+migration marker exists, both targets use the R2 backend. The full order,
+including the secret-name check and the first `/pulumi` runs, is in
+`docs/r2-buckets.md`.
 
 ## 3. Passphrases and salts
 
