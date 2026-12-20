@@ -632,7 +632,8 @@ def check_duplicate_servers(
     accounted for, either by a numeric ``importId`` declared in a committed
     stack file (``configs``, both ``pulumi/clusters/Pulumi.main.yaml`` and
     ``Pulumi.rehearsal.yaml``) or by already being tracked in Pulumi state
-    per the preview (a non-create, non-import Instance step for that id);
+    per the preview (the ``oldState.id`` of an Instance step whose op is
+    ``same``, ``update`` or ``refresh``);
     an unaccounted live instance refuses every create, naming the
     unaccounted id(s), so the operator restores state or commits that
     server's id as ``importId`` before ordering anything. The

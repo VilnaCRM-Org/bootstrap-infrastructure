@@ -55,15 +55,56 @@ $ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
 6:49AM INF no leaks found
 exit=0
 
-$ gh pr checks 782 (head ef055a9): Comment rendered diff, Actionlint, Ty, Ruff, Bandit, Dependency Hygiene, Secrets Scan, Well-Architected Data Validation (Advisory), Hadolint, Dependency Audit, CodeQL (python), Validate pins and render diff, Maintainability, CodeQL, Dependency Review, Coverage, CodeQL (actions), Structural, Mutation, Run Bats Tests, Policy, Dispatch Guard / Dispatch Guard, Yamllint, Architecture, Unit, Local Battery, Integration, qlty check, qlty fmt
-open code-scanning alerts on refs/pull/782/head: 0
-$ uv run ty check --extra-search-path policy --extra-search-path scripts --extra-search-path pulumi --ignore missing-argument --ignore invalid-argument-type --ignore conflicting-declarations --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
-warning[unused-type-ignore-comment]: Unused blanket `type: ignore` directive
-help: Remove the unused suppression comment
-Found 1 diagnostic
+--- additions after review iteration 3 (same code head ef055a9; scripts docstring edit and docs follow in the next commit) ---
+$ uv run bandit -q -c pyproject.toml -r pulumi policy scripts
+[manager]	WARNING	Test in comment: fixed is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: https is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: URL is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: fixed is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: https is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: base is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: URL is not a test name or id, ignoring
+[manager]	WARNING	Test in comment: fixed is not a test name or id, ignoring
 exit=0
 
-$ uv run vulture --config pyproject.toml (non-gating, nightly-quality only): findings only in scripts/_well_architected_publisher_app.py:20, which is unchanged from origin/main and not part of this PR; none in any contabo file or pulumi/clusters or pulumi/state-backend.
-contabo-related-vulture-findings=0
+$ uv run vulture --config pyproject.toml
+scripts/_well_architected_publisher_app.py:20: unused variable 'fp' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'headers' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'newurl' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'req' (100% confidence)
+exit=3
 
-diff-lines-vs-main-for-that-file=0
+$ git diff --stat origin/main -- scripts/_well_architected_publisher_app.py
+exit=0
+
+note: vulture [tool.vulture] paths do not include pulumi/clusters or pulumi/state-backend, so vulture does not scan them; the only vulture findings are in an unchanged file of origin/main (empty git diff above).
+$ gh api repos/VilnaCRM-Org/bootstrap-infrastructure/commits/ef055a9/check-runs (completed check runs of the code head: name, conclusion)
+Actionlint	completed	success
+Architecture	completed	success
+Bandit	completed	success
+CodeQL (actions)	completed	success
+CodeQL	completed	success
+CodeQL (python)	completed	success
+CodeRabbit	completed	skipped
+Comment rendered diff	completed	success
+Coverage	completed	success
+Dependency Audit	completed	success
+Dependency Hygiene	completed	success
+Dependency Review	completed	success
+Dispatch Guard / Dispatch Guard	completed	success
+Hadolint	completed	success
+Integration	completed	success
+Local Battery	completed	success
+Maintainability	completed	success
+Mutation	completed	success
+Policy	completed	success
+Ruff	completed	success
+Run Bats Tests	completed	success
+Secrets Scan	completed	success
+Structural	completed	success
+Ty	completed	success
+Unit	completed	success
+Validate pins and render diff	completed	success
+Well-Architected Data Validation (Advisory)	completed	success
+Yamllint	completed	success
+open code-scanning alerts on refs/pull/782/head (read after the push of the code head): 0
