@@ -98,8 +98,11 @@ checks) with every Contabo and R2 credential present, and `apply-run` runs
 `pulumi up`. Credential-free analysis happens only in the analyze jobs,
 `preview-check` and `apply-guard`: they hold no secret, download only the
 redacted preview (and, for `up`, the gpg-encrypted plan, which they cannot
-decrypt), verify its SHA-256, and run `check --skip-product`, `digest` and
-`summarize` from the one checkout `contabo-pulumi.yml` makes of its own
+decrypt) and verify its SHA-256. `preview-check` runs `check --skip-product`,
+`digest` and `summarize`, and is where the preview evidence for the pull
+request comes from. `apply-guard` only verifies the saved plan and compares its
+digest with the previewed one, so it is where to diagnose an apply refusal. Both
+run from the one checkout `contabo-pulumi.yml` makes of its own
 dispatched ref.
 
 `contabo-pulumi.yml` is reachable only through `workflow_dispatch`, gated by

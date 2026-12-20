@@ -283,11 +283,24 @@ def test_client_refuses_paths_outside_the_read_list() -> None:
     assert opener.requests == []
 
 
-def test_default_opener_refuses_redirects() -> None:
-    """The default opener uses a redirect handler that follows nothing."""
+def test_default_opener_installs_no_redirect() -> None:
+    """ContaboReadClient's own default opener has _NoRedirect installed.
+
+    Inspecting the bound ``OpenerDirector``'s handlers (rather than
+    constructing a fresh, disconnected ``_NoRedirect()``) proves the
+    installed opener itself, offline, is the one that refuses redirects.
+    """
     client = stack.ContaboReadClient(CREDENTIALS)
     assert callable(client._open)
-    handler = stack._NoRedirect()
+    director = client._open.__self__
+    assert any(isinstance(handler, stack._NoRedirect) for handler in director.handlers)
+
+
+def test_default_opener_refuses_redirects() -> None:
+    """The default opener's redirect handler follows nothing."""
+    client = stack.ContaboReadClient(CREDENTIALS)
+    director = client._open.__self__
+    (handler,) = [h for h in director.handlers if isinstance(h, stack._NoRedirect)]
     assert handler.redirect_request("req", "fp", 302, "Found", {}, "url") is None
 
 
@@ -368,7 +381,17 @@ def _step(name: str, op: str = "same", **extra: Any) -> dict[str, Any]:
 
 GOOD_PREVIEW = {
     "steps": [
-        _step("main-1", "import"),
+        _step(
+            "main-1",
+            "import",
+            newState={
+                "type": INSTANCE_TYPE,
+                "protect": True,
+                "retainOnDelete": True,
+                "ignoreChanges": list(FOUR),
+                "id": "100200300",
+            },
+        ),
         _step("main-2", "create"),
         _step("main-3", "create"),
         {
@@ -474,8 +497,53 @@ def test_check_duplicate_servers_ignores_other_steps_and_unnamed_servers() -> No
             _step("main-2", "create", newState={"type": INSTANCE_TYPE, "inputs": "x"}),
         ]
     }
-    live = {"data": [{"displayName": "main-1"}, {"displayName": None}, {}]}
+    live = {"data": [{"displayName": "main-1"}, {"displayName": None}]}
     assert stack.check_duplicate_servers(preview, live).ok
+
+
+def test_check_duplicate_servers_allows_live_plus_creates_at_the_cap() -> None:
+    """Item 7: 2 live + 2 creates total 4, at (not over) guard.MAX_NODES."""
+    preview = {
+        "steps": [
+            _step("main-2", "create"),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"displayName": "existing-1"},
+            {"displayName": "existing-2"},
+        ]
+    }
+    assert stack.check_duplicate_servers(preview, live).ok
+
+
+def test_check_duplicate_servers_refuses_over_the_durable_node_cap() -> None:
+    """Item 7: a renamed live server the name check cannot catch is still
+    refused once live-plus-proposed instances would exceed the cap,
+    regardless of names.
+    """
+    preview = {
+        "steps": [
+            _step("main-2", "create"),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"displayName": "renamed-live-server"},
+            {"displayName": "existing-1"},
+            {"displayName": "existing-2"},
+        ]
+    }
+    result = stack.check_duplicate_servers(preview, live)
+    assert not result.ok
+    assert len(result.findings) == 1
+    assert (
+        "3 live Contabo instance(s) plus 2 proposed create(s) total 5"
+        in (result.findings[0])
+    )
+    assert "restore state or import" in result.findings[0]
 
 
 def test_main_check_up_refuses_a_duplicate_create(
@@ -577,8 +645,6 @@ def test_digest_entries_carry_changes_and_import_ids() -> None:
         "steps": [
             _step("b", "update", diffReasons=["displayName", "productId"]),
             _step("a", "import", newState={"type": INSTANCE_TYPE, "id": 42}),
-            {"op": "import", "urn": "urn:x"},
-            {"op": "import", "urn": "urn:y", "newState": {"type": "t"}},
             "junk",
         ]
     }
@@ -597,9 +663,37 @@ def test_digest_entries_carry_changes_and_import_ids() -> None:
         ["displayName", "productId"],
         "",
     ] in entries
-    assert ["import", "None", "urn:x", [], ""] in entries
-    assert ["import", "t", "urn:y", [], ""] in entries
     assert entries == sorted(entries, key=json.dumps)
+
+
+def test_import_id_falls_back_to_import_id_and_refuses_neither() -> None:
+    """Fix-brief-6 item 5: newState.id wins, importID is the fallback, and an
+    import step with neither refuses rather than hashing an empty string.
+    """
+    with_id = {
+        "steps": [_step("a", "import", newState={"type": INSTANCE_TYPE, "id": 42})]
+    }
+    with_import_id = {
+        "steps": [
+            _step("a", "import", newState={"type": INSTANCE_TYPE, "importID": "77"})
+        ]
+    }
+    changed_import_id = {
+        "steps": [
+            _step("a", "import", newState={"type": INSTANCE_TYPE, "importID": "78"})
+        ]
+    }
+    assert stack.digest_entries(with_import_id)[0][-1] == "77"
+    assert stack.preview_digest(with_id) != stack.preview_digest(with_import_id)
+    assert stack.preview_digest(with_import_id) != stack.preview_digest(
+        changed_import_id
+    )
+    neither = {"steps": [_step("a", "import", newState={"type": INSTANCE_TYPE})]}
+    with pytest.raises(stack.StackError, match="neither newState.id nor"):
+        stack.digest_entries(neither)
+    no_state = {"steps": [{"op": "import", "urn": "urn:x"}]}
+    with pytest.raises(stack.StackError, match="neither newState.id nor"):
+        stack.digest_entries(no_state)
 
 
 def test_digest_is_order_independent_and_sensitive_to_changes() -> None:
@@ -640,7 +734,9 @@ def test_summarize_renders_operations_digest_and_results() -> None:
     assert "### Contabo `/pulumi prod preview` (stack `main`)" in text
     assert f"- Operation digest: `{stack.preview_digest(GOOD_PREVIEW)}`" in text
     assert "- Backend: local, non-authoritative" in text
-    assert "| import | contabo:index/instance:Instance | main-1 | - | - |" in text
+    assert (
+        "| import | contabo:index/instance:Instance | main-1 | - | 100200300 |" in text
+    )
     assert "- `preview`: ok" in text
     assert "- `creates`: FAILED\n  - too many" in text
     assert "- `odd`: FAILED" in text

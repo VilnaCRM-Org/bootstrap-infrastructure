@@ -19,8 +19,8 @@ after it):
 > kind intake accepts) could still exfiltrate those credentials from within
 > that job. Mitigations already in place: intake restricts commands to
 > write-permission maintainers on same-repository, open PRs; every
-> destructive/reinstall operation is refused by the guard regardless of what
-> the program does; `up` additionally requires @Kravalg's environment
+> destructive/reinstall operation shown in the preview is refused by the guard
+> (effects outside the Pulumi plan are not covered); `up` additionally requires @Kravalg's environment
 > approval and a digest match against the previously reviewed preview. No
 > further mitigation is implemented in this PR; a stronger isolation (for
 > example, running the credentialed step in a dedicated, network-restricted

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 import runpy
 import sys
 import types
@@ -211,7 +212,8 @@ def test_program_creates_an_eu_bucket_and_an_account_owned_scoped_token(
     (policy,) = token["policies"]
     assert policy["effect"] == "allow"
     assert policy["permission_groups"] == [{"id": "id-0"}, {"id": "id-1"}]
-    assert policy["resources"] == {
+    assert isinstance(policy["resources"], str)
+    assert json.loads(policy["resources"]) == {
         f"com.cloudflare.edge.r2.bucket.{ACCOUNT}_eu_{BUCKET}": "*"
     }
     assert token["opts"]["protect"] is True

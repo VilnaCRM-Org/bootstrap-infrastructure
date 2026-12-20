@@ -134,6 +134,7 @@ jobs:
       contents: read
     outputs:
       backend_url: ${{ steps.preview.outputs.backend_url }}
+      preview_artifact: contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       STACK: ${{ needs.verify.outputs.stack }}
       ACTION: ${{ needs.verify.outputs.action }}
@@ -176,11 +177,6 @@ jobs:
       - name: Generate the bridged contabo SDK from the exact pin
         run: |
           set -euo pipefail
-          provider_version="$(PYTHONPATH=scripts .venv/bin/python -c \
-            'import pathlib, sys, contabo_preapply_guard as g; print(g.read_pinned_version(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")))' \
-            "${PROJECT_DIR}/Pulumi.yaml")"
-          pulumi -C "${PROJECT_DIR}" package add \
-            terraform-provider contabo/contabo "${provider_version}"
           pulumi -C "${PROJECT_DIR}" install
           git diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
       - name: Log in to the backend, discover, preview and check with credentials
@@ -262,6 +258,7 @@ jobs:
       actions: read
     outputs:
       digest: ${{ steps.analyse.outputs.digest }}
+      summary_artifact: contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       GH_TOKEN: ${{ github.token }}
       STACK: ${{ needs.verify.outputs.stack }}
@@ -269,6 +266,7 @@ jobs:
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
       HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
       BACKEND_URL: ${{ needs.preview-run.outputs.backend_url }}
+      PREVIEW_ARTIFACT: ${{ needs.preview-run.outputs.preview_artifact }}
     steps:
       - name: Check out the exact dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -290,7 +288,7 @@ jobs:
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
           gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-            --name "contabo-preview-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --name "${PREVIEW_ARTIFACT}" \
             --dir "${out}"
           sha256sum -c <(printf '%s  %s\n' \
             "$(cat "${out}/preview.redacted.json.sha256")" \
@@ -348,7 +346,7 @@ jobs:
           HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
           PREVIEW_RUN_RESULT: ${{ needs.preview-run.result }}
           PREVIEW_CHECK_RESULT: ${{ needs.preview-check.result }}
-          ARTIFACT: contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}
+          ARTIFACT: ${{ needs.preview-check.outputs.summary_artifact }}
         run: |
           set -euo pipefail
           body="${RUNNER_TEMP}/body.md"
@@ -381,6 +379,7 @@ jobs:
       pull-requests: write
     outputs:
       backend_url: ${{ steps.backend.outputs.backend_url }}
+      plan_artifact: contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       STACK: ${{ needs.verify.outputs.stack }}
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
@@ -462,11 +461,6 @@ jobs:
       - name: Generate the bridged contabo SDK from the exact pin
         run: |
           set -euo pipefail
-          provider_version="$(PYTHONPATH=scripts .venv/bin/python -c \
-            'import pathlib, sys, contabo_preapply_guard as g; print(g.read_pinned_version(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")))' \
-            "${PROJECT_DIR}/Pulumi.yaml")"
-          pulumi -C "${PROJECT_DIR}" package add \
-            terraform-provider contabo/contabo "${provider_version}"
           pulumi -C "${PROJECT_DIR}" install
           git diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
       - name: Log in, re-preview, check and save the plan with credentials
@@ -565,6 +559,7 @@ jobs:
       STACK: ${{ needs.verify.outputs.stack }}
       HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
       PREVIEW_DIGEST: ${{ needs.preview-check.outputs.digest }}
+      PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
     steps:
       - name: Check out the exact dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -587,7 +582,7 @@ jobs:
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
           gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-            --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --name "${PLAN_ARTIFACT}" \
             --dir "${out}"
           sha256sum -c <(printf '%s  %s\n' \
             "$(cat "${out}/preview.redacted.json.sha256")" \
@@ -636,13 +631,15 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     # No job-level GH_TOKEN: the Pulumi program runs in this job, so the
-    # GitHub token is mapped on the download step only.
+    # GitHub token is mapped on credential-free steps only.
     env:
       STACK: ${{ needs.verify.outputs.stack }}
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
       PLAN_SHA256: ${{ needs.apply-guard.outputs.plan_sha256 }}
       BACKEND_URL: ${{ needs.apply-plan.outputs.backend_url }}
+      PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
     steps:
       - name: Check out the exact dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -658,6 +655,29 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
       - name: Sync locked Python dependencies without credentials
         run: uv sync --frozen
+      - name: Re-verify the PR is still open, same-repo and at the dispatched head (no credentials)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+          COMMAND: ${{ inputs.command }}
+          STACK_INPUT: ${{ inputs.stack }}
+          DISPATCH_SHA: ${{ inputs.sha }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pull_json="${RUNNER_TEMP}/pull.json"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${pull_json}"
+          decision="${RUNNER_TEMP}/apply-verify.env"
+          .venv/bin/python scripts/contabo_stack.py verify-dispatch \
+            --pull-request "${pull_json}" --repository "${GITHUB_REPOSITORY}" \
+            --operation "${COMMAND}" --environment "${STACK_INPUT}" \
+            --event-sha "${EVENT_SHA}" --dispatch-sha "${DISPATCH_SHA}" \
+            > "${decision}"
+          if ! grep -qx 'authorized=true' "${decision}"; then
+            echo "::error::the PR is no longer open, same-repository and at the dispatched head; refusing to apply"
+            cat "${decision}" >&2
+            exit 1
+          fi
       - name: Download the encrypted plan and re-verify its SHA-256 before up
         env:
           GH_TOKEN: ${{ github.token }}
@@ -666,8 +686,11 @@ jobs:
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
           gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-            --name "contabo-apply-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --name "${PLAN_ARTIFACT}" \
             --dir "${out}"
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/preview.redacted.json.sha256")" \
+            "${out}/preview.redacted.json")
           actual="$(sha256sum "${out}/plan.json.gpg" | cut -d ' ' -f1)"
           if [ -z "${PLAN_SHA256}" ] || [ "${actual}" != "${PLAN_SHA256}" ]; then
             echo "::error::the saved plan's SHA-256 no longer matches the guarded value"
@@ -688,11 +711,6 @@ jobs:
       - name: Generate the bridged contabo SDK from the exact pin
         run: |
           set -euo pipefail
-          provider_version="$(PYTHONPATH=scripts .venv/bin/python -c \
-            'import pathlib, sys, contabo_preapply_guard as g; print(g.read_pinned_version(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")))' \
-            "${PROJECT_DIR}/Pulumi.yaml")"
-          pulumi -C "${PROJECT_DIR}" package add \
-            terraform-provider contabo/contabo "${provider_version}"
           pulumi -C "${PROJECT_DIR}" install
           git diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
       - name: Apply only the re-verified saved plan
@@ -706,17 +724,24 @@ jobs:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
           gpg --batch --yes --decrypt --passphrase-fd 3 \
-            --output "${RUNNER_TEMP}/contabo/plan.json" \
-            "${RUNNER_TEMP}/contabo/plan.json.gpg" \
+            --output "${out}/plan.json" \
+            "${out}/plan.json.gpg" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
           pulumi login "${BACKEND_URL}"
+          .venv/bin/python scripts/contabo_stack.py discover \
+            --output "${out}/instances.json"
+          .venv/bin/python scripts/contabo_stack.py check \
+            --root . --stack "${STACK}" --operation up \
+            --preview "${out}/preview.redacted.json" \
+            --instances "${out}/instances.json"
           status=0
           pulumi -C "${PROJECT_DIR}" --non-interactive up \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
-            --yes --plan "${RUNNER_TEMP}/contabo/plan.json" || status=$?
-          shred -u "${RUNNER_TEMP}/contabo/plan.json"
+            --yes --plan "${out}/plan.json" || status=$?
+          shred -u "${out}/plan.json"
           exit "${status}"
 
   apply-report:

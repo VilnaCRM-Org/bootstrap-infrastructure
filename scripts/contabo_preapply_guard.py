@@ -116,6 +116,16 @@ class GuardInputError(ValueError):
     """Raised when a guard input is missing, unreadable or malformed."""
 
 
+class GuardYamlSyntaxError(GuardInputError):
+    """Raised when YAML text itself fails to parse.
+
+    A distinct subtype from the semantic "well-formed YAML but the pin or
+    record content is wrong" errors ``read_pinned_version`` also raises:
+    ``check_pin`` must let a syntax error reach the CLI as an input error
+    (exit 3) instead of folding it into a ``pin`` finding (exit 1).
+    """
+
+
 @dataclass(frozen=True)
 class GuardResult:
     """Outcome of one guard check with its human-readable findings."""
@@ -141,7 +151,7 @@ def _load_yaml(text: str, label: str) -> Any:
     try:
         return yaml.safe_load(text)
     except yaml.YAMLError as error:
-        raise GuardInputError(f"{label} is not valid YAML") from error
+        raise GuardYamlSyntaxError(f"{label} is not valid YAML") from error
 
 
 def read_pinned_version(pulumi_yaml_text: str) -> str:
@@ -215,6 +225,8 @@ def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
     findings: list[str] = []
     try:
         pinned: str | None = read_pinned_version(pulumi_yaml_text)
+    except GuardYamlSyntaxError:
+        raise
     except GuardInputError as error:
         findings.append(str(error))
         pinned = None

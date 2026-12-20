@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -221,6 +222,12 @@ def test_check_pin_reports_bad_pulumi_yaml_as_finding() -> None:
     """A broken pin is a finding, and no version comparison is made."""
     findings = guard.check_pin("name: x\n", _record()).findings
     assert findings == ("Pulumi.yaml has no packages.contabo entry",)
+
+
+def test_check_pin_raises_on_yaml_syntax_error() -> None:
+    """A YAML syntax error in Pulumi.yaml is a hard input error, not a finding."""
+    with pytest.raises(guard.GuardYamlSyntaxError):
+        guard.check_pin("packages: [\n", _record())
 
 
 @pytest.mark.parametrize(
@@ -750,16 +757,24 @@ def test_unset_product_fires_only_for_up() -> None:
 
 
 def test_committed_stacks_refuse_up_until_import_is_set() -> None:
-    """The committed main and rehearsal stacks carry unset import placeholders."""
+    """The committed main and rehearsal stacks' named import node is either
+    still the initial ``REPLACE_WITH_`` placeholder (``up`` refused) or has
+    since been set to the real numeric id found by ``discover`` (``up``
+    accepted); both are valid states of the committed files, so the guard
+    result is asserted against whichever one is actually committed, not a
+    hardcoded placeholder string.
+    """
     configs = stack.load_stack_configs(ROOT)
-    main = configs["main"]
-    assert main.nodes[0].import_id == "REPLACE_WITH_BENCHMARK_INSTANCE_ID"
-    assert not guard.check_unset_import(main, "up").ok
-    assert guard.check_unset_import(main, "preview").ok
-    rehearsal = configs["rehearsal"]
-    assert rehearsal.nodes[0].import_id == "REPLACE_WITH_UK_REHEARSAL_INSTANCE_ID"
-    assert not guard.check_unset_import(rehearsal, "up").ok
-    assert guard.check_unset_import(rehearsal, "preview").ok
+    for stack_name, node_name in (("main", "main-1"), ("rehearsal", "rehearsal-1")):
+        config = configs[stack_name]
+        node = next(node for node in config.nodes if node.name == node_name)
+        assert guard.check_unset_import(config, "preview").ok
+        result = guard.check_unset_import(config, "up")
+        if guard.is_placeholder(node.import_id):
+            assert not result.ok
+        else:
+            assert node.import_id.isdigit()
+            assert result.ok
 
 
 # ----------------------------------------------------------------------- preview
@@ -1018,6 +1033,20 @@ def test_main_pin_ok_and_findings(
     assert guard.main(argv) == guard.EXIT_FINDINGS
 
 
+def test_main_pin_distinguishes_syntax_errors_from_findings(tmp_path: Path) -> None:
+    """A YAML syntax error and an unreadable file exit 3; a bad pin exits 1."""
+    record = _write(tmp_path, "record.md", _record())
+    broken_yaml = _write(tmp_path, "Pulumi.yaml", "packages: [\n")
+    argv = ["pin", "--pulumi-yaml", str(broken_yaml), "--record", str(record)]
+    assert guard.main(argv) == guard.EXIT_INPUT
+    bad_pin_yaml = _write(tmp_path, "Pulumi.bad.yaml", "name: x\n")
+    argv = ["pin", "--pulumi-yaml", str(bad_pin_yaml), "--record", str(record)]
+    assert guard.main(argv) == guard.EXIT_FINDINGS
+    missing = tmp_path / "missing.yaml"
+    argv = ["pin", "--pulumi-yaml", str(missing), "--record", str(record)]
+    assert guard.main(argv) == guard.EXIT_INPUT
+
+
 def test_main_sign_writes_record(tmp_path: Path) -> None:
     """sign rewrites the record so that pin then passes."""
     pulumi_yaml = _write(tmp_path, "Pulumi.yaml", PULUMI_YAML)
@@ -1209,25 +1238,53 @@ def test_sign_write_failure_keeps_the_record(
 def test_repository_pin_matches_committed_record() -> None:
     """FR-2: the committed pin equals the record version; a bump is caught.
 
-    Version equality is asserted on the committed files at every state. The
-    full ``check_pin`` must pass only once the record is signed (non-empty
-    ``content_sha256``), so the unsigned pre-review record stays green here,
-    while a bumped copy of ``Pulumi.yaml`` always fails the guard.
+    The parsed pin is compared with the version the signed record carries,
+    not a literal version string, so this stays correct across a future
+    re-pin. The full ``check_pin`` must pass only once the record is signed
+    (non-empty ``content_sha256``), so the unsigned pre-review record stays
+    green here. The bumped case is built by mutating the parsed
+    ``Pulumi.yaml`` document and re-dumping it, so it stays correct whichever
+    pin style (quoted scalar, inline list) the committed file happens to use.
     """
     pulumi_text = (stack.project_dir(ROOT) / "Pulumi.yaml").read_text(encoding="utf-8")
     record_text = (ROOT / stack.RECORD_PATH).read_text(encoding="utf-8")
     _front_text, front, _body = guard.split_record(record_text)
     pinned = guard.read_pinned_version(pulumi_text)
-    assert pinned == "0.1.44"
     assert front["provider_version"] == pinned
     result = guard.check_pin(pulumi_text, record_text)
     if front["content_sha256"]:
         assert result.ok, result.findings
-    bumped = pulumi_text.replace(f"- {pinned}\n", "- 9.9.9\n")
+    document = yaml.safe_load(pulumi_text)
+    document["packages"]["contabo"]["parameters"][1] = "9.9.9"
+    bumped = yaml.safe_dump(document)
     assert guard.read_pinned_version(bumped) == "9.9.9"
     bumped_result = guard.check_pin(bumped, record_text)
     assert not bumped_result.ok
     assert any("9.9.9" in finding for finding in bumped_result.findings)
+
+
+@pytest.mark.parametrize(
+    "parameters_yaml",
+    [
+        "parameters:\n      - contabo/contabo\n      - '1.2.3'\n",
+        'parameters:\n      - contabo/contabo\n      - "1.2.3"\n',
+        "parameters: [contabo/contabo, 1.2.3]\n",
+        "parameters: ['contabo/contabo', '1.2.3']\n",
+    ],
+)
+def test_read_pinned_version_supports_quoted_and_inline_list_pins(
+    parameters_yaml: str,
+) -> None:
+    """Quoted scalar and inline-list parameter styles both parse to 1.2.3."""
+    text = (
+        "name: contabo-clusters\n"
+        "runtime: python\n"
+        "packages:\n"
+        "  contabo:\n"
+        "    source: terraform-provider\n"
+        f"    {parameters_yaml}"
+    )
+    assert guard.read_pinned_version(text) == "1.2.3"
 
 
 def test_main_requires_a_command() -> None:

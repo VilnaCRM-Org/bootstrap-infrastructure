@@ -25,8 +25,9 @@ the cost.
 | `.github/workflows/contabo-pr-commands.yml` | Intake for `/pulumi test|prod preview|up` PR comments: authorizes the commenter and dispatches `contabo-pulumi.yml`; no PR checkout, no secrets |
 | `.github/workflows/contabo-pulumi.yml` | `workflow_dispatch` workflow that verifies the dispatch, previews, and applies after approval |
 
-No script or workflow in this repository orders, cancels, deletes or
-reinstalls a Contabo server. The API client sends only `GET` requests to
+No script or workflow in this repository orders a server on its own, and none
+cancels, deletes or reinstalls one. An approved `/pulumi prod up` can create the
+two declared `main` servers that are not imports. The API client sends only `GET` requests to
 `https://api.contabo.com`. Its only other request is the OAuth2 password-grant
 token request. RFC 6749 requires that request to be a `POST` to the fixed
 identity-provider URL, and it reads or changes no Contabo resource. A unit
@@ -39,7 +40,11 @@ The committed record is **unsigned**: `reviewed_by`, `reviewed_on` and
 `content_sha256` stay empty until @Kravalg, or a reviewer @Kravalg names,
 runs `contabo_preapply_guard.py sign` after reading it. Until then the `pin`
 guard fails and blocks every `up`, by design. Nobody else signs it, and no
-automation signs it.
+automation signs it. The guard checks the reviewer name, date and content
+hash that the record supplies. It does not authenticate who wrote them, so a
+pull request author can enter another person's name. The record is therefore
+not proof that the named person reviewed it; CODEOWNERS review at merge and the
+environment approval for `up` are the controls that involve a second person.
 
 ## Pin and bump procedure
 
@@ -87,7 +92,7 @@ To bump the provider:
 
 The generated SDK is not committed. CI reads the exact version from
 `Pulumi.yaml` with the guard's `read_pinned_version`, runs
-`pulumi package add terraform-provider contabo/contabo <that version>` and
+`pulumi install`, which generates the SDK from the `packages` entry for <that version>, and
 `pulumi install` in the PR-head program directory, and fails if that step
 rewrote `Pulumi.yaml`. The `terraform-provider` bridge plugin is the version
 that the pinned Pulumi CLI 3.223.0 (checksum-verified) resolves.
@@ -106,7 +111,7 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 | P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch for imported nodes (by instance id) and created nodes (by display name). `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
 | P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties. `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
-| P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`, so lost or tampered state cannot order a duplicate. |
+| P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`, and refuses any `create` when the live account inventory plus the creates would exceed the 4-server cap, so lost or tampered state cannot order a duplicate, even for a server that was renamed. |
 
 ## Wrapper-script fallback (decision, not code)
 
@@ -175,8 +180,8 @@ the owner on a monthly term. No second server is ordered for either.
    twice, once for `apply-plan` (re-preview and saved plan) and once for
    `apply-run` (the apply itself); see "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
-   preview still runs. `__main__.py` then skips the placeholder import with a
-   warning, so the node appears as a `create`.
+   preview still runs: `__main__.py` omits a node whose `importId` is still a
+   placeholder, with a warning, so the preview shows no `create` for it.
 
 ## State backend: Cloudflare R2 (owner decision 2026-12-17)
 
@@ -187,6 +192,13 @@ and `prod` in it and a passphrase secrets provider. This supersedes ADR-49
 (Pulumi Cloud Free) for the Contabo stacks. The bucket, its scoped token, the
 passphrase and the GitHub organization secrets and variable are created by
 the bootstrap project `pulumi/state-backend/`, never by hand.
+
+The repository rule that shared Pulumi backends are KMS-backed (AGENTS.md rule
+20) is an AWS rule, and the AWS accounts were emptied on 2026-12-11. For this
+Contabo stack the owner chose R2 with a passphrase secrets provider on
+2026-12-17; that is a recorded, owner-approved exception to rule 20, not a
+new default for other stacks. It is relayed through the coordinating session,
+so the owner should confirm it in the pull request.
 `docs/state-backend.md` is the runbook and owner setup. The workflow builds
 the login URL from the organization variable `R2_ACCOUNT_ID`, maps the R2
 keys and the passphrase only on its credentialed steps, and refuses `up`
@@ -235,8 +247,8 @@ on every `pulumi preview` and `pulumi up`.
   guards and the Pulumi program both come from that one verified commit.
 - Credentialed jobs (`preview-run`, `apply-plan`, `apply-run`) run the
   Pulumi program. `preview-run` and `apply-plan` also run `discover` and the
-  full `check` (including the live product and duplicate-server checks)
-  inside their credentialed step. They upload only the trusted redacted copy
+  full `check` (the live product checks; the duplicate-server and
+  live-inventory cap checks run for `up` only) inside their credentialed step. They upload only the trusted redacted copy
   of the preview (`redact-preview`) and, for `up`, the saved plan encrypted
   with gpg AES256 under the CI passphrase; never the raw preview and never
   the plan in clear. The credential-free analysis jobs (`preview-check`,

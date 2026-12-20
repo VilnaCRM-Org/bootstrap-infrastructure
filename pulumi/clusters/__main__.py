@@ -7,15 +7,16 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   retained on delete and ignores ``userData``, ``imageId``, ``rootPassword`` and
   ``sshKeys``, because changing any of them reinstalls the server. A node with
   a numeric ``importId`` adopts that existing server instead of ordering one.
-  A ``REPLACE_WITH_...`` placeholder import id is skipped with a warning so a
-  preview still runs; the guard ``unset-import`` refuses ``up`` until it is set.
+  A node whose ``importId`` is still a ``REPLACE_WITH_...`` placeholder is
+  omitted with a warning so a preview still runs and shows no create for it;
+  the guard ``unset-import`` refuses ``up`` until it is set.
 * one firewall whose inbound rule has a non-empty source CIDR list (the
   provider is reported to panic on an empty one). It is not attached to any
   instance; attaching it is a separate reviewed change.
 
-The ``pulumi_contabo`` SDK is generated in CI by ``pulumi package add
-terraform-provider contabo/contabo <pin>`` from the exact pin in
-``Pulumi.yaml`` and is not committed. Tests never import this module.
+The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
+exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Tests never
+import this module.
 """
 
 from __future__ import annotations
@@ -34,19 +35,16 @@ CLUSTER_TCP_PORTS = ["22", "6443"]
 config = pulumi.Config()
 
 
-def _import_id(node: dict[str, Any]) -> str | None:
-    """Return the node's import id; None when absent or still a placeholder."""
+def _is_placeholder_import(node: dict[str, Any]) -> bool:
+    """Return True when the node's import id is still a ``REPLACE_WITH_`` value."""
     value = node.get("importId")
-    if value is None:
-        return None
-    text = str(value)
-    if text.startswith(PLACEHOLDER_PREFIX):
-        pulumi.log.warn(
-            f"node {node['name']} importId is still {text}; this preview shows a "
-            "create, and the unset-import guard refuses up until it is set"
-        )
-        return None
-    return text
+    return value is not None and str(value).startswith(PLACEHOLDER_PREFIX)
+
+
+def _import_id(node: dict[str, Any]) -> str | None:
+    """Return the node's real import id; None when the node has none."""
+    value = node.get("importId")
+    return None if value is None else str(value)
 
 
 def _instance(node: dict[str, Any], product_id: str, region: str) -> contabo.Instance:
@@ -95,7 +93,16 @@ def main() -> None:
     product_id = config.require("productId")
     region = config.require("region")
     nodes = config.require_object("nodes")
-    instances = [_instance(node, product_id, region) for node in nodes]
+    instances = []
+    for node in nodes:
+        if _is_placeholder_import(node):
+            pulumi.log.warn(
+                f"node {node['name']} importId is still {node['importId']}; the "
+                "node is omitted from this preview, and the unset-import guard "
+                "refuses up until it is set"
+            )
+            continue
+        instances.append(_instance(node, product_id, region))
     _firewall([str(item) for item in config.require_object("firewallSourceIpv4")])
     pulumi.export("instanceIds", [instance.id for instance in instances])
 

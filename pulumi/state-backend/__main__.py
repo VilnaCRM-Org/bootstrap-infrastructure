@@ -28,8 +28,9 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
    ``cloudflare_account_token``); its outputs ``id`` and ``value`` are the
    token id and the secret token value.
 3. A policy is ``{"effect": "allow", "permission_groups": [{"id": ...}],
-   "resources": {<resource key>: "*"}}``; some provider releases take
-   ``resources`` as a JSON-encoded string instead of a map.
+   "resources": json.dumps({<resource key>: "*"})}``: the pinned
+   ``pulumi-cloudflare==6.15.0`` types ``resources`` as a string holding a JSON
+   object, so a plain map is rejected by the provider bridge.
 4. ``cloudflare.get_account_api_token_permission_groups_list(account_id=...)``
    returns ``.results`` whose items have ``.id`` and ``.name``, and the R2
    object groups are named ``Workers R2 Storage Bucket Item Read``/``Write``.
@@ -46,6 +47,8 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
 """
 
 from __future__ import annotations
+
+import json
 
 import pulumi_cloudflare as cloudflare
 import pulumi_github as github
@@ -111,9 +114,9 @@ token = cloudflare.AccountToken(
         {
             "effect": "allow",
             "permission_groups": [{"id": group_id} for group_id in r2_group_ids],
-            "resources": {
-                r2_bucket_resource_key(account_id, BUCKET_NAME, JURISDICTION): "*"
-            },
+            "resources": json.dumps(
+                {r2_bucket_resource_key(account_id, BUCKET_NAME, JURISDICTION): "*"}
+            ),
         }
     ],
     opts=pulumi.ResourceOptions(protect=True, depends_on=[bucket]),

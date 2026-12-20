@@ -174,10 +174,14 @@ def _scrub(value: str, hidden: tuple[str, ...]) -> str:
 
 
 def _redact(value: object, hidden: tuple[str, ...]) -> object:
-    """Recursively drop sensitive keys and scrub secret-bearing strings."""
+    """Recursively drop sensitive keys and scrub secret-bearing strings.
+
+    A known credential value is scrubbed wherever it appears, including as a
+    mapping key (not only as a value), at every nesting level.
+    """
     if isinstance(value, Mapping):
         return {
-            str(key): _redact(item, hidden)
+            _scrub(str(key), hidden): _redact(item, hidden)
             for key, item in value.items()
             if not _is_sensitive(str(key))
         }
@@ -211,7 +215,7 @@ def _redact_step(step: object, hidden: tuple[str, ...]) -> object:
                 for path, diff in value.items()
             }
         elif not _is_sensitive(name):
-            redacted[name] = _redact(value, hidden)
+            redacted[_scrub(name, hidden)] = _redact(value, hidden)
     return redacted
 
 
@@ -228,7 +232,7 @@ def redact_preview(document: object, secret_values: Iterable[str] = ()) -> objec
     mapping = cast("Mapping[str, Any]", document)
     hidden = tuple(item for item in secret_values if item)
     redacted: dict[str, object] = {
-        str(key): _redact(value, hidden)
+        _scrub(str(key), hidden): _redact(value, hidden)
         for key, value in mapping.items()
         if key != "steps" and not _is_sensitive(str(key))
     }
@@ -499,32 +503,44 @@ def _new_instance_names(step: Mapping[str, Any]) -> set[str]:
 
 
 def check_duplicate_servers(preview: object, document: object) -> guard.GuardResult:
-    """Refuse an Instance ``create`` whose name already is a live server.
+    """Refuse a named duplicate create, or one that would breach the node cap.
 
     Lost or tampered state turns an existing server back into a ``create``;
     comparing every new Instance's logical name and displayName with the
-    live ``displayName`` values of the ``discover`` output stops that from
-    ordering a duplicate server.
+    live ``displayName`` values of the ``discover`` output stops a *named*
+    duplicate. A live server that was renamed, or that ``discover`` cannot
+    otherwise identify by name, would not match; the durable cap below also
+    refuses any set of creates that would push live-plus-proposed instances
+    over ``guard.MAX_NODES``, regardless of names, so reconciliation is
+    required instead.
     """
+    live_instances = _live_instances(document)
     live = {
-        str(item["displayName"])
-        for item in _live_instances(document)
-        if item.get("displayName")
+        str(item["displayName"]) for item in live_instances if item.get("displayName")
     }
+    creates = [
+        step
+        for step in guard.preview_steps(preview)
+        if isinstance(step, Mapping)
+        and step.get("op") == "create"
+        and guard.protected_kind(step) == "Instance"
+    ]
     findings: list[str] = []
-    for step in guard.preview_steps(preview):
-        if (
-            not isinstance(step, Mapping)
-            or step.get("op") != "create"
-            or guard.protected_kind(step) != "Instance"
-        ):
-            continue
+    for step in creates:
         for name in sorted(_new_instance_names(step) & live):
             findings.append(
                 f"{guard.step_urn(step)} would order a new server named {name}, "
                 "but a live server with that name already exists; import it "
                 "instead (state may be lost or tampered)"
             )
+    total = len(live_instances) + len(creates)
+    if total > guard.MAX_NODES:
+        findings.append(
+            f"{len(live_instances)} live Contabo instance(s) plus {len(creates)} "
+            f"proposed create(s) total {total}, over the {guard.MAX_NODES}-server "
+            "cap; restore state or import the existing server(s) instead of "
+            "creating new ones"
+        )
     return guard.GuardResult("duplicate-create", tuple(findings))
 
 
@@ -593,12 +609,23 @@ def r2_backend_url(account_id: str) -> str:
 
 
 def _import_id(step: Mapping[str, Any]) -> str:
-    """Return the import id of an import step; empty for every other step."""
+    """Return the import id of an import step; empty for every other step.
+
+    Reads ``newState.id`` and falls back to ``newState.importID`` when that
+    is empty; refuses (rather than silently hashing an empty string) an
+    import step whose state has neither.
+    """
     if step.get("op") not in IMPORT_OPS:
         return ""
     state = step.get("newState")
-    value = state.get("id") if isinstance(state, Mapping) else None
-    return "" if value is None else str(value)
+    mapping = state if isinstance(state, Mapping) else {}
+    value = mapping.get("id") or mapping.get("importID")
+    if not value:
+        raise StackError(
+            f"import step {guard.step_urn(step)} has neither newState.id nor "
+            "newState.importID; refusing to hash an empty import id"
+        )
+    return str(value)
 
 
 def digest_entries(document: object) -> list[list[Any]]:

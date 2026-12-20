@@ -39,7 +39,7 @@ jobs:
     if: >-
       github.event.issue.pull_request != null &&
       github.event.issue.state == 'open' &&
-      startsWith(github.event.comment.body, '/pulumi') &&
+      contains(github.event.comment.body, '/pulumi') &&
       github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 10

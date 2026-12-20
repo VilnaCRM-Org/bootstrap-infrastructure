@@ -902,3 +902,11 @@ Deleted: none.
 ## Host validation of the applied tree (HEAD after 8c44403)
 
 Host applied the attempt 3 replacements, pinned pulumi-cloudflare 6.15.0, pulumi-github 6.13.1, pulumi-random 4.19.2 (installed together with pulumi 3.223.0 on 2026-12-18) and merged main. Results: tests/unit 7077 passed, tests/pulumi 262 passed, 100 percent line and branch coverage of scripts/contabo_preapply_guard.py, scripts/contabo_stack.py and scripts/contabo_state_backend.py, ruff, deptry, actionlint on contabo workflows clean. The earlier 10 failures of attempt 3 were the replacement program tests that ran before the host applied it. Reviews: security PASS (round 3), FR/NFR PASS (round 3, static).
+
+## finish-pr attempt 1/5 (CodeRabbit review on eca98c3)
+
+Ledger `do-sdlc-finish-pr` 1/5 PASSED. Fixes: `package add` removed (`pulumi install` alone generates the SDK; verified on the host, `Pulumi.yaml` stays byte-identical); producer artifact names passed as job outputs to every consumer; `apply-run` re-verifies the PR head and repeats the live inventory checks before `up`; intake prefilter uses `contains` so the trusted parser decides the command boundary; digest falls back to `importID` and refuses an import with no target; redaction scrubs credentials in map keys; live-inventory cap (live + creates <= 4) for renamed servers; `check_pin` YAML syntax errors exit 3; `resources` of the R2 token policy is a JSON string; placeholder import nodes are omitted from the preview; tests and contract tests strengthened; docs and specs corrected (KMS exception recorded as an owner decision, migration-resume and rotation steps, signer-authentication limit).
+
+Choices recorded without asking (owner directive 2026-12-20): R2 plus passphrase is documented as an owner-approved exception to AGENTS.md rule 20; the provider-record signer boundary is documented, not enforced, because against a malicious writer the only boundary is write access.
+
+Host validation: tests/unit 7128 passed, tests/pulumi 262 passed, 100 percent branch coverage on the three contabo scripts, ruff, deptry, yamllint, dispatch inventory and gitleaks clean.

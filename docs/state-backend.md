@@ -1,7 +1,7 @@
 # State-backend runbook (issue 749, S38.1, FR-12..FR-16)
 
 This runbook covers the Cloudflare R2 state backend that
-`contabo-pr-commands.yml` and `contabo-state-backup.yml` use, and the one
+`contabo-pulumi.yml` and `contabo-state-backup.yml` use, and the one
 bootstrap Pulumi project (`pulumi/state-backend/`) that creates it. Every
 step is owner-run on the owner's workstation. **Never run the bootstrap stack
 in CI.** Follow the sections in order; each command is complete as written.
@@ -107,6 +107,19 @@ message naming the exact `secret-tool store` or `gh auth login` command.
    anything.
 7. Revoke the Cloudflare bootstrap token in the dashboard and remove it from
    the keyring: `secret-tool clear service vilnacrm account cloudflare-bootstrap`.
+**Resuming an interrupted migration.** If step 4 stops half way, do not repeat
+it blindly. First read the state of both copies, metadata only: the local
+checkpoint exists under `~/.pulumi-bootstrap`, and the `migrated-to-r2` marker
+exists only after the import finished. Then check whether the stack `state`
+already exists on R2 (`pulumi stack ls` against the R2 login URL). If the
+marker is present, the migration finished; go on to step 5. If the stack
+exists on R2 but the marker is absent, compare `pulumi stack export` of both
+copies (digest only, never print it): when the digests match, write the marker
+and continue; when they differ, the local copy is the newer one (nothing else
+may have applied locally since the export), so delete the incomplete R2 stack
+with `pulumi stack rm --force` against R2 and run step 4 again. Never run a
+local `up` between the export and the marker.
+
 8. Confirm, metadata only, that the organization secrets `R2_ACCESS_KEY_ID`,
    `R2_SECRET_ACCESS_KEY`, `PULUMI_CONFIG_PASSPHRASE` and the variable
    `R2_ACCOUNT_ID` exist, each with visibility `selected` and only
@@ -187,12 +200,25 @@ token deletes the token whose derived keys the state backend is using:
 
 `make state-backend-up` refuses any replace by design and targets only the
 local backend, so it is not the rotation path. The R2 S3 keys for that
-manual session are the current organization-secret values; how the owner
-obtains them without printing them is an open follow-up (see `specs/issue-749-contabo-stack/run-summary.md`).
+manual session must **not** be the current organization-secret values: they
+derive from the token being replaced. Create a second, independent R2 API
+token in the Cloudflare dashboard (Object Read & Write, this bucket only,
+short expiry), export its S3 key pair into the shell of the session only
+through the keyring or a hidden prompt, and use that pair for every command
+of steps 2 to 4 and the final offline export. Delete that independent token
+afterwards.
+
+The GitHub organization secrets are updated by one `pulumi up`, but the
+running workflows read them at start. Before step 3, disable the
+`contabo-state-backup` schedule and make sure no `contabo-pulumi` run is
+queued or waiting for approval; after step 3, check that `R2_ACCESS_KEY_ID`
+and `R2_SECRET_ACCESS_KEY` both show the update time of the apply and run the
+backup workflow once by hand. If an apply stops half way, repeat step 3 with
+the independent credential until both secrets match the new token.
 
 ## 6. Ongoing operation
 
-- `contabo-pr-commands.yml` builds the login URL from `vars.R2_ACCOUNT_ID`
+- `contabo-pulumi.yml` builds the login URL from `vars.R2_ACCOUNT_ID`
   with the one helper `contabo_stack.py backend-url` (the `.eu.` endpoint),
   maps `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` to
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` and sets
