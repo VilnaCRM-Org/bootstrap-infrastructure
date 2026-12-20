@@ -1,0 +1,12 @@
+# expect-error: must not use an alias
+web:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: latest-not-a-digest
+  replicas: 0

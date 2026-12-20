@@ -1,0 +1,152 @@
+suite: hpa and pdb
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders the PDB for the default two replicas (T1)
+    documentSelector:
+      path: kind
+      value: PodDisruptionBudget
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.unhealthyPodEvictionPolicy
+          value: AlwaysAllow
+      - equal:
+          path: metadata.name
+          value: website
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: website
+            app.kubernetes.io/instance: RELEASE-NAME
+  - it: renders the same PDB for one replica (T25)
+    documentSelector:
+      path: kind
+      value: PodDisruptionBudget
+    values:
+      - ../values/valid/test-replicas.yaml
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: website
+            app.kubernetes.io/instance: RELEASE-NAME
+  - it: renders the same PDB for HPA-managed replicas (T25)
+    documentSelector:
+      path: kind
+      value: PodDisruptionBudget
+    values:
+      - ../values/valid/autoscaling.yaml
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: website
+            app.kubernetes.io/instance: RELEASE-NAME
+  - it: renders five documents with autoscaling (T13)
+    values:
+      - ../values/valid/autoscaling.yaml
+    asserts:
+      - hasDocuments:
+          count: 5
+      - containsDocument:
+          kind: HorizontalPodAutoscaler
+          apiVersion: autoscaling/v2
+          any: true
+      - containsDocument:
+          kind: Rollout
+          apiVersion: argoproj.io/v1alpha1
+          any: true
+      - containsDocument:
+          kind: PodDisruptionBudget
+          apiVersion: policy/v1
+          any: true
+  - it: omits spec.replicas from the Rollout with autoscaling (T13)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/autoscaling.yaml
+    asserts:
+      - notExists:
+          path: spec.replicas
+  - it: renders the HPA with the slow scale-down (T13)
+    documentSelector:
+      path: kind
+      value: HorizontalPodAutoscaler
+    values:
+      - ../values/valid/autoscaling.yaml
+    asserts:
+      - equal:
+          path: spec.scaleTargetRef
+          value:
+            apiVersion: argoproj.io/v1alpha1
+            kind: Rollout
+            name: website
+      - equal:
+          path: spec.minReplicas
+          value: 2
+      - equal:
+          path: spec.maxReplicas
+          value: 4
+      - equal:
+          path: spec.metrics
+          value:
+            - type: Resource
+              resource:
+                name: cpu
+                target:
+                  type: Utilization
+                  averageUtilization: 70
+      - equal:
+          path: spec.behavior.scaleDown
+          value:
+            stabilizationWindowSeconds: 300
+            policies:
+              - type: Pods
+                value: 1
+                periodSeconds: 60
+  - it: renders no HPA by default (T13)
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - containsDocument:
+          kind: Rollout
+          apiVersion: argoproj.io/v1alpha1
+          any: true
+  - it: rejects maxReplicas below replicas (T13)
+    values:
+      - ../values/invalid/hpa-max-replicas.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: autoscaling.maxReplicas (2) must be at least replicas (3)"
+  - it: accepts maxReplicas equal to replicas (T13)
+    documentSelector:
+      path: kind
+      value: HorizontalPodAutoscaler
+    values:
+      - ../values/valid/autoscaling.yaml
+    set:
+      vilna-service.autoscaling.maxReplicas: 2
+    asserts:
+      - equal:
+          path: spec.minReplicas
+          value: 2
+      - equal:
+          path: spec.maxReplicas
+          value: 2

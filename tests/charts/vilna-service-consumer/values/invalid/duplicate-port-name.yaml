@@ -1,0 +1,11 @@
+# expect-error: vilna-service: ports[1].name "http" is used more than once
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 8080
+    - name: http
+      port: 8081

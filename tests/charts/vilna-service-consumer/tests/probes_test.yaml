@@ -1,0 +1,270 @@
+suite: probes
+templates:
+  - templates/all.yaml
+tests:
+  - it: rejects a probe host (T2)
+    values:
+      - ../values/invalid/probe-host.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'host' not allowed"
+  - it: rejects an absolute URL as the probe path (T3)
+    values:
+      - ../values/invalid/probe-url-path.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path': 'http://user-service:8080/healthz' does not match pattern"
+  - it: rejects a scheme-relative probe path (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: //user-service/healthz
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: rejects a probe path with a parent segment (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /healthz/../proxy
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: rejects a probe path with a query (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /healthz?deps=all
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: rejects a probe path with a colon (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /a:b
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: rejects an empty probe path (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: rejects a 257 character probe path (T4)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness/path'"
+  - it: accepts the root path (T4)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /
+  - it: accepts a trailing slash (T4)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /healthz/live/
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /healthz/live/
+  - it: accepts a 256 character probe path (T4)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.path: /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - isKind:
+          of: Rollout
+  - it: rejects a liveness exec probe (T5)
+    values:
+      - ../values/invalid/probe-exec.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'exec' not allowed"
+  - it: rejects a liveness tcpSocket probe (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.tcpSocket:
+        host: postgres
+        port: 5432
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'tcpSocket' not allowed"
+  - it: rejects a liveness grpc probe (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.grpc:
+        port: 9000
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'grpc' not allowed"
+  - it: rejects liveness httpHeaders (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.httpHeaders:
+        - name: Host
+          value: user-service
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'httpHeaders' not allowed"
+  - it: rejects a readiness host (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.readiness.host: user-service
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/readiness': additional properties 'host' not allowed"
+  - it: rejects a startup host (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.startup.host: user-service
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/startup': additional properties 'host' not allowed"
+  - it: rejects a probe port that is not in ports (T6)
+    values:
+      - ../values/invalid/probe-unknown-port.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: probes.liveness.port "db" must name a TCP entry of ports'
+  - it: rejects a numeric probe port (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.port: 5432
+    asserts:
+      - failedTemplate:
+          errorPattern: "got number, want string"
+  - it: rejects a probe on a UDP entry (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+        - name: dns
+          port: 5353
+          protocol: UDP
+      vilna-service.probes.readiness.port: dns
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: probes.readiness.port "dns" must name a TCP entry of ports'
+  - it: rejects a probe on the metrics port name (T6)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.startup.port: metrics
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: probes.startup.port "metrics" must name a TCP entry of ports'
+  - it: rejects a removed liveness probe (T7)
+    values:
+      - ../values/invalid/liveness-missing.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes': missing property 'liveness'"
+  - it: rejects a removed startup probe (T7)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.startup: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes': missing property 'startup'"
+  - it: rejects a removed readiness probe (T7)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.readiness: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes': missing property 'readiness'"
+  - it: rejects successThreshold on liveness (T7)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.liveness.successThreshold: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/probes/liveness': additional properties 'successThreshold' not allowed"
+  - it: applies path overrides and keeps the other defaults (T8)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /api/health/live
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /api/health/ready
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /api/health/live
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 30
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.periodSeconds
+          value: 5
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.periodSeconds
+          value: 10
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.port
+          value: http
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.timeoutSeconds
+          value: 2
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.failureThreshold
+          value: 3
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.successThreshold
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.failureThreshold
+          value: 3
+  - it: renders initialDelaySeconds only when set (T8)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.probes.startup.initialDelaySeconds: 3
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.initialDelaySeconds
+          value: 3
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.initialDelaySeconds
