@@ -1,0 +1,14 @@
+# expect-error: at '/probes/liveness': additional properties 'host' not allowed
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  probes:
+    liveness:
+      host: user-service
+      path: /healthz/live
+      port: http
+      periodSeconds: 10
+      timeoutSeconds: 2
+      failureThreshold: 3

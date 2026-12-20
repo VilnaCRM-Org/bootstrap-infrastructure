@@ -1,10 +1,12 @@
-"""Library chart helper tests: LC001-LC009, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC010, exit codes and isolation (T10-T13, T16)."""
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import importlib
 import json
+import re
 import shutil
 import subprocess  # nosec B404
 import sys
@@ -14,13 +16,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 plc = importlib.import_module("platform_library_chart")
 pv = importlib.import_module("platform_versions")
+crd = importlib.import_module("platform_library_chart_crd")
 
 TODAY = dt.date(2026, 12, 20)
+VALUES = ROOT / plc.CONSUMER / "values"
+VALID = sorted(path.name for path in (VALUES / "valid").glob("*.yaml"))
+INVALID = sorted(path.name for path in (VALUES / "invalid").glob("*.yaml"))
+SYNTHETIC_CRD = "tests/charts/vendor/example/widget-crd.yaml"
 HELM_ENV_KEYS = {
     "PATH",
     "HOME",
@@ -85,13 +93,81 @@ def invalid_fixture(name: str) -> Predicate:
     return lambda argv: helm("template")(argv) and argv[-1].endswith(name)
 
 
+def synthetic_crd_document() -> dict[str, Any]:
+    """A small CRD: nested objects and one preserve-unknown-fields object."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "spec": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "nested": {
+                        "type": "object",
+                        "properties": {"leaf": {"type": "integer"}},
+                    },
+                    "open": {
+                        "type": "object",
+                        "x-kubernetes-preserve-unknown-fields": True,
+                        "properties": {"known": {"type": "string"}},
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"id": {"type": "string"}},
+                        },
+                    },
+                },
+            }
+        },
+    }
+    return {
+        "apiVersion": "apiextensions.k8s.io/v1",
+        "kind": "CustomResourceDefinition",
+        "metadata": {"name": "widgets.example.com"},
+        "spec": {
+            "group": "example.com",
+            "names": {"kind": "Widget", "plural": "widgets"},
+            "scope": "Namespaced",
+            "versions": [{"name": "v1", "schema": {"openAPIV3Schema": schema}}],
+        },
+    }
+
+
+def use_crd(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    raw: bytes,
+    pin: str | None = None,
+) -> str:
+    """Write raw CRD bytes into the repo copy and point CRD_SOURCES at them."""
+    target = root / SYNTHETIC_CRD
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw)
+    digest = pin or hashlib.sha256(raw).hexdigest()
+    monkeypatch.setattr(plc, "CRD_SOURCES", ((SYNTHETIC_CRD, digest),))
+    return SYNTHETIC_CRD
+
+
+def use_crd_document(root: Path, monkeypatch: pytest.MonkeyPatch, document: Any) -> str:
+    raw = yaml.safe_dump(document, sort_keys=True).encode()
+    return use_crd(root, monkeypatch, raw)
+
+
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Repo copy whose CRD source is the small synthetic CRD, not the real file."""
     root = tmp_path / "repo"
     shutil.copytree(ROOT / "charts", root / "charts")
-    shutil.copytree(ROOT / "tests" / "charts", root / "tests" / "charts")
+    shutil.copytree(
+        ROOT / "tests" / "charts",
+        root / "tests" / "charts",
+        ignore=shutil.ignore_patterns("vendor"),
+    )
     (root / "platform").mkdir()
     shutil.copy(ROOT / "platform" / "versions.yaml", root / "platform")
+    use_crd_document(root, monkeypatch, synthetic_crd_document())
     return root
 
 
@@ -133,7 +209,7 @@ def test_success_runs_every_check_and_writes_report(
     data = report_of(out)
     assert data["findings"] == [] and data["error"] is None and data["exit_code"] == 0
     assert [item["check"] for item in data["checks"]] == [
-        f"LC00{n}" for n in range(1, 10)
+        f"LC{n:03d}" for n in range(1, 11)
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
     assert len(installs) == 1
@@ -141,11 +217,7 @@ def test_success_runs_every_check_and_writes_report(
     assert pins == repo.resolve() / "platform" / "versions.yaml"
     assert dest == out.resolve() / "tools"
     assert installs[0][3] == ("helm", "kubeconform", "helm-unittest")
-    assert sorted(path.name for path in (out / "render").iterdir()) == [
-        "full.yaml",
-        "minimal.yaml",
-        "no-serviceaccount.yaml",
-    ]
+    assert sorted(path.name for path in (out / "render").iterdir()) == VALID
 
 
 def test_helm_commands_use_strict_lint_and_staged_consumer(
@@ -168,7 +240,7 @@ def test_helm_commands_use_strict_lint_and_staged_consumer(
     ]
     assert lints[1][2:4] == ["--strict", str(consumer)]
     assert lints[1][-1].endswith("values/valid/minimal.yaml")
-    assert len(runner.helm_calls("template")) == 3 + 8
+    assert len(runner.helm_calls("template")) == len(VALID) + len(INVALID) + 1
     assert runner.helm_calls("unittest") == [
         [str(out.resolve() / "tools/bin/helm"), "unittest", str(consumer)]
     ]
@@ -190,11 +262,7 @@ def test_kubeconform_uses_pinned_strict_arguments(
     assert "-strict" in argv and "-summary" in argv
     assert argv[argv.index("-kubernetes-version") + 1] == pins["kubernetes_version"]
     assert argv[argv.index("-schema-location") + 1] == pins["schema_location"]
-    assert sorted(Path(item).name for item in argv[-3:]) == [
-        "full.yaml",
-        "minimal.yaml",
-        "no-serviceaccount.yaml",
-    ]
+    assert sorted(Path(item).name for item in argv[-len(VALID) :]) == VALID
     assert set(kwargs["env"]) - set(pv._PASSTHROUGH_ENV) == {"PATH", "HOME"}
     assert kwargs["check"] is False and kwargs["capture_output"] is True
 
@@ -206,7 +274,7 @@ def test_t16_every_helm_call_gets_exactly_the_isolated_environment(
     _, out = run(repo, runner)
     home = out.resolve() / "helm-home"
     helm_calls = [c for c in runner.calls if Path(c[0][0]).name == "helm"]
-    assert len(helm_calls) == 2 + 3 + 8 + 1
+    assert len(helm_calls) == 2 + len(VALID) + len(INVALID) + 2
     for _, kwargs in helm_calls:
         env = kwargs["env"]
         assert set(env) == HELM_ENV_KEYS
@@ -244,7 +312,8 @@ def test_t16_stale_work_files_are_removed_and_no_shell_is_used(
 
 
 @pytest.mark.parametrize(
-    "name", ["work", "render", "tools", "helm-home", "kubeconform-cache"]
+    "name",
+    ["work", "render", "tools", "helm-home", "kubeconform-cache", "crd-schemas"],
 )
 def test_symlinked_output_directory_is_refused_and_victim_untouched(
     repo: Path,
@@ -499,7 +568,7 @@ def test_lc006_render_failure_writes_no_render_and_skips_kubeconform(
     )
     code, out = run(repo, runner)
     assert code == 1
-    assert only_rules(out) == ["LC006"] * 3
+    assert only_rules(out) == ["LC006"] * len(VALID)
     assert list((out / "render").iterdir()) == []
     assert not any(kubeconform(argv) for argv, _ in runner.calls)
     assert (
@@ -653,6 +722,69 @@ def test_lc009_unittest_failure(repo: Path, installs: list[tuple[Any, ...]]) -> 
     assert only_rules(out) == ["LC009"]
 
 
+ALIASED_VALUES = "tests/charts/vilna-service-aliased-consumer/values/invalid"
+ALIAS_TEXT = "must not use an alias"
+
+
+def test_lc010_aliased_consumer_is_staged_with_its_alias_and_the_library(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 0
+    staged = out / "work" / "aliased"
+    chart = yaml.safe_load((staged / "Chart.yaml").read_text(encoding="utf-8"))
+    assert chart["dependencies"][0]["alias"] == "web"
+    assert (staged / "charts" / "vilna-service" / "Chart.yaml").is_file()
+    assert not (staged / "charts" / "vilna-service" / "ci").exists()
+    targets = [argv[3] for argv in runner.helm_calls("template")]
+    assert str(staged) in targets
+
+
+def test_lc010_fixture_is_headed_with_the_guard_text() -> None:
+    path = ROOT / ALIASED_VALUES / "aliased.yaml"
+    first = path.read_text(encoding="utf-8").splitlines()[0]
+    match = plc._EXPECT_HEADER.fullmatch(first)
+    assert match is not None and match.group(1) == ALIAS_TEXT
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert {"web", "vilna-service"} <= set(values)
+
+
+def test_lc010_guard_that_lets_the_render_succeed_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    runner.when(invalid_fixture("aliased.yaml"), result(0, stdout="kind: X\n"))
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC010"]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == f"{ALIASED_VALUES}/aliased.yaml"
+    assert finding["message"] == "fixture rendered but must fail"
+
+
+def test_lc010_error_without_the_guard_text_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    runner.when(
+        invalid_fixture("aliased.yaml"), result(1, stderr="Error: nil pointer\n")
+    )
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC010"]
+    assert report_of(out)["findings"][0]["message"].startswith(
+        f"error lacks '{ALIAS_TEXT}'"
+    )
+
+
+def test_lc010_requires_an_aliased_fixture(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    (repo / ALIASED_VALUES / "aliased.yaml").unlink()
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == ["LC010"]
+    assert report_of(out)["findings"][0]["message"] == "no aliased fixtures"
+
+
 def test_findings_do_not_stop_later_checks(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -662,7 +794,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 9
+    assert len(report_of(out)["checks"]) == 10
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -888,3 +1020,334 @@ def test_stray_fixture_is_reported_even_without_yaml_fixtures(
     messages = [f["message"] for f in report_of(out)["findings"] if f["rule"] == rule]
     assert messages[0] == "fixture must end in .yaml"
     assert messages[1] in ("no valid fixtures", "no invalid fixtures")
+
+
+def schema_of(out: Path) -> dict[str, Any]:
+    path = out / "crd-schemas" / "example.com" / "widget_v1.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_t19_conversion_of_the_real_crd_closes_objects_and_keeps_the_root_open() -> (
+    None
+):
+    """T19 (unit part): uses the real CRD_SOURCES, no repo copy."""
+    (rel, pin), *others = plc.CRD_SOURCES
+    assert others == []
+    found = crd._crd_schemas(crd._read_crd(ROOT / rel, rel, pin), rel)
+    assert [name for name, _ in found] == ["argoproj.io/rollout_v1alpha1.json"]
+    schema = found[0][1]
+    assert "additionalProperties" not in schema
+    spec = schema["properties"]["spec"]
+    pod_spec = spec["properties"]["template"]["properties"]["spec"]
+    containers = pod_spec["properties"]["containers"]["items"]
+    for closed in (spec, pod_spec, containers):
+        assert closed["additionalProperties"] is False
+    assert "automountServiceAccountToken" in pod_spec["properties"]
+
+
+def test_t19_strict_closes_nested_objects_only() -> None:
+    schema: dict[str, Any] = {
+        "properties": {
+            "a": {"properties": {"b": {"type": "string"}}},
+            "list": {"type": "array", "items": {"properties": {"c": {}}}},
+            "open": {
+                "x-kubernetes-preserve-unknown-fields": True,
+                "properties": {"d": {}},
+            },
+            "kept": {"additionalProperties": True, "properties": {"e": {}}},
+            "properties": {"properties": {"f": {}}},
+        },
+        "oneOf": [{"properties": {"g": {}}}, "text", 3],
+    }
+    crd._strict(schema, root=True)
+    props = schema["properties"]
+    assert "additionalProperties" not in schema
+    assert props["a"]["additionalProperties"] is False
+    assert props["list"]["items"]["additionalProperties"] is False
+    assert "additionalProperties" not in props["open"]
+    assert props["kept"]["additionalProperties"] is True
+    assert "additionalProperties" not in props
+    assert props["properties"]["additionalProperties"] is False
+    assert schema["oneOf"][0]["additionalProperties"] is False
+    crd._strict("scalar")
+
+
+def test_t19_strict_does_not_walk_default_example_enum_or_const_data() -> None:
+    data = {"properties": {"inner": {"type": "string"}}}
+    schema: dict[str, Any] = {
+        "properties": {
+            "a": {
+                "type": "object",
+                "properties": {"b": {}},
+                "default": {"properties": {"x": 1}},
+                "example": {"properties": {"x": 1}},
+                "enum": [{"properties": {"x": 1}}],
+                "const": {"properties": {"x": 1}},
+            }
+        }
+    }
+    crd._strict(schema, root=True)
+    leaf = schema["properties"]["a"]
+    assert leaf["additionalProperties"] is False
+    for key in ("default", "example", "const"):
+        assert leaf[key] == {"properties": {"x": 1}}
+    assert leaf["enum"] == [{"properties": {"x": 1}}]
+    assert crd._schema_children("default", data) == []
+
+
+def test_t19_a_properties_value_that_is_not_a_mapping_is_left_alone() -> None:
+    schema: dict[str, Any] = {"properties": ["not", "a", "map"]}
+    crd._strict(schema)
+    assert schema == {"properties": ["not", "a", "map"], "additionalProperties": False}
+
+
+def test_t19_run_converts_the_crd_into_sorted_schema_files(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    code, out = run(repo, FakeRunner())
+    assert code == 0
+    text = (out / "crd-schemas/example.com/widget_v1.json").read_text(encoding="utf-8")
+    assert text == json.dumps(json.loads(text), indent=2, sort_keys=True) + "\n"
+    schema = schema_of(out)
+    spec = schema["properties"]["spec"]
+    assert "additionalProperties" not in schema
+    assert spec["additionalProperties"] is False
+    assert spec["properties"]["nested"]["additionalProperties"] is False
+    assert spec["properties"]["items"]["items"]["additionalProperties"] is False
+    assert "additionalProperties" not in spec["properties"]["open"]
+
+
+def bad_crd(**changes: Any) -> dict[str, Any]:
+    document = synthetic_crd_document()
+    for dotted, value in changes.items():
+        *parents, leaf = dotted.split("__")
+        node = document
+        for key in parents:
+            node = node[int(key) if key.isdigit() else key]
+        node[leaf] = value
+    return document
+
+
+BAD_CRDS: list[tuple[str, Any, str]] = [
+    ("not-a-mapping", ["a", "list"], "not an apiextensions.k8s.io/v1 CRD"),
+    ("wrong-kind", bad_crd(kind="ConfigMap"), "not an apiextensions.k8s.io/v1 CRD"),
+    (
+        "wrong-api-version",
+        bad_crd(apiVersion="apiextensions.k8s.io/v1beta1"),
+        "not an apiextensions.k8s.io/v1 CRD",
+    ),
+    ("group-path", bad_crd(spec__group="../etc"), "spec.group is not a DNS-1123"),
+    ("group-upper", bad_crd(spec__group="Example.com"), "spec.group is not a DNS"),
+    ("group-number", bad_crd(spec__group=7), "spec.group is not a DNS-1123"),
+    (
+        "group-long",
+        bad_crd(spec__group=".".join(["a" * 60] * 5)),
+        "spec.group is not a DNS-1123",
+    ),
+    ("kind-path", bad_crd(spec__names__kind="../Rollout"), "spec.names.kind does not"),
+    ("kind-lower", bad_crd(spec__names__kind="widget"), "spec.names.kind does not"),
+    ("kind-long", bad_crd(spec__names__kind="W" * 64), "spec.names.kind does not"),
+    ("kind-missing", bad_crd(spec__names=None), "spec.names.kind does not"),
+    ("no-versions", bad_crd(spec__versions=[]), "spec.versions is empty"),
+    ("versions-not-list", bad_crd(spec__versions="v1"), "spec.versions is empty"),
+    (
+        "version-name",
+        bad_crd(spec__versions__0__name="../v1"),
+        "a version lacks a valid name or schema",
+    ),
+    (
+        "version-name-number",
+        bad_crd(spec__versions__0__name=1),
+        "a version lacks a valid name or schema",
+    ),
+    (
+        "version-not-mapping",
+        bad_crd(spec__versions=["v1"]),
+        "a version lacks a valid name or schema",
+    ),
+    (
+        "no-schema",
+        bad_crd(spec__versions__0__schema={}),
+        "a version lacks a valid name or schema",
+    ),
+    (
+        "schema-not-mapping",
+        bad_crd(spec__versions__0__schema={"openAPIV3Schema": "x"}),
+        "a version lacks a valid name or schema",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("document", "message"),
+    [pytest.param(d, m, id=i) for i, d, m in BAD_CRDS],
+)
+def test_t20_a_malformed_crd_is_exit_3_with_a_report_and_no_kubeconform(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    document: Any,
+    message: str,
+) -> None:
+    use_crd_document(repo, monkeypatch, document)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    error = report_of(out)["error"]
+    assert error.startswith(f"LC007 {out.resolve() / 'render'}: {SYNTHETIC_CRD}: ")
+    assert message in error
+    assert message in capsys.readouterr().err
+    assert report_of(out)["exit_code"] == 3
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+def test_t20_bytes_that_differ_from_the_recorded_hash_are_not_parsed(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Invalid YAML under a wrong pin must fail on the hash, before any parse.
+    use_crd(repo, monkeypatch, b"a: [unclosed\n", pin="0" * 64)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    error = report_of(out)["error"]
+    assert "does not match recorded " + "0" * 64 in error
+    assert "invalid YAML" not in error
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+    assert not (out / "crd-schemas/example.com").exists()
+
+
+def test_t20_a_missing_crd_file_is_exit_3(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    (repo / SYNTHETIC_CRD).unlink()
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    assert f"{SYNTHETIC_CRD}: cannot read the CRD" in report_of(out)["error"]
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+def test_t20_invalid_yaml_is_exit_3(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_crd(repo, monkeypatch, b"a: [unclosed\n")
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    assert f"{SYNTHETIC_CRD}: invalid YAML" in report_of(out)["error"]
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+def test_t20_the_crd_is_not_read_when_nothing_was_rendered(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    shutil.rmtree(repo / "tests/charts/vilna-service-consumer/values/valid")
+    (repo / SYNTHETIC_CRD).unlink()
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == ["LC006"]
+
+
+def test_t20_a_stale_schema_file_is_removed(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    out = repo.parent / "out"
+    stale = out / "crd-schemas" / "old.example" / "gone_v1.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}", encoding="utf-8")
+    code, _ = run(repo, FakeRunner(), out)
+    assert code == 0
+    assert not stale.exists()
+    assert (out / "crd-schemas/example.com/widget_v1.json").is_file()
+
+
+def test_t21_kubeconform_argv_adds_only_the_local_crd_schema_location(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    _, out = run(repo, runner)
+    argv, _ = next(c for c in runner.calls if kubeconform(c[0]))
+    pins = pv._tool_pins(
+        repo / "platform" / "versions.yaml",
+        pv.Deps(lambda: TODAY, runner, lambda url, timeout: b""),
+    )["kubeconform"]
+    base = pv._kubeconform_argv(
+        out.resolve() / "tools/bin/kubeconform",
+        pins,
+        out.resolve() / "kubeconform-cache",
+    )
+    location = f"{out.resolve()}/crd-schemas/{plc.CRD_SCHEMA_TEMPLATE}"
+    assert plc.CRD_SCHEMA_TEMPLATE == (
+        "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+    )
+    assert argv[: len(base)] == base
+    assert argv[len(base) : len(base) + 2] == ["-schema-location", location]
+    renders = argv[len(base) + 2 :]
+    assert sorted(Path(item).name for item in renders) == VALID
+    assert all(Path(item).parent == out.resolve() / "render" for item in renders)
+
+
+def test_t21_the_committed_crd_is_under_vendor_and_matches_its_recorded_hash() -> None:
+    """T21: uses the real CRD_SOURCES, no repo copy."""
+    assert plc.CRD_SOURCES
+    for rel, pin in plc.CRD_SOURCES:
+        assert rel.startswith("tests/charts/vendor/")
+        assert ".." not in Path(rel).parts
+        assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() == pin
+
+
+def test_t19_a_crd_with_a_timestamp_default_is_exit_3_with_a_report(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = synthetic_crd_document()
+    schema = document["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+    schema["properties"]["spec"]["properties"]["name"]["default"] = dt.datetime(
+        2020, 1, 2, 3, 4, 5, tzinfo=dt.timezone.utc
+    )
+    use_crd_document(repo, monkeypatch, document)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    error = report_of(out)["error"]
+    assert f"{SYNTHETIC_CRD}: CRD is not JSON serializable" in error
+    assert report_of(out)["exit_code"] == 3
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_t19_a_crd_with_a_non_finite_number_is_exit_3_with_a_report(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    value: float,
+) -> None:
+    document = synthetic_crd_document()
+    schema = document["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+    schema["properties"]["spec"]["properties"]["name"]["default"] = value
+    use_crd_document(repo, monkeypatch, document)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    assert f"{SYNTHETIC_CRD}: CRD is not JSON serializable" in report_of(out)["error"]
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+def test_t21_the_crd_upstream_provenance_pins_a_commit_and_agrees_with_the_path() -> (
+    None
+):
+    """T21: recorded provenance only; nothing fetches the URL."""
+    assert re.fullmatch(r"[0-9a-f]{40}", plc.CRD_UPSTREAM_COMMIT)
+    assert plc.CRD_UPSTREAM_URL == (
+        "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
+        f"{plc.CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
+    )
+    (rel, _pin), *others = plc.CRD_SOURCES
+    assert not others
+    assert f"argo-rollouts-{plc.CRD_UPSTREAM_TAG}/" in rel
+    assert Path(rel).name == Path(plc.CRD_UPSTREAM_URL).name

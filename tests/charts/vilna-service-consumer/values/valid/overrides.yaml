@@ -1,0 +1,51 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 80
+      containerPort: 8080
+    - name: grpc
+      port: 9000
+  metrics:
+    enabled: true
+    name: metrics
+    port: 9464
+  probes:
+    startup:
+      path: /api/health/live
+    readiness:
+      path: /api/health/ready
+    liveness:
+      path: /api/health/live
+  lifecycle:
+    preStop:
+      seconds: 15
+      exec:
+        command:
+          - /bin/drain
+          - --wait
+          - "15"
+  drainSeconds: 25
+  terminationGracePeriodSeconds: 60
+  config:
+    APP_ENV: prod
+    LOG_LEVEL: info
+  topologySpread:
+    whenUnsatisfiable: ScheduleAnyway
+  canary:
+    maxSurge: 1
+    analysis:
+      templates:
+        - templateName: error-rate
+      args:
+        - name: service
+          value: website
+    steps:
+      - setWeight: 50
+      - pause: {}
+      - analysis:
+          templates:
+            - templateName: latency-p95

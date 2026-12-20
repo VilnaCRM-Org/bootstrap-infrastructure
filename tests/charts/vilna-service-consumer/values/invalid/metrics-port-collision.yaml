@@ -1,0 +1,10 @@
+# expect-error: vilna-service: metrics.port 8080 must differ from every ports[].port and container port
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: true
+    name: metrics
+    port: 8080

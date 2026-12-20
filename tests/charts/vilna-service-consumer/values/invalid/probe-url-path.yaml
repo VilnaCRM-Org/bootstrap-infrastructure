@@ -1,0 +1,13 @@
+# expect-error: at '/probes/liveness/path': 'http://user-service:8080/healthz' does not match pattern
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  probes:
+    liveness:
+      path: http://user-service:8080/healthz
+      port: http
+      periodSeconds: 10
+      timeoutSeconds: 2
+      failureThreshold: 3
