@@ -159,8 +159,8 @@ when `metrics.enabled`.
 | ID | Rule | Message after `vilna-service: ` |
 | --- | --- | --- |
 | VS01 | `ports[].name` unique | `ports[%d].name %q is used more than once` |
-| VS02 | `ports[].port` unique per protocol (default TCP) | `ports[%d].port %d is used more than once` |
-| VS03 | effective container ports unique per protocol (default TCP) | `ports[%d] container port %d is used more than once` |
+| VS02 | `ports[].port` unique per protocol (default TCP) | `ports[%d].port %d/%s is used more than once` |
+| VS03 | effective container ports unique per protocol (default TCP) | `ports[%d] container port %d/%s is used more than once` |
 | VS04 | effective container port at least 1024 (non-root, no capabilities) | `ports[%d] container port %d must be at least 1024; set containerPort` |
 | VS05 | `metrics.name` differs from every `ports[].name` | `metrics.name %q must differ from every ports[].name` |
 | VS06 | `metrics.port` differs from every `ports[].port` and every effective container port | `metrics.port %d must differ from every ports[].port and container port` |

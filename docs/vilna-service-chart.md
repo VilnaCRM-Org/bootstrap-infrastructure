@@ -273,8 +273,8 @@ word. The effective container port is `containerPort`, or `port` when
 | ID | Rule | Error text |
 | --- | --- | --- |
 | VS01 | `ports[].name` is unique. | `ports[%d].name %q is used more than once` |
-| VS02 | `ports[].port` is unique per protocol (default TCP). | `ports[%d].port %d is used more than once` |
-| VS03 | Effective container ports are unique per protocol (default TCP). | `ports[%d] container port %d is used more than once` |
+| VS02 | `ports[].port` is unique per protocol (default TCP). | `ports[%d].port %d/%s is used more than once` |
+| VS03 | Effective container ports are unique per protocol (default TCP). | `ports[%d] container port %d/%s is used more than once` |
 | VS04 | Every effective container port is at least 1024. | `ports[%d] container port %d must be at least 1024; set containerPort` |
 | VS05 | `metrics.name` differs from every `ports[].name`. | `metrics.name %q must differ from every ports[].name` |
 | VS06 | `metrics.port` differs from every `ports[].port` and every effective container port. | `metrics.port %d must differ from every ports[].port and container port` |

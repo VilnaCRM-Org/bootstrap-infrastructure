@@ -15,7 +15,7 @@ failure stops the render. Every message names the key path and the values.
 {{- range $i, $p := $v.ports -}}
 {{- $key := printf "%d/%s" (int $p.port) (default "TCP" $p.protocol) -}}
 {{- if hasKey $servicePorts $key -}}
-{{- fail (printf "vilna-service: ports[%d].port %d is used more than once" $i (int $p.port)) -}}
+{{- fail (printf "vilna-service: ports[%d].port %s is used more than once" $i $key) -}}
 {{- end -}}
 {{- $_ := set $servicePorts $key true -}}
 {{- end -}}
@@ -24,7 +24,7 @@ failure stops the render. Every message names the key path and the values.
 {{- $cp := int (default $p.port $p.containerPort) -}}
 {{- $key := printf "%d/%s" $cp (default "TCP" $p.protocol) -}}
 {{- if hasKey $containerPorts $key -}}
-{{- fail (printf "vilna-service: ports[%d] container port %d is used more than once" $i $cp) -}}
+{{- fail (printf "vilna-service: ports[%d] container port %s is used more than once" $i $key) -}}
 {{- end -}}
 {{- $_ := set $containerPorts $key true -}}
 {{- end -}}

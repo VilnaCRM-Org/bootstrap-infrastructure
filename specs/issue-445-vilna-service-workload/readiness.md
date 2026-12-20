@@ -51,7 +51,7 @@
 6. With the HPA on, a new Rollout starts with 1 pod until the HPA acts.
 7. The chart cannot inspect a service's liveness handler; documented as a
    service-review duty.
-8. `helm.sh/chart` is a pod label, so a consumer chart version bump restarts
+8. Superseded by 4113c9e: `helm.sh/chart` is no longer a pod label (pods use `vilna-service.podLabels`), so a chart bump does not restart pods. Former text: `helm.sh/chart` is a pod label, so a consumer chart version bump restarts
    pods (accepted; S7.1 label set).
 9. Other worktrees (S7.3, S7.4) will edit `_all.tpl`, the schema and the doc;
    expect rebase conflicts.

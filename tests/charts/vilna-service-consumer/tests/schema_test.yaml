@@ -76,13 +76,13 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName 'bad key'"
-  - it: rejects the controller-owned rollouts-pod-template-hash label key (T17)
+  - it: rejects the controller-owned rollouts-pod-template-hash label key (T26)
     values:
       - ../values/invalid/controller-label-key.yaml
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName 'rollouts-pod-template-hash'"
-  - it: rejects the controller-owned pod-template-hash label key (T17)
+  - it: rejects the controller-owned pod-template-hash label key (T26)
     values:
       - ../values/valid/minimal.yaml
     set:

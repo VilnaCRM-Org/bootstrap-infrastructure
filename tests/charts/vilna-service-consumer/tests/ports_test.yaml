@@ -129,7 +129,7 @@ tests:
           containerPort: 8081
     asserts:
       - failedTemplate:
-          errorMessage: "vilna-service: ports[1].port 8080 is used more than once"
+          errorMessage: "vilna-service: ports[1].port 8080/TCP is used more than once"
   - it: accepts TCP and UDP on the same Service port (T11)
     documentSelector:
       path: kind
@@ -199,7 +199,7 @@ tests:
           containerPort: 5354
     asserts:
       - failedTemplate:
-          errorMessage: "vilna-service: ports[1].port 5353 is used more than once"
+          errorMessage: "vilna-service: ports[1].port 5353/UDP is used more than once"
   - it: accepts a UDP port with the metrics port number (T11)
     documentSelector:
       path: kind
@@ -233,7 +233,7 @@ tests:
           containerPort: 8080
     asserts:
       - failedTemplate:
-          errorMessage: "vilna-service: ports[1] container port 8080 is used more than once"
+          errorMessage: "vilna-service: ports[1] container port 8080/TCP is used more than once"
   - it: rejects a container port below 1024 (T11)
     values:
       - ../values/valid/minimal.yaml
