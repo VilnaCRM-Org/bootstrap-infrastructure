@@ -568,6 +568,29 @@ def test_confine_step_rejects_missing_paths(tmp_path: Path) -> None:
     assert run_confine(tmp_path, "missing") != 0
 
 
+PINNED_FRONTEND = "docker/dockerfile:1.14@sha256:" + "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("header", "accepted"),
+    [
+        ("", True),
+        (f"# syntax={PINNED_FRONTEND}\n", True),
+        (f"#  SYNTAX = {PINNED_FRONTEND}\n", True),
+        ("# syntax=docker/dockerfile:1\n", False),
+        ("#syntax=docker/dockerfile:1\n", False),
+        ("  # Syntax = example.com/frontend:latest\n", False),
+        ("# syntax=docker/dockerfile@sha256:" + "A" * 64 + "\n", False),
+        ("# check=error=true\n", True),
+    ],
+)
+def test_confine_step_requires_a_digest_pinned_syntax_frontend(
+    tmp_path: Path, header: str, accepted: bool
+) -> None:
+    (tmp_path / "Dockerfile").write_text(f"{header}FROM scratch\n", encoding="utf-8")
+    assert (run_confine(tmp_path, ".") == 0) is accepted
+
+
 def test_ghcr_logout_is_the_last_step_and_always_runs_for_ghcr() -> None:
     last = publish_steps()[-1]
     assert last["name"] == "Log out of GHCR"

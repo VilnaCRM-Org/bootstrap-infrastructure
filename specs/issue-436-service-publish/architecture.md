@@ -78,9 +78,11 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
   Missing workflow file, missing pin in `versions.yaml`, missing env key or
   unequal value each give one PV014 finding naming the key. PV014 runs only from
   `_cmd_check` and `_ci_checks` when the checked file is the real `PINS_PATH`
-  (`platform/versions.yaml` under `--repo-root`); `fixtures`, policy files,
-  `real-*` fixtures and unit tests with `root=tmp_path` never trigger it unless a
-  test calls the PV014 function directly. Only `service-publish.yml` is checked;
+  (`platform/versions.yaml` under `--repo-root`) and `--fixture-mode` is off. The
+  exemption depends on the pin path and fixture mode, not on the root: `fixtures`,
+  policy files and `real-*` fixtures check other pin paths or run in fixture mode,
+  while a CLI test with a temporary `--repo-root` that holds
+  `platform/versions.yaml` and the workflow does reach PV014 through `main`. Only `service-publish.yml` is checked;
   the self-test carries no pins (its fixture base image is pinned by digest in
   the fixture Dockerfile). The table lives in code, so adding a
   workflow pin is a reviewed code change.
@@ -168,9 +170,10 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
   concurrency group in the called workflow).
 - Fixtures: `ok/Dockerfile` `FROM busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028`,
   `RUN uname -m > /arch`, `USER 65534`. `arm64-fails/Dockerfile` same base,
-  `RUN sleep 5 && test "$(uname -m)" != aarch64` (the sleep lets the native
-  amd64 step finish before the arm64 failure cancels the solve, so the "amd64
-  DONE" check is deterministic).
+  `RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi`, then `USER 65534`
+  and `HEALTHCHECK NONE` in both. Only the arm64 path sleeps (20 s) and then fails;
+  the native amd64 path runs the same command without sleeping and finishes in
+  well under a second, so the "amd64 DONE" line precedes the arm64 ERROR.
 
 ## Tests
 
@@ -191,8 +194,13 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
 
 ## Security notes
 
-- The publish job runs caller code (the Dockerfile) with `packages: write` only on
-  main pushes of that repository; the GITHUB_TOKEN of a caller repository can push
+- The `publish` job declares `packages: write` unconditionally (a called workflow
+  cannot vary job permissions per event). The target gate controls only the GHCR
+  login: the token is handed to `docker login` only on main pushes of a non-fork
+  `vilnacrm-org` repository, and every other run pushes to the job-local registry.
+- The Dockerfile may select its BuildKit frontend with a `# syntax=` directive. The
+  confine step accepts such a directive only when it names a sha256-pinned image, so
+  the frontend cannot change without a change to the service source; the GITHUB_TOKEN of a caller repository can push
   only packages it has access to; GHCR access control, not the workflow, is the
   barrier against publishing under another name. The workflow adds the owner gate
   and derives the name from the repository, so honest callers cannot mis-name an

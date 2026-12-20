@@ -888,14 +888,29 @@ def test_missing_build_image_fields_fail_pv001(
         "ghcr.io:\u0661\u0662/x",
         "registry:123",
         "localhost:5000",
+        "moby/buildkit.",
+        "moby/a___b",
+        "moby/_a",
     ],
 )
 def test_build_image_name_must_be_a_bare_repository(tmp_path: Path, image: str) -> None:
     assert run_publish(tmp_path, (*BUILD0, "image"), image) == ["PV001"]
 
 
-def test_build_image_name_accepts_registry_host_with_port(tmp_path: Path) -> None:
-    assert run_publish(tmp_path, (*BUILD0, "image"), "localhost:5000/team/img") == []
+@pytest.mark.parametrize(
+    "image",
+    [
+        "busybox",
+        "localhost:5000/team/img",
+        "ghcr.io/vilnacrm-org/service--api",
+        "docker/other-scanner",
+        "a.b/c__d",
+    ],
+)
+def test_build_image_name_accepts_valid_repositories(
+    tmp_path: Path, image: str
+) -> None:
+    assert run_publish(tmp_path, (*BUILD0, "image"), image) == []
 
 
 def test_build_image_non_string_name_is_a_type_error_only(tmp_path: Path) -> None:

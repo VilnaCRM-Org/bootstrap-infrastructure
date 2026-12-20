@@ -143,6 +143,18 @@ jobs:
               exit 1
             fi
           done
+          # A "# syntax=" parser directive selects the BuildKit frontend that runs the build.
+          # Accept only a digest-pinned frontend so the build logic cannot change unseen.
+          mapfile -t frontends < <(
+            grep -Eio '^[[:space:]]*#[[:space:]]*syntax[[:space:]]*=[[:space:]]*[^[:space:]]*' "$dockerfile_path" \
+              | sed -E 's/^[^=]*=[[:space:]]*//' || true
+          )
+          for frontend in "${frontends[@]}"; do
+            if [[ ! "$frontend" =~ ^[^[:space:]@]+@(sha256):[0-9a-f]{64}$ ]]; then
+              echo "::error::a '# syntax=' frontend must be pinned by a sha256 digest"
+              exit 1
+            fi
+          done
 
       - name: Install buildx and syft
         run: |

@@ -74,8 +74,20 @@ AC1 on real GHCR stays open until the first real main push (S24.2, then S16.2). 
 | Finding | Disposition |
 | --- | --- |
 | Organisation-owned fork could select GHCR on its own main push | Fixed: GHCR gate also requires `github.event.repository.fork == false` (empty fails closed); tests for `true` and empty. Docs and SP-FR5 updated. |
-| Repository names with `--` or `__` rejected (service-publish.yml:103) | Fixed: Docker component grammar `(\.|_|__|-+)`; positive tests for `service--api`, `service__api`; `a___b`, `a_`, `_a` still rejected. SP-FR2 updated. |
+| Repository names with `--` or `__` rejected (service-publish.yml:103) | Fixed: Docker component grammar `(\.\|_\|__\|-+)`; positive tests for `service--api`, `service__api`; `a___b`, `a_`, `_a` still rejected. SP-FR2 updated. |
 | `_IMAGE_REPOSITORY` accepted `registry:123` (platform_versions.py:62) | Fixed: a port is allowed only when a repository path follows; tests for `registry:123` and `localhost:5000`. |
 | Empty `syft: {}` / `buildx: {}` skipped field checks (platform_versions.py:469) | Fixed: every present mapping is key-checked, including an empty one; tests for both tools. |
 
 Choice recorded (owner directive: take the recommended option): all four findings accepted as valid and fixed in code; no scope change.
+
+## CodeRabbit review 2 (2026-12-20, head 24d860d, CHANGES_REQUESTED)
+
+| Finding | Disposition |
+| --- | --- |
+| Architecture: a Dockerfile `# syntax=` directive can select a mutable BuildKit frontend | Fixed (recommended option, owner directive): the confine step rejects any `# syntax=` directive that is not `name@sha256:<64 hex>`; tests for pinned, unpinned, case and whitespace variants. Docs and architecture updated. |
+| `_IMAGE_REPOSITORY` accepted `moby/buildkit.` and `moby/a___b` (platform_versions.py:61) | Fixed: each path component follows the Docker grammar (`[._]`, `__` or `-+` between alphanumerics); an optional `host:port/` prefix; tests for both malformed examples and valid names. |
+| architecture.md said `packages: write` applies only on main pushes | Fixed: the permission is unconditional; the gate controls only the GHCR login. |
+| Drift-test mutation tied to the Syft version literal (test_platform_versions_cli.py:1406) | Fixed: the mutation replaces the value by the `SYFT_VERSION` key and asserts it changed. |
+| architecture.md fixture description out of date | Fixed: matches the checked-in Dockerfile (only arm64 sleeps 20 s, then fails). |
+| architecture.md PV014 exemption described by temporary root | Fixed: described by pin path and fixture mode. |
+| run-summary.md regex pipes split the table row | Fixed: pipes escaped. |

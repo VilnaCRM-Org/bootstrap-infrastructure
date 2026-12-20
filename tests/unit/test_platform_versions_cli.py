@@ -11,6 +11,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess  # nosec B404
@@ -1401,12 +1402,12 @@ def test_copy_of_findings_is_independent() -> None:
 
 def _tamper_workflow(root: Path) -> None:
     target = root / ".github/workflows/service-publish.yml"
-    target.write_text(
-        target.read_text(encoding="utf-8").replace(
-            "SYFT_VERSION: 1.57.2", "SYFT_VERSION: 1.0.0"
-        ),
-        encoding="utf-8",
+    before = target.read_text(encoding="utf-8")
+    after = re.sub(
+        r"^(  SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
     )
+    assert after != before
+    target.write_text(after, encoding="utf-8")
 
 
 def _check_real(root: Path, *extra: str) -> int:
