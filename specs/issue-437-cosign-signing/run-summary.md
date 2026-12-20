@@ -24,7 +24,7 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 - readiness.md 1ec72b71d7fab7fd8828b0d16d81a31ec099c294812b93c88d2d0cfdc746e816
 
 ## Owner items (human-only)
-- O1 cosign key set-up: steps in architecture.md "Owner key set-up". The owner generates the key pair locally, sets org secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD (selected repositories), and opens a PR that adds platform/signing/cosign.pub and the workflow COSIGN_PUBLIC_KEY copy. Automation never creates or handles the real key.
+- O1 cosign key set-up: steps in architecture.md "Owner key set-up". The owner generates the key pair locally, sets environment secrets COSIGN_PRIVATE_KEY and COSIGN_PASSWORD of the protected main-only environment in each publishing repository (not org secrets), and opens a PR that adds platform/signing/cosign.pub and the workflow COSIGN_PUBLIC_KEY copy. Automation never creates or handles the real key.
 
 ## Blocked (external)
 - AC1 on real GHCR with the owner's key: BLOCKED until O1 and the first service main push (S24.2, then S16.2). Refs #437.
@@ -53,7 +53,7 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 | Doc nit line 118 | Fixed wording | n/a |
 
 ## Owner item ordering (review round 1, INFO)
-- O1 must wait until S6.3 adds the job-level protected `environment:` limited to main: org secrets visible to a selected repository can be read by any write-access PR workflow there. Until then the GHCR path stays fail-closed (no public key committed, no secret).
+- O1 must wait until S6.3 adds the job-level protected `environment:` limited to main: org secrets visible to a selected repository can be read by any write-access PR workflow there, so the secrets go into that environment per repository. Until then the GHCR path stays fail-closed (no public key committed, no secret).
 - The S6.4 consumer policy identity pins the workflow ref: `^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|<allowlisted SHA or release tag>)$`, plus trigger=push, ref=refs/heads/main and the repository.
 
 ## Later review rounds and final gate

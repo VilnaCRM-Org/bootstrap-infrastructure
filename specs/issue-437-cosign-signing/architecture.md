@@ -45,7 +45,7 @@ decides and reports what is missing. Callers pass them explicitly:
 | Mode | Effective target `ghcr` | Effective target `local` |
 | --- | --- | --- |
 | `auto` (default) | `secret` | `ephemeral` |
-| `secret` | key secrets + public key pin + OIDC required | key secrets + public key pin required |
+| `secret` | key secrets + public key pin + OIDC required | refused in the resolve step; only `expect-signing-key-failure: true` is allowed and it never loads the secret |
 | `ephemeral` | fails in the resolve step | key pair generated in the job |
 
 `auto` keeps the real key out of pull request runs: PR dry runs sign with a
@@ -306,7 +306,7 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
 - `auto` mode never hands the real key to pull request runs, even when the caller
   passes the secrets.
 - A key that does not match the committed public key fails before the push, so a
-  rotated or wrong organisation secret cannot sign silently.
+  rotated or wrong secret cannot sign silently.
 - Key signatures go to Rekor, so every use of the key is public. Monitoring the
   log for the key fingerprint is S6.8.
 - After the push, a later failure can leave an untagged, unsigned or key-only
@@ -330,9 +330,11 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
 - D4 public key committed at `platform/signing/cosign.pub` and copied into the
   workflow, checked by PV015. Rejected: an organisation variable (changeable
   without review), and deriving the public key from the secret (proves nothing).
-- D5 key secrets are organisation secrets with selected-repository access, passed
-  through `secrets:`. Moving them to a protected `publish` environment needs a
-  job-level `environment:` in this workflow; revisit with S6.3.
+- D5 key secrets are environment secrets of the protected main-only environment
+  that S6.3 adds (job-level `environment:` in this workflow), stored per publishing
+  repository, not organisation secrets. Org secrets are readable by any workflow in a
+  selected repository and bypass the protected job. Trade-off: the shared key is
+  copied into each repository's environment and a rotation must update each copy.
 - D6 `auto` key mode; `ephemeral` never on the GHCR target.
 - D7 AC2 runtime proof through `expect-signing-key-failure`, which can only stop
   the job, never publish.
@@ -354,23 +356,22 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
   and the authority list.
 - S7.11: chart tag immutability and chart-only publication of the library and
   umbrella charts.
-- S20.1: the organisation secrets must include `ui-toolkit` in their repository
-  list.
+- S20.1: `ui-toolkit` needs the environment secrets too.
 
 ## Owner key set-up (O1, human-only, no key material in any file)
 
-Ordering (review round 1): Do not create the organisation secrets (O1) until S6.3 adds the job-level protected `environment:` limited to `main` to this workflow: an organisation secret that is visible to a selected repository can be read by any workflow with write access in that repository, including pull request workflows. Until then the GHCR path stays fail-closed (no public key is committed and no secret exists).
+Ordering (review round 1): Do not create the signing secrets (O1) until S6.3 adds the job-level protected `environment:` limited to `main` to this workflow, then store them as environment secrets of that environment in each publishing repository, never as organisation secrets: an organisation secret that is visible to a selected repository can be read by any workflow with write access in that repository, including pull request workflows. When the reusable workflow's job declares `environment:`, the caller repository's environment secrets are used (`on.workflow_call` cannot pass environment secrets). Trade-off: the shared key is copied into each repository and a rotation must update each. Until then the GHCR path stays fail-closed (no public key is committed and no secret exists).
 
 1. On a trusted workstation, download cosign v3.1.6 and check its sha256 against
    `tools.cosign` in `platform/versions.yaml`.
 2. In a new empty directory, run
    `cosign generate-key-pair --output-key-prefix vilnacrm-publish` and type a
    strong password at the prompt (never on the command line).
-3. Store the key and password as organisation secrets, visible only to the
-   service repositories that publish and to `ui-toolkit`:
-   `gh secret set COSIGN_PRIVATE_KEY --org VilnaCRM-Org --visibility selected --repos <list> < vilnacrm-publish.key`
-   and `gh secret set COSIGN_PASSWORD --org VilnaCRM-Org --visibility selected --repos <list>`
-   (enter the password at the prompt).
+3. Store the key and password as environment secrets of the protected main-only
+   environment in each publishing service repository and in `ui-toolkit`:
+   `gh secret set COSIGN_PRIVATE_KEY --env <environment> --repo VilnaCRM-Org/<repo> < vilnacrm-publish.key`
+   and `gh secret set COSIGN_PASSWORD --env <environment> --repo VilnaCRM-Org/<repo>`
+   (enter the password at the prompt). Do not use organisation secrets.
 4. Put an escrow copy of the encrypted key and the password in the locked key
    escrow (FR-108 `key-escrow`), or an offline store until that bucket exists.
 5. Open a PR that adds `vilnacrm-publish.pub` as `platform/signing/cosign.pub`

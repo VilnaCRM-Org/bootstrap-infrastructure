@@ -284,7 +284,7 @@ jobs:
           workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
           if [[ -n "$CHART" ]]; then
             chart_dir="$(realpath -e -- "$CHART")"
-            if [[ "$chart_dir" != "$workspace"/* ]]; then
+            if [[ "$chart_dir" != "$workspace" && "$chart_dir" != "$workspace"/* ]]; then
               echo "::error::the chart must resolve inside the workspace"
               exit 1
             fi
@@ -415,7 +415,8 @@ jobs:
           }
           python3 -I -c 'import yaml' 2> /dev/null || fail "python3 with PyYAML is required to read Chart.yaml but is not available on this runner"
           helm package "$CHART" --destination "$RUNNER_TEMP/chart"
-          helm show chart "$CHART" > "$RUNNER_TEMP/chart-metadata.yaml"
+          # Read the source file: helm re-marshals the chart, which would hide duplicate keys.
+          cp -- "$CHART/Chart.yaml" "$RUNNER_TEMP/chart-metadata.yaml"
           # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
           read -r name version < <(python3 -I - "$RUNNER_TEMP/chart-metadata.yaml" <<'PY'
           import sys

@@ -411,7 +411,10 @@ def test_selftest_wiring() -> None:
     assert jobs["ok"]["with"] == {
         "context": "tests/fixtures/service-publish/ok",
         "target": "local",
-        "chart": "tests/fixtures/service-publish/chart",
+        "chart": (
+            "${{ github.event.repository.name == 'bootstrap-infrastructure' "
+            "&& 'tests/fixtures/service-publish/chart' || '' }}"
+        ),
     }
     assert jobs["arm64-fails"]["with"] == {
         "context": "tests/fixtures/service-publish/arm64-fails",
@@ -432,6 +435,9 @@ def test_selftest_wiring() -> None:
     assert "^sha256:[0-9a-f]{64}$" in script
     assert check["env"]["DIGEST"] == "${{ needs.ok.outputs.digest }}"
     assert check["env"]["CHART_DIGEST"] == "${{ needs.ok.outputs.chart-digest }}"
+    assert check["env"]["REPOSITORY_NAME"] == "${{ github.event.repository.name }}"
+    assert '"$REPOSITORY_NAME" == bootstrap-infrastructure' in script
+    assert '-z "$CHART" && -z "$CHART_DIGEST"' in script
     assert check["env"]["MISSING_KEY"] == "${{ needs.key-missing.outputs.signing-key }}"
     assert not EXPRESSION.search(script)
     assert "key+keyless" in script and "dependabot[bot]" in script
@@ -1139,6 +1145,19 @@ def test_confine_accepts_a_chart_inside_the_workspace(tmp_path: Path) -> None:
     assert run_confine(tmp_path, ".", chart="charts/app") == 0
 
 
+def test_confine_accepts_a_chart_at_the_workspace_root(tmp_path: Path) -> None:
+    (tmp_path / "Chart.yaml").write_text("name: app\n", encoding="utf-8")
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    assert run_confine(tmp_path, ".", chart=".") == 0
+
+
+def test_confine_rejects_a_workspace_root_chart_without_chart_yaml(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    assert run_confine(tmp_path, ".", chart=".") == 1
+
+
 def test_confine_rejects_a_chart_without_chart_yaml(tmp_path: Path) -> None:
     (make_chart(tmp_path) / "Chart.yaml").unlink()
     assert run_confine(tmp_path, ".", chart="charts/app") == 1
@@ -1316,7 +1335,8 @@ case "$1" in
     [[ -n "${STUB_NO_PACKAGE:-}" ]] || : > "$destination/$name-$version.tgz"
     ;;
   show)
-    printf '%s\n' "$STUB_CHART_YAML"
+    echo "helm show must not be used to read Chart.yaml" >&2
+    exit 1
     ;;
   push)
     printf '%s\n' "$STUB_PUSH_OUTPUT" >&2
@@ -1334,6 +1354,9 @@ def package_env(
     tmp_path: Path, chart_yaml: str = CHART_YAML, **extra: str
 ) -> dict[str, str]:
     write_stub(tmp_path / "bin", "helm", HELM_STUB)
+    chart_dir = tmp_path / "tests/fixtures/service-publish/chart"
+    chart_dir.mkdir(parents=True, exist_ok=True)
+    (chart_dir / "Chart.yaml").write_text(chart_yaml + "\n", encoding="utf-8")
     return {
         "CHART": "tests/fixtures/service-publish/chart",
         "IMAGE": IMAGE,
@@ -1404,6 +1427,12 @@ def test_quoted_values_and_trailing_comments_are_accepted(
     assert result.returncode == 0, result.stdout + result.stderr
     assert out["chart_name"] == "bootstrap-infrastructure"
     assert out["chart_version"] == "0.1.0"
+
+
+def test_chart_metadata_is_read_from_the_source_file_not_from_helm_show() -> None:
+    script = step("Package the chart")["run"]
+    assert "helm show" not in script
+    assert 'cp -- "$CHART/Chart.yaml"' in script
 
 
 def test_chart_step_fails_with_a_clear_error_when_pyyaml_is_missing(

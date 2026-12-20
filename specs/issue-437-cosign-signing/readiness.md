@@ -45,8 +45,8 @@ authority for on-prem clients) trace through SG-FR6–SG-FR11 and SG-FR13.
 
 ## Owner items
 
-- O1 (human-only): create the cosign key pair, set the organisation secrets
-  `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` (selected repositories), escrow the
+- O1 (human-only): create the cosign key pair, set the environment secrets
+  `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` of the protected main-only environment in each publishing repository, escrow the
   key, and publish the public key at `platform/signing/cosign.pub` with its
   workflow copy. Exact steps: architecture.md, "Owner key set-up". Until O1 is
   done, every real GHCR publish fails closed in "Require the signing key". That is
@@ -56,7 +56,7 @@ authority for on-prem clients) trace through SG-FR6–SG-FR11 and SG-FR13.
 
 | # | Question | Decision |
 | --- | --- | --- |
-| Q1 | Secret names and scope | `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD`; organisation secrets, selected repositories; passed with explicit `secrets:` |
+| Q1 | Secret names and scope | `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD`; environment secrets of the protected main-only environment per publishing repository (S6.3); not organisation secrets |
 | Q2 | Public key location | `platform/signing/cosign.pub` plus workflow literal `COSIGN_PUBLIC_KEY`, kept equal by PV015 |
 | Q3 | cosign version | 3.1.6 (3.1.7 too young; v2 line rejected) |
 | Q4 | Rekor for key signatures | Keep the upload (public record of key use) |

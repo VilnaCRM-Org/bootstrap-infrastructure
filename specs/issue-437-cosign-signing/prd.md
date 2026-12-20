@@ -12,7 +12,7 @@ Story acceptance (from #437):
 | ID | Requirement | Acceptance (positive / negative / boundary) | Evidence |
 | --- | --- | --- | --- |
 | SG-FR1 | New inputs: `chart` (string, default empty), `signing-key` (`auto` default, `secret`, `ephemeral`), `expect-signing-key-failure` (boolean, default `false`). New `workflow_call` secrets `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD`, both `required: false`. New outputs `chart`, `chart-digest`, `signatures`, `signing-key`. | P: S6.1 callers without the new inputs still validate. N: an unknown `signing-key` value fails in the resolve step. B: empty `chart` skips every chart step. | Contract test; self-test. |
-| SG-FR2 | Key mode: `auto` means `secret` when the effective target is `ghcr`, else `ephemeral`. `ephemeral` with an effective `ghcr` target fails in the resolve step. | P: PR run with `auto` signs with an ephemeral key. N: main push with `ephemeral` fails before checkout. B: `secret` on the local target is allowed. | Contract tests that run the resolve script. |
+| SG-FR2 | Key mode: `auto` means `secret` when the effective target is `ghcr`, else `ephemeral`. `ephemeral` with an effective `ghcr` target fails in the resolve step. | P: PR run with `auto` signs with an ephemeral key. N: main push with `ephemeral` fails before checkout. B: `secret` on the local target is refused, except in the self-test mode `expect-signing-key-failure`, which never loads the secret. | Contract tests that run the resolve script. |
 | SG-FR3 | Step "Require the signing key" runs right after the resolve step and before checkout. In `secret` mode it requires a non-empty `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD` and `COSIGN_PUBLIC_KEY` pin. On the `ghcr` target it also requires the OIDC token endpoint. It reads the secrets only as `secrets.X != ''` booleans. It writes `key=present` or `key=missing` and fails on `missing`. | P: secrets, pin and OIDC present → `present`. N: each one missing on `ghcr` → exit 1, naming every missing item, before any push. B: `ephemeral` needs no secret. | Contract tests; self-test `key-missing`. |
 | SG-FR4 | Every step after "Require the signing key" runs only when `key == present`, except exactly four: "Write the job summary", "List the local registry catalog after a failure", "Clean up the signing material" and "Log out of GHCR". | P: normal run unchanged. N: with `key=missing`, checkout, build, push, sign and chart steps are skipped. | Contract test over all steps; self-test `key-missing`. |
 | SG-FR5 | `expect-signing-key-failure: true` is a self-test mode. It needs input `target: local`, `signing-key: secret` and `expect-build-failure: false`. The job succeeds only if the key check reports `missing`; a present key fails the job. | P: self-test `key-missing` green with output `signing-key=missing` and empty `digest`. N: with any other target or key mode it fails in the resolve step. | Self-test; contract tests. |
@@ -41,7 +41,7 @@ Story acceptance (from #437):
 
 ## Owner items (human-only)
 
-- O1: create the cosign key pair, store it as organisation secrets, and publish the
+- O1: create the cosign key pair, store it as environment secrets of the protected main-only environment in each publishing repository (not organisation secrets), and publish the
   public key. Steps in architecture.md, "Owner key set-up". No key material in any
   file, issue or chat.
 

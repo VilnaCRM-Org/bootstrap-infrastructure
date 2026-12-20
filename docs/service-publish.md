@@ -73,7 +73,7 @@ jobs:
     with:
       context: .
       dockerfile: Dockerfile
-      chart: charts/<service>   # optional; the chart name must equal the repository name
+      # chart: charts/<service>   # optional, only for callers that publish a chart; the chart name must equal the repository name
     secrets:
       COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
       COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
@@ -97,6 +97,10 @@ the placeholder.
 Secrets: `COSIGN_PRIVATE_KEY` (the encrypted cosign key, PEM) and `COSIGN_PASSWORD`.
 Both are declared `required: false` so that the workflow itself reports what is
 missing; it fails closed when the effective key mode is `secret`.
+
+`chart` may be `.` (the chart is at the repository root) or any directory inside the
+workspace; it must contain `Chart.yaml` and no symbolic link, and a path that resolves
+outside the workspace is rejected.
 
 `context` and `dockerfile` must match `[A-Za-z0-9._/-]+`, must not start with `/`,
 must not contain a `..` segment and must not contain a segment that starts with `-`.
@@ -158,8 +162,8 @@ the public Rekor log too, which makes every use of the key visible.
 `secret` is therefore accepted only when the effective target is `ghcr` (a main
 push of a `vilnacrm-org` repository); a caller cannot sign pull request, branch or
 manual-run code with the production key by passing `signing-key: secret`. Keeping
-the secrets in a protected `publish` environment is deferred to S6.3, which adds
-the job-level `environment:`.
+the secrets as environment secrets of a protected `publish` environment is deferred to S6.3,
+which adds the job-level `environment:`.
 
 `auto` keeps the real key away from pull request runs: dry runs sign with a
 throwaway key. In `secret` mode the step "Require the signing key" fails the job
@@ -212,11 +216,17 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 The key does not exist yet. Until the owner completes these steps the GHCR path
 cannot publish (it fails closed) and the public key pin stays empty.
 
-Do not create the organisation secrets (O1) until S6.3 adds the job-level protected
-`environment:` limited to `main` to this workflow: an organisation secret that is
-visible to a selected repository can be read by any workflow with write access in
-that repository, including pull request workflows. Until then the GHCR path stays
-fail-closed (no public key is committed and no secret exists).
+Do not create the signing secrets (O1) until S6.3 adds the job-level protected
+`environment:` limited to `main` to this workflow. Store them as environment secrets
+of that environment in each publishing repository, never as organisation secrets: an
+organisation secret that is visible to a selected repository can be read by any
+workflow with write access in that repository, including pull request workflows,
+which bypasses the protected job. GitHub semantics: when the reusable workflow's job
+declares `environment:`, the secrets of that environment in the caller repository are
+used, and `on.workflow_call` cannot pass environment secrets. Trade-off: the shared
+key is copied into each repository's environment, so a rotation must update every
+copy. Until S6.3 the GHCR path stays fail-closed (no public key is committed and no
+secret exists).
 
 Steps:
 
@@ -224,9 +234,10 @@ Steps:
    `platform/versions.yaml` and check its sha256.
 2. In an empty directory run `cosign generate-key-pair --output-key-prefix
    vilnacrm-publish` and type a strong password at the prompt.
-3. Store the key and password as organisation secrets `COSIGN_PRIVATE_KEY` and
-   `COSIGN_PASSWORD`, visible only to the publishing service repositories and
-   `ui-toolkit` (`gh secret set ... --org VilnaCRM-Org --visibility selected`).
+3. Store the key and password as environment secrets `COSIGN_PRIVATE_KEY` and
+   `COSIGN_PASSWORD` of the protected main-only environment in each publishing
+   service repository and in `ui-toolkit` (`gh secret set ... --env <environment>
+   --repo VilnaCRM-Org/<repo>`), not as organisation secrets.
 4. Keep an escrow copy of the encrypted key and the password in the locked key
    escrow (or an offline store until it exists).
 5. Open a PR that adds `vilnacrm-publish.pub` as `platform/signing/cosign.pub` and
@@ -315,9 +326,13 @@ newer commit of this repository.
   `workflow-trigger=push`, `workflow-ref=refs/heads/main` and
   `workflow-repository=<the listed service repository>`. Certificates from pull
   requests, branches and the self-test (other trigger or ref) must be rejected by
-  that policy; the anchored identity alone is not enough. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  that policy; the anchored identity alone is not enough. A keyless signature that
+  matches issuer, workflow, repository, ref and trigger proves build identity only:
+  a main-push call with `target: local` also signs keylessly. Admission must also
+  require the key signature (the production key from `platform/signing/cosign.pub`)
+  and the GHCR image reference before it treats an image as a production publish. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
-  rotation), S20.1 (the organisation secrets must list `ui-toolkit`).
+  rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
 - Image-name policy and vulnerability gating belong to S6.3.
 - arm64 runs through BuildKit's built-in emulator on an amd64 runner, which is slow
   for large services. A native runner build with the same no-partial-push rule is

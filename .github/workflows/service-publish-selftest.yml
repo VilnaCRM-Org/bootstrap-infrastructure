@@ -53,7 +53,8 @@ jobs:
     with:
       context: tests/fixtures/service-publish/ok
       target: local
-      chart: tests/fixtures/service-publish/chart
+      # The fixture chart is named like this repository; a renamed fork publishes no chart.
+      chart: ${{ github.event.repository.name == 'bootstrap-infrastructure' && 'tests/fixtures/service-publish/chart' || '' }}
 
   arm64-fails:
     needs: changes
@@ -107,6 +108,7 @@ jobs:
           MISSING_SIGNATURES: ${{ needs.key-missing.outputs.signatures }}
           MISSING_CHART: ${{ needs.key-missing.outputs.chart }}
           REPOSITORY: ${{ github.repository }}
+          REPOSITORY_NAME: ${{ github.event.repository.name }}
           EVENT_NAME: ${{ github.event_name }}
           ACTOR: ${{ github.actor }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
@@ -118,8 +120,12 @@ jobs:
           }
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "digest output is not a sha256 digest"
           [[ "$IMAGE" == localhost:5000/vilnacrm-org/* ]] || fail "image output is not a local registry image"
-          [[ "$CHART_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "chart-digest output is not a sha256 digest"
-          [[ "$CHART" == localhost:5000/vilnacrm-org/charts/bootstrap-infrastructure ]] || fail "chart output is not the local fixture chart"
+          if [[ "$REPOSITORY_NAME" == bootstrap-infrastructure ]]; then
+            [[ "$CHART_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "chart-digest output is not a sha256 digest"
+            [[ "$CHART" == localhost:5000/vilnacrm-org/charts/bootstrap-infrastructure ]] || fail "chart output is not the local fixture chart"
+          else
+            [[ -z "$CHART" && -z "$CHART_DIGEST" ]] || fail "a renamed repository must publish no chart"
+          fi
           # A pull request from a fork, a Dependabot run and a fork of this repository get no usable OIDC token or identity.
           keyless_expected=true
           if [[ "$REPOSITORY" != VilnaCRM-Org/bootstrap-infrastructure ]]; then
