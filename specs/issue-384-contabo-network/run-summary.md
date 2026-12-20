@@ -84,3 +84,12 @@ directory); this file copies its observations.
   posted on #792. Fixed in the next commit, together with the qlty
   radarlint note (redundant `binascii.Error` in an `except` with
   `ValueError`). CodeRabbit full review requested; it is rate-limited.
+
+### Iteration 4/5 (head 67ac96f): PASS
+
+- code-review high (83b19b6..67ac96f: docstring rewrap, `except ValueError`,
+  ledger): 0 findings.
+- fr-nfr-reviewer: PASS, conditional on green CI. F-R3-1 fixed (no line over
+  88 characters), the key is still never echoed, no regression.
+- Final gate closed at 4/5. The next commit only records this round; CI on
+  the PR head is the remaining condition.

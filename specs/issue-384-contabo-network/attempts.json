@@ -22,8 +22,8 @@
       "status": "active"
     },
     "issue-384-contabo-network|final-gate|caller|contabo-clusters|<no-environment>": {
-      "count": 3,
-      "status": "active"
+      "count": 4,
+      "status": "closed"
     }
   }
 }
