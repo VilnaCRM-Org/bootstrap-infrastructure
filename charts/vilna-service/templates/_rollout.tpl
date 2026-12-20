@@ -48,7 +48,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "vilna-service.labels" . | nindent 8 }}
+        {{- include "vilna-service.podLabels" . | nindent 8 }}
       annotations:
         vilna.io/drain-seconds: {{ int $v.drainSeconds | quote }}
         {{- if $v.config }}

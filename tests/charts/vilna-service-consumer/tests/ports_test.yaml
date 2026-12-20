@@ -130,6 +130,97 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: "vilna-service: ports[1].port 8080 is used more than once"
+  - it: accepts TCP and UDP on the same Service port (T11)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 5353
+        - name: dns-udp
+          port: 5353
+          protocol: UDP
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 5353
+              targetPort: http
+              protocol: TCP
+            - name: dns-udp
+              port: 5353
+              targetPort: dns-udp
+              protocol: UDP
+            - name: metrics
+              port: 9090
+              targetPort: metrics
+              protocol: TCP
+  - it: accepts TCP and UDP on the same container port (T11)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 5353
+        - name: dns-udp
+          port: 5353
+          protocol: UDP
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 5353
+              protocol: TCP
+            - name: dns-udp
+              containerPort: 5353
+              protocol: UDP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+  - it: rejects duplicate Service ports with the same protocol (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: dns-a
+          port: 5353
+          protocol: UDP
+        - name: dns-b
+          port: 5353
+          protocol: UDP
+          containerPort: 5354
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: ports[1].port 5353 is used more than once"
+  - it: accepts a UDP port with the metrics port number (T11)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+        - name: statsd
+          port: 9090
+          protocol: UDP
+    asserts:
+      - equal:
+          path: spec.ports[1]
+          value:
+            name: statsd
+            port: 9090
+            targetPort: statsd
+            protocol: UDP
   - it: rejects duplicate container ports (T11)
     values:
       - ../values/valid/minimal.yaml

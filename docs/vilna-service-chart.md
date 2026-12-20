@@ -84,6 +84,8 @@ exist in the schema.
 (`app.kubernetes.io/name`, `app.kubernetes.io/instance`,
 `app.kubernetes.io/managed-by`, `app.kubernetes.io/part-of` and
 `helm.sh/chart`): a `commonLabels` entry with one of those keys is ignored.
+The keys `rollouts-pod-template-hash` and `pod-template-hash` are owned by the
+Rollout controller and flow into the pod labels, so the schema rejects them.
 
 A null `serviceAccount` means the defaults. The ServiceAccount name, namespace
 and the name and instance label values render as quoted strings, so a name such
@@ -133,7 +135,10 @@ default `seconds`, so the budget rule in VS08 still has one number to read.
 Every object has `metadata.name: <name>`, the release namespace and the
 standard labels. Every selector is exactly the selector labels (`name`,
 `instance`), a subset of the pod template labels. The pod template labels
-include `commonLabels`; the selectors do not. Helm sorts documents by kind, so
+include `commonLabels`; the selectors do not. The pod template labels omit
+`helm.sh/chart`, because the chart version changes on every library release and
+a changed pod label would restart every service through a canary. The object
+metadata keeps `helm.sh/chart`. Helm sorts documents by kind, so
 tests select them by kind, not by position.
 
 | Object | Notes |
@@ -235,7 +240,8 @@ true:
   There is no separate `minReplicas` key.
 - Scale-down is slow and fixed: a 300 second stabilization window and one pod
   per 60 seconds.
-- Rule VS09 requires `maxReplicas` to be greater than `replicas`.
+- Rule VS09 requires `maxReplicas` to be at least `replicas`. Equal values are
+  allowed, which suits the two-step switch-over below.
 
 Take care when you turn the HPA on, because the Rollout no longer carries a
 replica count:
@@ -267,16 +273,17 @@ word. The effective container port is `containerPort`, or `port` when
 | ID | Rule | Error text |
 | --- | --- | --- |
 | VS01 | `ports[].name` is unique. | `ports[%d].name %q is used more than once` |
-| VS02 | `ports[].port` is unique. | `ports[%d].port %d is used more than once` |
-| VS03 | Effective container ports are unique. | `ports[%d] container port %d is used more than once` |
+| VS02 | `ports[].port` is unique per protocol (default TCP). | `ports[%d].port %d is used more than once` |
+| VS03 | Effective container ports are unique per protocol (default TCP). | `ports[%d] container port %d is used more than once` |
 | VS04 | Every effective container port is at least 1024. | `ports[%d] container port %d must be at least 1024; set containerPort` |
 | VS05 | `metrics.name` differs from every `ports[].name`. | `metrics.name %q must differ from every ports[].name` |
 | VS06 | `metrics.port` differs from every `ports[].port` and every effective container port. | `metrics.port %d must differ from every ports[].port and container port` |
 | VS07 | Each probe `port` names a `ports[]` entry with protocol TCP. Checked in the order startup, readiness, liveness. | `probes.%s.port %q must name a TCP entry of ports` |
 | VS08 | `terminationGracePeriodSeconds` is greater than `lifecycle.preStop.seconds + drainSeconds`. | `terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)` |
-| VS09 | With `autoscaling.enabled`, `maxReplicas` is greater than `replicas`. | `autoscaling.maxReplicas (%d) must be greater than replicas (%d)` |
+| VS09 | With `autoscaling.enabled`, `maxReplicas` is at least `replicas`. | `autoscaling.maxReplicas (%d) must be at least replicas (%d)` |
 
-The same port number on TCP and UDP is rejected by VS02 and VS03.
+The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
+protocol. VS06 compares the metrics port as TCP.
 
 ## Write a thin service chart
 

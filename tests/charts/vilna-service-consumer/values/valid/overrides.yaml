@@ -16,23 +16,10 @@ vilna-service:
   probes:
     startup:
       path: /api/health/live
-      port: http
-      periodSeconds: 5
-      timeoutSeconds: 2
-      failureThreshold: 30
     readiness:
       path: /api/health/ready
-      port: http
-      periodSeconds: 5
-      timeoutSeconds: 2
-      failureThreshold: 3
-      successThreshold: 1
     liveness:
       path: /api/health/live
-      port: http
-      periodSeconds: 10
-      timeoutSeconds: 2
-      failureThreshold: 3
   lifecycle:
     preStop:
       seconds: 15

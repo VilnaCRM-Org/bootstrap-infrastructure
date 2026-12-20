@@ -129,9 +129,24 @@ tests:
           kind: Rollout
           apiVersion: argoproj.io/v1alpha1
           any: true
-  - it: rejects maxReplicas that is not above replicas (T13)
+  - it: rejects maxReplicas below replicas (T13)
     values:
       - ../values/invalid/hpa-max-replicas.yaml
     asserts:
       - failedTemplate:
-          errorMessage: "vilna-service: autoscaling.maxReplicas (2) must be greater than replicas (2)"
+          errorMessage: "vilna-service: autoscaling.maxReplicas (2) must be at least replicas (3)"
+  - it: accepts maxReplicas equal to replicas (T13)
+    documentSelector:
+      path: kind
+      value: HorizontalPodAutoscaler
+    values:
+      - ../values/valid/autoscaling.yaml
+    set:
+      vilna-service.autoscaling.maxReplicas: 2
+    asserts:
+      - equal:
+          path: spec.minReplicas
+          value: 2
+      - equal:
+          path: spec.maxReplicas
+          value: 2

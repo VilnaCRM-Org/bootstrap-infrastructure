@@ -252,6 +252,32 @@ tests:
           path: spec.selector.matchLabels.team
       - notExists:
           path: spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels.team
+  - it: keeps the chart version out of the pod template labels (T16)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/full.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["helm.sh/chart"]
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/managed-by"]
+          value: Helm
+  - it: ignores a helm.sh/chart entry in commonLabels for the pod template (T16)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        helm.sh/chart: other-1.0.0
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["helm.sh/chart"]
   - it: selects the same labels in the Service (T16)
     documentSelector:
       path: kind

@@ -1,6 +1,7 @@
-# expect-error: vilna-service: autoscaling.maxReplicas (2) must be greater than replicas (2)
+# expect-error: vilna-service: autoscaling.maxReplicas (2) must be at least replicas (3)
 vilna-service:
   name: website
+  replicas: 3
   image:
     repository: ghcr.io/vilnacrm-org/website
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

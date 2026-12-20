@@ -150,7 +150,7 @@ the existing required checks are green on the pull request head.
 | AC1, S72-FR3, FR4, FR6, FR10 | A, B | T1, T9, T18, T25, B1, B6 |
 | AC2, S72-FR5 | A, B | T2 to T7, B2 |
 | AC3, S72-FR5, FR6, FR7 | A, B | T3, T4, T8, T11, B3 |
-| S72-FR1, FR2, NFR2 | A, B | T1, T13, T24, A1 |
+| S72-FR1, FR2, NFR2 | A, B | T1, T13, T24, A1 (FR2 includes security F2 and F3 and the controller-label key rule) |
 | S72-FR8 | A, B | T15 |
 | S72-FR9 | A, B | T13 |
 | S72-FR11 | A, B | T14 |
@@ -175,8 +175,9 @@ the existing required checks are green on the pull request head.
 - `metrics.path`, ServiceMonitor, AnalysisTemplates and a default analysis
   reference: S7.4 (adds the AnalysisTemplate CRD to `CRD_SOURCES`).
 - FR-41 "minimal render passes the admission fixtures": no admission policies
-  exist yet. Add the minimal render to the admission fixtures when the
-  admission-policy story (S6.x) lands. NFR7 is field-level until then.
+  exist yet. S7.11 (OCI publish and admission fixtures) owns adding the
+  minimal render to the admission fixtures; the admission-policy story is its
+  prerequisite. NFR7 is field-level until then.
 - A switch for the service-account token for EndpointSlice readers: S7.3.
 - `trafficRouting`, shadow canary steps, `setCanaryScale`,
   `scaleDownDelaySeconds`: S37.x.

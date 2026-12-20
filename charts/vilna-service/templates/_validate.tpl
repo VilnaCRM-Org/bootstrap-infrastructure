@@ -13,7 +13,7 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- $servicePorts := dict -}}
 {{- range $i, $p := $v.ports -}}
-{{- $key := toString (int $p.port) -}}
+{{- $key := printf "%d/%s" (int $p.port) (default "TCP" $p.protocol) -}}
 {{- if hasKey $servicePorts $key -}}
 {{- fail (printf "vilna-service: ports[%d].port %d is used more than once" $i (int $p.port)) -}}
 {{- end -}}
@@ -22,10 +22,11 @@ failure stops the render. Every message names the key path and the values.
 {{- $containerPorts := dict -}}
 {{- range $i, $p := $v.ports -}}
 {{- $cp := int (default $p.port $p.containerPort) -}}
-{{- if hasKey $containerPorts (toString $cp) -}}
+{{- $key := printf "%d/%s" $cp (default "TCP" $p.protocol) -}}
+{{- if hasKey $containerPorts $key -}}
 {{- fail (printf "vilna-service: ports[%d] container port %d is used more than once" $i $cp) -}}
 {{- end -}}
-{{- $_ := set $containerPorts (toString $cp) true -}}
+{{- $_ := set $containerPorts $key true -}}
 {{- end -}}
 {{- range $i, $p := $v.ports -}}
 {{- $cp := int (default $p.port $p.containerPort) -}}
@@ -38,7 +39,7 @@ failure stops the render. Every message names the key path and the values.
 {{- fail (printf "vilna-service: metrics.name %q must differ from every ports[].name" $v.metrics.name) -}}
 {{- end -}}
 {{- $mp := int $v.metrics.port -}}
-{{- if or (hasKey $servicePorts (toString $mp)) (hasKey $containerPorts (toString $mp)) -}}
+{{- if or (hasKey $servicePorts (printf "%d/TCP" $mp)) (hasKey $containerPorts (printf "%d/TCP" $mp)) -}}
 {{- fail (printf "vilna-service: metrics.port %d must differ from every ports[].port and container port" $mp) -}}
 {{- end -}}
 {{- end -}}
@@ -58,7 +59,7 @@ failure stops the render. Every message names the key path and the values.
 {{- if le (int $v.terminationGracePeriodSeconds) $budget -}}
 {{- fail (printf "vilna-service: terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)" (int $v.terminationGracePeriodSeconds) $budget) -}}
 {{- end -}}
-{{- if and $v.autoscaling.enabled (le (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
-{{- fail (printf "vilna-service: autoscaling.maxReplicas (%d) must be greater than replicas (%d)" (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
+{{- if and $v.autoscaling.enabled (lt (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
+{{- fail (printf "vilna-service: autoscaling.maxReplicas (%d) must be at least replicas (%d)" (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
 {{- end -}}
 {{- end -}}

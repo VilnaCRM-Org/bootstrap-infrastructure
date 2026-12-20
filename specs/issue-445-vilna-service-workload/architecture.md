@@ -124,9 +124,11 @@ unless it is a map):
 | `$defs.analysisRef` | requires `templates` (1 to 8 items of `{templateName}` with the DNS-1123 label pattern); optional `args` (up to 16 items of `{name, value}`, name `^[A-Za-z0-9_-]{1,63}$`, value string) |
 | `topologySpread.whenUnsatisfiable` | enum `DoNotSchedule`, `ScheduleAnyway` |
 | `autoscaling` | requires `enabled` (boolean), `maxReplicas` (2 to 20), `targetCPUUtilizationPercentage` (10 to 95) |
-| `resources` | requires `requests`; `requests` requires `cpu` and `memory`; `limits` allows `cpu` and `memory` |
+| `resources` | requires `requests` and `limits`; `requests` requires `cpu` and `memory`; `limits` requires `memory` and allows `cpu` (security F3: a pod without a memory limit can exhaust the node) |
 | CPU quantity | `^([1-9][0-9]{0,5}m\|[1-9][0-9]{0,2}(\.[0-9]{1,3})?\|0\.[0-9]{1,3})$` |
 | Memory quantity | `^[1-9][0-9]{0,5}(Ki\|Mi\|Gi)$` |
+| `serviceAccount.annotations` | keys are qualified names; the identity-binding keys `eks.amazonaws.com/role-arn`, `iam.gke.io/gcp-service-account` and any key starting with `azure.workload.identity/` are rejected (security F2: a service chart must not bind a cloud identity) |
+| `commonLabels` keys | qualified names; the controller-owned keys `rollouts-pod-template-hash` and `pod-template-hash` are rejected because they flow into pod labels |
 | `config` | map, up to 100 keys; keys `^[A-Za-z_][A-Za-z0-9_]{0,127}$`; values strings of at most 4096 characters (a YAML number is rejected) |
 
 The existing keys (`name`, `image`, `commonLabels`, `serviceAccount`,
@@ -141,6 +143,9 @@ The existing keys (`name`, `image`, `commonLabels`, `serviceAccount`,
 | `metrics.path` | Not added | No S7.2 object uses it. S7.4 adds it with the ServiceMonitor. |
 | HPA on by default, `spec.replicas` always rendered | HPA opt-in (`enabled: false`); when on, `spec.replicas` is omitted and `minReplicas = replicas` | Argo CD re-applies `spec.replicas` and fights the HPA. The architecture plans fixed replicas (2 prod, 1 test) inside the NFR-23 capacity budget. AC1's "2 replicas" is then plain `spec.replicas: 2`. No separate `minReplicas` key, so no min-versus-replicas rule. |
 | PDB only for 2 or more replicas, or `minAvailable` | Always rendered, `maxUnavailable: 1` | AC1 needs the PDB. With 1 replica in test, `minAvailable: 1` would block node drains by the system-upgrade controller; `maxUnavailable: 1` never blocks and keeps one pod up in prod. |
+| `resources.limits` optional, only `memory` in the default | `resources.limits` and `limits.memory` required (security F3) | A missing memory limit lets one pod exhaust a 3-node k3s budget. The default sets `limits.memory: 256Mi`. |
+| Any `serviceAccount.annotations` key | Identity-binding keys rejected (security F2) | `eks.amazonaws.com/role-arn`, `iam.gke.io/gcp-service-account` and `azure.workload.identity/*` would let a service chart bind a cloud identity. |
+| Pod labels equal object labels | Pod template labels omit `helm.sh/chart` | The chart version changes on every library release; a pod label change would restart every service through a canary. Object metadata keeps `helm.sh/chart`. |
 | `whenUnsatisfiable` open | `DoNotSchedule` default with `nodeTaintsPolicy: Honor` and `matchLabelKeys: [rollouts-pod-template-hash]`; `ScheduleAnyway` by value | On three nodes a hard spread holds the AC1 promise. `Honor` drops cordoned or tainted nodes from the count, so a drain does not leave a pod Pending. The hash key spreads each revision on its own, so a promoted revision does not end on one node. |
 
 ## 3. Validation rules (`_validate.tpl`)
@@ -154,17 +159,19 @@ when `metrics.enabled`.
 | ID | Rule | Message after `vilna-service: ` |
 | --- | --- | --- |
 | VS01 | `ports[].name` unique | `ports[%d].name %q is used more than once` |
-| VS02 | `ports[].port` unique | `ports[%d].port %d is used more than once` |
-| VS03 | effective container ports unique | `ports[%d] container port %d is used more than once` |
+| VS02 | `ports[].port` unique per protocol (default TCP) | `ports[%d].port %d is used more than once` |
+| VS03 | effective container ports unique per protocol (default TCP) | `ports[%d] container port %d is used more than once` |
 | VS04 | effective container port at least 1024 (non-root, no capabilities) | `ports[%d] container port %d must be at least 1024; set containerPort` |
 | VS05 | `metrics.name` differs from every `ports[].name` | `metrics.name %q must differ from every ports[].name` |
 | VS06 | `metrics.port` differs from every `ports[].port` and every effective container port | `metrics.port %d must differ from every ports[].port and container port` |
 | VS07 | each probe `port` names a `ports[]` entry whose protocol is TCP | `probes.%s.port %q must name a TCP entry of ports` (checked in the order startup, readiness, liveness) |
 | VS08 | `terminationGracePeriodSeconds > lifecycle.preStop.seconds + drainSeconds` | `terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)` |
-| VS09 | with `autoscaling.enabled`, `maxReplicas > replicas` | `autoscaling.maxReplicas (%d) must be greater than replicas (%d)` |
+| VS09 | with `autoscaling.enabled`, `maxReplicas >= replicas` | `autoscaling.maxReplicas (%d) must be at least replicas (%d)` |
 
-The same number on TCP and UDP is rejected by VS02 and VS03 (simpler rule,
-documented).
+The same number on TCP and UDP is allowed, as Kubernetes allows it: VS02 and
+VS03 key on port plus protocol. The metrics check (VS06) compares the number
+as TCP, because the metrics port is TCP. VS09 allows `maxReplicas == replicas`,
+which the HPA API accepts and which the two-step HPA switch-over uses.
 
 ### What "references a downstream service" means (AC2, AC3)
 
@@ -218,7 +225,7 @@ spec:
       steps: <canary.steps>
   template:
     metadata:
-      labels: <labels>                 # includes commonLabels; superset of selectorLabels
+      labels: <podLabels>              # labels minus helm.sh/chart, plus commonLabels; superset of selectorLabels
       annotations:
         vilna.io/drain-seconds: "<drainSeconds>"
         checksum/config: "<sha256 of toJson config>"   # only when config is non-empty
@@ -390,7 +397,8 @@ New invalid fixtures (line 1 is the header; each triggers one rule only):
 | `grace-too-short.yaml` | `vilna-service: terminationGracePeriodSeconds (30) must be greater than lifecycle.preStop.seconds + drainSeconds (30)` |
 | `metrics-port-collision.yaml` | `vilna-service: metrics.port 8080 must differ from every ports[].port and container port` |
 | `duplicate-port-name.yaml` | `vilna-service: ports[1].name "http" is used more than once` |
-| `hpa-max-replicas.yaml` | `vilna-service: autoscaling.maxReplicas (2) must be greater than replicas (2)` |
+| `controller-label-key.yaml` | `invalid propertyName 'rollouts-pod-template-hash'` |
+| `hpa-max-replicas.yaml` | `vilna-service: autoscaling.maxReplicas (2) must be at least replicas (3)` (fixture sets `replicas: 3`) |
 | `canary-max-unavailable.yaml` | `at '/canary': additional properties 'maxUnavailable' not allowed` |
 | `config-not-string.yaml` | `at '/config/WORKERS': got number, want string` |
 

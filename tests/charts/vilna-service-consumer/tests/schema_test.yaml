@@ -76,6 +76,34 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName 'bad key'"
+  - it: rejects the controller-owned rollouts-pod-template-hash label key (T17)
+    values:
+      - ../values/invalid/controller-label-key.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'rollouts-pod-template-hash'"
+  - it: rejects the controller-owned pod-template-hash label key (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        pod-template-hash: abc123
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'pod-template-hash'"
+  - it: accepts a prefixed label key that ends like a controller key (T17)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        example.com/pod-template-hash: abc123
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["example.com/pod-template-hash"]
+          value: abc123
   - it: rejects a malformed annotation key (T17)
     values:
       - ../values/valid/minimal.yaml

@@ -1072,6 +1072,29 @@ def test_t19_strict_closes_nested_objects_only() -> None:
     crd._strict("scalar")
 
 
+def test_t19_strict_does_not_walk_default_example_enum_or_const_data() -> None:
+    data = {"properties": {"inner": {"type": "string"}}}
+    schema: dict[str, Any] = {
+        "properties": {
+            "a": {
+                "type": "object",
+                "properties": {"b": {}},
+                "default": {"properties": {"x": 1}},
+                "example": {"properties": {"x": 1}},
+                "enum": [{"properties": {"x": 1}}],
+                "const": {"properties": {"x": 1}},
+            }
+        }
+    }
+    crd._strict(schema, root=True)
+    leaf = schema["properties"]["a"]
+    assert leaf["additionalProperties"] is False
+    for key in ("default", "example", "const"):
+        assert leaf[key] == {"properties": {"x": 1}}
+    assert leaf["enum"] == [{"properties": {"x": 1}}]
+    assert crd._schema_children("default", data) == []
+
+
 def test_t19_a_properties_value_that_is_not_a_mapping_is_left_alone() -> None:
     schema: dict[str, Any] = {"properties": ["not", "a", "map"]}
     crd._strict(schema)

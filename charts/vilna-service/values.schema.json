@@ -55,6 +55,11 @@
           },
           {
             "pattern": "^([^/]{1,253}/)?[^/]{1,63}$"
+          },
+          {
+            "not": {
+              "pattern": "^(rollouts-pod-template-hash|pod-template-hash)$"
+            }
           }
         ]
       },

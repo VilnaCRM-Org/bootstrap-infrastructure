@@ -16,6 +16,7 @@ _CRD_GROUP = re.compile(
 _CRD_KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")
 _CRD_VERSION = re.compile(r"v\d+((alpha|beta)\d+)?", re.ASCII)
 _MAX_GROUP = 253
+_DATA_KEYS = frozenset({"default", "example", "enum", "const"})
 
 
 def _open_object(node: dict[str, Any]) -> bool:
@@ -43,7 +44,13 @@ def _strict(node: Any, root: bool = False) -> None:
 
 
 def _schema_children(key: str, value: Any) -> list[Any]:
-    """Return the sub-schemas under one key; ``properties`` holds a name map."""
+    """Return the sub-schemas under one key.
+
+    ``properties`` holds a name map. ``default``, ``example``, ``enum`` and
+    ``const`` hold data, not schemas, so they have no sub-schemas.
+    """
+    if key in _DATA_KEYS:
+        return []
     if key == "properties" and isinstance(value, dict):
         return list(value.values())
     return [value]
