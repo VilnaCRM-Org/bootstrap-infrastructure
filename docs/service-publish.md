@@ -162,7 +162,9 @@ newer commit of this repository.
   `=` anywhere in the file is a directive. The check also rejects a Dockerfile whose
   body is a JSON document, because BuildKit reads a `"syntax"` key from one and an
   escaped key cannot be matched as text. An unpinned or empty directive fails the
-  confine step before any build.
+  confine step before any build. Lines are split on `\n` only, as in BuildKit, and a
+  Dockerfile that contains a vertical tab, form feed, `\x1c`-`\x1e`, `\x85`,
+  U+2028 or U+2029 is rejected.
 - GHCR credentials: the GHCR target logs in with `GITHUB_TOKEN` through stdin and a
   final `always()` step runs `docker logout ghcr.io`.
 - The self-test jobs grant `packages: write` only because the called `publish` job

@@ -162,8 +162,12 @@ jobs:
               sys.exit(1)
           directive = re.compile(r"^[^\w]*syntax[^\w=]*=\s*(\S*)", re.IGNORECASE)
           pinned = re.compile(r"[^\s@]+@(?:sha256):[0-9a-f]{64}")
-          for line in data.decode("utf-8", errors="replace").splitlines():
-              match = directive.match(line)
+          text = data.decode("utf-8", errors="replace")
+          if re.search("[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", text):
+              print("::error::a Dockerfile must not contain vertical tab, form feed or Unicode line separators")
+              sys.exit(1)
+          for line in text.split("\n"):
+              match = directive.match(line.rstrip("\r"))
               if match and not pinned.fullmatch(match.group(1)):
                   print("::error::a syntax directive must name a frontend pinned by a sha256 digest")
                   sys.exit(1)
