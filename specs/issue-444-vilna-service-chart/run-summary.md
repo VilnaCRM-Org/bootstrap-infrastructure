@@ -171,6 +171,11 @@ Conflicts in Makefile, docs/platform-versions.md, platform/versions.yaml, script
   - FRN-28: architecture §4 listed only the two pre-merge fixtures as if complete.
 - Fixed in the next commit (spec text only).
 
+#### Merge gate iteration 3 at 06e2a3e (CI bound to 06e2a3e: all pass, CodeRabbit skipping)
+- Code review (high): PASS, zero findings.
+- FR/NFR reviewer (Opus, static): PASS. FRN-27 and FRN-28 CLOSED; no new findings; 11 policy fixtures with a `tools:` block all carry the helm-unittest pin; FRN-3 deferral accepted.
+- Result: merge gate PASSED in 3 of 5 iterations. The PR stays ready for review; merge stays with @Kravalg.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
 - The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.
