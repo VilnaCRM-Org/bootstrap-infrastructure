@@ -1,17 +1,17 @@
 evidence-type: observed local command output (host), not fixture
-code-head: 38f88b6d89a47bd20d5fd1e27706e86c12ddc10a
+code-head: f55f219f830c30dddc8e42579b3d82ee6dc063f4
 cwd: /home/kravtsov/Documents/VilnaCRM/bootstrap-infrastructure/.claude/worktrees/749-contabo-provider-66e6c0
-utc: 2026-12-20T10:58:04Z
+utc: 2026-12-20T11:23:21Z
 
 $ uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch --cov-report=term-missing
 scripts/contabo_preapply_guard.py                           598      0    226      0   100%
 scripts/contabo_stack.py                                    496      0    134      0   100%
 scripts/contabo_state_backend.py                            213      0     36      0   100%
-7149 passed, 3 skipped, 26 warnings in 179.84s (0:02:59)
+7150 passed, 3 skipped, 26 warnings in 206.41s (0:03:26)
 exit=0
 
 $ uv run pytest tests/pulumi -q -p no:cacheprovider
-262 passed in 13.88s
+262 passed in 19.26s
 exit=0
 
 $ uv run ruff check .
@@ -58,7 +58,7 @@ $ uv run yamllint -s .github/workflows/contabo-pr-commands.yml .github/workflows
 exit=0
 
 $ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
-3:01PM INF no leaks found
+3:27PM INF no leaks found
 exit=0
 
 $ uv run vulture --config pyproject.toml
@@ -69,7 +69,7 @@ scripts/_well_architected_publisher_app.py:20: unused variable 'req' (100% confi
 exit=3
 
 note: vulture is non-gating (exit 3 accepted by make report-dead-code), its paths exclude pulumi/clusters and pulumi/state-backend, and its findings are only in scripts/_well_architected_publisher_app.py, unchanged versus origin/main. 100 percent coverage is also enforced by the CI Unit and Coverage checks (--fail-under=100).
-$ gh api commits/38f88b6/check-runs (name, status, conclusion)
+$ gh api commits/f55f219/check-runs (name, status, conclusion; observed after CI completed)
 Actionlint	completed	success
 An arm64-only failure pushes nothing / Build, attest and push	completed	success
 Architecture	completed	success
@@ -101,4 +101,5 @@ Unit	completed	success
 Validate pins and render diff	completed	success
 Well-Architected Data Validation (Advisory)	completed	success
 Yamllint	completed	success
+check runs on f55f219: 30 success, 1 skipped (CodeRabbit), 0 failed or pending
 open code-scanning alerts on refs/pull/782/head: 0

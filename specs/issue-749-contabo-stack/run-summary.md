@@ -1110,3 +1110,7 @@ Owner decision relayed by the coordinator: do not wait for CodeRabbit; once CI i
 - FR/NFR reviewer: every FR/NFR PASS; one doc/code mismatch: `docs/github-actions-secrets.md` said preview-run runs the duplicate-server check, which runs for `up` only. It also asked that CI results be recorded as observed evidence and that the check count be exact.
 - Code review (high effort): the same doc mismatch, plus one real defect: `_cap_finding` refused an `up` that proposes no create whenever the account held more than 4 servers (for example an import-only or displayName-only apply on a shared account).
 - Fixed: `_cap_finding` returns no finding when there are no creates (test added: 6 live servers, import/update-only `up` passes, one create is refused); the secrets doc wording now says the duplicate-server and live-inventory cap checks run for `up` only. Code changed, so a fresh validation log is recorded for the new head.
+
+## Local final gate iteration 3/5 (code head f55f219)
+
+Evidence: `specs/issue-749-contabo-stack/validation-f55f219.log` (sha256 `08ae6753c92d48c0c9f5840c3c265f55e3a4bc809252a1adc1908c172414d926`), recorded after CI completed on f55f219: 30 check runs succeeded, 1 skipped (CodeRabbit), none failed or pending; 0 open code-scanning alerts; unit 7150 passed with 100 percent branch coverage on the three contabo scripts. This replaces the earlier log; the check counts in the earlier iteration records referred to those heads' own logs.
