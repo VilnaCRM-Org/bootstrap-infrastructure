@@ -79,8 +79,8 @@ Files: `docs/vilna-service-chart.md`, `charts/vilna-service/README.md`,
 
 ## Ordering and parallelism
 
-A and B can run in parallel (no shared files). C consumes A's `names`
-parameter and B's fixtures. D last. One implementer (Sonnet) runs them in
+A and B can run in parallel (no shared files). C consumes A's `only`
+parameter (it passes `CHART_TOOLS`) and B's fixtures. D last. One implementer (Sonnet) runs them in
 order on this branch; an independent Opus reviewer checks the result.
 
 ## Traceability

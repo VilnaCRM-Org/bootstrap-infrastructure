@@ -164,6 +164,13 @@ Conflicts in Makefile, docs/platform-versions.md, platform/versions.yaml, script
   - `installs[0][3]` asserted (a mutation dropping `CHART_TOOLS` fails the test).
 - Local: 580 tests passed, both helpers at 100% branch coverage. Make exit 0: test-platform-versions feff42af3ed06bfd, test-quality 4138e764c76d2ffb, test-repo-hygiene a6a48d1771e4be7b.
 
+#### Merge gate iteration 2 at a19e6f3 (CI bound to a19e6f3: all pass, CodeRabbit skipping)
+- Code review (high): PASS, zero findings. The iteration-1 nit is fixed.
+- FR/NFR reviewer (Opus, static): FAIL. FRN-23, FRN-24, FRN-25 and FRN-26 are CLOSED, and no code, test or user-doc mismatch remains. Two new P4 spec-text findings:
+  - FRN-27: epics-stories.md Ordering still named the `names` parameter.
+  - FRN-28: architecture §4 listed only the two pre-merge fixtures as if complete.
+- Fixed in the next commit (spec text only).
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
 - The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.

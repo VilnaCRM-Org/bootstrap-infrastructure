@@ -124,11 +124,11 @@ defaults. Name and instance label values are quoted.
   flow uses that default, so it does not download the plugin, and the
   library-chart helper passes `CHART_TOOLS = ("helm", "kubeconform",
   "helm-unittest")`. The sha256 check precedes any extraction (unchanged).
-- Every fixture with a `tools:` block gains a valid `helm-unittest` entry
-  (dates no later than the tests' `TODAY = 2026-12-17`):
-  `tests/fixtures/platform/policy/pass/real-cert-manager-style-v-prefix.yaml`
-  and `tests/fixtures/platform/policy/fail/PV030-schema-location-suffix.yaml`
-  (else it yields PV001 plus PV030). `tools_block()` and `_archives()` in
+- Every policy fixture with a `tools:` block carries a valid `helm-unittest`
+  entry (dates no later than the tests' `TODAY = 2026-12-17`); without it a
+  fail fixture also yields PV001 and no longer tests only its own rule. After
+  the merges of #784 and #785 that is 11 files under
+  `tests/fixtures/platform/policy/` (see run-summary.md). `tools_block()` and `_archives()` in
   `tests/unit/test_platform_versions_cli.py` and `tools_block` in
   `tests/unit/test_platform_versions.py` gain the entry so `FakeOpener` knows
   the URL.
