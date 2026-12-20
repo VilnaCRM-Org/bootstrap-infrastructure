@@ -1161,6 +1161,24 @@ def template_tree(site: Path, name: str, text: str) -> list[str]:
         ('{{ index . "Capabilities" }}', "."),
         ("{{ $r := . }}", "."),
         ('{{ include "x" . }}', "."),
+        ("{{ range . }}x{{ end }}", "."),
+        ("{{ with . }}x{{ end }}", "."),
+        ("{{ . }}", "."),
+        ('{{ . | dict "r" | include "vilna-tenancy.extra" }}', "."),
+        ('{{ include "x" (dict "r" .) }}', "."),
+        ("{{- range .Values.x }}{{ . | quote }}{{- end }}", "."),
+        ('{{- define "t" -}}{{ $root := . }}{{- end -}}', "."),
+        ('{{- define "t" -}}{{ . | quote }}{{- end -}}', "."),
+        ('{{- define "t" -}}{{ .r.Capabilities }}{{- end -}}', ".r.Capabilities"),
+        ('{{- define "t" -}}{{ .r.APIVersions }}{{- end -}}', ".r.APIVersions"),
+        ("{{ .Values.KubeVersion }}", ".Values.KubeVersion"),
+        ("{{ .Values.a.HelmVersion }}", ".Values.a.HelmVersion"),
+        ("{{ $.Values.Release.Name }}", "$.Values.Release.Name"),
+        ("{{ $.Values.a.Capabilities }}", "$.Values.a.Capabilities"),
+        (
+            "{{ $x := .Values.a }}{{ $x.Release.Name }}",
+            "$x.Release.Name",
+        ),
         ('{{ index .Values "Capabilities" }}', '"Capabilities"'),
         ('{{ dig "a" "b" .Values.x }}', "dig"),
         ('{{ get .Values.x "a" }}', "get"),
@@ -1190,9 +1208,12 @@ def test_tn002_allow_list_rejects_everything_else(
         "{{ .Release.Name }}",
         "{{- $t := .Values.tenant }}{{ $t.name | quote }}",
         '{{- range $i, $e := list "a" "b" }}{{ $e }}{{ end }}',
-        "{{- range .Values.x }}{{ . | quote }}{{- end }}",
-        "{{- range . }}{{ . }}{{- end }}",
-        "{{- with . }}x{{- end }}",
+        "{{- range .Values.x }}{{ . }}{{- end }}",
+        '{{- define "t" -}}{{- range . }}{{ . }}{{- end }}{{- end -}}',
+        '{{- define "t" -}}{{- with . }}x{{- end }}{{- end -}}',
+        '{{- define "t" -}}{{ include "u" . | nindent 2 }}{{- end -}}',
+        '{{- range .Values.x }}{{ template "u" . }}{{- end }}',
+        '{{- define "t" -}}{{ .r.name }}{{ .Values.q }}{{- end -}}',
         "{{ index $.Values.sizes 1 }}",
         "{{ if and (eq 1 1) (not (empty .Values.x)) }}{{ else }}{{ end }}",
         '{{ include "vilna-tenancy.ns" (dict "name" .env) | nindent 4 }}',
@@ -1201,6 +1222,24 @@ def test_tn002_allow_list_rejects_everything_else(
 )
 def test_tn002_allow_list_accepts_the_chart_vocabulary(site: Path, action: str) -> None:
     assert template_tree(site, "ok.yaml", f"{action}\n") == []
+
+
+def test_tn002_sec14_define_reaching_the_root_through_a_variable_fails(
+    site: Path,
+) -> None:
+    caller = '{{ . | dict "r" | include "vilna-tenancy.extra" }}\n'
+    helper = (
+        '{{- define "vilna-tenancy.extra" -}}\n{{- $root := .r }}\n'
+        '{{ if $root.Capabilities.APIVersions.Has "traefik.io/v1alpha1" }}x{{ end }}\n'
+        "{{- end -}}\n"
+    )
+    write(site, "platform/tenancy/templates/_extra.tpl", helper)
+    found = template_tree(site, "caller.yaml", caller)
+    assert any("caller.yaml line 1: uses ." in item for item in found)
+    assert any(
+        "_extra.tpl line 3: uses $root.Capabilities.APIVersions.Has" in item
+        for item in found
+    )
 
 
 def test_tn002_variables_are_scoped_to_their_file(site: Path) -> None:
@@ -1214,6 +1253,23 @@ def test_tn002_forbids_a_charts_directory(site: Path) -> None:
     assert "TN002 platform/tenancy/charts : subcharts are not allowed" in run_rules(
         site
     )
+
+
+@pytest.mark.parametrize("name", ["crds", "charts", "README.md", "extra.yaml"])
+def test_tn002_rejects_unreviewed_chart_entries(site: Path, name: str) -> None:
+    entry = site / "platform/tenancy" / name
+    if "." in name:
+        entry.write_text("x\n", encoding="utf-8")
+    else:
+        entry.mkdir()
+        (entry / "x.yaml").write_text("kind: x\n", encoding="utf-8")
+    found = [f for f in run_rules(site) if f.startswith("TN002 platform/tenancy/")]
+    assert any(f"platform/tenancy/{name} :" in item for item in found)
+
+
+def test_tn002_allows_a_helmignore(site: Path) -> None:
+    write(site, "platform/tenancy/.helmignore", "*.bak\n")
+    assert [f for f in run_rules(site) if f.startswith("TN002")] == []
 
 
 def test_tn002_capability_dependent_render_is_caught(site: Path) -> None:
@@ -1290,7 +1346,9 @@ def test_helm_render_uses_the_tenant_namespace_and_pinned_kube_version(
         str(tmp_path / "chart/values.yaml"),
         "-f",
         str(tmp_path / "t.yaml"),
+        "--include-crds",
     ]
+    assert all("--include-crds" in call[0] for call in calls)
 
 
 def test_kube_version_comes_from_the_pinned_k3s_image(tmp_path: Path) -> None:

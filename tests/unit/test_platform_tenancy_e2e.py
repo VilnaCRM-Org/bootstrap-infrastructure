@@ -1387,6 +1387,24 @@ def edit_live(env: Env, kind: str, name: str, change: Any) -> None:
             "NetworkPolicy/website/default-deny differs at .spec",
         ),
         (
+            "NetworkPolicy",
+            "default-deny",
+            lambda i: i["spec"].update(ingress=[{}]),
+            "NetworkPolicy/website/default-deny differs at .spec.ingress",
+        ),
+        (
+            "NetworkPolicy",
+            "allow-same-namespace",
+            lambda i: i["spec"]["ingress"][0]["from"][0].update(namespaceSelector={}),
+            "differs at .spec.ingress[0].from[0].namespaceSelector",
+        ),
+        (
+            "LimitRange",
+            "tenancy",
+            lambda i: i["spec"]["limits"][0].update(min={"memory": "1Mi"}),
+            "LimitRange/website/tenancy differs at .spec.limits[0].min",
+        ),
+        (
             "ResourceQuota",
             "tenancy",
             lambda i: i["spec"]["hard"].update(pods="999"),
@@ -1448,6 +1466,26 @@ def test_live_quantity_spelling_and_server_defaults_are_tolerated(
     edit_live(env, "ResourceQuota", "tenancy", change)
     assert env.run() == 0
     assert "live tenancy objects equal the contract" in capsys.readouterr().out
+
+
+def test_live_netpol_ignores_null_keys_and_policy_type_order(
+    env: Env, capsys: Any
+) -> None:
+    def change(item: Any) -> None:
+        item["spec"]["policyTypes"].reverse()
+        item["spec"]["egress"] = None
+
+    edit_live(env, "NetworkPolicy", "default-deny", change)
+    assert env.run() == 0
+    assert "live tenancy objects equal the contract" in capsys.readouterr().out
+
+
+def test_exact_mismatch_reports_extra_keys_only_when_exact() -> None:
+    assert tpt._mismatch({"a": 1}, {"a": 1, "b": 2}, ".s", True) == ".s.b"
+    assert tpt._mismatch({"a": 1}, {"a": 1, "b": None}, ".s", True) == ""
+    assert tpt._mismatch({"a": 1}, {"a": 1, "b": 2}, ".s") == ""
+    assert tpt._canonical({"policyTypes": ["b", "a"]}) == {"policyTypes": ["a", "b"]}
+    assert tpt._canonical(None) is None
 
 
 def test_a_non_mapping_live_spec_is_a_mismatch() -> None:
