@@ -39,7 +39,7 @@ Files: `charts/vilna-service/**`, `tests/charts/vilna-service-consumer/**`.
 - Invalid fixtures with headers: `missing-name.yaml`,
   `missing-image.yaml`, `missing-image-digest.yaml`, `unknown-key.yaml`,
   `bad-digest.yaml`, `bad-name.yaml`, `repository-with-tag.yaml`.
-- helm-unittest suites: `serviceaccount_test.yaml` (T1, T5, T7, T8, T9) and
+- helm-unittest suites: `serviceaccount_test.yaml` (T1, T5, T7, T8, T9, T17, T18) and
   `schema_test.yaml` (`failedTemplate` with `errorPattern` for T2 to T6 and T17).
 - Acceptance:
   - B1 (AC1): `helm template` of `minimal.yaml` renders one ServiceAccount.
