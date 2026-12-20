@@ -1,0 +1,7 @@
+# H7a client switch: trust downstream PROXY v2 only from the stand-in pod
+# IP, read at run time and substituted as a /32.
+ports:
+  web:
+    proxyProtocol:
+      trustedIPs:
+        - "@{runtime.tunnel_cidr}"

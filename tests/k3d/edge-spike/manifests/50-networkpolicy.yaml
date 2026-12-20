@@ -1,0 +1,17 @@
+# H5a: the edge admits ingress only from the cloudflared (tunnel stand-in)
+# namespace. Applied by the helper after the pre-policy probe and removed again
+# before H5b and the exposure checks.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-ingress-from-cloudflared
+  namespace: edge
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared

@@ -141,6 +141,7 @@ CI checks are split into focused workflows that run inside the Docker workspace:
 - `bats-tests.yml` validates the Makefile CLI surface.
 - `pulumi-local.yml` runs `make ci-pr`, the non-mutation pull-request battery inside Docker.
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
+- `k8s-edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
 These checks do not require AWS or Pulumi credentials by default. They use
 concurrency groups, bounded job timeouts, pinned actions, and a shared
