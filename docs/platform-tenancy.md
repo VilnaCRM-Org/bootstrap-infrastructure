@@ -146,10 +146,15 @@ the removal of the catalog file and of the Application.
 - The e2e writes `netpol.txt` with the tested source HEAD, its clean or dirty
   state and the snapshot SHA on the first line; on kind the file holds the skip
   line instead of probes.
-- The e2e also proves two more rejections: an Application in
-  `platform-tenancy` rendering Namespace `fixture-escape-ns` (T22c) and a
-  service Application whose `managedNamespaceMetadata` relabels its namespace
-  (T33, the `pod-security.kubernetes.io/enforce` label must stay `restricted`).
+- The e2e also proves one more rejection: a service Application whose
+  `managedNamespaceMetadata` relabels its namespace (T33, the
+  `pod-security.kubernetes.io/enforce` label must stay `restricted`).
+- Argo CD does not check destinations for cluster-scoped kinds, so
+  `platform-tenancy` may create any Namespace name in Argo CD terms and the
+  e2e has no live rejection case for it. The guard is that its only source is
+  the reviewed tenancy chart path in the canonical repo (the TN/PT static
+  checks) plus the live `status.resources == expected_objects()` comparison
+  (`tenancy Application resources equal the contract`).
 
 - The external class admits any public host on 443 and 587. IP policy cannot
   name FQDNs; the class is label-gated and allow-listed per tenant in a reviewed

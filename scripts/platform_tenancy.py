@@ -1736,12 +1736,6 @@ TENANT_PROJECT_CASES = (
     ),
     ("t22b.yaml", "fixture-t22b", TENANCY_PROJECT, DESTINATION_MISMATCH),
     (
-        "t22c.yaml",
-        "fixture-t22c",
-        TENANCY_PROJECT,
-        NOT_PERMITTED.format(kind=":Namespace"),
-    ),
-    (
         "t23.yaml",
         "fixture-t23",
         "probe-svc-test",
@@ -1751,14 +1745,13 @@ TENANT_PROJECT_CASES = (
 RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 PSA_LABEL = "pod-security.kubernetes.io/enforce"
 PSA_LEVEL = "restricted"
-ESCAPE_NAMESPACE = "fixture-escape-ns"
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
     ("t24-kafka.yaml", "fixture-t24-kafka"),
 )
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
-    "appprojects.argoproj.io,namespaces"
+    "appprojects.argoproj.io"
 )
 
 
@@ -2608,13 +2601,6 @@ def _cleanup_objects(session: Session) -> list[tuple[str, Callable[[], Any]]]:
             (
                 "delete Applications",
                 lambda: _delete(session, "applications.argoproj.io", apps),
-            )
-        )
-    if made.applications:
-        steps.append(
-            (
-                "delete escape namespace",
-                lambda: _delete(session, "namespace", [ESCAPE_NAMESPACE]),
             )
         )
     for kind, names in (

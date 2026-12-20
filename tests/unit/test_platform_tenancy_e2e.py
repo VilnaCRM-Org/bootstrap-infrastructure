@@ -188,7 +188,10 @@ class Lab:
                 "operationState": {"phase": "Failed"},
             }
         if self.relabel_state == "Rejected":
-            message = "tasks are not valid: resource :Namespace is not permitted in project 'probe-svc-test'. Retrying"
+            message = (
+                "tasks are not valid: resource :Namespace is not permitted "
+                "in project 'probe-svc-test'. Retrying"
+            )
             status = {
                 "sync": {"status": "OutOfSync"},
                 "operationState": {"phase": "Running", "message": message},
@@ -519,7 +522,6 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert artifact[0] == f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}"
     assert artifact[1:] == found
-    assert "fixture-t22c rejected" in out
     assert "e2e: fixture-t33 left pod-security.kubernetes.io/enforce=restricted" in out
     assert "e2e: tenancy Application resources equal the contract" in out
     lab = env.lab
@@ -673,7 +675,6 @@ def test_existing_namespaces_crd_and_priority_classes_are_kept(
     assert "using the real SealedSecret CRD" in capsys.readouterr().out
     assert env.lab.ran("create namespace") == 0
     assert env.lab.ran("delete namespace tenancy-open") == 0
-    assert env.lab.ran("delete namespace fixture-escape-ns") == 1
     assert env.lab.ran("delete priorityclass") == 0
     assert env.lab.ran("delete crd") == 0
     assert env.lab.ran("condition=Established") == 0
@@ -809,7 +810,6 @@ def test_project_cases_cover_the_planned_rejections() -> None:
     assert by_name["fixture-t18"][0] == "probe-svc-test"
     assert by_name["fixture-t21a"][0] == "probe-svc-test-kafka"
     assert by_name["fixture-t22a"][0] == "platform-tenancy"
-    assert by_name["fixture-t22c"][0] == "platform-tenancy"
     for _name, (project, needle) in by_name.items():
         assert pt.IN_PROJECT in needle
         assert (
@@ -1252,7 +1252,7 @@ def test_script_entrypoint_runs_the_cli() -> None:
     assert "--cluster" in result.stderr
 
 
-# ------------------------------------------------ review round 1: resources, T22c, T33
+# ------------------------------------------------ review round 1: resources, T33
 
 
 def test_tenancy_resources_must_equal_the_contract(env: Env, capsys: Any) -> None:
@@ -1293,20 +1293,12 @@ def test_a_relabel_application_that_never_settles_fails(env: Env, capsys: Any) -
     assert "fixture-t33 did not settle" in capsys.readouterr().err
 
 
-def test_a_leaked_escape_namespace_fails(env: Env, capsys: Any) -> None:
-    env.lab.leaks = ["fixture-escape-ns"]
-    assert env.run() == 1
-    assert "fixture-escape-ns" in capsys.readouterr().err
-
-
-def test_t22c_and_t33_apply_their_fixture_applications(env: Env) -> None:
+def test_t33_applies_its_fixture_application(env: Env) -> None:
     assert env.run("kind") == 0
     applied = [text for text in env.lab.inputs if text and "fixture-t" in text]
     joined = "\n".join(applied)
-    assert "name: fixture-t22c" in joined and "project: platform-tenancy" in joined
     assert "name: fixture-t33" in joined and "CreateNamespace=true" in joined
     assert "pod-security.kubernetes.io/enforce: privileged" in joined
-    assert (ROOT / "tests/fixtures/platform/tenancy/src/t22c/namespace.yaml").is_file()
 
 
 def test_source_state_reports_dirty_and_unknown(env: Env) -> None:
