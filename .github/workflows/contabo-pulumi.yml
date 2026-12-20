@@ -215,9 +215,10 @@ jobs:
           .venv/bin/python scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
           # TEMPORARY (#749 import): list the non-secret instance identity
-          # fields so the operator can fill importId; no IP address is printed.
+          # fields to the job log (sign-in required) so the operator can fill
+          # importId; no IP address is printed.
           # Remove this block once main-1 and rehearsal-1 are imported.
-          .venv/bin/python - "${out}/instances.json" >> "${GITHUB_STEP_SUMMARY}" <<'PY'
+          .venv/bin/python - "${out}/instances.json" <<'PY'
           import json, sys
           rows = json.load(open(sys.argv[1]))["data"]
           print("| instanceId | displayName | productId | region | status | benchmark |")
