@@ -9,8 +9,10 @@ config:
   contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: EU
   contabo-clusters:productId: V167
-  contabo-clusters:firewallSourceIpv4:
-    - 212.90.121.155/32
+  # The firewall stays detached until the Cloudflare Access host tunnel
+  # (S38.3) works; the Contabo VNC console is the break-glass path. Attaching
+  # is a reviewed one-line change (see docs/contabo-provider.md).
+  contabo-clusters:firewallAttach: false
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"

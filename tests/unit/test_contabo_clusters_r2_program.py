@@ -38,8 +38,23 @@ def _cls(rec: Recorder, kind: str) -> type:
     def __init__(self: Any, name: str, /, **kwargs: Any) -> None:
         rec.resources.append((kind, name, kwargs))
         self.id = f"{name}-id"
+        self.ip_configs = [{"v4s": [{"ip": "8.8.8.8"}]}]
 
     return type(kind, (), {"__init__": __init__})
+
+
+@dataclass
+class FakeOutput:
+    """A resolved stand-in for ``pulumi.Output``."""
+
+    value: Any
+
+    @staticmethod
+    def all(*values: Any) -> FakeOutput:
+        return FakeOutput(list(values))
+
+    def apply(self, func: Any) -> FakeOutput:
+        return FakeOutput(func(self.value))
 
 
 def _modules(rec: Recorder) -> dict[str, types.ModuleType]:
@@ -51,8 +66,12 @@ def _modules(rec: Recorder) -> dict[str, types.ModuleType]:
 
         require_object = require
 
+        def get_bool(self, key: str) -> Any:
+            return rec.config.get(key)
+
     pulumi.Config = Config  # type: ignore[attr-defined]
     pulumi.ResourceOptions = lambda **kw: kw  # type: ignore[attr-defined]
+    pulumi.Output = FakeOutput  # type: ignore[attr-defined]
     pulumi.get_stack = lambda: rec.stack  # type: ignore[attr-defined]
     pulumi.export = rec.exports.__setitem__  # type: ignore[attr-defined]
     pulumi.log = types.SimpleNamespace(warn=rec.warnings.append)  # type: ignore[attr-defined]
@@ -76,7 +95,6 @@ def _config(**overrides: Any) -> dict[str, Any]:
         "productId": "V167",
         "region": "EU",
         "nodes": [{"name": "n-1", "importId": "1"}],
-        "firewallSourceIpv4": ["1.2.3.4/32"],
         "cloudflareAccountId": ACCOUNT,
     }
     return base | overrides
@@ -172,7 +190,10 @@ def test_a6_instances_and_firewall_unchanged(monkeypatch: pytest.MonkeyPatch) ->
     ((fw_name, fw),) = rec.of("Firewall")
     assert fw_name == "cluster-fw"
     assert fw["name"] == "prod-cluster"
+    assert fw["instance_ids"] is None
+    assert fw["rules"].value == []
     assert rec.exports["instanceIds"] == ["n-1-id"]
+    assert rec.exports["peerIpv4"].value == []
 
 
 def test_existing_paths_placeholder_and_missing_import(
@@ -188,11 +209,6 @@ def test_existing_paths_placeholder_and_missing_import(
     assert name == "new-1"
     assert kwargs["display_name"] == "New"
     assert kwargs["opts"]["import_"] is None
-
-
-def test_empty_firewall_source_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(ValueError, match="firewallSourceIpv4"):
-        _run(monkeypatch, "prod", _config(firewallSourceIpv4=[]))
 
 
 def test_unknown_stack_declares_no_r2_resource(monkeypatch: pytest.MonkeyPatch) -> None:
