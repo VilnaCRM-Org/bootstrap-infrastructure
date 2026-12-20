@@ -131,7 +131,7 @@ Preview evidence on PR #793 (head 0cb6d50): `main` plans an in-place
 `update` of `cluster-fw` (`rules` only) to UDP 51820 from three `/32` peers
 and no `instanceIds`; `rehearsal` shows `same`, because the provider does
 not diff an empty `rules` list. The rehearsal firewall keeps Contabo's
-default rule (one inactive-port `drop`, no accept). An empty list therefore
+default rule (one active `drop` rule with no ports or protocol, and no accept). An empty list therefore
 never removes existing accept rules; remove them with a reviewed rule change
 instead.
 
@@ -152,7 +152,7 @@ files). Attaching is a reviewed one-line change that sets `firewallAttach: true`
 Preconditions: the Cloudflare Access host tunnel (S38.3) works; a port scan and
 a packet capture are planned; and the Contabo firewall has been shown to be
 stateful (replies to outbound cloudflared, apt, DNS, NTP and ICMP path MTU must
-still pass). Until then the live check is tracked in the follow-up issue.
+still pass). Until then the live check is tracked in #792.
 Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
 layers; scrape through pods or add peer ports in a reviewed change.
 
@@ -174,7 +174,9 @@ never into the Instance `userData`, Pulumi state, preview JSON, logs or PR
 comments; anything that reaches a Pulumi input must be wrapped in
 `pulumi.Output.secret`. The result also carries systemd drop-ins that make
 `k3s` and `wg-quick@wg0` require `vilna-host-firewall.service`, so a failed
-firewall load never leaves a running node open.
+firewall load never leaves a running node open. Change the host policy with
+`systemctl reload vilna-host-firewall`, never `restart`: the drop-ins `Require`
+the unit, so a restart would also restart k3s and wg0.
 
 Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
 Contabo VNC console of the server.
@@ -192,7 +194,8 @@ maps every node of the stack to `publicIpv4`, `wireguardIp` and `publicKey`
 (non-secret). The private key is read only from
 `environ["CONTABO_WG_PRIVATE_KEY_<NODE>"]` (node upper-cased, `-` as `_`) and
 appears only in the content of `/etc/wireguard/wg0.conf` (mode 0600). The result
-lists the three files (`wg0.conf`, `/etc/vilna/host-firewall.nft`, the unit),
+lists five files (`wg0.conf`, `/etc/vilna/host-firewall.nft`, the unit and the
+two `Requires=` drop-ins for `k3s.service` and `wg-quick@wg0`),
 the units to enable (`vilna-host-firewall`, `wg-quick@wg0`), the unit to mask
 (`nftables`) and the interface. A missing key, an address outside the plan, a
 duplicate address or a malformed public key raises `ValueError`.
@@ -445,7 +448,7 @@ on every `pulumi preview` and `pulumi up`.
   `main`).
 - OQ-4: whether the benchmark VPS is the first `main` node (committed as
   `main-1`).
-- Firewall source: both stack files allow inbound TCP 22 and 6443 only from
-  212.90.121.155/32. The firewall is not attached to any instance.
-  Attaching it, and the final source list, is a separate reviewed change,
-  because attaching restricts inbound traffic on the shared benchmark server.
+- Firewall source: resolved by S1.3 (#384). `main` accepts only UDP 51820
+  from the main peers (derived from the instance addresses), `rehearsal` has
+  no rule, and the firewall is not attached to any instance. Attaching it is
+  tracked in #792.

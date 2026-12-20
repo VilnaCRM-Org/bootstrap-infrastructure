@@ -772,6 +772,7 @@ def run_checks(
         guard.check_firewall(preview),
         guard.check_preview(preview),
         guard.check_creates(preview, config),
+        guard.check_firewall_steps(preview, config),
         guard.check_unset_import(config, operation),
         guard.check_unset_product(config, operation),
     ]

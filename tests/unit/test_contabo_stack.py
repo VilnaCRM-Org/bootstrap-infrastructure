@@ -441,6 +441,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
         "product",
@@ -923,6 +924,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
     ]

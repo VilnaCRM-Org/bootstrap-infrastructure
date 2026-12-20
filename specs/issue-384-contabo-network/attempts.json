@@ -1,10 +1,11 @@
 {
   "version": 1,
   "entries": {
-    "issue-384-contabo-network|do-sdlc-plan|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "active"},
-    "issue-384-contabo-network|do-sdlc-implement|caller|contabo-clusters|<no-environment>": {"count": 0, "status": "pending"},
-    "issue-384-contabo-network|do-sdlc-review|caller|contabo-clusters|<no-environment>": {"count": 0, "status": "pending"},
-    "issue-384-contabo-network|do-sdlc-qa|caller|contabo-clusters|<no-environment>": {"count": 0, "status": "pending"},
-    "issue-384-contabo-network|do-sdlc-finish-pr|caller|contabo-clusters|<no-environment>": {"count": 0, "status": "pending"}
+    "issue-384-contabo-network|do-sdlc-plan|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "closed"},
+    "issue-384-contabo-network|do-sdlc-implement|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "closed"},
+    "issue-384-contabo-network|do-sdlc-review|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "closed"},
+    "issue-384-contabo-network|do-sdlc-qa|caller|contabo-clusters|<no-environment>": {"count": 2, "status": "active"},
+    "issue-384-contabo-network|do-sdlc-finish-pr|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "active"},
+    "issue-384-contabo-network|final-gate|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "active"}
   }
 }

@@ -1102,6 +1102,70 @@ def check_creates(document: object, config: StackConfig) -> GuardResult:
     return GuardResult("creates", tuple(findings))
 
 
+INSTANCE_IDS_KEYS = ("instanceIds", "instance_ids")
+
+
+def _accept_rules(outputs: object) -> list[Any]:
+    """Return the ``accept`` inbound rules of a firewall's old output rules."""
+    rules = outputs.get("rules") if isinstance(outputs, Mapping) else None
+    found: list[Any] = []
+    for block in _mappings(rules):
+        for key in ("inbounds", "inbound"):
+            found.extend(
+                rule
+                for rule in _mappings(block.get(key))
+                if str(rule.get("action", "")).lower() == "accept"
+            )
+    return found
+
+
+def _mappings(value: object) -> list[Mapping[str, Any]]:
+    """Return the mapping items of a list; anything else yields nothing."""
+    items = value if isinstance(value, list) else []
+    return [item for item in items if isinstance(item, Mapping)]
+
+
+def _firewall_step_findings(step: Mapping[str, Any], attach: bool) -> list[str]:
+    """Check one non-delete Firewall step: attachment and dropped accept rules."""
+    state = step_state(step)
+    inputs = state.get("inputs")
+    inputs = inputs if isinstance(inputs, Mapping) else {}
+    urn = step.get("urn", "firewall")
+    findings: list[str] = []
+    if not attach and any(
+        inputs.get(key) not in (None, []) for key in INSTANCE_IDS_KEYS
+    ):
+        findings.append(
+            f"{urn} attaches instances but firewallAttach is not true in the "
+            "committed stack config; attaching is a reviewed config change"
+        )
+    old = step.get("oldState")
+    old_outputs = old.get("outputs") if isinstance(old, Mapping) else None
+    if inputs.get("rules") in (None, []) and _accept_rules(old_outputs):
+        findings.append(
+            f"{urn} sets no rules but the live firewall has an accept rule; the "
+            "provider does not diff an empty list, so the old rule would stay "
+            "live. Remove accept rules with an explicit reviewed rule change"
+        )
+    return findings
+
+
+def check_firewall_steps(document: object, config: StackConfig) -> GuardResult:
+    """Refuse an unreviewed attachment and an accept rule that cannot be removed.
+
+    Attaching (``instanceIds``) needs ``firewallAttach`` true (boolean or the
+    string ``"true"``) in the committed stack config. Empty or absent rules
+    cannot remove a live ``accept`` rule, because the provider does not diff an
+    empty list; Contabo's default ``drop`` rule is not an accept rule.
+    """
+    attach = config.firewall_attach is True or config.firewall_attach == "true"
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if protected_kind(step) == "Firewall" and step.get("op") != "delete":
+            findings.extend(_firewall_step_findings(step, attach))
+    return GuardResult("firewall-steps", tuple(findings))
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -1186,7 +1250,11 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
     """Check a preview against the protected-type rules and the create cap."""
     document = read_json(args.input)
     config = load_stack_config(args.stack_config)
-    return [check_preview(document), check_creates(document, config)]
+    return [
+        check_preview(document),
+        check_creates(document, config),
+        check_firewall_steps(document, config),
+    ]
 
 
 def _run_nodes(args: argparse.Namespace) -> list[GuardResult]:

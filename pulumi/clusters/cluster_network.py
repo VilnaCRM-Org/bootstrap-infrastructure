@@ -276,6 +276,10 @@ def host_firewall_unit() -> str:
             "Type=oneshot",
             "RemainAfterExit=yes",
             f"ExecStart=/usr/sbin/nft -f {RULESET_PATH}",
+            # The ruleset is atomic (delete table plus redefine): change the
+            # policy with ``systemctl reload``, never ``restart``, because the
+            # k3s and wg-quick drop-ins Require this unit.
+            f"ExecReload=/usr/sbin/nft -f {RULESET_PATH}",
             "",
             "[Install]",
             "WantedBy=sysinit.target",

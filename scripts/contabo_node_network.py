@@ -137,6 +137,10 @@ def node_network(
     for a missing key, an address outside the plan, a duplicate address or a
     malformed public key; messages never contain a private key.
 
+    Change the host policy with ``systemctl reload vilna-host-firewall``, never
+    ``restart``: the k3s and wg-quick drop-ins ``Require`` the unit, so a
+    restart would also restart k3s and wg0.
+
     SECRET HANDLING: the content of ``/etc/wireguard/wg0.conf`` holds the
     node's WireGuard private key. The returned files must go only into the
     per-node R2 bootstrap object, never into the Instance ``userData``, Pulumi

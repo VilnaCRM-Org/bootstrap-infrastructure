@@ -519,3 +519,12 @@ def test_unit_dropin_names_the_unit() -> None:
     assert (
         net.unit_dropin("x.service") == "[Unit]\nRequires=x.service\nAfter=x.service\n"
     )
+
+
+def test_host_firewall_unit_reloads_atomically_and_documents_it() -> None:
+    """ExecReload reuses the atomic ruleset; the seam docs say reload."""
+    unit = net.host_firewall_unit()
+    assert "ExecReload=/usr/sbin/nft -f /etc/vilna/host-firewall.nft" in unit
+    assert "systemctl reload vilna-host-firewall" in (
+        node_net.node_network.__doc__ or ""
+    )

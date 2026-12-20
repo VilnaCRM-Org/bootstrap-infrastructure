@@ -1260,7 +1260,7 @@ def test_main_preview_nodes_and_unset(
     argv = ["preview", "--input", str(good), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_OK
     checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
-    assert checks == ["preview", "creates"]
+    assert checks == ["preview", "creates", "firewall-steps"]
     bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
     argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
@@ -1461,3 +1461,110 @@ def test_preview_steps_rejects_malformed_step_entries(steps: list[Any]) -> None:
     with pytest.raises(guard.GuardInputError):
         guard.preview_steps({"steps": steps})
     assert guard.preview_steps({"steps": []}) == []
+
+
+# ------------------------------------------------------------- firewall steps
+
+DEFAULT_DROP_OUTPUTS = {
+    "rules": [
+        {
+            "inbounds": [
+                {
+                    "action": "drop",
+                    "destPorts": [],
+                    "protocol": "",
+                    "srcCidrs": [{"ipv4s": [], "ipv6s": []}],
+                    "status": "active",
+                }
+            ]
+        }
+    ]
+}
+ACCEPT_OUTPUTS = {
+    "rules": [{"inbounds": [{"action": "ACCEPT", "protocol": "udp"}, "junk"]}]
+}
+
+
+def _fw_step(
+    inputs: dict[str, Any], outputs: object = None, op: str = "update"
+) -> dict[str, Any]:
+    """Return a firewall preview step with the given inputs and old outputs."""
+    step: dict[str, Any] = {
+        "op": op,
+        "urn": FIREWALL_URN,
+        "newState": {"type": FIREWALL_TYPE, "inputs": inputs},
+    }
+    if outputs is not None:
+        step["oldState"] = {"type": FIREWALL_TYPE, "outputs": outputs}
+    return step
+
+
+def _steps_result(step: dict[str, Any], attach: object = False) -> Any:
+    """Run the firewall-steps check for one step and an attach setting."""
+    config = _config("main", MAIN_NODES, attach=attach)
+    return guard.check_firewall_steps({"steps": [step]}, config)
+
+
+@pytest.mark.parametrize("key", ["instanceIds", "instance_ids"])
+@pytest.mark.parametrize("attach", [None, False, "false"])
+def test_firewall_steps_refuse_attaching_without_the_config(
+    key: str, attach: object
+) -> None:
+    """Instance ids on the firewall need firewallAttach true."""
+    result = _steps_result(_fw_step({key: [1]}), attach)
+    assert len(result.findings) == 1
+    assert "firewallAttach" in result.findings[0]
+    unknown = _steps_result(_fw_step({key: "unknown-sentinel"}), attach)
+    assert len(unknown.findings) == 1
+
+
+@pytest.mark.parametrize("attach", [True, "true"])
+def test_firewall_steps_allow_attaching_with_the_config(attach: object) -> None:
+    """firewallAttach true (boolean or string) allows instance ids."""
+    assert _steps_result(_fw_step({"instanceIds": [1]}), attach).ok
+
+
+@pytest.mark.parametrize("inputs", [{}, {"instanceIds": []}, {"instance_ids": None}])
+def test_firewall_steps_allow_a_detached_firewall(inputs: dict[str, Any]) -> None:
+    """No or empty instance ids are fine with attach false."""
+    assert _steps_result(_fw_step({"rules": [{}], **inputs})).ok
+
+
+@pytest.mark.parametrize("rules", [[], None])
+def test_firewall_steps_refuse_dropping_a_live_accept_rule(rules: object) -> None:
+    """Empty or absent rules cannot remove a live accept rule."""
+    inputs = {} if rules is None else {"rules": rules}
+    result = _steps_result(_fw_step(inputs, ACCEPT_OUTPUTS))
+    assert len(result.findings) == 1
+    assert "explicit reviewed rule change" in result.findings[0]
+    old_shape = {"rules": [{"inbound": [{"action": "accept"}]}]}
+    assert not _steps_result(_fw_step(inputs, old_shape)).ok
+
+
+def test_firewall_steps_ignore_the_default_drop_rule_and_other_cases() -> None:
+    """The Contabo default drop rule, a create, a delete, new rules pass."""
+    assert _steps_result(_fw_step({"rules": []}, DEFAULT_DROP_OUTPUTS)).ok
+    assert _steps_result(_fw_step({"rules": []}, {"rules": "x"})).ok
+    assert _steps_result(_fw_step({"rules": []}, {"rules": ["x", {}]})).ok
+    assert _steps_result(_fw_step({"rules": []}, "not-a-mapping")).ok
+    assert _steps_result(_fw_step({"rules": []})).ok
+    keep = {"rules": [{"inbounds": [_rule()]}]}
+    assert _steps_result(_fw_step(keep, ACCEPT_OUTPUTS)).ok
+    assert _steps_result(_fw_step({}, ACCEPT_OUTPUTS, op="delete")).ok
+    odd = {"op": "same", "urn": FIREWALL_URN, "newState": {"type": FIREWALL_TYPE}}
+    assert _steps_result(odd).ok
+    odd["oldState"] = "x"
+    assert _steps_result(odd).ok
+    no_urn = _fw_step({"instanceIds": [1]})
+    del no_urn["urn"]
+    assert "firewall" in _steps_result(no_urn).findings[0]
+
+
+def test_preview_command_runs_the_firewall_steps_check(tmp_path: Path) -> None:
+    """The preview CLI refuses an unreviewed attach."""
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
+    preview = _write(
+        tmp_path, "p.json", {"steps": [_fw_step({"instanceIds": [7]}, op="same")]}
+    )
+    argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
+    assert guard.main(argv) == guard.EXIT_FINDINGS
