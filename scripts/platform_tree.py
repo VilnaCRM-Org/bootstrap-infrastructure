@@ -2,7 +2,7 @@
 """Check, bootstrap, vendor and end-to-end test the Argo CD platform tree.
 
 ``bootstrap`` imports only the standard library, so the first-boot script can
-run it with ``python3 -I`` from a checkout of a pinned revision. ``check``,
+run it with ``python3 -I`` from a checkout of the current ``main``. ``check``,
 ``vendor`` and ``e2e`` import PyYAML lazily.
 """
 
@@ -751,10 +751,9 @@ def _appset_generator_problems(spec: Any) -> list[tuple[str, str]]:
     if not (isinstance(generators[0], dict) and list(generators[0]) == ["git"]):
         return [("spec.generators[0]", "must be a single git generator")]
     problems = []
-    if not isinstance(git, dict) or not set(git) <= APPSET_GIT_KEYS:
-        problems.append(
-            ("spec.generators[0].git", "only repoURL, revision, directories")
-        )
+    if not isinstance(git, dict) or set(git) != APPSET_GIT_KEYS:
+        message = "must have exactly repoURL, revision, directories"
+        problems.append(("spec.generators[0].git", message))
     if _dig(git, "directories") != APPSET_DIRECTORIES:
         message = f"directories must be exactly {APPSET_DIRECTORIES}"
         problems.append(("spec.generators[0].git.directories", message))
@@ -915,10 +914,14 @@ def _check_argocd_env(
     for keys in ARGOCD_IMAGE_VALUES:
         image = _dig(values, *keys)
         repository, tag = _dig(image, "repository"), _dig(image, "tag")
-        if pinned.get(repository) != tag:
-            path = "argo-cd." + ".".join(keys)
+        valid = isinstance(repository, str) and isinstance(tag, str)
+        if not (valid and repository and tag and repository in pinned):
+            message = "image must set a pinned repository and a tag"
+        elif pinned[repository] != tag:
             message = f"image {repository}:{tag} must equal a pinned tag@digest"
-            ck.add("PT009", rel, path, message)
+        else:
+            continue
+        ck.add("PT009", rel, "argo-cd." + ".".join(keys), message)
 
 
 def _check_argocd_values(ck: Checker, pin: Mapping[Any, Any]) -> None:
@@ -1286,17 +1289,26 @@ def _cluster_info(kube: Kube) -> ClusterInfo:
 def _preflight(kube: Kube, root: Path, root_app: Path) -> None:
     """Dry-run the AppProject and root applies so a conflict aborts before changes.
 
-    On a cluster without the Argo CD CRDs (first boot) nothing can conflict yet.
+    Each dry-run needs its own CRD: the AppProjects need appprojects.argoproj.io
+    and the root Application needs applications.argoproj.io. A dry-run whose CRD
+    is absent is skipped, since nothing of that kind can conflict yet; on first
+    boot, with neither CRD, both are skipped.
     """
     crds = [f"crd/{name}" for name in ARGOCD_CRDS]
-    found = kube.run("get", "--ignore-not-found", "-o", "name", *crds).split()
-    if len(found) < len(ARGOCD_CRDS):
+    listed = kube.run("get", "--ignore-not-found", "-o", "name", *crds).split()
+    found = {item.rsplit("/", 1)[-1] for item in listed}
+    projects = f"appprojects.{ARGOPROJ}" in found
+    apps = f"applications.{ARGOPROJ}" in found
+    if not (projects or apps):
         print("bootstrap: no Argo CD CRDs yet, skip the conflict dry-run", flush=True)
         return
-    print("bootstrap: dry-run AppProjects and the root Application", flush=True)
     dry = (*APPLY, "--dry-run=server")
-    kube.run(*dry, "-k", str(root / PROJECTS_DIR))
-    kube.run(*dry, "-f", str(root_app))
+    if projects:
+        print("bootstrap: dry-run the AppProjects", flush=True)
+        kube.run(*dry, "-k", str(root / PROJECTS_DIR))
+    if apps:
+        print("bootstrap: dry-run the root Application", flush=True)
+        kube.run(*dry, "-f", str(root_app))
 
 
 def bootstrap(root: Path, env: str, helm: str, kube: Kube) -> None:
@@ -1689,7 +1701,7 @@ def _latest_reconciled(apps: Mapping[str, Any], names: Sequence[str]) -> datetim
     times = [_reconciled(apps.get(name)) for name in names]
     seen = [item for item in times if item is not None]
     if not seen:
-        raise E2EError("no Application reported status.reconciledAt before run 2")
+        raise E2EError("no Application reported status.reconciledAt after run 2")
     return max(seen)
 
 
@@ -1735,15 +1747,15 @@ def _assert_unchanged(before: Fingerprints, after: Fingerprints) -> None:
 def _bootstrap_twice(
     cfg: E2EConfig, deps: Deps, state: E2EState, run: tuple[Kube, Sequence[str]]
 ) -> dict[str, dict[Any, Any]]:
-    """Run bootstrap twice; the second run must change nothing and be reconciled."""
+    """Run bootstrap twice; run 2 changes nothing and is reconciled after it ends."""
     kube, names = run
     print("e2e: bootstrap run 1", flush=True)
     _run_bootstrap(cfg, deps, state)
-    apps = _wait_applications(kube, deps, names, cfg.timeout * 2)
+    _wait_applications(kube, deps, names, cfg.timeout * 2)
     before = _fingerprints(kube)
-    newer = _latest_reconciled(apps, names)
     print("e2e: bootstrap run 2", flush=True)
     _run_bootstrap(cfg, deps, state)
+    newer = _latest_reconciled(_applications(kube), names)
     apps = _wait_applications(kube, deps, names, cfg.timeout * 2, after=newer)
     _assert_unchanged(before, _fingerprints(kube))
     return apps

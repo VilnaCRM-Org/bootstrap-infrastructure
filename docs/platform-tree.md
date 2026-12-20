@@ -78,14 +78,20 @@ at sync.
    `bootstrap` server-side dry-runs `platform/projects` and
    `platform/root/<env>.yaml` with field manager `argocd-bootstrap`; a conflict
    aborts with exit 3 before the Argo CD release is touched, so a re-run after
-   fixing it starts clean. (On a cluster without the Argo CD CRDs, such as
-   first boot, there is nothing to conflict with and the dry-run is skipped.)
+   fixing it starts clean. Each dry-run runs when its CRD exists
+   (`appprojects.argoproj.io` for the projects, `applications.argoproj.io` for
+   the root Application), so a partial CRD install is still checked. On a
+   cluster with neither CRD, such as first boot, there is nothing to conflict
+   with and the dry-run is skipped.
    It then server-side applies the render with that field manager.
 2. `bootstrap` applies `platform/projects` and `platform/root/<env>.yaml`.
 3. The root Application syncs `platform/root/<env>/`: the projects and the
    `addons` ApplicationSet. The ApplicationSet creates Application `argocd`,
    which takes over the Argo CD release with `ServerSideApply=true`. The
-   hand-over is a no-op diff because the render is identical.
+   hand-over is a no-op diff only when the checkout `bootstrap` ran from is the
+   revision Argo CD tracks (`targetRevision: main`). From an older checkout,
+   Argo CD applies `main` right after the hand-over: the checkout pins the
+   first install, not later reconciliation.
 
 From then on git is the only writer, and `selfHeal` reverts drift. A second
 `bootstrap` run on the same revision changes nothing and succeeds.
@@ -101,8 +107,10 @@ python3 -I scripts/platform_tree.py bootstrap \
   --kubeconfig /etc/rancher/k3s/k3s.yaml [--timeout 300]
 ```
 
-- Run it from a checkout of a pinned revision of this repository. `--root`
-  defaults to that checkout.
+- Run it from a checkout of the current `main` HEAD of this repository.
+  `--root` defaults to that checkout. The root and add-on Applications track
+  `main`, so an older checkout is not kept: Argo CD syncs `main` as soon as it
+  takes over.
 - `bootstrap` imports only the Python standard library, so the system
   `python3 -I` is enough. Install `helm` and `kubectl` from the pins in
   `platform/versions.yaml` (sha256-verified) before running it.
@@ -118,6 +126,12 @@ python3 -I scripts/platform_tree.py bootstrap \
   own `--timeout` is the remaining budget (at least 1 second), and the failure
   message starts with `bootstrap did not finish within <n>s`. It exits 0 on
   success, 2 on a usage error and 3 on a tool or cluster error.
+- Exit 0 means the cluster accepted Argo CD, the projects and the root
+  Application. It does not prove that Argo CD reached git and took over. The
+  first-boot caller must then wait until Applications `root` and `argocd` in
+  namespace `argocd` report `status.sync.status` `Synced` and
+  `status.health.status` `Healthy` (the e2e does this), and fail first boot
+  otherwise. A repeat `bootstrap` does not prove a later recovery either.
 
 ## Offline check
 

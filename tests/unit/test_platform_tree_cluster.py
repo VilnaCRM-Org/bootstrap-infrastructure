@@ -93,6 +93,8 @@ class FakeCluster:
         self.source_sha = "a" * 40
         self.bootstraps = 0
         self.stale = False
+        self.refreshes = True
+        self.reads = 0
         self.bumped: str | None = None
         self.dirty = ""
 
@@ -176,7 +178,7 @@ class FakeCluster:
         return items
 
     def synced(self, name: str) -> Any:
-        stamp = min(self.bootstraps, 1 if self.stale else 9)
+        stamp = min(self.bootstraps + self.reads, 1 if self.stale else 9)
         return {
             "metadata": {"name": name},
             "spec": {"source": {"repoURL": self.url}},
@@ -189,6 +191,7 @@ class FakeCluster:
         }
 
     def applications(self) -> list[Any]:
+        self.reads += self.refreshes and self.bootstraps > 1
         apps = {
             "root": self.synced("root"),
             "argocd": self.synced("argocd"),
@@ -455,11 +458,23 @@ def test_e2e_stale_reconciled_at_keeps_waiting_then_fails(
     assert k3d.clock.now >= 20
 
 
-def test_e2e_requires_reconciled_at_before_run_two(k3d: Harness, capsys: Any) -> None:
+def test_e2e_requires_reconciled_at_after_run_two(k3d: Harness, capsys: Any) -> None:
     k3d.fake.overrides["root"] = {"status": {"reconciledAt": None}}
     k3d.fake.overrides["argocd"] = {"status": {"reconciledAt": "garbage"}}
     assert k3d.run() == 1
     assert "no Application reported status.reconciledAt" in capsys.readouterr().err
+    assert k3d.fake.ran("platform_tree.py bootstrap") == 2
+
+
+def test_e2e_reconcile_before_the_run_two_boundary_does_not_count(
+    k3d: Harness, capsys: Any
+) -> None:
+    k3d.fake.refreshes = False
+    assert k3d.run() == 1
+    err = capsys.readouterr().err
+    boundary = "Applications not Synced and Healthy (reconciled after 2026-12-18T10:02"
+    assert boundary in err
+    assert k3d.fake.ran("platform_tree.py bootstrap") == 2
 
 
 def test_reconciled_parsing() -> None:
@@ -851,6 +866,7 @@ def test_dump_without_cluster_and_daemon_log(tmp_path: Path) -> None:
 def bootstrap_fake(
     workloads: str = "deployment.apps/a\nstatefulset.apps/b\n",
     crds: tuple[str, ...] = pt.ARGOCD_CRDS,
+    prefix: str = "crd/",
 ) -> Any:
     fake = FakeCluster(K3D_URL)
 
@@ -862,7 +878,7 @@ def bootstrap_fake(
         if joined.endswith("api-versions"):
             return done("v1\napps/v1\nargoproj.io/v1alpha1\n")
         if "get --ignore-not-found" in joined:
-            return done("\n".join(f"crd/{name}" for name in crds) + "\n")
+            return done("\n".join(f"{prefix}{name}" for name in crds) + "\n")
         if "-o name" in joined:
             return done(workloads)
         return done("ok\n")
@@ -971,15 +987,43 @@ def test_bootstrap_conflict_aborts_before_touching_argocd(
     assert fake.ran("wait --for") == 0
 
 
-def test_bootstrap_skips_the_dry_run_before_the_crds_exist(
-    tmp_path: Path, capsys: Any
+APPPROJECTS = "appprojects" + ".argoproj.io"
+
+
+@pytest.mark.parametrize(
+    ("crds", "dry_runs"),
+    [
+        ((), []),
+        (("applicationsets.argoproj.io",), []),
+        ((APPLICATIONS,), ["-f"]),
+        ((APPPROJECTS,), ["-k"]),
+        ((APPLICATIONS, APPPROJECTS), ["-k", "-f"]),
+        (pt.ARGOCD_CRDS, ["-k", "-f"]),
+    ],
+)
+def test_bootstrap_dry_runs_follow_the_installed_crds(
+    tmp_path: Path, capsys: Any, crds: tuple[str, ...], dry_runs: list[str]
 ) -> None:
     root = make_tree(tmp_path / "repo")
-    fake = bootstrap_fake(crds=pt.ARGOCD_CRDS[:1])
+    fake = bootstrap_fake(crds=crds)
     assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
-    assert fake.ran("--dry-run=server") == 0
-    assert "skip the conflict dry-run" in capsys.readouterr().out
-    assert fake.ran("apply") == 4
+    dry = [
+        call[call.index("--dry-run=server") + 1]
+        for call in fake.calls
+        if "--dry-run=server" in call
+    ]
+    assert dry == dry_runs
+    assert ("skip the conflict dry-run" in capsys.readouterr().out) == (not dry_runs)
+    assert fake.ran("apply") == 4 + len(dry_runs)
+
+
+def test_bootstrap_reads_full_crd_resource_names(tmp_path: Path) -> None:
+    root = make_tree(tmp_path / "repo")
+    prefix = "customresourcedefinition.apiextensions.k8s.io/"
+    fake = bootstrap_fake(crds=(APPPROJECTS,), prefix=prefix)
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
+    assert fake.ran("--dry-run=server -k") == 1
+    assert fake.ran("--dry-run=server -f") == 0
 
 
 def test_bootstrap_needs_a_server_version(tmp_path: Path, capsys: Any) -> None:

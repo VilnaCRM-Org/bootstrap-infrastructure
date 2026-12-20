@@ -938,3 +938,22 @@ def test_finding_render_and_report_serialisation() -> None:
     report.error = "tool failed"
     assert report.exit_code() == 3
     assert '"rule": "PV001"' in report.to_json()
+
+
+@pytest.mark.parametrize("name", ["kind", "k3d", "kubectl"])
+def test_empty_tool_entry_reports_missing_fields(tmp_path: Path, name: str) -> None:
+    data = real_doc()
+    edit(data, ("tools", name), {})
+    found = run_data(tmp_path, data)
+    paths = {item.path for item in found if item.rule == "PV001"}
+    fields = ["version", "sha256"] + (["node_image"] if name != "kubectl" else [])
+    for field in fields:
+        assert any(path.startswith(f"tools.{name}.{field}") for path in paths), field
+
+
+def test_install_tools_rejects_an_empty_tool_entry(tmp_path: Path) -> None:
+    data = real_doc()
+    edit(data, ("tools", "kind"), {})
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    with pytest.raises(pv.ToolError, match="are invalid"):
+        pv.install_tools(pins, tmp_path / "dest", deps(), only=("kind",))

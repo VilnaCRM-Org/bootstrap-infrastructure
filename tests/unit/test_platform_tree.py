@@ -740,6 +740,15 @@ def test_pt011_appset_shape(tree: Path, change: Any) -> None:
     assert findings(tree, "PT011")
 
 
+@pytest.mark.parametrize("key", ["repoURL", "revision"])
+def test_pt011_generator_needs_every_git_key(tree: Path, key: str) -> None:
+    edit_appset(tree, lambda d: d["spec"]["generators"][0]["git"].pop(key))
+    assert (
+        "PT011 platform/applicationsets/addons.yaml spec.generators[0].git: "
+        "must have exactly repoURL, revision, directories"
+    ) in findings(tree, "PT011")
+
+
 def test_pt011_exactly_one_appset(tree: Path) -> None:
     edit(tree, "platform/applicationsets/kustomization.yaml", lambda d: None)
     extra = load(tree, "platform/applicationsets/addons.yaml")
@@ -982,6 +991,27 @@ def test_pt009_image_must_equal_pin(tree: Path) -> None:
     set_value(tree, f"{ADDON}/values-local.yaml", ("global", "image", "tag"), "v3.6.3")
     found = findings(tree, "PT009")
     assert [f.split()[2].startswith("argo-cd.global.image") for f in found] == [True]
+
+
+@pytest.mark.parametrize("section", ["global", "redis"])
+@pytest.mark.parametrize("field", [None, "repository", "tag"])
+def test_pt009_missing_image_is_reported(
+    tree: Path, section: str, field: str | None
+) -> None:
+    def drop(data: Any) -> None:
+        node = data["argo-cd"][section]
+        if field is None:
+            node.pop("image")
+        else:
+            node["image"].pop(field)
+
+    edit(tree, f"{ADDON}/values.yaml", drop)
+    expected = [
+        f"PT009 {ADDON}/values-{env}.yaml argo-cd.{section}.image: "
+        "image must set a pinned repository and a tag"
+        for env in ("local", "test", "prod")
+    ]
+    assert sorted(findings(tree, "PT009")) == sorted(expected)
 
 
 def test_pt009_pin_images_not_a_list(tree: Path) -> None:

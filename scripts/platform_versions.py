@@ -517,7 +517,7 @@ def _check_tools(ctx: Context, tools: Any) -> list[Finding]:
             **(_SCHEMA_NODE_TOOL if name in NODE_IMAGE_TOOLS else {}),
         }
         optional = _SCHEMA_KUBECONFORM_OPTIONAL if name == "kubeconform" else {}
-        if tool:
+        if isinstance(_as_map(tools).get(name), dict):
             findings.extend(_check_keys(ctx, path, tool, schema, optional))
         findings.extend(_tool_findings(ctx, name, tool))
         findings.extend(_check_dates(ctx, path, tool))
