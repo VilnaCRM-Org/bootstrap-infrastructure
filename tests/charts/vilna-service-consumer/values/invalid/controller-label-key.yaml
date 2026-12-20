@@ -1,0 +1,8 @@
+# expect-error: invalid propertyName 'rollouts-pod-template-hash'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  commonLabels:
+    rollouts-pod-template-hash: abc123

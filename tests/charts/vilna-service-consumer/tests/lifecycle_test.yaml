@@ -1,0 +1,100 @@
+suite: lifecycle
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders the native sleep action and the drain annotation (T8)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop
+          value:
+            sleep:
+              seconds: 10
+  - it: renders an exec action instead of sleep (T8)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.exec.command
+          value:
+            - /bin/drain
+            - --wait
+            - "15"
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+      - equal:
+          path: spec.template.metadata.annotations["vilna.io/drain-seconds"]
+          value: "25"
+  - it: rejects a grace period equal to preStop plus drain (T9)
+    values:
+      - ../values/invalid/grace-too-short.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: terminationGracePeriodSeconds (30) must be greater than lifecycle.preStop.seconds + drainSeconds (30)"
+  - it: accepts a grace period one second above the budget (T9)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.terminationGracePeriodSeconds: 31
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 31
+  - it: counts the exec budget in the grace period (T9)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop:
+        seconds: 30
+        exec:
+          command:
+            - /bin/drain
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: terminationGracePeriodSeconds (45) must be greater than lifecycle.preStop.seconds + drainSeconds (50)"
+  - it: rejects the unknown preStop key sleep (T10)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.sleep:
+        seconds: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'sleep' not allowed"
+  - it: rejects an empty exec command (T10)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.exec.command: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "minItems"
+  - it: rejects preStop.seconds of 0 (T10)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.seconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle/preStop/seconds'"
+  - it: rejects preStop.seconds of 121 (T10)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.lifecycle.preStop.seconds: 121
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle/preStop/seconds'"

@@ -22,3 +22,18 @@ app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
 -}}
 {{- toYaml (merge $standard (default (dict) .v.commonLabels)) -}}
 {{- end -}}
+
+{{/*
+Pod template labels: the standard labels without "helm.sh/chart". The chart
+version changes on every library release, and a pod template label change
+restarts every pod through a canary.
+*/}}
+{{- define "vilna-service.podLabels" -}}
+{{- $standard := dict
+  "app.kubernetes.io/name" (include "vilna-service.name" .)
+  "app.kubernetes.io/instance" .root.Release.Name
+  "app.kubernetes.io/managed-by" .root.Release.Service
+  "app.kubernetes.io/part-of" "vilnacrm"
+-}}
+{{- toYaml (merge $standard (omit (default (dict) .v.commonLabels) "helm.sh/chart")) -}}
+{{- end -}}

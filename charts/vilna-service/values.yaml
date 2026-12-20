@@ -4,3 +4,60 @@ serviceAccount:
   create: true
   annotations: {}
 commonLabels: {}
+replicas: 2
+revisionHistoryLimit: 3
+ports:
+  - name: http
+    port: 8080
+    protocol: TCP
+metrics:
+  enabled: true
+  name: metrics
+  port: 9090
+probes:
+  startup:
+    path: /healthz/live
+    port: http
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 30
+  readiness:
+    path: /healthz/ready
+    port: http
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 3
+    successThreshold: 1
+  liveness:
+    path: /healthz/live
+    port: http
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+lifecycle:
+  preStop:
+    seconds: 10
+drainSeconds: 20
+terminationGracePeriodSeconds: 45
+canary:
+  maxSurge: 1
+  steps:
+    - setWeight: 20
+    - pause:
+        duration: 60s
+    - setWeight: 60
+    - pause:
+        duration: 60s
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule
+autoscaling:
+  enabled: false
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 70
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+config: {}
