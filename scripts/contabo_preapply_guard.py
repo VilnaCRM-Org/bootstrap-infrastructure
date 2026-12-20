@@ -960,9 +960,11 @@ def _create_step_findings(
 def check_creates(document: object, config: StackConfig) -> GuardResult:
     """Cap instance creates at the declared non-imported nodes and the fixed cap.
 
-    ``STACK_CREATE_LIMITS`` is enforced in trusted code regardless of what the
+    ``STACK_CREATE_LIMITS`` is a safety net applied regardless of what the
     committed config declares (H1): it can only lower the cap below what the
-    config would otherwise allow, never raise it.
+    config would otherwise allow, never raise it. It runs from the same ref as
+    the pull request, so it is not a boundary against a malicious write-access
+    author.
     """
     nodes = {node.name: node for node in config.nodes}
     declared = sum(1 for node in config.nodes if not node.imports)

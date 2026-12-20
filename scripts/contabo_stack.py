@@ -11,7 +11,9 @@ Subcommands:
 * ``check`` runs every pre-apply guard against the committed stack files, a
   ``pulumi preview --json`` document and the ``discover`` summary. For ``up``
   it also refuses an Instance ``create`` whose name or displayName is already
-  a live server, so lost or tampered state can never order a duplicate.
+  a live server, and refuses any create at all while a live instance is not
+  accounted for by a committed ``importId``, so lost, tampered or renamed
+  state can never order a duplicate.
 * ``redact-preview`` writes the trusted redacted copy of a preview, the only
   form of it that a workflow hashes and uploads.
 * ``digest`` hashes the sorted preview entries ``(op, type, urn, sorted
@@ -502,17 +504,44 @@ def _new_instance_names(step: Mapping[str, Any]) -> set[str]:
     return names
 
 
-def check_duplicate_servers(preview: object, document: object) -> guard.GuardResult:
-    """Refuse a named duplicate create, or one that would breach the node cap.
+def _accounted_import_ids(configs: Mapping[str, guard.StackConfig]) -> frozenset[str]:
+    """Return every numeric importId declared across the committed stack files.
+
+    A placeholder importId is never accounted (the node has nothing live to
+    account for yet); a non-numeric importId cannot be committed through the
+    guard parser either, but is still ignored here defensively.
+    """
+    return frozenset(
+        node.import_id
+        for config in configs.values()
+        for node in config.nodes
+        if node.imports
+        and isinstance(node.import_id, str)
+        and guard.IMPORT_ID.fullmatch(node.import_id)
+    )
+
+
+def check_duplicate_servers(
+    preview: object,
+    document: object,
+    configs: Mapping[str, guard.StackConfig],
+) -> guard.GuardResult:
+    """Refuse a named duplicate create, an unaccounted live server, or a cap breach.
 
     Lost or tampered state turns an existing server back into a ``create``;
     comparing every new Instance's logical name and displayName with the
     live ``displayName`` values of the ``discover`` output stops a *named*
     duplicate. A live server that was renamed, or that ``discover`` cannot
-    otherwise identify by name, would not match; the durable cap below also
-    refuses any set of creates that would push live-plus-proposed instances
-    over ``guard.MAX_NODES``, regardless of names, so reconciliation is
-    required instead.
+    otherwise identify by name, would not match that check. So whenever the
+    preview proposes any Instance ``create``, every live instance id must be
+    accounted for by a numeric ``importId`` declared in a committed stack
+    file (``configs``, both ``pulumi/clusters/Pulumi.main.yaml`` and
+    ``Pulumi.rehearsal.yaml``); an unaccounted live instance refuses every
+    create, naming the unaccounted id(s), so the operator restores state or
+    commits that server's id as ``importId`` before ordering anything. The
+    durable cap below also refuses any set of creates that would push
+    live-plus-proposed instances over ``guard.MAX_NODES``, regardless of
+    names or accounting.
     """
     live_instances = _live_instances(document)
     live = {
@@ -532,6 +561,23 @@ def check_duplicate_servers(preview: object, document: object) -> guard.GuardRes
                 f"{guard.step_urn(step)} would order a new server named {name}, "
                 "but a live server with that name already exists; import it "
                 "instead (state may be lost or tampered)"
+            )
+    if creates:
+        accounted = _accounted_import_ids(configs)
+        unaccounted = sorted(
+            {
+                str(item["instanceId"])
+                for item in live_instances
+                if item.get("instanceId") is not None
+                and str(item["instanceId"]) not in accounted
+            }
+        )
+        if unaccounted:
+            findings.append(
+                "live Contabo instance id(s) "
+                f"{', '.join(unaccounted)} are not declared as importId in the "
+                "committed stack config; restore state or add that server's "
+                "id as importId (import it) before ordering anything"
             )
     total = len(live_instances) + len(creates)
     if total > guard.MAX_NODES:
@@ -585,7 +631,7 @@ def run_checks(
         else:
             results.append(check_live_products(config, instances, operation))
             if operation == "up":
-                results.append(check_duplicate_servers(preview, instances))
+                results.append(check_duplicate_servers(preview, instances, configs))
     return results
 
 

@@ -445,6 +445,25 @@ def test_run_checks_adds_the_duplicate_check_only_for_up(tmp_path: Path) -> None
     assert [result.check for result in results][-1] == "product"
 
 
+def _configs(
+    *main_import_ids: str, rehearsal_import_ids: tuple[str, ...] = ()
+) -> dict[str, guard.StackConfig]:
+    """Return a minimal main/rehearsal config pair accounting for the given ids."""
+
+    def _nodes(import_ids: tuple[str, ...]) -> tuple[guard.StackNode, ...]:
+        return tuple(
+            guard.StackNode(f"node-{index}", import_id)
+            for index, import_id in enumerate(import_ids)
+        ) or (guard.StackNode("node-0"),)
+
+    return {
+        "main": guard.StackConfig("main", _nodes(main_import_ids), "V91", "EU", ()),
+        "rehearsal": guard.StackConfig(
+            "rehearsal", _nodes(rehearsal_import_ids), "V91", "EU", ()
+        ),
+    }
+
+
 @pytest.mark.parametrize(
     ("live_name", "step_extra"),
     [
@@ -470,7 +489,7 @@ def test_check_duplicate_servers_refuses_a_create_of_a_live_name(
     """
     preview = {"steps": [_step("main-2", "create", **step_extra)]}
     live = {"data": [{"instanceId": "7", "displayName": live_name}]}
-    findings = stack.check_duplicate_servers(preview, live).findings
+    findings = stack.check_duplicate_servers(preview, live, _configs("7")).findings
     assert len(findings) == 1
     assert f"would order a new server named {live_name}" in findings[0]
     assert "import it instead" in findings[0]
@@ -498,11 +517,15 @@ def test_check_duplicate_servers_ignores_other_steps_and_unnamed_servers() -> No
         ]
     }
     live = {"data": [{"displayName": "main-1"}, {"displayName": None}]}
-    assert stack.check_duplicate_servers(preview, live).ok
+    assert stack.check_duplicate_servers(preview, live, _configs()).ok
 
 
 def test_check_duplicate_servers_allows_live_plus_creates_at_the_cap() -> None:
-    """Item 7: 2 live + 2 creates total 4, at (not over) guard.MAX_NODES."""
+    """Item 7: 2 live + 2 creates total 4, at (not over) guard.MAX_NODES.
+
+    Neither live record carries an instanceId, so the accounting check has
+    nothing to flag; only the cap applies.
+    """
     preview = {
         "steps": [
             _step("main-2", "create"),
@@ -515,7 +538,24 @@ def test_check_duplicate_servers_allows_live_plus_creates_at_the_cap() -> None:
             {"displayName": "existing-2"},
         ]
     }
-    assert stack.check_duplicate_servers(preview, live).ok
+    assert stack.check_duplicate_servers(preview, live, _configs()).ok
+
+
+def test_check_duplicate_servers_allows_a_verified_first_time_create() -> None:
+    """Every live instance declared as an importId lets a fresh create through."""
+    preview = {
+        "steps": [
+            _step("main-2", "create"),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"instanceId": "1", "displayName": "benchmark"},
+            {"instanceId": "2", "displayName": "uk"},
+        ]
+    }
+    assert stack.check_duplicate_servers(preview, live, _configs("1", "2")).ok
 
 
 def test_check_duplicate_servers_refuses_over_the_durable_node_cap() -> None:
@@ -536,7 +576,7 @@ def test_check_duplicate_servers_refuses_over_the_durable_node_cap() -> None:
             {"displayName": "existing-2"},
         ]
     }
-    result = stack.check_duplicate_servers(preview, live)
+    result = stack.check_duplicate_servers(preview, live, _configs())
     assert not result.ok
     assert len(result.findings) == 1
     assert (
@@ -544,6 +584,83 @@ def test_check_duplicate_servers_refuses_over_the_durable_node_cap() -> None:
         in (result.findings[0])
     )
     assert "restore state or import" in result.findings[0]
+
+
+def test_check_duplicate_servers_refuses_an_unaccounted_renamed_live_server() -> None:
+    """CodeRabbit finding: a renamed live server the name check cannot catch
+    is refused by id-accounting before any create is ordered, even though the
+    name check and the node cap both miss it (2 live + 2 creates total 4, at
+    the cap, not over it).
+    """
+    preview = {
+        "steps": [
+            _step("main-2", "create"),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"instanceId": "100200300", "displayName": "main-1"},
+            {"instanceId": "55", "displayName": "renamed-former-main-2"},
+        ]
+    }
+    result = stack.check_duplicate_servers(preview, live, _configs("100200300"))
+    assert not result.ok
+    assert len(result.findings) == 1
+    assert "live Contabo instance id(s) 55" in result.findings[0]
+    assert "importId" in result.findings[0]
+
+
+def test_check_duplicate_servers_allows_unaccounted_live_with_no_creates() -> None:
+    """An unaccounted live server with zero proposed creates has nothing to
+    refuse: the accounting check only runs once a create is on the table.
+    """
+    preview = {"steps": [_step("main-1", "same")]}
+    live = {"data": [{"instanceId": "999", "displayName": "untracked"}]}
+    assert stack.check_duplicate_servers(preview, live, _configs()).ok
+
+
+def test_check_duplicate_servers_ignores_bad_import_ids_for_accounting() -> None:
+    """A placeholder importId, and (defensively) a non-numeric one a config
+    could never actually commit through the guard parser, are both ignored
+    for the accounted set, so the live ids they would otherwise shadow stay
+    unaccounted.
+    """
+    configs = {
+        "main": guard.StackConfig(
+            "main",
+            (
+                guard.StackNode("accounted", "100"),
+                guard.StackNode("placeholder", "REPLACE_WITH_INSTANCE_ID"),
+                guard.StackNode("non-numeric", "abc"),
+            ),
+            "V91",
+            "EU",
+            (),
+        ),
+        "rehearsal": guard.StackConfig(
+            "rehearsal", (guard.StackNode("r"),), "V91", "EU", ()
+        ),
+    }
+    preview = {"steps": [_step("main-4", "create")]}
+    live = {
+        "data": [
+            {"instanceId": "100", "displayName": "accounted-live"},
+            {"instanceId": "abc", "displayName": "non-numeric-live"},
+        ]
+    }
+    result = stack.check_duplicate_servers(preview, live, configs)
+    assert not result.ok
+    assert len(result.findings) == 1
+    assert "live Contabo instance id(s) abc" in result.findings[0]
+
+
+def test_check_duplicate_servers_counts_a_rehearsal_import_as_accounted() -> None:
+    """An instance imported only by the rehearsal stack is still accounted."""
+    preview = {"steps": [_step("main-2", "create")]}
+    live = {"data": [{"instanceId": "42", "displayName": "rehearsal-server"}]}
+    configs = _configs(rehearsal_import_ids=("42",))
+    assert stack.check_duplicate_servers(preview, live, configs).ok
 
 
 def test_main_check_up_refuses_a_duplicate_create(

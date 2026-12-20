@@ -90,12 +90,14 @@ To bump the provider:
    Any later edit to the body or to `provider_version` invalidates the
    signature. This record is CODEOWNERS-reviewed.
 
-The generated SDK is not committed. CI reads the exact version from
-`Pulumi.yaml` with the guard's `read_pinned_version`, runs
-`pulumi install`, which generates the SDK from the `packages` entry for <that version>, and
-`pulumi install` in the PR-head program directory, and fails if that step
-rewrote `Pulumi.yaml`. The `terraform-provider` bridge plugin is the version
-that the pinned Pulumi CLI 3.223.0 (checksum-verified) resolves.
+The generated SDK is not committed. Each credentialed job runs
+`pulumi install` in `pulumi/clusters`, which generates the SDK from the
+`packages` entry of `Pulumi.yaml` (the exact pin), and then fails if that step
+rewrote `Pulumi.yaml` (`git diff --exit-code`). The guard's
+`read_pinned_version` is used by the `pin` guard in `apply-guard`, which
+compares the pin with the signed record. The `terraform-provider` bridge
+plugin is the version that the pinned Pulumi CLI 3.223.0 (checksum-verified)
+resolves.
 
 ## Provider facts P1 to P5
 
@@ -111,7 +113,7 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 | P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch for imported nodes (by instance id) and created nodes (by display name). `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
 | P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties. `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
-| P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`, and refuses any `create` when the live account inventory plus the creates would exceed the 4-server cap, so lost or tampered state cannot order a duplicate, even for a server that was renamed. |
+| P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any `create` while any live instance id is not declared as an `importId` in either committed stack file, naming the unaccounted id(s); and refuses any `create` when the live account inventory plus the creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
 
 ## Wrapper-script fallback (decision, not code)
 
@@ -174,7 +176,10 @@ the owner on a monthly term. No second server is ordered for either.
    matches a live server, more creates than allowed, any delete or replace,
    any step for a resource type outside the Instance/Firewall/Pulumi-stack/
    provider allowlist, and a non-empty `existingInstanceId` on an Instance
-   step: servers are adopted only through the committed `importId`.
+   step, and any `create` while a live instance's id is not yet recorded as an
+   `importId` in the committed stack config (import it first): servers are
+   adopted only through the committed `importId`. After a server is created,
+   record its id as `importId` before the next create.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
    a maintainer other than @Kravalg. @Kravalg then approves the environment
    twice, once for `apply-plan` (re-preview and saved plan) and once for

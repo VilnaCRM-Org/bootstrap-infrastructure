@@ -374,6 +374,7 @@ jobs:
     timeout-minutes: 30
     environment: ${{ needs.verify.outputs.environment }}
     permissions:
+      actions: read
       contents: read
       issues: write
       pull-requests: write

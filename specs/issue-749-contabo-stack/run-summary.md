@@ -910,3 +910,77 @@ Ledger `do-sdlc-finish-pr` 1/5 PASSED. Fixes: `package add` removed (`pulumi ins
 Choices recorded without asking (owner directive 2026-12-20): R2 plus passphrase is documented as an owner-approved exception to AGENTS.md rule 20; the provider-record signer boundary is documented, not enforced, because against a malicious writer the only boundary is write access.
 
 Host validation: tests/unit 7128 passed, tests/pulumi 262 passed, 100 percent branch coverage on the three contabo scripts, ruff, deptry, yamllint, dispatch inventory and gitleaks clean.
+
+## finish-pr attempt 2/5 (CodeRabbit review, `check_duplicate_servers`, fix-brief-7)
+
+Ledger `do-sdlc-finish-pr` 2/5. CodeRabbit finding: the `live + creates <= 4`
+cap alone misses a renamed live server — e.g. a live `main-1` import plus a
+renamed former `main-2`, with the preview proposing creates for `main-2` and
+`main-3`, totals exactly 4 (at, not over, the cap), and the name check
+cannot match the renamed displayName either, so the duplicate create passed.
+
+Fix: `check_duplicate_servers` (`scripts/contabo_stack.py`) now takes the
+already-loaded `configs` mapping (`run_checks` already threaded it through
+from `load_stack_configs(args.root)`/`--root`, so no new CLI flag was
+needed) and, whenever the preview proposes any Instance `create`, computes
+the set of live instance ids ACCOUNTED FOR by a numeric `importId` declared
+in either committed stack file (new `_accounted_import_ids` helper, which
+also defensively ignores a placeholder or non-numeric `importId`). Any live
+instance id outside that set refuses every create in the preview, naming
+the unaccounted id(s) and telling the operator to restore state or commit
+that server's id as `importId` first. The existing name check and the
+4-server cap are unchanged and still run.
+
+Tests added to `tests/unit/test_contabo_stack.py`: the exact CodeRabbit
+scenario is refused (`test_check_duplicate_servers_refuses_an_unaccounted_renamed_live_server`);
+two declared imports plus two creates still passes
+(`test_check_duplicate_servers_allows_a_verified_first_time_create`); an
+unaccounted live server with zero creates still passes
+(`test_check_duplicate_servers_allows_unaccounted_live_with_no_creates`);
+placeholder and (defensively) non-numeric `importId`s are ignored for the
+accounted set (`test_check_duplicate_servers_ignores_bad_import_ids_for_accounting`);
+an id imported only by the rehearsal stack still counts
+(`test_check_duplicate_servers_counts_a_rehearsal_import_as_accounted`); the
+three pre-existing `check_duplicate_servers` tests were updated to pass the
+new `configs` argument (a new `_configs` test helper). `--root` already
+flowed through `run_checks`/the `check` subcommand, so
+`test_contabo_workflow_contract.py` needed no change.
+
+Doc impact (host-owned, not edited here): `docs/contabo-provider.md`'s P5
+row and the "Import procedure" step 3 guard list both describe the old
+name-check-plus-cap behavior only; see `host-todo-7.md` for the suggested
+replacement text for both spots.
+
+Local sandbox validation (no Docker/live AWS/Contabo credentials available
+here, per AGENTS.md): `uv run pytest tests/unit/test_contabo_*.py
+--cov=scripts --cov-branch` — 414 passed, 100 percent branch coverage on
+`contabo_preapply_guard.py`, `contabo_stack.py` and
+`contabo_state_backend.py`; `uv run ruff check`/`format` clean on the
+touched files; `uv run ty check` (same flags as `make test-ty`) clean on
+`contabo_stack.py`/`contabo_preapply_guard.py` (two pre-existing,
+unrelated `unresolved-attribute` diagnostics remain in
+`test_contabo_stack.py` on an unrelated `_open.__self__` reflection test,
+not touched this round); `uv run bandit` clean; `uv run yamllint` and
+`uv run python scripts/workflow_dispatch_inventory.py --check` both clean
+(no YAML or workflow file changed this round). `make ci-pr`/`make
+test-coverage` (repo-wide) not run: Docker is unavailable in this sandbox.
+
+## Final gate iteration 1/5 (head ab7dbb1)
+
+- FR/NFR reviewer (devops-sdlc:fr-nfr-reviewer, Opus): OVERALL FAIL. Findings: F1 PRD/epics did not record the CodeQL redesign (fixed: PRD FR-8, FR-15 and the deviations line, epics S4); F2 garbled SDK paragraph in docs/contabo-provider.md (fixed); F3 apply-guard understated and a broken sentence in docs/github-actions-secrets.md (fixed); F4 stale "trusted code" docstring on check_creates (fixed); F5 environment protection check only in apply-plan (accepted, documented, matches architecture.md); F6 refused dispatch exits 0 silently (accepted, recorded decision of attempt 4); NFR-1 runtime evidence gap (closed by the validation record below).
+- Claude Code review (pr-review-toolkit:code-reviewer): VERDICT FAIL, 1 finding: apply-plan lacked `actions: read` for the environment read (fixed, contract test updated).
+- CodeRabbit thread on `check_duplicate_servers`: live inventory is now reconciled by instance id (an unaccounted live server refuses any create); finish-pr attempt 2/5 PASSED.
+
+## Validation record for head after the iteration 1 fixes (NFR-1 evidence)
+
+| Command (run from the worktree root, host) | Exit | Result |
+| --- | --- | --- |
+| `uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch` | 0 | 7133 passed, 3 skipped; branch coverage 100% on scripts/contabo_preapply_guard.py (600 stmts, 228 branches), scripts/contabo_stack.py (474, 128), scripts/contabo_state_backend.py (210, 36) |
+| `uv run pytest tests/pulumi -q -p no:cacheprovider` | 0 | 262 passed |
+| `uv run ruff check .` and `uv run ruff format --check .` | 0 | clean, 297 files formatted |
+| `uv run deptry .` | 0 | no dependency issues |
+| `actionlint .github/workflows/contabo-*.yml` | 0 | clean |
+| `uv run yamllint -s .github/workflows/contabo-*.yml` | 0 | clean |
+| `uv run python scripts/workflow_dispatch_inventory.py --check` | 0 | contabo-pulumi.yml and contabo-state-backup.yml guarded |
+| `gitleaks detect --log-opts="origin/main..HEAD"` | 0 | no leaks |
+| GitHub CI on ab7dbb1 | | 30 checks pass, 0 open code-scanning alerts on refs/pull/782/head |

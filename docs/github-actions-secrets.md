@@ -100,9 +100,10 @@ checks) with every Contabo and R2 credential present, and `apply-run` runs
 redacted preview (and, for `up`, the gpg-encrypted plan, which they cannot
 decrypt) and verify its SHA-256. `preview-check` runs `check --skip-product`,
 `digest` and `summarize`, and is where the preview evidence for the pull
-request comes from. `apply-guard` only verifies the saved plan and compares its
-digest with the previewed one, so it is where to diagnose an apply refusal. Both
-run from the one checkout `contabo-pulumi.yml` makes of its own
+request comes from. `apply-guard` verifies the saved plan, runs the `pin`, `nodes`, `firewall`,
+`preview`, `unset` and `check` guards on the redacted preview of the saved plan
+and compares its digest with the previewed one, so it is where to diagnose an
+apply refusal. Both run from the one checkout `contabo-pulumi.yml` makes of its own
 dispatched ref.
 
 `contabo-pulumi.yml` is reachable only through `workflow_dispatch`, gated by
@@ -122,9 +123,9 @@ environments; each `up` asks for two approvals (`apply-plan` and
 job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
 step and fails closed unless those settings hold. The environments do not
 protect the secrets. The workflow touches no AWS account and writes no
-secret into evidence or state. Neither workflow does anything until the
-owner merges `contabo-pr-commands.yml` and `contabo-pulumi.yml` both exist on
-the default branch.
+secret into evidence or state. The intake workflow does nothing until the
+owner merges `contabo-pr-commands.yml`, and it dispatches `contabo-pulumi.yml`
+only once that workflow also exists on the default branch.
 
 ## Runtime Contract
 

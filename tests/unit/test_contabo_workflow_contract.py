@@ -373,6 +373,7 @@ def test_pulumi_permissions_are_least_privilege() -> None:
         "actions": "read",
     }
     assert PULUMI_JOBS["apply-plan"]["permissions"] == {
+        "actions": "read",
         "contents": "read",
         "issues": "write",
         "pull-requests": "write",
