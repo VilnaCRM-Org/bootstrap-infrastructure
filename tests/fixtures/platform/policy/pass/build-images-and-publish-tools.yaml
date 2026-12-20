@@ -56,6 +56,13 @@ tools:
     sha256:
       linux-amd64: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
       linux-arm64: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  cosign:
+    version: 3.1.6
+    released: 2026-11-25
+    adopted: 2026-12-09
+    sha256:
+      linux-amd64: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      linux-arm64: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 build_images:
   buildkit:
     image: moby/buildkit

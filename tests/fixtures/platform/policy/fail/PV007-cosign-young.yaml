@@ -1,0 +1,59 @@
+schema_version: 1
+tools:
+  helm:
+    version: 3.19.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      linux-arm64: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  kubeconform:
+    version: 0.7.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    kubernetes_version: 1.33.0
+    schema_location: "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/0123456789abcdef0123456789abcdef01234567/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json"
+    sha256:
+      linux-amd64: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      linux-arm64: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  kubectl:
+    version: 1.33.5
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+  k3d:
+    version: 5.9.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    node_image:
+      name: rancher/k3s
+      tag: v1.33.4-k3s1
+      digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
+      released: 2026-09-01
+      adopted: 2026-10-01
+  kind:
+    version: 0.33.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+      linux-arm64: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    node_image:
+      name: kindest/node
+      tag: v1.33.4
+      digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
+      released: 2026-09-01
+      adopted: 2026-10-01
+  cosign:
+    version: 3.1.6
+    released: 2026-11-25
+    adopted: 2026-12-08
+    sha256:
+      linux-amd64: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      linux-arm64: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+addons: {}

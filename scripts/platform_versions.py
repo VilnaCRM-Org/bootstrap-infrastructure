@@ -38,13 +38,14 @@ ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
 NODE_IMAGE_TOOLS = ("k3d", "kind")
-PUBLISH_TOOL_NAMES = ("syft", "buildx")
+PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
 )
 PINS_PATH = "platform/versions.yaml"
 PUBLISH_WORKFLOW_PATH = ".github/workflows/service-publish.yml"
+SIGNING_PUBLIC_KEY_PATH = "platform/signing/cosign.pub"
 FIXTURE_PINS_PATH = "tests/fixtures/platform/versions.yaml"
 FIXTURE_POLICY_DIR = "tests/fixtures/platform/policy"
 RENOVATE_CONFIG_PATH = ".github/renovate.json"
@@ -131,9 +132,17 @@ _WORKFLOW_PINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("SYFT_SHA256", ("tools", "syft", "sha256", "linux-amd64")),
     ("BUILDX_VERSION", ("tools", "buildx", "version")),
     ("BUILDX_SHA256", ("tools", "buildx", "sha256", "linux-amd64")),
+    ("COSIGN_VERSION", ("tools", "cosign", "version")),
+    ("COSIGN_SHA256", ("tools", "cosign", "sha256", "linux-amd64")),
+    ("HELM_VERSION", ("tools", "helm", "version")),
+    ("HELM_SHA256", ("tools", "helm", "sha256", "linux-amd64")),
     ("BUILDKIT_IMAGE", ("build_images", "buildkit")),
     ("SYFT_SCANNER_IMAGE", ("build_images", "buildkit-syft-scanner")),
     ("REGISTRY_IMAGE", ("build_images", "registry")),
+)
+_PUBLIC_KEY_PEM = re.compile(
+    r"-----BEGIN PUBLIC KEY-----\n([A-Za-z0-9+/=]{1,76}\n)+-----END PUBLIC KEY-----\n?",
+    re.ASCII,
 )
 _SCHEMA_ADDON = {"chart": dict, "released": None, "adopted": None, "images": list}
 _SCHEMA_CHART = {"name": str, "source": str, "version": None}
@@ -1104,6 +1113,44 @@ def pin_drift_findings(pins: Path, root: Path) -> list[Finding]:
     ]
 
 
+def _public_key_problem(text: str, declared: str) -> str | None:
+    if "PRIVATE KEY" in text:
+        return "the public key file contains private key material"
+    if not _PUBLIC_KEY_PEM.fullmatch(text):
+        return "the public key file is not exactly one PEM public key"
+    if declared.strip() != text.strip():
+        return "env key COSIGN_PUBLIC_KEY differs from the public key file"
+    return None
+
+
+def signing_key_findings(root: Path) -> list[Finding]:
+    """PV015: the signing public key file and the workflow copy must agree."""
+    env, problem = _workflow_env(root / PUBLISH_WORKFLOW_PATH)
+    if problem:
+        return []
+    declared = env.get("COSIGN_PUBLIC_KEY")
+    declared = declared if isinstance(declared, str) else ""
+    key_file = root / SIGNING_PUBLIC_KEY_PATH
+    if not key_file.is_file():
+        if not declared.strip():
+            return []
+        message = (
+            f"env key COSIGN_PUBLIC_KEY is set but {SIGNING_PUBLIC_KEY_PATH} is missing"
+        )
+        return [
+            Finding("PV015", PUBLISH_WORKFLOW_PATH, "env.COSIGN_PUBLIC_KEY", message)
+        ]
+    text = _read_bounded(key_file).decode("utf-8", errors="replace")
+    message = _public_key_problem(text, declared)
+    if message is None:
+        return []
+    return [Finding("PV015", SIGNING_PUBLIC_KEY_PATH, "", message)]
+
+
+def _real_pin_findings(pins: Path, root: Path) -> list[Finding]:
+    return pin_drift_findings(pins, root) + signing_key_findings(root)
+
+
 def _is_real_pins(pins: Path, root: Path) -> bool:
     return pins.resolve() == (root / PINS_PATH).resolve()
 
@@ -1627,7 +1674,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
         renovate_config=args.renovate_config,
     )
     if not args.fixture_mode and _is_real_pins(pins, root):
-        findings.extend(pin_drift_findings(pins, root))
+        findings.extend(_real_pin_findings(pins, root))
     return _emit(findings)
 
 
@@ -1713,7 +1760,7 @@ def _ci_checks(root: Path, base: Path | None, deps: Deps, report: Report) -> Non
             renovate_config=str(root / RENOVATE_CONFIG_PATH),
             label=PINS_PATH,
         )
-        + pin_drift_findings(real, root),
+        + _real_pin_findings(real, root),
     )
     report.add(
         "check-fixture",

@@ -151,6 +151,37 @@ fixture sizes; the first large service is the real test (docs limitation).
 If any fact fails without a fallback, the implementer stops and records it in this
 file before changing the design.
 
+## Local smoke (T0, 2026-12-20)
+
+Run on the maintainer host with the pinned cosign 3.1.6 (sha256 verified against the
+pin), helm 3.22.1 and syft 1.57.2 (sha256 verified), a disposable
+`registry:3.0.0` on `127.0.0.1:5055`, the S6.1 `ok` fixture built multi-arch with
+`--attest type=provenance,mode=max,version=v1` on BuildKit v0.35.1, and ephemeral key
+pairs with random passwords. Everything (containers, builder, keys, files) was
+removed afterwards. After the workflow was written, its extracted step scripts were
+also run end to end in the same way on `localhost:5000` with the local target and an
+ephemeral key (no keyless): resolve, key requirement, prepare, package, build,
+verify, syft export, sign and attest, verify, chart push, chart sign and verify, all
+exit 0.
+
+| # | Result | Evidence |
+| --- | --- | --- |
+| F1 | Confirmed | `cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY` on the index signed the index and both platform manifests (four `Signing artifact` rounds, including the attestation manifests); exit 0. |
+| F2 | Confirmed | `cosign verify --key` exit 0 on the index and on both platform digests; `--offline=true` exit 0 ("Existence of the claims in the transparency log was verified offline"). cosign 3.1.6 prints that `--offline` is deprecated but honours it. |
+| F3 | Confirmed | Two `attest` calls per type (`spdxjson`, `slsaprovenance1`) on the index; `verify-attestation` printed two envelopes per type, `predicateType` `https://spdx.dev/Document` and `https://slsa.dev/provenance/v1`, subject sha256 = index digest. |
+| F4 | Confirmed with another text | A decoy public key exits 1 with `no matching attestations: failed to verify log inclusion: transparency log certificate does not match`, not "no matching signatures". The workflow matches `no matching (signatures\|attestations)`; a network error does not contain either. |
+| F5 | Confirmed | `helm push --plain-http` printed `Pushed: localhost:5055/vilnacrm-org/charts/bootstrap-infrastructure:0.1.0` and `Digest: sha256:<64 hex>`; cosign signed and verified `charts/bootstrap-infrastructure@<digest>`. |
+| F6 | Confirmed | No HTTP flag was needed for cosign on `localhost:<port>`; the workflow has none. |
+| F7 | Confirmed, with one limit | BuildKit v0.35.1 accepts `version=v1`; each platform predicate has a non-empty `buildDefinition.buildType` (`https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md`); `imagetools inspect --format '{{json .Provenance}}'` returns it under `.["linux/<arch>"].SLSA`; `cosign attest --type slsaprovenance1` accepts it. The limit: `cosign attest` stores the typed SLSA v1 predicate, so the decoded predicate keeps `buildDefinition` byte-equal (after `jq -S -c`) but drops BuildKit's extra `runDetails` fields (`runDetails.builder.id`, `runDetails.metadata.buildkit_*`). The workflow therefore compares `.buildDefinition` for provenance and the whole predicate for SPDX (the SPDX sets are fully equal). Plan deviation, recorded in run-summary.md. |
+| F8 | Confirmed | The two per-platform SPDX files differ and the two provenance `buildDefinition` objects differ after `jq -S -c` (the whole provenance predicates also differ). |
+| F9 | Deferred to the first PR CI run | Keyless cannot run locally. The string `expected GitHub Workflow Repository not found in certificate` exists in the cosign 3.1.6 binary; the workflow accepts it or `no matching (signatures\|attestations)` and fails on anything else. Confirm the exact keyless error, the keyless identity (`job_workflow_ref` of the called workflow) and the four extension values in CI. |
+| F10 | Confirmed | `helm push` writes `Pushed:` and `Digest:` to stderr and nothing to stdout, so the workflow captures `2>&1` before the regex. |
+
+Sizes of the fixture attestations (Rekor limit note): SPDX document about 235 KB per
+platform (235 410 and 235 413 bytes), SLSA v1 provenance about 7.6 KB per platform.
+Both were accepted when signing with a key (key signatures are logged in the public
+Rekor log, so the local smoke wrote entries for throwaway keys and a fixture digest).
+
 ## Rejected options
 
 - Keyless only (ADR-25), or key only.
