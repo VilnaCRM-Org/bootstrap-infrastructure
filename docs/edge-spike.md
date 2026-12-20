@@ -25,7 +25,7 @@ given run); this page does not claim any verified outcome.
 
 | ID | Blocking | What is checked | Informs |
 | --- | --- | --- | --- |
-| H1 | harness | One command creates, installs, runs and always deletes the `edge-spike` cluster; the Traefik chart sha256 and the pod image digest are checked | all |
+| H1 | harness | One command creates, installs, runs and always deletes the `edge-spike` cluster; the Traefik chart sha256 and the pod image digest are checked; the `http`, `https` and `tls-passthrough` listeners must each be `Accepted` | all |
 | H2 | yes | Argo Rollouts drives HTTPRoute weights 25/50/100 within a 3-sigma tolerance (25 and 50 bands do not overlap); abort at 50 leaves only stable answers | S26.5, S19.6 |
 | H3 | yes | The backend reads the real client address directly from `CF-Connecting-IP`, sent unchanged by the tunnel stand-in | S3.1, S16.5 |
 | H4 | yes | Forged `X-Real-IP`, `X-Forwarded-For`, `Forwarded` and their alias spellings (`X_Real_IP`, ...) never reach the backend as trusted values | S3.1, S16.5 |
@@ -126,7 +126,7 @@ make edge-spike-report   # recompute the verdict of a saved report
 `UV_PROJECT_ENVIRONMENT`), not in Compose, because it needs the host Docker
 socket. It passes `--commit-sha` from `EDGE_SPIKE_COMMIT_SHA` or, when that is
 unset, from `git rev-parse HEAD`, and the report records whether the worktree
-was dirty (`git status --porcelain`). The report goes to `.artifacts/edge-spike` (override with
+was dirty (`git status --porcelain` limited to the harness paths). The report goes to `.artifacts/edge-spike` (override with
 `EDGE_SPIKE_REPORT_DIR`). Use `uv run python scripts/k8s_edge_spike.py run
 --replace` to replace a leftover `edge-spike` cluster; other clusters are never
 touched.

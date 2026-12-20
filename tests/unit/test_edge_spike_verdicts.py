@@ -65,6 +65,7 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     forged_leaks,
     forged_markers,
     is_single_ip,
+    rejected,
     shape_problems,
     switch_result,
     tolerance,
@@ -572,7 +573,9 @@ def test_switch_results_h10():
     assert switch_result("s", False, []).status == UNSUPPORTED
     assert switch_result("s", True, []).status == INCONCLUSIVE
     assert switch_result("s", True, [OK, TLS_ERROR]).status == PASS
-    assert switch_result("s", True, [OK, REFUSED]).status == FAIL
+    not_all_answered = switch_result("s", True, [OK, REFUSED])
+    assert not_all_answered.status == INCONCLUSIVE
+    assert not_all_answered.detail == "node probe did not answer: HTTP 200, refused"
     handshake = switch_result("s", True, [OK, HANDSHAKE])
     assert handshake.detail == "HTTP 200, TLS handshake ok"
     assert "None" not in handshake.detail
@@ -673,6 +676,23 @@ def test_passthrough_unknown_sni_with_non_backend_certificate_is_a_finding():
     assert "other-org" in cases[1].detail
 
 
+@pytest.mark.parametrize(
+    ("unmatched", "status"),
+    [
+        (Outcome("error", detail="exit 1"), INCONCLUSIVE),
+        (Outcome("error", detail="exit 56"), PASS),
+        (REFUSED, PASS),
+    ],
+)
+def test_passthrough_unknown_sni_error_kinds(unmatched, status):
+    cases = evaluate_passthrough(OK, "org", "org", unmatched)
+    assert cases[1].status == status
+    if status == INCONCLUSIVE:
+        assert (
+            cases[1].detail == f"probe error, not a rejection: {unmatched.describe()}"
+        )
+
+
 def proxy(seen, plain, raw=OK, head="HTTP/1.1 200 OK", untrusted=None):
     observation = ProxyObservation(raw, head, seen)
     return evaluate_proxy_protocol(True, observation, "203.0.113.77", plain, untrusted)
@@ -680,11 +700,11 @@ def proxy(seen, plain, raw=OK, head="HTTP/1.1 200 OK", untrusted=None):
 
 def test_proxy_protocol_h7a_and_upstream_h7b():
     statuses = lambda cases: [case.status for case in cases]  # noqa: E731
-    rejected = ProxyObservation(ERROR, "", None)
+    policy_rejected = ProxyObservation(ERROR, "", None)
     assert statuses(
-        evaluate_proxy_protocol(False, rejected, "203.0.113.77", ERROR)
+        evaluate_proxy_protocol(False, policy_rejected, "203.0.113.77", ERROR)
     ) == [UNSUPPORTED]
-    accepted = proxy("203.0.113.77:40000", ERROR)
+    accepted = proxy("203.0.113.77:40000", REFUSED)
     assert statuses(accepted) == [PASS, PASS]
     assert accepted[0].detail == (
         "backend saw 203.0.113.77:40000; raw HTTP 200, first bytes 'HTTP/1.1 200 OK'"
@@ -695,6 +715,21 @@ def test_proxy_protocol_h7a_and_upstream_h7b():
     assert answered[1].findings == (FINDING_NO_STRICT_PROXY,)
     assert upstream_proxy_result(["tunnel", "tls"]).status == NOT_APPLICABLE
     assert upstream_proxy_result(["proxyProtocol"]).status == INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    ("plain", "status"),
+    [
+        (Outcome("error", detail="exit 1"), INCONCLUSIVE),
+        (Outcome("error", detail="exit 56"), PASS),
+        (REFUSED, PASS),
+    ],
+)
+def test_strict_without_header_error_kinds(plain, status):
+    cases = proxy("203.0.113.77:40000", plain)
+    assert cases[1].status == status
+    if status == INCONCLUSIVE:
+        assert cases[1].detail == f"probe error, not a rejection: {plain.describe()}"
 
 
 def test_proxy_protocol_appends_the_untrusted_case_when_given():
@@ -747,6 +782,17 @@ def test_outcome_describe():
     assert HANDSHAKE.describe() == "TLS handshake ok"
     assert TIMEOUT.describe() == "timeout: exit 28"
     assert REFUSED.describe() == "refused"
+
+
+def test_rejected_helper():
+    assert rejected(REFUSED)
+    assert rejected(TIMEOUT)
+    assert rejected(TLS_ERROR)
+    assert rejected(Outcome("error", detail="exit 52"))
+    assert rejected(Outcome("error", detail="exit 56"))
+    assert not rejected(Outcome("error", detail="exit 1"))
+    assert not rejected(ERROR)
+    assert not rejected(OK)
 
 
 # aggregation and verdict precedence

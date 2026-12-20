@@ -38,6 +38,7 @@ H7B_REASON = (
 )
 BLOCKED_KINDS = frozenset({"timeout", "refused"})
 ANSWER_KINDS = frozenset({"ok", "tls_error"})
+REJECTED_ERROR_DETAILS = frozenset({"exit 52", "exit 56"})
 
 Headers = Mapping[str, Sequence[str]]
 
@@ -65,6 +66,19 @@ class Outcome:
         if self.kind == "ok":
             return "TLS handshake ok" if self.status is None else f"HTTP {self.status}"
         return f"{self.kind}{': ' + self.detail if self.detail else ''}"
+
+
+def rejected(outcome: Outcome) -> bool:
+    """True when a probe outcome is a rejection, not an inconclusive error.
+
+    ``refused``, ``timeout`` and ``tls_error`` are rejections outright; an
+    ``error`` only counts when curl's exit code names a connection reset (52)
+    or an empty reply (56), the two shapes a trusted-source rejection takes
+    over a plain connection.
+    """
+    if outcome.kind in {"refused", "timeout", "tls_error"}:
+        return True
+    return outcome.kind == "error" and outcome.detail in REJECTED_ERROR_DETAILS
 
 
 @dataclass(frozen=True)
@@ -555,7 +569,9 @@ def switch_result(
     probes: Sequence[Outcome],
     problems: Sequence[str] = (),
 ) -> CaseResult:
-    """H10 client switch: UNSUPPORTED when rejected, else PASS when answered."""
+    """H10 client switch: UNSUPPORTED when the configuration was rejected,
+    PASS only when every probe answered; a probe that did not answer is
+    INCONCLUSIVE, not FAIL."""
     if not applied:
         return CaseResult(name, UNSUPPORTED, "configuration rejected")
     if problems:
@@ -563,8 +579,10 @@ def switch_result(
         return CaseResult(name, INCONCLUSIVE, detail)
     if not probes:
         return CaseResult(name, INCONCLUSIVE, "no probe ran")
-    status = PASS if all(probe.kind in ANSWER_KINDS for probe in probes) else FAIL
-    return CaseResult(name, status, _describe_all(probes))
+    if all(probe.kind in ANSWER_KINDS for probe in probes):
+        return CaseResult(name, PASS, _describe_all(probes))
+    detail = f"node probe did not answer: {_describe_all(probes)}"
+    return CaseResult(name, INCONCLUSIVE, detail)
 
 
 def evaluate_restart(
@@ -661,6 +679,8 @@ def evaluate_passthrough(
     An unknown SNI answered with some other, non-backend certificate is a
     FINDING, not a FAIL: Traefik chose to answer, but not with the backend's
     identity. Only the backend certificate itself on unknown SNI is a FAIL.
+    A probe error that is not a rejection (for example a failed kubectl
+    exec) cannot prove the SNI was refused, so it is INCONCLUSIVE.
     """
     if matched.kind != "ok":
         first = CaseResult("matching SNI", FAIL, matched.describe())
@@ -670,8 +690,11 @@ def evaluate_passthrough(
         )
     else:
         first = CaseResult("matching SNI", PASS, f"backend certificate {matched_org}")
-    if unmatched.kind != "ok":
+    if rejected(unmatched):
         second = CaseResult("unknown SNI", PASS, unmatched.describe())
+    elif unmatched.kind != "ok":
+        detail = f"probe error, not a rejection: {unmatched.describe()}"
+        second = CaseResult("unknown SNI", INCONCLUSIVE, detail)
     elif unmatched_org != expected_org:
         detail = (
             f"certificate organisation {unmatched_org!r}; {FINDING_UNKNOWN_SNI_CERT}"
@@ -704,7 +727,10 @@ def evaluate_proxy_protocol(
     Traefik's PROXY policy for a trusted source is always optional (``USE``),
     a plain request from the stand-in is expected to be answered; that is
     recorded as a finding, not a failure, because there is no strict mode to
-    enable. ``untrusted`` (when given) is appended as its own case.
+    enable. A rejected plain request (refused, timeout, tls_error, or a
+    curl exit naming a connection reset/empty reply) is the PASS case; any
+    other probe error cannot prove a rejection and is INCONCLUSIVE.
+    ``untrusted`` (when given) is appended as its own case.
     """
     if not applied:
         return [CaseResult("proxy v2 accept", UNSUPPORTED, "policy rejected")]
@@ -725,8 +751,11 @@ def evaluate_proxy_protocol(
             plain.describe(),
             (FINDING_NO_STRICT_PROXY,),
         )
-    else:
+    elif rejected(plain):
         strict = CaseResult("strict without header", PASS, plain.describe())
+    else:
+        detail = f"probe error, not a rejection: {plain.describe()}"
+        strict = CaseResult("strict without header", INCONCLUSIVE, detail)
     cases = [accept, strict]
     if untrusted is not None:
         cases.append(untrusted)

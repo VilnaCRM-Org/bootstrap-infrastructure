@@ -105,8 +105,7 @@ All pins are in `versions.json`. S4.1 files (`platform/`,
 The sha256 values come from read-only release metadata: GitHub release asset
 digests, the published `kubectl.sha256` and `helm-*.tar.gz.sha256sum` files,
 the Traefik chart repository `index.yaml` and the `traefik` image registry
-manifest. kubectl v1.38 is outside the documented one-minor skew to the k3s
-v1.32 server; the harness only uses long-stable verbs, and the report
+manifest. kubectl v1.32.13 matches the k3s v1.32 server; the harness only uses long-stable verbs, and the report
 records the client version. To set `gateway_api.channel` to `experimental`,
 use the separately pinned experimental URL and sha256.
 
@@ -262,8 +261,9 @@ them as flaky failures:
 
 - **Stale image digest (H1)**: the second failing run (CI run 50562168611 at
   commit e49e490) read a Traefik pod `imageID` that did not yet carry the
-  pinned digest. `check_edge_image_digest` now fails H1 closed with the named
-  finding `image digest differs from pin` instead of passing silently.
+  pinned digest. `check_edge_image_digest` failed H1 with the named finding
+  `image digest differs from pin`; the fix re-pinned the current digest and
+  enforces it in the chart tag (`tag@digest`), so the pod pulls the pinned image.
 - **Data plane lag at the weight 100 step (H2, H6)**: the HTTPRoute object
   already read canary weight 100, but Traefik's data plane answered a couple
   of requests from stable before catching up (`weight 100: FAIL (v2=198 of
