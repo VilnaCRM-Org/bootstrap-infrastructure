@@ -94,13 +94,29 @@ The checker renders each tenant as Argo CD does: `helm template tenancy-<name>
 platform/tenancy --namespace <name> --kube-version <pinned k3s version>`, with
 the version taken from `tools.k3d.node_image.tag` in `platform/versions.yaml`
 (`v1.34.13-k3s1` gives `1.34.13`). Templates must not depend on anything that
-differs between that render and the controller's, so TN002 scans every file
-under `platform/tenancy/templates/` and rejects `.Capabilities`,
-`.Release.Namespace`, `.Release.IsInstall`, `.Release.IsUpgrade` (and any
-`.Release` field except `.Release.Name`), `.Files`, `lookup`, `now`, `rand*`,
-`uuidv4`, `getHostByName` and `gen*` inside template actions. In the e2e, each
-`tenancy-<name>` Application's `status.resources` (kind, namespace, name) must
-equal the objects the chart contract expects.
+differs between that render and the controller's, so TN002 is an allow-list
+over every file under `platform/tenancy/templates/`. An action may use
+`.Values`, `.Release.Name`, variables declared in the same file, a bare `.` only
+as a `range`/`with` operand or emitted value, and a fixed function set
+(`include`, `quote`, `nindent`, `indent`, `index` on values, `default`, `eq`,
+`ne`, `and`, `or`, `not`, `printf`, `list`, `dict`, `hasKey`, `empty`,
+`trimSuffix`). Everything else fails: `index $ "Capabilities"`, `dig`, `get`,
+`pluck`, `tpl`, `lookup`, `required`, `date`, `now`, `rand*`, `.Capabilities`,
+`.Files`, `.Template` and any `.Release` field but `.Release.Name`. String
+literals naming a root-context key also fail. The render also runs a second
+time with `--api-versions` for `argoproj.io/v1alpha1`, `bitnami.com/v1alpha1`,
+`monitoring.coreos.com/v1`, `kafka.strimzi.io/v1beta2`, `cert-manager.io/v1`,
+`gateway.networking.k8s.io/v1` and `policy/v1`; any difference between the two
+renders is TN002. A `platform/tenancy/charts/` directory or chart dependencies
+is TN002 as well. In the e2e, each `tenancy-<name>` Application's
+`status.resources` (group, kind, namespace, name) must equal the objects the
+chart contract expects, exactly the catalog `tenancy-<name>` Applications may
+use project `platform-tenancy`, and each live Namespace, NetworkPolicy,
+ResourceQuota and LimitRange must match the contracted labels or spec. The live
+comparison ignores server-defaulted extra spec keys and quantity spelling
+(`1000m` equals `1`), requires `ResourceQuota.spec.hard` to carry exactly the
+contracted resources, and requires the namespace label map to be equal apart
+from `kubernetes.io/metadata.name`.
 
 ## Projects
 
@@ -144,11 +160,16 @@ the removal of the catalog file and of the Application.
 ## Limits
 
 - The e2e writes `netpol.txt` with the tested source HEAD, its clean or dirty
-  state and the snapshot SHA on the first line; on kind the file holds the skip
-  line instead of probes.
+  state, the snapshot SHA and `cluster <k3d|kind>` on the first line; on kind
+  the file holds the skip line instead of probes. CI uploads only these
+  `netpol.txt` files (artifact `platform-tenancy-netpol-<cluster>`), always.
+- Every negative probe needs a positive control: `unpaired()` accepts any open
+  probe to the same target and port. For `gw-t:8081` that is the labelled route
+  pod, because `tenancy-open` cannot reach the default-deny gateway namespace.
 - The e2e also proves one more rejection: a service Application whose
-  `managedNamespaceMetadata` relabels its namespace (T33, the
-  `pod-security.kubernetes.io/enforce` label must stay `restricted`).
+  `managedNamespaceMetadata` relabels its namespace (T33). The Application
+  must be rejected (`:Namespace is not permitted`) and the full namespace label
+  map must stay the tenancy label map; a synced Application is an escalation.
 - Argo CD does not check destinations for cluster-scoped kinds, so
   `platform-tenancy` may create any Namespace name in Argo CD terms and the
   e2e has no live rejection case for it. The guard is that its only source is

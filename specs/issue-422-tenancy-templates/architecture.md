@@ -190,7 +190,7 @@ Each subprocess uses `sys.executable`. A unit test in `tests/unit/test_platform_
 
 `e2e --cluster {k3d,kind} --kubectl K --kubeconfig F --run-name N --git-url URL --artifacts DIR`:
 
-1. Waits for `tenancy-<name>` Applications Synced and Healthy (bounded) and checks T27 (identity selectors). Then T35: each Application's `status.resources` (group, kind, namespace, name) must equal the offline render of that tenant with the TN002 flags, and every Namespace owned by any Application in project `platform-tenancy` must be a catalog namespace (T22c, live part).
+1. Waits for `tenancy-<name>` Applications Synced and Healthy (bounded) and checks T27 (identity selectors). Then T35: each Application's `status.resources` (group, kind, namespace, name) must equal the offline render of that tenant with the TN002 flags, exactly the catalog `tenancy-<name>` set of Applications may use project `platform-tenancy`, and each live Namespace, NetworkPolicy, ResourceQuota and LimitRange must carry the contracted labels or spec (T22c, live part; server-defaulted extra spec keys and quantity spelling are ignored on purpose, `spec.hard` and the namespace label map must match exactly apart from `kubernetes.io/metadata.name`).
 2. Project cases (k3d and kind), from `tests/fixtures/platform/tenancy/apps/`, all with `syncPolicy.automated`:
 
    | Case | Application project → target | Expected message |
@@ -203,7 +203,7 @@ Each subprocess uses `sys.executable`. A unit test in `tests/unit/test_platform_
    | T21b | `probe-svc-test-kafka` → ConfigMap in `probe-svc-test` | "do not match any of the allowed destinations in project" |
    | T22a | `platform-tenancy` → Deployment in `probe-svc-test` | "resource apps:Deployment is not permitted in project" |
    | T22b | `platform-tenancy` → NetworkPolicy in `kube-system` | "do not match any of the allowed destinations in project" |
-   | T33 | `probe-svc-test` Application with `CreateNamespace=true` and `managedNamespaceMetadata` (PSA `privileged`) | rejected, and the namespace labels stay the tenancy labels (escalate if Argo CD applies it) |
+   | T33 | `probe-svc-test` Application with `CreateNamespace=true` and `managedNamespaceMetadata` (PSA `privileged`) | must reach state rejected (`:Namespace is not permitted`), and the full namespace label map stays the tenancy label map; a synced Application is an escalation and fails the run |
    | T23 | `probe-svc-test` → AppProject | "resource argoproj.io:AppProject is not permitted in project" |
    | T24 | `probe-svc-test` → ConfigMap `tenancy-fixture-ok`; `probe-svc-test-kafka` → Job (suspended), ConfigMap, SealedSecret in `kafka-test` | Synced (positive controls) |
 
@@ -242,7 +242,7 @@ On kind, step 4 is skipped with the printed reason (R14).
 | Risk | Mitigation |
 | --- | --- |
 | kube-router does not enforce some rule shape (for example `ipBlock.except`) | Spike proved `except`, selectors with ports and pod-to-node filtering on k3s 1.35; the first implementation run repeats it on the pinned 1.34 image |
-| A negative probe passes because the target is down, not because of policy | Every negative target has a positive control from `tenancy-open`; negatives run only after a positive from the same pod |
+| A negative probe passes because the target is down, not because of policy | Every negative target has a positive control: `unpaired()` accepts any open probe to the same target and port, from any pod, not only `tenancy-open`. For `gw-t:8081` the control is the labelled route pod in `probe-svc-test`, because the gateway namespace is default-deny; negatives run only after a positive from the same pod |
 | kube-router programs policies late (flaky positives) | Bounded retry for positives; negatives repeated three times after convergence |
 | Stand-in networks touch the CI host | Link-local stand-in lives only in the node netns; external stand-in uses TEST-NET-2 on a per-run `/28`; both labelled and removed on every exit path |
 | PSA `restricted` rejects the probe pods | Spike pods were admitted with UID 65534, `RuntimeDefault` seccomp, no privilege escalation, all capabilities dropped |
