@@ -340,7 +340,7 @@ def _stack_text(nodes: list[dict[str, Any]], product: str = "V91") -> str:
             "config": {
                 "contabo-clusters:region": "EU",
                 "contabo-clusters:productId": product,
-                "contabo-clusters:firewallSourceIpv4": ["192.0.2.10/32"],
+                "contabo-clusters:firewallAttach": False,
                 "contabo-clusters:nodes": nodes,
             }
         }
@@ -403,7 +403,17 @@ GOOD_PREVIEW = {
                 "protect": True,
                 "retainOnDelete": True,
                 "inputs": {
-                    "rules": [{"inbound": [{"src_cidr": [{"ipv4": ["192.0.2.1"]}]}]}]
+                    "rules": [
+                        {
+                            "inbound": [
+                                {
+                                    "protocol": "udp",
+                                    "dest_ports": ["51820"],
+                                    "src_cidr": [{"ipv4": ["8.8.8.8/32"]}],
+                                }
+                            ]
+                        }
+                    ]
                 },
             },
         },

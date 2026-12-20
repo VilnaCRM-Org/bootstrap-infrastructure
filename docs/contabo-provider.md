@@ -107,11 +107,67 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 
 | Id | Problem | Method | Status | Guard |
 | --- | --- | --- | --- | --- |
-| P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` rejects a missing or empty `src_cidr`, empty or invalid networks and `0.0.0.0/0` or `::/0` (no override exists), in the object and the block-list shape, on the committed stack config and on the preview JSON. `__main__.py` refuses an empty `firewallSourceIpv4`. |
+| P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` fails closed (S1.3): it rejects non-list or unknown `rules`, `inbound` and `src_cidr` values, a missing or empty port list, any protocol except `udp`, any port except `51820`, any source that is not a single IPv4 `/32` host (so also `0.0.0.0/0` and `::/0`, no override exists), and an empty `src_cidr`, on the preview JSON. On the committed stack file it requires `firewallAttach`, when present, to be a boolean and refuses the retired `firewallSourceIpv4` key. |
 | P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch, matching each node by durable instance id: the committed `importId`, else the `oldState.id` of its `same`, `update` or `refresh` Instance step in the preview, else its display name (a node not yet in state). For `up`, a node Pulumi already manages must resolve to a live server: a state id the Contabo API does not list, or a `same`, `update` or `refresh` step with no `oldState.id`, is refused, and so is a node with no live server, no state id and no `create` step in the preview, so the product check is never silently skipped. `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
 | P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
 | P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any Instance `create` while any live instance id is neither declared as an `importId` in a committed stack file nor already tracked in Pulumi state (the `oldState.id` of a `same`, `update` or `refresh` Instance step in the preview), naming the unaccounted id(s); and refuses any Instance `create` when the live account inventory plus the Instance creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
+
+## Network policy (S1.3, issue 384)
+
+The nodes form a WireGuard mesh `wg0` (`10.89.0.0/16`, address plan and k3s
+settings owned by S1.8). Two layers share one peer list, derived from the
+instance outputs of the same stack (`ip_configs[].v4s[].ip`), never from
+committed addresses.
+
+| Layer | Accepts inbound | From |
+| --- | --- | --- |
+| Contabo firewall (`main`) | UDP 51820 only | The public `/32` addresses of the main nodes |
+| Contabo firewall (`rehearsal`) | Nothing (no rule; a one-node cluster has no peers) | - |
+| Host `nftables` (`inet vilna_host`) | UDP 51820 | The public peer addresses |
+| Host `nftables` | TCP 6443, 2379, 2380, 10250 and UDP 8472 (VXLAN), only on `iifname "wg0"` | The peers' WireGuard addresses |
+
+No rule accepts SSH (22), HTTP (80), HTTPS (443) or any other port. All
+k3s, etcd, kubelet and pod traffic between nodes is inside WireGuard (R63).
+The host table also accepts loopback, established and related traffic, the
+pod and service networks, `cni0`, `flannel.1`, and the ICMP and ICMPv6
+messages needed for path MTU and neighbour discovery. Its `prerouting` chain
+drops new connections to local addresses that are not listed, which closes
+NodePorts, hostPorts and ServiceLB on the host layer while the Contabo
+firewall is detached. The table never runs `flush ruleset`, has its own unit
+`vilna-host-firewall.service` (`DefaultDependencies=no`, before
+`network-pre.target`, no `ExecStop`), and the distro `nftables.service` is
+masked because its default configuration starts with `flush ruleset`.
+
+Attaching: the firewall stays detached (`firewallAttach: false` in both stack
+files). Attaching is a reviewed one-line change that sets `firewallAttach: true`.
+Preconditions: the Cloudflare Access host tunnel (S38.3) works; a port scan and
+a packet capture are planned; and the Contabo firewall has been shown to be
+stateful (replies to outbound cloudflared, apt, DNS, NTP and ICMP path MTU must
+still pass). Until then the live check is tracked in the follow-up issue.
+Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
+layers; scrape through pods or add peer ports in a reviewed change.
+
+Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
+Contabo VNC console of the server.
+
+| Change | Effect on live servers | Lockout risk |
+| --- | --- | --- |
+| Firewall rules replaced | In-place update of a detached firewall | None |
+| `firewallAttach` stays false | No instance is filtered | None |
+| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
+| Future `firewallAttach: true` | Everything except UDP 51820 from peers is dropped | SSH from the internet stops; needs S38.3 or VNC |
+
+S1.8 consumes the policy through
+`scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
+maps every node of the stack to `publicIpv4`, `wireguardIp` and `publicKey`
+(non-secret). The private key is read only from
+`environ["CONTABO_WG_PRIVATE_KEY_<NODE>"]` (node upper-cased, `-` as `_`) and
+appears only in the content of `/etc/wireguard/wg0.conf` (mode 0600). The result
+lists the three files (`wg0.conf`, `/etc/vilna/host-firewall.nft`, the unit),
+the units to enable (`vilna-host-firewall`, `wg-quick@wg0`), the unit to mask
+(`nftables`) and the interface. A missing key, an address outside the plan, a
+duplicate address or a malformed public key raises `ValueError`.
 
 ## Wrapper-script fallback (decision, not code)
 
