@@ -1,0 +1,895 @@
+"""Unit tests for the cluster secrets helper (issues 385 and 390).
+
+Every ``gh`` call is a fake and every passphrase prompt is injected; nothing
+touches GitHub. Keys are generated in memory by the code under test.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import shutil
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+import cluster_secrets as cs  # noqa: E402
+
+REPO = cs.DEFAULT_REPO
+PASSPHRASE = "fake-escrow-passphrase-0001"
+# What contracts #794 reads (docs/k3s-node-bootstrap.md, reinstall-run job).
+BOOTSTRAP_794 = {
+    "K3S_CLUSTER_TOKEN",
+    "K3S_ETCD_S3_ACCESS_KEY_ID",
+    "K3S_ETCD_S3_SECRET_ACCESS_KEY",
+    "K3S_SEALING_CERT_PEM",
+    "K3S_SEALING_KEY_PEM",
+    "ARGOCD_GITHUB_APP_ID",
+    "ARGOCD_GITHUB_APP_INSTALLATION_ID",
+    "ARGOCD_GITHUB_APP_PRIVATE_KEY",
+    "CONTABO_WG_PRIVATE_KEY_MAIN_1",
+    "CONTABO_WG_PRIVATE_KEY_MAIN_2",
+    "CONTABO_WG_PRIVATE_KEY_MAIN_3",
+    "CONTABO_WG_PRIVATE_KEY_REHEARSAL_1",
+}
+ORG_NAMES = {
+    "CONTABO_CLIENT_ID",
+    "CONTABO_CLIENT_SECRET",
+    "CONTABO_API_USER",
+    "CONTABO_API_PASSWORD",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "PULUMI_CONFIG_PASSPHRASE",
+}
+TEST_WG = "CONTABO_WG_PRIVATE_KEY_REHEARSAL_1"
+PROD_WG = [f"CONTABO_WG_PRIVATE_KEY_MAIN_{i}" for i in (1, 2, 3)]
+PROTECTED = {
+    "protection_rules": [{"type": "required_reviewers", "reviewers": [{"id": 1}]}],
+    "deployment_branch_policy": {"protected_branches": True},
+}
+
+
+@pytest.fixture(autouse=True)
+def small_rsa(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use 2048-bit keys so the suite stays fast; one test checks 4096."""
+    monkeypatch.setattr(cs, "RSA_BITS", 2048)
+
+
+class FakeGh:
+    """Fake ``subprocess.run`` for ``gh``; records argv and stdin of each call."""
+
+    def __init__(self) -> None:
+        """Start with empty GitHub state."""
+        self.env_secrets: dict[str, set[str]] = {
+            "contabo-test": set(),
+            "contabo-prod": set(),
+        }
+        self.repo_secrets: set[str] = set()
+        self.org_secrets: set[str] = set()
+        self.meta: dict[str, dict[str, Any]] = {
+            "contabo-test": PROTECTED,
+            "contabo-prod": PROTECTED,
+        }
+        self.branches: list[str] = ["main"]
+        self.calls: list[list[str]] = []
+        self.sets: list[tuple[str, str, str]] = []
+        self.fail_set_at: int | None = None
+        self.fail_api = False
+        self.raw_api: str | None = None
+        self.before_set: Any = None
+
+    def __call__(self, argv: list[str], **kwargs: Any) -> Any:
+        """Answer one gh call."""
+        assert kwargs["shell"] is False and kwargs["check"] is False
+        self.calls.append(list(argv))
+        if argv[:3] == ["gh", "secret", "set"]:
+            return self._set(argv, kwargs["input"])
+        assert argv[:2] == ["gh", "api"] and kwargs["input"] is None
+        if self.fail_api:
+            return _done(4, "", "boom")
+        return _done(0, self._api(argv))
+
+    def _set(self, argv: list[str], value: str) -> Any:
+        if self.before_set is not None:
+            self.before_set()
+        if self.fail_set_at is not None and len(self.sets) == self.fail_set_at:
+            return _done(1, "", "denied")
+        env = argv[argv.index("--env") + 1]
+        assert argv[argv.index("--repo") + 1] == REPO
+        self.sets.append((env, argv[3], value))
+        self.env_secrets[env].add(argv[3])
+        return _done(0)
+
+    def _api(self, argv: list[str]) -> str:
+        path = argv[2]
+        if self.raw_api is not None:
+            return self.raw_api
+        if path.endswith("/deployment-branch-policies"):
+            return "\n".join(self.branches)
+        if path.endswith("/actions/secrets"):
+            return "\n".join(sorted(self.repo_secrets))
+        if path.endswith("/actions/organization-secrets"):
+            return "\n".join(sorted(self.org_secrets))
+        env = path.split("/environments/")[1].split("/")[0]
+        if path.endswith("/secrets"):
+            return "\n".join(sorted(self.env_secrets[env]))
+        return json.dumps(self.meta[env])
+
+
+def _done(code: int, out: str = "", err: str = "") -> Any:
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+@pytest.fixture
+def gh() -> FakeGh:
+    """A fresh fake GitHub."""
+    return FakeGh()
+
+
+@pytest.fixture
+def clusters(tmp_path: Path) -> Path:
+    """A clusters dir with the real contract and minimal stack files."""
+    directory = tmp_path / "clusters"
+    directory.mkdir()
+    shutil.copy(cs.CLUSTERS_DIR / cs.CONTRACT_NAME, directory / cs.CONTRACT_NAME)
+    for stack, nodes in (
+        ("main", ["main-1", "main-2", "main-3"]),
+        ("rehearsal", ["rehearsal-1"]),
+    ):
+        config = {cs.NODES_KEY: [{"name": n, "importId": "1"} for n in nodes]}
+        text = yaml.safe_dump({"config": config})
+        (directory / f"Pulumi.{stack}.yaml").write_text(text, encoding="utf-8")
+    return directory
+
+
+@pytest.fixture
+def escrow(tmp_path: Path) -> Path:
+    """An escrow directory outside the repository."""
+    directory = tmp_path / "escrow"
+    directory.mkdir()
+    return directory
+
+
+def run(
+    argv: list[str],
+    gh: FakeGh,
+    clusters: Path,
+    answers: list[str] | None = None,
+) -> int:
+    """Run main with fakes; ``answers`` feeds the passphrase prompts."""
+    queue = list(answers if answers is not None else [PASSPHRASE, PASSPHRASE])
+    return cs.main(
+        argv, runner=gh, prompt=lambda _: queue.pop(0), clusters_dir=clusters
+    )
+
+
+def generate(
+    gh: FakeGh, clusters: Path, escrow: Path, env: str = "test", *extra: str
+) -> int:
+    """Run ``generate`` for one environment."""
+    argv = ["generate", "--environment", env, "--escrow-dir", str(escrow), *extra]
+    return run(argv, gh, clusters)
+
+
+def write_stack_fingerprint(clusters: Path, stack: str, value: object) -> None:
+    """Commit a sealing fingerprint into a stack file of the fixture."""
+    path = clusters / f"Pulumi.{stack}.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["config"][cs.FINGERPRINT_KEY] = value
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def make_pair(escrow: Path, env: str = "test") -> tuple[Path, Path, str]:
+    """Write one escrow pair directly; return key path, cert path, fingerprint."""
+    key, cert = cs.new_sealing()
+    digest = cs.fingerprint(cert)
+    paths = cs.escrow_paths(escrow, env, digest)
+    cs.write_escrow(paths, key, cert, PASSPHRASE)
+    return paths[0], paths[1], digest
+
+
+# ------------------------------------------------------------ AC-1 contract
+
+
+def test_contract_equals_the_names_794_reads_and_the_organization_names() -> None:
+    """AC-1: environment names are exactly what #794 reads; org names are listed."""
+    contract = cs.load_contract()
+    assert cs.bootstrap_names(contract) == BOOTSTRAP_794
+    assert cs.env_names(contract, "test") == (BOOTSTRAP_794 - set(PROD_WG))
+    assert cs.env_names(contract, "prod") == (BOOTSTRAP_794 - {TEST_WG})
+    org = {r["name"] for r in contract["secrets"] if r["scope"] == "organization"}
+    assert org == ORG_NAMES
+    for row in contract["secrets"]:
+        assert {"consumer", "rotation"} <= set(row)
+        assert (row["scope"] == "organization") == (row["environments"] == [])
+        assert (row["source"] == "state-backend") == (row["name"] in ORG_NAMES)
+
+
+def test_contract_wireguard_names_follow_the_real_stack_files() -> None:
+    """Each stack's node names map to the WireGuard names of its environment."""
+    contract = cs.load_contract()
+    for env, expected in (("prod", PROD_WG), ("test", [TEST_WG])):
+        config = cs.stack_config(cs.CLUSTERS_DIR, contract, env)
+        assert [cs.wg_name(n) for n in cs.node_names(config)] == expected
+    assert contract["environments"]["test"]["github_environment"] == "contabo-test"
+    assert contract["environments"]["prod"]["stack_file"] == "Pulumi.main.yaml"
+
+
+def test_contract_rejects_an_invalid_row(clusters: Path) -> None:
+    """A row with an unknown source is refused with exit code 2."""
+    path = clusters / cs.CONTRACT_NAME
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["secrets"][0]["source"] = "pasted"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(cs.UsageError, match="invalid scope/source"):
+        cs.load_contract(clusters)
+
+
+def test_stack_fingerprint_treats_placeholders_as_not_committed() -> None:
+    """Missing, placeholder and non-string values are all 'not committed'."""
+    assert cs.stack_fingerprint({}) is None
+    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: "REPLACE_WITH_X"}) is None
+    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: 7}) is None
+    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: "ab"}) == "ab"
+
+
+# ------------------------------------------------------------- generate
+
+
+def _env_files(escrow: Path) -> list[Path]:
+    return sorted(escrow.iterdir())
+
+
+def test_generate_stores_values_on_stdin_only_and_prints_public_data(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """AC-2, AC-3 and the sentinel: no private value leaves stdin or the escrow."""
+    seen: dict[str, bool] = {}
+    gh.before_set = lambda: seen.setdefault(
+        "escrow_first", len(_env_files(escrow)) == 2
+    )
+    assert generate(gh, clusters, escrow) == 0
+    out = capsys.readouterr()
+    assert seen == {"escrow_first": True}
+    names = [name for _, name, _ in gh.sets]
+    assert names == ["K3S_CLUSTER_TOKEN", TEST_WG, cs.SEALING_KEY, cs.SEALING_CERT]
+    assert {env for env, _, _ in gh.sets} == {"contabo-test"}
+    values = {name: value for _, name, value in gh.sets}
+    assert len(values["K3S_CLUSTER_TOKEN"]) == 64
+    for value in values.values():
+        assert all(value not in part for call in gh.calls for part in call)
+        assert value not in out.out and value not in out.err
+    private = base64.b64decode(values[TEST_WG], validate=True)
+    assert len(private) == 32
+    public = serialization.Encoding.Raw, serialization.PublicFormat.Raw
+    from cryptography.hazmat.primitives.asymmetric import x25519
+
+    expected = x25519.X25519PrivateKey.from_private_bytes(private).public_key()
+    expected_b64 = base64.b64encode(expected.public_bytes(*public)).decode()
+    assert f"      wireguardPublicKey: {expected_b64}" in out.out
+    assert base64.b64decode(expected_b64, validate=True) and len(expected_b64) == 44
+    cert = x509.load_pem_x509_certificate(values[cs.SEALING_CERT].encode())
+    digest = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+    assert f"{cs.FINGERPRINT_KEY}: {digest}" in out.out
+    assert values[cs.SEALING_KEY].startswith("-----BEGIN PRIVATE KEY-----")
+    assert "name: rehearsal-1" in out.out and "Set in contabo-test:" in out.out
+
+
+def test_generate_prod_uses_every_node_of_the_main_stack(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """Prod gets MAIN_1..3 keys and never the rehearsal key."""
+    assert generate(gh, clusters, escrow, "prod") == 0
+    names = {name for _, name, _ in gh.sets}
+    assert set(PROD_WG) <= names and TEST_WG not in names
+    assert {env for env, _, _ in gh.sets} == {"contabo-prod"}
+    values = [value for _, name, value in gh.sets if name in PROD_WG]
+    assert len(set(values)) == 3
+
+
+def test_escrow_is_encrypted_private_and_matches_the_certificate(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """AC-6: encrypted PKCS#8, mode 0600, and the pair verifies."""
+    assert generate(gh, clusters, escrow) == 0
+    cert_file, key_file = sorted(escrow.iterdir())
+    assert key_file.name.endswith(".key.pem") and cert_file.name.endswith(".crt.pem")
+    assert b"BEGIN ENCRYPTED PRIVATE KEY" in key_file.read_bytes()
+    for path in (key_file, cert_file):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    sealing = {name: value for _, name, value in gh.sets}
+    plain = sealing[cs.SEALING_KEY]
+    assert plain.encode() not in key_file.read_bytes()
+    digest = cs.open_escrow(key_file, cert_file, PASSPHRASE)
+    assert (
+        cs.fingerprint(
+            x509.load_pem_x509_certificate(sealing[cs.SEALING_CERT].encode())
+        )
+        == digest
+    )
+    with pytest.raises(cs.ClusterSecretsError, match="wrong passphrase"):
+        cs.open_escrow(key_file, cert_file, "another-passphrase-0002")
+
+
+def test_generate_refuses_existing_names_without_rotate(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-4: nothing is written or set when a name already exists."""
+    gh.env_secrets["contabo-test"] = {"K3S_CLUSTER_TOKEN"}
+    assert generate(gh, clusters, escrow) == 2
+    assert "K3S_CLUSTER_TOKEN" in capsys.readouterr().err
+    assert gh.sets == [] and _env_files(escrow) == []
+
+
+def test_rotate_replaces_only_the_named_item(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """Rotating the token leaves the other existing items untouched."""
+    gh.env_secrets["contabo-test"] = {
+        "K3S_CLUSTER_TOKEN",
+        TEST_WG,
+        cs.SEALING_KEY,
+        cs.SEALING_CERT,
+    }
+    assert generate(gh, clusters, escrow, "test", "--rotate", "K3S_CLUSTER_TOKEN") == 0
+    assert [name for _, name, _ in gh.sets] == ["K3S_CLUSTER_TOKEN"]
+    assert _env_files(escrow) == []
+
+
+def test_rotate_sealing_writes_new_escrow_and_sets_the_pair(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """The pseudo-item replaces both sealing names, key then certificate."""
+    gh.env_secrets["contabo-test"] = {cs.SEALING_KEY, cs.SEALING_CERT}
+    assert generate(gh, clusters, escrow, "test", "--rotate", "sealing") == 0
+    names = [name for _, name, _ in gh.sets]
+    assert names[-2:] == [cs.SEALING_KEY, cs.SEALING_CERT]
+    assert len(_env_files(escrow)) == 2
+
+
+@pytest.mark.parametrize("half", [cs.SEALING_KEY, cs.SEALING_CERT])
+def test_rotate_refuses_one_sealing_name_alone(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    half: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Either sealing name alone is refused with a hint."""
+    gh.env_secrets["contabo-test"] = {cs.SEALING_KEY, cs.SEALING_CERT}
+    assert generate(gh, clusters, escrow, "test", "--rotate", half) == 2
+    assert "--rotate sealing" in capsys.readouterr().err
+    assert gh.sets == []
+
+
+def test_rotate_refuses_an_unknown_item(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """A name outside the command's items is a usage error."""
+    assert generate(gh, clusters, escrow, "test", "--rotate", "NOPE") == 2
+
+
+@pytest.mark.parametrize("position", range(4))
+def test_set_failure_reports_names_and_stale_escrow(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    capsys: pytest.CaptureFixture[str],
+    position: int,
+) -> None:
+    """A failure at any set keeps escrow-first order and lists names and paths."""
+    seen: dict[str, bool] = {}
+    gh.before_set = lambda: seen.setdefault(
+        "escrow_first", len(_env_files(escrow)) == 2
+    )
+    gh.fail_set_at = position
+    assert generate(gh, clusters, escrow) == 1
+    err = capsys.readouterr().err
+    order = ["K3S_CLUSTER_TOKEN", TEST_WG, cs.SEALING_KEY, cs.SEALING_CERT]
+    assert seen == {"escrow_first": True}
+    assert f"set: {', '.join(order[:position]) or 'none'};" in err
+    assert f"not set: {', '.join(order[position:])};" in err
+    assert "STALE" in err and "sealing-test-" in err
+    assert "denied" not in err and "boom" not in err
+    for _, _, value in gh.sets:
+        assert value not in err
+
+
+def test_failure_report_calls_escrow_valid_when_both_sealing_names_are_set(
+    tmp_path: Path,
+) -> None:
+    """Both sealing names set: escrow is current; with no escrow there is no line."""
+    path = tmp_path / "k"
+    both = cs.failure_report([cs.SEALING_KEY, cs.SEALING_CERT], ["X"], [path])
+    assert f"escrow files valid: {path}" in both
+    assert "escrow" not in cs.failure_report([], ["X"], [])
+
+
+@pytest.mark.parametrize(
+    ("answers", "message"),
+    [
+        ([PASSPHRASE, "different-passphrase-1"], "differ"),
+        (["short", "short"], "at least"),
+    ],
+)
+def test_passphrase_must_match_and_be_long_enough(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    answers: list[str],
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A bad passphrase stops before any key exists or any secret is set."""
+    argv = ["generate", "--environment", "test", "--escrow-dir", str(escrow)]
+    assert run(argv, gh, clusters, answers) == 2
+    assert message in capsys.readouterr().err
+    assert gh.sets == [] and _env_files(escrow) == []
+
+
+def test_escrow_dir_must_exist_be_a_directory_and_sit_outside_the_repo(
+    tmp_path: Path,
+) -> None:
+    """Resolution is strict; the repository root and its children are refused."""
+    with pytest.raises(cs.UsageError, match="does not exist"):
+        cs.escrow_dir(str(tmp_path / "missing"))
+    plain = tmp_path / "file"
+    plain.write_text("x", encoding="utf-8")
+    with pytest.raises(cs.UsageError, match="not a directory"):
+        cs.escrow_dir(str(plain))
+    with pytest.raises(cs.UsageError, match="outside the repository"):
+        cs.escrow_dir(str(cs.REPO_ROOT))
+    with pytest.raises(cs.UsageError, match="outside the repository"):
+        cs.escrow_dir(str(cs.REPO_ROOT / "docs"))
+    link = tmp_path / "link"
+    link.symlink_to(cs.REPO_ROOT / "docs")
+    with pytest.raises(cs.UsageError, match="outside the repository"):
+        cs.escrow_dir(str(link))
+    assert cs.escrow_dir(str(tmp_path)) == tmp_path.resolve()
+
+
+def test_escrow_is_never_overwritten(
+    gh: FakeGh, clusters: Path, escrow: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing escrow file stops the run before any secret is set."""
+    fixed = (escrow / "k.pem", escrow / "c.pem")
+    monkeypatch.setattr(cs, "escrow_paths", lambda *_: fixed)
+    fixed[0].write_text("keep", encoding="utf-8")
+    assert generate(gh, clusters, escrow) == 1
+    assert fixed[0].read_text(encoding="utf-8") == "keep"
+    assert gh.sets == []
+
+
+def test_escrow_copy_that_does_not_match_is_refused(
+    gh: FakeGh, clusters: Path, escrow: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The re-read comparison fails closed before any set."""
+    monkeypatch.setattr(cs, "open_escrow", lambda *_: "0" * 64)
+    assert generate(gh, clusters, escrow) == 1
+    assert gh.sets == []
+
+
+def test_generate_refuses_stack_nodes_missing_from_the_contract(
+    gh: FakeGh, clusters: Path, escrow: Path
+) -> None:
+    """A node without a contract name (or no node) is a usage error."""
+    path = clusters / "Pulumi.rehearsal.yaml"
+    path.write_text(
+        yaml.safe_dump({"config": {cs.NODES_KEY: [{"name": "x-9"}]}}), encoding="utf-8"
+    )
+    assert generate(gh, clusters, escrow) == 2
+    path.write_text(yaml.safe_dump({"config": {}}), encoding="utf-8")
+    assert generate(gh, clusters, escrow) == 2
+
+
+def test_new_sealing_uses_rsa_4096_and_a_non_ca_ten_year_certificate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shipped constants match the Sealed Secrets default key."""
+    monkeypatch.undo()
+    assert cs.RSA_BITS == 4096
+    key, cert = cs.new_sealing()
+    assert isinstance(key, rsa.RSAPrivateKey) and key.key_size == 4096
+    basic = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
+    assert basic.ca is False
+    assert (cert.not_valid_after_utc - cert.not_valid_before_utc).days == 3650
+    assert "sealed-secret" in cert.subject.rfc4514_string()
+
+
+# ---------------------------------------------------------- verify-escrow
+
+
+def verify(
+    gh: FakeGh, clusters: Path, escrow: Path, answers: list[str] | None = None
+) -> int:
+    """Run verify-escrow for test."""
+    argv = ["verify-escrow", "--environment", "test", "--escrow-dir", str(escrow)]
+    return run(argv, gh, clusters, answers or [PASSPHRASE])
+
+
+def test_verify_escrow_matches_the_committed_fingerprint(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The fingerprint is printed and compared with the stack file."""
+    make_pair(escrow)
+    _, _, digest = make_pair(escrow)
+    write_stack_fingerprint(clusters, "rehearsal", digest)
+    assert verify(gh, clusters, escrow) == 0
+    out = capsys.readouterr().out
+    assert f"fingerprint {digest}" in out and "OK:" in out
+    assert gh.calls == []
+
+
+def test_verify_escrow_fails_when_nothing_is_committed(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A placeholder or absent fingerprint reports 'not yet committed'."""
+    make_pair(escrow)
+    assert verify(gh, clusters, escrow) == 1
+    assert "not yet committed" in capsys.readouterr().err
+    write_stack_fingerprint(clusters, "rehearsal", "REPLACE_WITH_SEALING_KEY_SHA256")
+    make_pair(escrow)
+    assert verify(gh, clusters, escrow) == 1
+
+
+def test_verify_escrow_fails_on_a_different_committed_fingerprint(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A committed fingerprint that matches no copy fails."""
+    make_pair(escrow)
+    write_stack_fingerprint(clusters, "rehearsal", "f" * 64)
+    assert verify(gh, clusters, escrow) == 1
+    assert "no escrow fingerprint matches" in capsys.readouterr().err
+
+
+def test_verify_escrow_detects_a_key_and_certificate_mismatch(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-6: a certificate of another key is detected."""
+    key_file, cert_file, _ = make_pair(escrow)
+    foreign = escrow.parent / "foreign"
+    foreign.mkdir()
+    cert_file.write_bytes(make_pair(foreign)[1].read_bytes())
+    assert verify(gh, clusters, escrow) == 1
+    assert "does not match its certificate" in capsys.readouterr().err
+
+
+def test_verify_escrow_errors(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No key, a wrong passphrase and a missing certificate all fail with exit 1."""
+    assert verify(gh, clusters, escrow) == 1
+    assert "no escrow key" in capsys.readouterr().err
+    key_file, cert_file, _ = make_pair(escrow)
+    assert verify(gh, clusters, escrow, ["wrong-passphrase-0000"]) == 1
+    cert_file.unlink()
+    assert verify(gh, clusters, escrow) == 1
+    assert key_file.exists()
+
+
+# ------------------------------------------------------------------ check
+
+
+def fill(gh: FakeGh) -> None:
+    """Give both environments their full contract set."""
+    contract = cs.load_contract()
+    for env, github in (("test", "contabo-test"), ("prod", "contabo-prod")):
+        gh.env_secrets[github] = cs.env_names(contract, env)
+
+
+def check(gh: FakeGh, clusters: Path, env: str = "all") -> int:
+    """Run check."""
+    return run(["check", "--environment", env], gh, clusters)
+
+
+def test_check_passes_on_a_full_set(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-5: a full, protected set passes and nothing is set."""
+    fill(gh)
+    gh.org_secrets = ORG_NAMES
+    assert check(gh, clusters) == 0
+    assert "OK test, prod" in capsys.readouterr().out
+    assert gh.sets == []
+    assert all(call[:2] == ["gh", "api"] for call in gh.calls)
+
+
+def test_check_reports_missing_foreign_and_collisions(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """AC-5: missing name, foreign WireGuard name, repository and org collisions."""
+    fill(gh)
+    gh.env_secrets["contabo-test"] -= {"K3S_CLUSTER_TOKEN"}
+    gh.env_secrets["contabo-test"] |= {PROD_WG[0], "CONTABO_WG_PRIVATE_KEY_EXTRA"}
+    gh.repo_secrets = {"K3S_CLUSTER_TOKEN", "UNRELATED"}
+    gh.org_secrets = ORG_NAMES | {TEST_WG}
+    assert check(gh, clusters, "test") == 1
+    out = capsys.readouterr().out
+    assert "contabo-test: missing K3S_CLUSTER_TOKEN" in out
+    assert f"foreign WireGuard name {PROD_WG[0]}" in out
+    assert "foreign WireGuard name CONTABO_WG_PRIVATE_KEY_EXTRA" in out
+    assert "repository secret uses bootstrap name K3S_CLUSTER_TOKEN" in out
+    assert f"organization secret uses bootstrap name {TEST_WG}" in out
+    assert "UNRELATED" not in out and "contabo-prod" not in out
+
+
+@pytest.mark.parametrize(
+    ("meta", "finding"),
+    [
+        ({}, "no required reviewer"),
+        ({"protection_rules": [{"type": "wait_timer"}]}, "no required reviewer"),
+        (
+            {"protection_rules": [{"type": "required_reviewers", "reviewers": []}]},
+            "no required reviewer",
+        ),
+        (
+            {"protection_rules": PROTECTED["protection_rules"]},
+            "no deployment branch policy",
+        ),
+        (
+            {**PROTECTED, "deployment_branch_policy": {"protected_branches": False}},
+            "no deployment branch policy",
+        ),
+    ],
+)
+def test_check_fails_on_an_unprotected_environment(
+    gh: FakeGh,
+    clusters: Path,
+    capsys: pytest.CaptureFixture[str],
+    meta: dict[str, Any],
+    finding: str,
+) -> None:
+    """Missing reviewers or branch policy fails the check."""
+    fill(gh)
+    gh.meta["contabo-test"] = meta
+    assert check(gh, clusters, "test") == 1
+    assert f"contabo-test: {finding}" in capsys.readouterr().out
+
+
+def test_check_custom_branch_policies_must_list_only_main(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Custom policies pass with main only; other or no branches fail."""
+    fill(gh)
+    custom = {
+        **PROTECTED,
+        "deployment_branch_policy": {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        },
+    }
+    gh.meta["contabo-test"] = custom
+    assert check(gh, clusters, "test") == 0
+    for branches in (["main", "dev"], []):
+        gh.branches = branches
+        assert check(gh, clusters, "test") == 1
+        assert "list only main" in capsys.readouterr().out
+
+
+def test_check_survives_only_names_and_reports_gh_failures(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A gh error is exit 1 with the exit code only; bad JSON shapes are refused."""
+    gh.fail_api = True
+    assert check(gh, clusters, "test") == 1
+    err = capsys.readouterr().err
+    assert "exit 4" in err and "boom" not in err
+    gh.fail_api = False
+    fill(gh)
+    gh.raw_api = "not json"
+    assert cs.Gh(gh, REPO).secret_names("x") == {"not json"}
+    with pytest.raises(cs.ClusterSecretsError, match="invalid JSON"):
+        cs.Gh(gh, REPO).meta("x")
+    gh.raw_api = "[]"
+    with pytest.raises(cs.ClusterSecretsError, match="unexpected shape"):
+        cs.Gh(gh, REPO).meta("x")
+
+
+def test_check_reads_documented_api_paths(gh: FakeGh, clusters: Path) -> None:
+    """Names come from the three documented list endpoints, paginated."""
+    fill(gh)
+    check(gh, clusters, "prod")
+    paths = {call[2] for call in gh.calls}
+    assert {
+        f"repos/{REPO}/environments/contabo-prod/secrets",
+        f"repos/{REPO}/actions/secrets",
+        f"repos/{REPO}/actions/organization-secrets",
+        f"repos/{REPO}/environments/contabo-prod",
+    } <= paths
+    listing = [
+        c for c in gh.calls if c[2].endswith("/environments/contabo-prod/secrets")
+    ][0]
+    assert listing[3:] == ["--paginate", "--jq", ".secrets[].name"]
+
+
+# ----------------------------------------------------------------- argocd
+
+
+def app_key_file(
+    tmp_path: Path, key: Any = None, password: bytes | None = None
+) -> Path:
+    """Write a throwaway PKCS#1 PEM key and return its path."""
+    key = key or rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    encryption = (
+        serialization.BestAvailableEncryption(password)
+        if password
+        else serialization.NoEncryption()
+    )
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+    )
+    path = tmp_path / "app.pem"
+    path.write_bytes(pem)
+    return path
+
+
+def argocd(gh: FakeGh, clusters: Path, key: Path, *extra: str, app: str = "123") -> int:
+    """Run argocd for test."""
+    argv = [
+        "argocd", "--environment", "test", "--app-id", app,
+        "--installation-id", "456", "--private-key-file", str(key), *extra,
+    ]  # fmt: skip
+    return run(argv, gh, clusters)
+
+
+def test_argocd_stores_three_values_on_stdin(
+    gh: FakeGh, clusters: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The three Argo CD secrets are set; the key never reaches argv or output."""
+    key = app_key_file(tmp_path)
+    assert argocd(gh, clusters, key) == 0
+    assert [(n, v) for _, n, v in gh.sets][:2] == [
+        ("ARGOCD_GITHUB_APP_ID", "123"),
+        ("ARGOCD_GITHUB_APP_INSTALLATION_ID", "456"),
+    ]
+    pem = gh.sets[2][2]
+    assert gh.sets[2][1] == "ARGOCD_GITHUB_APP_PRIVATE_KEY"
+    assert pem == key.read_text(encoding="ascii")
+    out = capsys.readouterr()
+    assert pem not in out.out + out.err
+    assert all(pem not in part for call in gh.calls for part in call)
+
+
+def test_argocd_guards_overwrite_and_accepts_rotate(
+    gh: FakeGh, clusters: Path, tmp_path: Path
+) -> None:
+    """Existing names need --rotate argocd; half-names and unknown items are refused."""
+    key = app_key_file(tmp_path)
+    gh.env_secrets["contabo-test"] = {"ARGOCD_GITHUB_APP_ID"}
+    assert argocd(gh, clusters, key) == 2
+    assert argocd(gh, clusters, key, "--rotate", "ARGOCD_GITHUB_APP_ID") == 2
+    assert gh.sets == []
+    assert argocd(gh, clusters, key, "--rotate", "argocd") == 0
+    assert len(gh.sets) == 3
+
+
+def test_argocd_set_failure_names_no_escrow(
+    gh: FakeGh, clusters: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A failed set lists names only and mentions no escrow."""
+    gh.fail_set_at = 1
+    assert argocd(gh, clusters, app_key_file(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "set: ARGOCD_GITHUB_APP_ID;" in err and "escrow" not in err
+
+
+@pytest.mark.parametrize("bad", ["12a", "", "١٢٣"])
+def test_argocd_ids_must_be_ascii_digits(
+    gh: FakeGh, clusters: Path, tmp_path: Path, bad: str
+) -> None:
+    """Non-digit ids are refused before anything is read or set."""
+    assert argocd(gh, clusters, app_key_file(tmp_path), app=bad) == 2
+    assert gh.calls == []
+
+
+def test_argocd_installation_id_must_be_digits(
+    gh: FakeGh, clusters: Path, tmp_path: Path
+) -> None:
+    """The installation id is validated like the app id."""
+    key = str(app_key_file(tmp_path))
+    argv = ["argocd", "--environment", "test", "--app-id", "1"]
+    argv += ["--installation-id", "x", "--private-key-file", key]
+    assert run(argv, gh, clusters) == 2
+
+
+def test_argocd_key_must_be_an_unencrypted_rsa_private_key(
+    gh: FakeGh, clusters: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Garbage, encrypted, non-RSA and missing key files are refused without echo."""
+    garbage = tmp_path / "garbage.pem"
+    garbage.write_text("SECRET-LOOKING-GARBAGE", encoding="ascii")
+    cases = [
+        garbage,
+        app_key_file(tmp_path, password=b"pw-for-the-test"),
+        app_key_file(tmp_path, ec.generate_private_key(ec.SECP256R1())),
+        tmp_path / "missing.pem",
+    ]
+    for path in cases:
+        assert argocd(gh, clusters, path) == 2
+    err = capsys.readouterr().err
+    assert "SECRET-LOOKING-GARBAGE" not in err and gh.calls == []
+
+
+# ------------------------------------------------------------ fingerprint
+
+
+def test_fingerprint_command_prints_the_der_sha256(
+    tmp_path: Path, gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The subcommand equals sha256 of the DER bytes and rejects non-certificates."""
+    _, cert = cs.new_sealing()
+    path = tmp_path / "c.pem"
+    path.write_text(cs.cert_pem(cert), encoding="ascii")
+    assert run(["fingerprint", "--cert-file", str(path)], gh, clusters) == 0
+    assert capsys.readouterr().out.strip() == cs.fingerprint(cert)
+    path.write_text("nope", encoding="ascii")
+    assert run(["fingerprint", "--cert-file", str(path)], gh, clusters) == 2
+
+
+def test_main_defaults_to_the_fixed_repository(gh: FakeGh, clusters: Path) -> None:
+    """The repository comes from the constant, not from a git remote."""
+    fill(gh)
+    assert check(gh, clusters, "test") == 0
+    assert cs.DEFAULT_REPO == "VilnaCRM-Org/bootstrap-infrastructure"
+    assert all(REPO in call[2] for call in gh.calls)
+    gh.calls.clear()
+    other = ["--repo", "Other/repo", "check", "--environment", "test"]
+    run(other, gh, clusters)
+    assert all("Other/repo" in call[2] for call in gh.calls)
+
+
+def test_generate_output_snippet_without_public_values() -> None:
+    """The snippet prints only what was generated."""
+    assert cs._snippet({}, None) == ["Stack config lines to commit through a PR:"]
+
+
+def test_no_private_value_reaches_output_or_argv_across_all_paths(
+    gh: FakeGh,
+    clusters: Path,
+    escrow: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Sentinel: run generate, argocd and a failing set; scan all captured text."""
+    assert generate(gh, clusters, escrow, "prod") == 0
+    key = app_key_file(tmp_path)
+    assert argocd(gh, clusters, key) == 0
+    gh.fail_set_at = len(gh.sets) + 1
+    assert generate(gh, clusters, escrow, "test", "--rotate", "K3S_CLUSTER_TOKEN") == 1
+    out = capsys.readouterr()
+    text = out.out + out.err + PASSPHRASE
+    argv_text = "\n".join(" ".join(call) for call in gh.calls)
+    for _, name, value in gh.sets:
+        assert value not in out.out + out.err and value not in argv_text
+        assert name.startswith(("K3S_", "CONTABO_", "ARGOCD_"))
+    assert PASSPHRASE not in argv_text and text.count(PASSPHRASE) == 1
+
+
+def test_rotate_one_wireguard_key_sets_only_that_key_and_prints_its_public_key(
+    gh: FakeGh, clusters: Path, escrow: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rotating a node key leaves the token and sealing pair alone."""
+    gh.env_secrets["contabo-test"] = {
+        "K3S_CLUSTER_TOKEN",
+        TEST_WG,
+        cs.SEALING_KEY,
+        cs.SEALING_CERT,
+    }
+    assert generate(gh, clusters, escrow, "test", "--rotate", TEST_WG) == 0
+    assert [name for _, name, _ in gh.sets] == [TEST_WG]
+    out = capsys.readouterr().out
+    assert "wireguardPublicKey" in out and cs.FINGERPRINT_KEY not in out
