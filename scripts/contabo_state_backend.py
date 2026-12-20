@@ -341,7 +341,7 @@ def _run_init_command(context: Context) -> int:
 
 
 def _run_preview_command(context: Context) -> int:
-    """Run a human-readable preview on the local backend."""
+    """Run a human-readable preview (local backend, or R2 once migrated)."""
     env = _bootstrap_env(context)
     return _run_sequence(context.runner, [(_pulumi_argv("preview"), env)])
 

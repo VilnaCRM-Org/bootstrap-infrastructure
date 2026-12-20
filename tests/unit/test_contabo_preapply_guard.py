@@ -1411,3 +1411,21 @@ def test_b5a_null_or_absent_delete_transition_passes() -> None:
 def test_b5a_delete_transition_only_matters_on_lifecycles() -> None:
     step = _cf_step(guard.R2_BUCKET_TYPE, inputs={"deleteObjectsTransition": {"a": 1}})
     assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5a_empty_transition_echo_and_outputs_pass() -> None:
+    """A bridge echo ({} or a null condition) and provider outputs never refuse."""
+    rule = {"id": "x", "deleteObjectsTransition": {}}
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        "update",
+        inputs={"rules": [rule, {"deleteObjectsTransition": {"condition": None}}]},
+        outputs={"rules": [{"deleteObjectsTransition": {"condition": {"a": 1}}}]},
+    )
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize("token", [["a"], {"type": "x"}, None, 3])
+def test_b5_allowlist_refuses_non_string_type_tokens(token: object) -> None:
+    """A malformed, unhashable type token is a finding, not a TypeError."""
+    assert not guard.is_allowlisted_type(token)

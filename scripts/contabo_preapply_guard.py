@@ -364,10 +364,10 @@ def is_allowlisted_type(type_token: object) -> bool:
     """
     if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
         return True
-    if type_token in CLOUDFLARE_ALLOWED_TYPES:
-        return True
     return isinstance(type_token, str) and (
-        type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
+        type_token in CLOUDFLARE_ALLOWED_TYPES
+        or type_token == PULUMI_STACK_TYPE
+        or type_token.startswith(PULUMI_PROVIDER_PREFIX)
     )
 
 
@@ -940,12 +940,26 @@ def cloudflare_type(step: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _is_set_transition(key: object, item: object) -> bool:
+    """Return True for a delete-objects transition that carries a condition.
+
+    A bridge echo such as ``{}`` or ``{"condition": null}`` is not a rule.
+    """
+    return (
+        _normalized_key(key) == DELETE_TRANSITION_KEY
+        and isinstance(item, Mapping)
+        and item.get("condition") is not None
+    )
+
+
 def _has_delete_transition(value: object) -> bool:
-    """Return True when a non-null delete-objects transition is nested anywhere."""
+    """Return True when the step inputs carry a delete-objects transition.
+
+    Only ``inputs`` are scanned, never provider ``outputs``.
+    """
     if isinstance(value, Mapping):
         return any(
-            (_normalized_key(key) == DELETE_TRANSITION_KEY and item is not None)
-            or _has_delete_transition(item)
+            _is_set_transition(key, item) or _has_delete_transition(item)
             for key, item in value.items()
         )
     if isinstance(value, list):
@@ -967,7 +981,8 @@ def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[
     findings = _option_findings(step, "Cloudflare", urn)
     if type_token == R2_LOCK_TYPE and op == "update":
         findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
-    if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(step_state(step)):
+    inputs = step_state(step).get("inputs")
+    if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(inputs):
         findings.append(
             f"{urn} {op} sets a delete-objects transition; lifecycle rules may "
             "only abort multipart uploads"

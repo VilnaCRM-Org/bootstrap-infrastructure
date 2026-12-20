@@ -154,7 +154,10 @@ The same bootstrap project now also creates, all `protect=True`:
 Creating environment secrets needs the GitHub scopes `admin:org` and `repo`
 and a repository admin. Run it from the PR head: `make state-backend-preview`,
 then `make state-backend-up`, then revoke the bootstrap token. Once the
-migration marker exists, both targets use the R2 backend. The full order,
+migration marker exists, both targets use the R2 backend. They read the R2 keys from
+the local stack outputs under `~/.pulumi-bootstrap`. After a token rotation
+(section 5) those outputs are stale and the R2 login fails; use the manual
+session of section 5 in that case. The full order,
 including the secret-name check and the first `/pulumi` runs, is in
 `docs/r2-buckets.md`.
 
@@ -197,8 +200,11 @@ the repository and never in CI:
    ```
 
    Move `state-backend-export.json` into the offline store, then delete the
-   local copy and the stack files under `~/.pulumi-bootstrap`, but **keep
-   `~/.pulumi-bootstrap/migrated-to-r2`**: that marker makes `preview`, `up` and `migrate` refuse, which stops a
+   local copy of the export. **Keep `~/.pulumi-bootstrap` as it is**, the
+   stack files and `~/.pulumi-bootstrap/migrated-to-r2` both. The stack files
+   hold the passphrase-encrypted R2 keys that `make state-backend-preview` and
+   `-up` read to reach the R2 backend (section 2a). The marker switches
+   `preview` and `up` to R2 and makes `migrate` refuse, which stops a
    repeated bootstrap from creating a second bootstrap stack
    whose apply would overwrite the organization secret
    `PULUMI_CONFIG_PASSPHRASE`. If the marker is ever lost, do not run `init`;

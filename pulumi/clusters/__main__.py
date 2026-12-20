@@ -22,8 +22,8 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   environment, so the token never enters Pulumi state.
 
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
-exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Tests never
-import this module.
+exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
+this module against fake SDK modules (no provider, no network).
 """
 
 from __future__ import annotations
