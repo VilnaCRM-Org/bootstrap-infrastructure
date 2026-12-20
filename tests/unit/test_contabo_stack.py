@@ -1143,7 +1143,6 @@ def test_authorize_skips_non_commands() -> None:
         ("/pulumi", "a", "write", _pull(), "unsupported-command"),
         ("/pulumi prod preview", "a", "read", _pull(), "write-permission-required"),
         ("/pulumi prod preview", "a", "triage", _pull(), "write-permission-required"),
-        ("/pulumi prod up", "Kravalg", "admin", _pull(), "approver-cannot-request-up"),
         (
             "/pulumi test up",
             "a",
@@ -1201,12 +1200,11 @@ def test_authorize_rejects(
     assert decision == stack.Decision(skip=False, authorized=False, reason=reason)
 
 
-def test_approver_may_request_previews() -> None:
-    """The sole approver may preview but never request up."""
-    decision = stack.authorize(
-        "/pulumi prod preview", "Kravalg", "admin", _pull(), "org/repo"
-    )
-    assert decision.authorized
+def test_approver_may_request_previews_and_up() -> None:
+    """The environment approver may request both preview and up."""
+    for body in ("/pulumi prod preview", "/pulumi prod up"):
+        decision = stack.authorize(body, "Kravalg", "admin", _pull(), "org/repo")
+        assert decision.authorized
 
 
 def test_decision_output_lines() -> None:

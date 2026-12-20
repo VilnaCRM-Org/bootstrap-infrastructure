@@ -121,8 +121,6 @@ ENVIRONMENT_STACKS = {"test": "rehearsal", "prod": "main"}
 COMMAND = re.compile(r"/pulumi[ \t]+(test|prod)[ \t]+(preview|up)[ \t]*")
 COMMAND_PREFIX = re.compile(r"/pulumi(?:\s|$)")
 WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
-# The sole environment approver may request previews but never an ``up``.
-SOLE_APPROVER = "kravalg"
 HEAD_SHA = re.compile(r"[0-9a-f]{40}")
 # fix-brief-4: the head branch name is untrusted data that reaches a `--ref`
 # argument, so it is validated here (fail closed) before it ever leaves
@@ -1002,8 +1000,6 @@ def authorize(
     environment, action = match.groups()
     if permission not in WRITE_PERMISSIONS:
         return _refuse("write-permission-required")
-    if action == "up" and actor.lower() == SOLE_APPROVER:
-        return _refuse("approver-cannot-request-up")
     reason = _pull_request_reason(pull, repository)
     if reason is not None:
         return _refuse(reason)

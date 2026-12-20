@@ -185,7 +185,7 @@ the owner on a monthly term. No second server is ordered for either.
    record its id as `importId` as well so that recovery after a state loss
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
-   a maintainer other than @Kravalg. A required reviewer then approves the
+   any maintainer with write permission. A required reviewer then approves the
    environment once, for `apply-plan`; `apply-run` follows without a second
    approval. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
@@ -235,7 +235,7 @@ on every `pulumi preview` and `pulumi up`.
   Pulumi program.
 - Intake accepts only comments on open, unmerged pull requests whose head
   repository is this repository, from commenters with `write`, `maintain` or
-  `admin` permission. `up` must come from a maintainer other than @Kravalg.
+  `admin` permission. Any of them, including the approver, may request `up`.
   It pins the exact head SHA, validates the head branch name with a strict
   regex (`contabo_stack.HEAD_BRANCH`, both in tested Python and again in the
   dispatch step's shell, from an env var only) and dispatches
