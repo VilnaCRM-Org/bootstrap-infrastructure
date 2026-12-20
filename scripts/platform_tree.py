@@ -1292,11 +1292,19 @@ def _preflight(kube: Kube, root: Path, root_app: Path) -> None:
     Each dry-run needs its own CRD: the AppProjects need appprojects.argoproj.io
     and the root Application needs applications.argoproj.io. A dry-run whose CRD
     is absent is skipped, since nothing of that kind can conflict yet; on first
-    boot, with neither CRD, both are skipped.
+    boot, with neither CRD, both are skipped. Both objects live in namespace
+    ``argocd``, so without it nothing can conflict either (CRDs kept after the
+    namespace was deleted) and both are skipped.
     """
     crds = [f"crd/{name}" for name in ARGOCD_CRDS]
-    listed = kube.run("get", "--ignore-not-found", "-o", "name", *crds).split()
+    names = (*crds, f"namespace/{ARGOCD_NAMESPACE}")
+    listed = kube.run("get", "--ignore-not-found", "-o", "name", *names).split()
     found = {item.rsplit("/", 1)[-1] for item in listed}
+    if ARGOCD_NAMESPACE not in found:
+        print(
+            "bootstrap: no argocd namespace yet, skip the conflict dry-run", flush=True
+        )
+        return
     projects = f"appprojects.{ARGOPROJ}" in found
     apps = f"applications.{ARGOPROJ}" in found
     if not (projects or apps):

@@ -867,6 +867,7 @@ def bootstrap_fake(
     workloads: str = "deployment.apps/a\nstatefulset.apps/b\n",
     crds: tuple[str, ...] = pt.ARGOCD_CRDS,
     prefix: str = "crd/",
+    namespace: bool = True,
 ) -> Any:
     fake = FakeCluster(K3D_URL)
 
@@ -878,7 +879,10 @@ def bootstrap_fake(
         if joined.endswith("api-versions"):
             return done("v1\napps/v1\nargoproj.io/v1alpha1\n")
         if "get --ignore-not-found" in joined:
-            return done("\n".join(f"{prefix}{name}" for name in crds) + "\n")
+            return done(
+                "".join(f"{prefix}{name}\n" for name in crds)
+                + ("namespace/argocd\n" if namespace else "")
+            )
         if "-o name" in joined:
             return done(workloads)
         return done("ok\n")
@@ -943,7 +947,8 @@ def test_t9_bootstrap_sequence_is_server_side(tmp_path: Path, capsys: Any) -> No
         "argoproj.io/v1alpha1",
     ]
     crds = [f"crd/{name}" for name in pt.ARGOCD_CRDS]
-    assert calls[1] == [*kc, "get", "--ignore-not-found", "-o", "name", *crds]
+    names = [*crds, "namespace/argocd"]
+    assert calls[1] == [*kc, "get", "--ignore-not-found", "-o", "name", *names]
     apply = [*kc, *pt.APPLY]
     dry = [*apply, "--dry-run=server"]
     assert calls[2] == [*dry, "-k", str(root / "platform/projects")]
@@ -1015,6 +1020,17 @@ def test_bootstrap_dry_runs_follow_the_installed_crds(
     assert dry == dry_runs
     assert ("skip the conflict dry-run" in capsys.readouterr().out) == (not dry_runs)
     assert fake.ran("apply") == 4 + len(dry_runs)
+
+
+def test_bootstrap_skips_the_dry_run_without_the_argocd_namespace(
+    tmp_path: Path, capsys: Any
+) -> None:
+    root = make_tree(tmp_path / "repo")
+    fake = bootstrap_fake(namespace=False)
+    assert pt.main(bootstrap_argv(root), pt.Deps(runner=fake)) == 0
+    assert fake.ran("--dry-run=server") == 0
+    assert "no argocd namespace yet" in capsys.readouterr().out
+    assert fake.ran("apply") == 4
 
 
 def test_bootstrap_reads_full_crd_resource_names(tmp_path: Path) -> None:

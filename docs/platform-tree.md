@@ -81,7 +81,8 @@ at sync.
    fixing it starts clean. Each dry-run runs when its CRD exists
    (`appprojects.argoproj.io` for the projects, `applications.argoproj.io` for
    the root Application), so a partial CRD install is still checked. On a
-   cluster with neither CRD, such as first boot, there is nothing to conflict
+   cluster with neither CRD, such as first boot, or without namespace `argocd`
+   (CRDs kept after the namespace was deleted), there is nothing to conflict
    with and the dry-run is skipped.
    It then server-side applies the render with that field manager.
 2. `bootstrap` applies `platform/projects` and `platform/root/<env>.yaml`.
@@ -190,7 +191,7 @@ The run:
    StatefulSet, the AppProjects and Application `root` (for the Application only the spec digest,
    because that CRD has no status subresource and status writes bump its
    generation). After run 2 every Application must show a `status.reconciledAt`
-   newer than the latest one seen before run 2, and the recorded values must be
+   newer than the latest one read after run 2 exits, and the recorded values must be
    unchanged, otherwise the run fails naming the object. It prints
    `e2e: bootstrap run 2 changed nothing (<n> objects compared)`.
 5. Checks that every Application synced the snapshot URL at the snapshot HEAD
