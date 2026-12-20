@@ -20,7 +20,7 @@ directory); this file copies its observations.
 | implement | 1/5 | PASSED | commits 38d8c3c, ef08a57, 0cb6d50 |
 | review (security) | 1/5 | PASSED with 3 medium (fixed in ef08a57) | security-reviewer report |
 | qa (live preview) | 2/5 | attempt 1 FAILED (fixed), attempt 2 PASSED on 0cb6d50, re-confirmed on df323b7 | previews on 38d8c3c: `cluster-fw` `same` (provider ignored singular rule keys since #791) and the `firewallAttach` string; fixed in 0cb6d50 |
-| finish-pr | 1/5 | in progress | CI on 72c7db5; previews on df323b7 |
+| finish-pr | 1/5 | in progress | CI on the final head; previews on df323b7 |
 
 ## Live evidence (metadata only)
 
@@ -75,3 +75,12 @@ directory); this file copies its observations.
   previews not recorded, N2 ledger counts, N3 stale "three files" wording.
   Fixed in the next commit (this file, `attempts.json`, docstrings,
   `architecture.md` note). Note carried to #792: detaching may not diff.
+
+### Iteration 3/5 (head 83b19b6)
+
+- code-review high (72c7db5..83b19b6, docs/specs/docstrings only): 0 findings.
+- fr-nfr-reviewer: FAIL on F-R3-1, a docstring line over 88 characters
+  (ruff E501; also the blocking qlty issue). N1 to N3 fixed; detach note
+  posted on #792. Fixed in the next commit, together with the qlty
+  radarlint note (redundant `binascii.Error` in an `except` with
+  `ValueError`). CodeRabbit full review requested; it is rate-limited.

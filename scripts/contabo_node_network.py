@@ -3,17 +3,16 @@
 S1.8 calls :func:`node_network` while it builds the per-node bootstrap object.
 That object goes to R2, never into the Instance ``userData``.
 The result lists the WireGuard configuration, the host nftables policy, its
-systemd unit and the ``Requires=`` drop-ins for k3s and wg-quick, plus the units to enable and the distro unit to mask. The
-WireGuard private key is read only from the ``environ`` argument (GitHub
-environment secrets); it appears only in the content of ``wg0.conf`` and is
-never logged, printed or placed in an error message. Public keys are not
-secret.
+systemd unit and the ``Requires=`` drop-ins for k3s and wg-quick, plus the
+units to enable and the distro unit to mask. The WireGuard private key is read
+only from the ``environ`` argument (GitHub environment secrets); it appears
+only in the content of ``wg0.conf`` and is never logged, printed or placed in
+an error message. Public keys are not secret.
 """
 
 from __future__ import annotations
 
 import base64
-import binascii
 import importlib.util
 import re
 from collections.abc import Mapping
@@ -56,7 +55,7 @@ def _wireguard_key(value: object, label: str) -> str:
         raise ValueError(f"{label} must be a base64 string")
     try:
         raw = base64.b64decode(value, validate=True)
-    except (binascii.Error, ValueError) as error:
+    except ValueError as error:  # binascii.Error is a ValueError
         raise ValueError(f"{label} is not valid base64") from error
     if len(raw) != 32 or base64.b64encode(raw).decode("ascii") != value:
         raise ValueError(f"{label} is not a 32-byte base64 WireGuard key")
