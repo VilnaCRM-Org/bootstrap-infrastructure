@@ -110,6 +110,14 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - Architecture (credentials): `make test-library-chart` now runs in a new `charts` Compose service with only the checkout mounted: no `~/.aws` mount, no `.env` file, no cloud variables. A Compose profile keeps it out of `make start`. Contract tests pin both the service and the Make target. Verified: `/home/dev/.aws` is absent in that container.
 - Architecture (concurrency): the helper takes an exclusive non-blocking lock on `<output-dir>/.lock`, so a second run on the same directory exits 3. LC007 now checks exactly the renders LC006 wrote in this run and reports any that are missing instead of passing silently. Unit tests cover both.
 
+### CodeRabbit full review at d7e1b85 (changes requested), fixed in the next commit
+- Try 3 of the review requests; the earlier inline docs thread was confirmed by CodeRabbit at d7e1b85.
+- Architecture (minor, checkout secrets): the `charts` service no longer mounts the whole checkout. It mounts `pyproject.toml`, `uv.lock`, `scripts/`, `platform/`, `charts/` and `tests/charts/` read-only plus the output directory; the Make target creates that directory first. Verified in the container: `/workspace/.env`, `/home/dev/.aws`, `/workspace/.git` and `/workspace/pulumi` are absent; `make test-library-chart` exit 0 with LC001-LC009 all 0.
+- Inline (architecture.md recipe): now uses `$(CHARTS_COMPOSE_SERVICE)` and states the mount set.
+- Additional (docs exit code): only files the helper reads itself are a tool error (exit 3); a non-UTF-8 `Chart.yaml` is parsed by Helm and is a lint finding (exit 1). Checked with the pinned helm: `cannot load Chart.yaml ... incomplete UTF-8 octet sequence`, exit 1.
+- Trivial (plugin rollback): docs/platform-versions.md now says to remove `<dest>/helm-plugins/unittest` or stop pointing `HELM_PLUGINS` at it, and how to verify with `helm plugin list`.
+- Trivial (Platform Versions render depends on the plugin pin): not changed. Decision: `platform/versions.yaml` is one pin contract and the policy fails closed on any invalid entry; keeping render evidence when a pin is broken is not a goal of S4.1 or S7.1.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
 - The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.

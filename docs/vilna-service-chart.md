@@ -131,8 +131,10 @@ an unpacked copy of the library under `charts/vilna-service`, without the
 library's `ci/` directory. Helm renders from that copy only.
 
 `make test-library-chart` runs in the `charts` Compose service. That service
-mounts only the checkout: it has no `~/.aws` mount, no `.env` file and no cloud
-variables. Its Compose profile keeps it out of `make start`. The helper locks
+mounts only what the check reads, read-only: `pyproject.toml`, `uv.lock`,
+`scripts/`, `platform/`, `charts/` and `tests/charts/`, plus the output
+directory. `.env`, `~/.aws`, `.git` and every other checkout-local file stay
+out of the container, and it gets no cloud variables. Its Compose profile keeps it out of `make start`. The helper locks
 the output directory, so a second run on the same directory fails with exit
 code 3. LC007 checks exactly the renders that LC006 wrote in this run, and it
 fails when one of them is missing.
@@ -151,8 +153,11 @@ and `render/` in the output directory and recreates them, so stale or planted
 files cannot survive. It refuses a symlink at any of those paths, and it
 refuses symlinks anywhere in the consumer or library source trees (exit 3). The
 output directory must not be the repository root, one of its ancestors, or
-inside the library or consumer chart (exit 2). An unreadable or non-UTF-8 chart
-file is a tool error (exit 3) with `report.json` written, never a traceback.
+inside the library or consumer chart (exit 2). An unreadable or non-UTF-8 file that the
+helper reads itself (`templates/all.yaml` and the invalid fixtures) is a tool
+error (exit 3) with `report.json` written, never a traceback. Helm parses the
+other chart files, such as `Chart.yaml`, so a problem there is a lint or render
+finding (exit 1).
 The `platformCommand` check matches `os` and `arch` without regard to case, as
 Helm does. Tool-derived text in findings and `report.json` has control characters
 removed and a leading `::` defused, so it cannot become a GitHub workflow

@@ -170,9 +170,15 @@ run without network or binaries, with 100 percent line and branch coverage.
 ```make
 .PHONY: test-library-chart
 test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
+	mkdir -p .artifacts/platform-library-chart
+	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 ```
+
+`CHARTS_COMPOSE_SERVICE` defaults to `charts`, a profiled Compose service that
+mounts only `pyproject.toml`, `uv.lock`, `scripts/`, `platform/`, `charts/` and
+`tests/charts/` read-only, plus the output directory. No `.env`, `~/.aws` or
+other checkout-local file is visible to the pinned tools.
 
 Not added to `test-battery`, matching `test-platform-versions`: the target
 downloads pinned binaries. The unit tests of the helper do run in `test-unit`.

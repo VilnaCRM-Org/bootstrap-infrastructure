@@ -218,6 +218,7 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 
 .PHONY: test-library-chart
 test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart.
+	mkdir -p .artifacts/platform-library-chart
 	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 

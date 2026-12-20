@@ -186,9 +186,22 @@ def test_docker_compose_charts_service_has_no_credentials() -> None:
     assert service["profiles"] == ["charts"]
     assert service["build"] == pulumi["build"]
     assert service["working_dir"] == "/workspace"
-    assert service["volumes"] == [
-        {"type": "bind", "source": ".", "target": "/workspace"}
+    read_only = ["pyproject.toml", "uv.lock", "scripts", "platform", "charts"]
+    read_only.append("tests/charts")
+    expected = [
+        {
+            "type": "bind",
+            "source": f"./{path}",
+            "target": f"/workspace/{path}",
+            "read_only": True,
+        }
+        for path in read_only
     ]
+    output = ".artifacts/platform-library-chart"
+    expected.append(
+        {"type": "bind", "source": f"./{output}", "target": f"/workspace/{output}"}
+    )
+    assert service["volumes"] == expected
     assert set(service) == {"profiles", "build", "working_dir", "volumes"}
 
 

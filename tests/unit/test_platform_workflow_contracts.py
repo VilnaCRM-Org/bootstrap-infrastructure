@@ -279,6 +279,7 @@ def test_library_chart_make_target_is_phony_documented_and_not_in_battery() -> N
     assert "$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE)" in block
     assert "$(COMPOSE_SERVICE)" not in block
     assert "CHARTS_COMPOSE_SERVICE ?= charts\n" in text
+    assert "\tmkdir -p .artifacts/platform-library-chart\n" in block
     assert "uv run python ./scripts/platform_library_chart.py ci" in block
     assert "--repo-root ." in block
     assert "--output-dir .artifacts/platform-library-chart" in block

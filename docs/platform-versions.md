@@ -172,6 +172,13 @@ written, so a mismatch on any tool installs nothing.
   and that no top-level `command` points elsewhere. Otherwise it exits 3 and
   writes nothing.
 
+To roll back to an installer from before helm-unittest was pinned, remove
+`<dest>/helm-plugins/unittest` or stop pointing `HELM_PLUGINS` at
+`<dest>/helm-plugins`. The older installer replaces only `bin/helm` and
+`bin/kubeconform`, so the plugin stays active until you do. Check with
+`HELM_PLUGINS=<dest>/helm-plugins <dest>/bin/helm plugin list`: the list must
+not show `unittest`.
+
 ## Network access
 
 The workflow needs egress to `get.helm.sh`, GitHub release downloads
