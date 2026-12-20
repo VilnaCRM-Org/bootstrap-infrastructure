@@ -1009,10 +1009,22 @@ def test_self_test_mode_and_chart_are_accepted_on_the_local_secret_path(
     assert out["chart"] == "tests/fixtures/service-publish/chart"
 
 
-def test_owner_flag_is_true_only_for_the_organisation(tmp_path: Path) -> None:
-    assert run_resolve(tmp_path)[1]["owner_ok"] == "true"
+def test_keyless_flag_is_true_only_for_the_canonical_repository(
+    tmp_path: Path,
+) -> None:
+    canonical = run_resolve(
+        tmp_path,
+        INPUT_TARGET="local",
+        REPOSITORY="VilnaCRM-Org/bootstrap-infrastructure",
+    )
+    assert canonical[1]["keyless_ok"] == "true"
+    org_fork = run_resolve(
+        tmp_path, INPUT_TARGET="local", REPOSITORY="VilnaCRM-Org/renamed-fork"
+    )
+    assert org_fork[1]["keyless_ok"] == "false"
+    assert run_resolve(tmp_path)[1]["keyless_ok"] == "false"
     other = run_resolve(tmp_path, OWNER="someone-else", REPOSITORY="someone-else/x")
-    assert other[1]["owner_ok"] == "false"
+    assert other[1]["keyless_ok"] == "false"
 
 
 # Require the signing key
@@ -1023,7 +1035,7 @@ def require_env(**overrides: str) -> dict[str, str]:
         "KEY_MODE": "secret",
         "TARGET": "ghcr",
         "EXPECT_KEY_FAILURE": "false",
-        "OWNER_OK": "true",
+        "KEYLESS_OK": "true",
         "HAS_PRIVATE_KEY": "true",
         "HAS_PASSWORD": "true",
         "COSIGN_PUBLIC_KEY": PEM,
@@ -1080,7 +1092,7 @@ def test_ghcr_without_secrets_pin_or_oidc_names_every_missing_item(
 
 
 def test_ghcr_never_skips_keyless(tmp_path: Path) -> None:
-    code, out, _ = run_require(tmp_path, OWNER_OK="false")
+    code, out, _ = run_require(tmp_path, KEYLESS_OK="false")
     assert code == 0 and out["keyless"] == "yes"
 
 
@@ -1099,14 +1111,14 @@ def test_local_auto_mode_needs_no_secret_and_warns_without_oidc(tmp_path: Path) 
     assert "::warning::keyless signing skipped: no OIDC token" in stdout
 
 
-def test_local_keyless_is_skipped_for_other_owners_and_runs_for_the_organisation(
+def test_local_keyless_runs_only_for_the_canonical_repository(
     tmp_path: Path,
 ) -> None:
     code, out, stdout = run_require(
-        tmp_path, KEY_MODE="ephemeral", TARGET="local", OWNER_OK="false"
+        tmp_path, KEY_MODE="ephemeral", TARGET="local", KEYLESS_OK="false"
     )
     assert code == 0 and out["keyless"] == "no"
-    assert out["keyless_reason"] == "not a vilnacrm-org repository"
+    assert out["keyless_reason"] == "not the canonical bootstrap-infrastructure repository"
     assert "::warning::" in stdout
     code, out, stdout = run_require(tmp_path, KEY_MODE="ephemeral", TARGET="local")
     assert code == 0 and out["keyless"] == "yes" and "::warning::" not in stdout

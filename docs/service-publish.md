@@ -45,7 +45,11 @@ fixture that fails on `linux/arm64` only.
 Pin the workflow by the full 40-character commit SHA of this repository, never by a
 branch or tag. Give the calling job `contents: read`, `packages: write` and
 `id-token: write` (keyless signing), because a called workflow cannot exceed the
-permissions of its caller. Pass the two signing secrets explicitly. Use a workflow-level
+permissions of its caller. Until S6.3, pass the two signing secrets explicitly through
+the `workflow_call` `secrets:` block shown below. From S6.3 the reusable workflow's
+publish job declares the protected `environment:` and reads that environment's secrets
+from the caller repository, so callers then stop passing them (environment secrets
+override passed ones). Use a workflow-level
 concurrency group that never cancels a publish on `main`.
 
 ```yaml
@@ -172,8 +176,12 @@ before checkout, build or push: the workflow never publishes keyless only (AC2).
 The key is derived into a public key and compared with `COSIGN_PUBLIC_KEY` before
 the registry is touched, so a rotated or wrong secret fails early. Keyless signing
 is skipped, with a warning and `signatures=key`, only on the local target when the
-run has no OIDC token (fork pull requests, Dependabot) or the repository owner is
-not `vilnacrm-org` (a fork of this repository).
+run has no OIDC token (fork pull requests, Dependabot) or the repository is not
+`VilnaCRM-Org/bootstrap-infrastructure` (the canonical repository, whose workflow
+identity the verification step pins). Trade-off: local (pull request) runs of other
+organisation repositories, including renamed forks of this repository, get key-only
+signatures; GHCR publishes still sign both ways because keyless is always required
+there.
 
 The verification step checks, for the index and both platform digests, the key
 signature and the keyless signature, then each attestation type with both methods:
@@ -304,8 +312,9 @@ newer commit of this repository.
   digest). A signing failure can therefore leave a tagged, unsigned chart in the
   registry. Consumers must verify the signature, S6.4 admission rejects unsigned
   charts, and S7.11 covers chart tag immutability.
-- Fork pull requests and forks of this repository skip keyless signing and sign
-  with the key only.
+- Fork pull requests, Dependabot runs, forks of this repository and any other
+  repository on the local target skip keyless signing and sign with the key only;
+  only `VilnaCRM-Org/bootstrap-infrastructure` signs keylessly on the local target.
 - Rekor exposure (accepted): keyless certificates in the public log name the calling
   repository, ref and workflow, so a private repository leaks its name; a private
   caller must not adopt the workflow until S6.4 and an owner decision cover it. Very large SBOM
@@ -330,7 +339,12 @@ newer commit of this repository.
   matches issuer, workflow, repository, ref and trigger proves build identity only:
   a main-push call with `target: local` also signs keylessly. Admission must also
   require the key signature (the production key from `platform/signing/cosign.pub`)
-  and the GHCR image reference before it treats an image as a production publish. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  and the GHCR image reference before it treats an image as a production publish.
+  Both signatures can exist before all attestations are written, so admission that
+  must reject incomplete publishes must also verify the required attestations per
+  platform image: `cosign verify-attestation --type spdxjson` and
+  `--type slsaprovenance1`, each with the same key and the same keyless identity
+  checks. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
   rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
 - Image-name policy and vulnerability gating belong to S6.3.

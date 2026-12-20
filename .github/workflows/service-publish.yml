@@ -185,9 +185,11 @@ jobs:
           if [[ "$key_mode" == secret && "$target" != ghcr && "$INPUT_EXPECT_KEY_FAILURE" != true ]]; then
             fail "the secret signing key is only usable on the effective ghcr target (a main push of a vilnacrm-org repository)"
           fi
-          owner_ok=false
-          if [[ "$owner" == vilnacrm-org ]]; then
-            owner_ok=true
+          # Keyless verification pins the canonical repository's workflow identity, so a
+          # renamed fork under the same organisation must not sign keylessly on the local target.
+          keyless_ok=false
+          if [[ "${REPOSITORY,,}" == vilnacrm-org/bootstrap-infrastructure ]]; then
+            keyless_ok=true
           fi
           if [[ "$target" == ghcr ]]; then
             registry=ghcr.io/vilnacrm-org
@@ -204,7 +206,7 @@ jobs:
             echo "chart=$INPUT_CHART"
             echo "key_mode=$key_mode"
             echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
-            echo "owner_ok=$owner_ok"
+            echo "keyless_ok=$keyless_ok"
           } >> "$GITHUB_OUTPUT"
 
       - name: Require the signing key
@@ -213,7 +215,7 @@ jobs:
           KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
           TARGET: ${{ steps.resolve.outputs.target }}
           EXPECT_KEY_FAILURE: ${{ steps.resolve.outputs.expect_key_failure }}
-          OWNER_OK: ${{ steps.resolve.outputs.owner_ok }}
+          KEYLESS_OK: ${{ steps.resolve.outputs.keyless_ok }}
           HAS_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
           HAS_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
         run: |
@@ -234,9 +236,9 @@ jobs:
             if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
               keyless=no
               reason="no OIDC token"
-            elif [[ "$OWNER_OK" != true ]]; then
+            elif [[ "$KEYLESS_OK" != true ]]; then
               keyless=no
-              reason="not a vilnacrm-org repository"
+              reason="not the canonical bootstrap-infrastructure repository"
             fi
           fi
           key=present

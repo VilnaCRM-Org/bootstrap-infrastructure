@@ -32,13 +32,18 @@ flowchart LR
 | output | `signing-key` | | `present` or `missing`. |
 
 The secrets are `required: false` so the workflow, not the GitHub call validator,
-decides and reports what is missing. Callers pass them explicitly:
+decides and reports what is missing. Until S6.3 callers pass them explicitly
+through `workflow_call` secrets:
 
 ```yaml
     secrets:
       COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
       COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
 ```
+
+From S6.3 the publish job declares the protected `environment:` and reads that
+environment's secrets from the caller repository, so callers then do not pass them
+(environment secrets override passed ones).
 
 ### Key modes
 
@@ -115,9 +120,10 @@ Permissions: top-level `contents: read`; job `publish` gets `contents: read`,
    `::error::` naming each item, "refusing to publish without the cosign key",
    exit 1. Missing and self-test mode: exit 0. Present and self-test mode: exit 1.
    Keyless eligibility on the local target: the OIDC endpoint exists and the
-   lowercased owner is `vilnacrm-org`. Otherwise `keyless=no`, a `::warning::`
-   and a `keyless_reason` output (`no OIDC token` or `not a vilnacrm-org
-   repository`). On `ghcr` the owner is already `vilnacrm-org` and a missing OIDC
+   resolve output `keyless_ok` is true (the repository is
+   `VilnaCRM-Org/bootstrap-infrastructure`). Otherwise `keyless=no`, a `::warning::`
+   and a `keyless_reason` output (`no OIDC token` or `not the canonical
+   bootstrap-infrastructure repository`). On `ghcr` the owner is already `vilnacrm-org` and a missing OIDC
    endpoint is a missing item, so keyless is never skipped there.
 3. Checkout, 4. Confine. From here on every step's `if:` includes
    `steps.signing-key.outputs.key == 'present'`, except these four:
@@ -288,7 +294,7 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
     an empty object, a missing or empty `buildType`, a `buildType` that differs
     from the inspect value, two equal per-platform provenance predicates, and a decoded set
     that differs from the input files each fail;
-  - keyless eligibility: local target with owner other than `vilnacrm-org`
+  - keyless eligibility: local target in a repository other than the canonical one
     gives `keyless=no` with its reason; `ghcr` never gives `keyless=no`;
   - chart: confine symlink check, name equality, `--plain-http` only on local,
     `helm push … 2>&1` captured before the digest regex, push after step 17;
