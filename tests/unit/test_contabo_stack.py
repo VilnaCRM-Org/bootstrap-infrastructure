@@ -663,25 +663,80 @@ def test_check_duplicate_servers_counts_a_rehearsal_import_as_accounted() -> Non
     assert stack.check_duplicate_servers(preview, live, configs).ok
 
 
-def test_check_duplicate_servers_accounts_a_state_tracked_instance() -> None:
-    """Fix (issue 749, attempt 4): a server Pulumi state already tracks (a
-    ``same`` step) is accounted even with no declared importId, so a retry
-    after another create failed to order is not refused forever.
+def test_check_duplicate_servers_accounts_same_and_update_oldstate_ids() -> None:
+    """Fix (issue 749, attempt 5): a server Pulumi state already tracks (a
+    ``same`` or ``update`` step, read from ``oldState``) is accounted even
+    with no declared importId, so a retry after another create failed to
+    order is not refused forever.
     """
     preview = {
         "steps": [
-            _step("main-2", "same", newState={"type": INSTANCE_TYPE, "id": "5"}),
+            _step("main-1", "same", oldState={"type": INSTANCE_TYPE, "id": "5"}),
+            _step("main-2", "update", oldState={"type": INSTANCE_TYPE, "id": "1"}),
             _step("main-3", "create"),
         ]
     }
     live = {
         "data": [
-            {"instanceId": "5", "displayName": "main-2"},
+            {"instanceId": "5", "displayName": "main-1"},
             {"instanceId": "1", "displayName": "benchmark"},
             {"instanceId": "2", "displayName": "uk"},
         ]
     }
-    assert stack.check_duplicate_servers(preview, live, _configs("1", "2")).ok
+    assert stack.check_duplicate_servers(preview, live, _configs("2")).ok
+
+
+def test_check_duplicate_servers_ignores_an_id_present_only_in_newstate() -> None:
+    """Fix (issue 749, attempt 5): a ``same`` step's ``newState.id`` must
+    never account a live id by itself -- only ``oldState.id`` (the id
+    already recorded in Pulumi state) counts, so a server that is not
+    actually tracked yet still gets refused.
+    """
+    preview = {
+        "steps": [
+            _step("main-1", "same", newState={"type": INSTANCE_TYPE, "id": "5"}),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"instanceId": "5", "displayName": "main-1"},
+            {"instanceId": "1", "displayName": "benchmark"},
+            {"instanceId": "2", "displayName": "uk"},
+        ]
+    }
+    result = stack.check_duplicate_servers(preview, live, _configs("1", "2"))
+    assert not result.ok
+    assert "live Contabo instance id(s) 5" in result.findings[0]
+
+
+@pytest.mark.parametrize(
+    "op", ["read", "delete", "replace", "read-replacement", "discard"]
+)
+def test_check_duplicate_servers_ignores_oldstate_ids_on_non_tracking_ops(
+    op: str,
+) -> None:
+    """Fix (issue 749, attempt 5): only ``same``/``update``/``refresh`` are
+    state-tracking ops. A ``read``, ``delete``, a replace step or a
+    ``discard`` must never account an id, even though each of these can
+    carry an ``oldState`` with that id.
+    """
+    preview = {
+        "steps": [
+            _step("main-1", op, oldState={"type": INSTANCE_TYPE, "id": "5"}),
+            _step("main-3", "create"),
+        ]
+    }
+    live = {
+        "data": [
+            {"instanceId": "5", "displayName": "main-1"},
+            {"instanceId": "1", "displayName": "benchmark"},
+            {"instanceId": "2", "displayName": "uk"},
+        ]
+    }
+    result = stack.check_duplicate_servers(preview, live, _configs("1", "2"))
+    assert not result.ok
+    assert "live Contabo instance id(s) 5" in result.findings[0]
 
 
 def test_check_duplicate_servers_ignores_unusable_state_tracking_steps() -> None:
@@ -694,12 +749,12 @@ def test_check_duplicate_servers_ignores_unusable_state_tracking_steps() -> None
             {
                 "op": "same",
                 "urn": f"{URN}{FIREWALL_TYPE}::cluster-fw",
-                "newState": {"type": FIREWALL_TYPE, "id": "999"},
+                "oldState": {"type": FIREWALL_TYPE, "id": "999"},
             },
             _step(
                 "main-1",
                 "import",
-                newState={"type": INSTANCE_TYPE, "id": "100200300"},
+                oldState={"type": INSTANCE_TYPE, "id": "100200300"},
             ),
             {
                 "op": "update",

@@ -109,6 +109,12 @@ DIFF_NAME_KEYS = frozenset({"detailedDiff"})
 R2_BUCKET = "vilnacrm-pulumi-state"
 OPERATIONS = ("preview", "up")
 IMPORT_OPS = frozenset({"import", "import-replacement"})
+# The only ops where Pulumi state already tracks the resource unchanged
+# (``same``/``refresh``) or in place (``update``): a ``read``,
+# ``read-replacement``, ``delete``, a replace step or ``discard`` must
+# never contribute an id, even though some of those also carry an
+# ``oldState``.
+STATE_TRACKED_OPS = frozenset({"same", "update", "refresh"})
 # ``/pulumi test ...`` runs the rehearsal stack, ``/pulumi prod ...`` the main one.
 ENVIRONMENT_STACKS = {"test": "rehearsal", "prod": "main"}
 COMMAND = re.compile(r"/pulumi[ \t]+(test|prod)[ \t]+(preview|up)[ \t]*")
@@ -539,12 +545,14 @@ def _name_duplicate_findings(
 def _state_tracked_ids(preview: object) -> frozenset[str]:
     """Return Instance ids Pulumi state already tracks per the preview.
 
-    A protected Instance step whose op is neither ``create`` nor an import
-    op (for example ``same`` or ``update``) is a server Pulumi itself
-    already manages; its ``oldState.id``/``newState.id`` counts as
-    accounted even without a declared importId. A server missing from
-    state (lost or tampered) produces no such step, so it stays
-    unaccounted and the protection still applies to it.
+    Only a protected Instance step whose op is in ``STATE_TRACKED_OPS`` is
+    a server Pulumi itself already manages; its ``oldState.id`` (the id
+    already recorded in state, never a proposed ``newState.id``) counts as
+    accounted even without a declared importId. Every other op --
+    ``create``, an import op, ``read``, ``read-replacement``, ``delete``, a
+    replace step, or ``discard`` -- contributes nothing, so a server
+    missing from state (lost or tampered) stays unaccounted and the
+    protection still applies to it.
     """
     ids: set[str] = set()
     for step in guard.preview_steps(preview):
@@ -552,12 +560,11 @@ def _state_tracked_ids(preview: object) -> frozenset[str]:
             continue
         if guard.protected_kind(step) != "Instance":
             continue
-        if step.get("op") == "create" or step.get("op") in IMPORT_OPS:
+        if step.get("op") not in STATE_TRACKED_OPS:
             continue
-        for key in ("oldState", "newState"):
-            state = step.get(key)
-            if isinstance(state, Mapping) and state.get("id"):
-                ids.add(str(state["id"]))
+        state = step.get("oldState")
+        if isinstance(state, Mapping) and state.get("id"):
+            ids.add(str(state["id"]))
     return frozenset(ids)
 
 
