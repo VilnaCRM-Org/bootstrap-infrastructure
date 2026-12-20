@@ -10,9 +10,10 @@ environment protection with ``pulumi/clusters/cluster-secrets.json``;
 
 Secret hygiene: every value is built in memory and passed to ``gh secret set``
 only through stdin (``input=``). It never appears in argv, stdout, stderr, a
-log, an exception or a repository file. The sealing key is also written once
-to an owner-given escrow directory outside the repository, encrypted with a
-passphrase, and re-read before any secret is stored. Every subprocess uses a
+log, an exception or a repository file. The sealing key and certificate are
+also written once, as one passphrase-protected PKCS#12 bundle (PBES2, PBKDF2
+with ``KDF_ROUNDS`` iterations), to an owner-given escrow directory outside any
+git work tree, and re-read before any secret is stored. Every subprocess uses a
 fixed argv and no shell; error messages carry only the command and exit code.
 """
 
@@ -25,6 +26,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess  # nosec B404 - fixed argv only, shell=False throughout
 import sys
@@ -37,6 +39,7 @@ import yaml
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa, x25519
+from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 
 DESCRIPTION = "Generate, store, check and escrow the cluster bootstrap secrets."
@@ -61,6 +64,9 @@ ARGOCD_NAMES = (
 RSA_BITS = 4096
 CERT_DAYS = 3650
 MIN_PASSPHRASE = 16
+KDF_ROUNDS = 600000
+ESCROW_SUFFIX = ".p12"
+ROTATE_ITEM = re.compile(r"[A-Za-z0-9_]+")
 PLACEHOLDER = "REPLACE_WITH_"
 SCOPES = ("environment", "organization")
 SOURCES = ("generated", "owner", "r2-etcd-key", "state-backend")
@@ -252,15 +258,12 @@ def new_sealing() -> tuple[rsa.RSAPrivateKey, x509.Certificate]:
     return key, cert
 
 
-def key_pem(key: rsa.RSAPrivateKey, password: bytes | None = None) -> str:
-    """PKCS#8 PEM text; encrypted when a passphrase is given."""
-    encryption: serialization.KeySerializationEncryption = (
-        serialization.BestAvailableEncryption(password)
-        if password
-        else serialization.NoEncryption()
-    )
+def key_pem(key: rsa.RSAPrivateKey) -> str:
+    """Unencrypted PKCS#8 PEM text, for the GitHub secret value only."""
     pem = key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
     )
     return pem.decode("ascii")
 
@@ -276,27 +279,44 @@ def _public_der(public: Any) -> bytes:
     )
 
 
-def open_escrow(key_file: Path, cert_file: Path, passphrase: str) -> str:
-    """Decrypt a key copy in memory, match it to its certificate, return its SHA-256."""
+def open_escrow(bundle: Path, passphrase: str) -> str:
+    """Decrypt a PKCS#12 bundle in memory; match key and certificate; return SHA-256."""
     try:
-        key = serialization.load_pem_private_key(
-            key_file.read_bytes(), passphrase.encode()
+        key, cert, _ = pkcs12.load_key_and_certificates(
+            bundle.read_bytes(), passphrase.encode()
         )
-        cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
     except (ValueError, TypeError, OSError) as error:
         raise ClusterSecretsError(
-            f"cannot open the escrow pair {key_file.name} (wrong passphrase or file)"
+            f"cannot open the escrow bundle {bundle.name} (wrong passphrase or file)"
         ) from error
+    if key is None or cert is None:
+        raise ClusterSecretsError(f"{bundle.name} lacks a key or a certificate")
     if _public_der(key.public_key()) != _public_der(cert.public_key()):
-        raise ClusterSecretsError(f"{key_file.name} does not match its certificate")
+        raise ClusterSecretsError(f"{bundle.name} key does not match its certificate")
     return fingerprint(cert)
+
+
+def seal_bundle(
+    env: str, key: rsa.RSAPrivateKey, cert: x509.Certificate, passphrase: str
+) -> bytes:
+    """Serialize key and certificate as one PKCS#12 bundle (PBES2, PBKDF2-SHA256)."""
+    encryption = (
+        serialization.PrivateFormat.PKCS12.encryption_builder()
+        .kdf_rounds(KDF_ROUNDS)
+        .key_cert_algorithm(pkcs12.PBES.PBESv2SHA256AndAES256CBC)
+        .hmac_hash(hashes.SHA256())
+        .build(passphrase.encode())
+    )
+    return pkcs12.serialize_key_and_certificates(
+        f"sealed-secrets-{env}".encode(), key, cert, None, encryption
+    )
 
 
 # ------------------------------------------------------------------ escrow
 
 
 def escrow_dir(value: str) -> Path:
-    """Resolve the escrow directory; it must exist and sit outside the repo."""
+    """Resolve the escrow directory: private, owned, and outside every git work tree."""
     try:
         path = Path(value).resolve(strict=True)
     except OSError as error:
@@ -305,6 +325,13 @@ def escrow_dir(value: str) -> Path:
         raise UsageError(f"escrow path {path} is not a directory")
     if path == REPO_ROOT or REPO_ROOT in path.parents:
         raise UsageError(f"escrow directory {path} must be outside the repository")
+    if any((parent / ".git").exists() for parent in (path, *path.parents)):
+        raise UsageError(f"escrow directory {path} must be outside any git work tree")
+    info = path.stat()
+    if info.st_uid != os.getuid():
+        raise UsageError(f"escrow directory {path} must be owned by the current user")
+    if info.st_mode & 0o022:
+        raise UsageError(f"escrow directory {path} must not be group/world-writable")
     return path
 
 
@@ -320,13 +347,12 @@ def read_passphrase(prompt: Prompt, confirm: bool) -> str:
     return first
 
 
-def escrow_paths(directory: Path, env: str, digest: str) -> tuple[Path, Path]:
-    """Key and certificate file paths for one sealing pair."""
-    stem = f"sealing-{env}-{digest[:16]}"
-    return directory / f"{stem}.key.pem", directory / f"{stem}.crt.pem"
+def escrow_path(directory: Path, env: str, digest: str) -> Path:
+    """PKCS#12 bundle path for one sealing pair."""
+    return directory / f"sealing-{env}-{digest[:16]}{ESCROW_SUFFIX}"
 
 
-def _write_new(path: Path, text: str) -> None:
+def _write_new(path: Path, data: bytes) -> None:
     """Create ``path`` with mode 0600; never overwrite an existing file."""
     flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
     try:
@@ -335,20 +361,20 @@ def _write_new(path: Path, text: str) -> None:
         raise ClusterSecretsError(
             f"{path} exists; escrow is never overwritten"
         ) from error
-    with os.fdopen(descriptor, "w", encoding="ascii") as handle:
-        handle.write(text)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
 
 
 def write_escrow(
-    paths: tuple[Path, Path],
+    path: Path,
+    env: str,
     key: rsa.RSAPrivateKey,
     cert: x509.Certificate,
     passphrase: str,
 ) -> None:
-    """Write the encrypted key and certificate, then re-read and compare them."""
-    _write_new(paths[0], key_pem(key, passphrase.encode()))
-    _write_new(paths[1], cert_pem(cert))
-    if open_escrow(*paths, passphrase) != fingerprint(cert):
+    """Write the encrypted bundle, then re-read and compare it."""
+    _write_new(path, seal_bundle(env, key, cert, passphrase))
+    if open_escrow(path, passphrase) != fingerprint(cert):
         raise ClusterSecretsError("the escrow copy does not match the generated key")
 
 
@@ -393,16 +419,30 @@ def select_items(
     return [i for i in items if i not in present or i.label in chosen]
 
 
+def escrow_state(done: Sequence[str], env_name: str) -> str:
+    """Describe the escrow file against the stored sealing names."""
+    stored = len(set(SEALING_NAMES) & set(done))
+    if stored == len(SEALING_NAMES):
+        return "valid"
+    if stored:
+        return (
+            f"match the NEW key, but the stored sealing pair in {env_name} is "
+            "INCONSISTENT; rerun with ROTATE=sealing before any reinstall"
+        )
+    return "STALE (neither sealing name was set)"
+
+
 def failure_report(
-    done: Sequence[str], pending: Sequence[str], escrow: Sequence[Path]
+    done: Sequence[str],
+    pending: Sequence[str],
+    escrow: Sequence[Path],
+    env_name: str = "",
 ) -> str:
-    """Names set, names not set and stale escrow files after a failed set."""
-    both = SEALING_KEY in done and SEALING_CERT in done
+    """Names set, names not set and the escrow state after a failed set."""
     lines = [f"set: {', '.join(done) or 'none'}", f"not set: {', '.join(pending)}"]
     if escrow:
         paths = ", ".join(str(path) for path in escrow)
-        state = "valid" if both else "STALE (both sealing names were not set)"
-        lines.append(f"escrow files {state}: {paths}")
+        lines.append(f"escrow files {escrow_state(done, env_name)}: {paths}")
     lines.append("rerun with --rotate for the names that were set")
     return "; ".join(lines)
 
@@ -418,7 +458,7 @@ def store(
         except ClusterSecretsError as error:
             pending = [n for n in values if n not in done]
             raise ClusterSecretsError(
-                f"{error}; {failure_report(done, pending, escrow)}"
+                f"{error}; {failure_report(done, pending, escrow, env)}"
             ) from None
         done.append(name)
     return done
@@ -473,9 +513,9 @@ def build_values(
     if escrow is not None:
         key, cert = new_sealing()
         digest = fingerprint(cert)
-        paths = escrow_paths(escrow[0], env, digest)
-        write_escrow(paths, key, cert, escrow[1])
-        written = list(paths)
+        path = escrow_path(escrow[0], env, digest)
+        write_escrow(path, env, key, cert, escrow[1])
+        written = [path]
         values[SEALING_KEY], values[SEALING_CERT] = key_pem(key), cert_pem(cert)
     return values, publics, digest, written
 
@@ -502,7 +542,7 @@ def cmd_generate(ctx: Context, args: argparse.Namespace) -> int:
     done = store(gh, env, values, written)
     print(f"Set in {env}: {', '.join(done)}")
     for path in written:
-        print(f"Escrow file (copy offline to two custodians): {path}")
+        print(f"Escrow bundle (copy offline to two custodians): {path}")
     print("\n".join(_snippet(publics, digest)))
     return EXIT_OK
 
@@ -546,23 +586,44 @@ def environment_findings(gh: Gh, env_name: str, required: set[str]) -> list[str]
     return findings + protection_findings(gh, env_name)
 
 
-def protection_findings(gh: Gh, env_name: str) -> list[str]:
-    """Require reviewers and a main-only deployment branch policy."""
-    meta = gh.meta(f"repos/{gh.repo}/environments/{env_name}")
+def reviewer_findings(meta: dict[str, Any], env_name: str) -> list[str]:
+    """Require reviewers, no self review and no administrator bypass."""
     rules = meta.get("protection_rules") or []
-    reviewed = any(
-        r.get("type") == "required_reviewers" and r.get("reviewers") for r in rules
+    rule = next(
+        (
+            r
+            for r in rules
+            if r.get("type") == "required_reviewers" and r.get("reviewers")
+        ),
+        None,
     )
-    findings = [] if reviewed else [f"{env_name}: no required reviewer"]
-    policy = meta.get("deployment_branch_policy") or {}
-    if policy.get("custom_branch_policies"):
-        path = f"repos/{gh.repo}/environments/{env_name}/deployment-branch-policies"
-        branches = set(gh.lines(path, ".branch_policies[].name"))
-        if branches != {"main"}:
-            findings.append(f"{env_name}: branch policies must list only main")
-    elif not policy.get("protected_branches"):
-        findings.append(f"{env_name}: no deployment branch policy")
+    if rule is None:
+        findings = [f"{env_name}: no required reviewer"]
+    else:
+        findings = []
+        if not rule.get("prevent_self_review"):
+            findings.append(f"{env_name}: prevent_self_review is not enabled")
+    if meta.get("can_admins_bypass") is not False:
+        findings.append(f"{env_name}: administrators can bypass protection rules")
     return findings
+
+
+def branch_findings(gh: Gh, meta: dict[str, Any], env_name: str) -> list[str]:
+    """Require custom branch policies listing exactly the branch main."""
+    policy = meta.get("deployment_branch_policy") or {}
+    if policy.get("protected_branches") or not policy.get("custom_branch_policies"):
+        return [f"{env_name}: no main-only custom deployment branch policy"]
+    path = f"repos/{gh.repo}/environments/{env_name}/deployment-branch-policies"
+    entries = gh.lines(path, '.branch_policies[] | "\\(.type):\\(.name)"')
+    if entries != ["branch:main"]:
+        return [f"{env_name}: branch policies must list only the branch main"]
+    return []
+
+
+def protection_findings(gh: Gh, env_name: str) -> list[str]:
+    """Reviewers without bypass or self review, and a main-only branch policy."""
+    meta = gh.meta(f"repos/{gh.repo}/environments/{env_name}")
+    return reviewer_findings(meta, env_name) + branch_findings(gh, meta, env_name)
 
 
 def scope_findings(gh: Gh, bootstrap: set[str]) -> list[str]:
@@ -599,22 +660,21 @@ def cmd_check(ctx: Context, args: argparse.Namespace) -> int:
 
 
 def cmd_verify_escrow(ctx: Context, args: argparse.Namespace) -> int:
-    """Decrypt every escrow pair of the environment and compare with the stack."""
+    """Decrypt every escrow bundle of the environment and compare with the stack."""
     contract = load_contract(ctx.clusters_dir)
     committed = stack_fingerprint(
         stack_config(ctx.clusters_dir, contract, args.environment)
     )
-    keys = sorted(
-        escrow_dir(args.escrow_dir).glob(f"sealing-{args.environment}-*.key.pem")
+    bundles = sorted(
+        escrow_dir(args.escrow_dir).glob(f"sealing-{args.environment}-*{ESCROW_SUFFIX}")
     )
-    if not keys:
-        raise ClusterSecretsError(f"no escrow key for {args.environment} found")
+    if not bundles:
+        raise ClusterSecretsError(f"no escrow bundle for {args.environment} found")
     passphrase = read_passphrase(ctx.prompt, confirm=False)
     digests = []
-    for key_file in keys:
-        cert_file = key_file.with_name(key_file.name.replace(".key.pem", ".crt.pem"))
-        digests.append(open_escrow(key_file, cert_file, passphrase))
-        print(f"{key_file.name}: fingerprint {digests[-1]}")
+    for bundle in bundles:
+        digests.append(open_escrow(bundle, passphrase))
+        print(f"{bundle.name}: fingerprint {digests[-1]}")
     if committed is None:
         raise ClusterSecretsError("sealingKeyFingerprint is not yet committed")
     if committed not in digests:
@@ -644,6 +704,12 @@ COMMANDS: dict[str, Callable[[Context, argparse.Namespace], int]] = {
 }
 
 
+def _rotate_item(value: str) -> str:
+    if not ROTATE_ITEM.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} must match [A-Za-z0-9_]+")
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     parser.add_argument("--repo", default=DEFAULT_REPO)
@@ -656,7 +722,12 @@ def _build_parser() -> argparse.ArgumentParser:
             child.add_argument("--environment", required=True, choices=choices)
         return child
 
-    rotate = {"nargs": "+", "action": "extend", "metavar": "ITEM"}
+    rotate = {
+        "nargs": "+",
+        "action": "extend",
+        "metavar": "ITEM",
+        "type": _rotate_item,
+    }
     gen = add("generate")
     gen.add_argument("--escrow-dir", required=True)
     gen.add_argument("--rotate", **rotate)

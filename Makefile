@@ -287,11 +287,13 @@ state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (own
 state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
 
-cluster-secrets-generate: ## Generate and store the k3s token, WireGuard and sealing keys of ENV=test|prod; ESCROW_DIR=, optional ROTATE= (owner-run).
-	uv run python scripts/cluster_secrets.py generate --environment "$(ENV)" --escrow-dir "$(ESCROW_DIR)" $(if $(ROTATE),--rotate $(ROTATE))
+comma := ,
+
+cluster-secrets-generate: ## Generate and store the k3s token, WireGuard and sealing keys of ENV=test|prod; ESCROW_DIR=, optional ROTATE=a,b (owner-run).
+	uv run python scripts/cluster_secrets.py generate --environment "$(ENV)" --escrow-dir "$(ESCROW_DIR)" $(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')
 
 cluster-secrets-argocd: ## Store the Argo CD GitHub App secrets of ENV=test|prod from APP_ID=, INSTALLATION_ID=, KEY_FILE= (owner-run).
-	uv run python scripts/cluster_secrets.py argocd --environment "$(ENV)" --app-id "$(APP_ID)" --installation-id "$(INSTALLATION_ID)" --private-key-file "$(KEY_FILE)" $(if $(ROTATE),--rotate $(ROTATE))
+	uv run python scripts/cluster_secrets.py argocd --environment "$(ENV)" --app-id "$(APP_ID)" --installation-id "$(INSTALLATION_ID)" --private-key-file "$(KEY_FILE)" $(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')
 
 cluster-secrets-check: ## Check secret names, scope and environment protection for ENV=test|prod|all (owner-run, names only).
 	uv run python scripts/cluster_secrets.py check --environment "$(ENV)"
