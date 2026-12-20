@@ -1135,3 +1135,12 @@ Evidence: `specs/issue-749-contabo-stack/validation-f55f219.log` (sha256 `08ae67
 - Observed on 758eae8: unresolved review threads 0, open code-scanning alerts 0, checks: pass=35, skipping=1 (CodeRabbit skipped; one unrelated platform e2e job was cancelled once and passed on re-run). The runtime evidence for the unchanged code is `validation-f55f219.log`.
 - The local gate replaces CodeRabbit approval by the owner's decision. CodeRabbit's last review of 5bd2a0f was COMMENTED with all its findings fixed and resolved; its decision on the PR still reads CHANGES_REQUESTED from an older review.
 - Final gate: PASSED (loop 2, iteration 5 of 5). The PR is ready. The owner merges; nothing is ordered or applied.
+
+## Post-gate CodeRabbit follow-up (auto-fix event on 758eae8)
+
+CodeRabbit replied on its earlier threads and raised a minor docs finding. Handled in the next commit:
+- `docs/contabo-provider.md` table row: the pipes in `/pulumi test|prod preview|up` are escaped.
+- Product check identity: for `up`, a node Pulumi already manages must resolve to a live server. A state id the Contabo API does not list, or a `same`, `update` or `refresh` Instance step with no `oldState.id`, is now refused (`_node_up_findings`), so the product check cannot be skipped silently. A new test covers it; coverage stays at 100%.
+- `docs/state-backend.md` token rotation: selects the R2 backend with `PULUMI_BACKEND_URL` instead of `pulumi login`, so the global login is untouched.
+- Its architecture note on the `apply-run` backend recheck and on resuming one stack is already fixed in `5bd2a0f`; no change.
+- Local gate scope: code changed after the gate passed (a refusal in `check_live_products`); iteration cap of 5 is spent, so the owner should weigh this one small, fully tested change.

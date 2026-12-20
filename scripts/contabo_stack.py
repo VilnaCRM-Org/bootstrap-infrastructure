@@ -487,6 +487,39 @@ def _node_instances(
     return [i for i in instances if i.get("displayName") == name]
 
 
+def _node_up_findings(
+    node: guard.StackNode,
+    tracked: Mapping[str, str],
+    unresolved: set[str],
+    matches: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    """Refuse an ``up`` for a node whose live server cannot be resolved.
+
+    An imported node must be listed by the Contabo API. A node Pulumi already
+    manages must resolve to a live server by its state id; otherwise the
+    product check would silently skip it.
+    """
+    name = node.name
+    if node.imports:
+        if matches:
+            return []
+        return [
+            f"node {name} imports instance {node.import_id}, which the "
+            "Contabo API does not list"
+        ]
+    if name in unresolved:
+        return [
+            f"node {name} is already in Pulumi state but the preview carries no "
+            "oldState.id for it; reconcile the state before applying"
+        ]
+    if name in tracked and not matches:
+        return [
+            f"node {name} is tracked in Pulumi state as instance {tracked[name]}, "
+            "which the Contabo API does not list; reconcile before applying"
+        ]
+    return []
+
+
 def check_live_products(
     config: guard.StackConfig,
     document: object,
@@ -498,14 +531,12 @@ def check_live_products(
         return guard.GuardResult("product", ())
     instances = _live_instances(document)
     tracked = _state_tracked_by_name(preview) if preview is not None else {}
+    unresolved = _state_unresolved_names(preview) if preview is not None else set()
     findings: list[str] = []
     for node in config.nodes:
         matches = _node_instances(node, instances, tracked)
-        if node.imports and not matches and operation == "up":
-            findings.append(
-                f"node {node.name} imports instance {node.import_id}, which the "
-                "Contabo API does not list"
-            )
+        if operation == "up":
+            findings.extend(_node_up_findings(node, tracked, unresolved, matches))
         for match in matches:
             live = match.get("productId")
             result = guard.check_product(config.product_id, str(live), node.name)
@@ -582,6 +613,20 @@ def _state_tracked_by_name(preview: object) -> dict[str, str]:
         if isinstance(state, Mapping) and state.get("id"):
             ids[guard.resource_name(guard.step_urn(step))] = str(state["id"])
     return ids
+
+
+def _state_unresolved_names(preview: object) -> set[str]:
+    """Return logical names of state-tracked Instance steps without an old id."""
+    names: set[str] = set()
+    for step in guard.preview_steps(preview):
+        if guard.protected_kind(step) != "Instance":
+            continue
+        if step.get("op") not in STATE_TRACKED_OPS:
+            continue
+        state = step.get("oldState")
+        if not (isinstance(state, Mapping) and state.get("id")):
+            names.add(guard.resource_name(guard.step_urn(step)))
+    return names
 
 
 def _unaccounted_live_findings(

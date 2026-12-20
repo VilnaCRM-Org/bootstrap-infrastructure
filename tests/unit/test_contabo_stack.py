@@ -849,6 +849,25 @@ def test_check_live_products_follows_a_renamed_server_by_its_state_id(
     assert stack._state_tracked_by_name(tracked) == {"main-2": "555"}
 
 
+def test_check_live_products_up_requires_a_resolvable_managed_node(
+    tmp_path: Path,
+) -> None:
+    """An up refuses a state-managed node whose live server cannot be resolved."""
+    config = stack.load_stack_configs(_root(tmp_path))["main"]
+    live = {"data": [{"instanceId": "100200300", "productId": "V91"}]}
+    gone = {"steps": [_step("main-2", "same", oldState={"id": "777"})]}
+    findings = stack.check_live_products(config, live, "up", gone).findings
+    assert len(findings) == 1
+    assert "main-2" in findings[0] and "777" in findings[0]
+    assert stack.check_live_products(config, live, "preview", gone).ok
+    no_id = {"steps": [_step("main-2", "update")]}
+    findings = stack.check_live_products(config, live, "up", no_id).findings
+    assert len(findings) == 1
+    assert "no oldState.id" in findings[0]
+    new = {"steps": [_step("main-2", "create")]}
+    assert stack.check_live_products(config, live, "up", new).ok
+
+
 def test_check_live_products_skips_placeholder_products(tmp_path: Path) -> None:
     """unset-product covers the placeholder; product drift then has no baseline."""
     root = _root(tmp_path, main_product="REPLACE_WITH_PRODUCT")

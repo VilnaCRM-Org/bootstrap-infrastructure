@@ -220,8 +220,9 @@ backup workflow once by hand. If an apply stops half way, repeat step 3 with
 the independent credential until both secrets match the new token.
 
 The direct `pulumi` commands of steps 2 to 4 do not go through the helper, so
-supply its execution context yourself in the session shell: log in to the R2
-backend URL printed by `uv run python scripts/contabo_stack.py backend-url
+supply its execution context yourself in the session shell: select the R2
+backend without touching your global login by exporting `PULUMI_BACKEND_URL`
+to the URL printed by `uv run python scripts/contabo_stack.py backend-url
 --account-id <R2_ACCOUNT_ID>`, export the bootstrap stack's passphrase
 (`PULUMI_CONFIG_PASSPHRASE`, read from the keyring, never typed on the command
 line) and the independent S3 key pair as `AWS_ACCESS_KEY_ID` and
