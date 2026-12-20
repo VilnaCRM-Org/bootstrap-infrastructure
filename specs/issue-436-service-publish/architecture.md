@@ -202,7 +202,9 @@ runs arm64 `RUN` through its built-in emulator (research.md, "Local smoke").
   or JSON, optionally after a UTF-8 byte-order mark). The confine step strips the
   mark and one leading `#!` shebang line (as BuildKit `DetectSyntax` does), rejects a
   file whose remaining body starts with `{` (a JSON key can be escaped, so it is not
-  matched as text), finds every comment directive anywhere in the file and accepts it
+  matched as text), and treats any line that starts with non-word characters (comment
+  markers, any Unicode whitespace) followed by `syntax` and `=` as a directive, a
+  superset of the BuildKit parser rather than a copy of it. It accepts a directive
   only when it names a sha256-pinned image, so
   the frontend cannot change without a change to the service source; the GITHUB_TOKEN of a caller repository can push
   only packages it has access to; GHCR access control, not the workflow, is the

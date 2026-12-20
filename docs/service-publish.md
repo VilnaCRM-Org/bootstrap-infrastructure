@@ -156,11 +156,13 @@ newer commit of this repository.
   are inside `$GITHUB_WORKSPACE`, which blocks symlink escapes.
 - Frontend pinning: a syntax directive in the Dockerfile must name a sha256-pinned
   frontend (`docker/dockerfile:1.x@sha256:<64 hex>`). The check strips a UTF-8
-  byte-order mark and one leading `#!` shebang line as BuildKit does, inspects `#`,
-  `//` and `/*` directives anywhere in the file and rejects a Dockerfile whose body is
-  a JSON document (BuildKit reads a `"syntax"` key from
-  one, and escaped keys cannot be matched as text); an unpinned or empty directive
-  fails the confine step before any build.
+  byte-order mark and one leading `#!` shebang line as BuildKit does. It is a
+  deliberate superset of BuildKit's parser: any line that starts with non-word
+  characters (comment markers and any Unicode whitespace) followed by `syntax` and
+  `=` anywhere in the file is a directive. The check also rejects a Dockerfile whose
+  body is a JSON document, because BuildKit reads a `"syntax"` key from one and an
+  escaped key cannot be matched as text. An unpinned or empty directive fails the
+  confine step before any build.
 - GHCR credentials: the GHCR target logs in with `GITHUB_TOKEN` through stdin and a
   final `always()` step runs `docker logout ghcr.io`.
 - The self-test jobs grant `packages: write` only because the called `publish` job
