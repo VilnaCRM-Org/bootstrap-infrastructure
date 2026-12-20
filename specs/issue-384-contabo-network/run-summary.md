@@ -19,8 +19,8 @@ directory); this file copies its observations.
 | plan | 1/5 | PASSED | `prd.md`, `architecture.md` (Gate revision 1, Revision 2), `readiness.md`; Opus gate REVISE then revisions applied |
 | implement | 1/5 | PASSED | commits 38d8c3c, ef08a57, 0cb6d50 |
 | review (security) | 1/5 | PASSED with 3 medium (fixed in ef08a57) | security-reviewer report |
-| qa (live preview) | 2/5 | attempt 1 FAILED (fixed), attempt 2 PASSED on 0cb6d50 | previews on 38d8c3c: `cluster-fw` `same` (provider ignored singular rule keys since #791) and the `firewallAttach` string; fixed in 0cb6d50 |
-| finish-pr | 1/5 | in progress | CI and re-previews on 0cb6d50 |
+| qa (live preview) | 2/5 | attempt 1 FAILED (fixed), attempt 2 PASSED on 0cb6d50, re-confirmed on df323b7 | previews on 38d8c3c: `cluster-fw` `same` (provider ignored singular rule keys since #791) and the `firewallAttach` string; fixed in 0cb6d50 |
+| finish-pr | 1/5 | in progress | CI on 72c7db5; previews on df323b7 |
 
 ## Live evidence (metadata only)
 
@@ -33,7 +33,18 @@ directory); this file copies its observations.
     digest in the PR comment: `cluster-fw` `update` (`rules` only) to UDP 51820
     from 185.177.116.94/32, 212.90.121.155/32, 217.76.61.160/32; no
     `instanceIds`; `main-1..3` `same`.
-  - A re-preview runs on the final head after the final-gate fixes.
+- Previews on df323b7 (PASSED, run=success check=success; 72c7db5 differs
+  only by a typing `cast` in `_mappings`, no behaviour change):
+  - `/pulumi test preview` (stack `rehearsal`), run
+    https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50677597784,
+    digest `56e308eef131296fed681400975b1b4971a76418a2ed2f93927bb89cc3f07c10`:
+    `cluster-fw` `same`, `rehearsal-1` `same`.
+  - `/pulumi prod preview` (stack `main`), run
+    https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50677621909,
+    digest `741a4c927e64cd706a64dbf78adcbea2d1ef89e62cc55276040395c08fe1ff7a`:
+    `cluster-fw` `update` (`rules` only), `main-1..3` `same`.
+  - Guards on both: `nodes`, `firewall` (stack and preview), `preview`,
+    `creates`, `firewall-steps`, `unset-import`, `unset-product`: all ok.
 - Preview on 38d8c3c, stack `main`: firewall `prod-cluster` state holds only
   Contabo's default empty drop rule, `instancesStatuses: []` (attached to no
   instance). Peers resolved at preview: 185.177.116.94, 212.90.121.155,
@@ -56,3 +67,11 @@ directory); this file copies its observations.
   through `Requires=`; nit: guard ignores attach vs `firewallAttach`; nit:
   empty rules list leaves stale accept rules; nit: docs wording). All fixed:
   `ExecReload` plus reload-only docs, new `firewall-steps` guard check, docs.
+
+### Iteration 2/5 (head 72c7db5; df323b7 plus a typing-only fix for Ty)
+
+- code-review high (range df323b7~1..72c7db5): 0 findings.
+- fr-nfr-reviewer: FAIL on evidence only, no code defect. N1 df323b7
+  previews not recorded, N2 ledger counts, N3 stale "three files" wording.
+  Fixed in the next commit (this file, `attempts.json`, docstrings,
+  `architecture.md` note). Note carried to #792: detaching may not diff.

@@ -181,3 +181,8 @@ node-to-node traffic, pod traffic included, is inside WireGuard).
   Public keys are non-secret; private keys come only from `environ`
   (GitHub environment secrets, created in S1.4 or by the operator).
 - k3s settings (node-ip, flannel-iface, flannel-backend) stay in S1.8.
+
+Revision 2 addendum (security and code review): the seam also returns the
+`k3s.service.d` and `wg-quick@wg0.service.d` drop-ins (`Requires=` and
+`After=vilna-host-firewall.service`), and the unit has `ExecReload`; the
+policy is changed with `systemctl reload`, never `restart`.

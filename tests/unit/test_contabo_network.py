@@ -314,7 +314,7 @@ def _environ(**extra: str) -> dict[str, str]:
 
 
 def test_node_network_returns_files_units_and_interface() -> None:
-    """The seam result has the three files, the units, the mask and wg0."""
+    """The seam result has the five files, the units, the mask and wg0."""
     result = node_net.node_network("main", "main-2", _environ(), _peers())
     assert result["units"] == ["vilna-host-firewall", "wg-quick@wg0"]
     assert result["mask"] == ["nftables"]
