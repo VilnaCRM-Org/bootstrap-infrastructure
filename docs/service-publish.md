@@ -79,7 +79,8 @@ the placeholder.
 must not contain a `..` segment and must not contain a segment that starts with `-`.
 Anything else fails in the first step, before any
 build. There is no service-name input: the image name is
-`<registry>/<lowercased repository name>`, for example
+`<registry>/<lowercased repository name>` (alphanumerics joined by `.`, `_`, `__` or one
+or more `-`, the Docker component grammar; other names fail closed), for example
 `ghcr.io/vilnacrm-org/website` for the repository `VilnaCRM-Org/Website`.
 
 ## Outputs
