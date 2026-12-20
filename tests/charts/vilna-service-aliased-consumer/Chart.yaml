@@ -1,0 +1,11 @@
+apiVersion: v2
+name: vilna-service-aliased-consumer
+description: Negative test consumer whose dependency is aliased and must fail to render; renders only from the staged copy.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: vilna-service
+    version: 0.1.0
+    repository: file://../../../charts/vilna-service
+    alias: web

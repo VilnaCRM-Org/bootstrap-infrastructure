@@ -67,8 +67,8 @@ typo such as `replica` fails and names the key.
 | `topologySpread.whenUnsatisfiable` | string | yes | `DoNotSchedule` (default) or `ScheduleAnyway`. |
 | `autoscaling` | object | yes | `enabled`, `maxReplicas` and `targetCPUUtilizationPercentage` are required. |
 | `autoscaling.enabled` | boolean | yes | Default `false`. See [HPA and replicas](#hpa-and-replicas). |
-| `autoscaling.maxReplicas` | integer | no | 2 to 20. Default `4`. Rule VS09. |
-| `autoscaling.targetCPUUtilizationPercentage` | integer | no | 10 to 95. Default `70`. |
+| `autoscaling.maxReplicas` | integer | yes | 2 to 20. Default `4`. Rule VS09. |
+| `autoscaling.targetCPUUtilizationPercentage` | integer | yes | 10 to 95. Default `70`. |
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
@@ -107,11 +107,21 @@ validates. Three rules follow:
   `probes.liveness: null`. A null `serviceAccount` still means the defaults.
 
 The library only supports the `vilna-service:` key. `vilna-service.all` fails
-with `values must be set under the "vilna-service" key` when the subtree is
-missing, which rejects a dependency renamed with `alias`; the schema alone
-cannot catch it, and neither can `--skip-schema-validation`. The ConfigMap
-keys, `whenUnsatisfiable` and the other values the templates write are quoted,
-so a value with a newline cannot add YAML keys.
+in two cases, because the schema alone cannot catch a renamed dependency and
+neither can `--skip-schema-validation`:
+
+- The consumer `Chart.yaml` gives a dependency an `alias`. The error is
+  `the dependency must not use an alias`. Helm lists an aliased dependency under
+  its alias, so the guard cannot tell which entry is this library and rejects
+  any alias. The check runs first, so a stray top-level `vilna-service:` key
+  cannot hide unvalidated values under the alias.
+- The `vilna-service` subtree is missing: `values must be set under the
+  "vilna-service" key`.
+
+LC010 keeps the alias guard under test (see [Run the checks](#run-the-checks)).
+
+The ConfigMap keys, `whenUnsatisfiable` and the other values the templates
+write are quoted, so a value with a newline cannot add YAML keys.
 
 `lifecycle.preStop` is flat on purpose. A consumer `exec` merges with the
 default `seconds`, so the budget rule in VS08 still has one number to read.
@@ -224,6 +234,23 @@ true:
 - Scale-down is slow and fixed: a 300 second stabilization window and one pod
   per 60 seconds.
 - Rule VS09 requires `maxReplicas` to be greater than `replicas`.
+
+Take care when you turn the HPA on, because the Rollout no longer carries a
+replica count:
+
+- A new Rollout with the HPA on starts at 1 replica until the HPA acts. Argo
+  Rollouts sets a missing `spec.replicas` to 1.
+- Switching an existing release to `autoscaling.enabled: true` drops
+  `spec.replicas`. A service that ran 2 pods falls to 1 pod until the HPA
+  scales it to `minReplicas`. This is scaling, not an eviction, so the
+  PodDisruptionBudget does not stop it.
+- To avoid the dip, switch in two steps. First create only the HPA while the
+  live Rollout still has `spec.replicas` set (for example a selective Argo CD
+  sync of the HorizontalPodAutoscaler resource from the render with
+  `autoscaling.enabled: true`). Then sync the whole release, which removes
+  `spec.replicas`. Check that the HPA reports its target and a current replica
+  count at or above `minReplicas` before the second step. This is an
+  operational procedure; the chart has no values key for it.
 
 ## Render-time rules
 
@@ -483,6 +510,7 @@ check and its source path (for LC007, the real `render/` directory under
 | LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas plus the converted CRD schemas (see [CRD schema step](#crd-schema-step)). The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest` passes on the staged consumer. |
+| LC010 | The alias guard works: the staged `tests/charts/vilna-service-aliased-consumer` (its dependency has `alias: web`) fails `helm template` with `must not use an alias` for each `values/invalid/*.yaml`, even when those values also carry invalid top-level `vilna-service:` values. |
 
 ### Exit codes
 

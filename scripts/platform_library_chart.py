@@ -11,7 +11,7 @@ import re
 import shutil
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any
 
@@ -26,6 +26,7 @@ from platform_library_chart_crd import (  # noqa: E402
 DEFAULT_OUTPUT_DIR = ".artifacts/platform-library-chart"
 LIBRARY = "charts/vilna-service"
 CONSUMER = "tests/charts/vilna-service-consumer"
+ALIASED = "tests/charts/vilna-service-aliased-consumer"
 RELEASE = "consumer"
 CHART_TOOLS = ("helm", "kubeconform", "helm-unittest")
 THIN_TEMPLATE = '{{ include "vilna-service.all" . }}'
@@ -130,6 +131,11 @@ class Context:
         return self.work / "consumer"
 
     @property
+    def aliased(self) -> Path:
+        """Staged negative consumer whose dependency is aliased."""
+        return self.work / "aliased"
+
+    @property
     def render(self) -> Path:
         """Directory for rendered valid fixtures."""
         return self.out / "render"
@@ -215,17 +221,19 @@ def _refuse_symlinks(tree: Path) -> None:
 
 
 def _stage(ctx: Context) -> list[Finding]:
-    sources = (ctx.root / CONSUMER, ctx.root / LIBRARY)
-    for source in sources:
+    library = ctx.root / LIBRARY
+    staged = ((ctx.root / CONSUMER, ctx.consumer), (ctx.root / ALIASED, ctx.aliased))
+    for source in (library, *(item[0] for item in staged)):
         _refuse_symlinks(source)
     _reset_dir(ctx.work, ctx.out)
     try:
-        shutil.copytree(sources[0], ctx.consumer)
-        shutil.copytree(
-            sources[1],
-            ctx.consumer / "charts" / "vilna-service",
-            ignore=shutil.ignore_patterns("ci"),
-        )
+        for source, target in staged:
+            shutil.copytree(source, target)
+            shutil.copytree(
+                library,
+                target / "charts" / "vilna-service",
+                ignore=shutil.ignore_patterns("ci"),
+            )
         (ctx.helm_home / "home").mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise pv.ToolError(f"cannot stage the consumer chart: {exc}") from exc
@@ -295,10 +303,10 @@ def _render_valid(ctx: Context) -> list[Finding]:
 
 
 def _schema_json(schema: dict[str, Any], rel: str) -> str:
-    """Serialize one schema; YAML dates and similar values are not JSON."""
+    """Serialize one schema; YAML dates, ``.nan`` and ``.inf`` are not JSON."""
     try:
-        return json.dumps(schema, indent=2, sort_keys=True) + "\n"
-    except TypeError as exc:
+        return json.dumps(schema, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    except (TypeError, ValueError) as exc:
         raise pv.ToolError(f"{rel}: CRD is not JSON serializable: {exc}") from exc
 
 
@@ -349,14 +357,14 @@ def _kubeconform(ctx: Context) -> list[Finding]:
     return [Finding("LC007", file, f"kubeconform failed: {detail}")]
 
 
-def _invalid_one(ctx: Context, values: Path) -> list[Finding]:
-    label = f"{CONSUMER}/values/invalid/{values.name}"
+def _invalid_one(ctx: Context, values: Path, chart: Path, base: str) -> list[Finding]:
+    label = f"{base}/values/invalid/{values.name}"
     lines = values.read_text(encoding="utf-8").splitlines() or [""]
     header = _EXPECT_HEADER.fullmatch(lines[0].rstrip())
     if header is None:
         return [Finding("LC008", label, "line 1 must be '# expect-error: <text>'")]
     expected = header.group(1)
-    result = _helm(ctx, "template", RELEASE, str(ctx.consumer), "-f", str(values))
+    result = _helm(ctx, "template", RELEASE, str(chart), "-f", str(values))
     if result.returncode == 0:
         return [Finding("LC008", label, "fixture rendered but must fail")]
     if expected not in (result.stderr or ""):
@@ -371,7 +379,25 @@ def _check_invalid(ctx: Context) -> list[Finding]:
     if not files:
         label = f"{CONSUMER}/values/invalid"
         return [*stray, Finding("LC008", label, "no invalid fixtures")]
-    return [*stray, *(item for values in files for item in _invalid_one(ctx, values))]
+    found = (
+        item
+        for values in files
+        for item in _invalid_one(ctx, values, ctx.consumer, CONSUMER)
+    )
+    return [*stray, *found]
+
+
+def _check_aliased(ctx: Context) -> list[Finding]:
+    """The alias guard must reject a renamed dependency that hides bad values."""
+    files = sorted((ctx.root / ALIASED / "values" / "invalid").glob("*.yaml"))
+    if not files:
+        return [Finding("LC010", f"{ALIASED}/values/invalid", "no aliased fixtures")]
+    found = (
+        item
+        for values in files
+        for item in _invalid_one(ctx, values, ctx.aliased, ALIASED)
+    )
+    return [replace(item, rule="LC010") for item in found]
 
 
 def _unittest(ctx: Context) -> list[Finding]:
@@ -389,11 +415,12 @@ STEPS: tuple[tuple[str, Callable[[Context], list[Finding]]], ...] = (
     ("LC007", _kubeconform),
     ("LC008", _check_invalid),
     ("LC009", _unittest),
+    ("LC010", _check_aliased),
 )
 
 
 def _validate_root(root: Path) -> None:
-    for relative in (LIBRARY, CONSUMER, pv.PINS_PATH):
+    for relative in (LIBRARY, CONSUMER, ALIASED, pv.PINS_PATH):
         if not (root / relative).exists():
             raise pv.UsageError(f"{root} has no {relative}")
 
@@ -407,6 +434,7 @@ CHECK_FILES = {
     "LC006": f"{CONSUMER}/values/valid",
     "LC008": f"{CONSUMER}/values/invalid",
     "LC009": CONSUMER,
+    "LC010": f"{ALIASED}/values/invalid",
 }
 
 
@@ -429,7 +457,7 @@ def _run_steps(ctx: Context, report: Report) -> None:
 def _validate_out(root: Path, out: Path) -> None:
     if root.is_relative_to(out):
         raise pv.UsageError(f"output directory {out} must not contain the repo root")
-    for relative in (LIBRARY, CONSUMER):
+    for relative in (LIBRARY, CONSUMER, ALIASED):
         if out.is_relative_to(root / relative):
             raise pv.UsageError(f"output directory {out} must not be inside {relative}")
 

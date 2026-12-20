@@ -1,4 +1,4 @@
-"""Library chart helper tests: LC001-LC009, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC010, exit codes and isolation (T10-T13, T16)."""
 
 from __future__ import annotations
 
@@ -209,7 +209,7 @@ def test_success_runs_every_check_and_writes_report(
     data = report_of(out)
     assert data["findings"] == [] and data["error"] is None and data["exit_code"] == 0
     assert [item["check"] for item in data["checks"]] == [
-        f"LC00{n}" for n in range(1, 10)
+        f"LC{n:03d}" for n in range(1, 11)
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
     assert len(installs) == 1
@@ -240,7 +240,7 @@ def test_helm_commands_use_strict_lint_and_staged_consumer(
     ]
     assert lints[1][2:4] == ["--strict", str(consumer)]
     assert lints[1][-1].endswith("values/valid/minimal.yaml")
-    assert len(runner.helm_calls("template")) == len(VALID) + len(INVALID)
+    assert len(runner.helm_calls("template")) == len(VALID) + len(INVALID) + 1
     assert runner.helm_calls("unittest") == [
         [str(out.resolve() / "tools/bin/helm"), "unittest", str(consumer)]
     ]
@@ -274,7 +274,7 @@ def test_t16_every_helm_call_gets_exactly_the_isolated_environment(
     _, out = run(repo, runner)
     home = out.resolve() / "helm-home"
     helm_calls = [c for c in runner.calls if Path(c[0][0]).name == "helm"]
-    assert len(helm_calls) == 2 + len(VALID) + len(INVALID) + 1
+    assert len(helm_calls) == 2 + len(VALID) + len(INVALID) + 2
     for _, kwargs in helm_calls:
         env = kwargs["env"]
         assert set(env) == HELM_ENV_KEYS
@@ -722,6 +722,69 @@ def test_lc009_unittest_failure(repo: Path, installs: list[tuple[Any, ...]]) -> 
     assert only_rules(out) == ["LC009"]
 
 
+ALIASED_VALUES = "tests/charts/vilna-service-aliased-consumer/values/invalid"
+ALIAS_TEXT = "must not use an alias"
+
+
+def test_lc010_aliased_consumer_is_staged_with_its_alias_and_the_library(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 0
+    staged = out / "work" / "aliased"
+    chart = yaml.safe_load((staged / "Chart.yaml").read_text(encoding="utf-8"))
+    assert chart["dependencies"][0]["alias"] == "web"
+    assert (staged / "charts" / "vilna-service" / "Chart.yaml").is_file()
+    assert not (staged / "charts" / "vilna-service" / "ci").exists()
+    targets = [argv[3] for argv in runner.helm_calls("template")]
+    assert str(staged) in targets
+
+
+def test_lc010_fixture_is_headed_with_the_guard_text() -> None:
+    path = ROOT / ALIASED_VALUES / "aliased.yaml"
+    first = path.read_text(encoding="utf-8").splitlines()[0]
+    match = plc._EXPECT_HEADER.fullmatch(first)
+    assert match is not None and match.group(1) == ALIAS_TEXT
+    values = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert {"web", "vilna-service"} <= set(values)
+
+
+def test_lc010_guard_that_lets_the_render_succeed_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    runner.when(invalid_fixture("aliased.yaml"), result(0, stdout="kind: X\n"))
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC010"]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == f"{ALIASED_VALUES}/aliased.yaml"
+    assert finding["message"] == "fixture rendered but must fail"
+
+
+def test_lc010_error_without_the_guard_text_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    runner = FakeRunner()
+    runner.when(
+        invalid_fixture("aliased.yaml"), result(1, stderr="Error: nil pointer\n")
+    )
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC010"]
+    assert report_of(out)["findings"][0]["message"].startswith(
+        f"error lacks '{ALIAS_TEXT}'"
+    )
+
+
+def test_lc010_requires_an_aliased_fixture(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    (repo / ALIASED_VALUES / "aliased.yaml").unlink()
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == ["LC010"]
+    assert report_of(out)["findings"][0]["message"] == "no aliased fixtures"
+
+
 def test_findings_do_not_stop_later_checks(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -731,7 +794,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 9
+    assert len(report_of(out)["checks"]) == 10
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -1231,6 +1294,24 @@ def test_t19_a_crd_with_a_timestamp_default_is_exit_3_with_a_report(
     error = report_of(out)["error"]
     assert f"{SYNTHETIC_CRD}: CRD is not JSON serializable" in error
     assert report_of(out)["exit_code"] == 3
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_t19_a_crd_with_a_non_finite_number_is_exit_3_with_a_report(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+    value: float,
+) -> None:
+    document = synthetic_crd_document()
+    schema = document["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+    schema["properties"]["spec"]["properties"]["name"]["default"] = value
+    use_crd_document(repo, monkeypatch, document)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    assert f"{SYNTHETIC_CRD}: CRD is not JSON serializable" in report_of(out)["error"]
     assert not any(kubeconform(argv) for argv, _ in runner.calls)
 
 
