@@ -143,11 +143,19 @@ jobs:
               exit 1
             fi
           done
-          # A "# syntax=" parser directive selects the BuildKit frontend that runs the build.
-          # Accept only a digest-pinned frontend so the build logic cannot change unseen.
+          # A syntax directive selects the BuildKit frontend that runs the build. BuildKit
+          # drops a UTF-8 byte-order mark and accepts "#", "//" and JSON directives, so
+          # every such form anywhere in the file must name a digest-pinned frontend.
+          content="$(LC_ALL=C sed '1s/^\xEF\xBB\xBF//' "$dockerfile_path")"
           mapfile -t frontends < <(
-            grep -Eio '^[[:space:]]*#[[:space:]]*syntax[[:space:]]*=[[:space:]]*[^[:space:]]*' "$dockerfile_path" \
-              | sed -E 's/^[^=]*=[[:space:]]*//' || true
+            {
+              printf '%s\n' "$content" \
+                | grep -Eio '^[[:space:]]*(#|//|/\*)[[:space:]]*syntax[[:space:]]*=[[:space:]]*[^[:space:]]*' \
+                | sed -E 's/^[^=]*=[[:space:]]*//'
+              printf '%s\n' "$content" \
+                | grep -Eio '"syntax"[[:space:]]*:[[:space:]]*"[^"]*"' \
+                | sed -E 's/^[^:]*:[[:space:]]*"([^"]*)"$/\1/'
+            } || true
           )
           for frontend in "${frontends[@]}"; do
             if [[ ! "$frontend" =~ ^[^[:space:]@]+@(sha256):[0-9a-f]{64}$ ]]; then

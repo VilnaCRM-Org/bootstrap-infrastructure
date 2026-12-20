@@ -91,3 +91,4 @@ Choice recorded (owner directive: take the recommended option): all four finding
 | architecture.md fixture description out of date | Fixed: matches the checked-in Dockerfile (only arm64 sleeps 20 s, then fails). |
 | architecture.md PV014 exemption described by temporary root | Fixed: described by pin path and fixture mode. |
 | run-summary.md regex pipes split the table row | Fixed: pipes escaped. |
+| Follow-up on 6e299a1: the frontend check missed a UTF-8 byte-order mark and `//` / JSON directives | Fixed: the check strips the mark and inspects `#`, `//`, `/*` and JSON `"syntax"` forms; tests cover each form, pinned and unpinned, empty values and CRLF. |

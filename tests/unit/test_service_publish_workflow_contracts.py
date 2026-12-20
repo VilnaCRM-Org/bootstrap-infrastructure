@@ -582,12 +582,22 @@ PINNED_FRONTEND = "docker/dockerfile:1.14@sha256:" + "a" * 64
         ("  # Syntax = example.com/frontend:latest\n", False),
         ("# syntax=docker/dockerfile@sha256:" + "A" * 64 + "\n", False),
         ("# check=error=true\n", True),
+        ("\ufeff# syntax=docker/dockerfile:1\n", False),
+        (f"\ufeff# syntax={PINNED_FRONTEND}\n", True),
+        ("// syntax=docker/dockerfile:1\n", False),
+        (f"// syntax={PINNED_FRONTEND}\n", True),
+        ("/* syntax=docker/dockerfile:1 */\n", False),
+        ('{"syntax": "docker/dockerfile:1"}\n', False),
+        (f'{{"syntax": "{PINNED_FRONTEND}"}}\n', True),
+        ("# syntax=\n", False),
+        ("# syntax=docker/dockerfile:1\r\n", False),
     ],
 )
 def test_confine_step_requires_a_digest_pinned_syntax_frontend(
     tmp_path: Path, header: str, accepted: bool
 ) -> None:
-    (tmp_path / "Dockerfile").write_text(f"{header}FROM scratch\n", encoding="utf-8")
+    body = header if header.startswith("{") else f"{header}FROM scratch\n"
+    (tmp_path / "Dockerfile").write_text(body, encoding="utf-8")
     assert (run_confine(tmp_path, ".") == 0) is accepted
 
 

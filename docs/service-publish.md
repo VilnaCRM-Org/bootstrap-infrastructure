@@ -154,9 +154,10 @@ newer commit of this repository.
   segment starting with `-`, so they cannot be read as `docker buildx` options.
   After checkout, a step resolves both paths with `realpath -e` and fails unless they
   are inside `$GITHUB_WORKSPACE`, which blocks symlink escapes.
-- Frontend pinning: a `# syntax=` parser directive in the Dockerfile must name a
-  sha256-pinned frontend (`docker/dockerfile:1.x@sha256:<64 hex>`); an unpinned
-  directive fails the confine step before any build.
+- Frontend pinning: a syntax directive in the Dockerfile must name a sha256-pinned
+  frontend (`docker/dockerfile:1.x@sha256:<64 hex>`). The check strips a UTF-8
+  byte-order mark and inspects `#`, `//`, `/*` and JSON `"syntax"` forms anywhere in
+  the file; an unpinned or empty directive fails the confine step before any build.
 - GHCR credentials: the GHCR target logs in with `GITHUB_TOKEN` through stdin and a
   final `always()` step runs `docker logout ghcr.io`.
 - The self-test jobs grant `packages: write` only because the called `publish` job
