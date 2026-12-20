@@ -131,6 +131,8 @@ KUBERNETES_PLATFORM_PATTERNS = (
     ".github/workflows/platform-*.yaml",
     ".github/workflows/contabo-*.yml",
     ".github/workflows/contabo-*.yaml",
+    ".github/workflows/service-*.yml",
+    ".github/workflows/service-*.yaml",
     "renovate.json",
     ".github/renovate.json",
 )

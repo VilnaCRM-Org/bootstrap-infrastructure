@@ -1,4 +1,4 @@
-# Platform pin file; see docs/platform-versions.md. Tool pins verified against upstream checksums on 2026-12-17.
+# Platform pin file; see docs/platform-versions.md. Tool pins verified against upstream checksums on 2026-12-17 (helm, kubeconform) and 2026-12-17 (syft, buildx, build images).
 schema_version: 1
 tools:
   helm:
@@ -17,4 +17,37 @@ tools:
     sha256:
       linux-amd64: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
       linux-arm64: 1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87
+  syft:
+    version: 1.57.2
+    released: 2026-11-16
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+      linux-arm64: 8efe605309c98798e1ee0cffdcf8c05ca26819b4cd44c0b03650f1e963e9bdb6
+  buildx:
+    version: 0.39.1
+    released: 2026-11-19
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+      linux-arm64: 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8
+build_images:
+  buildkit:
+    image: moby/buildkit
+    tag: v0.35.1
+    digest: sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+    released: 2026-11-19
+    adopted: 2026-12-17
+  buildkit-syft-scanner:
+    image: docker/buildkit-syft-scanner
+    tag: 1.13.0
+    digest: sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+    released: 2026-11-24
+    adopted: 2026-12-17
+  registry:
+    image: registry
+    tag: 3.0.0
+    digest: sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+    released: 2026-01-28
+    adopted: 2026-12-17
 addons: {}

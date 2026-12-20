@@ -1,0 +1,61 @@
+name: Service Publish Self-test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ok:
+    name: Publish the fixture to the local registry
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/service-publish.yml
+    with:
+      context: tests/fixtures/service-publish/ok
+      target: local
+
+  arm64-fails:
+    name: An arm64-only failure pushes nothing
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/service-publish.yml
+    with:
+      context: tests/fixtures/service-publish/arm64-fails
+      target: local
+      expect-build-failure: true
+
+  assert:
+    name: Check the published outputs
+    needs:
+      - ok
+      - arm64-fails
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check the image and digest outputs
+        env:
+          IMAGE: ${{ needs.ok.outputs.image }}
+          DIGEST: ${{ needs.ok.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::digest output is not a sha256 digest"
+            exit 1
+          fi
+          if [[ "$IMAGE" != localhost:5000/vilnacrm-org/* ]]; then
+            echo "::error::image output is not a local registry image"
+            exit 1
+          fi
