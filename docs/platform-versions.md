@@ -1,9 +1,12 @@
 # Platform versions
 
 `platform/versions.yaml` is the single reviewed source of truth for the versions
-of platform add-ons (Helm charts and the images they run) and for the three tools
-used to validate them (`helm`, `kubeconform` and the `helm-unittest` plugin). Every pin is exact, carries a
-content digest, and records when it was released and when it was adopted.
+of platform add-ons (Helm charts and the images they run), for the three tools
+used to validate them (`helm`, `kubeconform` and the `helm-unittest` plugin),
+and for the tools and images of the reusable image-publish workflow (`syft`,
+`buildx` and `build_images`; see [service-publish.md](service-publish.md)).
+Every pin is exact, carries a content digest or checksum, and records when it
+was released and when it was adopted.
 
 The `Platform Versions` workflow (`.github/workflows/platform-versions.yml`)
 validates the pin file on every pull request and on pushes to `main`, renders
@@ -12,9 +15,12 @@ difference against the base revision as one sticky pull request comment.
 
 ## Status: tool pins
 
-The `tools` block holds the upstream-verified helm 3.22.1, kubeconform 0.8.0 and helm-unittest 1.3.0
-pins (checksums from the official release files, adopted 2026-12-17). The `addons`
-block is empty until the first add-on lands. See "Refresh the tool pins" below.
+The `tools` block holds the upstream-verified helm 3.22.1, kubeconform 0.8.0 and
+helm-unittest 1.3.0 pins (checksums from the official release files, adopted
+2026-12-17). The `addons` block is empty until the first add-on lands. The
+optional `syft` and `buildx` tools and the `build_images` block (adopted
+2026-12-17) feed the image-publish workflow. See "Refresh the tool pins" and
+"Refresh the publish pins" below.
 
 ## File layout
 
@@ -44,6 +50,30 @@ tools:
     sha256:
       linux-amd64: <64 hex>
       linux-arm64: <64 hex>
+  # Optional publish tools, validated like the others and never installed by
+  # install-tools. Same fields as helm.
+  syft:
+    version: 1.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+  buildx:
+    version: 0.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+# Optional images used by service-publish.yml.
+build_images:
+  buildkit:                   # also: buildkit-syft-scanner, registry
+    image: moby/buildkit      # repository only, no tag or digest
+    tag: v0.x.y
+    digest: sha256:<64 hex>
+    released: 2026-01-01
+    adopted: 2026-01-20
 addons:
   cert-manager:
     chart:
@@ -77,11 +107,12 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |
 | PV008 | A local chart's tree digest does not match its pinned digest. |
-| PV009 | A version or tag changed against the base revision without a new digest, `released` and `adopted`. |
+| PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, `syft`, `buildx` and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
 | PV011 | Duplicate add-on, image or YAML key. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
+| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
@@ -178,6 +209,20 @@ To roll back to an installer from before helm-unittest was pinned, remove
 `bin/kubeconform`, so the plugin stays active until you do. Check with
 `HELM_PLUGINS=<dest>/helm-plugins <dest>/bin/helm plugin list`: the list must
 not show `unittest`.
+
+## Refresh the publish pins
+
+Do this for `syft`, `buildx` and each `build_images` entry.
+
+1. Pick a release that is at least 14 days old.
+2. For `syft` and `buildx`, take the `linux-amd64` and `linux-arm64` sha256 values
+   from the official release checksum files. For an image, record the digest of the
+   multi-platform index for the exact tag, and the `released` date of that digest.
+3. Record `released` and `adopted` (today, UTC).
+4. Copy the new values into the top-level `env:` of
+   `.github/workflows/service-publish.yml` (`image:tag@digest` for images). `PV014`
+   fails until the file and the pin file agree.
+5. Run `make test-platform-versions`.
 
 ## Network access
 

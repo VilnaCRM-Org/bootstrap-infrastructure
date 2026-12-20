@@ -37,11 +37,13 @@ ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "helm-unittest")
 CI_TOOL_NAMES = ("helm", "kubeconform")
+PUBLISH_TOOL_NAMES = ("syft", "buildx")
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
 )
 PINS_PATH = "platform/versions.yaml"
+PUBLISH_WORKFLOW_PATH = ".github/workflows/service-publish.yml"
 FIXTURE_PINS_PATH = "tests/fixtures/platform/versions.yaml"
 FIXTURE_POLICY_DIR = "tests/fixtures/platform/policy"
 RENOVATE_CONFIG_PATH = ".github/renovate.json"
@@ -56,6 +58,11 @@ _KUBERNETES_VERSION = re.compile(r"1\.[0-9]+\.[0-9]+")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _ADDON_KEY = re.compile(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?")
+_IMAGE_COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+_IMAGE_HOST = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*"
+_IMAGE_REPOSITORY = re.compile(
+    rf"(?:{_IMAGE_HOST}:\d+/)?{_IMAGE_COMPONENT}(?:/{_IMAGE_COMPONENT})*", re.ASCII
+)
 _SCHEMA_LOCATION = re.compile(
     r"https://raw\.githubusercontent\.com/yannh/kubernetes-json-schema/"
     r"[0-9a-f]{40}/(?P<suffix>[A-Za-z0-9._{}/-]+)"
@@ -101,6 +108,16 @@ _SCHEMA_TOOL = {
     "sha256": dict,
 }
 _SCHEMA_KUBECONFORM = {"kubernetes_version": None, "schema_location": None}
+_SCHEMA_BUILD_IMAGE = {"image": str, "tag": None, "released": None, "adopted": None}
+_WORKFLOW_PINS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("SYFT_VERSION", ("tools", "syft", "version")),
+    ("SYFT_SHA256", ("tools", "syft", "sha256", "linux-amd64")),
+    ("BUILDX_VERSION", ("tools", "buildx", "version")),
+    ("BUILDX_SHA256", ("tools", "buildx", "sha256", "linux-amd64")),
+    ("BUILDKIT_IMAGE", ("build_images", "buildkit")),
+    ("SYFT_SCANNER_IMAGE", ("build_images", "buildkit-syft-scanner")),
+    ("REGISTRY_IMAGE", ("build_images", "registry")),
+)
 _SCHEMA_ADDON = {"chart": dict, "released": None, "adopted": None, "images": list}
 _SCHEMA_CHART = {"name": str, "source": str, "version": None}
 _SCHEMA_CHART_OPTIONAL = {"digest": None, "repository": str, "path": str}
@@ -335,7 +352,7 @@ def _check_keys(
 
 def _check_root(ctx: Context, data: Any) -> list[Finding]:
     required: dict[str, Any] = {"schema_version": None, "addons": dict}
-    optional: dict[str, Any] = {"tools": dict}
+    optional: dict[str, Any] = {"tools": dict, "build_images": dict}
     findings = _check_keys(ctx, "", data, required, optional)
     root = _as_map(data)
     version = root.get("schema_version")
@@ -435,20 +452,106 @@ def _tool_findings(ctx: Context, name: str, tool: Mapping[Any, Any]) -> list[Fin
     return findings
 
 
-def _check_tools(ctx: Context, tools: Any) -> list[Finding]:
+def _tool_bump_findings(
+    ctx: Context, path: str, head: Mapping[Any, Any], base: Mapping[Any, Any]
+) -> list[Finding]:
+    """PV009: a changed tool version needs new checksums and dates."""
+    if head.get("version") == base.get("version"):
+        return []
+    head_sha, base_sha = _as_map(head.get("sha256")), _as_map(base.get("sha256"))
+    fields = [
+        (f"sha256.{arch}", head_sha.get(arch), base_sha.get(arch)) for arch in ARCHES
+    ]
+    fields.extend(
+        (name, head.get(name), base.get(name)) for name in ("released", "adopted")
+    )
+    return [
+        _finding(ctx, "PV009", path, f"tool version changed but {name} did not")
+        for name, new, old in fields
+        if new is not None and new == old
+    ]
+
+
+def _check_tools(ctx: Context, tools: Any, base: Any = None) -> list[Finding]:
     required = {name: dict for name in TOOL_NAMES}
-    findings = _check_keys(ctx, "tools", tools, required, {})
-    for name in TOOL_NAMES:
-        tool = _as_map(_as_map(tools).get(name))
+    optional = {name: dict for name in PUBLISH_TOOL_NAMES}
+    findings = _check_keys(ctx, "tools", tools, required, optional)
+    present = _as_map(tools)
+    base_tools = _as_map(base)
+    for name in (*TOOL_NAMES, *(n for n in PUBLISH_TOOL_NAMES if n in present)):
+        tool = _as_map(present.get(name))
         path = f"tools.{name}"
         schema = {
             **_SCHEMA_TOOL,
             **(_SCHEMA_KUBECONFORM if name == "kubeconform" else {}),
         }
-        if tool:
+        if isinstance(present.get(name), dict):
             findings.extend(_check_keys(ctx, path, tool, schema, {}))
         findings.extend(_tool_findings(ctx, name, tool))
         findings.extend(_check_dates(ctx, path, tool))
+        if name in PUBLISH_TOOL_NAMES:
+            findings.extend(
+                _tool_bump_findings(ctx, path, tool, _as_map(base_tools.get(name)))
+            )
+    return findings
+
+
+def _build_image_findings(
+    ctx: Context, path: str, entry: Mapping[Any, Any]
+) -> list[Finding]:
+    findings = []
+    image = entry.get("image")
+    if isinstance(image, str) and not _IMAGE_REPOSITORY.fullmatch(image):
+        message = "image must be a repository name without tag or digest"
+        findings.append(_finding(ctx, "PV001", _join(path, "image"), message))
+    if "tag" in entry:
+        findings.extend(_image_tag_findings(ctx, _join(path, "tag"), entry["tag"]))
+    findings.extend(_digest_findings(ctx, path, entry))
+    findings.extend(_check_dates(ctx, path, entry))
+    return findings
+
+
+def _build_image_bump_findings(
+    ctx: Context, path: str, head: Mapping[Any, Any], base: Mapping[Any, Any]
+) -> list[Finding]:
+    if head.get("tag") == base.get("tag"):
+        return []
+    fields = ("digest", "released", "adopted")
+    return [
+        _finding(ctx, "PV009", path, f"image tag changed but {name} did not")
+        for name in fields
+        if head.get(name) is not None and head.get(name) == base.get(name)
+    ]
+
+
+def _check_build_images(ctx: Context, images: Any, base: Any) -> list[Finding]:
+    if not isinstance(images, dict):
+        return [_finding(ctx, "PV001", "build_images", "must be a mapping")]
+    base_images = _as_map(base)
+    findings: list[Finding] = []
+    repositories: list[str] = []
+    for key, entry in images.items():
+        path = f"build_images.{key}"
+        findings.extend(
+            _check_keys(ctx, path, entry, _SCHEMA_BUILD_IMAGE, {"digest": None})
+        )
+        if not (isinstance(key, str) and _ADDON_KEY.fullmatch(key)):
+            message = "build image key must be a DNS label (lowercase, digits, '-')"
+            findings.append(_finding(ctx, "PV002", path, message))
+        if not isinstance(entry, dict):
+            continue
+        findings.extend(_build_image_findings(ctx, path, entry))
+        if isinstance(entry.get("image"), str):
+            repositories.append(entry["image"])
+        findings.extend(
+            _build_image_bump_findings(ctx, path, entry, _as_map(base_images.get(key)))
+        )
+    findings.extend(
+        _finding(ctx, "PV011", "build_images", f"duplicate build image {repository!r}")
+        for repository in sorted(
+            {name for name in repositories if repositories.count(name) > 1}
+        )
+    )
     return findings
 
 
@@ -668,7 +771,13 @@ def check_document(ctx: Context, data: Any, base: Any) -> list[Finding]:
     if not isinstance(data, dict):
         return findings
     if "tools" in data:
-        findings.extend(_check_tools(ctx, data["tools"]))
+        findings.extend(_check_tools(ctx, data["tools"], _as_map(base).get("tools")))
+    if "build_images" in data:
+        findings.extend(
+            _check_build_images(
+                ctx, data["build_images"], _as_map(base).get("build_images")
+            )
+        )
     base_addons = _as_map(_as_map(base).get("addons")) if base is not None else {}
     for key, addon in _as_map(data.get("addons")).items():
         base_addon = (
@@ -857,6 +966,65 @@ def renovate_findings(
     keys = [str(key) for key in addons]
     findings.extend(_package_rule_findings(ctx, _as_map(config), keys))
     return findings
+
+
+def _pin_value(data: Any, source: tuple[str, ...]) -> str | None:
+    """Return the expected workflow text for a pin, or None when it is absent."""
+    node: Any = data
+    for part in source:
+        node = _as_map(node).get(part)
+    if source[0] != "build_images":
+        return node if isinstance(node, str) else None
+    entry = _as_map(node)
+    parts = [entry.get(name) for name in ("image", "tag", "digest")]
+    if not all(isinstance(part, str) for part in parts):
+        return None
+    return f"{parts[0]}:{parts[1]}@{parts[2]}"
+
+
+def _workflow_env(path: Path) -> tuple[dict[Any, Any], str]:
+    if not path.is_file():
+        return {}, "workflow file is missing"
+    try:
+        document = yaml.safe_load(_read_bounded(path))
+    except yaml.YAMLError as exc:
+        return {}, f"workflow is not valid YAML: {exc}"
+    return _as_map(_as_map(document).get("env")), ""
+
+
+def _drift_message(
+    env: Mapping[Any, Any], key: str, source: tuple[str, ...], expected: str | None
+) -> str | None:
+    if expected is None:
+        return f"pin {'.'.join(source)} is missing from {PINS_PATH}"
+    if key not in env:
+        return f"env key {key} is missing; expected {expected}"
+    if env[key] != expected:
+        return f"env key {key} differs from {PINS_PATH}; expected {expected}"
+    return None
+
+
+def pin_drift_findings(pins: Path, root: Path) -> list[Finding]:
+    """PV014: workflow env pins must equal the real pin file."""
+    data, loaded = load_pins(pins, str(pins))
+    if loaded:
+        return []
+    env, problem = _workflow_env(root / PUBLISH_WORKFLOW_PATH)
+    if problem:
+        return [Finding("PV014", PUBLISH_WORKFLOW_PATH, "", problem)]
+    messages = (
+        (key, _drift_message(env, key, source, _pin_value(data, source)))
+        for key, source in _WORKFLOW_PINS
+    )
+    return [
+        Finding("PV014", PUBLISH_WORKFLOW_PATH, f"env.{key}", message)
+        for key, message in messages
+        if message is not None
+    ]
+
+
+def _is_real_pins(pins: Path, root: Path) -> bool:
+    return pins.resolve() == (root / PINS_PATH).resolve()
 
 
 def _tool_pins(pins: Path, deps: Deps) -> dict[str, Any]:
@@ -1439,14 +1607,17 @@ def _emit(findings: Sequence[Finding]) -> int:
 
 
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
+    pins, root = Path(args.pins), Path(args.repo_root)
     findings = run_check(
-        Path(args.pins),
-        root=Path(args.repo_root),
+        pins,
+        root=root,
         deps=deps,
         base=args.base,
         fixture_mode=args.fixture_mode,
         renovate_config=args.renovate_config,
     )
+    if not args.fixture_mode and _is_real_pins(pins, root):
+        findings.extend(pin_drift_findings(pins, root))
     return _emit(findings)
 
 
@@ -1530,7 +1701,8 @@ def _ci_checks(root: Path, base: Path | None, deps: Deps, report: Report) -> Non
             base=base_real,
             renovate_config=str(root / RENOVATE_CONFIG_PATH),
             label=PINS_PATH,
-        ),
+        )
+        + pin_drift_findings(real, root),
     )
     report.add(
         "check-fixture",
