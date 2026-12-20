@@ -1,0 +1,5 @@
+# H10 client switch: LoadBalancer with externalTrafficPolicy Local.
+service:
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Local

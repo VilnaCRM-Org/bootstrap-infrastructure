@@ -247,6 +247,13 @@ Coverage:
 - `make nightly-quality`
 - `make clean`
 
+## k3d edge harness
+
+`make test-edge-spike` runs the S26.1 k3d edge harness on the host (Docker,
+k3d, kubectl and helm required). It is not part of `make test`, `make ci-pr`
+or `make ci`. Run one k3d cluster at a time. See
+[k3d edge harness](edge-spike.md).
+
 ## Full local run
 
 Run the standard local validation battery with:

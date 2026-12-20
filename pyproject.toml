@@ -57,6 +57,15 @@ targets = ["pulumi", "policy", "scripts"]
 extend_exclude = [".artifacts", ".pulumi-backend"]
 ignore_notebooks = true
 known_first_party = [
+    "_k8s_edge_spike_cluster",
+    "_k8s_edge_spike_phases",
+    "_k8s_edge_spike_pins",
+    "_k8s_edge_spike_probes",
+    "_k8s_edge_spike_report",
+    "_k8s_edge_spike_run",
+    "_k8s_edge_spike_runner",
+    "_k8s_edge_spike_tls",
+    "_k8s_edge_spike_verdicts",
     "_github_environment_controls",
     "_github_evidence_environment",
     "_github_repository_controls",

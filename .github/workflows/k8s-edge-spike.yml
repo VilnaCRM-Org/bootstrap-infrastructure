@@ -1,0 +1,108 @@
+name: Edge Spike (k3d)
+
+# S26.1 k3d edge harness (issue #623). This job is informational and is
+# intentionally NOT a required check: it creates an ephemeral k3d cluster on the
+# runner, uses no cloud account, no AWS variable and no secret, and is not part
+# of `make test`, `make ci-pr` or `make ci`. See docs/edge-spike.md.
+
+on:
+  pull_request:
+    paths:
+      - tests/k3d/edge-spike/**
+      - scripts/k8s_edge_spike.py
+      - scripts/_k8s_edge_spike_*.py
+      - .github/workflows/k8s-edge-spike.yml
+      - Makefile
+      - pyproject.toml
+      - uv.lock
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  k8s_edge_spike:
+    name: Edge Spike
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      UV_LOCKED: "1"
+      # The report records the PR head, not the synthetic merge commit.
+      EDGE_SPIKE_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+      # kubectl/helm must match tools.* in versions.json (exit 2 otherwise).
+      EDGE_SPIKE_STRICT_TOOLS: "1"
+    steps:
+      # Test the PR head itself so the tree equals the recorded commit SHA.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.9.21"
+          python-version: "3.11"
+          enable-cache: false
+
+      - name: Install pinned k3d, kubectl and helm with sha256 verification
+        run: |
+          read -r k3d_version k3d_asset k3d_sha kubectl_url kubectl_sha helm_url helm_sha \
+            < <(python3 -c 'import json, re, sys
+          tools = json.load(open("tests/k3d/edge-spike/versions.json"))["tools"]
+          k3d, kubectl, helm = tools["k3d"], tools["kubectl"], tools["helm"]
+          version = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+          digest = re.compile(r"[0-9a-f]{64}")
+          ok = (all(version.fullmatch(t["version"]) and digest.fullmatch(t["sha256"])
+                    for t in (k3d, kubectl, helm))
+                and k3d["asset"] == "k3d-linux-amd64"
+                and kubectl["url"] == "https://dl.k8s.io/release/" + kubectl["version"]
+                + "/bin/linux/amd64/kubectl"
+                and helm["url"] == "https://get.helm.sh/helm-" + helm["version"]
+                + "-linux-amd64.tar.gz")
+          sys.exit("invalid tools pins") if not ok else None
+          print(k3d["version"], k3d["asset"], k3d["sha256"], kubectl["url"],
+                kubectl["sha256"], helm["url"], helm["sha256"])')
+          bin_dir="${RUNNER_TEMP}/edge-spike-bin"
+          mkdir -p "${bin_dir}"
+          curl_https=(curl --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --tlsv1.2)
+          "${curl_https[@]}" --output "${RUNNER_TEMP}/${k3d_asset}" \
+            "https://github.com/k3d-io/k3d/releases/download/${k3d_version}/${k3d_asset}"
+          echo "${k3d_sha}  ${RUNNER_TEMP}/${k3d_asset}" | sha256sum --check --strict -
+          install -m 0755 "${RUNNER_TEMP}/${k3d_asset}" "${bin_dir}/k3d"
+          "${curl_https[@]}" --output "${RUNNER_TEMP}/kubectl" "${kubectl_url}"
+          echo "${kubectl_sha}  ${RUNNER_TEMP}/kubectl" | sha256sum --check --strict -
+          install -m 0755 "${RUNNER_TEMP}/kubectl" "${bin_dir}/kubectl"
+          "${curl_https[@]}" --output "${RUNNER_TEMP}/helm.tar.gz" "${helm_url}"
+          echo "${helm_sha}  ${RUNNER_TEMP}/helm.tar.gz" | sha256sum --check --strict -
+          tar -xzf "${RUNNER_TEMP}/helm.tar.gz" -C "${RUNNER_TEMP}" linux-amd64/helm
+          install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm" "${bin_dir}/helm"
+          echo "${bin_dir}" >> "${GITHUB_PATH}"
+
+      # The harness compares these with versions.json and records them.
+      - name: Record tool versions
+        run: |
+          k3d version
+          kubectl version --client
+          helm version --short
+          docker version --format '{{.Server.Version}}'
+
+      - name: Run the k3d edge harness
+        run: make test-edge-spike
+
+      - name: Upload edge harness report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: edge-spike-report
+          path: .artifacts/edge-spike
+          if-no-files-found: warn
+          retention-days: 30
