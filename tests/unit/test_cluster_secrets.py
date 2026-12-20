@@ -251,6 +251,7 @@ def test_contract_rejects_an_invalid_row(clusters: Path) -> None:
 def test_stack_fingerprint_treats_placeholders_as_not_committed() -> None:
     """Missing, placeholder and non-string values are all 'not committed'."""
     assert ct.stack_fingerprint({}) is None
+    assert ct.FINGERPRINT_KEY == "contabo-clusters:sealingCertSha256"
     assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: "REPLACE_WITH_X"}) is None
     assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: 7}) is None
     assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: "ab"}) == "ab"

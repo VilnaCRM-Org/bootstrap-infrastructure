@@ -81,7 +81,7 @@ group/world-writable; the bundle opens with `O_CREAT|O_EXCL|O_WRONLY`, mode
    outside-the-repository check.
 5. `verify-escrow --environment E` decrypts each bundle, compares its key
    with its certificate and the certificate fingerprint with the stack
-   file's `sealingKeyFingerprint`. A bundle that cannot be opened or
+   file's `sealingCertSha256`. A bundle that cannot be opened or
    mismatches is reported as `<name>: cannot open (wrong passphrase or
    file)` and the run continues; it passes if any bundle matches and exits 1
    otherwise (a `REPLACE_WITH_` placeholder or absent key is reported as

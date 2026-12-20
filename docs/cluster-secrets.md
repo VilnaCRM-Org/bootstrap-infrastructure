@@ -63,7 +63,7 @@ make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=/path/outside/repo
   the escrow STALE. If only one was set, the stored sealing pair in
   `contabo-<env>` is INCONSISTENT: the escrow file matches the new key, so
   rerun with `ROTATE=sealing` before any reinstall.
-- It prints the lines to commit through a PR: `sealingKeyFingerprint` and each
+- It prints the lines to commit through a PR: `sealingCertSha256` and each
   node's `wireguardPublicKey` in the stack file.
 - Escrow: the passphrase (at least 16 characters) is typed twice and not
   echoed. The directory must exist, be owned by you, not be group/world
@@ -76,7 +76,7 @@ make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=/path/outside/repo
   the plaintext into the repository or any synced folder.
 - `verify-escrow` reads every `*.p12` of the environment, decrypts in memory,
   checks key against certificate and compares each fingerprint with the
-  committed `sealingKeyFingerprint`. A bundle that cannot be opened or
+  committed `sealingCertSha256`. A bundle that cannot be opened or
   mismatches prints `<bundle name>: cannot open (wrong passphrase or file)`
   and the run continues. It passes (exit 0) if any bundle matches and exits 1
   otherwise. A placeholder or absent value fails as "not yet committed".
@@ -141,7 +141,7 @@ Create exactly one app per environment, `vilnacrm-argocd-prod` and
 Two custodians each hold one offline copy of the escrow bundle and know the
 passphrase through a separate channel. Fill one row per sealing key. The owner
 compares the fingerprint printed by `verify-escrow` with the committed
-`sealingKeyFingerprint` before signing.
+`sealingCertSha256` before signing.
 
 | Environment | Fingerprint (SHA-256 of the certificate DER) | Custodian A | Custodian B | Medium | Date | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -155,7 +155,7 @@ See the contract table. After rotating a WireGuard key, commit the new
 every peer node of the same stack: rotating one node's WireGuard key needs the
 new public key committed AND a reinstall of every peer, because each peer's
 `wg0.conf` embeds it. After rotating the sealing pair, commit the
-new `sealingKeyFingerprint`, store a new custody row and re-seal every
+new `sealingCertSha256`, store a new custody row and re-seal every
 SealedSecret. Rotation of the k3s token takes effect on the next reinstall of
 every node.
 
@@ -169,7 +169,7 @@ Not claimed here:
 - that test and prod values actually differ: `check` sees names only and the
   generator creates fresh values per run;
 - that the GitHub secret equals the offline copy: `verify-escrow` compares the
-  offline copy with the committed `sealingKeyFingerprint`, and #794 RI010
+  offline copy with the committed `sealingCertSha256`, and #794 RI010
   compares the GitHub certificate with that fingerprint, so equality holds by
   transitivity once both pass;
 - first boot refusing a wrong fingerprint (#794).

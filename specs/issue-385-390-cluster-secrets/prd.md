@@ -29,7 +29,7 @@
   fingerprint. A bundle that cannot be opened or mismatches is reported as
   `<bundle name>: cannot open (wrong passphrase or file)` and does not stop
   the run; the command passes if any bundle's fingerprint equals the
-  committed `sealingKeyFingerprint`, otherwise it exits 1.
+  committed `sealingCertSha256`, otherwise it exits 1.
 - FR-7 Owner-provided values. `make cluster-secrets-argocd` validates the
   Argo CD GitHub App ID, installation ID (digits) and private key file (RSA
   private key PEM) and stores the three secrets. The etcd S3 keys come from
@@ -80,6 +80,6 @@ steps and the custody dates and fingerprints; proof that test and prod values
 actually differ (`check` sees names only and the generator creates fresh
 values per run); proof that the GitHub secret equals the offline copy
 (`verify-escrow` compares the offline copy with the committed
-`sealingKeyFingerprint`, and #794 RI010 compares the GitHub certificate with
+`sealingCertSha256`, and #794 RI010 compares the GitHub certificate with
 that fingerprint, so equality holds by transitivity once both pass); first
 boot refusing a wrong fingerprint (#794).

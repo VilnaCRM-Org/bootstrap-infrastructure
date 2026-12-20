@@ -4,7 +4,8 @@ Subcommands: ``generate`` creates the k3s token, one WireGuard keypair per node
 and the Sealed Secrets key pair of one stack and stores them as secrets of the
 GitHub Environment ``contabo-<env>``; ``argocd`` stores the owner-provided
 Argo CD GitHub App values; ``check`` compares secret names, scope and
-environment protection with ``pulumi/clusters/cluster-secrets.json``;
+environment reviewers (drawn only from Kravalg and dmytrocraft) with
+``pulumi/clusters/cluster-secrets.json``;
 ``verify-escrow`` decrypts the offline sealing-key copy in memory;
 ``fingerprint`` prints the SHA-256 of a certificate's DER bytes.
 
@@ -214,7 +215,7 @@ def cmd_check(ctx: Context, args: argparse.Namespace) -> int:
     if findings:
         print("\n".join(f"FAIL {finding}" for finding in findings))
         return EXIT_FAILED
-    print(f"OK {', '.join(envs)}: names, scope and protection match the contract")
+    print(f"OK {', '.join(envs)}: names, scope and reviewers match the contract")
     return EXIT_OK
 
 
@@ -239,10 +240,10 @@ def cmd_verify_escrow(ctx: Context, args: argparse.Namespace) -> int:
         else:
             print(f"{bundle.name}: fingerprint {digests[-1]}")
     if committed is None:
-        raise ClusterSecretsError("sealingKeyFingerprint is not yet committed")
+        raise ClusterSecretsError("sealingCertSha256 is not yet committed")
     if committed not in digests:
-        raise ClusterSecretsError("no escrow fingerprint matches sealingKeyFingerprint")
-    print("OK: an escrow copy matches sealingKeyFingerprint")
+        raise ClusterSecretsError("no escrow fingerprint matches sealingCertSha256")
+    print("OK: an escrow copy matches sealingCertSha256")
     return EXIT_OK
 
 

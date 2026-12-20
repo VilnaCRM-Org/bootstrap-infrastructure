@@ -295,7 +295,7 @@ cluster-secrets-generate: ## Generate and store the k3s token, WireGuard and sea
 cluster-secrets-argocd: ## Store the Argo CD GitHub App secrets of ENV=test|prod from APP_ID=, INSTALLATION_ID=, KEY_FILE= (owner-run).
 	uv run python scripts/cluster_secrets.py argocd --environment "$(ENV)" --app-id "$(APP_ID)" --installation-id "$(INSTALLATION_ID)" --private-key-file "$(KEY_FILE)" $(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')
 
-cluster-secrets-check: ## Check secret names, scope and environment protection for ENV=test|prod|all (owner-run, names only).
+cluster-secrets-check: ## Check secret names, scope and the reviewer rule (reviewers drawn from Kravalg and dmytrocraft) for ENV=test|prod|all (owner-run, names only).
 	uv run python scripts/cluster_secrets.py check --environment "$(or $(ENV),all)"
 
 cluster-secrets-verify-escrow: ## Decrypt the offline sealing-key copy of ENV in ESCROW_DIR and compare its fingerprint (owner-run).

@@ -19,7 +19,7 @@ Facts the design depends on:
    may use a bootstrap name (RI008 refuses a foreign WireGuard key).
 3. Stack mapping: environment `prod` uses `pulumi/clusters/Pulumi.main.yaml`
    (main-1..3); environment `test` uses `Pulumi.rehearsal.yaml` (rehearsal-1).
-4. `sealingKeyFingerprint` = lowercase hex SHA-256 of the sealing
+4. `sealingCertSha256` = lowercase hex SHA-256 of the sealing
    certificate's DER bytes (`certificate_fingerprint` in
    `scripts/k3s_first_boot.py` of #794).
 5. #793: WireGuard keys are canonical base64 of 32 bytes
