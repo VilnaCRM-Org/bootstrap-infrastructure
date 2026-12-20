@@ -216,6 +216,30 @@ and `R2_SECRET_ACCESS_KEY` both show the update time of the apply and run the
 backup workflow once by hand. If an apply stops half way, repeat step 3 with
 the independent credential until both secrets match the new token.
 
+The direct `pulumi` commands of steps 2 to 4 do not go through the helper, so
+supply its execution context yourself in the session shell: log in to the R2
+backend URL printed by `uv run python scripts/contabo_stack.py backend-url
+--account-id <R2_ACCOUNT_ID>`, export the bootstrap stack's passphrase
+(`PULUMI_CONFIG_PASSPHRASE`, read from the keyring, never typed on the command
+line) and the independent S3 key pair as `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY`, set `CLOUDFLARE_API_TOKEN` to the fresh bootstrap
+token, and run every command with `pulumi -C pulumi/state-backend --stack
+state`. Open a new shell for the session and close it afterwards, so none of
+those values stays in the global Pulumi login or the environment.
+
+If `make state-backend-init-stacks` stops after one stack was created, do not
+delete it. Re-run the missing one only, with current credentials and the same
+helper: `make state-backend-init-stacks STACK=prod` (or `STACK=test`). A
+stack that Pulumi reports as already existing is healthy; leave it alone. The
+helper reads the R2 keys and the CI passphrase from the local bootstrap
+checkpoint, so it only works while that checkpoint is present and current. If
+it was cleaned up or holds retired credentials, create the missing stack by
+hand with the current values instead: log in to the R2 backend URL, export the
+current S3 key pair and the CI passphrase (the organization secret
+`PULUMI_CONFIG_PASSPHRASE`) in a fresh shell, then run `pulumi -C pulumi/clusters
+stack init prod --secrets-provider passphrase`. Verify both stacks afterwards
+with `pulumi -C pulumi/clusters stack ls`.
+
 ## 6. Ongoing operation
 
 - `contabo-pulumi.yml` builds the login URL from `vars.R2_ACCOUNT_ID`
@@ -223,7 +247,9 @@ the independent credential until both secrets match the new token.
   maps `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY` to
   `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` and sets
   `PULUMI_CONFIG_PASSPHRASE` only on its credentialed steps, and fails
-  closed when `vars.R2_ACCOUNT_ID` is empty for `up`. It uploads only a
+  closed when `vars.R2_ACCOUNT_ID` is empty for `up`. The final `apply-run` job
+re-reads the variable once more and refuses to write when it was withdrawn or
+no longer derives the backend URL the saved plan was made for. It uploads only a
   trusted redacted copy of each preview and the saved plan encrypted with
   gpg AES256 under the CI passphrase.
 - Stack naming: the bucket holds `test` and `prod`, matching the `/pulumi

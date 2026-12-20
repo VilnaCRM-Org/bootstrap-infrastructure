@@ -156,6 +156,7 @@ class Context:
     readers: TokenReaders
     home: Path
     state_config: Path = STATE_CONFIG
+    stack: str | None = None
 
     @property
     def local_dir(self) -> Path:
@@ -298,7 +299,7 @@ def destructive_findings(preview_json: str) -> list[str]:
     document = json.loads(preview_json)
     findings = []
     for step in guard.preview_steps(document):
-        if isinstance(step, Mapping) and step.get("op") in guard.DESTRUCTIVE_OPS:
+        if step.get("op") in guard.DESTRUCTIVE_OPS:
             findings.append(f"{guard.step_urn(step)} plans {step.get('op')}")
     return findings
 
@@ -407,7 +408,8 @@ def _run_init_stacks_command(context: Context) -> int:
     outputs = _read_stack_outputs(context, passphrase, keys)
     # test/prod are encrypted with the CI passphrase, never the bootstrap one.
     _url, env = _r2_env(context, outputs[CI_KEY_OUTPUT], outputs)
-    steps = [(_stack_init_argv(name, CLUSTERS_DIR), env) for name in BACKEND_STACKS]
+    names = BACKEND_STACKS if context.stack is None else (context.stack,)
+    steps = [(_stack_init_argv(name, CLUSTERS_DIR), env) for name in names]
     return _run_sequence(context.runner, steps)
 
 
@@ -428,7 +430,14 @@ def _build_parser() -> argparse.ArgumentParser:
     commands.add_parser("preview", help="preview the state-backend stack")
     commands.add_parser("up", help="refuse any destroy/replace, else apply the plan")
     commands.add_parser("migrate", help="move the state stack into the R2 bucket")
-    commands.add_parser("init-stacks", help="create test and prod on the R2 backend")
+    init_stacks = commands.add_parser(
+        "init-stacks", help="create test and prod on the R2 backend"
+    )
+    init_stacks.add_argument(
+        "--stack",
+        choices=BACKEND_STACKS,
+        help="create only this stack (resume an interrupted first setup)",
+    )
     return parser
 
 
@@ -449,6 +458,7 @@ def main(
         readers=readers or TokenReaders(),
         home=Path.home() if home is None else home,
         state_config=state_config,
+        stack=getattr(args, "stack", None),
     )
     try:
         return COMMANDS[args.command](context)

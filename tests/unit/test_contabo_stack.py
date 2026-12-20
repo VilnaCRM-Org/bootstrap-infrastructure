@@ -507,7 +507,6 @@ def test_check_duplicate_servers_ignores_other_steps_and_unnamed_servers() -> No
             _step("main-1", "import"),
             _step("main-1", "update", diffReasons=["displayName"]),
             firewall_create,
-            "junk",
             _step(
                 "main-3",
                 "create",
@@ -820,6 +819,25 @@ def test_check_live_products_reports_drift_and_missing_imports(
     assert stack.check_live_products(config, {"data": []}, "preview").ok
 
 
+def test_check_live_products_follows_a_renamed_server_by_its_state_id(
+    tmp_path: Path,
+) -> None:
+    """A state-tracked node renamed in the Contabo panel is still product-checked."""
+    config = stack.load_stack_configs(_root(tmp_path))["main"]
+    live = {
+        "data": [
+            {"instanceId": "100200300", "productId": "V91"},
+            {"instanceId": "555", "displayName": "renamed", "productId": "V94"},
+        ]
+    }
+    assert stack.check_live_products(config, live, "preview").ok
+    tracked = {"steps": [_step("main-2", "same", oldState={"id": "555"})]}
+    findings = stack.check_live_products(config, live, "preview", tracked).findings
+    assert len(findings) == 1
+    assert "for instance main-2" in findings[0]
+    assert stack._state_tracked_by_name(tracked) == {"main-2": "555"}
+
+
 def test_check_live_products_skips_placeholder_products(tmp_path: Path) -> None:
     """unset-product covers the placeholder; product drift then has no baseline."""
     root = _root(tmp_path, main_product="REPLACE_WITH_PRODUCT")
@@ -870,7 +888,6 @@ def test_digest_entries_carry_changes_and_import_ids() -> None:
         "steps": [
             _step("b", "update", diffReasons=["displayName", "productId"]),
             _step("a", "import", newState={"type": INSTANCE_TYPE, "id": 42}),
-            "junk",
         ]
     }
     entries = stack.digest_entries(document)
@@ -1542,7 +1559,6 @@ RAW_PREVIEW = {
             },
             oldState={"type": INSTANCE_TYPE, "inputs": {"userData": "old"}},
         ),
-        "junk",
     ],
 }
 
@@ -1561,7 +1577,6 @@ def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
     assert step["oldState"]["inputs"] == {}
     # Only the diff's property-path names survive; they carry no value.
     assert set(step["detailedDiff"]) == {"userData", "sshKeys[0]"}
-    assert redacted["steps"][1] == "junk"
     assert stack.preview_digest(redacted) == stack.preview_digest(RAW_PREVIEW)
     assert guard.check_preview(redacted) == guard.check_preview(RAW_PREVIEW)
     assert not guard.check_preview(redacted).ok
@@ -1614,3 +1629,9 @@ def test_main_requires_a_command() -> None:
 def test_guard_module_is_shared() -> None:
     """contabo_stack reuses the guard module instead of copying it."""
     assert stack.guard is guard
+
+
+def test_redact_step_passes_a_non_mapping_entry_through_the_scrubber() -> None:
+    """Redaction runs before validation, so a malformed step is scrubbed."""
+    assert stack._redact_step("junk", ("junk",)) == "[redacted]"
+    assert stack._redact_step("kept", ("junk",)) == "kept"

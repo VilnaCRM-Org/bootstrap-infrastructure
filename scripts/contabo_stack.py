@@ -469,25 +469,37 @@ def _live_instances(document: Any) -> list[Mapping[str, Any]]:
 
 
 def _node_instances(
-    node: guard.StackNode, instances: Sequence[Mapping[str, Any]]
+    node: guard.StackNode,
+    instances: Sequence[Mapping[str, Any]],
+    tracked: Mapping[str, str],
 ) -> list[Mapping[str, Any]]:
-    """Return the live instances a node manages: by import id or display name."""
-    if node.imports:
-        return [i for i in instances if str(i.get("instanceId")) == node.import_id]
+    """Return the live instances a node manages.
+
+    Resolved by durable id first: the committed import id, else the id Pulumi
+    state already tracks for the node (so a server renamed in the Contabo panel
+    is still checked), else the display name (a node not yet created).
+    """
+    durable = node.import_id if node.imports else tracked.get(node.name)
+    if durable is not None:
+        return [i for i in instances if str(i.get("instanceId")) == durable]
     name = node.display_name or node.name
     return [i for i in instances if i.get("displayName") == name]
 
 
 def check_live_products(
-    config: guard.StackConfig, document: object, operation: str
+    config: guard.StackConfig,
+    document: object,
+    operation: str,
+    preview: object | None = None,
 ) -> guard.GuardResult:
     """Compare the declared product id with every existing node's product."""
     if guard.is_placeholder(config.product_id):
         return guard.GuardResult("product", ())
     instances = _live_instances(document)
+    tracked = _state_tracked_by_name(preview) if preview is not None else {}
     findings: list[str] = []
     for node in config.nodes:
-        matches = _node_instances(node, instances)
+        matches = _node_instances(node, instances, tracked)
         if node.imports and not matches and operation == "up":
             findings.append(
                 f"node {node.name} imports instance {node.import_id}, which the "
@@ -543,7 +555,12 @@ def _name_duplicate_findings(
 
 
 def _state_tracked_ids(preview: object) -> frozenset[str]:
-    """Return Instance ids Pulumi state already tracks per the preview.
+    """Return Instance ids Pulumi state already tracks per the preview."""
+    return frozenset(_state_tracked_by_name(preview).values())
+
+
+def _state_tracked_by_name(preview: object) -> dict[str, str]:
+    """Return ``{logical resource name: instance id}`` Pulumi state tracks.
 
     Only a protected Instance step whose op is in ``STATE_TRACKED_OPS`` is
     a server Pulumi itself already manages; its ``oldState.id`` (the id
@@ -554,18 +571,16 @@ def _state_tracked_ids(preview: object) -> frozenset[str]:
     missing from state (lost or tampered) stays unaccounted and the
     protection still applies to it.
     """
-    ids: set[str] = set()
+    ids: dict[str, str] = {}
     for step in guard.preview_steps(preview):
-        if not isinstance(step, Mapping):
-            continue
         if guard.protected_kind(step) != "Instance":
             continue
         if step.get("op") not in STATE_TRACKED_OPS:
             continue
         state = step.get("oldState")
         if isinstance(state, Mapping) and state.get("id"):
-            ids.add(str(state["id"]))
-    return frozenset(ids)
+            ids[guard.resource_name(guard.step_urn(step))] = str(state["id"])
+    return ids
 
 
 def _unaccounted_live_findings(
@@ -648,9 +663,7 @@ def check_duplicate_servers(
     creates = [
         step
         for step in guard.preview_steps(preview)
-        if isinstance(step, Mapping)
-        and step.get("op") == "create"
-        and guard.protected_kind(step) == "Instance"
+        if step.get("op") == "create" and guard.protected_kind(step) == "Instance"
     ]
     findings: list[str] = [
         *_name_duplicate_findings(creates, live),
@@ -699,7 +712,7 @@ def run_checks(
         if instances is None:
             results.append(_missing_instances_result(operation))
         else:
-            results.append(check_live_products(config, instances, operation))
+            results.append(check_live_products(config, instances, operation, preview))
             if operation == "up":
                 results.append(check_duplicate_servers(preview, instances, configs))
     return results
@@ -748,8 +761,6 @@ def digest_entries(document: object) -> list[list[Any]]:
     """Return the sorted ``(op, type, urn, changed, import id)`` entries."""
     entries: list[list[Any]] = []
     for step in guard.preview_steps(document):
-        if not isinstance(step, Mapping):
-            continue
         entries.append(
             [
                 str(step.get("op")),

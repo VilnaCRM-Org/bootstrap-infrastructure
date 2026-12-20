@@ -640,6 +640,7 @@ jobs:
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
       PLAN_SHA256: ${{ needs.apply-guard.outputs.plan_sha256 }}
       BACKEND_URL: ${{ needs.apply-plan.outputs.backend_url }}
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
       PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
     steps:
       - name: Check out the exact dispatched commit
@@ -730,6 +731,19 @@ jobs:
             --output "${out}/plan.json" \
             "${out}/plan.json.gpg" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          # The saved plan stays bound to its backend, but that backend must
+          # still be authorized: refuse when the setting was withdrawn or changed
+          # since the plan was made.
+          if [ -z "${R2_ACCOUNT_ID}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID is no longer set; refusing to write to the planned backend"
+            exit 1
+          fi
+          current_url="$(.venv/bin/python scripts/contabo_stack.py \
+            backend-url --account-id "${R2_ACCOUNT_ID}")"
+          if [ "${current_url}" != "${BACKEND_URL}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID changed since the saved plan; the planned backend is no longer authorized"
+            exit 1
+          fi
           pulumi login "${BACKEND_URL}"
           .venv/bin/python scripts/contabo_stack.py discover \
             --output "${out}/instances.json"

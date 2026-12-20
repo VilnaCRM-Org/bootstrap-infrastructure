@@ -251,7 +251,7 @@ state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (own
 	uv run python scripts/contabo_state_backend.py migrate
 
 state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
-	uv run python scripts/contabo_state_backend.py init-stacks
+	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts

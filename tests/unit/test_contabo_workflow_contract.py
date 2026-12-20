@@ -793,7 +793,7 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
         "${{ steps.backend.outputs.backend_url }}"
     )
     calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", PULUMI_TEXT)
-    assert len(calls) == 2
+    assert len(calls) == 3  # preview-run, apply-plan and the apply-run recheck
     assert "vars.PULUMI_BACKEND_URL" not in PULUMI_TEXT
     assert (
         PULUMI_JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"]
@@ -802,7 +802,10 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
     assert (
         PULUMI_JOBS["apply-plan"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
     )
-    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 2
+    assert (
+        PULUMI_JOBS["apply-run"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
+    )
+    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 3
 
 
 def test_pulumi_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
@@ -951,3 +954,18 @@ def test_intake_every_job_has_a_timeout_and_no_inherited_secrets(job: str) -> No
     """Each intake job sets a timeout and never inherits all secrets."""
     assert isinstance(INTAKE_JOBS[job]["timeout-minutes"], int)
     assert INTAKE_JOBS[job].get("secrets") is None
+
+
+def test_pulumi_apply_run_rechecks_the_planned_backend_is_still_authorized() -> None:
+    """Withdrawing or changing vars.R2_ACCOUNT_ID stops an already-planned apply."""
+    step = next(
+        s
+        for s in PULUMI_JOBS["apply-run"]["steps"]
+        if 'pulumi login "${BACKEND_URL}"' in s.get("run", "")
+    )
+    run = step["run"]
+    assert run.index("vars.R2_ACCOUNT_ID is no longer set") < run.index("pulumi login")
+    assert run.index('"${current_url}" != "${BACKEND_URL}"') < run.index("pulumi login")
+    assert run.index("planned backend is no longer authorized") < run.index(
+        "pulumi login"
+    )

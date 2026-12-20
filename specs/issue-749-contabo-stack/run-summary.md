@@ -1071,3 +1071,15 @@ Iteration 3 (head d78eb81): code review VERDICT PASS (zero open correctness find
 - FR/NFR reviewer (Opus): OVERALL PASS. F1, G1 and G2 closed; every FR and NFR PASS (live items deferred by the PRD only). One note (N1) fixed here: the iteration 3 record claimed a local `ty` run in the log, but the `ty` evidence is the CI `Ty` check run.
 - Code review (high effort): VERDICT PASS, zero open correctness findings, 422 contabo unit tests passed.
 - Findings fixed in this iteration: none open. The gate is satisfied; the PR can leave draft. The owner merges.
+
+## CodeRabbit review of feea8a1: findings fixed on the host
+
+CodeRabbit (review of feea8a1, CHANGES_REQUESTED) raised three inline findings and two architecture notes. The finish-pr budget (5/5) was already spent, so these were fixed directly on the host under the coordinator's instruction to fix the findings; this deviates from the "implement only through the SDLC plugin" rule and is recorded here.
+
+- `preview_steps` now rejects malformed step entries (`{"steps": [null]}` was accepted); the dead per-site Mapping guards were removed; tests updated; 100 percent branch coverage kept.
+- `check_live_products` resolves a node by durable id (committed importId, else the id Pulumi state tracks for the node, else displayName), so a state-tracked server renamed in the Contabo panel is still product-checked.
+- `apply-run` re-reads `vars.R2_ACCOUNT_ID` and refuses to write when it was withdrawn or no longer derives the planned backend URL.
+- `init-stacks --stack test|prod` (`make state-backend-init-stacks STACK=prod`) creates only the missing stack; the runbook documents the manual fallback when the local bootstrap checkpoint is gone or stale.
+- The token-rotation runbook now lists the full execution context (backend URL, passphrase, independent S3 keys, bootstrap token, `-C pulumi/state-backend --stack state`, fresh shell).
+
+The final gate must run again on the new head (iteration 5/5).

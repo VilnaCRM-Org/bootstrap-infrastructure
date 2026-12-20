@@ -854,7 +854,9 @@ def preview_steps(document: object) -> list[Any]:
     """Return the steps of ``pulumi preview --json`` output."""
     message = "the preview input must be pulumi preview --json output"
     steps = _require_mapping(document, message).get("steps")
-    if not isinstance(steps, list):
+    if not isinstance(steps, list) or not all(
+        isinstance(step, Mapping) for step in steps
+    ):
         raise GuardInputError(message)
     return steps
 
@@ -924,8 +926,6 @@ def check_preview(document: object) -> GuardResult:
     """
     findings: list[str] = []
     for step in preview_steps(document):
-        if not isinstance(step, Mapping):
-            continue
         op = step.get("op")
         if op not in SAME_OR_READ_OPS and not is_allowlisted_type(
             step_state(step).get("type")
@@ -973,7 +973,7 @@ def check_creates(document: object, config: StackConfig) -> GuardResult:
     findings: list[str] = []
     creates = 0
     for step in preview_steps(document):
-        if not isinstance(step, Mapping) or protected_kind(step) != "Instance":
+        if protected_kind(step) != "Instance":
             continue
         findings.extend(_create_step_findings(step, nodes, config.stack))
         creates += int(step.get("op") == "create")

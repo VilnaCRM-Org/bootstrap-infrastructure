@@ -781,9 +781,9 @@ def test_committed_stacks_refuse_up_until_import_is_set() -> None:
 
 
 def test_check_preview_passes_for_protected_resources() -> None:
-    """Guarded instance and firewall steps pass; junk and reads are skipped."""
+    """Guarded instance and firewall steps pass; reads are skipped."""
     other = {"op": "delete", "oldState": {"type": "pulumi:pulumi:Stack"}}
-    steps = [_instance_step(), _firewall_step(), "junk", other, {"op": "read"}]
+    steps = [_instance_step(), _firewall_step(), other, {"op": "read"}]
     assert guard.check_preview({"steps": steps}).ok
 
 
@@ -961,7 +961,6 @@ def test_check_creates_allows_declared_creates_and_imports() -> None:
         _instance_step("main-2", op="create"),
         _instance_step("main-3", op="create"),
         _firewall_step(op="create"),
-        "junk",
     ]
     assert guard.check_creates({"steps": steps}, _config("main", MAIN_NODES)).ok
 
@@ -1292,3 +1291,11 @@ def test_main_requires_a_command() -> None:
     with pytest.raises(SystemExit) as raised:
         guard.main([])
     assert raised.value.code == 2
+
+
+@pytest.mark.parametrize("steps", [[None], ["junk"], [1], [{"op": "same"}, None]])
+def test_preview_steps_rejects_malformed_step_entries(steps: list[Any]) -> None:
+    """A malformed step entry is an input error, not a silently skipped step."""
+    with pytest.raises(guard.GuardInputError):
+        guard.preview_steps({"steps": steps})
+    assert guard.preview_steps({"steps": []}) == []

@@ -80,7 +80,7 @@ def _main(command: str, runner: QueueRunner, tmp_path: Path, **kwargs: Any) -> i
     """Run main() with fakes, a temporary home and a fixture config."""
     config = kwargs.get("state_config") or _state_config(tmp_path)
     return state_backend.main(
-        [command],
+        [command, *kwargs.get("extra", ())],
         environ={"PATH": "/bin"},
         runner=runner,
         readers=_readers(),
@@ -275,9 +275,7 @@ def test_print_result_normalises_trailing_newlines(
 
 def test_destructive_findings_detects_only_destructive_ops() -> None:
     """Only delete/replace/discard-family steps are reported."""
-    document = {
-        "steps": [{"op": "same", "urn": URN}, {"op": "delete", "urn": URN}, "junk"]
-    }
+    document = {"steps": [{"op": "same", "urn": URN}, {"op": "delete", "urn": URN}]}
     findings = state_backend.destructive_findings(json.dumps(document))
     assert findings == [f"{URN} plans delete"]
 
@@ -571,3 +569,15 @@ def test_guard_and_backend_url_are_reused_not_redefined() -> None:
     assert state_backend.guard is guard
     assert state_backend.r2_backend_url is stack.r2_backend_url
     assert "delete" in guard.DESTRUCTIVE_OPS
+
+
+def test_init_stacks_can_create_only_the_missing_stack(tmp_path: Path) -> None:
+    """--stack resumes an interrupted first setup without touching the other."""
+    runner = QueueRunner([_outputs(), _result()])
+    assert _main("init-stacks", runner, tmp_path, extra=("--stack", "prod")) == 0
+    (_out, _kw), *inits = runner.calls
+    assert [argv for argv, _kw in inits] == [
+        state_backend._stack_init_argv("prod", state_backend.CLUSTERS_DIR)
+    ]
+    with pytest.raises(SystemExit):
+        _main("init-stacks", QueueRunner([]), tmp_path, extra=("--stack", "dev"))
