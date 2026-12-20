@@ -18,7 +18,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from fnmatch import fnmatchcase
 
 # fnmatch semantics: ``*`` also matches ``/``, so ``a/**`` and ``*.py`` match
-# at any depth. Keep every group's inputs in this one table.
+# at any depth; ``pulumi/*.yaml`` also covers nested stack files.
+# Keep every group's inputs in this one table.
 GROUPS: dict[str, tuple[str, ...]] = {
     "python": (
         "pulumi/**",
@@ -40,6 +41,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "ty.toml",
         "requirements*.txt",
         "setup.cfg",
+        "outputs/**",
+        ".gitignore",
+        ".env.dist",
+        ".qlty/**",
     ),
     "platform": (
         "platform/**",
@@ -77,6 +82,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # Inputs of tests/unit/test_well_architected_evidence_data.py.
     "evidence": (
         "specs/**",
+        "outputs/**",
         "scripts/_*.py",
         "tests/unit/test_well_architected_evidence_data.py",
         "tests/conftest.py",
@@ -92,6 +98,8 @@ RUN_ALL_PATTERNS: tuple[str, ...] = (
     "pyproject.toml",
     "uv.lock",
     "scripts/ci_changes.py",
+    ".dockerignore",
+    ".env.empty",
 )
 
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -125,7 +133,7 @@ def changed_paths(
     """Return paths changed between merge-base(base, head) and head, or None."""
     try:
         result = run(  # nosec B603 B607 - SHAs validated, fixed argv
-            ["git", "diff", "--name-only", "-z", f"{base}...{head}"],
+            ["git", "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
             check=True,
             capture_output=True,
         )

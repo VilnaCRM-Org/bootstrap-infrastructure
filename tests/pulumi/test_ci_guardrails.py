@@ -108,8 +108,13 @@ def test_well_architected_data_workflow_is_unprivileged_and_advisory() -> None:
     changes = workflow["jobs"]["changes"]
     assert changes["name"] == "Detect changes"
     assert changes["permissions"] == {"contents": "read"}
-    assert "needs.changes.outputs.evidence == 'true'" in str(
-        workflow["jobs"]["evidence_data"]["if"]
+    assert workflow["jobs"]["evidence_data"]["if"] == (
+        "!cancelled()"
+        " && needs.dispatch-guard.result == 'success'"
+        " && (github.event_name != 'workflow_dispatch'"
+        " || github.triggering_actor == github.actor)"
+        " && (needs.changes.result != 'success'"
+        " || needs.changes.outputs.evidence == 'true')"
     )
     job = workflow["jobs"]["evidence_data"]
     assert job["name"] == "Well-Architected Data Validation (Advisory)"

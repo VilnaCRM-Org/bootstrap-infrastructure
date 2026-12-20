@@ -63,8 +63,10 @@ jobs:
       - changes
       - dispatch-guard
     if: >-
-      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
-      && needs.changes.outputs.evidence == 'true'
+      !cancelled()
+      && needs.dispatch-guard.result == 'success'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && (needs.changes.result != 'success' || needs.changes.outputs.evidence == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

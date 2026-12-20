@@ -56,6 +56,8 @@ def test_empty_path_list_classifies_nothing():
         "pyproject.toml",
         "uv.lock",
         "scripts/ci_changes.py",
+        ".dockerignore",
+        ".env.empty",
     ],
 )
 def test_run_all_paths_enable_every_group(path):
@@ -75,6 +77,18 @@ def test_python_sources_enable_python_only():
     assert _only(ci_changes.classify(["pulumi/app/Pulumi.dev.yaml"]), "python", "yaml")
     assert _only(ci_changes.classify(["tests/unit/test_x.py"]), "python")
     assert _only(ci_changes.classify(["requirements-dev.txt"]), "python")
+    for path in (".gitignore", ".env.dist", ".qlty/qlty.toml"):
+        assert _only(ci_changes.classify([path]), "python")
+
+
+def test_nested_stack_yaml_runs_yamllint():
+    groups = ci_changes.classify(["pulumi/clusters/Pulumi.main.yaml"])
+    assert _only(groups, "python", "yaml")
+
+
+def test_bound_receipts_run_evidence_and_python():
+    groups = ci_changes.classify(["outputs/test-platform-logging-plan-review.json"])
+    assert _only(groups, "python", "evidence")
 
 
 def test_bats_docker_yaml_and_evidence_groups():
@@ -96,7 +110,14 @@ def test_changed_paths_parses_nul_separated_output():
     run = _runner(b"a.md\0docs/b.md\0")
     assert ci_changes.changed_paths(BASE, HEAD, run) == ["a.md", "docs/b.md"]
     argv, kwargs = run.calls[0]
-    assert argv == ["git", "diff", "--name-only", "-z", f"{BASE}...{HEAD}"]
+    assert argv == [
+        "git",
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        f"{BASE}...{HEAD}",
+    ]
     assert kwargs["check"] is True
 
 
