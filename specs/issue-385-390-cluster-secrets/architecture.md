@@ -79,3 +79,15 @@ exist, be outside the repository root, and files open with
 6. The etcd S3 keys are their own per-cluster R2 key (S1.5 purpose
    `etcd`), never the state-backend key; the contract source is
    `r2-etcd-key`.
+
+## Owner decision 2026-12-21 (supersedes gate revision 2)
+
+`check` accepts the current environment settings. It requires only a
+`required_reviewers` rule with at least one reviewer, every reviewer a User
+named Kravalg or dmytrocraft (the same rule `contabo-pulumi.yml` enforces),
+plus the secret-name, foreign WireGuard name and repository/organization
+collision checks. The deployment branch policy, `prevent_self_review` and the
+administrator-bypass requirements are dropped, as is the
+`deployment-branch-policies` API call. Rationale: `/pulumi ... up` deploys
+from the PR branch, so a main-only branch policy would block it. The
+hardening is an optional future follow-up.

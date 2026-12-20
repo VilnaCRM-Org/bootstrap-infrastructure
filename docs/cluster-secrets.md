@@ -76,40 +76,19 @@ make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=/path/outside/repo
 - `check` reads names and environment metadata through the API (never
   values). It fails on a missing name, a WireGuard name of another stack, a
   bootstrap name at repository or organization level, an environment without
-  a required reviewer, `prevent_self_review` off, administrator bypass on,
-  `protected_branches: true`, and anything but `custom_branch_policies: true`
-  with deployment branch policies exactly `[{name: main, type: branch}]` (tag
-  policies or any other name fail).
+  a required reviewer, and a reviewer that is not a User
+  named Kravalg or dmytrocraft.
 
-## Environment protection (owner step)
+## Environment protection
 
-The live environments have reviewers but no deployment branch policy (observed
-2026-12-21). The contabo workflow runs from the default branch (`issue_comment`
-events), so a main-only policy keeps it working. `PUT` replaces the environment
-settings, so build the payload from the current ones; nothing (reviewers, wait
-timer) is dropped. Repeat for `contabo-test` and `contabo-prod`:
-
-```bash
-(
-set -euo pipefail
-env_json="$(mktemp)"
-gh api repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --jq '{wait_timer: ([.protection_rules[] | select(.type=="wait_timer") | .wait_timer][0] // 0), prevent_self_review: true, reviewers: [.protection_rules[] | select(.type=="required_reviewers") | .reviewers[] | {type, id: .reviewer.id}], can_admins_bypass: false, deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' > "${env_json}"
-test -s "${env_json}"
-gh api --method PUT repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --input "${env_json}"
-rm -f "${env_json}"
-gh api --method POST repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env>/deployment-branch-policies -f name=main -f type=branch
-)
-```
-
-`prevent_self_review` means the person who triggers a run cannot approve it, so
-a second reviewer must approve. `contabo-test` has only Kravalg as reviewer
-today, so either let another maintainer post the `/pulumi test ...` command
-that Kravalg approves, or add a second reviewer to `contabo-test` first;
-otherwise a run Kravalg starts themselves cannot be approved. Then run
-`make cluster-secrets-check ENV=all`.
-
-The block runs in a subshell, so a failed step stops it without closing
-your shell.
+`check` requires a `required_reviewers` rule with at least one reviewer, every
+reviewer drawn only from Kravalg and dmytrocraft (the rule `contabo-pulumi.yml`
+enforces). The owner decided (2026-12-20) to keep the current environment
+settings, because `/pulumi ... up` deploys from the PR branch and a main-only
+deployment branch policy would block it. A deployment branch policy,
+`prevent_self_review` and no administrator bypass are an optional future
+hardening follow-up, not a requirement of `check`. Run
+`make cluster-secrets-check ENV=all` after the secrets are stored.
 
 ## etcd S3 key (owner step)
 
@@ -146,7 +125,6 @@ Create exactly one app per environment, `vilnacrm-argocd-prod` and
 | H1 Contabo account and API credentials (organization secrets above) | Kravalg | to be recorded by the owner |
 | H2 Cloudflare account and API token (R2) | Kravalg | to be recorded by the owner |
 | H3 State backend passphrase and token per `docs/state-backend.md` | Kravalg | to be recorded by the owner |
-| Environment protection `PUT` (test, prod) | Kravalg | to be recorded by the owner |
 | `generate` test and prod, escrow copies handed to custodians | Kravalg | to be recorded by the owner |
 | Argo CD GitHub App created and installed | Kravalg | to be recorded by the owner |
 | etcd R2 keys stored (S1.5) | Kravalg | to be recorded by the owner |

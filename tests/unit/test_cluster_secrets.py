@@ -26,6 +26,11 @@ from cryptography.hazmat.primitives.serialization import pkcs12
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+import _cluster_secrets_contract as ct  # noqa: E402
+import _cluster_secrets_errors as es  # noqa: E402
+import _cluster_secrets_github as gs  # noqa: E402
+import _cluster_secrets_keys as ks  # noqa: E402
+import _cluster_secrets_store as st  # noqa: E402
 import cluster_secrets as cs  # noqa: E402
 
 REPO = cs.DEFAULT_REPO
@@ -59,23 +64,20 @@ PROD_WG = [f"CONTABO_WG_PRIVATE_KEY_MAIN_{i}" for i in (1, 2, 3)]
 RULES = [
     {
         "type": "required_reviewers",
-        "reviewers": [{"id": 1}],
-        "prevent_self_review": True,
+        "reviewers": [
+            {"type": "User", "reviewer": {"login": "Kravalg"}},
+            {"type": "User", "reviewer": {"login": "dmytrocraft"}},
+        ],
     }
 ]
-CUSTOM = {"protected_branches": False, "custom_branch_policies": True}
-PROTECTED = {
-    "protection_rules": RULES,
-    "can_admins_bypass": False,
-    "deployment_branch_policy": CUSTOM,
-}
+PROTECTED = {"protection_rules": RULES}
 
 
 @pytest.fixture(autouse=True)
 def small_rsa(monkeypatch: pytest.MonkeyPatch) -> None:
     """Use small keys and few KDF rounds for speed; tests check the shipped values."""
-    monkeypatch.setattr(cs, "RSA_BITS", 2048)
-    monkeypatch.setattr(cs, "KDF_ROUNDS", 1000)
+    monkeypatch.setattr(ks, "RSA_BITS", 2048)
+    monkeypatch.setattr(ks, "KDF_ROUNDS", 1000)
 
 
 class FakeGh:
@@ -93,7 +95,6 @@ class FakeGh:
             "contabo-test": PROTECTED,
             "contabo-prod": PROTECTED,
         }
-        self.branches: list[str] = ["branch:main"]
         self.calls: list[list[str]] = []
         self.sets: list[tuple[str, str, str]] = []
         self.fail_set_at: int | None = None
@@ -127,8 +128,6 @@ class FakeGh:
         path = argv[2]
         if self.raw_api is not None:
             return self.raw_api
-        if path.endswith("/deployment-branch-policies"):
-            return "\n".join(self.branches)
         if path.endswith("/actions/secrets"):
             return "\n".join(sorted(self.repo_secrets))
         if path.endswith("/actions/organization-secrets"):
@@ -154,12 +153,12 @@ def clusters(tmp_path: Path) -> Path:
     """A clusters dir with the real contract and minimal stack files."""
     directory = tmp_path / "clusters"
     directory.mkdir()
-    shutil.copy(cs.CLUSTERS_DIR / cs.CONTRACT_NAME, directory / cs.CONTRACT_NAME)
+    shutil.copy(ct.CLUSTERS_DIR / ct.CONTRACT_NAME, directory / ct.CONTRACT_NAME)
     for stack, nodes in (
         ("main", ["main-1", "main-2", "main-3"]),
         ("rehearsal", ["rehearsal-1"]),
     ):
-        config = {cs.NODES_KEY: [{"name": n, "importId": "1"} for n in nodes]}
+        config = {ct.NODES_KEY: [{"name": n, "importId": "1"} for n in nodes]}
         text = yaml.safe_dump({"config": config})
         (directory / f"Pulumi.{stack}.yaml").write_text(text, encoding="utf-8")
     return directory
@@ -199,16 +198,16 @@ def write_stack_fingerprint(clusters: Path, stack: str, value: object) -> None:
     """Commit a sealing fingerprint into a stack file of the fixture."""
     path = clusters / f"Pulumi.{stack}.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    data["config"][cs.FINGERPRINT_KEY] = value
+    data["config"][ct.FINGERPRINT_KEY] = value
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
 def make_pair(escrow: Path, env: str = "test") -> tuple[Path, str]:
     """Write one escrow bundle directly; return its path and fingerprint."""
-    key, cert = cs.new_sealing()
-    digest = cs.fingerprint(cert)
-    path = cs.escrow_path(escrow, env, digest)
-    cs.write_escrow(path, env, key, cert, PASSPHRASE)
+    key, cert = ks.new_sealing()
+    digest = ks.fingerprint(cert)
+    path = ks.escrow_path(escrow, env, digest)
+    ks.write_escrow(path, env, key, cert, PASSPHRASE)
     return path, digest
 
 
@@ -217,10 +216,10 @@ def make_pair(escrow: Path, env: str = "test") -> tuple[Path, str]:
 
 def test_contract_equals_the_names_794_reads_and_the_organization_names() -> None:
     """AC-1: environment names are exactly what #794 reads; org names are listed."""
-    contract = cs.load_contract()
-    assert cs.bootstrap_names(contract) == BOOTSTRAP_794
-    assert cs.env_names(contract, "test") == (BOOTSTRAP_794 - set(PROD_WG))
-    assert cs.env_names(contract, "prod") == (BOOTSTRAP_794 - {TEST_WG})
+    contract = ct.load_contract()
+    assert ct.bootstrap_names(contract) == BOOTSTRAP_794
+    assert ct.env_names(contract, "test") == (BOOTSTRAP_794 - set(PROD_WG))
+    assert ct.env_names(contract, "prod") == (BOOTSTRAP_794 - {TEST_WG})
     org = {r["name"] for r in contract["secrets"] if r["scope"] == "organization"}
     assert org == ORG_NAMES
     for row in contract["secrets"]:
@@ -231,30 +230,30 @@ def test_contract_equals_the_names_794_reads_and_the_organization_names() -> Non
 
 def test_contract_wireguard_names_follow_the_real_stack_files() -> None:
     """Each stack's node names map to the WireGuard names of its environment."""
-    contract = cs.load_contract()
+    contract = ct.load_contract()
     for env, expected in (("prod", PROD_WG), ("test", [TEST_WG])):
-        config = cs.stack_config(cs.CLUSTERS_DIR, contract, env)
-        assert [cs.wg_name(n) for n in cs.node_names(config)] == expected
+        config = ct.stack_config(ct.CLUSTERS_DIR, contract, env)
+        assert [ct.wg_name(n) for n in ct.node_names(config)] == expected
     assert contract["environments"]["test"]["github_environment"] == "contabo-test"
     assert contract["environments"]["prod"]["stack_file"] == "Pulumi.main.yaml"
 
 
 def test_contract_rejects_an_invalid_row(clusters: Path) -> None:
     """A row with an unknown source is refused with exit code 2."""
-    path = clusters / cs.CONTRACT_NAME
+    path = clusters / ct.CONTRACT_NAME
     data = json.loads(path.read_text(encoding="utf-8"))
     data["secrets"][0]["source"] = "pasted"
     path.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(cs.UsageError, match="invalid scope/source"):
-        cs.load_contract(clusters)
+    with pytest.raises(es.UsageError, match="invalid scope/source"):
+        ct.load_contract(clusters)
 
 
 def test_stack_fingerprint_treats_placeholders_as_not_committed() -> None:
     """Missing, placeholder and non-string values are all 'not committed'."""
-    assert cs.stack_fingerprint({}) is None
-    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: "REPLACE_WITH_X"}) is None
-    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: 7}) is None
-    assert cs.stack_fingerprint({cs.FINGERPRINT_KEY: "ab"}) == "ab"
+    assert ct.stack_fingerprint({}) is None
+    assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: "REPLACE_WITH_X"}) is None
+    assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: 7}) is None
+    assert ct.stack_fingerprint({ct.FINGERPRINT_KEY: "ab"}) == "ab"
 
 
 # ------------------------------------------------------------- generate
@@ -297,7 +296,7 @@ def test_generate_stores_values_on_stdin_only_and_prints_public_data(
     assert base64.b64decode(expected_b64, validate=True) and len(expected_b64) == 44
     cert = x509.load_pem_x509_certificate(values[cs.SEALING_CERT].encode())
     digest = hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
-    assert f"{cs.FINGERPRINT_KEY}: {digest}" in out.out
+    assert f"{ct.FINGERPRINT_KEY}: {digest}" in out.out
     assert values[cs.SEALING_KEY].startswith("-----BEGIN PRIVATE KEY-----")
     assert "name: rehearsal-1" in out.out and "Set in contabo-test:" in out.out
 
@@ -329,11 +328,11 @@ def test_escrow_is_one_encrypted_private_bundle_matching_the_secrets(
     )
     assert extra == [] and key is not None and cert is not None
     stored = x509.load_pem_x509_certificate(sealing[cs.SEALING_CERT].encode())
-    assert cert == stored and bundle.name.endswith(f"{cs.fingerprint(stored)[:16]}.p12")
-    assert cs.key_pem(key) == sealing[cs.SEALING_KEY]
-    assert cs.open_escrow(bundle, PASSPHRASE) == cs.fingerprint(stored)
-    with pytest.raises(cs.ClusterSecretsError, match="wrong passphrase"):
-        cs.open_escrow(bundle, "another-passphrase-0002")
+    assert cert == stored and bundle.name.endswith(f"{ks.fingerprint(stored)[:16]}.p12")
+    assert ks.key_pem(key) == sealing[cs.SEALING_KEY]
+    assert ks.open_escrow(bundle, PASSPHRASE) == ks.fingerprint(stored)
+    with pytest.raises(es.ClusterSecretsError, match="wrong passphrase"):
+        ks.open_escrow(bundle, "another-passphrase-0002")
 
 
 class _BuilderSpy:
@@ -358,7 +357,7 @@ def test_escrow_bundle_uses_the_strong_pbes2_kdf_settings(
 ) -> None:
     """S1: PBKDF2 rounds >= 600000, PBES2 SHA-256/AES-256, SHA-256 MAC; it loads."""
     monkeypatch.undo()
-    assert cs.KDF_ROUNDS >= 600000
+    assert ks.KDF_ROUNDS >= 600000
     calls: list[tuple[str, Any]] = []
     real = serialization.PrivateFormat.PKCS12.encryption_builder
 
@@ -366,10 +365,10 @@ def test_escrow_bundle_uses_the_strong_pbes2_kdf_settings(
         return _BuilderSpy(real(), calls)
 
     monkeypatch.setattr(serialization.PrivateFormat, "encryption_builder", spy)
-    key, cert = cs.new_sealing()
+    key, cert = ks.new_sealing()
     path = tmp_path / "bundle.p12"
-    cs.write_escrow(path, "test", key, cert, PASSPHRASE)
-    assert dict(calls)["kdf_rounds"] == (cs.KDF_ROUNDS,)
+    ks.write_escrow(path, "test", key, cert, PASSPHRASE)
+    assert dict(calls)["kdf_rounds"] == (ks.KDF_ROUNDS,)
     assert dict(calls)["key_cert_algorithm"] == (pkcs12.PBES.PBESv2SHA256AndAES256CBC,)
     assert isinstance(dict(calls)["hmac_hash"][0], hashes.SHA256)
     loaded_key, loaded_cert, _ = pkcs12.load_key_and_certificates(
@@ -473,14 +472,14 @@ def test_failure_report_distinguishes_valid_inconsistent_and_stale_escrow(
 ) -> None:
     """Both, one (either) or no sealing name set; with no escrow there is no line."""
     path = tmp_path / "k"
-    both = cs.failure_report([cs.SEALING_KEY, cs.SEALING_CERT], ["X"], [path], "e")
+    both = st.failure_report([cs.SEALING_KEY, cs.SEALING_CERT], ["X"], [path], "e")
     assert f"escrow files valid: {path}" in both
     for half in (cs.SEALING_KEY, cs.SEALING_CERT):
-        one = cs.failure_report([half], ["X"], [path], "contabo-test")
+        one = st.failure_report([half], ["X"], [path], "contabo-test")
         assert "match the NEW key" in one and "INCONSISTENT" in one
         assert "stored sealing pair in contabo-test" in one and "STALE" not in one
-    assert "STALE" in cs.failure_report(["T"], ["X"], [path], "e")
-    assert "escrow" not in cs.failure_report([], ["X"], [])
+    assert "STALE" in st.failure_report(["T"], ["X"], [path], "e")
+    assert "escrow" not in st.failure_report([], ["X"], [])
 
 
 @pytest.mark.parametrize(
@@ -509,21 +508,21 @@ def test_escrow_dir_must_exist_be_a_directory_and_sit_outside_the_repo(
     tmp_path: Path,
 ) -> None:
     """Resolution is strict; the repository root and its children are refused."""
-    with pytest.raises(cs.UsageError, match="does not exist"):
-        cs.escrow_dir(str(tmp_path / "missing"))
+    with pytest.raises(es.UsageError, match="does not exist"):
+        ks.escrow_dir(str(tmp_path / "missing"))
     plain = tmp_path / "file"
     plain.write_text("x", encoding="utf-8")
-    with pytest.raises(cs.UsageError, match="not a directory"):
-        cs.escrow_dir(str(plain))
-    with pytest.raises(cs.UsageError, match="outside the repository"):
-        cs.escrow_dir(str(cs.REPO_ROOT))
-    with pytest.raises(cs.UsageError, match="outside the repository"):
-        cs.escrow_dir(str(cs.REPO_ROOT / "docs"))
+    with pytest.raises(es.UsageError, match="not a directory"):
+        ks.escrow_dir(str(plain))
+    with pytest.raises(es.UsageError, match="outside the repository"):
+        ks.escrow_dir(str(ks.REPO_ROOT))
+    with pytest.raises(es.UsageError, match="outside the repository"):
+        ks.escrow_dir(str(ks.REPO_ROOT / "docs"))
     link = tmp_path / "link"
-    link.symlink_to(cs.REPO_ROOT / "docs")
-    with pytest.raises(cs.UsageError, match="outside the repository"):
-        cs.escrow_dir(str(link))
-    assert cs.escrow_dir(str(tmp_path)) == tmp_path.resolve()
+    link.symlink_to(ks.REPO_ROOT / "docs")
+    with pytest.raises(es.UsageError, match="outside the repository"):
+        ks.escrow_dir(str(link))
+    assert ks.escrow_dir(str(tmp_path)) == tmp_path.resolve()
 
 
 def test_escrow_dir_refuses_any_git_work_tree(tmp_path: Path) -> None:
@@ -533,12 +532,12 @@ def test_escrow_dir_refuses_any_git_work_tree(tmp_path: Path) -> None:
     nested = work / "a" / "b"
     nested.mkdir(parents=True)
     for path in (work, nested):
-        with pytest.raises(cs.UsageError, match="git work tree"):
-            cs.escrow_dir(str(path))
+        with pytest.raises(es.UsageError, match="git work tree"):
+            ks.escrow_dir(str(path))
     (tmp_path / "wt").mkdir()
     (tmp_path / "wt" / ".git").write_text("gitdir: x", encoding="utf-8")
-    with pytest.raises(cs.UsageError, match="git work tree"):
-        cs.escrow_dir(str(tmp_path / "wt"))
+    with pytest.raises(es.UsageError, match="git work tree"):
+        ks.escrow_dir(str(tmp_path / "wt"))
 
 
 def test_escrow_dir_must_be_owned_and_not_group_or_world_writable(
@@ -548,16 +547,16 @@ def test_escrow_dir_must_be_owned_and_not_group_or_world_writable(
     directory = tmp_path / "d"
     directory.mkdir()
     directory.chmod(0o700)
-    assert cs.escrow_dir(str(directory)) == directory.resolve()
+    assert ks.escrow_dir(str(directory)) == directory.resolve()
     for mode in (0o770, 0o702):
         directory.chmod(mode)
-        with pytest.raises(cs.UsageError, match="writable"):
-            cs.escrow_dir(str(directory))
+        with pytest.raises(es.UsageError, match="writable"):
+            ks.escrow_dir(str(directory))
     directory.chmod(0o755)
-    assert cs.escrow_dir(str(directory)) == directory.resolve()
+    assert ks.escrow_dir(str(directory)) == directory.resolve()
     monkeypatch.setattr(os, "getuid", lambda: os.stat(directory).st_uid + 1)
-    with pytest.raises(cs.UsageError, match="owned by the current user"):
-        cs.escrow_dir(str(directory))
+    with pytest.raises(es.UsageError, match="owned by the current user"):
+        ks.escrow_dir(str(directory))
 
 
 def test_escrow_is_never_overwritten(
@@ -576,7 +575,7 @@ def test_escrow_copy_that_does_not_match_is_refused(
     gh: FakeGh, clusters: Path, escrow: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The re-read comparison fails closed before any set."""
-    monkeypatch.setattr(cs, "open_escrow", lambda *_: "0" * 64)
+    monkeypatch.setattr(ks, "open_escrow", lambda *_: "0" * 64)
     assert generate(gh, clusters, escrow) == 1
     assert gh.sets == []
 
@@ -587,7 +586,7 @@ def test_generate_refuses_stack_nodes_missing_from_the_contract(
     """A node without a contract name (or no node) is a usage error."""
     path = clusters / "Pulumi.rehearsal.yaml"
     path.write_text(
-        yaml.safe_dump({"config": {cs.NODES_KEY: [{"name": "x-9"}]}}), encoding="utf-8"
+        yaml.safe_dump({"config": {ct.NODES_KEY: [{"name": "x-9"}]}}), encoding="utf-8"
     )
     assert generate(gh, clusters, escrow) == 2
     path.write_text(yaml.safe_dump({"config": {}}), encoding="utf-8")
@@ -599,8 +598,8 @@ def test_new_sealing_uses_rsa_4096_and_a_non_ca_ten_year_certificate(
 ) -> None:
     """The shipped constants match the Sealed Secrets default key."""
     monkeypatch.undo()
-    assert cs.RSA_BITS == 4096
-    key, cert = cs.new_sealing()
+    assert ks.RSA_BITS == 4096
+    key, cert = ks.new_sealing()
     assert isinstance(key, rsa.RSAPrivateKey) and key.key_size == 4096
     basic = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
     assert basic.ca is False
@@ -674,15 +673,15 @@ def test_verify_escrow_detects_a_key_and_certificate_mismatch(
 ) -> None:
     """AC-6: a certificate of another key, or a missing half, is detected."""
     path, _ = make_pair(escrow)
-    key, _ = cs.new_sealing()
-    _, other = cs.new_sealing()
+    key, _ = ks.new_sealing()
+    _, other = ks.new_sealing()
     real = pkcs12.load_key_and_certificates
     monkeypatch.setattr(
-        cs.pkcs12, "load_key_and_certificates", lambda *_: (key, other, [])
+        ks.pkcs12, "load_key_and_certificates", lambda *_: (key, other, [])
     )
     assert verify(gh, clusters, escrow) == 1
     assert "does not match its certificate" in capsys.readouterr().err
-    monkeypatch.setattr(cs.pkcs12, "load_key_and_certificates", real)
+    monkeypatch.setattr(ks.pkcs12, "load_key_and_certificates", real)
     path.write_bytes(bundle_of(key, None))
     assert verify(gh, clusters, escrow) == 1
     assert "lacks a key or a certificate" in capsys.readouterr().err
@@ -707,9 +706,9 @@ def test_verify_escrow_errors(
 
 def fill(gh: FakeGh) -> None:
     """Give both environments their full contract set."""
-    contract = cs.load_contract()
+    contract = ct.load_contract()
     for env, github in (("test", "contabo-test"), ("prod", "contabo-prod")):
-        gh.env_secrets[github] = cs.env_names(contract, env)
+        gh.env_secrets[github] = ct.env_names(contract, env)
 
 
 def check(gh: FakeGh, clusters: Path, env: str = "all") -> int:
@@ -748,82 +747,58 @@ def test_check_reports_missing_foreign_and_collisions(
     assert "UNRELATED" not in out and "contabo-prod" not in out
 
 
+BAD_REVIEWERS = [
+    {"type": "Team", "reviewer": {"login": "Kravalg"}},
+    {"type": "User", "reviewer": {"login": "mallory"}},
+    {"type": "User", "reviewer": None},
+    {"type": "User"},
+]
+
+
 @pytest.mark.parametrize(
-    ("meta", "finding"),
+    "meta",
     [
-        ({}, "no required reviewer"),
-        (
-            {**PROTECTED, "protection_rules": [{"type": "wait_timer"}]},
-            "no required reviewer",
-        ),
-        (
-            {
-                **PROTECTED,
-                "protection_rules": [{"type": "required_reviewers", "reviewers": []}],
-            },
-            "no required reviewer",
-        ),
-        ({**PROTECTED, "can_admins_bypass": True}, "administrators can bypass"),
-        ({**PROTECTED, "can_admins_bypass": None}, "administrators can bypass"),
-        (
-            {
-                **PROTECTED,
-                "protection_rules": [{**RULES[0], "prevent_self_review": False}],
-            },
-            "prevent_self_review is not enabled",
-        ),
-        (
-            {
-                **PROTECTED,
-                "protection_rules": [{**RULES[0], "prevent_self_review": None}],
-            },
-            "prevent_self_review is not enabled",
-        ),
-        ({**PROTECTED, "deployment_branch_policy": {}}, "no main-only custom"),
-        (
-            {**PROTECTED, "deployment_branch_policy": {"protected_branches": True}},
-            "no main-only custom",
-        ),
-        (
-            {
-                **PROTECTED,
-                "deployment_branch_policy": {
-                    "protected_branches": True,
-                    "custom_branch_policies": True,
-                },
-            },
-            "no main-only custom",
-        ),
-        (
-            {**PROTECTED, "deployment_branch_policy": {"protected_branches": False}},
-            "no main-only custom",
-        ),
+        {},
+        {"protection_rules": [{"type": "wait_timer"}]},
+        {"protection_rules": [{"type": "required_reviewers", "reviewers": []}]},
+        {"protection_rules": [{"type": "required_reviewers"}]},
     ],
 )
-def test_check_fails_on_an_unprotected_environment(
-    gh: FakeGh,
-    clusters: Path,
-    capsys: pytest.CaptureFixture[str],
-    meta: dict[str, Any],
-    finding: str,
+def test_check_fails_without_a_required_reviewer(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str], meta: dict[str, Any]
 ) -> None:
-    """Missing reviewers or branch policy fails the check."""
+    """An environment with no reviewer fails the check."""
     fill(gh)
     gh.meta["contabo-test"] = meta
     assert check(gh, clusters, "test") == 1
-    assert f"contabo-test: {finding}" in capsys.readouterr().out
+    assert "contabo-test: no required reviewer" in capsys.readouterr().out
 
 
-def test_check_custom_branch_policies_must_list_exactly_the_main_branch(
-    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("bad", BAD_REVIEWERS)
+def test_check_fails_on_a_reviewer_outside_the_allowed_users(
+    gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str], bad: dict[str, Any]
 ) -> None:
-    """Only [branch:main] passes; tags, other names, extras and none fail."""
+    """Every reviewer must be a User named Kravalg or dmytrocraft."""
     fill(gh)
+    rule = {"type": "required_reviewers", "reviewers": [*RULES[0]["reviewers"], bad]}
+    gh.meta["contabo-test"] = {"protection_rules": [rule]}
+    assert check(gh, clusters, "test") == 1
+    out = capsys.readouterr().out
+    assert "contabo-test: reviewers must be Users drawn only from" in out
+
+
+def test_check_accepts_current_settings_without_branch_policy_or_bypass_rules(
+    gh: FakeGh, clusters: Path
+) -> None:
+    """Self review, admin bypass and branch policy are not required."""
+    fill(gh)
+    gh.meta["contabo-test"] = {
+        "protection_rules": RULES,
+        "can_admins_bypass": True,
+        "deployment_branch_policy": None,
+    }
     assert check(gh, clusters, "test") == 0
-    for entries in (["branch:main", "branch:dev"], ["tag:main"], ["branch:dev"], []):
-        gh.branches = entries
-        assert check(gh, clusters, "test") == 1
-        assert "list only the branch main" in capsys.readouterr().out
+    assert not any("deployment-branch-policies" in c[2] for c in gh.calls)
 
 
 def test_check_survives_only_names_and_reports_gh_failures(
@@ -837,12 +812,12 @@ def test_check_survives_only_names_and_reports_gh_failures(
     gh.fail_api = False
     fill(gh)
     gh.raw_api = "not json"
-    assert cs.Gh(gh, REPO).secret_names("x") == {"not json"}
-    with pytest.raises(cs.ClusterSecretsError, match="invalid JSON"):
-        cs.Gh(gh, REPO).meta("x")
+    assert gs.Gh(gh, REPO).secret_names("x") == {"not json"}
+    with pytest.raises(es.ClusterSecretsError, match="invalid JSON"):
+        gs.Gh(gh, REPO).meta("x")
     gh.raw_api = "[]"
-    with pytest.raises(cs.ClusterSecretsError, match="unexpected shape"):
-        cs.Gh(gh, REPO).meta("x")
+    with pytest.raises(es.ClusterSecretsError, match="unexpected shape"):
+        gs.Gh(gh, REPO).meta("x")
 
 
 def test_check_reads_documented_api_paths(gh: FakeGh, clusters: Path) -> None:
@@ -860,8 +835,6 @@ def test_check_reads_documented_api_paths(gh: FakeGh, clusters: Path) -> None:
         c for c in gh.calls if c[2].endswith("/environments/contabo-prod/secrets")
     ][0]
     assert listing[3:] == ["--paginate", "--jq", ".secrets[].name"]
-    policies = [c for c in gh.calls if c[2].endswith("/deployment-branch-policies")]
-    assert policies[0][-1] == '.branch_policies[] | "\\(.type):\\(.name)"'
 
 
 # ----------------------------------------------------------------- argocd
@@ -979,11 +952,11 @@ def test_fingerprint_command_prints_the_der_sha256(
     tmp_path: Path, gh: FakeGh, clusters: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The subcommand equals sha256 of the DER bytes and rejects non-certificates."""
-    _, cert = cs.new_sealing()
+    _, cert = ks.new_sealing()
     path = tmp_path / "c.pem"
-    path.write_text(cs.cert_pem(cert), encoding="ascii")
+    path.write_text(ks.cert_pem(cert), encoding="ascii")
     assert run(["fingerprint", "--cert-file", str(path)], gh, clusters) == 0
-    assert capsys.readouterr().out.strip() == cs.fingerprint(cert)
+    assert capsys.readouterr().out.strip() == ks.fingerprint(cert)
     path.write_text("nope", encoding="ascii")
     assert run(["fingerprint", "--cert-file", str(path)], gh, clusters) == 2
 
@@ -1044,14 +1017,14 @@ def test_rotate_one_wireguard_key_sets_only_that_key_and_prints_its_public_key(
     assert generate(gh, clusters, escrow, "test", "--rotate", TEST_WG) == 0
     assert [name for _, name, _ in gh.sets] == [TEST_WG]
     out = capsys.readouterr().out
-    assert "wireguardPublicKey" in out and cs.FINGERPRINT_KEY not in out
+    assert "wireguardPublicKey" in out and ct.FINGERPRINT_KEY not in out
 
 
 @pytest.mark.parametrize("bad", ["a;b", "a b", "-x", "a\n", "x$(id)", "a-b", "é"])
 def test_rotate_values_are_validated_as_identifiers(
     gh: FakeGh, clusters: Path, escrow: Path, bad: str
 ) -> None:
-    """S6: a --rotate value outside [A-Za-z0-9_]+ is an argparse usage error."""
+    """S6: a --rotate value outside ASCII word chars is an argparse error."""
     with pytest.raises(SystemExit) as stop:
         generate(gh, clusters, escrow, "test", "--rotate", bad)
     assert stop.value.code == 2
@@ -1060,6 +1033,6 @@ def test_rotate_values_are_validated_as_identifiers(
 
 def test_makefile_passes_each_rotate_item_quoted() -> None:
     """S6: ROTATE is split on spaces and commas into separate quoted --rotate args."""
-    text = (cs.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    text = (ks.REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     item = "$(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')"
     assert text.count(item) == 2 and "comma := ," in text
