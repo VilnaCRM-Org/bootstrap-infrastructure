@@ -1304,8 +1304,9 @@ case "$1" in
       shift
     done
     mkdir -p "$destination"
-    name="$(sed -n 's/^name: //p' <<< "$STUB_CHART_YAML" | head -1 | tr -d '"')"
-    version="$(sed -n 's/^version: //p' <<< "$STUB_CHART_YAML" | head -1)"
+    strip() { head -1 | sed 's/ *#.*//' | tr -d '"'; }
+    name="$(sed -n 's/^name: //p' <<< "$STUB_CHART_YAML" | strip)"
+    version="$(sed -n 's/^version: //p' <<< "$STUB_CHART_YAML" | strip)"
     [[ -n "${STUB_NO_PACKAGE:-}" ]] || : > "$destination/$name-$version.tgz"
     ;;
   show)
@@ -1358,10 +1359,12 @@ def test_chart_is_packaged_with_name_and_version_outputs(tmp_path: Path) -> None
         CHART_YAML.replace(
             "name: bootstrap-infrastructure", "name: Bootstrap-Infrastructure"
         ),
-        CHART_YAML.replace(
-            "name: bootstrap-infrastructure", 'name: "bootstrap-infrastructure"'
-        ),
         CHART_YAML + "\nname: bootstrap-infrastructure",
+        CHART_YAML + "\nversion: 0.2.0",
+        CHART_YAML.replace("name: bootstrap-infrastructure\n", ""),
+        CHART_YAML.replace("version: 0.1.0", "version: 1.2"),
+        CHART_YAML.replace("version: 0.1.0", "version: [1]"),
+        "- not a mapping",
         CHART_YAML.replace("version: 0.1.0", "version: latest"),
         CHART_YAML.replace("version: 0.1.0\n", ""),
     ],
@@ -1371,6 +1374,30 @@ def test_chart_name_and_version_are_validated(tmp_path: Path, chart_yaml: str) -
         tmp_path, "Package the chart", package_env(tmp_path, chart_yaml)
     )
     assert result.returncode == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "chart_yaml",
+    [
+        CHART_YAML.replace("version: 0.1.0", 'version: "0.1.0"'),
+        CHART_YAML.replace(
+            "name: bootstrap-infrastructure", 'name: "bootstrap-infrastructure"'
+        ),
+        CHART_YAML.replace("version: 0.1.0", "version: 0.1.0 # release"),
+        CHART_YAML.replace(
+            "name: bootstrap-infrastructure", "name: bootstrap-infrastructure # n"
+        ),
+    ],
+)
+def test_quoted_values_and_trailing_comments_are_accepted(
+    tmp_path: Path, chart_yaml: str
+) -> None:
+    result, out = run_step(
+        tmp_path, "Package the chart", package_env(tmp_path, chart_yaml)
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out["chart_name"] == "bootstrap-infrastructure"
+    assert out["chart_version"] == "0.1.0"
 
 
 def test_missing_package_file_fails(tmp_path: Path) -> None:
@@ -1506,7 +1533,13 @@ def provenance_doc(
 
 
 def spdx_doc(arch: str) -> dict[str, Any]:
-    return {"spdxVersion": "SPDX-2.3", "name": f"image-{arch}", "packages": [arch]}
+    return {
+        "spdxVersion": "SPDX-2.3",
+        "name": f"image-{arch}",
+        "documentNamespace": f"https://example.test/{arch}",
+        "creationInfo": {"created": f"2026-12-20T00:00:0{len(arch) % 9}Z"},
+        "packages": [{"name": arch, "versionInfo": "1"}],
+    }
 
 
 def inspect_doc() -> dict[str, Any]:
@@ -1689,8 +1722,22 @@ def test_signing_rejects_equal_sboms(tmp_path: Path) -> None:
     result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
     assert (
         result.returncode == 1
-        and "SPDX documents of both platforms are equal" in result.stdout
+        and "SPDX package lists of both platforms are equal" in result.stdout
     )
+    assert calls_of(tmp_path) == []
+
+
+def test_signing_rejects_sboms_that_differ_only_in_namespace_or_created(
+    tmp_path: Path,
+) -> None:
+    other = spdx_doc("amd64")
+    other["documentNamespace"] = "https://example.test/another-scan"
+    other["creationInfo"] = {"created": "2030-01-01T00:00:00Z"}
+    other["packages"] = list(reversed(other["packages"]))
+    seed_image(tmp_path, sboms={"arm64": other})
+    result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 1
+    assert "SPDX package lists of both platforms are equal" in result.stdout
     assert calls_of(tmp_path) == []
 
 

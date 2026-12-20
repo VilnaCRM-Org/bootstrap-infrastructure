@@ -282,6 +282,9 @@ newer commit of this repository.
   first service pushes to `main` (S24.2, then S16.2).
 - Chart tags are mutable: pushing the same chart version again overwrites the tag
   (the signature is bound to the digest). Chart tag immutability is S7.11.
+- On GHCR, `helm push` repoints the chart version tag on every main push when the
+  chart's `version` in `Chart.yaml` is unchanged. S7.11 owns tag immutability, and
+  the S6.3 release PR bumps the chart version.
 - The chart tag is pushed before the chart is signed (cosign needs the pushed
   digest). A signing failure can therefore leave a tagged, unsigned chart in the
   registry. Consumers must verify the signature, S6.4 admission rejects unsigned

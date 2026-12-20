@@ -46,7 +46,7 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 | Security M1: `signing-key: secret` on the local target | Fixed: resolve fails when key_mode is secret and the target is not ghcr, unless `expect-signing-key-failure` is true; docs state the rule and defer a protected `publish` environment to S6.3 | `test_secret_key_is_refused_on_the_local_target_for_every_event` (push, branch push, pull_request, workflow_dispatch), `test_secret_key_is_refused_when_ghcr_falls_back_to_local`, `test_self_test_mode_and_chart_are_accepted_on_the_local_secret_path` |
 | qlty gitleaks generic-api-key at contracts test line 1625 | Fixed: no literal key or password assignment (`dict.fromkeys` with a placeholder); gitleaks run per changed file | gitleaks `--no-git --config=.gitleaks.toml` exit 0 for each changed file |
 | radarlint "Replace spaces with quantifier {2}" | Fixed: three regexes in test_platform_versions_cli.py use ` {2}` | ruff and unit run |
-| F9 matcher too broad | Fixed: exact text `no matching signatures: expected GitHub Workflow Repository not found in certificate`, determined locally against a public GitHub-signed image; recorded in research.md F9 | `test_wrong_repository_must_be_rejected_for_the_expected_reason[accept\|network\|other]` |
+| F9 matcher too broad | Fixed: matcher narrowed to the wrong repository. Superseded in round 3 (CI): the bundle-path matcher `expected GithubWorkflowRepository to be "<wrong repo>"` is what the workflow requires; see research.md F9 update | `test_wrong_repository_must_be_rejected_for_the_expected_reason[accept\|network\|other]` |
 | Security L1 tag before signature | Documented (docs/service-publish.md limitations) | n/a |
 | Security L2 required keyless consumer policy | Documented in the S6.4 handoff | n/a |
 | Security L3/L4 Rekor exposure, selftest permissions | Documented as accepted | n/a |
@@ -55,3 +55,17 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 ## Owner item ordering (review round 1, INFO)
 - O1 must wait until S6.3 adds the job-level protected `environment:` limited to main: org secrets visible to a selected repository can be read by any write-access PR workflow there. Until then the GHCR path stays fail-closed (no public key committed, no secret).
 - The S6.4 consumer policy identity pins the workflow ref: `^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|<allowlisted SHA or release tag>)$`, plus trigger=push, ref=refs/heads/main and the repository.
+
+## Later review rounds and final gate
+| Round | Result | Disposition |
+| --- | --- | --- |
+| Review round 2 | Security re-review PASS; two INFO items | Workflow ref pinned in the consumer policy; O1 ordered after S6.3 (docs, architecture.md, this file) |
+| Review round 3 | CI: bundle-path wrong-repository error text differs from the legacy text | Matcher requires `expected GithubWorkflowRepository to be "<wrong repo>"`, built from the variable passed to the flag (research.md F9 update) |
+| Supersede | #786 replaced by #789 | Clean history on branch claude/437-cosign-signing-v2 because an old commit held a gitleaks false positive |
+| CI evidence | Run 50634173877 on 3784f4e | 37/37 checks green |
+| Opus QA | PASS | none |
+
+### Final gate
+| Iteration | Head | fr-nfr-reviewer | code-review high | Disposition |
+| --- | --- | --- | --- | --- |
+| 1 | 3784f4e | PASS with 1 low (stale F9 text in this file and research.md) | 0 important, 3 nits (vacuous SPDX differ check; quoted or commented Chart.yaml values rejected; chart tag repoint undocumented) | All fixed in the next commit: SPDX compares `.packages`, chart metadata read with PyYAML (duplicate keys fail), limitation documented, F9 text superseded |

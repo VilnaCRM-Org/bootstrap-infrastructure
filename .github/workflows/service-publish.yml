@@ -414,11 +414,36 @@ jobs:
             exit 1
           }
           helm package "$CHART" --destination "$RUNNER_TEMP/chart"
-          mapfile -t names < <(helm show chart "$CHART" | sed -n 's/^name: //p')
-          mapfile -t versions < <(helm show chart "$CHART" | sed -n 's/^version: //p')
-          [[ "${#names[@]}" -eq 1 && "${#versions[@]}" -eq 1 ]] || fail "Chart.yaml must have exactly one name and one version"
-          name="${names[0]}"
-          version="${versions[0]}"
+          helm show chart "$CHART" > "$RUNNER_TEMP/chart-metadata.yaml"
+          # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
+          read -r name version < <(python3 -I - "$RUNNER_TEMP/chart-metadata.yaml" <<'PY'
+          import sys
+
+          import yaml
+
+
+          class Loader(yaml.SafeLoader):
+              pass
+
+
+          def construct(loader, node, deep=False):
+              keys = [loader.construct_object(key, deep=True) for key, _ in node.value]
+              if len(keys) != len(set(keys)):
+                  raise yaml.YAMLError("duplicate key")
+              return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+          Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct)
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              document = yaml.load(handle, Loader=Loader)  # nosec B506
+          name = document.get("name")
+          version = document.get("version")
+          if not isinstance(name, str) or not isinstance(version, str):
+              sys.exit(1)
+          print(name, version)
+          PY
+          ) || fail "Chart.yaml must have exactly one string name and one string version"
+          [[ -n "${name:-}" && -n "${version:-}" ]] || fail "Chart.yaml must have exactly one string name and one string version"
           [[ "$name" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || fail "the chart name must be a plain lowercase name"
           [[ "$name" == "${IMAGE##*/}" ]] || fail "the chart name must equal the image name ${IMAGE##*/}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]] || fail "the chart version must be a semantic version"
@@ -649,8 +674,10 @@ jobs:
           differs() {
             [[ "$(jq -S -c "$3" "$1")" != "$(jq -S -c "$3" "$2")" ]]
           }
-          differs "$sbom_dir/sbom-linux-amd64-$SHORT.spdx.json" "$sbom_dir/sbom-linux-arm64-$SHORT.spdx.json" . \
-            || fail "the SPDX documents of both platforms are equal; per-platform coverage cannot be proven"
+          # Compare the package lists: the SPDX documentNamespace and created time differ on every scan.
+          differs "$sbom_dir/sbom-linux-amd64-$SHORT.spdx.json" "$sbom_dir/sbom-linux-arm64-$SHORT.spdx.json" \
+            '[.packages[] | {name, versionInfo}] | sort_by(.name, .versionInfo)' \
+            || fail "the SPDX package lists of both platforms are equal; per-platform coverage cannot be proven"
           differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
             || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
           load_key
