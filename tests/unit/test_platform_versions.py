@@ -1377,7 +1377,7 @@ def test_empty_publish_tool_mapping_fails_pv001(tmp_path: Path, tool: str) -> No
 # PV009 for the cluster tools and their node images
 
 
-@pytest.mark.parametrize("name", ["helm", "kubectl", "k3d", "kind"])
+@pytest.mark.parametrize("name", ["helm", "kubeconform", "kubectl", "k3d", "kind"])
 def test_cluster_tool_version_change_with_same_checksums_fails_pv009(
     tmp_path: Path, name: str
 ) -> None:
