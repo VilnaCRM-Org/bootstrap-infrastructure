@@ -191,12 +191,14 @@ cosign verify-attestation --key platform/signing/cosign.pub --type spdxjson ghcr
 ```
 
 Keyless (the certificate names the reusable workflow at the caller's pinned ref; the
-calling service is in the certificate extensions):
+calling service is in the certificate extensions). Clients should pin the exact
+workflow ref the service uses (a full SHA or release tag) in the identity, as below;
+admission policy uses the allowlist form in the S6.4 handoff:
 
 ```bash
 cosign verify \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@' \
+  --certificate-identity-regexp '^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@<ref the service pinned>$' \
   --certificate-github-workflow-repository VilnaCRM-Org/<service> \
   --certificate-github-workflow-ref refs/heads/main \
   --certificate-github-workflow-trigger push \
@@ -208,7 +210,15 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 ### Owner key set-up (human only)
 
 The key does not exist yet. Until the owner completes these steps the GHCR path
-cannot publish (it fails closed) and the public key pin stays empty:
+cannot publish (it fails closed) and the public key pin stays empty.
+
+Do not create the organisation secrets (O1) until S6.3 adds the job-level protected
+`environment:` limited to `main` to this workflow: an organisation secret that is
+visible to a selected repository can be read by any workflow with write access in
+that repository, including pull request workflows. Until then the GHCR path stays
+fail-closed (no public key is committed and no secret exists).
+
+Steps:
 
 1. On a trusted workstation, download cosign `tools.cosign.version` from
    `platform/versions.yaml` and check its sha256.
@@ -292,8 +302,9 @@ newer commit of this repository.
   not the service workflow. S6.4 admission policy must match
   `.../service-publish.yml@<pinned ref>` and the repository, ref and trigger
   extensions. The required consumer and admission policy for keyless signatures is:
-  issuer `https://token.actions.githubusercontent.com`; identity anchored to the
-  bootstrap `service-publish.yml` workflow; and the extensions
+  issuer `https://token.actions.githubusercontent.com`; identity regexp
+  `^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|<allowlisted SHA or release tag>)$`
+  (the workflow ref is pinned, never a bare `@`); and the extensions
   `workflow-trigger=push`, `workflow-ref=refs/heads/main` and
   `workflow-repository=<the listed service repository>`. Certificates from pull
   requests, branches and the self-test (other trigger or ref) must be rejected by

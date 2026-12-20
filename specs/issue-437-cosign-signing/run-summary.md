@@ -51,3 +51,7 @@ Updated: 2026-12-20 (Asia/Tbilisi). Source: branch claude/437-cosign-signing-51d
 | Security L2 required keyless consumer policy | Documented in the S6.4 handoff | n/a |
 | Security L3/L4 Rekor exposure, selftest permissions | Documented as accepted | n/a |
 | Doc nit line 118 | Fixed wording | n/a |
+
+## Owner item ordering (review round 1, INFO)
+- O1 must wait until S6.3 adds the job-level protected `environment:` limited to main: org secrets visible to a selected repository can be read by any write-access PR workflow there. Until then the GHCR path stays fail-closed (no public key committed, no secret).
+- The S6.4 consumer policy identity pins the workflow ref: `^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|<allowlisted SHA or release tag>)$`, plus trigger=push, ref=refs/heads/main and the repository.

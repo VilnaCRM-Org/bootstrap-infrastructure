@@ -352,6 +352,8 @@ Job outputs map `chart`, `chart-digest` and `signatures` from steps 18 and 16, a
 
 ## Owner key set-up (O1, human-only, no key material in any file)
 
+Ordering (review round 1): Do not create the organisation secrets (O1) until S6.3 adds the job-level protected `environment:` limited to `main` to this workflow: an organisation secret that is visible to a selected repository can be read by any workflow with write access in that repository, including pull request workflows. Until then the GHCR path stays fail-closed (no public key is committed and no secret exists).
+
 1. On a trusted workstation, download cosign v3.1.6 and check its sha256 against
    `tools.cosign` in `platform/versions.yaml`.
 2. In a new empty directory, run
