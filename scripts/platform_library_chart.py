@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import sys
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -87,6 +88,7 @@ class Context:
     root: Path
     out: Path
     deps: pv.Deps
+    rendered: list[Path] = field(default_factory=list)
 
     @property
     def tools(self) -> Path:
@@ -238,7 +240,9 @@ def _render_one(ctx: Context, values: Path) -> list[Finding]:
     result = _helm(ctx, "template", RELEASE, str(ctx.consumer), "-f", str(values))
     if result.returncode != 0:
         return _failure("LC006", label, result, "helm template failed")
-    pv._write_file(ctx.render / f"{values.stem}.yaml", result.stdout.encode(), 0o644)
+    target = ctx.render / f"{values.stem}.yaml"
+    pv._write_file(target, result.stdout.encode(), 0o644)
+    ctx.rendered.append(target)
     return []
 
 
@@ -259,9 +263,17 @@ def _kubeconform_file(ctx: Context, stdout: str) -> str:
 
 
 def _kubeconform(ctx: Context) -> list[Finding]:
-    renders = sorted(ctx.render.glob("*.yaml"))
+    renders = list(ctx.rendered)
     if not renders:
         return []
+    missing = [path.name for path in renders if not path.is_file()]
+    if missing:
+        names = ", ".join(missing)
+        return [
+            Finding(
+                "LC007", str(ctx.render), f"renders of this run are missing: {names}"
+            )
+        ]
     pin = pv._tool_pins(ctx.root / pv.PINS_PATH, ctx.deps)["kubeconform"]
     cache = ctx.out / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
@@ -360,19 +372,31 @@ def _validate_out(root: Path, out: Path) -> None:
             raise pv.UsageError(f"output directory {out} must not be inside {relative}")
 
 
+def _lock_out(out: Path) -> IO[str]:
+    """Hold the output directory for this run; a second run fails fast."""
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        handle = (out / ".lock").open("a", encoding="utf-8")
+    except OSError as exc:
+        raise pv.ToolError(f"cannot create output directory {out}: {exc}") from exc
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        raise pv.ToolError(f"output directory {out} is in use by another run") from exc
+    return handle
+
+
 def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
     """Run every check, write report.json and return the exit code."""
     root = root.resolve()
     out = out.resolve()
     _validate_out(root, out)
-    ctx = Context(root, out, deps)
-    report = Report()
-    _run_steps(ctx, report)
-    try:
-        ctx.out.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise pv.ToolError(f"cannot create output directory {ctx.out}: {exc}") from exc
-    pv._write_file(ctx.out / "report.json", report.to_json().encode(), 0o644)
+    with _lock_out(out):
+        ctx = Context(root, out, deps)
+        report = Report()
+        _run_steps(ctx, report)
+        pv._write_file(ctx.out / "report.json", report.to_json().encode(), 0o644)
     for item in report.findings:
         print(item.render(), file=sys.stderr)
     if report.error is not None:

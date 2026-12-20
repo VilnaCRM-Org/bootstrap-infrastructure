@@ -49,6 +49,10 @@ removed.
 
 ## Write a thin service chart
 
+Put the service chart two directories below the checkout root, next to the
+library, for example `services/website/`. The `file://` path below is relative
+to the service chart directory, so it then resolves to `charts/vilna-service`.
+
 `Chart.yaml`:
 
 ```yaml
@@ -77,6 +81,14 @@ vilna-service:
   image:
     repository: ghcr.io/vilnacrm-org/website
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+A `dependencies` entry does not fill the service chart's `charts/` directory.
+Build the dependency before the first render and after every library change:
+
+```bash
+helm dependency build services/website
+helm template website services/website
 ```
 
 The helper checks the one-line rule for the test consumer (rule LC005).
@@ -117,6 +129,13 @@ Do not run `helm unittest tests/charts/...` by hand. The consumer's
 `Chart.lock` is committed. The helper builds a staged copy: the consumer plus
 an unpacked copy of the library under `charts/vilna-service`, without the
 library's `ci/` directory. Helm renders from that copy only.
+
+`make test-library-chart` runs in the `charts` Compose service. That service
+mounts only the checkout: it has no `~/.aws` mount, no `.env` file and no cloud
+variables. Its Compose profile keeps it out of `make start`. The helper locks
+the output directory, so a second run on the same directory fails with exit
+code 3. LC007 checks exactly the renders that LC006 wrote in this run, and it
+fails when one of them is missing.
 
 The helper downloads the pinned tools and checks their sha256 before it
 extracts them. It needs network access to `github.com` and `get.helm.sh`. Helm
@@ -182,7 +201,7 @@ check and its source path (for LC007, the real `render/` directory under
 | LC004 | `helm lint --strict` on the staged consumer with `values/valid/minimal.yaml`. |
 | LC005 | The consumer `templates/` holds only `all.yaml`, with the one include line. |
 | LC006 | `helm template` succeeds for each `values/valid/*.yaml`. |
-| LC007 | `kubeconform -strict -summary` passes on every render, with the pinned Kubernetes version and schemas. The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
+| LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas. The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. |
 | LC009 | `helm unittest` passes on the staged consumer. |
 

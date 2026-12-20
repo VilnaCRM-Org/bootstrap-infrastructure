@@ -3,6 +3,7 @@ PROJECT            = bootstrap-infrastructure
 ENV_FILE           = .env
 EMPTY_ENV_FILE     = .env.empty
 COMPOSE_SERVICE   ?= pulumi
+CHARTS_COMPOSE_SERVICE ?= charts
 PULUMI_DIR        ?= pulumi
 EFFECTIVE_ENV_FILE := $(firstword $(wildcard $(ENV_FILE)) $(wildcard $(EMPTY_ENV_FILE)))
 
@@ -217,7 +218,7 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 
 .PHONY: test-library-chart
 test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
+	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.

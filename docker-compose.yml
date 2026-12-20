@@ -32,3 +32,22 @@ services:
       - PYTHONPATH=/workspace/pulumi
     tty: true
     stdin_open: true
+  # Credential-free runner for local-only checks such as make test-library-chart.
+  # It has no AWS mount, no .env file and no cloud variables. The profile keeps
+  # it out of make start.
+  charts:
+    profiles:
+      - charts
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ${COMPOSE_TARGET:-dev}
+      args:
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
+        USERNAME: "dev"
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: .
+        target: /workspace

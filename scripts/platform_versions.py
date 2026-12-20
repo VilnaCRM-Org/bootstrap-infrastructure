@@ -933,7 +933,8 @@ def _check_plugin_command(manifest: Mapping[Any, Any], arch: str) -> None:
         if _helm_platform_match(_as_map(entry), machine)
     ]
     top = manifest.get("command")
-    if not commands or set(commands) != {expected} or top not in (None, expected):
+    wrong = any(command != expected for command in commands)
+    if not commands or wrong or top not in (None, expected):
         raise ToolError(
             f"helm-unittest plugin.yaml must run {expected} for {arch}; "
             f"found platformCommand {commands!r} and command {top!r}"

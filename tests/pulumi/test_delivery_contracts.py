@@ -177,6 +177,21 @@ def test_dockerfile_pins_base_image_and_verifies_downloads() -> None:
     assert dockerfile_text.count("sha256sum -c -") >= 4
 
 
+def test_docker_compose_charts_service_has_no_credentials() -> None:
+    """Run local-only chart checks without cloud credentials or the .env file."""
+    compose = yaml.safe_load(DOCKER_COMPOSE.read_text(encoding="utf-8"))
+    service = compose["services"]["charts"]
+    pulumi = compose["services"]["pulumi"]
+
+    assert service["profiles"] == ["charts"]
+    assert service["build"] == pulumi["build"]
+    assert service["working_dir"] == "/workspace"
+    assert service["volumes"] == [
+        {"type": "bind", "source": ".", "target": "/workspace"}
+    ]
+    assert set(service) == {"profiles", "build", "working_dir", "volumes"}
+
+
 def test_docker_compose_keeps_workspace_and_credentials_contract() -> None:
     """Keep the local container contract stable for developers and CI."""
     compose = yaml.safe_load(DOCKER_COMPOSE.read_text(encoding="utf-8"))

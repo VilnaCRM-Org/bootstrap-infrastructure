@@ -103,8 +103,16 @@ f366858 changes after QA are limited to error handling, the plugin command match
 
 - Verification re-check at 6bb9e99 (not a new iteration, budget stays 5/5): FR/NFR PASS. FRN-13 closed (CI at headRefOid 6bb9e99: 30 pass, CodeRabbit skipping), FRN-14 closed, FRN-15 closed, FRN-3 deferral still accepted. Two P4 record-keeping notes (NF-1 wording of this summary, NF-2 Story B test list in epics-stories.md) fixed in the next docs commit. Code review at d14a59f had 1 nit, fixed and covered by a unit test.
 
+### CodeRabbit full review at a9e6dcb (changes requested), fixed in the next commit
+- Requested on 2026-12-20 at the coordinator's request; the first try hit the hourly fair-usage limit, the retry after the window produced the review.
+- Inline (docs): the service-chart guide now says where the chart lives so the `file://` path resolves, and runs `helm dependency build` before `helm template`.
+- Inline (`_check_plugin_command`): a list or mapping `command` in plugin.yaml is now rejected as a tool error (exit 3) instead of raising TypeError; two new cases in the plugin-manifest test.
+- Architecture (credentials): `make test-library-chart` now runs in a new `charts` Compose service with only the checkout mounted: no `~/.aws` mount, no `.env` file, no cloud variables. A Compose profile keeps it out of `make start`. Contract tests pin both the service and the Make target. Verified: `/home/dev/.aws` is absent in that container.
+- Architecture (concurrency): the helper takes an exclusive non-blocking lock on `<output-dir>/.lock`, so a second run on the same directory exits 3. LC007 now checks exactly the renders LC006 wrote in this run and reports any that are missing instead of passing silently. Unit tests cover both.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
-- CodeRabbit never produced a review: its fair-usage limit was reached on 2026-12-17 and two later `@coderabbitai full review` requests got no review. Recorded as an owner item; the independent Opus FR/NFR review and the code-review skill stand in as the review gate.
+- CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
+- The credential-free runner is a new profiled Compose service rather than a change to the `pulumi` service, so the existing developer and deploy workflow keeps its mounts.
 - FRN-3 (T8 selectorLabels subset) is deferred to S7.2, accepted by the FR/NFR reviewer.
 - Label key prefix segments are bounded to 63 characters (RFC 1123), stricter than the API server's IsDNS1123Subdomain; stated in FR4.
 - SEC-5 (urlopen redirect to non-https in S4.1 code) stays deferred; sha256 still enforced.

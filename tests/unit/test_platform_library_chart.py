@@ -816,3 +816,38 @@ def test_render_step_error_names_the_real_render_directory(
     code, out = run(repo, runner)
     assert code == 3
     assert report_of(out)["error"].startswith(f"LC007 {out / 'render'}: ")
+
+
+def test_a_second_run_on_the_same_output_directory_is_exit_3(
+    repo: Path, installs: list[tuple[Any, ...]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = repo.parent / "out"
+    with plc._lock_out(out):
+        code, _ = run(repo, FakeRunner(), out)
+    assert code == 3
+    assert f"output directory {out} is in use by another run" in capsys.readouterr().err
+    assert not (out / "report.json").exists()
+
+
+def test_lc007_fails_when_renders_of_this_run_disappear(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = dict(plc.STEPS)["LC006"]
+
+    def render_then_lose(ctx: Any) -> list[Any]:
+        findings = original(ctx)
+        for path in ctx.rendered:
+            path.unlink()
+        return findings
+
+    steps = tuple(
+        (code, render_then_lose if code == "LC006" else step)
+        for code, step in plc.STEPS
+    )
+    monkeypatch.setattr(plc, "STEPS", steps)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC007"]
+    message = report_of(out)["findings"][0]["message"]
+    assert message.startswith("renders of this run are missing: ")
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)

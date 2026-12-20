@@ -276,7 +276,9 @@ def test_library_chart_make_target_is_phony_documented_and_not_in_battery() -> N
     assert len(help_lines) == 1
     assert len(re.findall(r"^[^\t\n].*## ", makefile_block("test-library-chart"))) == 1
     block = makefile_block("test-library-chart")
-    assert "$(COMPOSE) run --rm $(COMPOSE_SERVICE)" in block
+    assert "$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE)" in block
+    assert "$(COMPOSE_SERVICE)" not in block
+    assert "CHARTS_COMPOSE_SERVICE ?= charts\n" in text
     assert "uv run python ./scripts/platform_library_chart.py ci" in block
     assert "--repo-root ." in block
     assert "--output-dir .artifacts/platform-library-chart" in block
