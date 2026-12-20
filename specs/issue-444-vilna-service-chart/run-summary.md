@@ -93,6 +93,10 @@ f366858 changes after QA are limited to error handling, the plugin command match
 - FR3 text distinguishes structured objects, constrained maps and the free-form `global`.
 - Architecture notes: stale `work/` and `render/` are removed before tool install, so a failed install cannot leave old outputs next to a new report; the helm-unittest binary is written before its `plugin.yaml`, so the new manifest only appears after the new binary.
 
+### Final gate iteration 5 (after the CodeRabbit fixes)
+- Head c274389: CI 31 pass. QA re-run PASS: make start, test-library-chart (LC001-LC009 all 0), AC1, AC2 (8/8 name the key), helm unittest 25/25, helm lint --strict, test-unit 6806 passed with 100% coverage, test-quality, test-platform-versions, test-repo-hygiene, test-dispatch-guards. Evidence: /tmp/claude-1000/s/014428635874/scratchpad/qa-c274389/.
+- Code review (high): 1 nit. The LC007 tool-error label named the default output directory even with a custom `--output-dir`. Fixed in the next commit: the label is now `<output-dir>/render`, covered by a unit test.
+
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit never produced a review: its fair-usage limit was reached on 2026-12-17 and two later `@coderabbitai full review` requests got no review. Recorded as an owner item; the independent Opus FR/NFR review and the code-review skill stand in as the review gate.
 - FRN-3 (T8 selectorLabels subset) is deferred to S7.2, accepted by the FR/NFR reviewer.

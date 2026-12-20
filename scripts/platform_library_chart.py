@@ -331,7 +331,7 @@ CHECK_FILES = {
     "LC004": CONSUMER,
     "LC005": f"{CONSUMER}/templates",
     "LC006": f"{CONSUMER}/values/valid",
-    "LC007": DEFAULT_OUTPUT_DIR + "/render",
+    "LC007": "<output-dir>/render",
     "LC008": f"{CONSUMER}/values/invalid",
     "LC009": CONSUMER,
 }
