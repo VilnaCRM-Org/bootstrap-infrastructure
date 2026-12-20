@@ -119,7 +119,8 @@ the shared `test`/`prod` environments stay limited to `main` (see
 approval for `up` is the required reviewer of the `contabo-test` and
 `contabo-prod` GitHub environments; each `up` asks for two approvals (`apply-plan` and
 `apply-run`). Required settings for both environments: required reviewer
-`@Kravalg` only, prevent self-review on, admin bypass off. The `apply-plan`
+drawn only from `@Kravalg` and `@dmytrocraft` (self-review and admin
+bypass are not enforced, by owner decision). The `apply-plan`
 job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
 step and fails closed unless those settings hold. The environments do not
 protect the secrets. The workflow touches no AWS account and writes no

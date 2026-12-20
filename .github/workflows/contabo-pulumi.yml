@@ -398,12 +398,10 @@ jobs:
           if ! jq -e '
             ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
             and ([.protection_rules[] | select(.type == "required_reviewers")
-                  | .reviewers[] | .reviewer.login] == ["Kravalg"])
-            and ([.protection_rules[] | select(.type == "required_reviewers")
-                  | .prevent_self_review] == [true])
-            and (.can_admins_bypass == false)
+                  | .reviewers[] | .reviewer.login]
+                 | length > 0 and all(. == "Kravalg" or . == "dmytrocraft"))
           ' "${RUNNER_TEMP}/environment.json" > /dev/null; then
-            echo "::error::environment contabo-${TARGET_ENVIRONMENT} must require Kravalg only, prevent self-review and disable admin bypass"
+            echo "::error::environment contabo-${TARGET_ENVIRONMENT} must require a reviewer drawn only from Kravalg and dmytrocraft"
             exit 1
           fi
       - name: Refuse a stale PR head

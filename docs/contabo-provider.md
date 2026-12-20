@@ -43,8 +43,9 @@ guard fails and blocks every `up`, by design. Nobody else signs it, and no
 automation signs it. The guard checks the reviewer name, date and content
 hash that the record supplies. It does not authenticate who wrote them, so a
 pull request author can enter another person's name. The record is therefore
-not proof that the named person reviewed it; CODEOWNERS review at merge and the
-environment approval for `up` are the controls that involve a second person.
+not proof that the named person reviewed it; CODEOWNERS review at merge is the
+control that involves a second person. The environment approval for `up` is a
+human approval, but it can come from the person who posted `up`.
 
 ## Pin and bump procedure
 
@@ -268,10 +269,10 @@ on every `pulumi preview` and `pulumi up`.
   the plan in clear. The credential-free analysis jobs (`preview-check`,
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
-- `up` needs **two environment approvals** from @Kravalg per request: one
+- `up` needs **two environment approvals** from a required reviewer per request: one
   for `apply-plan` and one for `apply-run`. `apply-plan`, before any secret,
-  checks the environment (required reviewer @Kravalg only,
-  `prevent_self_review` true, admin bypass off) and that the PR is still open
+  checks the environment (at least one required reviewer, drawn only
+  from @Kravalg and @dmytrocraft) and that the PR is still open
   at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
   re-preview summary and digest to the PR before the second approval is
   requested, so the approver sees what will be applied. `apply-guard`
@@ -286,8 +287,9 @@ on every `pulumi preview` and `pulumi up`.
   dedicated environments admit PR branches without widening the shared
   ones, so no identity that trusts `repo:<repo>:environment:test|prod`
   becomes reachable from a PR branch. Each dedicated environment must
-  require @Kravalg only, keep `prevent_self_review` on and disable admin
-  bypass; `apply-plan` fails closed otherwise.
+  require a reviewer drawn only from @Kravalg and @dmytrocraft (owner
+  decision 2026-12-20: self-review and admin bypass are not enforced, so
+  one person can post and approve an `up`); `apply-plan` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.

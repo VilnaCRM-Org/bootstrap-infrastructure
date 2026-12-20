@@ -923,9 +923,8 @@ def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None
     assert (
         "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" in run
     )
-    assert '.reviewer.login] == ["Kravalg"]' in run
-    assert "prevent_self_review] == [true]" in run
-    assert ".can_admins_bypass == false" in run
+    assert 'all(. == "Kravalg" or . == "dmytrocraft")' in run
+    assert "length > 0" in run
     guard_index = run.index("if ! jq -e")
     exit_index = run.index("exit 1")
     assert guard_index < exit_index
