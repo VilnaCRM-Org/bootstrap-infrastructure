@@ -896,3 +896,5 @@ Every epic of §9.3 has at least one requirement.
 | E37 | FR-45, FR-53, FR-75, FR-81, FR-93, FR-94, FR-95, FR-96, FR-97, FR-98, FR-99, FR-100, FR-101, FR-102, FR-103, FR-107 | NFR-36, NFR-37, NFR-38 |
 | E38 | FR-104, FR-105, FR-106, FR-107, FR-108, FR-109, FR-110, FR-111, FR-112, FR-118 | NFR-39, NFR-40, NFR-41, NFR-42, NFR-46 |
 | E39 | FR-6, FR-113, FR-114, FR-115, FR-116, FR-117, FR-118, FR-119, FR-120, FR-121, FR-122, FR-123, FR-124 | NFR-10, NFR-16, NFR-43, NFR-44, NFR-45, NFR-46 |
+
+Amendment 2026-12-21 (S1.3, #384): FR-3's "Flannel `wireguard-native`" and peer TCP ports on the Contabo firewall are superseded by a WireGuard mesh `wg0` (k3s and Flannel VXLAN inside it, only UDP 51820 public from the peers). See `specs/issue-384-contabo-network/architecture.md`, Revision 2.

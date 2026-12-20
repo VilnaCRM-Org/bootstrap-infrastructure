@@ -768,10 +768,11 @@ def run_checks(
     config = configs[stack]
     results = [
         guard.check_nodes(list(configs.values())),
-        guard.check_firewall(guard.firewall_spec(config)),
+        guard.check_stack_firewall(config),
         guard.check_firewall(preview),
         guard.check_preview(preview),
         guard.check_creates(preview, config),
+        guard.check_firewall_steps(preview, config),
         guard.check_unset_import(config, operation),
         guard.check_unset_product(config, operation),
     ]
