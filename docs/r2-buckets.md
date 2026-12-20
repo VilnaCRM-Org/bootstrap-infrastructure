@@ -68,6 +68,12 @@ Do these in order. Do not post any `/pulumi` command before step 3 is done.
    - Run `make state-backend-up`, then export the `state` stack and store the
      export encrypted offline (`docs/state-backend.md` section 4).
    - Revoke the bootstrap token and remove it from the keyring.
+   - If Cloudflare refuses an etcd token (`k3s-etcd-main` or
+     `k3s-etcd-rehearsal`) because its bucket does not exist yet, the other
+     resources are still applied. Continue with steps 3 to 6, which create
+     the buckets, then run `make state-backend-preview` and
+     `make state-backend-up` again with a new bootstrap token. The preview
+     must show only the missing token and its two environment secrets.
 3. Check the secret names (names only, never values):
    - `gh secret list --org VilnaCRM-Org` lists `CLOUDFLARE_R2_READ_TOKEN`.
    - `gh secret list --env contabo-test --repo VilnaCRM-Org/bootstrap-infrastructure`

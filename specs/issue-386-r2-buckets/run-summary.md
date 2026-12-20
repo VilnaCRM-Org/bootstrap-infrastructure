@@ -39,3 +39,13 @@ are the live checks.
 | 7 | /pulumi prod up + idempotence preview (live) | pending owner |
 
 Automation: 4/7 rows verified by fixture or contract tests only; live 0/3 (rows 5 to 7, owner-pending). No row has live end-to-end evidence yet.
+
+## Final gate (after CI green)
+
+| Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed |
+| --- | --- | --- | --- | --- |
+| 1 | cb6e404 (CI 51/51 green) | PASS, no new findings | PASS, 2 nits, no important | helper docstring still named R2 for preview/up; runbook recovery when an etcd token precedes its bucket |
+
+Earlier rounds on 2c70399: code review (1 important, 3 nits), FR/NFR (F1 to F4)
+and security review (H1, M1, M2, L1, L2) were all fixed in 93c1940 and 52f8a3f.
+FR-4 and AC3 stay open for issue #796; issue #386 stays open.

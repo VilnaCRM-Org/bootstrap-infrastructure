@@ -9,16 +9,14 @@ order on a fresh setup:
 * ``up`` previews with ``--json --save-plan``, refuses any delete, replace or
   discard step (no override), and applies exactly that saved plan with
   ``up --plan``.
-* After ``migrate`` (the marker file exists) ``preview`` and ``up`` run the
-  same flow against the R2 backend instead: backend URL from the committed
-  account id, the bootstrap passphrase, the R2 S3 keys read in memory from the
-  stale-but-readable local stack outputs, and the Cloudflare/GitHub tokens.
-  They print one line naming the backend URL, never a secret.
+* ``preview`` and ``up`` always run against the owner-only local backend,
+  also after ``migrate``: the R2 copy of ``state`` sits in a bucket CI can
+  write, so it is a stale snapshot that this helper never reads.
 * ``migrate`` moves the bootstrap stack into the R2 bucket it created: it
   reads the stack's secret outputs ``r2AccessKeyId``/``r2SecretAccessKey`` in
   memory, exports the local state, creates ``state`` on the R2 backend and
   imports the export there, then marks the local copy as migrated so
-  ``preview``/``up`` switch to R2 and ``migrate`` refuses to run again.
+  ``migrate`` refuses to run again.
 * ``init-stacks`` creates the Contabo stacks ``test`` and ``prod`` on the R2
   backend with the passphrase secrets provider, keyed with the CI passphrase
   the bootstrap stack generated (the one CI reads as
