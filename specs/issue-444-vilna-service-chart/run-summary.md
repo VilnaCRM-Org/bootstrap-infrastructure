@@ -137,7 +137,12 @@ f366858 changes after QA are limited to error handling, the plugin command match
 #### Iteration 3 at ab17a80 (CI bound to ab17a80: all pass, CodeRabbit skipping)
 - Code review (high): PASS, zero findings (delta was docs, specs and one test parametrization).
 - FR/NFR reviewer (Opus, static): FAIL. FRN-19, FRN-20, FRN-21 CLOSED; FRN-3 deferral accepted. New FRN-22 (P4): the T17 "prefix longer than 253" case used one undotted 254-character segment, which the 63-character segment rule already rejects, so the 253-character total rule (second `allOf` pattern) had no test that would fail if it were removed.
-- Fixed in the next commit: the T17 case now uses a dotted 254-character prefix whose segments are all valid (63.63.63.62); a matching annotation case and a 253-character accept boundary case were added. Local `make test-library-chart` exit 0, LC001-LC009 all 0 (log sha256 bfe2a87f6a8450e4...). Mutation check: with the length pattern removed from both maps, LC009 (`helm unittest`) failed, report.json exit_code 1, make exit 2 (log 864a7daac8752b26...); the schema was restored afterwards.
+- Fixed in the next commit: the T17 case now uses a dotted 254-character prefix whose segments are all valid (63.63.63.62); a matching annotation case and a 253-character accept case were added (the accept case repeats one already in `serviceaccount_test.yaml`; kept as extra coverage). Local `make test-library-chart` exit 0, LC001-LC009 all 0 (log sha256 bfe2a87f6a8450e4...). Mutation check: with the length pattern removed from both maps, LC009 (`helm unittest`) failed, report.json exit_code 1, make exit 2 (log 864a7daac8752b26...); the schema was restored afterwards.
+
+#### Iteration 4 at a9c0fa5 (CI bound to a9c0fa5: all pass, CodeRabbit skipping)
+- Code review (high): PASS, zero findings. Test key prefixes measured: 254 (63.63.63.62) for both maps, 253 (63.63.63.61) accepted.
+- FR/NFR reviewer (Opus, static): PASS. FRN-22 CLOSED; no new findings; FRN-3 deferral (T8 selectorLabels subset to S7.2) accepted.
+- Result: local gate PASSED in 4 of 5 iterations. Per the owner decision of 2026-12-20 this replaces CodeRabbit approval; the PR is marked ready. Merge stays with @Kravalg.
 
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.
