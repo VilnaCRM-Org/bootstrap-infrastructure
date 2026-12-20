@@ -10,7 +10,7 @@
 | Stage | Status | Attempts (from attempts.json) |
 | --- | --- | --- |
 | plan | PASSED | plan 5/5 (attempts 1-4 closed FAILED by gate REVISE verdicts, attempt 5 READY) |
-| implement | PASSED | implement 5/5 (T0, T3+T4, T5+T6, RBAC cleanup, live-run settle/warm-up fixes) |
+| implement | PASSED for attempts 1-5 (ledger count 5/5); later fixes ran OUTSIDE the ledger, see the budget breach below | implement 5/5 (T0, T3+T4, T5+T6, RBAC cleanup, live-run settle/warm-up fixes) |
 | review | see "Final gate" below | |
 | qa | The live k3d run in CI is the runtime evidence (see `evidence/`) | |
 
@@ -20,6 +20,10 @@
 - The digest-pin fix after the first fully green live run (commit `8ec026c`) ran as a sixth implement attempt. The ledger refused a reservation at count 5, so the run is not in `attempts.json`. The coordinating session authorised one extra attempt for findings from a required check. I did not edit the ledger.
 - `bmalph` was not launched (see the old bundle); stories were delegated to the Sonnet sandbox run under the owner's sandbox rule.
 - Evidence of the first live run (`7c03ea8`) showed H2 weight 100 (198/200) and H6 (HTTP 503 on the website route) failing. The run on `e49e490` failed only H1 (stale image digest). The run on `8ec026c` passed.
+
+## Budget breach (owner decision needed)
+
+The ledger count for implement is 5, so a new reservation is FAILED under the iteration guard. Two further sandbox implement runs happened without a reservation: the digest-pin fix (`8ec026c`, authorised by the coordinating session for a required-check finding) and the gate iteration 1 fixes (authorised by the owner's gate protocol: fix every finding). I did not edit `attempts.json`. Treat the implement stage as FAILED against the plugin's guard and the later work as owner-authorised overrun.
 
 ## Choices made under the no-questions directive
 
@@ -42,3 +46,10 @@
 ## Final gate
 
 (iterations are appended below)
+
+### Iteration 1 (head `68f541a`)
+- fr-nfr-reviewer (Opus): OVERALL FAIL. Findings: F1 H1 did not require each listener (http, https, tls-passthrough) to be Accepted=True; F2 stale docs (no live run mentioned); F3 the budget breach above (now disclosed). Evidence gaps G1-G5.
+- code-review (high): PASS, no important findings; 4 nits (verdict ignores H1, abort after an interrupted canary, items[0] of a selector list, substring leak match).
+- Fixed in the next commit: F1 (listener check in `drive`, tested), F2 (docs and README match the accepted evidence), all 4 nits (edge verdict requires H1 PASS, abort skipped when the canary drive is interrupted, Service/Deployment picked by release name, token match in `forged_leaks`).
+- Gap observations: G1 `git diff --stat 8ec026c 68f541a` shows only specs/ files changed (evidence, run-summary). G2 `git diff --stat origin/main...HEAD` on platform/, renovate.json, scripts/platform_versions.py, spikes/contabo-provider/, scripts/deployment_scopes.py and .github/workflows/ shows only the new `.github/workflows/k8s-edge-spike.yml`. G3 CI at 68f541a: 31 checks passed, 1 skipped (CodeRabbit). G4 CodeRabbit left 0 unresolved threads and reviewed 68f541a as COMMENTED; the owner replaced CodeRabbit approval with this gate. G5 branch protection is the owner's; the workflow comment and docs state the job is informational.
+

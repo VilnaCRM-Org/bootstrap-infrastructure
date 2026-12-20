@@ -38,6 +38,7 @@ from edge_spike_fakes import (  # noqa: E402
     fake_pins,
     has,
     http,
+    ok,
     shared_certs,
 )
 
@@ -448,6 +449,64 @@ def test_h10_failure_does_not_erase_an_already_computed_h9_fail(tmp_path):
     h10_row = next(row for row in document["criteria"] if row["id"] == "H10")
     evidence = h10_row["evidence"]
     assert any("phase error: apiserver unreachable" in item for item in evidence)
+
+
+def test_listener_errors_when_every_required_listener_is_accepted():
+    conditions = [
+        {"listener": "http", "type": "Accepted", "status": "True"},
+        {"listener": "https", "type": "Accepted", "status": "True"},
+        {"listener": "tls-passthrough", "type": "Accepted", "status": "True"},
+        {"listener": "https", "type": "Programmed", "status": "True"},
+    ]
+    assert run_module.listener_errors(conditions) == []
+
+
+def test_listener_errors_names_a_listener_that_is_not_accepted():
+    conditions = [
+        {"listener": "http", "type": "Accepted", "status": "True"},
+        {"listener": "https", "type": "Accepted", "status": "False"},
+        {"listener": "tls-passthrough", "type": "Accepted", "status": "True"},
+    ]
+    assert run_module.listener_errors(conditions) == ["listener https not Accepted"]
+
+
+def test_listener_errors_names_a_listener_missing_entirely():
+    conditions = [
+        {"listener": "http", "type": "Accepted", "status": "True"},
+        {"listener": "https", "type": "Accepted", "status": "True"},
+    ]
+    assert run_module.listener_errors(conditions) == [
+        "listener tls-passthrough not Accepted"
+    ]
+
+
+def test_h1_fails_when_a_listener_is_not_accepted(tmp_path):
+    world = World(tmp_path)
+    gateway = {
+        "status": {
+            "listeners": [
+                {
+                    "name": "http",
+                    "conditions": [{"type": "Accepted", "status": "True"}],
+                },
+                {
+                    "name": "https",
+                    "conditions": [{"type": "Accepted", "status": "False"}],
+                },
+                {
+                    "name": "tls-passthrough",
+                    "conditions": [{"type": "Accepted", "status": "True"}],
+                },
+            ]
+        }
+    }
+    world.sim.overrides.append((has("gateway/edge"), ok(json.dumps(gateway))))
+    document, code = run_module.execute(options(tmp_path), world.deps)
+    assert code == 1 and statuses(document)["H1"] == FAIL
+    assert document["edge_verdict"] == "inconclusive"
+    assert "listener https not Accepted" in " ".join(
+        document["criteria"][0]["evidence"]
+    )
 
 
 def test_describe_gateway_conditions_handles_a_missing_reason():

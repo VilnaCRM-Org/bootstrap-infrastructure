@@ -474,7 +474,7 @@ class ClusterSim:
         spec: dict[str, Any] = {"clusterIP": EDGE_IP, "type": self.exposure_type}
         if self.exposure_policy is not None:
             spec["externalTrafficPolicy"] = self.exposure_policy
-        return {"items": [{"spec": spec}]}
+        return {"items": [{"metadata": {"name": "traefik"}, "spec": spec}]}
 
     def edge_pods(self) -> Any:
         phase = "Pending" if self.hostport_pending() else "Running"
@@ -534,9 +534,11 @@ class ClusterSim:
             refs,
             {"type": "Programmed", "status": "True", "reason": "Programmed"},
         ]
+        accepted = [{"type": "Accepted", "status": "True", "reason": "Accepted"}]
         listeners = [
-            {"name": "http", "conditions": []},
+            {"name": "http", "conditions": accepted},
             {"name": "https", "conditions": conditions},
+            {"name": "tls-passthrough", "conditions": accepted},
         ]
         return {"status": {"listeners": listeners}}
 

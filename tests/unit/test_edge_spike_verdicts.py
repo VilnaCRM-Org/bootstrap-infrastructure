@@ -297,6 +297,25 @@ def test_forged_markers_extract_addresses():
     assert forged_markers("not-an-address") == ["not-an-address"]
 
 
+def test_forged_leaks_compares_whole_marker_tokens_not_substrings():
+    forged = (("X-Real-IP", "198.51.100.1"),)
+    assert forged_leaks(forged, {"x-real-ip": ["198.51.100.12"]}) == []
+    assert forged_leaks(forged, {"x-real-ip": ["198.51.100.1, 10.0.0.1"]}) == [
+        "x-real-ip=198.51.100.1, 10.0.0.1"
+    ]
+    assert forged_leaks(forged, {"forwarded": ["for=198.51.100.1"]}) == [
+        "forwarded=for=198.51.100.1"
+    ]
+
+
+def test_forged_leaks_non_ip_marker_keeps_a_substring_test():
+    forged = (("X-Odd", "not-an-address"),)
+    assert forged_leaks(forged, {"x-real-ip": ["prefix-not-an-address-suffix"]}) == [
+        "x-real-ip=prefix-not-an-address-suffix"
+    ]
+    assert forged_leaks(forged, {"x-real-ip": ["clean"]}) == []
+
+
 @pytest.mark.parametrize(
     "leak",
     [
@@ -770,6 +789,7 @@ def all_blocking(status):
 
 def test_edge_verdict_precedence_fail_over_inconclusive_over_pass():
     results = all_blocking(PASS)
+    results["H1"] = CriterionResult(PASS)
     assert edge_verdict(results) == "pass"
     results["H3"] = CriterionResult(INCONCLUSIVE)
     assert edge_verdict(results) == "inconclusive"
@@ -777,16 +797,30 @@ def test_edge_verdict_precedence_fail_over_inconclusive_over_pass():
     assert edge_verdict(results) == "fail"
 
 
-def test_non_blocking_results_never_change_the_verdict():
+def test_non_blocking_results_other_than_h1_never_change_the_verdict():
     results = all_blocking(PASS)
+    results["H1"] = CriterionResult(PASS)
     for criterion in CRITERIA:
-        if not criterion.blocking:
+        if not criterion.blocking and criterion.id != "H1":
             results[criterion.id] = CriterionResult(FAIL)
+    assert edge_verdict(results) == "pass"
+
+
+def test_pass_needs_h1_pass_too_not_just_the_blocking_criteria():
+    """A failed harness must not read as a passing verdict (H1 is not blocking)."""
+    results = all_blocking(PASS)
+    assert edge_verdict(results) == "inconclusive"  # H1 missing
+    results["H1"] = CriterionResult(FAIL)
+    assert edge_verdict(results) == "inconclusive"  # H1 is not blocking: not "fail"
+    results["H1"] = CriterionResult(INCONCLUSIVE)
+    assert edge_verdict(results) == "inconclusive"
+    results["H1"] = CriterionResult(PASS)
     assert edge_verdict(results) == "pass"
 
 
 def test_missing_blocking_result_is_inconclusive():
     results = all_blocking(PASS)
+    results["H1"] = CriterionResult(PASS)
     del results["H9"]
     assert edge_verdict(results) == "inconclusive"
 
@@ -802,14 +836,15 @@ def test_every_criterion_has_blocking_and_informs_columns():
 
 def test_report_document_markdown_and_rerender(tmp_path):
     results = all_blocking(PASS)
+    results["H1"] = CriterionResult(PASS)
     results["H3"] = CriterionResult(PASS, ["a | b"], [FINDING_NOT_VALIDATED])
     document = report_document(results, {"commit_sha": "abc"}, {"k": 1}, {"img": "sha"})
     assert document["edge_verdict"] == "pass"
-    row = next(row for row in document["criteria"] if row["id"] == "H1")
+    row = next(row for row in document["criteria"] if row["id"] == "H8")
     assert row["status"] == INCONCLUSIVE and row["evidence"] == ["not run"]
     markdown = render_markdown(document)
     assert "**Edge verdict: pass**" in markdown and "a \\| b" in markdown
-    assert "| H1 | no | INCONCLUSIVE | not run | - |" in markdown
+    assert "| H8 | no | INCONCLUSIVE | not run | - |" in markdown
     json_path, md_path = write_report(document, tmp_path / "out")
     saved = json.loads(json_path.read_text(encoding="utf-8"))
     saved["criteria"][1]["status"] = FAIL

@@ -73,6 +73,7 @@ H4_CASE_NAMES = (
     "forged CF-Connecting-IP from other",
     "forged after canary",
 )
+REQUIRED_LISTENERS = ("http", "https", "tls-passthrough")
 
 
 class ToolPinMismatch(RuntimeError):
@@ -229,6 +230,26 @@ def describe_gateway_conditions(conditions: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def listener_errors(conditions: list[dict[str, Any]]) -> list[str]:
+    """Every required listener missing an Accepted=True condition.
+
+    H1 must fail unless each of ``http``, ``https`` and ``tls-passthrough``
+    reports Accepted=True; a status of False or a missing listener are both
+    named here.
+    """
+    errors = []
+    for name in REQUIRED_LISTENERS:
+        accepted = any(
+            condition.get("listener") == name
+            and condition.get("type") == "Accepted"
+            and condition.get("status") == "True"
+            for condition in conditions
+        )
+        if not accepted:
+            errors.append(f"listener {name} not Accepted")
+    return errors
+
+
 def check_edge_image_digest(h: Harness) -> str | None:
     """``None`` when every Traefik pod image ID carries the pinned digest."""
     digest = pin_text(h.pins, "traefik.image_digest")
@@ -265,7 +286,9 @@ def drive(h: Harness, options: RunOptions, deps: Dependencies, run: RunState) ->
     certs = deps.certs()
     install_all(h, certs)
     run.setup_ok = True
-    run.gateway_evidence = describe_gateway_conditions(gateway_conditions(h))
+    conditions = gateway_conditions(h)
+    run.gateway_evidence = describe_gateway_conditions(conditions)
+    run.errors.extend(listener_errors(conditions))
     mismatch = check_edge_image_digest(h)
     if mismatch is not None:
         run.errors.append(mismatch)

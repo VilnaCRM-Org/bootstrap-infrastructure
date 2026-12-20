@@ -41,9 +41,12 @@ given run); this page does not claim any verified outcome.
 | H12 | no | TLS Secret rotation without restart; a malformed Secret: the listener reports ResolvedRefs=False and the Gateway condition reports the error; whether the previous certificate keeps serving is recorded (finding when it is dropped) | S16.6, S3.2 |
 | H13 | no | Backend NetworkPolicy admits only the `edge` namespace | S16.5 |
 
-The edge verdict looks only at the blocking criteria (H2, H3, H4, H5a, H6,
-H9) with the precedence `fail` > `inconclusive` > `pass`. Non-blocking
-results are recorded but never change the verdict. In particular:
+The edge verdict looks at the blocking criteria (H2, H3, H4, H5a, H6, H9)
+plus H1 (the harness itself), with the precedence `fail` > `inconclusive` >
+`pass`: `pass` needs every blocking criterion PASS *and* H1 PASS, so a missing
+or non-PASS H1 keeps the verdict from reading `pass` even when every blocking
+criterion passed. Every other non-blocking result is recorded but never
+changes the verdict. In particular:
 
 - H7a (downstream PROXY v2) is a client switch. Traefik has no strict PROXY
   mode, so a plain request from the trusted stand-in is expected to be
@@ -157,9 +160,10 @@ informational and **not a required check**. The job:
    kept for 30 days).
 
 The workflow has `permissions: contents: read`, a 45 minute timeout and
-SHA-pinned actions. It uses no secrets, no AWS variables and no OIDC role. As
-of this story no live run has produced that artifact yet; T7 is the CI story
-that runs the matrix against Traefik for the first time.
+SHA-pinned actions. It uses no secrets, no AWS variables and no OIDC role. A
+live run against Traefik (T7) now exists: CI run 50564475695 at commit
+8ec026c produced an accepted, passing report. The committed evidence for that
+run is under `specs/issue-623-edge-harness-traefik/evidence/`.
 
 ## Reading the report
 
@@ -172,7 +176,10 @@ that runs the matrix against Traefik for the first time.
 - `report.md` is the same content for people. Recreate it from a saved
   `report.json` with `make edge-spike-report`.
 - The process exit code shows whether the harness worked (`0` when H1 passed),
-  not the edge verdict. Read the verdict in the report or the last printed line.
+  not the edge verdict: a non-blocking criterion other than H1 can still fail
+  and leave the exit code 0. The edge verdict, in turn, can never read `pass`
+  when the harness itself failed (exit code non-zero), since H1 PASS is one of
+  its requirements. Read the verdict in the report or the last printed line.
 - While a report is being written, `report.json` and `report.md` are first
   written to temporary files, then a `report.incomplete` marker is created,
   then each temporary file replaces its final name, and only then is the
@@ -188,11 +195,12 @@ that runs the matrix against Traefik for the first time.
   that is deferred to S3.1 and S16.11.
 - Single node: proxy spread across nodes is not tested.
 - linux/amd64 only. SSE, rate limits, arm64 and conformance are S26.2.
-- Several manifests and Helm values are based on API and chart references
+- Several manifests and Helm values were based on API and chart references
   only; `specs/issue-623-edge-harness-traefik/research.md` lists every
-  unverified ([U]) item, such as the exact chart label set, whether a
-  ClusterIP Gateway still reports `Programmed=True`, and whether the alias
-  case is demonstrable against the `whoami` echo backend. Read results only
-  from the committed report under
-  `specs/issue-623-edge-harness-traefik/evidence/`; until that report exists
-  from a live run (T7), no outcome is verified.
+  item that was unverified ([U]) before the live run, such as the exact
+  chart label set, whether a ClusterIP Gateway still reports
+  `Programmed=True`, and whether the alias case is demonstrable against the
+  `whoami` echo backend. A live run (T7) now exists: read results from the
+  accepted, committed report under
+  `specs/issue-623-edge-harness-traefik/evidence/` (CI run 50564475695 at
+  commit 8ec026c, edge verdict `pass`).

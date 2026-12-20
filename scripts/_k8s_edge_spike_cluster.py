@@ -482,20 +482,32 @@ def deploy_base(h: Harness, tls_runtime: Mapping[str, str]) -> None:
     wait_rollout_phase(h, "website", "website", "Healthy")
 
 
+def _pinned_release(
+    h: Harness, items: list[dict[str, Any]], kind: str
+) -> dict[str, Any]:
+    """The selector match whose name is the pinned Traefik release.
+
+    The selector alone can match objects left over from another release
+    sharing the same chart labels; only the one named by ``traefik.release``
+    is the edge Gateway's own.
+    """
+    release = pin_text(h.pins, "traefik.release")
+    for item in items:
+        if item.get("metadata", {}).get("name") == release:
+            return item
+    raise WaitTimeout(f"no {kind} generated for gateway edge")
+
+
 def edge_service(h: Harness) -> dict[str, Any]:
     """The Service of the Traefik release serving the edge Gateway."""
     items = h.get_json("-n", EDGE_NAMESPACE, "svc", "-l", EDGE_SELECTOR)["items"]
-    if not items:
-        raise WaitTimeout("no Service generated for gateway edge")
-    return items[0]
+    return _pinned_release(h, items, "Service")
 
 
 def edge_deployment(h: Harness) -> dict[str, Any]:
     """The Traefik Deployment serving the edge Gateway."""
     items = h.get_json("-n", EDGE_NAMESPACE, "deployment", "-l", EDGE_SELECTOR)["items"]
-    if not items:
-        raise WaitTimeout("no Deployment generated for gateway edge")
-    return items[0]
+    return _pinned_release(h, items, "Deployment")
 
 
 def pod_ip(h: Harness, namespace: str, name: str) -> str:

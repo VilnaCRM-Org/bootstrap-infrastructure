@@ -23,6 +23,7 @@ from _k8s_edge_spike_verdicts import (  # noqa: E402
     NOT_TESTED,
     PASS,
     UNSUPPORTED,
+    CaseResult,
 )
 from edge_spike_fakes import (  # noqa: E402
     EDGE_IP,
@@ -518,6 +519,44 @@ def test_phase_apps_weights_keeps_canary_cases_when_abort_raises(h, sim, state):
     assert "interrupted: " in abort_line and "controller busy" in abort_line
 
 
+def test_canary_drive_interrupted_detects_only_the_interrupted_shape():
+    assert phases.canary_drive_interrupted([]) is False
+    assert phases.canary_drive_interrupted([CaseResult("x", PASS, "d")]) is False
+    stalled = CaseResult("x", INCONCLUSIVE, "no requests ran")
+    assert phases.canary_drive_interrupted([stalled]) is False
+    interrupted = CaseResult("x", INCONCLUSIVE, "interrupted: boom")
+    assert phases.canary_drive_interrupted([stalled, interrupted]) is True
+
+
+def test_phase_apps_weights_skips_abort_when_the_canary_drive_was_interrupted(
+    h, sim, state
+):
+    route = {"spec": {"rules": [{"backendRefs": [{"name": "apps-stable"}]}]}}
+    sim.overrides.append((has("httproute/apps"), ok(json.dumps(route))))
+    calls = {"n": 0}
+
+    def fail_second_rollout_read(argv, _input):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise RuntimeError("apiserver unreachable")
+        return ok(json.dumps({"status": {"phase": "Paused", "currentStepIndex": 1}}))
+
+    sim.overrides.append((has("get", "rollout/apps"), fail_second_rollout_read))
+
+    def abort_must_not_run(_argv, _input):
+        raise AssertionError(
+            "abort_case must not run after an interrupted canary drive"
+        )
+
+    sim.overrides.append(
+        (lambda argv: '{"status": {"abort": true}}' in argv, abort_must_not_run)
+    )
+    result = phases.phase_apps_weights(h, state)["H2"]
+    names = [line.split(":")[0] for line in result.evidence]
+    assert names == ["weight 25", "weight 50", "abort"]
+    assert "skipped: canary drive interrupted" in result.evidence[-1]
+
+
 def test_phase_apps_weights_reraises_run_interrupted_from_abort(h, sim, state):
     def interrupt(_argv, _input):
         raise RunInterrupted(signal.SIGINT)
@@ -754,7 +793,21 @@ def test_hostport_switch_without_host_ports_is_inconclusive(h, sim, state):
 
 def test_h9_with_a_wrong_service_type_is_inconclusive(h, sim, state):
     sim.overrides.append(
-        (has("svc"), ok(json.dumps({"items": [{"spec": {"clusterIP": EDGE_IP}}]})))
+        (
+            has("svc"),
+            ok(
+                json.dumps(
+                    {
+                        "items": [
+                            {
+                                "metadata": {"name": "traefik"},
+                                "spec": {"clusterIP": EDGE_IP},
+                            }
+                        ]
+                    }
+                )
+            ),
+        )
     )
     result = phases.phase_h9(h, state)
     assert result["H9"].status == INCONCLUSIVE

@@ -1,8 +1,10 @@
 """Edge-harness report: criteria table, verdict and JSON/Markdown output (H8).
 
-The edge verdict looks only at blocking criteria with the precedence
-``fail`` > ``inconclusive`` > ``pass``; a blocking criterion without a result
-is inconclusive. Non-blocking results never change the verdict.
+The edge verdict looks at the blocking criteria plus H1 (the harness itself),
+with the precedence ``fail`` > ``inconclusive`` > ``pass``: a blocking
+criterion without a result is inconclusive, and a missing or non-PASS H1
+keeps the verdict from reading ``pass`` even when every blocking criterion
+passed. Every other non-blocking result never changes the verdict.
 """
 
 from __future__ import annotations
@@ -80,7 +82,13 @@ def result_from_cases(cases: list[CaseResult]) -> CriterionResult:
 
 
 def edge_verdict(results: Mapping[str, CriterionResult]) -> str:
-    """Derived verdict over blocking criteria only."""
+    """Derived verdict over the blocking criteria plus H1 (the harness itself).
+
+    A failed harness must not read as a passing verdict: ``pass`` needs every
+    blocking criterion PASS *and* H1 PASS; a missing or non-PASS H1 falls
+    back to ``inconclusive`` rather than ``pass``, unless a blocking
+    criterion already failed outright.
+    """
     statuses = [
         results[c.id].status if c.id in results else INCONCLUSIVE
         for c in CRITERIA
@@ -88,7 +96,9 @@ def edge_verdict(results: Mapping[str, CriterionResult]) -> str:
     ]
     if FAIL in statuses:
         return "fail"
-    if all(status == PASS for status in statuses):
+    harness = results.get("H1")
+    blocking_passed = all(status == PASS for status in statuses)
+    if blocking_passed and harness is not None and harness.status == PASS:
         return "pass"
     return "inconclusive"
 
@@ -146,7 +156,7 @@ def render_markdown(document: Mapping[str, Any]) -> str:
     lines = [
         "# k3d edge harness report (S26.1)",
         "",
-        f"**Edge verdict: {document['edge_verdict']}** (blocking criteria only; "
+        f"**Edge verdict: {document['edge_verdict']}** (blocking criteria and H1; "
         "fail > inconclusive > pass)",
         "",
         "| ID | Blocking | Status | Evidence | Findings | Informs |",

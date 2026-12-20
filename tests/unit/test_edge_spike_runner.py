@@ -716,6 +716,49 @@ def test_exposure_helpers_read_svclb_and_pending_pods(tmp_path):
         cluster.edge_deployment(h)
 
 
+def test_edge_service_and_deployment_pick_the_pinned_release(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    other_svc = {
+        "metadata": {"name": "traefik-other"},
+        "spec": {"clusterIP": "9.9.9.9"},
+    }
+    pinned_svc = {"metadata": {"name": "traefik"}, "spec": {"clusterIP": "10.43.0.10"}}
+    sim.overrides.insert(
+        0,
+        (
+            has("svc", "-l", cluster.EDGE_SELECTOR),
+            ok(json.dumps({"items": [other_svc, pinned_svc]})),
+        ),
+    )
+    assert cluster.edge_service(h)["spec"]["clusterIP"] == "10.43.0.10"
+    other_deploy = {"metadata": {"name": "traefik-other"}, "spec": {"replicas": 9}}
+    pinned_deploy = {"metadata": {"name": "traefik"}, "spec": {"replicas": 2}}
+    sim.overrides.insert(
+        0,
+        (
+            has("deployment", "-l", cluster.EDGE_SELECTOR),
+            ok(json.dumps({"items": [other_deploy, pinned_deploy]})),
+        ),
+    )
+    assert cluster.edge_deployment(h)["spec"]["replicas"] == 2
+
+
+def test_edge_service_raises_when_no_selector_match_is_the_pinned_release(tmp_path):
+    sim = ClusterSim(shared_certs())
+    h = make_harness(FakeRunner(sim), tmp_path)
+    other_svc = {"metadata": {"name": "traefik-other"}, "spec": {}}
+    sim.overrides.insert(
+        0,
+        (
+            has("svc", "-l", cluster.EDGE_SELECTOR),
+            ok(json.dumps({"items": [other_svc]})),
+        ),
+    )
+    with pytest.raises(cluster.WaitTimeout, match="no Service"):
+        cluster.edge_service(h)
+
+
 def test_pod_ip_reads_status_pod_ip_and_fails_closed(tmp_path):
     sim = ClusterSim(shared_certs())
     h = make_harness(FakeRunner(sim), tmp_path)

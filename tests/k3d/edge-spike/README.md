@@ -180,29 +180,20 @@ A phase that errors marks its criteria `INCONCLUSIVE` and the run continues.
 A completeness check after every phase has run folds H4 to `INCONCLUSIVE`
 (with a `missing case: <name>` evidence line) if any of its five fixed cases
 never produced a result, including on an interrupted run. The edge verdict
-looks only at blocking criteria (H2, H3, H4, H5a, H6, H9), with the
-precedence `fail` > `inconclusive` > `pass`.
+looks at blocking criteria (H2, H3, H4, H5a, H6, H9) plus H1 (the harness
+itself), with the precedence `fail` > `inconclusive` > `pass`; a missing or
+non-PASS H1 keeps the verdict from reading `pass` even when every blocking
+criterion passed.
 
 ## Unverified behaviour (tune in the live run, T7)
 
 The following behaviour comes from the Traefik source, chart and API
 references only, read on 2026-12-18 and recorded in
-`specs/issue-623-edge-harness-traefik/research.md`. The live run is expected
-to confirm each item or change the manifests and values, and to record any
-change as a finding:
+`specs/issue-623-edge-harness-traefik/research.md`. The accepted live run
+(see "Confirmed by the live run (T7)" below) has since confirmed several of
+these items; what remains here is still read only from source and API
+references, not from a live cluster:
 
-- **Generated Service and Deployment labels**: `EDGE_SELECTOR`
-  (`app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik-edge`)
-  is inferred from the chart's helper templates, not yet confirmed with
-  `helm template` against a real cluster.
-- **Alias headers (H4 case 3)**: `aliasHeadersStrategy: delete` is expected
-  to remove `X_Real_IP` and `X_Forwarded_For` before the backend sees them.
-  This is demonstrable only if the `whoami` echo backend itself shows
-  underscore headers sent to it directly; the case 3 positive control checks
-  this and records "alias headers not demonstrable" when it cannot.
-  `forwardedHeaders.trustedIPs`/`ipAllowList` were considered for the main
-  contract and rejected: both are CIDR-only in a cluster where every pod
-  shares one pod CIDR, so neither can single out the `cloudflared` namespace.
 - **PROXY v2 (H7a)**: the probe sends a binary v2 header with busybox
   `(printf ...; sleep 3) | nc -w 5` from the curl image (stdin stays open so
   `nc` waits for the answer); the evidence keeps the first 200 bytes. Traefik
@@ -212,23 +203,6 @@ change as a finding:
 - **Upstream PROXY v2 (H7b)**: not available through the Gateway API path;
   recorded `N/A` unless the `serverstransports.traefik.io` CRD schema gains a
   `proxyProtocol`-like field, in which case it is `INCONCLUSIVE`.
-- **TLSRoute passthrough (H7c) on unknown SNI**: whether Traefik resets the
-  connection, refuses the handshake, or answers with a default certificate is
-  not verified; all three outcomes other than serving the backend's own
-  certificate are accepted (a non-backend certificate is a finding, not a
-  failure).
-- **Malformed Secret (H12)**: whether the `websecure` entryPoint then answers
-  with Traefik's own default certificate, and the timing of an event-driven
-  rotation without a restart, are not measured.
-- **Image ID form**: whether containerd reports the index digest or a
-  platform-specific digest for the `traefik` image is not observed ahead of
-  the live run.
-- **Gateway API plugin ConfigMap access**: the plugin's RBAC
-  (`70-rollouts-rbac.yaml`) grants only `httproutes` get/list/watch/update/
-  patch, matching the v0.18.0 plugin source (no ConfigMap reference under its
-  `pkg/`) and its documented RBAC. If the live run shows the plugin actually
-  needs ConfigMap access, that is a finding against this assumption, not a
-  confirmed fact yet.
 - The k3s NetworkPolicy controller may drop or reject blocked traffic. A
   timeout and a refused connection both count as blocked, and the report
   shows which one happened.
@@ -237,17 +211,59 @@ change as a finding:
   allocated node ports; not independently verified outside this harness.
 - A Host header with a port (`www.edge-spike.test:80`) is expected to match
   the route hostname.
-- A rolling restart of two Traefik replicas is expected to lose no requests
-  without extra lifecycle tuning; not measured.
 - Tuning knobs are in `versions.json` under `probe` (request counts,
   timeouts).
 
 ## Confirmed by the live run (T7)
 
-The first live run (CI run 50174516812 at commit 7c03ea8) surfaced two
-behaviours not covered above, and the harness now compensates for both
-instead of leaving them as flaky failures:
+Two earlier runs failed and led to fixes before the harness produced an
+accepted, passing report: CI run 50174516812 at commit 7c03ea8, and CI run
+50562168611 at commit e49e490. The accepted run is **CI run 50564475695 at
+commit 8ec026c** (edge verdict `pass`; see
+`specs/issue-623-edge-harness-traefik/evidence/`), and it confirmed the
+following items that were previously only inferred from source and API
+references:
 
+- **Generated Service and Deployment labels**: `EDGE_SELECTOR`
+  (`app.kubernetes.io/name=traefik,app.kubernetes.io/instance=traefik-edge`)
+  matched the chart's generated Service and Deployment; `edge_service` and
+  `edge_deployment` also pick the selector match named by the pinned
+  `traefik.release`, so a leftover object from another release sharing the
+  chart labels cannot be mistaken for the edge Gateway's own.
+- **Alias headers (H4 case 3)**: the direct control showed every alias
+  header the `whoami` echo backend was sent (`forged alias headers: PASS
+  (every alias header arrived in the direct control)`), so
+  `aliasHeadersStrategy: delete` is demonstrated, not just asserted.
+  `forwardedHeaders.trustedIPs`/`ipAllowList` were considered for the main
+  contract and rejected: both are CIDR-only in a cluster where every pod
+  shares one pod CIDR, so neither can single out the `cloudflared` namespace.
+- **TLSRoute passthrough (H7c) on unknown SNI**: Traefik answers with its own
+  default, non-backend certificate rather than resetting the connection or
+  refusing the handshake, recorded as a `FINDING`
+  (`unknown SNI answered with a non-backend certificate`), not a failure.
+- **Malformed Secret (H12)**: the `websecure` listener reports
+  `ResolvedRefs=False` and serves Traefik's own default certificate instead
+  of the previous one, recorded as a `FINDING`
+  (`listener drops invalid certificate; previous certificate not kept`), not
+  an event-driven rotation back onto the previous certificate.
+- **Image ID form**: containerd reports the pinned index digest itself as the
+  `traefik` image's imageID (`docker.io/library/traefik@sha256:...`, equal to
+  `traefik.image_digest`), not a platform-specific digest.
+- **Gateway API plugin ConfigMap access**: H2 and H6 both passed with the
+  HTTPRoute-only RBAC (`70-rollouts-rbac.yaml`); the plugin never needed
+  ConfigMap access.
+- **Rolling restart (H11)**: a rolling restart of two Traefik replicas lost 0
+  of 300 requests (`rolling restart: PASS (0 of 300 failed)`), with no extra
+  lifecycle tuning.
+
+Between them, the two failing runs surfaced three behaviours not covered
+above, and the harness now compensates for all of them instead of leaving
+them as flaky failures:
+
+- **Stale image digest (H1)**: the second failing run (CI run 50562168611 at
+  commit e49e490) read a Traefik pod `imageID` that did not yet carry the
+  pinned digest. `check_edge_image_digest` now fails H1 closed with the named
+  finding `image digest differs from pin` instead of passing silently.
 - **Data plane lag at the weight 100 step (H2, H6)**: the HTTPRoute object
   already read canary weight 100, but Traefik's data plane answered a couple
   of requests from stable before catching up (`weight 100: FAIL (v2=198 of

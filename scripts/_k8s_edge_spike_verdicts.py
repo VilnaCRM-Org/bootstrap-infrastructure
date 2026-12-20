@@ -214,16 +214,36 @@ def is_single_ip(value: str) -> bool:
     return True
 
 
+HEADER_VALUE_SPLIT = re.compile(r"[\s,;=\"\[\]]+")
+
+
+def value_tokens(value: str) -> list[str]:
+    """Split a header value the same way for a forged marker and an observed one."""
+    return [token for token in HEADER_VALUE_SPLIT.split(value) if token]
+
+
 def forged_markers(value: str) -> list[str]:
     """The IP addresses inside a forged header value (the value itself if none)."""
-    tokens = [token for token in re.split(r"[\s,;=\"\[\]]+", value) if token]
-    addresses = [token for token in tokens if is_single_ip(token)]
+    addresses = [token for token in value_tokens(value) if is_single_ip(token)]
     return addresses or [value]
 
 
 def normalize_header_name(name: str) -> str:
     """Case-insensitive header name with underscores treated as hyphens."""
     return name.lower().replace("_", "-")
+
+
+def marker_matches(marker: str, seen: str) -> bool:
+    """A marker leaked into an observed value.
+
+    An address marker must equal a whole token of the observed value split
+    the same way, so ``198.51.100.1`` never matches ``198.51.100.12``. A
+    marker that is not an address (the whole forged value, when it carries no
+    address) keeps a plain substring test.
+    """
+    if is_single_ip(marker):
+        return marker in value_tokens(seen)
+    return marker in seen
 
 
 def forged_leaks(forged: Sequence[tuple[str, str]], observed: Headers) -> list[str]:
@@ -239,7 +259,7 @@ def forged_leaks(forged: Sequence[tuple[str, str]], observed: Headers) -> list[s
         for header, values in observed.items()
         if normalize_header_name(header) in CLIENT_HEADERS
         for seen in values
-        if any(marker in seen for marker in markers)
+        if any(marker_matches(marker, seen) for marker in markers)
     )
 
 

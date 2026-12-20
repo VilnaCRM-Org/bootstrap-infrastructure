@@ -662,14 +662,29 @@ def abort_case(
     return replace(case, detail=f"{case.detail}; {settled}")
 
 
+def canary_drive_interrupted(cases: list[CaseResult]) -> bool:
+    """True when the canary drive stopped early on a non-signal error."""
+    return bool(cases) and (
+        cases[-1].status == INCONCLUSIVE and cases[-1].detail.startswith("interrupted:")
+    )
+
+
 def phase_apps_weights(h: Harness, state: PhaseState) -> dict[str, CriterionResult]:
     """H2 weights, full promotion and abort.
 
     The canary cases are kept even when the abort drive itself raises; an
     INCONCLUSIVE ``abort`` case records the interruption. ``RunInterrupted``
-    is still re-raised.
+    is still re-raised. When the canary drive itself ended early (its last
+    case is INCONCLUSIVE with an "interrupted:" detail), the Rollout's state
+    is unknown, so the abort drive never runs; the ``abort`` case instead
+    records that it was skipped.
     """
     cases = canary_cases(h, state, APPS_ROLLOUT, "v2", "v1")
+    if canary_drive_interrupted(cases):
+        cases.append(
+            CaseResult("abort", INCONCLUSIVE, "skipped: canary drive interrupted")
+        )
+        return _single("H2", cases)
     try:
         cases.append(abort_case(h, state, APPS_ROLLOUT, "v3", "v2"))
     except RunInterrupted:
