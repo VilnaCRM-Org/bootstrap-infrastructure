@@ -1,0 +1,20 @@
+# T21: the kafka project allows Job, ConfigMap and SealedSecret only.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-t21a
+  namespace: argocd
+spec:
+  project: probe-svc-test-kafka
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/tenancy/t21a
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kafka-test
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

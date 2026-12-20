@@ -1,0 +1,7 @@
+# T17: default-deny missing
+base: website
+patch:
+  - kind: NetworkPolicy
+    namespace: website-test
+    name: default-deny
+    op: delete

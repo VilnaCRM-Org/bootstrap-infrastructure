@@ -1,0 +1,11 @@
+# R8: two namespaces share the identity labels
+base: website
+patch:
+  - kind: Namespace
+    name: website-test
+    op: set
+    path:
+      - metadata
+      - labels
+      - vilna.io/env
+    value: prod

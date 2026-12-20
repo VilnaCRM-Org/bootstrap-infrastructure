@@ -1,0 +1,7 @@
+# T16: ingress-gateway-control missing
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway-test
+    name: ingress-gateway-control
+    op: delete

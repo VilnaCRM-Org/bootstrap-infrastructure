@@ -1,0 +1,21 @@
+# T15: an egress rule without to
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-kafka
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kafka
+        ports:
+          - protocol: TCP
+            port: 9093
+      - ports:
+          - protocol: TCP
+            port: 9093

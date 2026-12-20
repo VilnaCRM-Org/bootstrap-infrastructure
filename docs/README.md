@@ -272,6 +272,9 @@ Continuous integration runs automatically on every pull request. You can also va
 
 - [Platform versions](platform-versions.md) describes `platform/versions.yaml`,
   the pin rules and `make test-platform-versions`.
+- [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
+  namespace chart, egress classes and labels, the tenant AppProjects and
+  `make test-platform-tenancy`.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.

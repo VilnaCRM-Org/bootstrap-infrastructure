@@ -39,6 +39,7 @@ URN = "urn:pulumi:main::contabo-clusters::"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 BRANCH = "feature/contabo-up"
 FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
+IGNORED = [*FOUR, "region"]
 API_INSTANCE = {
     "instanceId": 100200300,
     "displayName": "vmi-bench",
@@ -372,7 +373,7 @@ def _step(name: str, op: str = "same", **extra: Any) -> dict[str, Any]:
             "type": INSTANCE_TYPE,
             "protect": True,
             "retainOnDelete": True,
-            "ignoreChanges": list(FOUR),
+            "ignoreChanges": list(IGNORED),
         },
     }
     step.update(extra)
@@ -388,7 +389,7 @@ GOOD_PREVIEW = {
                 "type": INSTANCE_TYPE,
                 "protect": True,
                 "retainOnDelete": True,
-                "ignoreChanges": list(FOUR),
+                "ignoreChanges": list(IGNORED),
                 "id": "100200300",
             },
         ),
@@ -1142,7 +1143,6 @@ def test_authorize_skips_non_commands() -> None:
         ("/pulumi", "a", "write", _pull(), "unsupported-command"),
         ("/pulumi prod preview", "a", "read", _pull(), "write-permission-required"),
         ("/pulumi prod preview", "a", "triage", _pull(), "write-permission-required"),
-        ("/pulumi prod up", "Kravalg", "admin", _pull(), "approver-cannot-request-up"),
         (
             "/pulumi test up",
             "a",
@@ -1200,12 +1200,11 @@ def test_authorize_rejects(
     assert decision == stack.Decision(skip=False, authorized=False, reason=reason)
 
 
-def test_approver_may_request_previews() -> None:
-    """The sole approver may preview but never request up."""
-    decision = stack.authorize(
-        "/pulumi prod preview", "Kravalg", "admin", _pull(), "org/repo"
-    )
-    assert decision.authorized
+def test_approver_may_request_previews_and_up() -> None:
+    """The environment approver may request both preview and up."""
+    for body in ("/pulumi prod preview", "/pulumi prod up"):
+        decision = stack.authorize(body, "Kravalg", "admin", _pull(), "org/repo")
+        assert decision.authorized
 
 
 def test_decision_output_lines() -> None:
@@ -1586,7 +1585,7 @@ RAW_PREVIEW = {
                 "type": INSTANCE_TYPE,
                 "protect": True,
                 "retainOnDelete": True,
-                "ignoreChanges": list(FOUR),
+                "ignoreChanges": list(IGNORED),
                 "inputs": {
                     "displayName": "vmi-two",
                     "userData": "#cloud-config secret",

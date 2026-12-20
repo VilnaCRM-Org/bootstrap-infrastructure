@@ -1,0 +1,14 @@
+# a NetworkPolicy without an explicit namespace
+base: website
+patch:
+  - op: add
+    value:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: extra
+      spec:
+        podSelector: {}
+        policyTypes:
+          - Ingress
+          - Egress

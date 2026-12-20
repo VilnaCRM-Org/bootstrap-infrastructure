@@ -1,0 +1,7 @@
+# the LimitRange is missing
+base: website
+patch:
+  - kind: LimitRange
+    namespace: website
+    name: tenancy
+    op: delete

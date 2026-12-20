@@ -18,7 +18,36 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      platform: ${{ steps.detect.outputs.platform }}
+      bats: ${{ steps.detect.outputs.bats }}
+      docker: ${{ steps.detect.outputs.docker }}
+      yaml: ${{ steps.detect.outputs.yaml }}
+      evidence: ${{ steps.detect.outputs.evidence }}
+      service_publish: ${{ steps.detect.outputs.service_publish }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci_changes.py
+
   structural:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
     name: Structural
     runs-on: ubuntu-latest
     timeout-minutes: 15

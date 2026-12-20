@@ -1,0 +1,27 @@
+# Project of the tenancy Applications (ApplicationSet tenancy). It writes only
+# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota and LimitRange, and
+# only in the namespaces of catalog tenants (platform/tenancy/tenants).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform-tenancy
+  namespace: argocd
+spec:
+  description: Tenancy objects of catalog tenants (platform/tenancy)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: website
+    - server: https://kubernetes.default.svc
+      namespace: website-test
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: ''
+      kind: ResourceQuota
+    - group: ''
+      kind: LimitRange

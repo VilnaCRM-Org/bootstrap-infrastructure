@@ -222,7 +222,11 @@ def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
-    assert runs[1:] == ["make start", "make test-platform-tree"]
+    assert runs[1:] == [
+        "make start",
+        "make test-platform-tree",
+        "make test-platform-tenancy",
+    ]
 
 
 def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
@@ -237,14 +241,20 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     install = next(s for s in steps(job) if "ARG UV_SHA256_AMD64" in s.get("run", ""))
     assert "sha256sum -c -" in install["run"]
     assert "--proto '=https'" in install["run"]
-    upload = next(
+    uploads = [
         s
         for s in steps(job)
         if s.get("uses", "").startswith("actions/upload-artifact@")
-    )
+    ]
+    upload, evidence = uploads
     assert upload["if"] == "failure()"
     assert upload["with"]["path"] == ".artifacts/platform-tree/"
     assert upload["with"]["retention-days"] == 7
+    assert evidence["if"] == "always()"
+    assert evidence["uses"] == upload["uses"]
+    assert evidence["with"]["path"] == ".artifacts/platform-tree/**/netpol.txt"
+    assert evidence["with"]["name"] == "platform-tenancy-netpol-${{ matrix.cluster }}"
+    assert evidence["with"]["retention-days"] == 7
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
@@ -260,8 +270,13 @@ def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
 
 def test_fr11_platform_tree_targets_are_phony_and_documented() -> None:
     text = MAKEFILE.read_text(encoding="utf-8")
-    assert ".PHONY: test-platform-tree test-platform-cluster\n" in text
-    for target in ("test-platform-tree", "test-platform-cluster"):
+    phony = ".PHONY: test-platform-tree test-platform-tenancy test-platform-cluster\n"
+    assert phony in text
+    for target in (
+        "test-platform-tree",
+        "test-platform-tenancy",
+        "test-platform-cluster",
+    ):
         assert re.search(rf"^{target}: ## \S", text, re.MULTILINE)
         assert len(re.findall(rf"^{target}:", text, re.MULTILINE)) == 1
     assert re.search(r"^CLUSTER \?= k3d$", text, re.MULTILINE)
@@ -270,9 +285,30 @@ def test_fr11_platform_tree_targets_are_phony_and_documented() -> None:
 def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     block = makefile_block("test-platform-tree")
     assert "uv run python ./scripts/platform_tree.py check" in block
-    assert "uv run pytest -q $(PLATFORM_TREE_TESTS)" in block
-    assert "--include='scripts/platform_tree.py' --fail-under=100" in block
+    assert "uv run pytest -q -rs $(PLATFORM_TREE_TESTS)" in block
+    assert "scripts/platform_tenancy.py" in block
+    include = "--include='scripts/platform_tree.py,scripts/platform_tenancy.py'"
+    assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3
+    text = MAKEFILE.read_text(encoding="utf-8")
+    tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
+    assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
+
+
+def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
+    block = makefile_block("test-platform-tenancy")
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 3
+    assert "scripts/platform_versions.py install-tools" in block
+    install = (
+        "--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm"
+    )
+    assert install in block
+    assert block.count("platform_tenancy.py check") == 2
+    helm = "--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
+    assert all(helm in item for item in block.split("platform_tenancy.py check")[1:])
+    assert block.count("--catalog-extra tests/fixtures/platform/tenancy/tenants") == 1
+    assert "http" not in block and "AWS" not in block
 
 
 def test_fr11_cluster_target_runs_e2e_on_the_host() -> None:
@@ -316,8 +352,14 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
 
 def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() -> None:
     jobs = load_library_workflow()["jobs"]
-    assert list(jobs) == ["lint-and-test"]
+    assert list(jobs) == ["changes", "lint-and-test"]
+    assert jobs["changes"]["name"] == "Detect changes"
     job = jobs["lint-and-test"]
+    assert job["needs"] == "changes"
+    assert job["if"] == (
+        "${{ !cancelled() && (needs.changes.result != 'success' "
+        "|| needs.changes.outputs.platform == 'true') }}"
+    )
     assert job["name"] == "Lint and test library chart"
     assert job["runs-on"] == "ubuntu-latest"
     assert job["timeout-minutes"] == 20

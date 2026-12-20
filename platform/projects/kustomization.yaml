@@ -3,3 +3,6 @@ kind: Kustomization
 resources:
   - platform-root.yaml
   - addon-argocd.yaml
+  - platform-tenancy.yaml
+  - website.yaml
+  - website-test.yaml

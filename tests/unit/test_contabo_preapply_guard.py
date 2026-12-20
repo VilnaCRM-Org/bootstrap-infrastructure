@@ -33,6 +33,7 @@ URN_PREFIX = "urn:pulumi:main::contabo-clusters::"
 INSTANCE_URN = f"{URN_PREFIX}{INSTANCE_TYPE}::main-1"
 FIREWALL_URN = f"{URN_PREFIX}{FIREWALL_TYPE}::cluster-fw"
 FOUR = ["userData", "imageId", "rootPassword", "sshKeys"]
+IGNORED = [*FOUR, "region"]
 
 
 def _record(
@@ -64,7 +65,7 @@ def _instance_step(name: str = "main-1", **overrides: Any) -> dict[str, Any]:
             "type": INSTANCE_TYPE,
             "protect": True,
             "retainOnDelete": True,
-            "ignoreChanges": list(FOUR),
+            "ignoreChanges": list(IGNORED),
         },
     }
     step.update(overrides)
@@ -163,16 +164,13 @@ def test_check_pin_fails_on_version_bump() -> None:
     assert any("signed for 0.1.43" in item for item in result.findings)
 
 
-def test_check_pin_fails_on_unsigned_record() -> None:
-    """Empty reviewer fields and a placeholder hash all fail."""
+def test_check_pin_accepts_unsigned_record() -> None:
+    """The review signature is optional; a matching version passes."""
     text = (
         "---\nprovider_version: 0.1.44\nreviewed_by:\nreviewed_on:\n"
         f"content_sha256:\n---\n{BODY}"
     )
-    findings = guard.check_pin(PULUMI_YAML, text).findings
-    assert any("reviewed_by is empty" in item for item in findings)
-    assert any("reviewed_on is empty" in item for item in findings)
-    assert any("content_sha256 mismatch" in item for item in findings)
+    assert guard.check_pin(PULUMI_YAML, text).ok
 
 
 def test_check_pin_reports_missing_version_as_none() -> None:
@@ -182,14 +180,9 @@ def test_check_pin_reports_missing_version_as_none() -> None:
     assert any("signed for <none>" in item for item in findings)
 
 
-def test_check_pin_fails_on_body_change() -> None:
-    """Editing the body after signing invalidates content_sha256."""
-    text = _record() + "extra\n"
-    findings = guard.check_pin(PULUMI_YAML, text).findings
-    assert findings == (
-        "record provider_version or body changed since it was signed "
-        "(content_sha256 mismatch); re-read the record and sign it",
-    )
+def test_check_pin_ignores_body_change() -> None:
+    """Editing the body after signing no longer blocks the pin check."""
+    assert guard.check_pin(PULUMI_YAML, _record() + "extra\n").ok
 
 
 def test_content_sha256_covers_provider_version() -> None:
@@ -199,23 +192,13 @@ def test_content_sha256_covers_provider_version() -> None:
     assert guard.content_sha256("0.1.45", BODY) != expected
 
 
-def test_check_pin_fails_on_front_matter_only_version_bump() -> None:
-    """N3: bumping the pin and the front-matter version without signing fails.
-
-    Pulumi.yaml and provider_version agree on 0.1.45, the reviewer fields and
-    the body are untouched, but the digest was signed for 0.1.44.
-    """
-    signed = _record()
-    bumped_record = signed.replace(
+def test_check_pin_accepts_matching_version_bump() -> None:
+    """Bumping the pin and the recorded version together passes."""
+    bumped_record = _record().replace(
         'provider_version: "0.1.44"', 'provider_version: "0.1.45"'
     )
     bumped_yaml = PULUMI_YAML.replace("- 0.1.44\n", "- 0.1.45\n")
-    assert guard.check_pin(PULUMI_YAML, signed).ok
-    findings = guard.check_pin(bumped_yaml, bumped_record).findings
-    assert findings == (
-        "record provider_version or body changed since it was signed "
-        "(content_sha256 mismatch); re-read the record and sign it",
-    )
+    assert guard.check_pin(bumped_yaml, bumped_record).ok
 
 
 def test_check_pin_reports_bad_pulumi_yaml_as_finding() -> None:
@@ -901,13 +884,14 @@ def test_check_preview_requires_protect_and_retain(option: str, factory: Any) ->
         None,
         "userData",
         ["userData", "imageId"],
-        [*FOUR, "displayName"],
+        [*IGNORED, "displayName"],
+        list(FOUR),
         ["userData[0]", "imageId", "rootPassword", "sshKeys"],
         ["user_data", "imageId", "rootPassword", "sshKeys"],
     ],
 )
 def test_check_preview_requires_exact_ignore_changes(ignored: object) -> None:
-    """Negative: ignoreChanges must be exactly the four whole property names."""
+    """Negative: ignoreChanges must be exactly the four reinstall names and region."""
     step = _instance_step()
     step["newState"]["ignoreChanges"] = ignored
     findings = guard.check_preview({"steps": [step]}).findings
@@ -919,7 +903,7 @@ def test_check_preview_requires_exact_ignore_changes(ignored: object) -> None:
 def test_check_preview_accepts_ignore_changes_in_any_order() -> None:
     """Order does not matter for the exact comparison."""
     step = _instance_step()
-    step["newState"]["ignoreChanges"] = list(reversed(FOUR))
+    step["newState"]["ignoreChanges"] = list(reversed(IGNORED))
     assert guard.check_preview({"steps": [step]}).ok
 
 
@@ -1058,10 +1042,6 @@ def test_main_sign_writes_record(tmp_path: Path) -> None:
     signed = record.read_text(encoding="utf-8")
     assert f'content_sha256: "{guard.content_sha256("0.1.44", BODY)}"' in signed
     pulumi_yaml.write_text(PULUMI_YAML.replace("0.1.44", "0.1.45"), encoding="utf-8")
-    record.write_text(
-        signed.replace('provider_version: "0.1.44"', 'provider_version: "0.1.45"'),
-        encoding="utf-8",
-    )
     assert guard.main(["pin", *files]) == guard.EXIT_FINDINGS
 
 

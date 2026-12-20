@@ -1,0 +1,12 @@
+{{- $t := .Values.tenant }}
+{{- range $env := list "prod" "test" }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+  labels:
+    {{- include "vilna-tenancy.nsLabels" (dict "tenant" $t "env" $env) | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+{{- end }}

@@ -1,0 +1,19 @@
+# ingress-gateway-control without the class label
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway
+    name: ingress-gateway-control
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                vilna.io/tier: service
+                vilna.io/env: prod
+        ports:
+          - protocol: TCP
+            port: 8081

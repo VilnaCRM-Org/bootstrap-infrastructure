@@ -5,11 +5,11 @@
 # Never add `secure:` values here.
 config:
   contabo-clusters:region: UK
-  contabo-clusters:productId: REPLACE_WITH_CLOUD_VPS_8_NVME_PRODUCT_ID
+  contabo-clusters:productId: V167
   contabo-clusters:firewallSourceIpv4:
     - 212.90.121.155/32
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
-      # never created: `discover` supplies the id; the placeholder blocks `up`.
-      importId: REPLACE_WITH_UK_REHEARSAL_INSTANCE_ID
+      # never created; the id comes from `discover`.
+      importId: "203859965"

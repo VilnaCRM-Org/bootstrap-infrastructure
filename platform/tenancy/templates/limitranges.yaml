@@ -1,0 +1,21 @@
+{{- $t := .Values.tenant }}
+{{- range $env := list "prod" "test" }}
+{{- $ns := include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+{{- $s := index (index $.Values.sizes $t.size) $env }}
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: tenancy
+  namespace: {{ $ns }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: {{ $s.defaultCpu | quote }}
+        memory: {{ $s.defaultMemory | quote }}
+      default:
+        memory: {{ $s.defaultMemoryLimit | quote }}
+      max:
+        memory: {{ $s.maxMemory | quote }}
+{{- end }}

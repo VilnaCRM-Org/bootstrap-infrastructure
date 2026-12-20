@@ -1,0 +1,27 @@
+# T33: a service project may not relabel its namespace through managedNamespaceMetadata.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-t33
+  namespace: argocd
+spec:
+  project: probe-svc-test
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/tenancy/t33
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: probe-svc-test
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/audit: privileged
+        pod-security.kubernetes.io/warn: privileged

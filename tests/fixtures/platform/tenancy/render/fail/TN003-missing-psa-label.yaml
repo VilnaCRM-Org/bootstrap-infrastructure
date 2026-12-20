@@ -1,0 +1,10 @@
+# T17: PSA enforce label missing
+base: website
+patch:
+  - kind: Namespace
+    name: website-test
+    op: delete
+    path:
+      - metadata
+      - labels
+      - pod-security.kubernetes.io/enforce

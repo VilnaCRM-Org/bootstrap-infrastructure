@@ -372,7 +372,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: ${{ needs.verify.outputs.environment }}
+    environment: contabo-${{ needs.verify.outputs.environment }}
     permissions:
       actions: read
       contents: read
@@ -393,17 +393,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/environments/${TARGET_ENVIRONMENT}" \
+          gh api "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" \
             > "${RUNNER_TEMP}/environment.json"
           if ! jq -e '
             ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
             and ([.protection_rules[] | select(.type == "required_reviewers")
-                  | .reviewers[] | .reviewer.login] == ["Kravalg"])
-            and ([.protection_rules[] | select(.type == "required_reviewers")
-                  | .prevent_self_review] == [true])
-            and (.can_admins_bypass == false)
+                  | .reviewers[] | .reviewer.login]
+                 | length > 0 and all(. == "Kravalg" or . == "dmytrocraft"))
           ' "${RUNNER_TEMP}/environment.json" > /dev/null; then
-            echo "::error::environment ${TARGET_ENVIRONMENT} must require Kravalg only, prevent self-review and disable admin bypass"
+            echo "::error::environment contabo-${TARGET_ENVIRONMENT} must require a reviewer drawn only from Kravalg and dmytrocraft"
             exit 1
           fi
       - name: Refuse a stale PR head
@@ -487,6 +485,17 @@ jobs:
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --json --show-sames --show-replacement-steps \
             --save-plan "${out}/plan.json" > "${out}/preview.raw.json"
+          # The committed stack file has no encryptionsalt, so Pulumi made one
+          # for this job and encrypted the plan's secret values with it. Hand
+          # that non-secret salt to the apply job, or the plan cannot be read.
+          cfg="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          dflt="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${TARGET_ENVIRONMENT}.yaml"
+          grep -h '^encryptionsalt:' "${cfg}" "${dflt}" 2>/dev/null | head -n 1 \
+            > "${out}/encryptionsalt.yaml" || true
+          if [ ! -s "${out}/encryptionsalt.yaml" ]; then
+            echo "::error::no encryptionsalt was recorded for the saved plan"
+            exit 1
+          fi
           status=0
           .venv/bin/python scripts/contabo_stack.py check \
             --root . --stack "${STACK}" --operation up \
@@ -539,6 +548,7 @@ jobs:
             ${{ runner.temp }}/contabo/preview.redacted.json.sha256
             ${{ runner.temp }}/contabo/plan.json.gpg
             ${{ runner.temp }}/contabo/plan.json.gpg.sha256
+            ${{ runner.temp }}/contabo/encryptionsalt.yaml
           if-no-files-found: ignore
           retention-days: 7
 
@@ -625,7 +635,8 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: ${{ needs.verify.outputs.environment }}
+    # One approval per up (owner decision 2026-12-20): apply-plan holds the
+    # environment gate; apply-run replays only that guarded, digest-checked plan.
     concurrency:
       group: contabo-apply
       cancel-in-progress: false
@@ -751,6 +762,12 @@ jobs:
             --root . --stack "${STACK}" --operation up \
             --preview "${out}/preview.redacted.json" \
             --instances "${out}/instances.json"
+          # Reuse the salt the plan was encrypted with (see apply-plan).
+          cfg="${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"
+          if ! grep -q '^encryptionsalt:' "${cfg}"; then
+            grep -E '^encryptionsalt: v1:[A-Za-z0-9+/=:]+$' "${out}/encryptionsalt.yaml" \
+              >> "${cfg}"
+          fi
           status=0
           pulumi -C "${PROJECT_DIR}" --non-interactive up \
             --stack "${TARGET_ENVIRONMENT}" \

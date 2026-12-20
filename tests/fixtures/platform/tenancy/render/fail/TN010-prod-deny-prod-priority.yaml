@@ -1,0 +1,19 @@
+# a prod namespace carries deny-prod-priority
+base: website
+patch:
+  - op: add
+    value:
+      apiVersion: v1
+      kind: ResourceQuota
+      metadata:
+        name: deny-prod-priority
+        namespace: website
+      spec:
+        hard:
+          pods: '0'
+        scopeSelector:
+          matchExpressions:
+            - scopeName: PriorityClass
+              operator: In
+              values:
+                - vilna-prod

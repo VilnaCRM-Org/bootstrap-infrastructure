@@ -1,0 +1,11 @@
+# T17: services.nodeports missing
+base: website
+patch:
+  - kind: ResourceQuota
+    namespace: website
+    name: tenancy
+    op: delete
+    path:
+      - spec
+      - hard
+      - services.nodeports

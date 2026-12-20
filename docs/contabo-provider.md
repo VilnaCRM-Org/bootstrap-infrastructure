@@ -36,15 +36,13 @@ reinstall, order or create function.
 
 ## Signature status
 
-The committed record is **unsigned**: `reviewed_by`, `reviewed_on` and
-`content_sha256` stay empty until @Kravalg, or a reviewer @Kravalg names,
-runs `contabo_preapply_guard.py sign` after reading it. Until then the `pin`
-guard fails and blocks every `up`, by design. Nobody else signs it, and no
-automation signs it. The guard checks the reviewer name, date and content
-hash that the record supplies. It does not authenticate who wrote them, so a
-pull request author can enter another person's name. The record is therefore
-not proof that the named person reviewed it; CODEOWNERS review at merge and the
-environment approval for `up` are the controls that involve a second person.
+The review signature (`reviewed_by`, `reviewed_on`, `content_sha256`) is
+optional (owner decision 2026-12-20). The `pin` guard only requires that
+`provider_version` in this file's front matter equals the exact pin in
+`Pulumi.yaml`. `contabo_preapply_guard.py sign` still records a review when
+someone wants one. CODEOWNERS review at merge is the control that involves a
+second person. The environment approval for `up` is a human approval, but it
+can come from the person who posted `up`.
 
 ## Pin and bump procedure
 
@@ -112,7 +110,7 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 | P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` rejects a missing or empty `src_cidr`, empty or invalid networks and `0.0.0.0/0` or `::/0` (no override exists), in the object and the block-list shape, on the committed stack config and on the preview JSON. `__main__.py` refuses an empty `firewallSourceIpv4`. |
 | P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch, matching each node by durable instance id: the committed `importId`, else the `oldState.id` of its `same`, `update` or `refresh` Instance step in the preview, else its display name (a node not yet in state). For `up`, a node Pulumi already manages must resolve to a live server: a state id the Contabo API does not list, or a `same`, `update` or `refresh` step with no `oldState.id`, is refused, and so is a node with no live server, no state id and no `create` step in the preview, so the product check is never silently skipped. `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
-| P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties. `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
+| P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
 | P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any Instance `create` while any live instance id is neither declared as an `importId` in a committed stack file nor already tracked in Pulumi state (the `oldState.id` of a `same`, `update` or `refresh` Instance step in the preview), naming the unaccounted id(s); and refuses any Instance `create` when the live account inventory plus the Instance creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
 
 ## Wrapper-script fallback (decision, not code)
@@ -187,9 +185,9 @@ the owner on a monthly term. No second server is ordered for either.
    record its id as `importId` as well so that recovery after a state loss
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
-   a maintainer other than @Kravalg. @Kravalg then approves the environment
-   twice, once for `apply-plan` (re-preview and saved plan) and once for
-   `apply-run` (the apply itself); see "Workflow and availability".
+   any maintainer with write permission. A required reviewer then approves the
+   environment once, for `apply-plan`; `apply-run` follows without a second
+   approval. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
    preview still runs: `__main__.py` omits a node whose `importId` is still a
    placeholder, with a warning, so the preview shows no `create` for it.
@@ -227,8 +225,8 @@ on every `pulumi preview` and `pulumi up`.
 ## Workflow and availability
 
 - Commands: `/pulumi test preview|up` uses the `rehearsal` stack and the
-  `test` environment. `/pulumi prod preview|up` uses the `main` stack and the
-  `prod` environment. This mapping is open question OQ-3.
+  `contabo-test` environment. `/pulumi prod preview|up` uses the `main` stack
+  and the `contabo-prod` environment. This mapping is open question OQ-3.
 - Two workflows split intake from execution (fix-brief-4, a CodeQL
   redesign): `.github/workflows/contabo-pr-commands.yml` (intake,
   `issue_comment`) never checks out a pull request's own head and never
@@ -237,7 +235,7 @@ on every `pulumi preview` and `pulumi up`.
   Pulumi program.
 - Intake accepts only comments on open, unmerged pull requests whose head
   repository is this repository, from commenters with `write`, `maintain` or
-  `admin` permission. `up` must come from a maintainer other than @Kravalg.
+  `admin` permission. Any of them, including the approver, may request `up`.
   It pins the exact head SHA, validates the head branch name with a strict
   regex (`contabo_stack.HEAD_BRANCH`, both in tested Python and again in the
   dispatch step's shell, from an env var only) and dispatches
@@ -268,10 +266,11 @@ on every `pulumi preview` and `pulumi up`.
   the plan in clear. The credential-free analysis jobs (`preview-check`,
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
-- `up` needs **two environment approvals** from @Kravalg per request: one
-  for `apply-plan` and one for `apply-run`. `apply-plan`, before any secret,
-  checks the environment (required reviewer @Kravalg only,
-  `prevent_self_review` true, admin bypass off) and that the PR is still open
+- `up` needs **one environment approval** from a required reviewer per
+  request, on `apply-plan` (owner decision 2026-12-20). `apply-run` has no
+  environment and replays only the plan that `apply-guard` digest-checked. `apply-plan`, before any secret,
+  checks the environment (at least one required reviewer, drawn only
+  from @Kravalg and @dmytrocraft) and that the PR is still open
   at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
   re-preview summary and digest to the PR before the second approval is
   requested, so the approver sees what will be applied. `apply-guard`
@@ -279,21 +278,16 @@ on every `pulumi preview` and `pulumi up`.
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
   plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
   Apply concurrency never cancels a run in progress.
-- The `test` and `prod` GitHub Environments currently use a custom
-  deployment branch policy that allows only `main`. Because
-  `contabo-pulumi.yml` runs on the PR's own branch (it is dispatched with
-  `--ref`), a run dispatched on a PR branch cannot enter either environment
-  as currently configured, so `apply-plan`/`apply-run` fail closed at the
-  environment gate. The owner must add a branch pattern admitting PR
-  branches (or otherwise widen the policy) to the `test` and `prod`
-  environments before any `up` can succeed on a PR branch. This is a
-  separate, operator-owned GitHub Environment setting; no code change
-  enables it. Widening `test` and `prod` also lets an approved job on a PR
-  branch obtain any identity that trusts the subject
-  `repo:<repo>:environment:test|prod` (for example a leftover AWS OIDC
-  role). Before widening, confirm that no such trust exists, or use dedicated
-  `contabo-test` and `contabo-prod` environments instead (a workflow change
-  plus new environment settings).
+- `apply-plan` uses the dedicated `contabo-test` and
+  `contabo-prod` GitHub Environments, never the shared `test` and `prod`
+  ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
+  runs on the PR's own branch (it is dispatched with `--ref`). The
+  dedicated environments admit PR branches without widening the shared
+  ones, so no identity that trusts `repo:<repo>:environment:test|prod`
+  becomes reachable from a PR branch. Each dedicated environment must
+  require a reviewer drawn only from @Kravalg and @dmytrocraft (owner
+  decision 2026-12-20: self-review and admin bypass are not enforced, so
+  one person can post and approve an `up`); `apply-plan` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.

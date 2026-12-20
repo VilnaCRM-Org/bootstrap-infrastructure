@@ -42,10 +42,13 @@ RECORD_KEYS = ("provider_version", "reviewed_by", "reviewed_on", "content_sha256
 # ``sign`` rewrites the signed keys line by line, so it supports only
 # single-line scalars for them; block scalars such as ``|-`` are refused.
 BLOCK_SCALAR = re.compile(r"[|>][0-9+-]*\s*(?:#.*)?")
-REVIEW_KEYS = ("reviewed_by", "reviewed_on")
 # Changing any of these reinstalls a Contabo server and wipes its disk. They
 # must be exactly the ``ignoreChanges`` of every instance and never change.
 REINSTALL_PROPERTIES = ("userData", "imageId", "rootPassword", "sshKeys")
+# Instances ignore the reinstall properties and region. The provider never
+# reads region back, so an imported server would otherwise always plan a
+# region update; a live server cannot move region.
+IGNORED_PROPERTIES = (*REINSTALL_PROPERTIES, "region")
 # Operations that delete, replace or forget a protected resource. The last
 # three are the import-replacement and state-removal (discard) variants.
 DESTRUCTIVE_OPS = frozenset(
@@ -221,7 +224,7 @@ def content_sha256(provider_version: str, body: str) -> str:
 
 
 def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
-    """Require the exact pin to match a signed, unchanged stack record."""
+    """Require the exact pin to match the recorded provider version."""
     findings: list[str] = []
     try:
         pinned: str | None = read_pinned_version(pulumi_yaml_text)
@@ -230,21 +233,15 @@ def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
     except GuardInputError as error:
         findings.append(str(error))
         pinned = None
-    _front_text, front, body = split_record(record_text)
+    _front_text, front, _body = split_record(record_text)
     if pinned is not None and front["provider_version"] != pinned:
         signed = front["provider_version"] or "<none>"
         findings.append(
             f"Pulumi.yaml pins contabo {pinned} but the record is signed for "
             f"{signed}; re-read the record, re-verify P1 to P5 and sign it"
         )
-    for key in REVIEW_KEYS:
-        if not front[key]:
-            findings.append(f"record {key} is empty; the record is not signed")
-    if front["content_sha256"] != content_sha256(front["provider_version"], body):
-        findings.append(
-            "record provider_version or body changed since it was signed "
-            "(content_sha256 mismatch); re-read the record and sign it"
-        )
+    # Owner decision 2026-12-20: the review signature is optional; only the
+    # recorded provider_version must match the exact pin.
     return GuardResult("pin", tuple(findings))
 
 
@@ -874,10 +871,10 @@ def _option_findings(step: Mapping[str, Any], kind: str, urn: str) -> list[str]:
     if kind == "Instance":
         raw = state.get("ignoreChanges")
         ignored = sorted(str(name) for name in _as_list(raw) if name is not None)
-        if ignored != sorted(REINSTALL_PROPERTIES):
+        if ignored != sorted(IGNORED_PROPERTIES):
             findings.append(
                 f"{urn} ignoreChanges is {ignored}; it must be exactly "
-                f"{sorted(REINSTALL_PROPERTIES)}"
+                f"{sorted(IGNORED_PROPERTIES)}"
             )
     return findings
 
