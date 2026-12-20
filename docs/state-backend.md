@@ -46,16 +46,16 @@ in CI.** Follow the sections in order; each command is complete as written.
    ```
 
    `gh auth status` must list `admin:org` among the token scopes.
-5. Repository id. Look up the numeric id and set it in
+5. Repository id. The committed value in
    `pulumi/state-backend/Pulumi.state.yaml` (`contabo-state-backend:repositoryId`)
-   through a reviewed PR:
+   is the numeric id of this repository. Confirm it before the first apply:
 
    ```bash
    gh api repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id
    ```
 
-   While the placeholder is committed, `make state-backend-preview` warns and
-   `make state-backend-up` refuses.
+   A placeholder value would make `make state-backend-preview` warn and
+   `make state-backend-up` refuse.
 6. Provider pins. `pulumi/state-backend/requirements.txt` pins
    `pulumi-cloudflare==6.15.0`, `pulumi-github==6.13.1` and
    `pulumi-random==4.19.2`, verified on 2026-12-18 to install together with

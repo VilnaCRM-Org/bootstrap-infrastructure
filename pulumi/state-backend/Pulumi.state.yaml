@@ -3,12 +3,12 @@
 # github:owner makes the pulumi-github provider manage organization secrets
 # and variables of VilnaCRM-Org. repositoryId is the numeric GitHub id of
 # VilnaCRM-Org/bootstrap-infrastructure (`gh api
-# repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id`); while it is the
-# placeholder below, a preview warns and `up` raises.
+# repos/VilnaCRM-Org/bootstrap-infrastructure --jq .id`). A placeholder value
+# makes a preview warn and `up` raise.
 # `make state-backend-init` (`pulumi stack init --secrets-provider
 # passphrase`) adds an `encryptionsalt:` line here; the salt is not secret,
 # commit it. Never add a `secure:` value: this stack has no committed secret.
 config:
   github:owner: VilnaCRM-Org
   contabo-state-backend:accountId: fb15399f7f93bedd6ccff4e5b0f27f43
-  contabo-state-backend:repositoryId: REPLACE_WITH_BOOTSTRAP_INFRASTRUCTURE_REPOSITORY_ID
+  contabo-state-backend:repositoryId: "1098568429"
