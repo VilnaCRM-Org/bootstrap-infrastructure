@@ -183,8 +183,12 @@ The run:
    (`platform_versions.py install-tools --only ...`).
 2. Creates a cluster named `ptree-<pid>-<random>` from the pinned node image
    (k3d without traefik). Parallel runs don't collide.
-3. Copies the working tree's `platform/` and the fixture sources into a
-   throwaway git repository. In that copy only, it replaces the canonical URL
+3. Copies the working tree's `platform/`, the S4.2 fixture sources and the
+   tenancy fixture sources into a throwaway git repository, in a fixed order:
+   copy, then `platform_tenancy.py stage` (steps 1-3: fixture tenants,
+   `projects --write`, both checks on canonical URLs), then the URL rewrite,
+   then `stage --append-source` (step 4) and the commit. In that copy only, it
+   replaces the canonical URL
    with `git://<gateway>:<port>/platform.git`, then serves the copy with
    `git daemon`. `<gateway>` is the IPv4 gateway of the cluster's Docker network
    (`k3d-<cluster>` on k3d, `kind` on kind), read after the cluster exists. The
@@ -195,8 +199,9 @@ The run:
    source checkout and prints `e2e: source HEAD <sha> (clean|dirty)`; the final
    `passed at snapshot` line repeats it.
 4. Runs `bootstrap --env local` twice, under `python3 -I -S` to prove that it
-   needs no third-party module. After each run it waits until `root` and every
-   add-on Application are Synced and Healthy. Before run 2 it records
+   needs no third-party module. After each run it waits until `root`, every
+   add-on Application and every `tenancy-<name>` Application are Synced and
+   Healthy. Before run 2 it records
    `metadata.generation` and a sha256 of `spec` for the Argo CD Deployments and
    StatefulSet, the AppProjects and Application `root` (for the Application only the spec digest,
    because that CRD has no status subresource and status writes bump its
@@ -219,7 +224,10 @@ The run:
    for the first two, "resource :ConfigMap is not permitted" and "resource
    argoproj.io:AppProject is not permitted" for the others). ConfigMap `fixture-escape` and AppProject
    `fixture-injected` must exist nowhere.
-7. Deletes the cluster, stops the daemon and removes the temporary dir on every
+7. Runs the [tenancy phase](#tenancy-phase-of-the-e2e) (`platform_tenancy.py e2e`)
+   as a child process started with the same Python.
+8. Removes the Docker containers and networks labelled `vilna.io/e2e-run=<run>`,
+   deletes the cluster, stops the daemon and removes the temporary dir on every
    exit path, including SIGTERM and SIGHUP. The git daemon's whole process group
    is terminated (SIGKILL after 10 seconds), because it forks a child per
    connection. The teardown itself ignores SIGTERM, SIGHUP and SIGINT. With `--keep`, the cluster, kubeconfig and daemon stay, and their
@@ -233,6 +241,65 @@ that dir as the `platform-tree-<cluster>` artifact.
 The `Platform CI` workflow (`.github/workflows/platform-ci.yml`) runs
 `make test-platform-tree` and the e2e on both k3d and kind for every pull
 request and every push to `main`.
+
+## Tenancy phase of the e2e
+
+[Platform tenancy](platform-tenancy.md) describes the catalog and the chart. The
+phase starts after the S4.2 negative cases and runs on both k3d and kind unless
+noted.
+
+1. `stage` step 1 copies the fixture tenants `api-gateway` and `probe-svc` from
+   `tests/fixtures/platform/tenancy/tenants/` into the snapshot catalog when the
+   real catalog has no file of that name (it prints which one it used). Step 2
+   runs `projects --write`. Step 3 runs `platform_tree.py check` and
+   `platform_tenancy.py check` on the staged tree with canonical URLs. After
+   the URL rewrite, step 4 appends the git URL to the `sourceRepos` of the
+   fixture tenant projects only and fails when anything else under `platform/`
+   differs from the state recorded at step 3. Every helper uses `sys.executable`.
+2. Every `tenancy-<name>` Application must be Synced and Healthy at the
+   snapshot SHA, and `vilna.io/service` + `vilna.io/env` must select exactly one
+   namespace per tenant and env.
+3. Project cases from `tests/fixtures/platform/tenancy/apps/` (sources in
+   `src/<case>/`, served as `fixtures/tenancy/<case>`): T18 a test project
+   targeting the prod namespace, T19 NetworkPolicy and ResourceQuota writes,
+   T20 a ClusterRole, T21 a Deployment in the kafka namespace and a kafka
+   project targeting the service namespace, T22 the tenancy project writing a
+   Deployment or targeting `kube-system`, T23 an AppProject. Each must be
+   rejected with the real Argo CD message naming the project; T24 syncs the
+   positive controls (a ConfigMap in the service namespace; Job, ConfigMap and
+   SealedSecret in `kafka-test`). A fixture SealedSecret CRD is installed only
+   when the real one is absent. Objects named `fixture-escape-*` must exist
+   nowhere afterwards.
+4. Live admission in `website-test` (T13): a privileged pod is rejected by PSA,
+   NodePort and LoadBalancer Services by the quota, a pod with PriorityClass
+   `vilna-prod` by `deny-prod-priority` (fixture PriorityClasses `vilna-test` and
+   `vilna-prod` are created when absent). Controls: a restricted pod without
+   resources is admitted and gets the LimitRange defaults, and a ClusterIP
+   Service and a `vilna-test` pod are admitted.
+5. On kind it prints `e2e: netpol probes skipped on kind (enforcement proof runs
+   on k3d with kube-router)`. On k3d it runs the NetworkPolicy matrix (T2-T11):
+   - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags-test`,
+     `kafka-test`, `kafka`, `valkey-test`, `databases-test`) are created when
+     absent, each with a listener pod from the pinned probe image
+     (`build_images.netpol-probe`, UID 65534, PSA `restricted`).
+   - External stand-in: a Docker network on the first free `/28` of TEST-NET-2
+     (`198.51.100.0/24`, never routed on the internet) with a listener container
+     at `.10` on 80, 443 and 587, and the k3d node attached to it.
+   - Link-local stand-in: a sidecar that shares the node's network namespace
+     (`--cap-add NET_ADMIN`) adds `169.254.169.254/32` to `lo` and listens on 80
+     and 443. The host routing table is never touched.
+   - Probes use pod and stand-in IPs, never DNS names (DNS is its own first
+     positive case). Open probes retry every 2 s for up to 60 s; blocked probes
+     run only after every open probe passed and must fail three rounds in a
+     row. Every blocked probe needs an open probe from the same pod and an open
+     probe to the same target and port (checked before the run).
+   - Output: one line per probe, `e2e: netpol <ns>/<pod> -> <target>:<port>
+     expected=<open|blocked> got=<open|blocked> case=<T..>`, also written to
+     `.artifacts/platform-tree/<run>/netpol.txt`. Two Jobs prove the route
+     (`gateway-control`) and R2 backup (`external`) cases.
+6. Cleanup runs on every exit path, including SIGTERM: stand-in pods, namespaces
+   and CRD the run created, the sidecar, the listener container and the Docker
+   network. The parent also removes everything labelled `vilna.io/e2e-run=<run>`.
 
 ## Adding an add-on
 
