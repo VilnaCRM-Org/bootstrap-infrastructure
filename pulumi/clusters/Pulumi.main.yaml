@@ -15,18 +15,18 @@ config:
   # node is added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
   contabo-clusters:image: ubuntu-24.04
   contabo-clusters:etcdS3Bucket: backups-etcd
-  contabo-clusters:sealingKeyFingerprint: REPLACE_WITH_SEALING_KEY_SHA256
+  contabo-clusters:sealingCertSha256: 4fcad2cbace24bd18f27ef9e1c6a0c69ae8615815833288c567d11719abecaeb
   contabo-clusters:sshKeySecretIds: []
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"
       wireguardIp: 10.89.0.1
-      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
+      wireguardPublicKey: 5gqImiLq67BPNZ0R2RPU8uoQlKkTicHM6wnjP90G03Y=
     - name: main-2
       importId: "203859931"
       wireguardIp: 10.89.0.2
-      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
+      wireguardPublicKey: ly1dMuKRX/wXQcHCwVChHcvaunjA5IJ8xG+b5j34OzU=
     - name: main-3
       importId: "203859932"
       wireguardIp: 10.89.0.3
-      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
+      wireguardPublicKey: bgsokWapBOUrydj/vIaKvf6sTeNX7xrdOvJW/V0YNhs=

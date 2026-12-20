@@ -1494,7 +1494,7 @@ def test_parse_stack_config_reads_the_reinstall_keys() -> None:
         {
             "contabo-clusters:image": "ubuntu-24.04",
             "contabo-clusters:etcdS3Bucket": "backups-etcd",
-            "contabo-clusters:sealingKeyFingerprint": FINGERPRINT,
+            "contabo-clusters:sealingCertSha256": FINGERPRINT,
             "contabo-clusters:sshKeySecretIds": [12, 34],
         }
     )
@@ -1545,7 +1545,7 @@ def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
 def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
     """A REPLACE_WITH_ fingerprint is valid in a preview."""
     text = _reinstall_config(
-        **{"contabo-clusters:sealingKeyFingerprint": "REPLACE_WITH_SEALING_KEY_SHA256"}
+        **{"contabo-clusters:sealingCertSha256": "REPLACE_WITH_SEALING_KEY_SHA256"}
     )
     config = guard.parse_stack_config(text, "main")
     assert guard.is_placeholder(config.sealing_key_fingerprint)
@@ -1638,8 +1638,8 @@ def test_parse_stack_config_still_refuses_unknown_node_keys() -> None:
         ("image", 3),
         ("etcdS3Bucket", "X"),
         ("etcdS3Bucket", "-bad-"),
-        ("sealingKeyFingerprint", "AB" * 32),
-        ("sealingKeyFingerprint", "ab" * 31),
+        ("sealingCertSha256", "AB" * 32),
+        ("sealingCertSha256", "ab" * 31),
         ("sshKeySecretIds", "12"),
         ("sshKeySecretIds", ["12"]),
         ("sshKeySecretIds", [True]),
@@ -1673,7 +1673,7 @@ def test_check_nodes_refuses_a_wireguard_address_used_twice() -> None:
 
 
 def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
-    """The committed files hold the agreed addresses and no reinstall trigger."""
+    """The committed files hold the agreed addresses, public keys and no trigger."""
     configs = stack.load_stack_configs(ROOT)
     main, rehearsal = configs["main"], configs["rehearsal"]
     assert [n.wireguard_ip for n in main.nodes] == [
@@ -1689,9 +1689,13 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
     for config in configs.values():
         assert config.image == "ubuntu-24.04"
         assert config.ssh_key_secret_ids == ()
-        assert guard.is_placeholder(config.sealing_key_fingerprint)
-        assert all(guard.is_placeholder(n.wireguard_public_key) for n in config.nodes)
+        assert not guard.is_placeholder(config.sealing_key_fingerprint)
+        assert not any(
+            guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
+        )
         assert all(n.reinstall_generation is None for n in config.nodes)
+    # Public values from the S1.4/S1.9 generator; each stack has its own.
+    assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
 
 
 def test_check_nodes_refuses_a_public_key_used_twice() -> None:

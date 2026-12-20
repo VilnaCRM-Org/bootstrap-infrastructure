@@ -554,7 +554,7 @@ def write_stack_files(
             "contabo-clusters:firewallSourceIpv4": ["192.0.2.99/32"],
             "contabo-clusters:image": "ubuntu-24.04",
             "contabo-clusters:etcdS3Bucket": "backups-etcd",
-            "contabo-clusters:sealingKeyFingerprint": FINGERPRINT,
+            "contabo-clusters:sealingCertSha256": FINGERPRINT,
             "contabo-clusters:sshKeySecretIds": [],
             "contabo-clusters:nodes": nodes,
         }
@@ -1395,7 +1395,7 @@ class TestFindings:
     def test_ri010_sealing_fingerprint_placeholder(self, tmp_path: Path) -> None:
         """RI010: a placeholder or missing fingerprint blocks a pending reinstall."""
         for index, value in enumerate(("REPLACE_WITH_SEALING_KEY_SHA256", None)):
-            extra = {"contabo-clusters:sealingKeyFingerprint": value}
+            extra = {"contabo-clusters:sealingCertSha256": value}
             plan = _plan(tmp_path / str(index), main_extra=extra, **init_main1())
             assert "RI010" in codes(plan)
 

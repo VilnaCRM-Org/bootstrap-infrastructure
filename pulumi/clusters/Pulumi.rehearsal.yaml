@@ -14,7 +14,7 @@ config:
   # added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
   contabo-clusters:image: ubuntu-24.04
   contabo-clusters:etcdS3Bucket: backups-etcd-rehearsal
-  contabo-clusters:sealingKeyFingerprint: REPLACE_WITH_SEALING_KEY_SHA256
+  contabo-clusters:sealingCertSha256: 9129d91f8e3a79bc30d496d7f8677cede2035b6b1fb7fdca8ca4607957e43084
   contabo-clusters:sshKeySecretIds: []
   contabo-clusters:nodes:
     - name: rehearsal-1
@@ -22,4 +22,4 @@ config:
       # never created; the id comes from `discover`.
       importId: "203859965"
       wireguardIp: 10.89.1.1
-      wireguardPublicKey: REPLACE_WITH_WG_PUBLIC_KEY
+      wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=

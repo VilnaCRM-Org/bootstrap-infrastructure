@@ -76,7 +76,7 @@ release. Pinning them is a follow-up.
    (non-EU) R2 endpoint `<account>.r2.cloudflarestorage.com`, so create these
    buckets without the EU jurisdiction, or change the endpoint together with
    the buckets.
-4. S1.9: the sealing key exists and `sealingKeyFingerprint` in the stack file is
+4. S1.9: the sealing key exists and `sealingCertSha256` in the stack file is
    the SHA-256 of its certificate's DER; the apply also requires that the
    private key matches the certificate's public key (RI010, no value printed).
 5. `cluster.nodeCidrs` in `platform/tenancy/values.yaml` equals the sorted set
@@ -163,7 +163,7 @@ console and rescue path.
 | Ledger `intent` or `failed` at the configured generation (RI015) | Check the Contabo panel for the instance state. Then bump to generation + 1 in a reviewed PR. Nothing else moves on; there is no manual override. |
 | Helper exit 1 | Failed, or outcome unknown. This includes `contabo reinstall failed: intent outcome unknown` (the intent write failed with a 5xx or transport error, so the ledger may or may not hold `intent`; nothing was uploaded and Contabo was not called) and a failed token refresh after a 401 (no second reinstall call was sent; the bootstrap object is deleted). The ledger may hold `intent` or `failed`. See the row above. |
 | Helper exit 2 | Refused before any write (finding, stale plan, missing label or input), including a ledger conflict (HTTP 412 on the intent write: the ledger changed since the plan). Fix the cause or re-plan; nothing was changed. |
-| First boot exit 3 | `sealing key mismatch`: the cluster holds another sealing key than `sealingKeyFingerprint`. Nothing further was applied. Fix the fingerprint or the key, then bump the generation. |
+| First boot exit 3 | `sealing key mismatch`: the cluster holds another sealing key than `sealingCertSha256`. Nothing further was applied. Fix the fingerprint or the key, then bump the generation. |
 | First boot exit 4 | `bootstrap object unavailable; bump the generation`: the URL expired or a partial first boot left no object. Bump the generation. |
 | First boot exit 5 | Post-join k3s version mismatch. First boot stopped k3s and uploaded a failed report. On a healthy server run `kubectl delete node <name>` (k3s removes the etcd member), correct the pin, then bump the generation. |
 | Bootstrap object expired | Same as exit 4. |

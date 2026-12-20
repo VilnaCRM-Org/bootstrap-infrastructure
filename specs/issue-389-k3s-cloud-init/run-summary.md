@@ -93,7 +93,7 @@ Merge prerequisites for the rollout (none block merging #794):
 
 1. S1.4/S1.9 secrets in `contabo-test`/`contabo-prod`, including
    `CONTABO_WG_PRIVATE_KEY_<NODE>`.
-2. The real `sealingKeyFingerprint` and every node's `wireguardPublicKey`
+2. The real `sealingCertSha256` and every node's `wireguardPublicKey`
    in the stack files.
 3. S1.5 buckets and the 1-day expiry rule on `contabo-bootstrap-objects/`.
 

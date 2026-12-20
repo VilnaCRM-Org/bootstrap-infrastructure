@@ -81,7 +81,7 @@ PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
 REGION_KEY = f"{CONFIG_NAMESPACE}:region"
 IMAGE_KEY = f"{CONFIG_NAMESPACE}:image"
 ETCD_BUCKET_KEY = f"{CONFIG_NAMESPACE}:etcdS3Bucket"
-SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingKeyFingerprint"
+SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingCertSha256"
 SSH_KEYS_KEY = f"{CONFIG_NAMESPACE}:sshKeySecretIds"
 # Issue 389 (S1.8): the non-secret reinstall inputs of the stack files.
 WIREGUARD_NETWORK = ipaddress.ip_network("10.89.0.0/16")

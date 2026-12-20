@@ -65,7 +65,7 @@ forbids any non-GET Contabo call and any `reinstall` name in
 | S1.3 network (#384) | branch `claude/384-contabo-network-bd91d4` has no commits yet | optional module `scripts/contabo_node_network.py` (owned by S1.3), checked by name; reinstall refused while absent |
 | S1.4 credentials | not done | GitHub environment secrets named below; reinstall refused while any is absent (names only, never values) |
 | S1.5 R2 buckets | not done | bucket names in stack config (`etcdS3Bucket`) |
-| S1.9 sealing key | human-only, not done | secret `K3S_SEALING_KEY_PEM` + reviewed fingerprint `sealingKeyFingerprint` |
+| S1.9 sealing key | human-only, not done | secret `K3S_SEALING_KEY_PEM` + reviewed fingerprint `sealingCertSha256` |
 | S4.2 Argo CD tree | merged (#785) | `scripts/platform_tree.py bootstrap` |
 | S4.4 tenancy | merged (#787) | `cluster.nodeCidrs` must list each node public IPv4 `/32` |
 

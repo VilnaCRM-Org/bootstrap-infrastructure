@@ -23,7 +23,7 @@
 | `scripts/contabo_cloud_init.py` | A | pure renderer: `NodeSpec`, `render_user_data`, `render_k3s_config`, `scan_user_data` |
 | `scripts/k3s_first_boot.py` | A | node-side first-boot script (embedded in user data) |
 | `scripts/contabo_reinstall.py` | B | trigger parsing, ledger, plan, R2 SigV4 presign/get/put, Contabo reinstall client, bootstrap object builder, CLI `plan`, `apply` |
-| `scripts/contabo_preapply_guard.py` | B | accept node keys `reinstall`, `wireguardIp`; stack keys `image`, `etcdS3Bucket`, `sealingKeyFingerprint`, `sshKeySecretIds` |
+| `scripts/contabo_preapply_guard.py` | B | accept node keys `reinstall`, `wireguardIp`; stack keys `image`, `etcdS3Bucket`, `sealingCertSha256`, `sshKeySecretIds` |
 | `scripts/contabo_stack.py` | B | `summarize` shows the reinstall plan as a DESTRUCTIVE block |
 | `pulumi/clusters/Pulumi.main.yaml`, `Pulumi.rehearsal.yaml` | B | new non-secret keys; no `reinstall` entry yet (the rollout PRs add them) |
 | `.github/workflows/contabo-pulumi.yml` | C | plan in preview-run and apply-plan, label check, apply in apply-run |
@@ -36,7 +36,7 @@
 config:
   contabo-clusters:image: ubuntu-24.04            # Contabo standard image name; resolved to exactly one imageId
   contabo-clusters:etcdS3Bucket: backups-etcd      # rehearsal: backups-etcd-rehearsal (S1.5 names)
-  contabo-clusters:sealingKeyFingerprint: REPLACE_WITH_SEALING_KEY_SHA256   # S1.9; sha256 of the cert DER, lowercase hex
+  contabo-clusters:sealingCertSha256: REPLACE_WITH_SEALING_KEY_SHA256   # S1.9; sha256 of the cert DER, lowercase hex
   contabo-clusters:sshKeySecretIds: []             # optional Contabo secret ids (break-glass), integers
   contabo-clusters:nodes:
     - name: main-1
@@ -52,7 +52,7 @@ Validation (guard `nodes`/`unset`): `wireguardIp` IPv4 inside `10.89.0.0/16`,
 unique across both stacks; `wireguardPublicKey` 44-char base64 ending
 in `=` or a `REPLACE_WITH_` placeholder (placeholder blocks a pending
 reinstall); `generation` int 1..1000; `role` in {init, join};
-`image` matches `[a-z0-9][a-z0-9.-]{0,63}`; `sealingKeyFingerprint` 64 lowercase
+`image` matches `[a-z0-9][a-z0-9.-]{0,63}`; `sealingCertSha256` 64 lowercase
 hex or a `REPLACE_WITH_` placeholder (placeholder blocks a pending reinstall,
 not a preview). Unknown keys are refused as today.
 
@@ -91,7 +91,7 @@ plan is empty and passes):
 | RI007 | `image` resolves to zero or several images |
 | RI008 | missing bootstrap input variables (names listed) |
 | RI009 | `network-seam-missing` (no `scripts/contabo_node_network.py`) |
-| RI010 | `sealingKeyFingerprint` placeholder, or the cert in the input does not match it |
+| RI010 | `sealingCertSha256` placeholder, or the cert in the input does not match it |
 | RI011 | label `allow-destructive-infra-change` absent |
 | RI012 | `platform/tenancy/values.yaml` `cluster.nodeCidrs` differs from the sorted live public IPv4 `/32` set of both stacks |
 | RI013 | k3s pin differs from the k3d node image tag |

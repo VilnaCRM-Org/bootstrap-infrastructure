@@ -1076,7 +1076,7 @@ def _config_findings(inputs: PlanInputs) -> list[Finding]:
         findings.append(("RI009", "", "network-seam-missing"))
     fingerprint = config.sealing_key_fingerprint
     if fingerprint is None or guard.is_placeholder(fingerprint):
-        findings.append(("RI010", "", "sealingKeyFingerprint is not set"))
+        findings.append(("RI010", "", "sealingCertSha256 is not set"))
     ips = _live_ips(inputs.instances)
     for node in config.nodes:
         findings.extend(_peer_findings(node, ips))
