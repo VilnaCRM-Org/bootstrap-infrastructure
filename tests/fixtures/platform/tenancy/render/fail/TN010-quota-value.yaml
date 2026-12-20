@@ -1,0 +1,12 @@
+# a quota value differs from sizes
+base: website
+patch:
+  - kind: ResourceQuota
+    namespace: website
+    name: tenancy
+    op: set
+    path:
+      - spec
+      - hard
+      - pods
+    value: '200'

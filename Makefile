@@ -224,18 +224,27 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
+PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 CLUSTER ?= k3d
 
-.PHONY: test-platform-tree test-platform-cluster
+.PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT012) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
-		$(COMPOSE_SERVICE) uv run pytest -q $(PLATFORM_TREE_TESTS)
+		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py' --fail-under=100
+
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind.
 	uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)

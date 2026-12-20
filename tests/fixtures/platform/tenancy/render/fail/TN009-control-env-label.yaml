@@ -1,0 +1,22 @@
+# the test control rule selects env prod
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway-test
+    name: ingress-gateway-control
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                vilna.io/tier: service
+                vilna.io/env: prod
+            podSelector:
+              matchLabels:
+                vilna.io/egress-gateway-control: 'true'
+        ports:
+          - protocol: TCP
+            port: 8081

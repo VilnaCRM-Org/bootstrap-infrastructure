@@ -1,0 +1,11 @@
+tenant:
+  name: api-gateway
+  team: platform
+  ingress:
+    from: edge
+    ports: [8080]
+  scrapePorts: [9090]
+  egress: [observability, databases, kafka]
+  kafka: true
+  gateway: true
+  size: small

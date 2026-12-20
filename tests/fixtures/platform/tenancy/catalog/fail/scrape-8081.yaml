@@ -1,0 +1,14 @@
+# port 8081 in scrapePorts
+tenant:
+  name: scrape-8081
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts:
+    - 8081
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

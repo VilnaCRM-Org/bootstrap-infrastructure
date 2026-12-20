@@ -22,8 +22,10 @@ from test_platform_tree_support import (
     KIND_NODE,
     REDIS_IMAGE,
     ROOT,
+    add_tenancy,
     make_tree,
     pt,
+    tpt,
 )
 
 SHA = "f" * 40
@@ -97,6 +99,12 @@ class FakeCluster:
         self.reads = 0
         self.bumped: str | None = None
         self.dirty = ""
+        self.events: list[str] = []
+        self.srv: Path | None = None
+        self.stage_code = 0
+        self.tenancy_code = 0
+        self.containers = "c1\nc2\n"
+        self.networks = "n1\n"
 
     def __call__(
         self,
@@ -119,6 +127,10 @@ class FakeCluster:
         return self.respond(argv, joined)
 
     def respond(self, argv: list[str], joined: str) -> Any:
+        if "platform_tenancy.py" in joined:
+            return self.respond_tenancy(argv, joined)
+        if argv[0] == "docker" and argv[1] != "network" or "network ls" in joined:
+            return self.respond_docker(joined)
         if "kubeconfig write" in joined:
             touch(argv, "--output")
         elif argv[1:3] == ["create", "cluster"]:
@@ -129,6 +141,25 @@ class FakeCluster:
             return self.respond_kubectl(joined)
         return done("ok\n")
 
+    def respond_docker(self, joined: str) -> Any:
+        if "ps -aq" in joined:
+            return done(self.containers)
+        return done(self.networks if "network ls" in joined else "")
+
+    def respond_tenancy(self, argv: list[str], joined: str) -> Any:
+        srv = Path(argv[argv.index("--root") + 1])
+        self.srv = srv
+        root = (srv / "platform/root/local.yaml").read_text(encoding="utf-8")
+        if "e2e" in argv[:3]:
+            self.events.append("e2e")
+            return done("e2e: tenancy ok\n", self.tenancy_code, "tenancy boom")
+        append = "--append-source" in argv
+        cases = sorted(p.name for p in (srv / "fixtures/tenancy").iterdir())
+        step = "append" if append else "stage"
+        rewritten = "git://" in root
+        self.events.append(f"{step} rewritten={rewritten} cases={cases}")
+        return done("stage ok\n", self.stage_code, "stage boom")
+
     def respond_git(self, argv: list[str], joined: str) -> Any:
         if argv[:2] == ["git", "ls-remote"]:
             return done(f"{self.served}\tHEAD\n" if self.served else "")
@@ -137,6 +168,9 @@ class FakeCluster:
         if "add" in argv:
             root = Path(argv[2]) / "platform/root/local.yaml"
             self.snapshot_text = root.read_text(encoding="utf-8")
+            self.events.append("add")
+        elif "commit" in argv:
+            self.events.append("commit")
         elif "status" in argv:
             return done(self.dirty)
         elif "rev-parse" in argv:
@@ -195,6 +229,7 @@ class FakeCluster:
         apps = {
             "root": self.synced("root"),
             "argocd": self.synced("argocd"),
+            "tenancy-website": self.synced("tenancy-website"),
             "fixture-escape-tenant": {
                 "status": {
                     "conditions": [
@@ -300,8 +335,10 @@ class Harness:
 
     def __init__(self, tmp: Path, cluster: str = "k3d") -> None:
         self.repo = make_tree(tmp / "repo")
-        fixtures = "tests/fixtures/platform/argocd"
-        shutil.copytree(ROOT / fixtures, self.repo / fixtures)
+        for fixtures in ("argocd", "tenancy"):
+            rel = f"tests/fixtures/platform/{fixtures}"
+            shutil.copytree(ROOT / rel, self.repo / rel)
+        add_tenancy(self.repo)
         self.work = tmp / "work"
         self.cluster = cluster
         self.fake = FakeCluster(K3D_URL if cluster == "k3d" else KIND_URL)
@@ -461,6 +498,7 @@ def test_e2e_stale_reconciled_at_keeps_waiting_then_fails(
 def test_e2e_requires_reconciled_at_after_run_two(k3d: Harness, capsys: Any) -> None:
     k3d.fake.overrides["root"] = {"status": {"reconciledAt": None}}
     k3d.fake.overrides["argocd"] = {"status": {"reconciledAt": "garbage"}}
+    k3d.fake.overrides["tenancy-website"] = {"status": {"reconciledAt": None}}
     assert k3d.run() == 1
     assert "no Application reported status.reconciledAt" in capsys.readouterr().err
     assert k3d.fake.ran("platform_tree.py bootstrap") == 2
@@ -1374,3 +1412,159 @@ def test_teardown_ignores_signals_and_restores_them(k3d: Harness) -> None:
     assert pt.main(argv, deps) == 0
     assert seen == [[signal.SIG_IGN] * 3]
     assert [signal.getsignal(sig) for sig in names] == before
+
+
+# ------------------------------------------------- tenancy wiring (T31, S4.4)
+
+
+def fixture_cases() -> list[str]:
+    src = ROOT / "tests/fixtures/platform/tenancy/src"
+    return sorted(path.name for path in src.iterdir() if path.is_dir())
+
+
+def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
+    assert k3d.run() == 0
+    cases = fixture_cases()
+    assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
+        path.stem
+        for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+    )
+    assert k3d.fake.events == [
+        f"stage rewritten=False cases={cases}",
+        f"append rewritten=True cases={cases}",
+        "add",
+        "commit",
+        "e2e",
+    ]
+    stage = next(c for c in k3d.fake.calls if "stage" in c and "--helm" in c)
+    assert stage[0] == sys.executable
+    assert stage[1] == str(k3d.repo / "scripts/platform_tenancy.py")
+    assert stage[stage.index("--helm") + 1].endswith("/tools/bin/helm")
+    assert stage[stage.index("--fixtures") + 1] == str(
+        k3d.repo / "tests/fixtures/platform/tenancy/tenants"
+    )
+    assert stage[stage.index("--state") + 1] == str(k3d.work / "stage-state.json")
+    append = next(c for c in k3d.fake.calls if "--append-source" in c)
+    assert append[append.index("--append-source") + 1] == K3D_URL
+    assert "--helm" not in append
+
+
+def test_tenancy_fixture_sources_exist_for_every_fixture_application() -> None:
+    apps = ROOT / "tests/fixtures/platform/tenancy/apps"
+    for path in apps.glob("*.yaml"):
+        src = ROOT / "tests/fixtures/platform/tenancy/src" / path.stem
+        generated = path.stem in tpt.GENERATED_FIXTURES
+        assert generated != any(src.glob("*.yaml")), path.stem
+        text = path.read_text(encoding="utf-8")
+        assert f"path: fixtures/tenancy/{path.stem}" in text
+
+
+def test_tenancy_applications_join_the_waits_and_source_checks(k3d: Harness) -> None:
+    k3d.fake.overrides["tenancy-website"] = {
+        "spec": {"source": {"repoURL": pt.CANONICAL_REPO}}
+    }
+    assert k3d.run() == 1
+    assert k3d.fake.events[-1] != "e2e"
+
+
+def test_tenancy_applications_wait_for_sync(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.overrides["tenancy-website"] = {
+        "status": {"health": {"status": "Degraded"}}
+    }
+    assert k3d.run() == 1
+    assert "tenancy-website: sync=Synced health=Degraded" in capsys.readouterr().err
+
+
+def test_tenancy_apps_of_a_tree_without_a_catalog(tmp_path: Path) -> None:
+    assert pt._tenancy_apps(tmp_path) == []
+
+
+def test_stage_failure_stops_before_the_commit(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.stage_code = 1
+    assert k3d.run() == 3
+    assert "stage boom" in capsys.readouterr().err
+    assert "commit" not in k3d.fake.events
+    assert k3d.fake.ran("cluster delete ptree-test") == 1
+    assert not k3d.work.exists()
+
+
+def test_tenancy_e2e_failure_prints_its_output_and_cleans_up(
+    k3d: Harness, capsys: Any
+) -> None:
+    k3d.fake.tenancy_code = 1
+    assert k3d.run() == 1
+    out, err = capsys.readouterr()
+    assert "e2e: tenancy ok" in out
+    assert "tenancy e2e exited 1: tenancy boom" in err
+    assert_cleaned(k3d)
+
+
+def test_tenancy_e2e_arguments(k3d: Harness) -> None:
+    assert k3d.run() == 0
+    argv = next(
+        c
+        for c in k3d.fake.calls
+        if "platform_tenancy.py" in " ".join(c) and "e2e" in c[:3]
+    )
+    assert argv[:3] == [
+        sys.executable,
+        str(k3d.repo / "scripts/platform_tenancy.py"),
+        "e2e",
+    ]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d"
+    assert flags["--run-name"] == "ptree-test"
+    assert flags["--git-url"] == K3D_URL
+    assert flags["--sha"] == SHA
+    assert flags["--root"] == str(k3d.work / "srv/platform.git")
+    assert flags["--repo"] == str(k3d.repo)
+    assert flags["--artifacts"] == str(k3d.artifacts)
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--timeout"] == "10"
+
+
+def test_tenancy_e2e_runner_errors_are_tool_errors(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_tenancy.py e2e"] = subprocess.TimeoutExpired(["x"], 1)
+    assert k3d.run() == 3
+    assert "tenancy e2e failed" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
+def test_teardown_removes_labelled_containers_before_and_networks_after(
+    k3d: Harness,
+) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(call) for call in k3d.fake.calls]
+    label = "label=vilna.io/e2e-run=ptree-test"
+
+    def index(needle: str) -> int:
+        return next(i for i, call in enumerate(joined) if needle in call)
+
+    ps = index(f"docker ps -aq --filter {label}")
+    rm = index("docker rm -f c1 c2")
+    delete = index("cluster delete ptree-test")
+    ls = index(f"docker network ls -q --filter {label}")
+    net = index("docker network rm n1")
+    assert ps < rm < delete < ls < net
+
+
+def test_teardown_skips_removal_when_nothing_is_labelled(k3d: Harness) -> None:
+    k3d.fake.containers = ""
+    k3d.fake.networks = ""
+    assert k3d.run() == 0
+    assert k3d.fake.ran("docker rm -f") == 0
+    assert k3d.fake.ran("docker network rm") == 0
+
+
+def test_teardown_reports_docker_failures(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["docker ps -aq"] = done("", 1, "docker down")
+    k3d.fake.fail["docker network ls"] = done("", 1, "docker down")
+    assert k3d.run() == 3
+    err = capsys.readouterr().err
+    assert "docker ps -aq" in err and "docker network ls" in err
+    assert k3d.fake.ran("cluster delete ptree-test") == 1
+
+
+def test_keep_skips_the_label_cleanup(k3d: Harness) -> None:
+    assert k3d.run("--keep") == 0
+    assert k3d.fake.ran("docker ps -aq") == 0

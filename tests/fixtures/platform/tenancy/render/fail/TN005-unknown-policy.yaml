@@ -1,0 +1,15 @@
+# a policy name outside the contract
+base: website
+patch:
+  - op: add
+    value:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-all
+        namespace: website
+      spec:
+        podSelector: {}
+        policyTypes:
+          - Ingress
+          - Egress

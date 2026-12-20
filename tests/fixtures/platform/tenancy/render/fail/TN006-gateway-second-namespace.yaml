@@ -1,0 +1,21 @@
+# T16: gateway admits a second namespace on 8080
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway
+    name: ingress-edge
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: edge
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: tenancy-open
+        ports:
+          - protocol: TCP
+            port: 8080

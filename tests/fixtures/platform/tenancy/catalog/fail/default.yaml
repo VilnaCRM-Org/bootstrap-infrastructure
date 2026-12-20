@@ -1,0 +1,13 @@
+# a k3s or system namespace name
+tenant:
+  name: default
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

@@ -1,0 +1,18 @@
+# a prod policy selects the test gateway namespace
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: ingress-api-gateway
+    op: set
+    path:
+      - spec
+      - ingress
+    value:
+      - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: api-gateway-test
+        ports:
+          - protocol: TCP
+            port: 8080

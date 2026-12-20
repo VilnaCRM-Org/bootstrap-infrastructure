@@ -1,0 +1,16 @@
+# an empty peer allows every destination
+base: probe-svc
+patch:
+  - kind: NetworkPolicy
+    namespace: probe-svc
+    name: egress-kafka
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - {}
+        ports:
+          - protocol: TCP
+            port: 9093

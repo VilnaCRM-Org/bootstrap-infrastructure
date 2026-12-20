@@ -43,10 +43,16 @@ PROJECTS_DIR = "platform/projects"
 APPSETS_DIR = "platform/applicationsets"
 ROOT_DIR = "platform/root"
 FIXTURE_DIR = "tests/fixtures/platform/argocd"
+TENANCY_FIXTURE_DIR = "tests/fixtures/platform/tenancy"
+E2E_LABEL = "vilna.io/e2e-run"
+STAGE_STATE = "stage-state.json"
 ARTIFACT_DIR = ".artifacts/platform-tree"
 UPSTREAM_ANNOTATION = "vilnacrm.io/upstream-sha256"
 ROOT_PROJECT = "platform-root"
 ADDON_PROJECT_PREFIX = "addon-"
+TENANCY_DIR = "platform/tenancy"
+TENANTS_DIR = f"{TENANCY_DIR}/tenants"
+TENANCY_PROJECT = "platform-tenancy"
 SELF_ADDON = "argocd"
 MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60
@@ -87,6 +93,7 @@ OVERLAY_RESOURCES = ["../../projects", "../../applicationsets"]
 ARGO_KINDS = frozenset({"AppProject", "Application", "ApplicationSet"})
 FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
+TENANCY_APPSET_NAME = "tenancy"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -601,6 +608,36 @@ def _manifest_files(root: Path) -> list[str]:
     return sorted(files)
 
 
+def _tenant_projects(root: Path) -> frozenset[str]:
+    """Expected tenant project names, from the catalog file stems and kafka flags.
+
+    Only stems and the ``kafka`` flag are read (an unreadable file counts as
+    ``kafka: false``); TN001 owns the catalog schema in ``platform_tenancy``.
+    """
+    base = root / TENANTS_DIR
+    names: set[str] = set()
+    for item in sorted(base.glob("*.yaml")) if base.is_dir() else []:
+        try:
+            data = _yaml().safe_load(item.read_text(encoding="utf-8"))
+        except (OSError, ValueError, _yaml().YAMLError):
+            data = None
+        kafka = _dig(data, "tenant", "kafka") is True
+        names.update(_tenant_project_names(item.stem, kafka))
+    return frozenset(names)
+
+
+def _tenant_project_names(name: str, kafka: bool) -> list[str]:
+    names = [name, f"{name}-test"]
+    return names + [f"{name}-kafka", f"{name}-test-kafka"] if kafka else names
+
+
+def _tenant_project(name: str, tenants: frozenset[str]) -> bool:
+    """Whether ``name`` gets the tenant exemption; root and add-on rules go first."""
+    if name == ROOT_PROJECT or name.startswith(ADDON_PROJECT_PREFIX):
+        return False
+    return name in tenants
+
+
 def _source_problem(key: Any, value: Any) -> str:
     """Return the PT007 message for one manifest entry, or ``""``."""
     if key == "repoURL" and value != CANONICAL_REPO:
@@ -613,10 +650,20 @@ def _source_problem(key: Any, value: Any) -> str:
 
 
 def _check_sources(ck: Checker) -> None:
-    """PT007: only the canonical repository URL and the ``main`` revision."""
+    """PT007: only the canonical repository URL and the ``main`` revision.
+
+    The ``sourceRepos`` of a tenant project are skipped here: they are the OCI
+    chart repository, which TN011 checks exactly.
+    """
+    tenants = _tenant_projects(ck.root)
     for rel in _manifest_files(ck.root):
         for doc in ck.docs(rel) or []:
+            exempt = doc.get("kind") == "AppProject" and _tenant_project(
+                str(_dig(doc, "metadata", "name")), tenants
+            )
             for path, key, value in _walk(doc):
+                if exempt and key == "sourceRepos":
+                    continue
                 message = _source_problem(key, value)
                 if message:
                     ck.add("PT007", rel, path, message)
@@ -670,30 +717,47 @@ def _check_root_project(ck: Checker, file: str, spec: Any) -> None:
         ck.add("PT008", file, "spec.namespaceResourceWhitelist", message)
 
 
-def _check_project_common(ck: Checker, name: str, file: str, spec: Any) -> None:
-    """PT008 rules shared by every project: name, wildcards, Namespace."""
+def _check_project_name(
+    ck: Checker, name: str, file: str, tenants: frozenset[str]
+) -> None:
+    """PT008: root and add-on rules go first; then ``platform-tenancy``, tenants."""
+    known = name in (ROOT_PROJECT, TENANCY_PROJECT)
+    known = known or name.startswith(ADDON_PROJECT_PREFIX)
+    if not (known or _tenant_project(name, tenants)):
+        message = (
+            f"project {name} must be {ROOT_PROJECT}, {ADDON_PROJECT_PREFIX}<dir>, "
+            f"{TENANCY_PROJECT} or a catalog tenant project"
+        )
+        ck.add("PT008", file, "metadata.name", message)
+
+
+def _check_project_common(
+    ck: Checker, name: str, file: str, spec: Any, tenants: frozenset[str]
+) -> None:
+    """PT008 rules shared by every project: name, wildcards, Namespace.
+
+    ``Namespace`` is allowed only in ``platform-tenancy``.
+    """
     for path, _key, value in _walk(spec, "spec"):
         if path == "spec.description":
             continue
         if isinstance(value, str) and GLOB_CHARS.search(value):
             ck.add("PT008", file, path, "wildcards are not allowed")
     for key in ("clusterResourceWhitelist", "namespaceResourceWhitelist"):
-        if _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS:
+        forbidden = _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS
+        if forbidden and name != TENANCY_PROJECT:
             ck.add("PT008", file, f"spec.{key}", "Namespace is not allowed")
-    if not (name == ROOT_PROJECT or name.startswith(ADDON_PROJECT_PREFIX)):
-        message = (
-            f"project {name} must be {ROOT_PROJECT} or {ADDON_PROJECT_PREFIX}<dir>"
-        )
-        ck.add("PT008", file, "metadata.name", message)
+    _check_project_name(ck, name, file, tenants)
 
 
 def _check_projects(
     ck: Checker, projects: Mapping[str, tuple[str, dict[Any, Any]]]
 ) -> None:
     """PT008: project names, no wildcards or Namespace; per-project limits."""
+    tenants = _tenant_projects(ck.root)
     for name, (file, doc) in sorted(projects.items()):
         spec = doc.get("spec")
-        _check_project_common(ck, name, file, spec)
+        _check_project_common(ck, name, file, spec, tenants)
         if name.startswith(ADDON_PROJECT_PREFIX):
             _check_addon_project(ck, name, file, spec)
         elif name == ROOT_PROJECT:
@@ -760,8 +824,7 @@ def _appset_generator_problems(spec: Any) -> list[tuple[str, str]]:
     return problems
 
 
-def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly one ApplicationSet ``addons`` with the fixed add-on shape."""
+def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
     found = []
     for rel in _manifest_files(ck.root):
         if not rel.startswith(f"{APPSETS_DIR}/") or rel.endswith("/kustomization.yaml"):
@@ -771,12 +834,26 @@ def _check_applicationsets(ck: Checker) -> None:
             for doc in ck.docs(rel) or []
             if doc.get("kind") == "ApplicationSet"
         ]
-    names = [str(_dig(doc, "metadata", "name")) for _rel, doc in found]
-    if names != [APPSET_NAME]:
-        message = f"expected exactly one ApplicationSet {APPSET_NAME}, got {names}"
+    return found
+
+
+def _check_applicationsets(ck: Checker) -> None:
+    """PT011: exactly the ApplicationSets ``addons`` (fixed shape) and ``tenancy``.
+
+    The shape of ``tenancy`` is owned by TN013 in ``platform_tenancy``.
+    """
+    found = _applicationsets(ck)
+    names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
+    if names != sorted([APPSET_NAME, TENANCY_APPSET_NAME]):
+        message = (
+            f"expected exactly the ApplicationSets {APPSET_NAME} and "
+            f"{TENANCY_APPSET_NAME}, got {names}"
+        )
         ck.add("PT011", APPSETS_DIR, "", message)
         return
-    rel, doc = found[0]
+    rel, doc = next(
+        item for item in found if _dig(item[1], "metadata", "name") == APPSET_NAME
+    )
     spec = doc.get("spec")
     problems = _appset_generator_problems(spec) + _appset_template_problems(spec)
     for path, message in problems + _appset_pin_problems(doc):
@@ -861,17 +938,21 @@ def _stray_candidates(ck: Checker) -> list[str]:
 
 
 def _chart_internal(rel: str) -> bool:
-    """Only ``platform/addons/<dir>/charts/`` (vendored subcharts) is chart-internal.
+    """Whether ``rel`` is chart-internal and not parsed as a manifest.
 
-    ``templates/`` is not exempt: bootstrap applies the argocd render directly.
+    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts) and
+    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render).
+    Add-on ``templates/`` is not exempt: bootstrap applies the argocd render
+    directly.
     """
     parts = rel.split("/")
     base = ADDONS_DIR.split("/")
-    return (
+    vendored = (
         parts[: len(base)] == base
         and len(parts) > len(base) + 2
         and parts[len(base) + 1] == "charts"
     )
+    return vendored or rel.startswith(f"{TENANCY_DIR}/templates/")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
@@ -1569,15 +1650,45 @@ def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
     return sha, "dirty" if status.stdout.strip() else "clean"
 
 
-def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
-    """Copy platform/ and the fixture sources into a git repo; return HEAD."""
+def _copy_sources(cfg: E2EConfig) -> None:
+    """Snapshot step 1: platform/, the S4.2 fixture sources and the tenancy ones."""
     srv = cfg.srv
     shutil.copytree(cfg.repo / "platform", srv / "platform")
     shutil.copytree(cfg.repo / FIXTURE_DIR / "src", srv / "fixtures")
-    for path in sorted(srv.rglob("*.yaml")):
+    tenancy = cfg.repo / TENANCY_FIXTURE_DIR / "src"
+    shutil.copytree(tenancy, srv / "fixtures" / "tenancy")
+
+
+def _stage_argv(cfg: E2EConfig, *extra: str) -> list[str]:
+    stage = cfg.repo / "scripts" / "platform_tenancy.py"
+    fixtures = cfg.repo / TENANCY_FIXTURE_DIR / "tenants"
+    argv = [sys.executable, str(stage), "stage", "--root", str(cfg.srv)]
+    argv += ["--fixtures", str(fixtures), "--state", str(cfg.work / STAGE_STATE)]
+    return argv + list(extra)
+
+
+def _stage(cfg: E2EConfig, deps: Deps, helm: str) -> None:
+    """Snapshot step 2: fixture tenants, generated projects and both checks."""
+    argv = _stage_argv(cfg, "--helm", helm)
+    print(_call(deps.runner, argv, timeout=cfg.timeout * 4).stdout, end="", flush=True)
+
+
+def _rewrite_urls(cfg: E2EConfig, url: str) -> None:
+    """Snapshot step 3: point every canonical repository URL at the daemon."""
+    for path in sorted(cfg.srv.rglob("*.yaml")):
         text = path.read_text(encoding="utf-8")
         if CANONICAL_REPO in text:
             path.write_text(text.replace(CANONICAL_REPO, url), encoding="utf-8")
+
+
+def _append_source(cfg: E2EConfig, deps: Deps, url: str) -> None:
+    """Snapshot step 4: the git URL joins the fixture tenant projects only."""
+    argv = _stage_argv(cfg, "--append-source", url)
+    print(_call(deps.runner, argv, timeout=cfg.timeout).stdout, end="", flush=True)
+
+
+def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
+    srv = cfg.srv
     git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
     git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
     git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
@@ -1587,6 +1698,15 @@ def _snapshot(cfg: E2EConfig, deps: Deps, url: str) -> str:
     commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
     _call(deps.runner, commit, timeout=60)
     return _commit_sha(deps, git, "snapshot")
+
+
+def _snapshot(cfg: E2EConfig, deps: Deps, url: str, helm: str) -> str:
+    """Build the served git repo in the fixed order; return its HEAD."""
+    _copy_sources(cfg)
+    _stage(cfg, deps, helm)
+    _rewrite_urls(cfg, url)
+    _append_source(cfg, deps, url)
+    return _commit_snapshot(cfg, deps)
 
 
 def _start_daemon(
@@ -1921,6 +2041,35 @@ def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
         raise E2EError(f"AppProject {ESCAPE_APPPROJECT} was created despite rejection")
 
 
+def _tenancy_apps(root: Path) -> list[str]:
+    """Names of the ``tenancy-<name>`` Applications the ApplicationSet creates."""
+    base = root / TENANTS_DIR
+    stems = sorted(item.stem for item in base.glob("*.yaml")) if base.is_dir() else []
+    return [f"tenancy-{stem}" for stem in stems]
+
+
+def _tenancy_e2e(
+    cfg: E2EConfig, deps: Deps, state: E2EState, snapshot: tuple[str, str]
+) -> None:
+    """Run the tenancy phase in a child process and print its output."""
+    url, sha = snapshot
+    script = cfg.repo / "scripts" / "platform_tenancy.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--kubectl", state.tools["kubectl"], "--kubeconfig", str(cfg.kubeconfig)]
+    argv += ["--run-name", cfg.name, "--git-url", url, "--sha", sha]
+    argv += ["--root", str(cfg.srv), "--repo", str(cfg.repo)]
+    argv += ["--artifacts", str(cfg.repo / ARTIFACT_DIR / cfg.name)]
+    argv += ["--timeout", str(cfg.timeout)]
+    try:
+        result = deps.runner(argv, timeout=cfg.timeout * 8)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolError(f"tenancy e2e failed: {exc}") from exc
+    print(result.stdout, end="", flush=True)
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-2000:]
+        raise E2EError(f"tenancy e2e exited {result.returncode}: {tail}")
+
+
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     state.tools = _install_tools(cfg, deps)
     _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
@@ -1929,18 +2078,19 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     url = f"git://{host}:{port}/platform.git"
     source, flag = _source_state(cfg, deps)
     print(f"e2e: source HEAD {source} ({flag})", flush=True)
-    sha = _snapshot(cfg, deps, url)
+    sha = _snapshot(cfg, deps, url, state.tools["helm"])
     _start_daemon(cfg, deps, state, (host, port), sha)
     kube = Kube(state.tools["kubectl"], str(cfg.kubeconfig), deps.runner, cfg.timeout)
     state.kube = kube
     addons = _addon_dirs(cfg.srv)
-    names = ["root", *addons]
+    names = ["root", *addons, *_tenancy_apps(cfg.srv)]
     apps = _bootstrap_twice(cfg, deps, state, (kube, names))
     _assert_sources(apps, names, url, sha)
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
+    _tenancy_e2e(cfg, deps, state, (url, sha))
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,
@@ -2005,6 +2155,24 @@ def _delete_argv(cfg: E2EConfig, tool: str) -> list[str]:
     return [*argv, "--kubeconfig", str(cfg.kubeconfig)]
 
 
+def _remove_labelled(cfg: E2EConfig, deps: Deps, kind: str) -> list[str]:
+    """Remove the Docker containers or networks labelled with this run."""
+    label = f"label={E2E_LABEL}={cfg.name}"
+    if kind == "container":
+        listing = ["docker", "ps", "-aq", "--filter", label]
+        remove = ["docker", "rm", "-f"]
+    else:
+        listing = ["docker", "network", "ls", "-q", "--filter", label]
+        remove = ["docker", "network", "rm"]
+    try:
+        ids = _call(deps.runner, listing, timeout=60).stdout.split()
+        if ids:
+            _call(deps.runner, [*remove, *ids], timeout=120)
+    except ToolError as exc:
+        return [str(exc)]
+    return []
+
+
 def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
     """Delete the cluster, stop the daemon and remove the work dir."""
     if cfg.keep:
@@ -2017,11 +2185,13 @@ def _teardown(cfg: E2EConfig, deps: Deps, state: E2EState) -> list[str]:
         return []
     problems: list[str] = []
     if state.cluster_started:
+        problems += _remove_labelled(cfg, deps, "container")
         argv = _delete_argv(cfg, state.tools[cfg.cluster])
         try:
             _call(deps.runner, argv, timeout=300)
         except ToolError as exc:
             problems.append(str(exc))
+        problems += _remove_labelled(cfg, deps, "network")
     if state.daemon is not None:
         try:
             _stop(state.daemon, deps.signal_group)
