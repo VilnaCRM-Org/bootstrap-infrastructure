@@ -1,0 +1,766 @@
+"""Policy-rule tests for scripts/platform_versions.py (cases U-01 to U-36)."""
+
+from __future__ import annotations
+
+import copy
+import datetime as dt
+import hashlib
+import importlib
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+pv = importlib.import_module("platform_versions")
+
+TODAY = dt.date(2026, 12, 17)
+CHART_DIGEST = "sha256:" + "a" * 64
+IMAGE_DIGEST = "sha256:" + "b" * 64
+FIXTURE_CHART = ROOT / "tests/fixtures/platform/charts/fixture-echo"
+ADDON = ("addons", "cert-manager")
+CHART = (*ADDON, "chart")
+IMAGE0 = (*ADDON, "images", 0)
+SCHEMA_BASE = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    "0123456789abcdef0123456789abcdef01234567/"
+)
+SCHEMA_LOCATION = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    + "0123456789abcdef0123456789abcdef01234567"
+    + "/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/"
+    + "{{.ResourceKind}}{{.KindSuffix}}.json"
+)
+
+
+def _never_run(*_args: Any, **_kwargs: Any) -> Any:
+    raise AssertionError("no process may run in a policy test")
+
+
+def _never_open(_url: str, _timeout: int) -> bytes:
+    raise AssertionError("no download may happen in a policy test")
+
+
+def deps(today: dt.date = TODAY) -> Any:
+    return pv.Deps(lambda: today, _never_run, _never_open)
+
+
+def tools_block() -> dict[str, Any]:
+    return {
+        "helm": {
+            "version": "3.19.0",
+            "released": dt.date(2026, 9, 1),
+            "adopted": dt.date(2026, 10, 1),
+            "sha256": {"linux-amd64": "a" * 64, "linux-arm64": "b" * 64},
+        },
+        "kubeconform": {
+            "version": "0.7.0",
+            "released": dt.date(2026, 9, 1),
+            "adopted": dt.date(2026, 10, 1),
+            "kubernetes_version": "1.33.0",
+            "schema_location": SCHEMA_LOCATION,
+            "sha256": {"linux-amd64": "c" * 64, "linux-arm64": "d" * 64},
+        },
+    }
+
+
+def addon_block() -> dict[str, Any]:
+    return {
+        "chart": {
+            "name": "cert-manager",
+            "source": "helm",
+            "repository": "https://charts.jetstack.io",
+            "version": "v1.16.1",
+            "digest": CHART_DIGEST,
+        },
+        "released": dt.date(2026, 9, 1),
+        "adopted": dt.date(2026, 10, 1),
+        "images": [
+            {
+                "name": "quay.io/jetstack/cert-manager-controller",
+                "tag": "v1.16.1",
+                "digest": IMAGE_DIGEST,
+            }
+        ],
+    }
+
+
+def real_doc() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "tools": tools_block(),
+        "addons": {"cert-manager": addon_block()},
+    }
+
+
+def fixture_doc() -> dict[str, Any]:
+    entry = addon_block()
+    entry["fixture"] = True
+    return {"schema_version": 1, "addons": {"cert-manager": entry}}
+
+
+def _walk(data: Any, path: tuple[Any, ...]) -> Any:
+    for part in path:
+        data = data[part]
+    return data
+
+
+def edit(data: Any, path: tuple[Any, ...], value: Any) -> None:
+    _walk(data, path[:-1])[path[-1]] = value
+
+
+def drop(data: Any, path: tuple[Any, ...]) -> None:
+    del _walk(data, path[:-1])[path[-1]]
+
+
+def write_yaml(path: Path, data: Any) -> Path:
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return path
+
+
+def run_data(
+    tmp_path: Path,
+    data: Any,
+    *,
+    fixture: bool = False,
+    today: dt.date = TODAY,
+    base_data: Any = None,
+) -> list[Any]:
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    base = None
+    if base_data is not None:
+        base = str(write_yaml(tmp_path / "base.yaml", base_data))
+    return pv.run_check(
+        pins, root=tmp_path, deps=deps(today), base=base, fixture_mode=fixture
+    )
+
+
+def rules_of(findings: list[Any]) -> list[str]:
+    return sorted({item.rule for item in findings})
+
+
+def run_edit(
+    tmp_path: Path, path: tuple[Any, ...], value: Any, **kwargs: Any
+) -> list[str]:
+    data = real_doc()
+    edit(data, path, value)
+    return rules_of(run_data(tmp_path, data, **kwargs))
+
+
+def run_drop(tmp_path: Path, path: tuple[Any, ...], **kwargs: Any) -> list[str]:
+    data = real_doc()
+    drop(data, path)
+    return rules_of(run_data(tmp_path, data, **kwargs))
+
+
+def test_baseline_documents_pass(tmp_path: Path) -> None:
+    assert run_data(tmp_path, real_doc()) == []
+    assert run_data(tmp_path, fixture_doc(), fixture=True) == []
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "latest",
+        "v1",
+        "1.x",
+        "1.2",
+        "^1.2.3",
+        "~1.2.3",
+        ">=1.0.0",
+        "1.2.3 - 1.3.0",
+        "1.2.3 || 1.4.0",
+        "1.2.*",
+        "1.2.3-rc.1",
+        "1.2.3+abc",
+        "1.02.3",
+        1.2,
+        None,
+    ],
+)
+def test_u01_to_u06_inexact_chart_versions_fail_pv003(
+    tmp_path: Path, version: Any
+) -> None:
+    assert run_edit(tmp_path, (*CHART, "version"), version) == ["PV003"]
+
+
+@pytest.mark.parametrize("version", ["v1.16.1", "0.1.0", "10.20.30"])
+def test_u07_exact_chart_versions_pass(tmp_path: Path, version: str) -> None:
+    assert run_edit(tmp_path, (*CHART, "version"), version) == []
+
+
+@pytest.mark.parametrize(
+    "tag", ["latest", "stable", "main", "master", "edge", "nightly", "dev", "LATEST"]
+)
+def test_u08_floating_image_tags_fail_pv004(tmp_path: Path, tag: str) -> None:
+    assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
+
+
+@pytest.mark.parametrize("tag", ["v1", "1.x", "1.2", "", 1.2, None, "1.2.3 "])
+def test_u09_inexact_image_tags_fail_pv004(tmp_path: Path, tag: Any) -> None:
+    assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
+
+
+@pytest.mark.parametrize("tag", ["1.2.3-alpine", "v2.10.0-debian-12-r3", "0.0.1"])
+def test_u10_exact_image_tags_pass(tmp_path: Path, tag: str) -> None:
+    assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == []
+
+
+@pytest.mark.parametrize("owner", [CHART, IMAGE0])
+def test_u11_u12_missing_digest_fails_pv005(
+    tmp_path: Path, owner: tuple[Any, ...]
+) -> None:
+    assert run_drop(tmp_path, (*owner, "digest")) == ["PV005"]
+
+
+@pytest.mark.parametrize(
+    "digest",
+    [
+        "sha256:" + "A" * 64,
+        "sha256:" + "a" * 63,
+        "sha256:" + "a" * 65,
+        "abc1234",
+        "sha256:",
+        "sha512:" + "a" * 128,
+        "a" * 64,
+        "sha256:" + "g" * 64,
+        12345,
+        None,
+    ],
+)
+@pytest.mark.parametrize("owner", [CHART, IMAGE0])
+def test_u13_to_u15_malformed_digest_fails_pv005(
+    tmp_path: Path, owner: tuple[Any, ...], digest: Any
+) -> None:
+    assert run_edit(tmp_path, (*owner, "digest"), digest) == ["PV005"]
+
+
+def _dates(data: Any, released: Any, adopted: Any) -> None:
+    edit(data, (*ADDON, "released"), released)
+    edit(data, (*ADDON, "adopted"), adopted)
+
+
+@pytest.mark.parametrize(
+    ("released", "adopted", "expected"),
+    [
+        (dt.date(2026, 11, 20), dt.date(2026, 12, 3), ["PV007"]),
+        (dt.date(2026, 11, 20), dt.date(2026, 12, 4), []),
+        (dt.date(2026, 11, 20), dt.date(2026, 12, 5), []),
+        (dt.date(2026, 12, 3), dt.date(2026, 12, 17), []),
+        (dt.date(2026, 11, 20), dt.date(2026, 12, 18), ["PV006"]),
+        (dt.date(2026, 12, 18), dt.date(2026, 11, 20), ["PV006"]),
+        (dt.date(2026, 12, 17), dt.date(2026, 12, 17), ["PV007"]),
+        (dt.date(2999, 1, 1), dt.date(2999, 1, 2), ["PV006"]),
+    ],
+)
+def test_u16_to_u21_age_and_date_ordering(
+    tmp_path: Path, released: dt.date, adopted: dt.date, expected: list[str]
+) -> None:
+    data = real_doc()
+    _dates(data, released, adopted)
+    assert rules_of(run_data(tmp_path, data)) == expected
+
+
+def test_u19_future_adoption_follows_the_injected_clock(tmp_path: Path) -> None:
+    data = real_doc()
+    _dates(data, dt.date(2026, 11, 20), dt.date(2026, 12, 18))
+    assert rules_of(run_data(tmp_path, data, today=dt.date(2026, 12, 18))) == []
+    assert rules_of(run_data(tmp_path, data, today=dt.date(2026, 12, 17))) == ["PV006"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [dt.datetime(2026, 11, 2, 10, 30), "11/02/2026", "2026-11-02", 20261102, True],
+)
+@pytest.mark.parametrize("field", ["released", "adopted"])
+def test_u22_non_date_values_fail_pv006(tmp_path: Path, field: str, bad: Any) -> None:
+    assert run_edit(tmp_path, (*ADDON, field), bad) == ["PV006"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        (*CHART, "name"),
+        (*CHART, "source"),
+        (*CHART, "version"),
+        (*IMAGE0, "name"),
+        (*IMAGE0, "tag"),
+        (*ADDON, "released"),
+        (*ADDON, "adopted"),
+        (*ADDON, "chart"),
+        (*ADDON, "images"),
+    ],
+)
+def test_u23_missing_required_field_fails_pv001_only(
+    tmp_path: Path, path: tuple[Any, ...]
+) -> None:
+    assert run_drop(tmp_path, path) == ["PV001"]
+
+
+def test_u23_missing_top_level_keys_fail_pv001(tmp_path: Path) -> None:
+    for key in ("schema_version", "addons", "tools"):
+        assert run_drop(tmp_path, (key,)) == ["PV001"]
+    assert run_data(tmp_path, {"schema_version": 1, "addons": {}}, fixture=True) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("surprise",), 1),
+        ((*ADDON, "surprise"), 1),
+        ((*CHART, "surprise"), 1),
+        ((*IMAGE0, "surprise"), 1),
+        (("tools", "surprise"), {}),
+        (("tools", "helm", "surprise"), 1),
+        (("schema_version",), 2),
+        (("schema_version",), True),
+        (("schema_version",), "1"),
+        (("addons",), []),
+        (("addons",), None),
+        (("tools",), []),
+        (("tools", "helm"), "3.19.0"),
+        ((*ADDON,), "not-a-mapping"),
+        ((*ADDON, "chart"), "not-a-mapping"),
+        ((*ADDON, "images"), "not-a-list"),
+        ((*ADDON, "images"), ["not-a-mapping"]),
+        ((*CHART, "name"), 7),
+        ((*CHART, "source"), 7),
+        ((*CHART, "source"), "git"),
+        ((*ADDON, "fixture"), "yes"),
+        (("tools", "helm", "sha256"), "abc"),
+    ],
+)
+def test_u24_schema_violations_fail_pv001(
+    tmp_path: Path, path: tuple[Any, ...], value: Any
+) -> None:
+    assert "PV001" in run_edit(tmp_path, path, value)
+
+
+def test_u24_unknown_key_is_the_only_finding(tmp_path: Path) -> None:
+    assert run_edit(tmp_path, (*ADDON, "surprise"), 1) == ["PV001"]
+    assert run_edit(tmp_path, ("schema_version",), 2) == ["PV001"]
+    assert run_edit(tmp_path, ("addons",), []) == ["PV001"]
+    assert run_edit(tmp_path, (*ADDON,), "not-a-mapping") == ["PV001"]
+
+
+@pytest.mark.parametrize("document", [[], None, "text", 5])
+def test_u24_non_mapping_document_fails_pv001(tmp_path: Path, document: Any) -> None:
+    assert rules_of(run_data(tmp_path, document)) == ["PV001"]
+
+
+@pytest.mark.parametrize(
+    ("source", "missing"),
+    [("local", "path"), ("helm", "repository"), ("oci", "repository")],
+)
+def test_u24_source_specific_required_keys(
+    tmp_path: Path, source: str, missing: str
+) -> None:
+    data = real_doc()
+    chart = _walk(data, CHART)
+    chart["source"] = source
+    chart.pop(missing, None)
+    findings = run_data(tmp_path, data)
+    assert rules_of(findings) == ["PV001"]
+    assert findings[0].path.endswith(missing)
+
+
+def test_u25_duplicate_add_on_key_fails_pv011(tmp_path: Path) -> None:
+    text = yaml.safe_dump(real_doc(), sort_keys=False)
+    entry = text.split("addons:\n", 1)[1]
+    pins = tmp_path / "pins.yaml"
+    pins.write_text(text + entry, encoding="utf-8")
+    found = pv.run_check(pins, root=tmp_path, deps=deps())
+    assert rules_of(found) == ["PV011"]
+    assert found[0].file == str(pins)
+
+
+def test_u26_duplicate_image_name_fails_pv011(tmp_path: Path) -> None:
+    data = real_doc()
+    images = _walk(data, (*ADDON, "images"))
+    images.append(copy.deepcopy(images[0]))
+    assert rules_of(run_data(tmp_path, data)) == ["PV011"]
+
+
+@pytest.mark.parametrize("key", ["Cert_Manager", "x" * 64, "-bad", "bad-", "", 7])
+def test_u27_invalid_add_on_keys_fail_pv002(tmp_path: Path, key: Any) -> None:
+    data = real_doc()
+    data["addons"] = {key: addon_block()}
+    assert rules_of(run_data(tmp_path, data)) == ["PV002"]
+
+
+@pytest.mark.parametrize("key", ["a", "cert-manager", "x" * 63, "a1-b2"])
+def test_u27_valid_add_on_keys_pass(tmp_path: Path, key: str) -> None:
+    data = real_doc()
+    data["addons"] = {key: addon_block()}
+    assert run_data(tmp_path, data) == []
+
+
+def test_u28_fixture_marker_rules(tmp_path: Path) -> None:
+    assert run_edit(tmp_path, (*ADDON, "fixture"), True) == ["PV010"]
+    data = fixture_doc()
+    drop(data, (*ADDON, "fixture"))
+    assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV010"]
+    data = fixture_doc()
+    edit(data, (*ADDON, "fixture"), False)
+    assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV010"]
+
+
+def _local_doc(path: str, digest: str = CHART_DIGEST) -> dict[str, Any]:
+    data = fixture_doc()
+    chart = _walk(data, CHART)
+    chart.pop("repository")
+    chart.update({"source": "local", "path": path, "digest": digest})
+    return data
+
+
+@pytest.mark.parametrize(
+    "path", ["../x", "/etc", "missing-dir", "", "a/../../outside", "pins.yaml"]
+)
+def test_u29_bad_local_paths_fail_pv010(tmp_path: Path, path: str) -> None:
+    (tmp_path / "pins.yaml").write_text("x: 1\n", encoding="utf-8")
+    assert rules_of(run_data(tmp_path, _local_doc(path), fixture=True)) == ["PV010"]
+
+
+def _copy_chart(tmp_path: Path) -> Path:
+    target = tmp_path / "charts" / "fixture-echo"
+    shutil.copytree(FIXTURE_CHART, target)
+    return target
+
+
+def test_u30_local_digest_matches_and_detects_a_one_byte_change(
+    tmp_path: Path,
+) -> None:
+    chart = _copy_chart(tmp_path)
+    digest = pv._tree_digest(chart)
+    data = _local_doc("charts/fixture-echo", digest)
+    assert run_data(tmp_path, data, fixture=True) == []
+    template = chart / "templates" / "service.yaml"
+    template.write_bytes(template.read_bytes() + b"#")
+    found = run_data(tmp_path, data, fixture=True)
+    assert rules_of(found) == ["PV008"]
+    assert digest not in found[0].message.split("expected")[0]
+
+
+def test_u30_malformed_local_digest_is_pv005_only(tmp_path: Path) -> None:
+    _copy_chart(tmp_path)
+    data = _local_doc("charts/fixture-echo", "sha256:xyz")
+    assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV005"]
+
+
+def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> None:
+    chart = _copy_chart(tmp_path)
+    digest = pv._tree_digest(chart)
+    lines = "".join(
+        f"{item.relative_to(chart).as_posix()}\0"
+        f"{hashlib.sha256(item.read_bytes()).hexdigest()}\n"
+        for item in sorted(chart.rglob("*"))
+        if item.is_file()
+    )
+    assert digest == "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
+    (chart / ".DS_Store").write_bytes(b"noise")
+    assert pv._tree_digest(chart) == digest
+    (chart / "templates" / "extra.yaml").write_text("a: 1\n", encoding="utf-8")
+    assert pv._tree_digest(chart) != digest
+
+
+def test_tree_digest_includes_packaged_subcharts(tmp_path: Path) -> None:
+    chart = _copy_chart(tmp_path)
+    digest = pv._tree_digest(chart)
+    (chart / "charts").mkdir()
+    package = chart / "charts" / "dep.tgz"
+    package.write_bytes(b"first")
+    first = pv._tree_digest(chart)
+    package.write_bytes(b"second")
+    second = pv._tree_digest(chart)
+    assert len({digest, first, second}) == 3
+
+
+def test_committed_fixture_chart_digest_matches_the_fixture_pins() -> None:
+    pins = yaml.safe_load((ROOT / "tests/fixtures/platform/versions.yaml").read_text())
+    chart = pins["addons"]["fixture-echo"]["chart"]
+    assert chart["digest"] == pv._tree_digest(ROOT / chart["path"])
+
+
+def test_tree_digest_rejects_symlinks(tmp_path: Path) -> None:
+    chart = _copy_chart(tmp_path)
+    (chart / "link").symlink_to(chart / "Chart.yaml")
+    with pytest.raises(pv.UsageError, match="symlinks"):
+        pv._tree_digest(chart)
+
+
+def _bumped(data: Any, **changes: Any) -> Any:
+    head = copy.deepcopy(data)
+    addon = _walk(head, ADDON)
+    for dotted, value in changes.items():
+        parts = dotted.split("__")
+        target = addon
+        for part in parts[:-1]:
+            target = target[int(part) if part.isdigit() else part]
+        target[parts[-1]] = value
+    return head
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"chart__version": "v1.17.0"},
+        {"chart__version": "v1.17.0", "chart__digest": "sha256:" + "c" * 64},
+        {
+            "chart__version": "v1.17.0",
+            "chart__digest": "sha256:" + "c" * 64,
+            "released": dt.date(2026, 9, 5),
+        },
+        {"images__0__tag": "v1.17.0"},
+    ],
+)
+def test_u31_bump_without_matching_pin_changes_fails_pv009(
+    tmp_path: Path, changes: dict[str, Any]
+) -> None:
+    base = real_doc()
+    head = _bumped(base, **changes)
+    assert rules_of(run_data(tmp_path, head, base_data=base)) == ["PV009"]
+
+
+def test_u31_complete_bump_passes(tmp_path: Path) -> None:
+    base = real_doc()
+    head = _bumped(
+        base,
+        chart__version="v1.17.0",
+        chart__digest="sha256:" + "c" * 64,
+        released=dt.date(2026, 10, 10),
+        adopted=dt.date(2026, 11, 20),
+        images__0__tag="v1.17.0",
+        images__0__digest="sha256:" + "d" * 64,
+    )
+    assert run_data(tmp_path, head, base_data=base) == []
+
+
+def test_u31_unchanged_pins_do_not_fail_pv009(tmp_path: Path) -> None:
+    base = real_doc()
+    assert run_data(tmp_path, copy.deepcopy(base), base_data=base) == []
+
+
+def test_u32_absent_new_and_removed_add_ons_are_not_pv009(tmp_path: Path) -> None:
+    head = real_doc()
+    pins = write_yaml(tmp_path / "pins.yaml", head)
+    absent = str(tmp_path / "nope.yaml")
+    found = pv.run_check(pins, root=tmp_path, deps=deps(), base=absent)
+    assert found == []
+    other = real_doc()
+    other["addons"] = {"other": addon_block()}
+    assert run_data(tmp_path, head, base_data=other) == []
+    assert run_data(tmp_path, {**head, "addons": {}}, base_data=head) == []
+    weird = real_doc()
+    weird["addons"] = {"cert-manager": "not-a-mapping"}
+    assert run_data(tmp_path, head, base_data=weird) == []
+    assert run_data(tmp_path, head, base_data=["not", "a", "mapping"]) == []
+
+
+def test_u32_duplicate_key_in_base_is_a_usage_error(tmp_path: Path) -> None:
+    pins = write_yaml(tmp_path / "pins.yaml", real_doc())
+    base = tmp_path / "base.yaml"
+    base.write_text("a: 1\na: 2\n", encoding="utf-8")
+    with pytest.raises(pv.UsageError, match="duplicate key"):
+        pv.run_check(pins, root=tmp_path, deps=deps(), base=str(base))
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("tools", "helm", "version"), "latest"),
+        (("tools", "helm", "version"), "4.0.0"),
+        (("tools", "helm", "version"), "3.x"),
+        (("tools", "helm", "version"), 3.19),
+        (("tools", "kubeconform", "version"), "latest"),
+        (("tools", "helm", "sha256", "linux-arm64"), "A" * 64),
+        (("tools", "helm", "sha256", "linux-arm64"), "a" * 63),
+        (("tools", "helm", "sha256", "linux-arm64"), 7),
+        (("tools", "helm", "sha256", "linux-s390x"), "a" * 64),
+        (("tools", "kubeconform", "kubernetes_version"), "1.x"),
+        (("tools", "kubeconform", "kubernetes_version"), 1.33),
+        (
+            ("tools", "kubeconform", "schema_location"),
+            "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+            "master/{{.ResourceKind}}.json",
+        ),
+        (("tools", "kubeconform", "schema_location"), "http://example.com/x"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "../x/y.json"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "a/../b.json"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "a/.."),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "x.json?a=1"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "a%2e%2e/x"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "a b.json"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "x@host.json"),
+        (("tools", "kubeconform", "schema_location"), SCHEMA_BASE),
+        (("tools", "kubeconform", "schema_location"), 7),
+    ],
+)
+def test_u33_tool_pin_violations_fail_pv030(
+    tmp_path: Path, path: tuple[Any, ...], value: Any
+) -> None:
+    assert run_edit(tmp_path, path, value) == ["PV030"]
+
+
+def test_schema_location_allows_template_suffixes_and_dotted_names(
+    tmp_path: Path,
+) -> None:
+    path = ("tools", "kubeconform", "schema_location")
+    assert run_edit(tmp_path, path, SCHEMA_BASE + "a..b/{{.ResourceKind}}.json") == []
+
+
+def test_u33_missing_arch_checksum_fails_pv030(tmp_path: Path) -> None:
+    data = real_doc()
+    drop(data, ("tools", "helm", "sha256", "linux-arm64"))
+    assert rules_of(run_data(tmp_path, data)) == ["PV030"]
+
+
+def test_u33_missing_checksum_map_is_pv001(tmp_path: Path) -> None:
+    assert run_drop(tmp_path, ("tools", "helm", "sha256")) == ["PV001"]
+
+
+def test_tool_age_and_dates_use_the_shared_rules(tmp_path: Path) -> None:
+    data = real_doc()
+    edit(data, ("tools", "helm", "adopted"), dt.date(2026, 9, 10))
+    assert rules_of(run_data(tmp_path, data)) == ["PV007"]
+    edit(data, ("tools", "helm", "adopted"), dt.date(2999, 1, 1))
+    assert rules_of(run_data(tmp_path, data)) == ["PV006"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: &x 1\nb: 2\n",
+        "a: &x 1\nb: *x\n",
+        "a: &x [1]\nb: *x\n",
+        "a: !!str &x 1\n",
+        "a: *x\n",
+    ],
+)
+def test_yaml_anchors_and_aliases_are_pv001(tmp_path: Path, text: str) -> None:
+    pins = tmp_path / "pins.yaml"
+    pins.write_text(text, encoding="utf-8")
+    found = pv.run_check(pins, root=tmp_path, deps=deps())
+    assert rules_of(found) == ["PV001"]
+    assert "anchors and aliases" in found[0].message and "line 1" in found[0].message
+    good = write_yaml(tmp_path / "good.yaml", real_doc())
+    with pytest.raises(pv.UsageError, match="anchors and aliases"):
+        pv.run_check(good, root=tmp_path, deps=deps(), base=str(pins))
+
+
+@pytest.mark.parametrize(
+    "text", ["? [a, b]\n: 1\n", "? {a: 1}\n: 2\n", "x:\n  ? [a]\n  : 1\n"]
+)
+def test_non_scalar_mapping_keys_are_pv001(tmp_path: Path, text: str) -> None:
+    pins = tmp_path / "pins.yaml"
+    pins.write_text(text, encoding="utf-8")
+    found = pv.run_check(pins, root=tmp_path, deps=deps())
+    assert rules_of(found) == ["PV001"]
+    assert "non-scalar mapping key" in found[0].message
+
+
+def test_u35_empty_add_ons_with_valid_tools_pass(tmp_path: Path) -> None:
+    data = real_doc()
+    data["addons"] = {}
+    assert run_data(tmp_path, data) == []
+
+
+def test_u36_main_exit_codes_for_bad_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    syntax = tmp_path / "syntax.yaml"
+    syntax.write_text("a: [unclosed\n", encoding="utf-8")
+    big = tmp_path / "big.yaml"
+    big.write_bytes(b"#" * (pv.MAX_YAML_BYTES + 1))
+    for pins in (syntax, big, tmp_path / "missing.yaml"):
+        argv = ["check", "--pins", str(pins), "--repo-root", str(tmp_path)]
+        assert pv.main(argv, clock=lambda: TODAY) == 2
+    assert capsys.readouterr().err.count("error:") == 3
+
+
+def test_check_exit_codes_and_finding_line_format(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = write_yaml(tmp_path / "good.yaml", real_doc())
+    argv = ["check", "--pins", str(good), "--repo-root", str(tmp_path)]
+    assert pv.main(argv, clock=lambda: TODAY) == 0
+    bad_data = real_doc()
+    edit(bad_data, (*CHART, "version"), "latest")
+    bad = write_yaml(tmp_path / "bad.yaml", bad_data)
+    argv = ["check", "--pins", str(bad), "--repo-root", str(tmp_path)]
+    assert pv.main(argv, clock=lambda: TODAY) == 1
+    err = capsys.readouterr().err.strip()
+    assert err.startswith(f"PV003 {bad} addons.cert-manager.chart.version: ")
+
+
+def test_digest_command_prints_the_tree_digest(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    assert pv.main(["digest", "--chart", str(FIXTURE_CHART)]) == 0
+    assert capsys.readouterr().out.strip() == pv._tree_digest(FIXTURE_CHART)
+    assert pv.main(["digest", "--chart", str(tmp_path / "missing")]) == 2
+
+
+def _policy_dir(tmp_path: Path) -> Path:
+    shutil.copytree(ROOT / "tests/fixtures/platform/policy", tmp_path / "policy")
+    return tmp_path / "policy"
+
+
+def _run_fixtures(directory: Path) -> int:
+    argv = ["fixtures", "--dir", str(directory), "--repo-root", str(ROOT)]
+    return pv.main(argv, clock=lambda: TODAY)
+
+
+def test_committed_policy_fixtures_pass(tmp_path: Path) -> None:
+    assert _run_fixtures(_policy_dir(tmp_path)) == 0
+
+
+def test_fixtures_fail_when_a_fail_case_is_copied_into_pass(tmp_path: Path) -> None:
+    directory = _policy_dir(tmp_path)
+    shutil.copy(
+        directory / "fail" / "PV004-image-latest.yaml", directory / "pass" / "bad.yaml"
+    )
+    assert _run_fixtures(directory) == 1
+
+
+def test_fixtures_fail_when_a_fail_case_yields_the_wrong_rule(tmp_path: Path) -> None:
+    directory = _policy_dir(tmp_path)
+    shutil.move(
+        directory / "fail" / "PV004-image-latest.yaml",
+        directory / "fail" / "PV003-wrong.yaml",
+    )
+    assert _run_fixtures(directory) == 1
+    shutil.copy(
+        directory / "pass" / "age-14-days.yaml", directory / "fail" / "PV003-ok.yaml"
+    )
+    assert _run_fixtures(directory) == 1
+
+
+def test_fixtures_fail_when_a_fail_case_is_not_named_by_rule(tmp_path: Path) -> None:
+    directory = _policy_dir(tmp_path)
+    shutil.copy(
+        directory / "fail" / "PV004-image-latest.yaml", directory / "fail" / "oops.yaml"
+    )
+    assert _run_fixtures(directory) == 1
+
+
+def test_fixtures_fail_when_a_directory_is_empty(tmp_path: Path) -> None:
+    directory = _policy_dir(tmp_path)
+    for item in (directory / "pass").glob("*.yaml"):
+        item.unlink()
+    assert _run_fixtures(directory) == 1
+
+
+def test_finding_render_and_report_serialisation() -> None:
+    finding = pv.Finding("PV001", "f.yaml", "a.b", "boom")
+    assert finding.render() == "PV001 f.yaml a.b: boom"
+    report = pv.Report()
+    assert report.exit_code() == 0
+    report.add("check", [finding])
+    assert report.exit_code() == 1
+    report.error = "tool failed"
+    assert report.exit_code() == 3
+    assert '"rule": "PV001"' in report.to_json()

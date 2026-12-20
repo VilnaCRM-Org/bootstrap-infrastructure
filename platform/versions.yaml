@@ -1,0 +1,20 @@
+# Platform pin file; see docs/platform-versions.md. Tool pins verified against upstream checksums on 2026-12-17.
+schema_version: 1
+tools:
+  helm:
+    version: 3.22.1
+    released: 2026-10-15
+    adopted: 2026-12-17
+    sha256:
+      linux-amd64: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+      linux-arm64: 4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d
+  kubeconform:
+    version: 0.8.0
+    released: 2026-06-04
+    adopted: 2026-12-17
+    kubernetes_version: 1.34.0
+    schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/8f3a9bddccbbf525cf0ec3580f752659011e1fa8/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
+    sha256:
+      linux-amd64: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+      linux-arm64: 1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87
+addons: {}

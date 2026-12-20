@@ -1,0 +1,33 @@
+# Real-mode case: a chart version with the v prefix that upstream cert-manager uses.
+schema_version: 1
+tools:
+  helm:
+    version: 3.19.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    sha256:
+      linux-amd64: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      linux-arm64: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  kubeconform:
+    version: 0.7.0
+    released: 2026-09-01
+    adopted: 2026-10-01
+    kubernetes_version: 1.33.0
+    schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/0123456789abcdef0123456789abcdef01234567/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
+    sha256:
+      linux-amd64: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      linux-arm64: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+addons:
+  cert-manager:
+    chart:
+      name: cert-manager
+      source: helm
+      repository: https://charts.jetstack.io
+      version: v1.19.1
+      digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
+    released: 2026-09-01
+    adopted: 2026-10-01
+    images:
+      - name: quay.io/jetstack/cert-manager-controller
+        tag: v1.19.1
+        digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
