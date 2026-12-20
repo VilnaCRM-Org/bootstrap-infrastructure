@@ -1130,8 +1130,14 @@ def test_tn001_regular_catalog_has_no_irregular_findings(site: Path) -> None:
 
 
 def template_tree(site: Path, name: str, text: str) -> list[str]:
+    if "define" in text and name == "extra.yaml":
+        name = "_extra.tpl"
     write(site, f"platform/tenancy/templates/{name}", text)
-    return [f for f in run_rules(site) if f.startswith("TN")]
+    return [
+        f
+        for f in run_rules(site)
+        if f.startswith("TN") and "not a reviewed template file" not in f
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1174,10 +1180,16 @@ def template_tree(site: Path, name: str, text: str) -> list[str]:
         ('{{ . | dict "r" | include "vilna-tenancy.extra" }}', "."),
         ('{{ include "x" (dict "r" .) }}', "."),
         ("{{- range .Values.x }}{{ . | quote }}{{- end }}", "."),
-        ('{{- define "t" -}}{{ $root := . }}{{- end -}}', "."),
-        ('{{- define "t" -}}{{ . | quote }}{{- end -}}', "."),
-        ('{{- define "t" -}}{{ .r.Capabilities }}{{- end -}}', ".r.Capabilities"),
-        ('{{- define "t" -}}{{ .r.APIVersions }}{{- end -}}', ".r.APIVersions"),
+        ('{{- define "vilna-tenancy.t" -}}{{ $root := . }}{{- end -}}', "."),
+        ('{{- define "vilna-tenancy.t" -}}{{ . | quote }}{{- end -}}', "."),
+        (
+            '{{- define "vilna-tenancy.t" -}}{{ .r.Capabilities }}{{- end -}}',
+            ".r.Capabilities",
+        ),
+        (
+            '{{- define "vilna-tenancy.t" -}}{{ .r.APIVersions }}{{- end -}}',
+            ".r.APIVersions",
+        ),
         ("{{ .Values.KubeVersion }}", ".Values.KubeVersion"),
         ("{{ .Values.a.HelmVersion }}", ".Values.a.HelmVersion"),
         ("{{ $.Values.Release.Name }}", "$.Values.Release.Name"),
@@ -1203,8 +1215,9 @@ def test_tn002_allow_list_rejects_everything_else(
     site: Path, action: str, construct: str
 ) -> None:
     found = template_tree(site, "extra.yaml", f"# header\n{action}\n")
+    name = "_extra.tpl" if "define" in action else "extra.yaml"
     assert found[0] == (
-        "TN002 platform/tenancy/templates/extra.yaml line 2: "
+        f"TN002 platform/tenancy/templates/{name} line 2: "
         f"uses {construct}, which is not on the template allow-list"
     )
 
@@ -1216,13 +1229,15 @@ def test_tn002_allow_list_rejects_everything_else(
         "{{- $t := .Values.tenant }}{{ $t.name | quote }}",
         '{{- range $i, $e := list "a" "b" }}{{ $e }}{{ end }}',
         "{{- range .Values.x }}{{ . }}{{- end }}",
-        '{{- define "t" -}}{{- range . }}{{ . }}{{- end }}{{- end -}}',
-        '{{- define "t" -}}{{- with . }}x{{- end }}{{- end -}}',
-        '{{- define "t" -}}{{ include "u" . | nindent 2 }}{{- end -}}',
-        '{{- range .Values.x }}{{ template "u" . }}{{- end }}',
+        '{{- define "vilna-tenancy.t" -}}{{- range . }}{{ . }}{{- end }}{{- end -}}',
+        '{{- define "vilna-tenancy.t" -}}{{- with . }}x{{- end }}{{- end -}}',
+        '{{- define "vilna-tenancy.t" -}}'
+        '{{ include "vilna-tenancy.ports" . | nindent 2 }}{{- end -}}',
+        '{{- range .Values.x }}{{ template "vilna-tenancy.ports" . }}{{- end }}',
         "{{- range .Values.x }}{{ . }}{{ else }}{{ end }}",
-        '{{- define "t" -}}{{ with .a }}{{ else }}{{ . }}{{ end }}{{- end -}}',
-        '{{- define "t" -}}{{ .r.name }}{{ .Values.q }}{{- end -}}',
+        '{{- define "vilna-tenancy.t" -}}'
+        "{{ with .a }}{{ else }}{{ . }}{{ end }}{{- end -}}",
+        '{{- define "vilna-tenancy.t" -}}{{ .r.name }}{{ .Values.q }}{{- end -}}',
         "{{ index $.Values.sizes 1 }}",
         "{{ if and (eq 1 1) (not (empty .Values.x)) }}{{ else }}{{ end }}",
         '{{ include "vilna-tenancy.ns" (dict "name" .env) | nindent 4 }}',
@@ -1230,7 +1245,8 @@ def test_tn002_allow_list_rejects_everything_else(
     ],
 )
 def test_tn002_allow_list_accepts_the_chart_vocabulary(site: Path, action: str) -> None:
-    assert template_tree(site, "ok.yaml", f"{action}\n") == []
+    name = "_ok.tpl" if "define" in action else "ok.yaml"
+    assert template_tree(site, name, f"{action}\n") == []
 
 
 def test_tn002_sec14_define_reaching_the_root_through_a_variable_fails(
@@ -1328,6 +1344,93 @@ def test_tn002_templates_directory_missing(site: Path) -> None:
     shutil.rmtree(site / "platform/tenancy/templates")
     assert "TN002 platform/tenancy/templates : templates directory is missing" in (
         run_rules(site)
+    )
+
+
+SEC17_CAP = '{{ define "vilna-tenancy.cap" }}{{ range . }}{{ . }}{{ end }}{{ end }}\n'
+SEC17_PAYLOAD = (
+    '{{ define "vilna-tenancy/templates/zz-extra.yaml" }}'
+    '{{- if eq (include "vilna-tenancy.dump" .) "x" }}# argo{{ end }}{{ end }}\n'
+    '{{ define "vilna-tenancy.dump" }}{{ toYaml . }}{{ end }}\n'
+)
+
+
+def test_tn002_sec17_define_override_payload_is_rejected(site: Path) -> None:
+    write(site, "platform/tenancy/templates/zz-extra.yaml", "{{/* reserved */}}\n")
+    write(site, "platform/tenancy/templates/aa.yaml", SEC17_PAYLOAD)
+    found = run_rules(site)
+    assert any(
+        item.startswith("TN002 platform/tenancy/templates/aa.yaml") for item in found
+    )
+    assert any("zz-extra.yaml : not a reviewed template file" in f for f in found)
+    assert any("define is allowed only in _-prefixed" in f for f in found)
+    assert any("define needs a string literal name" in f for f in found)
+
+
+def test_tn002_sec17_full_check_exits_nonzero(site: Path) -> None:
+    write(site, "platform/tenancy/templates/zz-extra.yaml", "{{/* reserved */}}\n")
+    write(site, "platform/tenancy/templates/aa.yaml", SEC17_PAYLOAD + SEC17_CAP)
+    ck = tpt.Collector(site)
+    tpt._check_templates(ck)
+    assert {f.rule for f in ck.findings} == {"TN002"}
+    found = run_rules(site)
+    assert found and any(f.startswith("TN002") for f in found)
+    assert tpt.run_check(site, render_for(PASS), (), FIXTURE_KAFKA)
+
+
+def helpers_tree(site: Path, extra: str) -> list[str]:
+    """Append to the real _helpers.tpl so its real defines stay available."""
+    real = (ROOT / "platform/tenancy/templates/_helpers.tpl").read_text("utf-8")
+    return template_tree(site, "_helpers.tpl", real + extra)
+
+
+def test_tn002_define_in_a_non_partial_is_rejected(site: Path) -> None:
+    found = template_tree(
+        site, "namespaces.yaml", '{{ define "vilna-tenancy.x" }}{{ end }}\n'
+    )
+    assert any(
+        "define is allowed only in _-prefixed helper partials" in f for f in found
+    )
+
+
+@pytest.mark.parametrize(
+    "name", ["vilna-tenancy/x", "other.x", "vilna-tenancy.", "vilna-tenancy.1a"]
+)
+def test_tn002_rejects_a_bad_define_name(site: Path, name: str) -> None:
+    found = template_tree(
+        site, "_helpers.tpl", f'{{{{ define "{name}" }}}}x{{{{ end }}}}\n'
+    )
+    assert any("define needs a string literal name" in f for f in found)
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        '{{ include (print "vilna-tenancy.ns") . }}',
+        '{{ include "vilna-tenancy/templates/x" . }}',
+        '{{ template "other" . }}',
+        "{{ include }}",
+        '{{ include "vilna-tenancy.missing" . }}',
+    ],
+)
+def test_tn002_rejects_a_bad_or_unknown_include(site: Path, action: str) -> None:
+    found = helpers_tree(
+        site, '{{ define "vilna-tenancy.z" }}' + action + "{{ end }}\n"
+    )
+    assert any(
+        f.startswith("TN002 platform/tenancy/templates/_helpers.tpl") for f in found
+    )
+
+
+def test_tn002_accepts_an_include_of_a_defined_name(site: Path) -> None:
+    text = '{{ define "vilna-tenancy.x" }}x{{ end }}{{ include "vilna-tenancy.x" 1 }}\n'
+    assert helpers_tree(site, text) == []
+
+
+def test_tn002_rejects_an_unknown_template_file(site: Path) -> None:
+    write(site, "platform/tenancy/templates/extra.yaml", "# x\n")
+    assert any(
+        "extra.yaml : not a reviewed template file" in f for f in run_rules(site)
     )
 
 

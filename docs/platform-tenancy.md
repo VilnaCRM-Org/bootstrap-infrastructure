@@ -117,7 +117,14 @@ time with `--api-versions` for `argoproj.io/v1alpha1`, `bitnami.com/v1alpha1`,
 renders is TN002. Both renders pass `--include-crds`, and any entry of
 `platform/tenancy/` other than `Chart.yaml`, `values.yaml`, `templates/`,
 `tenants/` and `.helmignore` (for example `charts/` or `crds/`) is TN002, as
-are chart dependencies. In the e2e, each `tenancy-<name>` Application's
+are chart dependencies. Helm parses every template into one set and renders each
+file by its template name, so a `define` named like another file would replace
+it. TN002 therefore also requires: `templates/` holds only `_helpers.tpl`,
+`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml` and
+`limitranges.yaml` (a constant in the reviewed checker); `define` appears only in
+`_`-prefixed partials; every `define`, `include` and `template` name is a string
+literal matching `^vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*$` (no `/`), and each
+included name is defined in the chart. In the e2e, each `tenancy-<name>` Application's
 `status.resources` (group, kind, namespace, name) must equal the objects the
 chart contract expects, exactly the catalog `tenancy-<name>` Applications may
 use project `platform-tenancy`, and each live Namespace, NetworkPolicy,

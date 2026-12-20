@@ -137,6 +137,16 @@ ROOT_CONTEXT_KEYS = frozenset(
 CHART_ENTRIES = frozenset(
     {"Chart.yaml", "values.yaml", "templates", "tenants", ".helmignore"}
 )
+# The only files templates/ may hold. Helm parses every template into one set and
+# renders each file by its template name, so a define named like another file would
+# replace it. Adding a file means changing this reviewed constant.
+TEMPLATE_FILES = frozenset(
+    {
+        "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
+        "resourcequotas.yaml", "limitranges.yaml",
+    }
+)  # fmt: skip
+TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
 PROBE_API_VERSIONS = (
     "argoproj.io/v1alpha1",
     "bitnami.com/v1alpha1",
@@ -1206,24 +1216,68 @@ def _next_frames(frames: list[tuple[bool, bool]], action: str) -> None:
         frames.append((outer, outer))
 
 
+def _name_refs(tokens: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Return ``(word, argument)`` for define/include/template; argument may be bad."""
+    refs = []
+    for index, (kind, text) in enumerate(tokens):
+        if kind == "ident" and text in ("define", "include", "template"):
+            nxt = tokens[index + 1] if index + 1 < len(tokens) else ("", "")
+            literal = nxt[1][1:-1] if nxt[0] == "str" else ""
+            refs.append((text, literal if TEMPLATE_NAME.fullmatch(literal) else ""))
+    return refs
+
+
+def _define_problem(path: Path, word: str, name: str) -> str:
+    """TN002 text for one define/include/template reference, or ``""``."""
+    if not name:
+        return f"{word} needs a string literal name matching {TEMPLATE_NAME.pattern}"
+    if word == "define" and not path.name.startswith("_"):
+        return "define is allowed only in _-prefixed helper partials"
+    return ""
+
+
+def _scan_template(
+    ck: Collector, path: Path, defined: set[str], used: list[tuple[str, str, str]]
+) -> None:
+    """TN002 on one template file; collect define names and include references."""
+    display = path.relative_to(ck.root).as_posix()
+    text = path.read_text(encoding="utf-8")
+    declared: set[str] = set()
+    frames = [(False, False)]
+    for match in ACTION.finditer(text):
+        line = f"line {text.count(chr(10), 0, match.start()) + 1}"
+        found = _action_problem(match.group(0), declared, frames[-1][0])
+        _next_frames(frames, match.group(0))
+        if found:
+            message = f"uses {found}, which is not on the template allow-list"
+            ck.add("TN002", display, line, message)
+        for word, name in _name_refs(_action_tokens(match.group(0))):
+            problem = _define_problem(path, word, name)
+            if problem:
+                ck.add("TN002", display, line, problem)
+            elif word == "define":
+                defined.add(name)
+            else:
+                used.append((display, line, name))
+
+
 def _check_templates(ck: Collector) -> None:
     """TN002: templates only use the reviewed allow-list of actions and values."""
     base = ck.root / TEMPLATES_DIR
     if not base.is_dir():
         ck.add("TN002", TEMPLATES_DIR, "", "templates directory is missing")
         return
+    defined: set[str] = set()
+    used: list[tuple[str, str, str]] = []
     for path in sorted(item for item in base.rglob("*") if item.is_file()):
-        display = path.relative_to(ck.root).as_posix()
-        text = path.read_text(encoding="utf-8")
-        declared: set[str] = set()
-        frames = [(False, False)]
-        for match in ACTION.finditer(text):
-            found = _action_problem(match.group(0), declared, frames[-1][0])
-            _next_frames(frames, match.group(0))
-            if found:
-                line = text.count("\n", 0, match.start()) + 1
-                message = f"uses {found}, which is not on the template allow-list"
-                ck.add("TN002", display, f"line {line}", message)
+        if path.relative_to(base).as_posix() not in TEMPLATE_FILES:
+            display = path.relative_to(ck.root).as_posix()
+            message = f"not a reviewed template file (only {sorted(TEMPLATE_FILES)})"
+            ck.add("TN002", display, "", message)
+        _scan_template(ck, path, defined, used)
+    for display, line, name in used:
+        if name not in defined:
+            ck.add("TN002", display, line, f"{name} is not defined in the chart")
 
 
 def _size_names(values: Mapping[str, Any] | None) -> frozenset[str] | None:
