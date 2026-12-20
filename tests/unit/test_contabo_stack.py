@@ -540,6 +540,17 @@ def test_check_duplicate_servers_allows_live_plus_creates_at_the_cap() -> None:
     assert stack.check_duplicate_servers(preview, live, _configs()).ok
 
 
+def test_check_duplicate_servers_cap_ignores_an_up_without_creates() -> None:
+    """An import-only or update-only up passes even with more than 4 live servers."""
+    preview = {"steps": [_step("main-1", "same")]}
+    live = {"data": [{"displayName": f"other-{index}"} for index in range(6)]}
+    assert stack.check_duplicate_servers(preview, live, _configs()).ok
+    one_create = {"steps": [_step("main-2", "create")]}
+    refused = stack.check_duplicate_servers(one_create, live, _configs())
+    assert not refused.ok
+    assert "over the 4-server cap" in refused.findings[0]
+
+
 def test_check_duplicate_servers_allows_a_verified_first_time_create() -> None:
     """Every live instance declared as an importId lets a fresh create through."""
     preview = {

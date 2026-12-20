@@ -1104,3 +1104,9 @@ Owner decision relayed by the coordinator: do not wait for CodeRabbit; once CI i
 - FR/NFR reviewer (Opus): every FR/NFR PASS; F1 failed the runbook line of the PRD: `docs/state-backend.md` did not name the "R2 enabled with billing" owner-setup step. Info items: the `contabo_stack.py` module docstring omitted the state-tracked accounting rule; N3 and N5 accepted as before.
 - Code review (high effort): one doc statement contradicted the code. Import step 3 of `docs/contabo-provider.md` said the preview refuses live-name duplicates, unaccounted live ids and cap breaches, but `check_duplicate_servers` runs only for `up`.
 - Fixed: the R2 billing prerequisite added to prerequisite 2 of the runbook, import step 3 now says those refusals run on `up` only, and the module docstring now states the state-tracked rule. Code unchanged. Iteration 2 follows on the new head.
+
+## Local final gate iteration 2/5 result (head d9edb90): both FAILED
+
+- FR/NFR reviewer: every FR/NFR PASS; one doc/code mismatch: `docs/github-actions-secrets.md` said preview-run runs the duplicate-server check, which runs for `up` only. It also asked that CI results be recorded as observed evidence and that the check count be exact.
+- Code review (high effort): the same doc mismatch, plus one real defect: `_cap_finding` refused an `up` that proposes no create whenever the account held more than 4 servers (for example an import-only or displayName-only apply on a shared account).
+- Fixed: `_cap_finding` returns no finding when there are no creates (test added: 6 live servers, import/update-only `up` passes, one create is refused); the secrets doc wording now says the duplicate-server and live-inventory cap checks run for `up` only. Code changed, so a fresh validation log is recorded for the new head.

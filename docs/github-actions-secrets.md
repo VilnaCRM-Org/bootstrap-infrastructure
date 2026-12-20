@@ -93,8 +93,8 @@ value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 
 Those credentialed steps are not credential-free: in `preview-run` and
 `apply-plan` the same step that runs `pulumi preview` also runs `discover`
-and the full `check` (including the live product and duplicate-server
-checks) with every Contabo and R2 credential present, and `apply-run` runs
+and the full `check` (the live product checks; the duplicate-server and
+live-inventory cap checks run for `up` only) with every Contabo and R2 credential present, and `apply-run` runs
 `pulumi up`. Credential-free analysis happens only in the analyze jobs,
 `preview-check` and `apply-guard`: they hold no secret, download only the
 redacted preview (and, for `up`, the gpg-encrypted plan, which they cannot

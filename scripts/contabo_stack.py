@@ -620,9 +620,14 @@ def _unaccounted_live_findings(
 def _cap_finding(
     live_instances: Sequence[Mapping[str, Any]], creates: Sequence[Mapping[str, Any]]
 ) -> list[str]:
-    """Refuse any set of creates that would push the fleet over ``guard.MAX_NODES``."""
+    """Refuse any set of creates that would push the fleet over ``guard.MAX_NODES``.
+
+    An ``up`` that proposes no create can never add a server, so the live
+    inventory alone (for example other servers on a shared account) does not
+    refuse it.
+    """
     total = len(live_instances) + len(creates)
-    if total <= guard.MAX_NODES:
+    if not creates or total <= guard.MAX_NODES:
         return []
     return [
         f"{len(live_instances)} live Contabo instance(s) plus {len(creates)} "
