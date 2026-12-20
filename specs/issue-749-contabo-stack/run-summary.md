@@ -984,3 +984,44 @@ test-coverage` (repo-wide) not run: Docker is unavailable in this sandbox.
 | `uv run python scripts/workflow_dispatch_inventory.py --check` | 0 | contabo-pulumi.yml and contabo-state-backup.yml guarded |
 | `gitleaks detect --log-opts="origin/main..HEAD"` | 0 | no leaks |
 | GitHub CI on ab7dbb1 | | 30 checks pass, 0 open code-scanning alerts on refs/pull/782/head |
+
+## finish-pr attempt 3/5 (Maintainability CI fix, `fix-brief-8.md`)
+
+Ledger `do-sdlc-finish-pr` 3/5. CI check `Maintainability` (`make
+test-maintainability`, `uv run xenon --max-absolute B --max-modules B
+--max-average A pulumi policy scripts`) failed: block
+`scripts/contabo_stack.py:524 check_duplicate_servers` had cyclomatic rank
+C.
+
+Fix: split `check_duplicate_servers` into three small, single-purpose
+helpers, each extracted verbatim with no logic change — `_name_duplicate_findings`
+(the per-create displayName/logical-name match against live instances),
+`_unaccounted_live_findings` (the accounted-importId reconciliation and its
+refusal message), and `_cap_finding` (the live-plus-create total against
+`guard.MAX_NODES`). `check_duplicate_servers` now only computes
+`live_instances`, `live` and `creates` and concatenates the three helpers'
+findings in the same order as before; every finding string, ordering and
+the public signature are unchanged.
+
+Local sandbox validation (no Docker/live AWS/Contabo credentials available
+here, per AGENTS.md): `uv run xenon --max-absolute B --max-modules B
+--max-average A scripts` and the exact failing command `uv run xenon
+--max-absolute B --max-modules B --max-average A pulumi policy scripts`
+both exit 0 with no violations; `uv run radon cc -s -n C
+scripts/contabo_*.py` reports no block at C or worse; `uv run radon mi -s
+-n B scripts/contabo_stack.py scripts/contabo_preapply_guard.py` shows
+`contabo_stack.py` at B (15.14) (`contabo_preapply_guard.py`'s C (2.74) is
+pre-existing and untouched this round, informational only per the brief).
+`uv run ruff check`/`format --check` clean on `contabo_stack.py` and the
+rest of `scripts/`; `uv run ty check` with the `make test-ty` flags clean
+on `contabo_stack.py`; `uv run bandit -q scripts/contabo_stack.py` clean
+(only comment-heuristic warnings, no findings); `uv run pytest
+tests/unit/test_contabo_*.py --cov=scripts --cov-branch` — 414 passed, 100
+percent branch coverage on `contabo_preapply_guard.py` (600 stmts, 228
+branches), `contabo_stack.py` (482, 128) and `contabo_state_backend.py`
+(210, 36), all unchanged behaviour and messages. `make ci-pr`/`make
+test-coverage` (repo-wide, Docker-backed) not run: Docker is unavailable in
+this sandbox.
+
+Changed paths (attempt 3): `scripts/contabo_stack.py` (refactor only, no
+behaviour change), this file.

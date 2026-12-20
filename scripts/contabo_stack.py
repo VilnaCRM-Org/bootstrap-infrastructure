@@ -521,6 +521,63 @@ def _accounted_import_ids(configs: Mapping[str, guard.StackConfig]) -> frozenset
     )
 
 
+def _name_duplicate_findings(
+    creates: Sequence[Mapping[str, Any]], live: set[str]
+) -> list[str]:
+    """Flag any proposed create whose logical name or displayName is already live."""
+    findings: list[str] = []
+    for step in creates:
+        for name in sorted(_new_instance_names(step) & live):
+            findings.append(
+                f"{guard.step_urn(step)} would order a new server named {name}, "
+                "but a live server with that name already exists; import it "
+                "instead (state may be lost or tampered)"
+            )
+    return findings
+
+
+def _unaccounted_live_findings(
+    creates: Sequence[Mapping[str, Any]],
+    live_instances: Sequence[Mapping[str, Any]],
+    configs: Mapping[str, guard.StackConfig],
+) -> list[str]:
+    """Refuse every create unless each live instance id is a declared importId."""
+    if not creates:
+        return []
+    accounted = _accounted_import_ids(configs)
+    unaccounted = sorted(
+        {
+            str(item["instanceId"])
+            for item in live_instances
+            if item.get("instanceId") is not None
+            and str(item["instanceId"]) not in accounted
+        }
+    )
+    if not unaccounted:
+        return []
+    return [
+        "live Contabo instance id(s) "
+        f"{', '.join(unaccounted)} are not declared as importId in the "
+        "committed stack config; restore state or add that server's "
+        "id as importId (import it) before ordering anything"
+    ]
+
+
+def _cap_finding(
+    live_instances: Sequence[Mapping[str, Any]], creates: Sequence[Mapping[str, Any]]
+) -> list[str]:
+    """Refuse any set of creates that would push the fleet over ``guard.MAX_NODES``."""
+    total = len(live_instances) + len(creates)
+    if total <= guard.MAX_NODES:
+        return []
+    return [
+        f"{len(live_instances)} live Contabo instance(s) plus {len(creates)} "
+        f"proposed create(s) total {total}, over the {guard.MAX_NODES}-server "
+        "cap; restore state or import the existing server(s) instead of "
+        "creating new ones"
+    ]
+
+
 def check_duplicate_servers(
     preview: object,
     document: object,
@@ -554,39 +611,11 @@ def check_duplicate_servers(
         and step.get("op") == "create"
         and guard.protected_kind(step) == "Instance"
     ]
-    findings: list[str] = []
-    for step in creates:
-        for name in sorted(_new_instance_names(step) & live):
-            findings.append(
-                f"{guard.step_urn(step)} would order a new server named {name}, "
-                "but a live server with that name already exists; import it "
-                "instead (state may be lost or tampered)"
-            )
-    if creates:
-        accounted = _accounted_import_ids(configs)
-        unaccounted = sorted(
-            {
-                str(item["instanceId"])
-                for item in live_instances
-                if item.get("instanceId") is not None
-                and str(item["instanceId"]) not in accounted
-            }
-        )
-        if unaccounted:
-            findings.append(
-                "live Contabo instance id(s) "
-                f"{', '.join(unaccounted)} are not declared as importId in the "
-                "committed stack config; restore state or add that server's "
-                "id as importId (import it) before ordering anything"
-            )
-    total = len(live_instances) + len(creates)
-    if total > guard.MAX_NODES:
-        findings.append(
-            f"{len(live_instances)} live Contabo instance(s) plus {len(creates)} "
-            f"proposed create(s) total {total}, over the {guard.MAX_NODES}-server "
-            "cap; restore state or import the existing server(s) instead of "
-            "creating new ones"
-        )
+    findings: list[str] = [
+        *_name_duplicate_findings(creates, live),
+        *_unaccounted_live_findings(creates, live_instances, configs),
+        *_cap_finding(live_instances, creates),
+    ]
     return guard.GuardResult("duplicate-create", tuple(findings))
 
 
