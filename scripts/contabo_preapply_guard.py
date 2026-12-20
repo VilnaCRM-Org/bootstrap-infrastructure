@@ -1122,7 +1122,9 @@ def _accept_rules(outputs: object) -> list[Any]:
 def _mappings(value: object) -> list[Mapping[str, Any]]:
     """Return the mapping items of a list; anything else yields nothing."""
     items = value if isinstance(value, list) else []
-    return [item for item in items if isinstance(item, Mapping)]
+    return [
+        cast("Mapping[str, Any]", item) for item in items if isinstance(item, Mapping)
+    ]
 
 
 def _firewall_step_findings(step: Mapping[str, Any], attach: bool) -> list[str]:
