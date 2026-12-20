@@ -10,7 +10,7 @@
       "active": null
     },
     "[\"issue-385-390-cluster-secrets\",\"do-sdlc-review\",\"caller\",\"bootstrap\",\"<no-environment>\"]": {
-      "count": 0,
+      "count": 2,
       "active": null
     },
     "[\"issue-385-390-cluster-secrets\",\"do-sdlc-finish-pr\",\"caller\",\"bootstrap\",\"<no-environment>\"]": {

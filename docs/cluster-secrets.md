@@ -90,13 +90,26 @@ settings, so build the payload from the current ones; nothing (reviewers, wait
 timer) is dropped. Repeat for `contabo-test` and `contabo-prod`:
 
 ```bash
-gh api repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --jq '{wait_timer: ([.protection_rules[] | select(.type=="wait_timer") | .wait_timer][0] // 0), prevent_self_review: true, reviewers: [.protection_rules[] | select(.type=="required_reviewers") | .reviewers[] | {type, id: .reviewer.id}], can_admins_bypass: false, deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' > /tmp/env.json
-gh api --method PUT repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --input /tmp/env.json
+(
+set -euo pipefail
+env_json="$(mktemp)"
+gh api repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --jq '{wait_timer: ([.protection_rules[] | select(.type=="wait_timer") | .wait_timer][0] // 0), prevent_self_review: true, reviewers: [.protection_rules[] | select(.type=="required_reviewers") | .reviewers[] | {type, id: .reviewer.id}], can_admins_bypass: false, deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}}' > "${env_json}"
+test -s "${env_json}"
+gh api --method PUT repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env> --input "${env_json}"
+rm -f "${env_json}"
 gh api --method POST repos/VilnaCRM-Org/bootstrap-infrastructure/environments/contabo-<env>/deployment-branch-policies -f name=main -f type=branch
+)
 ```
 
 `prevent_self_review` means the person who triggers a run cannot approve it, so
-a second reviewer must approve. Then run `make cluster-secrets-check ENV=all`.
+a second reviewer must approve. `contabo-test` has only Kravalg as reviewer
+today, so either let another maintainer post the `/pulumi test ...` command
+that Kravalg approves, or add a second reviewer to `contabo-test` first;
+otherwise a run Kravalg starts themselves cannot be approved. Then run
+`make cluster-secrets-check ENV=all`.
+
+The block runs in a subshell, so a failed step stops it without closing
+your shell.
 
 ## etcd S3 key (owner step)
 
