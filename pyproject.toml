@@ -87,6 +87,7 @@ known_first_party = [
     "operator_seed_installation",
     "operator_seed_observation",
     "platform_tree",
+    "platform_versions",
     "pulumi_command_preflight",
     "pulumi_ci_guardrails",
     "pulumi_pr_comment",

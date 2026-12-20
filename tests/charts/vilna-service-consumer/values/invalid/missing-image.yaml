@@ -1,0 +1,3 @@
+# expect-error: missing property 'image'
+vilna-service:
+  name: website

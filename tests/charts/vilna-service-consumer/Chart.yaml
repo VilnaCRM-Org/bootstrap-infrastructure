@@ -1,0 +1,10 @@
+apiVersion: v2
+name: vilna-service-consumer
+description: Test consumer shaped like a thin service chart; renders only from the staged copy.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: vilna-service
+    version: 0.1.0
+    repository: file://../../../charts/vilna-service

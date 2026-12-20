@@ -1,0 +1,5 @@
+# Top-level values used only by `helm lint` of the library chart.
+name: example
+image:
+  repository: ghcr.io/vilnacrm-org/example
+  digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

@@ -1,0 +1,123 @@
+suite: schema
+templates:
+  - templates/all.yaml
+tests:
+  - it: rejects a missing name (T2)
+    values:
+      - ../values/invalid/missing-name.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'name'"
+  - it: rejects a missing image (T2)
+    values:
+      - ../values/invalid/missing-image.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'image'"
+  - it: rejects a missing image digest (T3)
+    values:
+      - ../values/invalid/missing-image-digest.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'digest'"
+  - it: rejects unknown keys (T4)
+    values:
+      - ../values/invalid/unknown-key.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'replica' not allowed"
+  - it: rejects a 64 character name (T5)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.name: a1234567890123456789012345678901234567890123456789012345678901bc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name'"
+  - it: rejects an uppercase name (T5)
+    values:
+      - ../values/invalid/bad-name.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/name'"
+  - it: rejects a malformed digest (T6)
+    values:
+      - ../values/invalid/bad-digest.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/digest'"
+  - it: rejects a repository with a tag (T6)
+    values:
+      - ../values/invalid/repository-with-tag.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/image/repository'"
+  - it: rejects a label value with a space (T17)
+    values:
+      - ../values/invalid/bad-label-value.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/commonLabels/team'"
+  - it: rejects a label value longer than 63 characters (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        team: a1234567890123456789012345678901234567890123456789012345678901bc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/commonLabels/team'"
+  - it: rejects a malformed label key (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "bad key": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'bad key'"
+  - it: rejects a malformed annotation key (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        "a/b/c": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'a/b/c'"
+  - it: rejects a dotted label key prefix of 254 characters with valid segments (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName"
+  - it: rejects a dotted annotation key prefix of 254 characters with valid segments (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName"
+  - it: accepts a dotted label key prefix of exactly 253 characters (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd/x": x
+    asserts:
+      - isKind:
+          of: ServiceAccount
+  - it: rejects a label key prefix segment longer than 63 characters (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.commonLabels:
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.com/x": x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName"

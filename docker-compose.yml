@@ -32,3 +32,47 @@ services:
       - PYTHONPATH=/workspace/pulumi
     tty: true
     stdin_open: true
+  # Credential-free runner for make test-library-chart. It mounts only the
+  # inputs the chart check reads (read-only) and its output directory, so
+  # .env, ~/.aws and other checkout-local files stay out of the container.
+  # The profile keeps it out of make start.
+  charts:
+    profiles:
+      - charts
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: ${COMPOSE_TARGET:-dev}
+      args:
+        UID: "${UID:-1000}"
+        GID: "${GID:-1000}"
+        USERNAME: "dev"
+    working_dir: /workspace
+    volumes:
+      - type: bind
+        source: ./pyproject.toml
+        target: /workspace/pyproject.toml
+        read_only: true
+      - type: bind
+        source: ./uv.lock
+        target: /workspace/uv.lock
+        read_only: true
+      - type: bind
+        source: ./scripts
+        target: /workspace/scripts
+        read_only: true
+      - type: bind
+        source: ./platform
+        target: /workspace/platform
+        read_only: true
+      - type: bind
+        source: ./charts
+        target: /workspace/charts
+        read_only: true
+      - type: bind
+        source: ./tests/charts
+        target: /workspace/tests/charts
+        read_only: true
+      - type: bind
+        source: ./.artifacts/platform-library-chart
+        target: /workspace/.artifacts/platform-library-chart

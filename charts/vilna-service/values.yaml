@@ -1,0 +1,6 @@
+# Library defaults. Consumers set their values under the `vilna-service:` key;
+# Helm coalesces these defaults into that subtree.
+serviceAccount:
+  create: true
+  annotations: {}
+commonLabels: {}
