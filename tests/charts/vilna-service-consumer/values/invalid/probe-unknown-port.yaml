@@ -1,0 +1,13 @@
+# expect-error: vilna-service: probes.liveness.port "db" must name a TCP entry of ports
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  probes:
+    liveness:
+      path: /healthz/live
+      port: db
+      periodSeconds: 10
+      timeoutSeconds: 2
+      failureThreshold: 3

@@ -1,0 +1,7 @@
+# expect-error: vilna-service: terminationGracePeriodSeconds (30) must be greater than lifecycle.preStop.seconds + drainSeconds (30)
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  terminationGracePeriodSeconds: 30

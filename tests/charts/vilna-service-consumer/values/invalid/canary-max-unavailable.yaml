@@ -1,0 +1,11 @@
+# expect-error: at '/canary': additional properties 'maxUnavailable' not allowed
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  canary:
+    maxSurge: 1
+    maxUnavailable: 1
+    steps:
+      - setWeight: 50
