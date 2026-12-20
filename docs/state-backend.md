@@ -106,7 +106,7 @@ message naming the exact `secret-tool store` or `gh auth login` command.
    secret `PULUMI_CONFIG_PASSPHRASE`). Pulumi may write
    `pulumi/clusters/Pulumi.test.yaml` and `Pulumi.prod.yaml` holding only an
    `encryptionsalt`; do not commit them (see "Passphrases and salts").
-6. Take the offline disaster-recovery copy (next section) before removing
+6. Take the offline disaster-recovery copy (section 4) before removing
    anything.
 7. Revoke the Cloudflare bootstrap token in the dashboard and remove it from
    the keyring: `secret-tool clear service vilnacrm account cloudflare-bootstrap`.

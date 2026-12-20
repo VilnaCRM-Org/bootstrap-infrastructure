@@ -169,9 +169,11 @@ the owner on a monthly term. No second server is ordered for either.
    the product id `discover` reports for that stack's imported instance.
 3. Open the PR and comment `/pulumi prod preview` and `/pulumi test preview`.
    The `main` preview must show `import` for `main-1` with no change to
-   `userData`, `imageId`, `rootPassword` or `sshKeys`, and `create` only for
-   `main-2` and `main-3`. The `rehearsal` preview must show `import` for
-   `rehearsal-1` and no `create` at all (the `rehearsal` create cap is 0).
+   `userData`, `imageId`, `rootPassword` or `sshKeys`, and an Instance
+   `create` only for `main-2` and `main-3`. The `rehearsal` preview must show
+   `import` for `rehearsal-1` and no Instance `create` at all (the
+   `rehearsal` create cap is 0). Each stack's first preview also shows one
+   `create` for its `cluster-fw` Firewall, which the create caps do not count.
    The guard refuses a `create` in place of an import, more creates than
    allowed, any delete or replace, any step for a resource type outside the
    Instance/Firewall/Pulumi-stack/provider allowlist, and a non-empty
@@ -256,7 +258,10 @@ on every `pulumi preview` and `pulumi up`.
 - Credentialed jobs (`preview-run`, `apply-plan`, `apply-run`) run the
   Pulumi program. `preview-run` and `apply-plan` also run `discover` and the
   full `check` (the live product checks; the duplicate-server and
-  live-inventory cap checks run for `up` only) inside their credentialed step. They upload only the trusted redacted copy
+  live-inventory cap checks run for `up` only) inside their credentialed step,
+  and `apply-run` repeats `discover` and the full `check --operation up`
+  against the downloaded redacted preview right before `pulumi up`, so a
+  retried apply can still be refused there. They upload only the trusted redacted copy
   of the preview (`redact-preview`) and, for `up`, the saved plan encrypted
   with gpg AES256 under the CI passphrase; never the raw preview and never
   the plan in clear. The credential-free analysis jobs (`preview-check`,

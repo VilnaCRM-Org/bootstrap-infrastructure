@@ -1114,3 +1114,10 @@ Owner decision relayed by the coordinator: do not wait for CodeRabbit; once CI i
 ## Local final gate iteration 3/5 (code head f55f219)
 
 Evidence: `specs/issue-749-contabo-stack/validation-f55f219.log` (sha256 `08ae6753c92d48c0c9f5840c3c265f55e3a4bc809252a1adc1908c172414d926`), recorded after CI completed on f55f219: 30 check runs succeeded, 1 skipped (CodeRabbit), none failed or pending; 0 open code-scanning alerts; unit 7150 passed with 100 percent branch coverage on the three contabo scripts. This replaces the earlier log; the check counts in the earlier iteration records referred to those heads' own logs.
+
+## Local final gate iteration 3/5 result (head a31a8f0, code f55f219)
+
+- FR/NFR reviewer (Opus): OVERALL PASS. Every FR/NFR PASS; the cap fix and all cap statements verified. Open for S7: review thread resolution (observed below) and the code review.
+- Code review (high effort): two doc findings, no code defect. (1) The import runbook said the first previews show no create besides main-2/main-3 and none for rehearsal, but each stack's first preview also creates its `cluster-fw` Firewall (the create caps count Instances only). (2) A wrong section pointer in the first-setup runbook. It also noted that `apply-run` repeats `discover` and the full `check` before `pulumi up`, which the provider doc left out.
+- Fixed: runbook wording now says Instance `create` and expects the one `cluster-fw` Firewall create; the section pointer says section 4; the `apply-run` re-check is documented. Doc-only; code unchanged since f55f219. Iteration 4 follows.
+- Review threads on PR #782 observed after the CodeRabbit fixes: 0 unresolved (graphql reviewThreads read).
