@@ -70,3 +70,9 @@ PR CI on the head is the remaining runtime gate; results are recorded under the 
 | quality | ruff check, ruff format --check, xenon B/B/A, deptry, lint-imports (11 kept) | 0 | quality.log 48f2eb40... (its trailing ty call lacked the Makefile search paths; re-run below) |
 | ty | `test-ty` recipe flags | 0 | ty.log a53785bc890127fd5638467ea0e5b0f4b940f2b3c497c6d1884197e3d2bae34d (1 pre-existing warning outside this change) |
 | secrets | `gitleaks git . --log-opts=origin/main..HEAD --redact` | 0 | gitleaks.log 36100b7edfb87449db48a526391b12ae684e294c90dd75f452b828e39cccb66e |
+
+### Iteration 3 at 6ce707b (code at 61db3c1)
+- code-review skill (high): PASS, zero findings (the only chart change since iteration 2 is the VS02/VS03 message text).
+- devops-sdlc:fr-nfr-reviewer (Opus): PASS, 0 P1-P3; N1-N3 closed; local runtime evidence at 61db3c1 accepted (FR12, FR15, NFR4, NFR8 local PASS; PR CI pending). 3 P4 documentation and test-ID items: FR3 wording omitted `managed-by`/`part-of`; T26 cited T17 for S7.1's case, and F2/F3/null-default cases had no PRD row; T26 listed before T25 and the suite table missed T26.
+- P4 items closed in the next commit: FR3 wording, T26 cites S7.1 T17, new T27 (security F2, F3 and null defaults) with tagged schema_test cases and a traceability row, table order and suite table fixed. Only spec text and test titles changed (no template, schema, fixture or Python change); `platform_library_chart.py ci` re-run exit 0, LC001-LC010 0 findings.
+- Gate result: PASS at iteration 3/5.

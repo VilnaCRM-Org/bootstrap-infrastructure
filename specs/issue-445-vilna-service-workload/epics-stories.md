@@ -150,7 +150,7 @@ the existing required checks are green on the pull request head.
 | AC1, S72-FR3, FR4, FR6, FR10 | A, B | T1, T9, T18, T25, B1, B6 |
 | AC2, S72-FR5 | A, B | T2 to T7, B2 |
 | AC3, S72-FR5, FR6, FR7 | A, B | T3, T4, T8, T11, B3 |
-| S72-FR1, FR2, NFR2 | A, B | T1, T13, T24, T26, A1 (FR2 includes security F2 and F3 and the controller-label key rule) |
+| S72-FR1, FR2, NFR2 | A, B | T1, T13, T24, T26, T27, A1 (FR2 includes security F2 and F3, the null-default rule and the controller-label key rule) |
 | S72-FR8 | A, B | T15 |
 | S72-FR9 | A, B | T13 |
 | S72-FR11 | A, B | T14 |

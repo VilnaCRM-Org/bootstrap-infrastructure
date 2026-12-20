@@ -358,7 +358,7 @@ helm-unittest suites under `tests/charts/vilna-service-consumer/tests/`
 | Suite | Cases (prd.md) |
 | --- | --- |
 | `serviceaccount_test.yaml` (S7.1, scoped) | T22: add `documentSelector: {path: kind, value: ServiceAccount}` to every positive case; counts become 4 (minimal, full) and 3 (no ServiceAccount) |
-| `schema_test.yaml` (S7.1) | T22: the one positive case gains the ServiceAccount selector |
+| `schema_test.yaml` (S7.1) | T22: the one positive case gains the ServiceAccount selector; S7.2 adds T26 and T27 |
 | `rollout_test.yaml` | T1, T12, T14, T16, T17, T18 |
 | `probes_test.yaml` | T2 to T8 |
 | `lifecycle_test.yaml` | T9, T10 |
