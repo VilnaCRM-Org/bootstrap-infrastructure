@@ -14,6 +14,9 @@ Updated: 2026-12-20. Source: branch `claude/422-tenancy-templates-b72a3b`, based
 
 - do-sdlc-issue: 1/5, finished PASSED.
 - do-sdlc-plan: 1/5, finished PASSED.
+- do-sdlc-implement: 1/5, finished PASSED (stories A-D).
+- do-sdlc-review: 1/5, finished PASSED (security rounds 1-5, FR/NFR rounds 1-3; the rounds below ran inside this one reservation).
+- do-sdlc-qa: 1/5, finished PASSED.
 
 ## Planning
 
@@ -26,3 +29,46 @@ Updated: 2026-12-20. Source: branch `claude/422-tenancy-templates-b72a3b`, based
 ## Implementation route
 
 - Sonnet subagents implement in this worktree (no Ralph loop); Opus reviews and verifies. The e2e needs the host Docker socket.
+
+## Implementation (Sonnet subagents)
+
+- Story A and C in parallel, then B, then D: e9a8080 (chart, catalog, projects, validator), 9c2f6ac, b58ad39, 6392471 (stage, e2e phase, docs).
+- Merges of `origin/main`: b642cca (S7.1 #783; Makefile and pyproject conflicts), 9e37ce5 (S7.x #780, #782; no conflicts).
+
+## Review rounds (do-sdlc-review 1/5)
+
+Reviewers: `devops-sdlc:security-reviewer` and `devops-sdlc:fr-nfr-reviewer`, both on Opus.
+
+| Round | Head | Security | FR/NFR | Fixed in |
+| --- | --- | --- | --- | --- |
+| 1 | 6392471 | FAIL: SEC-1 kafka project scope, SEC-2 render differs from Argo CD, SEC-3 externalIPs (Medium); SEC-4 to SEC-6 Low | CONDITIONAL: FRN-1 runtime evidence, FRN-2 nodeCidrs owner (Medium); FRN-3, FRN-4 Low | 5f22df8, cbf1d1a, 5c30357, 3c4da0a (code); a9b30c2 (S5.3, S6.5, S1.8, S38.5 amendments) |
+| 2 | 9e37ce5 | FAIL: SEC-12 template ban bypass through `index $` | CONDITIONAL: FRN-8 weak T33 check (Medium); FRN-9 to FRN-12 Low | 5b88046, 95e3f22, 9dd6076, a101ac2 |
+| 3 | a101ac2 | FAIL: SEC-14 `. \| dict \| include` bypass; SEC-15 `crds/`; SEC-16 live extra keys | CONDITIONAL: FRN-13 current-head runtime evidence; FRN-14, FRN-15 Low | 6881d1d, 438449d, e961bc8, 998cbf8, ea60ad4 |
+| 4 | ea60ad4 | FAIL: SEC-17 define named after a template file | not rerun (code-only change) | fe884e5 |
+| 5 | fe884e5 | PASS | (FRN-13 closed by CI run 50651003418 at fe884e5) | - |
+
+Live T22c (Namespace escape through `platform-tenancy`) was dropped because Argo CD does not check destinations for cluster-scoped kinds. The guard is the reviewed chart path plus the live `status.resources` and spec comparison.
+
+## CI fixes
+
+- deptry first-party contract (5f22df8); CodeQL `py/incomplete-url-substring-sanitization` in a test, fixed by parsing the YAML (5b88046 batch, not dismissed); workflow contract after `-rs` (922f80b).
+- qlty: yamllint indentation (compact patch fixtures); trivy KSV039/KSV040 fire on any LimitRange or ResourceQuota manifest and then on every manifest in the scanned set, so pass renders became `{tenant, objects}` envelopes and the T19b ResourceQuota is generated at stage time; hardened the escape fixture Deployments. No `.qlty` or ignore changes.
+
+## QA (do-sdlc-qa 1/5, `devops-sdlc:qa-infrastructure-tester` on Opus, head 922f80b)
+
+- Local targets, all exit 0: test-platform-tree (706 passed, 100% line and branch on both scripts), test-platform-tenancy, test-platform-versions, test-maintainability, test-ruff, test-repo-hygiene, test-dependency-hygiene, test-pulumi.
+- 37 static scenarios on disposable copies (`qa-cases.log`, sha256 `808c82db9347b8ddb1b25682cf69bff40499b87142777a756c8577578de68bc0`): 36 exact; F1 (Low) a non-contract policy allowing `169.254.169.254/32` was rejected as TN005 only. Fixed afterwards so TN008 also fires.
+- Runtime evidence (CI, disposable clusters): Platform CI run 50651003418 at fe884e5 (`platform-ci.log` sha256 `9305467ce5cb7e8720465c6751054976185685d7a59b2bc7eba1290ea5da6879`). k3d about 6m40s: 54 netpol probes with expected == got, T13, T18-T24, T27, T28, T33, T35 live checks. kind: same without the matrix, with the skip line. `netpol.txt` artifacts carry `source HEAD <merge sha> (clean); snapshot <sha>; cluster <k3d|kind>`.
+- Local cluster e2e was not run in the final rounds: the host disk is at 96% and kubelet evicts pods. Evidence class: CI disposable clusters (real runtime), static fixtures (local).
+- AC1 PASS, AC2 PASS, AC3 PASS.
+
+## Automation inventory
+
+Frozen rows (target-1, `<no-environment>`): plan, implement, review, QA, CI green, final gate. Numerator and denominator are updated at the final gate below.
+
+## Final review gate
+
+Iterations: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) verdict, `code-review` (high) verdict, findings fixed.
+
+| Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
+| --- | --- | --- | --- | --- |
