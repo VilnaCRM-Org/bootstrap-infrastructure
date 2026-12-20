@@ -147,9 +147,22 @@ f366858 changes after QA are limited to error handling, the plugin command match
 ### Merge of main (#785 platform tree and Argo CD) after d2bf790
 Conflicts in Makefile, docs/platform-versions.md, platform/versions.yaml, scripts/platform_versions.py, 4 policy fixtures and 3 unit-test files; both sides kept:
 - `TOOL_NAMES` = helm, kubeconform, helm-unittest, kubectl, k3d, kind; main's `DEFAULT_INSTALL_TOOLS` (helm, kubeconform) and `--only` stay. `_TOOL_URLS` uses main's `{os}`/`{arch}` templates with this branch's multi-file entries; member `None` means the download is the binary. The verify-all-then-write install and plugin checks are kept. `ci` installs `DEFAULT_INSTALL_TOOLS`; the library chart helper passes `CHART_TOOLS` (helm, kubeconform, helm-unittest).
-- versions.yaml, fixtures, Makefile and the workflow-contract tests are unions. Six new main fixtures got the helm-unittest pin. The CLI test install helper passes `--only helm,kubeconform,helm-unittest`.
+- versions.yaml, fixtures, Makefile and the workflow-contract tests are unions. Six of main's seven new tool fixtures got the helm-unittest pin in the merge; the seventh (`PV001-node-image-missing`) was fixed after merge gate iteration 1 (FRN-25). The CLI test install helper passes `--only helm,kubeconform,helm-unittest`.
 - docs: intro, status, file layout and refresh steps name all six tools; the install layout says `install-tools` follows `--only` (default helm,kubeconform).
 - Local: 946 affected tests passed; platform_versions.py, platform_library_chart.py and platform_tree.py at 100% branch coverage; ruff clean. Make exit 0 (log sha256 prefix): test-library-chart e6081f40d5a3ad51, test-platform-versions e6bacbae0c5329fc, test-platform-tree 47d2235dbb332776, test-quality 17d17e9fe5a3d179, test-repo-hygiene f87c46ee6a032595.
+
+#### Merge gate iteration 1 at 0699de0 (CI bound to 0699de0: all pass, CodeRabbit skipping)
+- Code review (high): 1 nit. architecture.md still said `install-tools` installs every tool by default.
+- FR/NFR reviewer (Opus, static): FAIL. The merged code keeps both sides (FR11 pin, hook-free plugin install, verify-all-then-write, `CHART_TOOLS`; #785 `TOOL_NAMES`, `DEFAULT_INSTALL_TOOLS`, `--only`, `ci` on helm and kubeconform). Findings:
+  - FRN-23 (P3): architecture §4 and Story A used the pre-merge `names=` contract.
+  - FRN-24 (P3): docs/platform-versions.md said five required tools, left helm-unittest out of the `--only` list and named only `<dest>/bin`.
+  - FRN-25 (P3): fixture `PV001-node-image-missing` lacked the helm-unittest pin, so it yielded two PV001 findings.
+  - FRN-26 (P4): no unit test asserted that the helper passes `CHART_TOOLS`.
+- Fixed in the next commit:
+  - specs and docs corrected (this also closes the code-review nit);
+  - the fixture pinned (`check --fixture-mode` now reports only `tools.kind.node_image`);
+  - `installs[0][3]` asserted (a mutation dropping `CHART_TOOLS` fails the test).
+- Local: 580 tests passed, both helpers at 100% branch coverage. Make exit 0: test-platform-versions feff42af3ed06bfd, test-quality 4138e764c76d2ffb, test-repo-hygiene a6a48d1771e4be7b.
 
 ### Decisions taken without the owner (owner directive 2026-12-20)
 - CodeRabbit's fair-usage limit blocked reviews from 2026-12-17; it reviewed later (8bb2b93, a9e6dcb) once a window opened.

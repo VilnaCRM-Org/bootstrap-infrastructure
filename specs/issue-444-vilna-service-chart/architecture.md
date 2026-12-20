@@ -105,19 +105,25 @@ defaults. Name and instance label values are quoted.
 
 `scripts/platform_versions.py` changes, kept minimal:
 
-- `TOOL_NAMES` becomes `("helm", "kubeconform", "helm-unittest")`; the existing
+- `TOOL_NAMES` gains `helm-unittest` (after the merge of #785 it is `("helm",
+  "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")`); the existing
   PV001 (required keys, unknown keys) and PV030 (exact version, 14 days,
   per-arch sha256) rules apply unchanged. No major-version rule for
   helm-unittest.
-- `_TOOL_URLS` maps each tool to its URL template and a tuple of
-  `(archive member, destination relative to dest)`:
-  - helm: `{arch}/helm` to `bin/helm`;
+- `_TOOL_URLS` maps each tool to its URL template (with `{os}` and `{arch}`)
+  and a tuple of `(archive member, destination relative to dest, mode)`; a
+  member of `None` means the download is the binary itself:
+  - helm: `{os}-{arch}/helm` to `bin/helm`;
   - kubeconform: `kubeconform` to `bin/kubeconform`;
   - helm-unittest: `plugin.yaml` to `helm-plugins/unittest/plugin.yaml` (mode
-    0644) and `untt-{arch}` to `helm-plugins/unittest/untt-{arch}` (0755).
-- `install_tools(pins, dest, deps, names=TOOL_NAMES)` installs only `names`.
-  The S4.1 `ci` flow passes `("helm", "kubeconform")` so it does not download
-  the plugin. The sha256 check precedes any extraction (unchanged).
+    0644) and `untt-{os}-{arch}` to `helm-plugins/unittest/untt-{os}-{arch}`
+    (0755);
+  - kubectl, k3d and kind (from #785): the download to `bin/<tool>`.
+- `install_tools(pins, dest, deps, only=DEFAULT_INSTALL_TOOLS)` installs only
+  `only`; `DEFAULT_INSTALL_TOOLS` is `("helm", "kubeconform")`. The S4.1 `ci`
+  flow uses that default, so it does not download the plugin, and the
+  library-chart helper passes `CHART_TOOLS = ("helm", "kubeconform",
+  "helm-unittest")`. The sha256 check precedes any extraction (unchanged).
 - Every fixture with a `tools:` block gains a valid `helm-unittest` entry
   (dates no later than the tests' `TODAY = 2026-12-17`):
   `tests/fixtures/platform/policy/pass/real-cert-manager-style-v-prefix.yaml`
@@ -130,8 +136,10 @@ defaults. Name and instance label values are quoted.
   is written, so a mismatch on any tool writes nothing.
 - After extraction, the `version` in the plugin's `plugin.yaml` must equal
   the pin, else `ToolError`.
-- The `install-tools` CLI keeps installing every tool (now three);
-  `docs/platform-versions.md` says so and a CLI test asserts the URLs. Renovate is unchanged (tool pins are
+- The `install-tools` CLI installs the tools named by `--only` (default
+  `helm,kubeconform`); `helm-unittest` must be named to get the plugin.
+  `docs/platform-versions.md` says so, and the CLI test passes
+  `--only helm,kubeconform,helm-unittest` and asserts the three URLs. Renovate is unchanged (tool pins are
   refreshed by hand, as documented).
 
 Helm finds the plugin through `HELM_PLUGINS=<out>/tools/helm-plugins`; no

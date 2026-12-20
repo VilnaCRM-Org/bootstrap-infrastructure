@@ -13,13 +13,13 @@ Files: `platform/versions.yaml`, `scripts/platform_versions.py`,
 `docs/platform-versions.md`.
 
 - Add the `helm-unittest` pin (architecture 4).
-- Generalise `_TOOL_URLS` to member/destination tuples, add `names` to
-  `install_tools`, keep the S4.1 `ci` flow on helm and kubeconform only.
+- Generalise `_TOOL_URLS` to member/destination tuples, add `only` to
+  `install_tools` (the #785 `--only` parameter), keep the S4.1 `ci` flow on helm and kubeconform only.
 - Acceptance:
   - A1: `uv run python scripts/platform_versions.py check` passes with the new pin.
   - A2: removing the `helm-unittest` block gives PV001; `version: latest`
     gives PV030; a missing `linux-arm64` checksum gives PV030 (T14).
-  - A3: `install_tools(..., names=("helm-unittest",))` writes exactly
+  - A3: `install_tools(..., only=("helm-unittest",))` writes exactly
     `helm-plugins/unittest/plugin.yaml` (0644) and `untt-<arch>` (0755); a
     checksum mismatch on any requested tool raises `ToolError` and writes
     nothing (all archives verified first); a `plugin.yaml` version other than
@@ -27,7 +27,8 @@ Files: `platform/versions.yaml`, `scripts/platform_versions.py`,
   - A4: the S4.1 `ci` flow requests only the helm and kubeconform URLs.
   - A5: 100 percent line and branch coverage of `scripts/platform_versions.py`.
   - A6: `test_committed_policy_fixtures_pass` and the `fixtures` stage pass;
-    the `install-tools` CLI test asserts the three URLs.
+    the `install-tools` CLI test passes
+    `--only helm,kubeconform,helm-unittest` and asserts the three URLs.
 
 ## Story B: library chart and consumer fixtures
 

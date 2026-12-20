@@ -140,6 +140,7 @@ def test_success_runs_every_check_and_writes_report(
     pins, dest = installs[0][0], installs[0][1]
     assert pins == repo.resolve() / "platform" / "versions.yaml"
     assert dest == out.resolve() / "tools"
+    assert installs[0][3] == ("helm", "kubeconform", "helm-unittest")
     assert sorted(path.name for path in (out / "render").iterdir()) == [
         "full.yaml",
         "minimal.yaml",

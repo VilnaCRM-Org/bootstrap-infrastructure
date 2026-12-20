@@ -147,7 +147,7 @@ from standalone-strict (CRDs) validate non-strictly against the
 non-standalone schema: types and required fields are checked, unknown fields
 are not. Every other kind still validates with `-strict`.
 
-All five cluster and render tools are required in the real pin file; `syft`
+All six cluster and render tools are required in the real pin file; `syft`
 and `buildx` are optional. `k3d` and `kind` must carry a
 `node_image` with exactly `name`, `tag`, `digest`, `released` and `adopted`;
 other tools must not. The node image tag is an exact `v1.MINOR.PATCH` with an
@@ -211,11 +211,12 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `kubectl`, `k3d` and `kind` (an unknown name
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d` and `kind` (an unknown name
 exits 2). The `ci` subcommand and `make test-platform-versions` install only
 helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d
 and kind are plain binaries. Every download is verified against the pinned
-sha256 for the running architecture before it is written to `<dest>/bin`.
+sha256 for the running architecture before it is written to `<dest>/bin` (or,
+for `helm-unittest`, `<dest>/helm-plugins/unittest/`).
 
 Outputs land in `.artifacts/platform-versions/` (`diff.md`, `report.json`,
 `render/`, `tools/`).
@@ -287,7 +288,8 @@ mismatch on any tool installs nothing.
 
 To roll back to an installer from before helm-unittest was pinned, remove
 `<dest>/helm-plugins/unittest` or stop pointing `HELM_PLUGINS` at
-`<dest>/helm-plugins`. The older installer replaces only files under `bin/`, so the plugin stays active until you do. Check with
+`<dest>/helm-plugins`. The older installer replaces only files under `bin/`,
+so the plugin stays active until you do. Check with
 `HELM_PLUGINS=<dest>/helm-plugins <dest>/bin/helm plugin list`: the list must
 not show `unittest`.
 
