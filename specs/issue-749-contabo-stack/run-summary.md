@@ -1127,3 +1127,11 @@ Evidence: `specs/issue-749-contabo-stack/validation-f55f219.log` (sha256 `08ae67
 - FR/NFR reviewer (Opus): OVERALL PASS (N1: architecture.md said `discover` prints ids and names, but it prints counts only; N2: the provider doc overstated what the credential-free jobs run).
 - Code review (high effort): one doc finding, no code defect: the P5 row, import step 3 and the module docstring said "any create" is refused, but the accounting and cap checks apply to Instance creates only (the `cluster-fw` Firewall create is allowed).
 - Fixed: all three statements now say Instance create; N1 and N2 corrected. Docs and docstrings only; code unchanged since f55f219. Iteration 5 of 5 follows.
+
+## Local final gate iteration 5/5 result (head 758eae8, code f55f219): BOTH PASS
+
+- FR/NFR reviewer (Opus): OVERALL PASS. Four non-blocking notes: N1 (secrets doc says credential-free analysis happens only in the analyze jobs, while apply-plan also has one credential-free step), N2 (architecture.md:25 says preview-run runs the full guards, but it runs `check` only), N3 (architecture.md:38 wording on example configs and the create limit, and the subcommand list at :8), N4 (record the observation below). N1 to N3 are wording only and left unchanged so the reviewed head stays fixed.
+- Code review (high effort): VERDICT PASS, zero open findings, 431 contabo unit tests passed. Noted, not a finding: `docs/governance-stack.md:266` and `docs/ci-architecture.md:63` still describe the retired AWS `/pulumi test plan|up` comment path, which now overlaps the Contabo intake words (`docs/README.md` already says that path is retired). This is a follow-up.
+- Observed on 758eae8: unresolved review threads 0, open code-scanning alerts 0, checks: pass=35, skipping=1 (CodeRabbit skipped; one unrelated platform e2e job was cancelled once and passed on re-run). The runtime evidence for the unchanged code is `validation-f55f219.log`.
+- The local gate replaces CodeRabbit approval by the owner's decision. CodeRabbit's last review of 5bd2a0f was COMMENTED with all its findings fixed and resolved; its decision on the PR still reads CHANGES_REQUESTED from an older review.
+- Final gate: PASSED (loop 2, iteration 5 of 5). The PR is ready. The owner merges; nothing is ordered or applied.
