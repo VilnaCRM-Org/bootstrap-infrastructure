@@ -11,7 +11,7 @@ Subcommands:
 * ``check`` runs every pre-apply guard against the committed stack files, a
   ``pulumi preview --json`` document and the ``discover`` summary. For ``up``
   it also refuses an Instance ``create`` whose name or displayName is already
-  a live server, and refuses any create at all while a live instance is not
+  a live server, and refuses any Instance ``create`` while a live instance is not
   accounted for, by a committed ``importId`` or by the ``oldState.id`` of a
   ``same``, ``update`` or ``refresh`` Instance step already in Pulumi state, so
   lost, tampered or renamed state can never order a duplicate.
@@ -590,7 +590,7 @@ def _unaccounted_live_findings(
     configs: Mapping[str, guard.StackConfig],
     preview: object,
 ) -> list[str]:
-    """Refuse every create unless each live instance id is accounted for.
+    """Refuse every Instance create unless each live instance id is accounted for.
 
     An id is accounted for either by a declared importId in a committed
     stack file, or by already being tracked in Pulumi state (``_state_
@@ -655,7 +655,7 @@ def check_duplicate_servers(
     ``Pulumi.rehearsal.yaml``) or by already being tracked in Pulumi state
     per the preview (the ``oldState.id`` of an Instance step whose op is
     ``same``, ``update`` or ``refresh``);
-    an unaccounted live instance refuses every create, naming the
+    an unaccounted live instance refuses every Instance create, naming the
     unaccounted id(s), so the operator restores state or commits that
     server's id as ``importId`` before ordering anything. The
     durable cap below also refuses any set of creates that would push

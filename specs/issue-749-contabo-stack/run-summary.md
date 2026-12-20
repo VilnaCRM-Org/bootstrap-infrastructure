@@ -1121,3 +1121,9 @@ Evidence: `specs/issue-749-contabo-stack/validation-f55f219.log` (sha256 `08ae67
 - Code review (high effort): two doc findings, no code defect. (1) The import runbook said the first previews show no create besides main-2/main-3 and none for rehearsal, but each stack's first preview also creates its `cluster-fw` Firewall (the create caps count Instances only). (2) A wrong section pointer in the first-setup runbook. It also noted that `apply-run` repeats `discover` and the full `check` before `pulumi up`, which the provider doc left out.
 - Fixed: runbook wording now says Instance `create` and expects the one `cluster-fw` Firewall create; the section pointer says section 4; the `apply-run` re-check is documented. Doc-only; code unchanged since f55f219. Iteration 4 follows.
 - Review threads on PR #782 observed after the CodeRabbit fixes: 0 unresolved (graphql reviewThreads read).
+
+## Local final gate iteration 4/5 result (head 89c234d, code f55f219)
+
+- FR/NFR reviewer (Opus): OVERALL PASS (N1: architecture.md said `discover` prints ids and names, but it prints counts only; N2: the provider doc overstated what the credential-free jobs run).
+- Code review (high effort): one doc finding, no code defect: the P5 row, import step 3 and the module docstring said "any create" is refused, but the accounting and cap checks apply to Instance creates only (the `cluster-fw` Firewall create is allowed).
+- Fixed: all three statements now say Instance create; N1 and N2 corrected. Docs and docstrings only; code unchanged since f55f219. Iteration 5 of 5 follows.
