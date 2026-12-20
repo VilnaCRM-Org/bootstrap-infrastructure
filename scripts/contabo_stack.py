@@ -99,6 +99,7 @@ PREVIEW_SCRUB_ENV = (
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
     "PULUMI_CONFIG_PASSPHRASE",
+    "CLOUDFLARE_API_TOKEN",
 )
 # Keys of a preview step whose *names* are property paths, not values. They
 # are kept (values still redacted) so every guard and the digest see the same

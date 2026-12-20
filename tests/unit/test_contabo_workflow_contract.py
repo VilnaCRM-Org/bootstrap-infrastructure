@@ -59,6 +59,11 @@ R2_SECRETS = {
     "AWS_SECRET_ACCESS_KEY": "${{ secrets.R2_SECRET_ACCESS_KEY }}",
     "PULUMI_CONFIG_PASSPHRASE": "${{ secrets.PULUMI_CONFIG_PASSPHRASE }}",
 }
+CLOUDFLARE_TOKEN_BY_JOB = {
+    "preview-run": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
+    "apply-plan": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
+    "apply-run": "${{ secrets.CLOUDFLARE_R2_ADMIN_TOKEN }}",
+}
 
 
 def _triggers(workflow: dict[Any, Any]) -> dict[str, Any]:
@@ -351,6 +356,26 @@ def test_pulumi_secrets_appear_only_on_named_steps() -> None:
         assert set(step) <= {"name", "id", "env", "run"}
         for key, value in {**CONTABO_SECRETS, **R2_SECRETS}.items():
             assert step["env"][key] == value
+
+
+def test_pulumi_cloudflare_tokens_are_mapped_per_job_on_the_pulumi_step_only() -> None:
+    """D1: read token on preview-run/apply-plan, admin token on `up --plan` only."""
+    for job, token in CLOUDFLARE_TOKEN_BY_JOB.items():
+        assert _secret_step(job)["env"]["CLOUDFLARE_API_TOKEN"] == token
+    holders = {
+        (job, step.get("name"))
+        for job, step in _all_steps(PULUMI_JOBS)
+        if "CLOUDFLARE_R2_" in yaml.safe_dump(step)
+    }
+    assert holders == SECRET_STEPS
+    assert "CLOUDFLARE" not in yaml.safe_dump(PULUMI.get("env", {}))
+    for name, job in PULUMI_JOBS.items():
+        assert "CLOUDFLARE" not in yaml.safe_dump(job.get("env", {})), name
+        assert "CLOUDFLARE" not in yaml.safe_dump(job.get("outputs", {})), name
+    for name in set(PULUMI_JOBS) - CREDENTIALED_JOBS:
+        assert "CLOUDFLARE" not in yaml.safe_dump(PULUMI_JOBS[name]), name
+    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 2
+    assert PULUMI_TEXT.count("CLOUDFLARE_R2_ADMIN_TOKEN") == 1
 
 
 def test_pulumi_credential_free_jobs_never_reference_a_secret() -> None:
@@ -708,15 +733,16 @@ def test_pulumi_every_preview_and_up_selects_the_same_config_file() -> None:
 
 def test_pulumi_apply_run_maps_the_github_token_only_on_credential_free_steps() -> None:
     """Fix 1 (fix-brief-6 extends it): the Pulumi program in apply-run never
-    sees GH_TOKEN; it is scoped only to the two credential-free steps that
-    call `gh` (the PR re-check and the plan download), never the
-    credentialed apply step.
+    sees GH_TOKEN; it is scoped only to the credential-free steps that call
+    `gh` (the environment-protection check, the PR re-check and the plan
+    download), never the credentialed apply step.
     """
     job = PULUMI_JOBS["apply-run"]
     assert "GH_TOKEN" not in job.get("env", {})
     with_token = [s for s in job["steps"] if "GH_TOKEN" in s.get("env", {})]
     names = {s["name"] for s in with_token}
     assert names == {
+        "Verify environment protection without secrets",
         "Re-verify the PR is still open, same-repo and at the dispatched head "
         "(no credentials)",
         "Download the encrypted plan and re-verify its SHA-256 before up",
@@ -901,24 +927,38 @@ def test_pulumi_apply_run_re_verifies_the_pr_before_any_secret_and_before_up() -
 
 
 def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None:
-    """apply-plan needs preview; apply-run runs in the environment after the guard."""
+    """D1a: apply-run holds the environment gate; apply-plan holds none.
+
+    The protection check is the first apply-run step, runs with a step-level
+    GH_TOKEN and precedes every secret-bearing step.
+    """
     apply_plan = PULUMI_JOBS["apply-plan"]
-    assert apply_plan["environment"] == (
-        "contabo-${{ needs.verify.outputs.environment }}"
-    )
+    assert "environment" not in apply_plan
     assert "needs.verify.outputs.action == 'up'" in apply_plan["if"]
     assert "needs.preview-run.result == 'success'" in apply_plan["if"]
     assert "needs.preview-check.result == 'success'" in apply_plan["if"]
-    assert "environment" not in PULUMI_JOBS["apply-run"]
+    assert PULUMI_JOBS["apply-run"]["environment"] == (
+        "contabo-${{ needs.verify.outputs.environment }}"
+    )
+    for job in set(PULUMI_JOBS) - {"apply-run"}:
+        assert "environment" not in PULUMI_JOBS[job], job
+    for job in ("apply-plan", "preview-run"):
+        assert not any(
+            s.get("name") == "Verify environment protection without secrets"
+            for s in _steps(PULUMI_JOBS, job)
+        )
     protection = _index(
         PULUMI_JOBS,
-        "apply-plan",
+        "apply-run",
         lambda s: s.get("name") == "Verify environment protection without secrets",
     )
-    first_secret = _index(PULUMI_JOBS, "apply-plan", _uses_secrets)
+    first_secret = _index(PULUMI_JOBS, "apply-run", _uses_secrets)
     assert protection == 0
     assert protection < first_secret
-    run = _steps(PULUMI_JOBS, "apply-plan")[protection]["run"]
+    step = _steps(PULUMI_JOBS, "apply-run")[protection]
+    assert step["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "secrets." not in yaml.safe_dump(step)
+    run = step["run"]
     assert (
         "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" in run
     )
@@ -928,6 +968,7 @@ def test_pulumi_apply_run_is_gated_by_environment_and_protection_check() -> None
     exit_index = run.index("exit 1")
     assert guard_index < exit_index
     assert exit_index < run.index("fi", exit_index)
+    assert "before the apply approval" not in PULUMI_TEXT
 
 
 def test_pulumi_apply_plan_refuses_a_stale_head_and_uploads_only_preview_and_plan() -> (

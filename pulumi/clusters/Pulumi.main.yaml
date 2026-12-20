@@ -5,6 +5,8 @@
 # unset-product guards refuse `up` while a REPLACE_WITH_ placeholder remains;
 # previews still run. Never add `secure:` values here.
 config:
+  # Cloudflare account owning the R2 buckets; not secret (the API token comes from the environment).
+  contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: EU
   contabo-clusters:productId: V167
   # The firewall stays detached until the Cloudflare Access host tunnel
