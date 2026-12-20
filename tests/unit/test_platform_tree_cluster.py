@@ -25,6 +25,7 @@ from test_platform_tree_support import (
     add_tenancy,
     make_tree,
     pt,
+    tpt,
 )
 
 SHA = "f" * 40
@@ -1424,7 +1425,7 @@ def fixture_cases() -> list[str]:
 def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
     assert k3d.run() == 0
     cases = fixture_cases()
-    assert cases == sorted(
+    assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
         path.stem
         for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
     )
@@ -1452,7 +1453,8 @@ def test_tenancy_fixture_sources_exist_for_every_fixture_application() -> None:
     apps = ROOT / "tests/fixtures/platform/tenancy/apps"
     for path in apps.glob("*.yaml"):
         src = ROOT / "tests/fixtures/platform/tenancy/src" / path.stem
-        assert any(src.glob("*.yaml")), path.stem
+        generated = path.stem in tpt.GENERATED_FIXTURES
+        assert generated != any(src.glob("*.yaml")), path.stem
         text = path.read_text(encoding="utf-8")
         assert f"path: fixtures/tenancy/{path.stem}" in text
 

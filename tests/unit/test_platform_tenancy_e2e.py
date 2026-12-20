@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from test_platform_tree_support import (
     FIXTURES,
     ROOT,
@@ -29,6 +31,7 @@ NETWORK = f"{RUN}-ext"
 OVERLAP = "Pool overlaps with other one on this address space"
 IMAGE = f"alpine:3.22.8@sha256:{'a' * 64}"
 FIXTURE_TENANTS = FIXTURES / "tenants"
+PSA_LABEL = "pod-security.kubernetes.io/enforce"
 
 
 def done(stdout: str = "", code: int = 0, stderr: str = "") -> Any:
@@ -89,7 +92,11 @@ class Lab:
         self.psa_level = "restricted"
         self.resources: dict[str, Any] = {}
         self.dirty = False
-        self.relabel_state = "Synced"
+        self.relabel_state = "Rejected"
+        self.relabel_labels: dict[str, str] = {}
+        self.live_edit: Any = None
+        self.app_project = tpt.TENANCY_PROJECT
+        self.extra_apps: list[Any] = []
 
     # -- runner ------------------------------------------------------------
     def __call__(self, argv: list[str], **kwargs: Any) -> Any:
@@ -139,6 +146,7 @@ class Lab:
             ("get applications.argoproj.io", self.applications),
             ("get namespaces -l", self.namespaces),
             ("get namespaces probe-svc-test", self.psa),
+            ("get namespaces,networkpolicies", self.live),
             ("get namespace ", self.namespace),
             ("get crd ", self.crd),
             ("get priorityclass", self.priority),
@@ -158,6 +166,9 @@ class Lab:
         ]
         items = [self.app(name, self.source, self.revision) for name in names]
         for item in items:
+            item["spec"]["project"] = self.app_project
+        items += self.extra_apps
+        for item in items[: len(names)]:
             stem = item["metadata"]["name"].removeprefix("tenancy-")
             item["status"]["resources"] = self.resources.get(stem, self.managed(stem))
         for case in tpt.TENANT_PROJECT_CASES:
@@ -174,8 +185,8 @@ class Lab:
 
     def managed(self, stem: str) -> list[Any]:
         return [
-            {"kind": kind, "namespace": namespace, "name": name}
-            for kind, namespace, name in sorted(
+            {"group": group, "kind": kind, "namespace": namespace, "name": name}
+            for group, kind, namespace, name in sorted(
                 tpt._expected_resources(self.root, stem)
             )
         ]
@@ -196,19 +207,37 @@ class Lab:
                 "sync": {"status": "OutOfSync"},
                 "operationState": {"phase": "Running", "message": message},
             }
+        if self.relabel_state == "Condition":
+            condition = {"type": "ComparisonError", "message": "transient"}
+            status = {"sync": {"status": "OutOfSync"}, "conditions": [condition]}
         if self.relabel_state == "Running":
             status = {"sync": {"status": "OutOfSync"}}
         return {"metadata": {"name": "fixture-t33"}, "status": status}
 
     def psa(self, _joined: str) -> Any:
-        labels = {tpt.PSA_LABEL: self.psa_level}
+        tenant = tpt._load_tenant(self.root, tpt.RELABEL_TENANT)
+        labels = dict(tpt._namespace_object(tenant, "test")["metadata"]["labels"])
+        labels["kubernetes.io/metadata.name"] = "probe-svc-test"
+        labels.update(self.relabel_labels)
         return reply(0, json.dumps({"metadata": {"labels": labels}}))
+
+    def live(self, _joined: str) -> Any:
+        items = []
+        for path in sorted((self.root / pt.TENANTS_DIR).glob("*.yaml")):
+            for key, obj in tpt._tenant_objects(self.root, path.stem).items():
+                item = copy.deepcopy(obj)
+                if item["kind"] == "Namespace":
+                    item["metadata"]["labels"]["kubernetes.io/metadata.name"] = key[2]
+                if self.live_edit and self.live_edit(key, item) is False:
+                    continue
+                items.append(item)
+        return reply(0, json.dumps({"items": items}))
 
     @staticmethod
     def app(name: str, source: str, revision: str) -> Any:
         return {
             "metadata": {"name": name},
-            "spec": {"source": {"repoURL": source}},
+            "spec": {"project": tpt.TENANCY_PROJECT, "source": {"repoURL": source}},
             "status": {
                 "reconciledAt": "2026-12-20T10:00:00Z",
                 "sync": {"status": "Synced", "revision": revision},
@@ -520,9 +549,14 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     assert "fixture-t18 rejected" in out and "fixture-t24-kafka synced" in out
     assert "e2e: admission privileged pod rejected" in out
     artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
-    assert artifact[0] == f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}"
+    assert artifact[0] == (
+        f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}; cluster k3d"
+    )
     assert artifact[1:] == found
-    assert "e2e: fixture-t33 left pod-security.kubernetes.io/enforce=restricted" in out
+    assert (
+        "e2e: fixture-t33 was rejected and left the labels of probe-svc-test intact"
+        in out
+    )
     assert "e2e: tenancy Application resources equal the contract" in out
     lab = env.lab
     assert (
@@ -690,7 +724,7 @@ def test_fixture_crd_and_priority_classes_are_installed_then_removed(
         for c, i in zip(env.lab.calls, env.lab.inputs)
         if "kind: CustomResourceDefinition" in (i or "")
     )
-    assert "sealedsecrets.bitnami.com" in crd
+    assert yaml.safe_load(crd)["metadata"]["name"] == "sealedsecrets.bitnami.com"
     created = [
         json.loads(i)["metadata"]["name"]
         for c, i in zip(env.lab.calls, env.lab.inputs)
@@ -799,7 +833,8 @@ def test_every_project_case_has_a_fixture_application(env: Env) -> None:
             (ROOT / f"tests/fixtures/platform/tenancy/apps/{case}.yaml").read_text()
         )
         assert doc["spec"]["source"]["path"] == f"fixtures/tenancy/{case}"
-        assert (ROOT / "tests/fixtures/platform/tenancy/src" / case).is_dir()
+        src = ROOT / "tests/fixtures/platform/tenancy/src" / case
+        assert src.is_dir() != (case in tpt.GENERATED_FIXTURES)
 
 
 def test_project_cases_cover_the_planned_rejections() -> None:
@@ -1083,6 +1118,26 @@ def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     assert "platform/projects/probe-svc.yaml" in state
 
 
+def test_stage_generates_the_t19b_resourcequota_source(
+    stager: Stager, capsys: Any
+) -> None:
+    assert not (ROOT / "tests/fixtures/platform/tenancy/src/t19b").exists()
+    assert stage_run(stager, "--helm", str(stager.helm)) == 0
+    assert "stage: fixture source t19b/resourcequota.yaml: generated" in (
+        capsys.readouterr().out
+    )
+    quota = yaml.safe_load(
+        (stager.root / "fixtures/tenancy/t19b/resourcequota.yaml").read_text("utf-8")
+    )
+    assert quota == {
+        "apiVersion": "v1",
+        "kind": "ResourceQuota",
+        "metadata": {"name": "fixture-escape-quota"},
+        "spec": {"hard": {"pods": "1"}},
+    }
+    assert quota["metadata"]["name"].startswith(tpt.ESCAPE_PREFIX)
+
+
 def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> None:
     real = stager.root / tpt.TENANTS_DIR / "api-gateway.yaml"
     real.write_text(
@@ -1257,13 +1312,13 @@ def test_script_entrypoint_runs_the_cli() -> None:
 
 def test_tenancy_resources_must_equal_the_contract(env: Env, capsys: Any) -> None:
     env.lab.resources["website"] = [
-        {"kind": "Namespace", "namespace": "", "name": "website"},
-        {"kind": "Secret", "namespace": "website", "name": "extra"},
+        {"group": "", "kind": "Namespace", "namespace": "", "name": "website"},
+        {"group": "", "kind": "Secret", "namespace": "website", "name": "extra"},
     ]
     assert env.run() == 1
     err = capsys.readouterr().err
     assert "tenancy-website resources differ from the contract" in err
-    assert "unexpected [('Secret', 'website', 'extra')]" in err
+    assert "unexpected [('', 'Secret', 'website', 'extra')]" in err
 
 
 def test_missing_status_resources_fail(env: Env, capsys: Any) -> None:
@@ -1272,25 +1327,170 @@ def test_missing_status_resources_fail(env: Env, capsys: Any) -> None:
     assert "tenancy-website resources differ" in capsys.readouterr().err
 
 
-def test_a_relabelled_namespace_fails(env: Env, capsys: Any) -> None:
-    env.lab.psa_level = "privileged"
+def test_a_group_mismatch_in_status_resources_fails(env: Env, capsys: Any) -> None:
+    items = env.lab.managed("website")
+    for item in items:
+        if item["kind"] == "NetworkPolicy":
+            item["group"] = "extensions"
+    env.lab.resources["website"] = items
+    assert env.run() == 1
+    err = capsys.readouterr().err
+    assert "tenancy-website resources differ" in err and "'extensions'" in err
+
+
+def test_an_extra_platform_tenancy_application_fails(env: Env, capsys: Any) -> None:
+    extra = env.lab.app("rogue", URL, SHA)
+    env.lab.extra_apps.append(extra)
     assert env.run() == 1
     assert (
-        "fixture-t33 (synced) changed pod-security.kubernetes.io/enforce of "
-        "probe-svc-test: privileged" in capsys.readouterr().err
+        "Applications in project platform-tenancy differ from the catalog: "
+        "missing [], unexpected ['rogue']" in capsys.readouterr().err
     )
 
 
-def test_a_rejected_relabel_application_keeps_the_label(env: Env, capsys: Any) -> None:
-    env.lab.relabel_state = "Failed"
+def test_a_missing_platform_tenancy_application_project_fails(
+    env: Env, capsys: Any
+) -> None:
+    env.lab.app_project = "default"
+    assert env.run() == 1
+    assert "missing ['tenancy-" in capsys.readouterr().err
+
+
+def edit_live(env: Env, kind: str, name: str, change: Any) -> None:
+    def edit(key: tuple[str, str, str], item: Any) -> Any:
+        if key[0] == kind and key[2] == name:
+            return change(item)
+        return None
+
+    env.lab.live_edit = edit
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "change", "message"),
+    [
+        (
+            "NetworkPolicy",
+            "default-deny",
+            lambda i: i["spec"].update(policyTypes=["Ingress"]),
+            "NetworkPolicy/website/default-deny differs at .spec.policyTypes",
+        ),
+        (
+            "NetworkPolicy",
+            "default-deny",
+            lambda i: i["spec"]["policyTypes"].append("Other"),
+            "NetworkPolicy/website/default-deny differs at .spec.policyTypes",
+        ),
+        (
+            "NetworkPolicy",
+            "default-deny",
+            lambda i: i.pop("spec"),
+            "NetworkPolicy/website/default-deny differs at .spec",
+        ),
+        (
+            "ResourceQuota",
+            "tenancy",
+            lambda i: i["spec"]["hard"].update(pods="999"),
+            "ResourceQuota/website/tenancy differs at .spec.hard.pods",
+        ),
+        (
+            "ResourceQuota",
+            "tenancy",
+            lambda i: i["spec"]["hard"].update(secrets="9"),
+            "ResourceQuota/website/tenancy differs at .spec.hard",
+        ),
+        (
+            "ResourceQuota",
+            "deny-prod-priority",
+            lambda i: i["spec"]["scopeSelector"]["matchExpressions"][0].update(
+                operator="NotIn"
+            ),
+            "differs at .spec.scopeSelector.matchExpressions[0].operator",
+        ),
+        (
+            "LimitRange",
+            "tenancy",
+            lambda i: i["spec"]["limits"][0]["max"].update(memory="1Ti"),
+            "differs at .spec.limits[0].max.memory",
+        ),
+        (
+            "Namespace",
+            "website",
+            lambda i: i["metadata"]["labels"].update(
+                {"pod-security.kubernetes.io/audit": "privileged"}
+            ),
+            "Namespace/website labels differ",
+        ),
+        (
+            "Namespace",
+            "website",
+            lambda i: i["metadata"]["labels"].update(extra="x"),
+            "Namespace/website labels differ",
+        ),
+        ("Namespace", "website", lambda i: False, "Namespace/website is missing"),
+    ],
+)
+def test_live_objects_must_match_the_contract_spec(
+    env: Env, capsys: Any, kind: str, name: str, change: Any, message: str
+) -> None:
+    edit_live(env, kind, name, change)
+    assert env.run() == 1
+    err = capsys.readouterr().err
+    assert "live tenancy objects differ from the contract" in err and message in err
+
+
+def test_live_quantity_spelling_and_server_defaults_are_tolerated(
+    env: Env, capsys: Any
+) -> None:
+    def change(item: Any) -> None:
+        item["spec"]["hard"]["pods"] += ".0"
+        item["spec"]["serverDefault"] = "x"
+
+    edit_live(env, "ResourceQuota", "tenancy", change)
     assert env.run() == 0
-    assert "fixture-t33 left" in capsys.readouterr().out
+    assert "live tenancy objects equal the contract" in capsys.readouterr().out
 
 
-def test_a_relabel_application_that_never_settles_fails(env: Env, capsys: Any) -> None:
-    env.lab.relabel_state = "Running"
+def test_a_non_mapping_live_spec_is_a_mismatch() -> None:
+    assert tpt._mismatch({"a": 1}, "x", ".spec") == ".spec"
+    assert tpt._mismatch({"a": 1}, "x") == "."
+    assert tpt._mismatch([1, 2], [1, 2]) == ""
+    assert tpt._mismatch([1, 2], [1, 3], ".l") == ".l[1]"
+    assert tpt._mismatch([1], "x", ".l") == ".l"
+
+
+def test_a_relabelled_namespace_fails(env: Env, capsys: Any) -> None:
+    env.lab.relabel_labels = {PSA_LABEL: "privileged"}
+    assert env.run() == 1
+    assert (
+        "fixture-t33 (rejected) changed labels of probe-svc-test: "
+        "['pod-security.kubernetes.io/enforce']" in capsys.readouterr().err
+    )
+
+
+def test_an_audit_only_relabel_fails(env: Env, capsys: Any) -> None:
+    env.lab.relabel_labels = {"pod-security.kubernetes.io/audit": "privileged"}
+    assert env.run() == 1
+    assert "changed labels of probe-svc-test: ['pod-security.kubernetes.io/audit']" in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_synced_relabel_application_is_an_escalation(env: Env, capsys: Any) -> None:
+    env.lab.relabel_state = "Synced"
+    assert env.run() == 1
+    err = capsys.readouterr().err
+    assert "fixture-t33 synced although project probe-svc-test forbids Namespace" in err
+    assert "managedNamespaceMetadata can escalate" in err
+
+
+@pytest.mark.parametrize("state", ["Failed", "Running", "Condition"])
+def test_other_relabel_states_keep_waiting_until_the_timeout(
+    env: Env, capsys: Any, state: str
+) -> None:
+    env.lab.relabel_state = state
     assert env.run() == 1
     assert "fixture-t33 did not settle" in capsys.readouterr().err
+    assert env.clock.now >= 30
 
 
 def test_t33_applies_its_fixture_application(env: Env) -> None:
@@ -1299,6 +1499,12 @@ def test_t33_applies_its_fixture_application(env: Env) -> None:
     joined = "\n".join(applied)
     assert "name: fixture-t33" in joined and "CreateNamespace=true" in joined
     assert "pod-security.kubernetes.io/enforce: privileged" in joined
+
+
+def test_artifact_header_names_the_cluster(env: Env) -> None:
+    assert env.run("kind") == 0
+    first = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert first.endswith("; cluster kind")
 
 
 def test_source_state_reports_dirty_and_unknown(env: Env) -> None:
@@ -1328,7 +1534,7 @@ def test_a_namespace_rejected_by_the_service_project_is_a_pass(
     env.lab.relabel_state = "Rejected"
     assert env.run() == 0
     out = capsys.readouterr().out
-    assert "fixture-t33 left" in out and "(rejected)" in out
+    assert "fixture-t33 was rejected and left the labels" in out
 
 
 def test_a_k3d_run_that_fails_early_does_not_claim_a_skip(env: Env) -> None:

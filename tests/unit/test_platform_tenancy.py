@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,16 @@ TENANT_FILES = FIXTURES / "tenants"
 TN012_MISSING = (
     "TN012 platform/projects platform-tenancy: AppProject platform-tenancy is missing"
 )
-PASS = {item.stem: item.read_text(encoding="utf-8") for item in RENDER_PASS.glob("*")}
+
+
+def recorded_render(path: Path) -> str:
+    """The recorded render of a pass fixture as multi-document helm text."""
+    envelope = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert set(envelope) == {"tenant", "objects"} and envelope["tenant"] == path.stem
+    return yaml.safe_dump_all(envelope["objects"])
+
+
+PASS = {item.stem: recorded_render(item) for item in RENDER_PASS.glob("*.yaml")}
 FIXTURE_KAFKA = frozenset({"api-gateway", "probe-svc"})
 PINNED_HELM = ROOT / ".artifacts/platform-tenancy/tools/bin/helm"
 HELM = str(PINNED_HELM) if PINNED_HELM.is_file() else shutil.which("helm")
@@ -134,10 +144,11 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
     assert (code, err) == (0, "")
     names = [argv[2] for argv, _kwargs in calls]
     assert sorted(names) == [
-        "tenancy-api-gateway",
-        "tenancy-probe-svc",
-        "tenancy-website",
+        f"tenancy-{name}"
+        for name in ("api-gateway", "probe-svc", "website")
+        for _ in "ab"
     ]
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 3
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")
@@ -1129,25 +1140,110 @@ def template_tree(site: Path, name: str, text: str) -> list[str]:
         ('{{- if ne .Release.Namespace "default" }}x{{- end }}', ".Release.Namespace"),
         ("{{ .Release.IsInstall }}", ".Release.IsInstall"),
         ("{{ .Release.IsUpgrade }}", ".Release.IsUpgrade"),
-        ("{{ .Release.Revision }}", ".Release other than .Release.Name"),
-        ("{{ .Capabilities.KubeVersion }}", ".Capabilities"),
-        ('{{ .Files.Get "x" }}', ".Files"),
+        ("{{ .Release.Revision }}", ".Release.Revision"),
+        ("{{ .Capabilities.KubeVersion }}", ".Capabilities.KubeVersion"),
+        ('{{ .Files.Get "x" }}', ".Files.Get"),
+        ("{{ .Template.Name }}", ".Template.Name"),
+        ("{{ .Chart.Name }}", ".Chart.Name"),
+        ("{{ .Release }}", ".Release"),
         ('{{ lookup "v1" "Namespace" "" "x" }}', "lookup"),
         ("{{ now | date }}", "now"),
-        ("{{ randAlphaNum 8 }}", "rand*"),
+        ("{{ randAlphaNum 8 }}", "randAlphaNum"),
         ("{{ uuidv4 }}", "uuidv4"),
         ('{{ getHostByName "x" }}', "getHostByName"),
-        ("{{ genCA }}", "gen*"),
+        ("{{ genCA }}", "genCA"),
+        ('{{ index $ "Capabilities" }}', "$"),
+        (
+            '{{- if (index $ "Capabilities").APIVersions.Has "argoproj.io/v1alpha1" '
+            "}}x{{- end }}",
+            "$",
+        ),
+        ('{{ index . "Capabilities" }}', "."),
+        ("{{ $r := . }}", "."),
+        ('{{ include "x" . }}', "."),
+        ('{{ index .Values "Capabilities" }}', '"Capabilities"'),
+        ('{{ dig "a" "b" .Values.x }}', "dig"),
+        ('{{ get .Values.x "a" }}', "get"),
+        ('{{ pluck "a" .Values.x }}', "pluck"),
+        ('{{ tpl "{{ .Values.x }}" . }}', "tpl"),
+        ('{{ required "x" .Values.x }}', "required"),
+        ("{{ $undeclared.name }}", "$undeclared.name"),
+        ("{{ $.Release.Name }}", "$.Release.Name"),
+        ("{{ 1 + 2 }}", "+"),
+        ('{{ "unterminated }}', '"'),
+        ("{{ /* a */ lookup }}", "/"),
     ],
 )
-def test_tn002_forbids_constructs_argo_renders_differently(
+def test_tn002_allow_list_rejects_everything_else(
     site: Path, action: str, construct: str
 ) -> None:
     found = template_tree(site, "extra.yaml", f"# header\n{action}\n")
-    assert found == [
+    assert found[0] == (
         "TN002 platform/tenancy/templates/extra.yaml line 2: "
-        f"uses {construct}, which renders differently under Argo CD"
+        f"uses {construct}, which is not on the template allow-list"
+    )
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "{{ .Release.Name }}",
+        "{{- $t := .Values.tenant }}{{ $t.name | quote }}",
+        '{{- range $i, $e := list "a" "b" }}{{ $e }}{{ end }}',
+        "{{- range .Values.x }}{{ . | quote }}{{- end }}",
+        "{{- range . }}{{ . }}{{- end }}",
+        "{{- with . }}x{{- end }}",
+        "{{ index $.Values.sizes 1 }}",
+        "{{ if and (eq 1 1) (not (empty .Values.x)) }}{{ else }}{{ end }}",
+        '{{ include "vilna-tenancy.ns" (dict "name" .env) | nindent 4 }}',
+        '{{ printf "%s" .env | trimSuffix "x" }}',
+    ],
+)
+def test_tn002_allow_list_accepts_the_chart_vocabulary(site: Path, action: str) -> None:
+    assert template_tree(site, "ok.yaml", f"{action}\n") == []
+
+
+def test_tn002_variables_are_scoped_to_their_file(site: Path) -> None:
+    write(site, "platform/tenancy/templates/a.yaml", "{{- $t := .Values.x }}\n")
+    found = template_tree(site, "b.yaml", "{{ $t.name }}\n")
+    assert len(found) == 1 and "b.yaml line 1: uses $t.name" in found[0]
+
+
+def test_tn002_forbids_a_charts_directory(site: Path) -> None:
+    (site / "platform/tenancy/charts").mkdir()
+    assert "TN002 platform/tenancy/charts : subcharts are not allowed" in run_rules(
+        site
+    )
+
+
+def test_tn002_capability_dependent_render_is_caught(site: Path) -> None:
+    calls: list[Any] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        calls.append(argv)
+        text = PASS["website"] + ("# extra\n" if "--api-versions" in argv else "")
+        return subprocess.CompletedProcess(argv, 0, text, "")
+
+    probed = tpt.helm_render("helm", run, "h", KUBE)
+    found = [item.render() for item in tpt.run_check(site, probed, (), FIXTURE_KAFKA)]
+    assert found == [
+        "TN002 platform/tenancy/templates : render changes with the advertised "
+        "cluster API versions (helm --api-versions differential)"
     ]
+    assert sorted(calls[1][-1].split(",")) == sorted(tpt.PROBE_API_VERSIONS)
+    assert calls[1][-2] == "--api-versions" and "--api-versions" not in calls[0]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_real_helm_differential_catches_a_capability_template(site: Path) -> None:
+    gate = '{{- if (index $ "Capabilities").APIVersions.Has "argoproj.io/v1alpha1" }}\n'
+    text = f"{gate}# argo\n{{{{- end }}}}\n"
+    write(site, "platform/tenancy/templates/cap.yaml", text)
+    with tempfile.TemporaryDirectory() as home:
+        render = tpt.helm_render(str(HELM), subprocess.run, home, KUBE)
+        found = [item.render() for item in tpt.run_check(site, render, [])]
+    assert any("render changes with the advertised" in item for item in found)
+    assert any("cap.yaml line 1: uses $" in item for item in found)
 
 
 def test_tn002_ignores_comments_strings_and_release_name(site: Path) -> None:
