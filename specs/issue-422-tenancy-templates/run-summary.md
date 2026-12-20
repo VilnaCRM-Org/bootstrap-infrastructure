@@ -64,7 +64,7 @@ The live T22c checks (`_assert_applications`, `_assert_resources`, `_assert_live
 
 ## Automation inventory
 
-Frozen rows (target-1, `<no-environment>`): plan, implement, review, QA, CI green, final gate. Numerator and denominator are updated at the final gate below.
+Frozen rows (target-1, `<no-environment>`): plan, implement, review, QA, CI green, final gate. Result at the final gate: 6/6 applicable rows completed with observed evidence (100%); no exclusions. Live deployment is out of scope (no environment).
 
 ## Final review gate
 
@@ -72,4 +72,5 @@ Iterations: head SHA, `devops-sdlc:fr-nfr-reviewer` (Opus) verdict, `code-review
 
 | Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
 | --- | --- | --- | --- | --- |
-| 1 | 92049e6 | PASS (static traceability complete; runtime rows pending current-head CI). F1 Low: PRD R13 and architecture TN002 render flags out of date. F2 Info: T22c wording. | PASS (0 important, 5 nits). Nit 1 (security): a manual cascade delete of a tenancy Application removes default-deny while the namespace stays. Nits 2-5: rule attribution for extra policies, fixture-project detection by byte equality, PT007/PT008 exemption from invalid catalog stems, ingress `from` mapping iteration. All are non-blocking; each is still rejected by another rule or needs a manual operator action. | F1, F2 and the nit 1 operator warning (docs/platform-tenancy.md Limits) in the next commit; nits 2-5 deferred as follow-ups |
+| 1 | 92049e6 | PASS (static traceability complete; runtime rows pending current-head CI). F1 Low: PRD R13 and architecture TN002 render flags out of date. F2 Info: T22c wording. | PASS (0 important, 5 nits). Nit 1 (security): a manual cascade delete of a tenancy Application removes default-deny while the namespace stays. Nits 2-5: rule attribution for extra policies, fixture-project detection by byte equality, PT007/PT008 exemption from invalid catalog stems, ingress `from` mapping iteration. All are non-blocking: nits 2, 4 and 5 are still rejected by another rule, nit 1 needs a manual operator action, and nit 3 only affects the disposable e2e snapshot when a real catalog file is byte-identical to a fixture. | F1, F2 and the nit 1 operator warning (docs/platform-tenancy.md Limits) in the next commit; nits 2-5 deferred as follow-ups |
+| 2 | 169a18d | PASS. F1 and F2 closed. All R1-R16, N1-N7 and AC1-AC3 pass against current-head CI: Platform CI run 50662030508 (merge ref bcb85bc; log sha256 8c6ede2d…f3da1; k3d netpol 54/54 expected=got, netpol.txt sha256 3e63bc1a…ccbe; kind skip line), Python Quality Checks run 50662030389 (xenon B/B/A, 100% coverage) and 38 PR checks (37 SUCCESS, CodeRabbit SKIPPED). Open, non-blocking: four helm-dependent unit tests skip in CI (no helm in the test container); radon MI rank C for the two scripts (report only). | PASS (0 important, 2 doc nits): the removal paragraph did not mention cascade deletes, and the iteration-1 row overstated nit 3. | Both doc nits and this row in the next commit (docs only) |

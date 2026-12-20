@@ -163,7 +163,9 @@ of S6.5 (amended 2026-12-20); no TN rule claims it.
    pods (the S7.3 library chart does this from values).
 
 Removing a tenant for real is a manual step: namespaces and workloads survive
-the removal of the catalog file and of the Application.
+the removal of the catalog file and of the Application. Delete a `tenancy-<name>` Application only
+without cascade: a cascade delete removes its NetworkPolicies and quotas (see
+Limits).
 
 ## Checks
 
