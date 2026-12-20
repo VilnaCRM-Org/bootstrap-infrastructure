@@ -48,3 +48,10 @@ devops-sdlc:qa-infrastructure-tester (Opus) at 552d5d86d35deec687315dbee53070e3a
 
 Black-box: AC1 PASS (minimal: 4 kinds, replicas 2, PDB maxUnavailable 1, hostname spread DoNotSchedule, grace 45 > 10 + 20, canary maxUnavailable 0; test-replicas: 1). AC2 PASS (host, URL, exec, tcpSocket, unknown port, `//`, `..`, empty path each fail naming the cause). AC3 PASS (overrides: probe paths, exec preStop, Service ports 80 and 9000 plus metrics 9464, kubeconform-valid). Edges PASS (HPA on: 5 kinds, no spec.replicas; config: ConfigMap, envFrom, checksum; null defaults named; aliased consumer rejected).
 PR CI on the head is the remaining runtime gate; results are recorded under the final review gate.
+
+## Final review gate (owner protocol)
+
+### Iteration 1 at 0d6360d (code equal to 552d5d8; CI pending)
+- devops-sdlc:fr-nfr-reviewer (Opus): PASS, 3 P4. Prior findings from 1b6f32e all closed. F1 admission-fixture deferral named S6.x instead of S7.11; F2 architecture §2 lacked the shipped `resources.limits`/`limits.memory` and identity-annotation rules; F3 overrides fixture set every probe default, so the "defaults kept" test proved nothing.
+- code-review skill (high): 0 important, 5 nits: `helm.sh/chart` on pod labels restarts every service on a chart bump; VS02/VS03 rejected TCP+UDP on one port; VS09 rejected maxReplicas == replicas; CRD conversion walked `default`/`example`/`enum`/`const` data; `commonLabels` accepted `rollouts-pod-template-hash`.
+- All 8 fixed in 4113c9e: `vilna-service.podLabels` (no `helm.sh/chart`), ports keyed by port/protocol, VS09 `>=`, `_DATA_KEYS` skip, controller label keys rejected, S7.11 owner, architecture/prd/epics updated, overrides probes trimmed to paths with default timings asserted. Local: helper ci exit 0 (LC001-LC010 0 findings), helm-unittest 9 suites 149 passed, library unit tests 104 passed 100% line and branch, ruff and xenon exit 0.
