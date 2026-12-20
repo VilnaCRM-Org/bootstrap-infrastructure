@@ -41,32 +41,37 @@ typo such as `replica` fails and names the key.
 | `image.digest` | string | yes | `^sha256:[0-9a-f]{64}$` |
 | `image.tag` | string | no | `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$` |
 | `commonLabels` | object | no | Keys are qualified names: an optional lower-case DNS-1123 subdomain prefix (dot-separated segments of at most 63 characters, at most 253 in total) and `/`, then a name of at most 63 characters. Values are valid label values (at most 63 characters). |
-| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings; its keys follow the same qualified-name rule as `commonLabels` keys. |
+| `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings; its keys follow the same qualified-name rule as `commonLabels` keys, and the identity-binding keys `eks.amazonaws.com/role-arn`, `iam.gke.io/gcp-service-account` and any key starting with `azure.workload.identity/` are rejected (case-sensitive). |
 | `global` | object | no | Injected by Helm. |
-| `replicas` | integer | no | 1 to 10. Default `2`. The test profile sets `1`. |
-| `revisionHistoryLimit` | integer | no | 1 to 10. Default `3`. |
-| `ports` | array | no | 1 to 8 items. Default is one TCP port `http` on `8080`. A list replaces the default. See [Ports and metrics](#ports-and-metrics). |
+| `replicas` | integer | yes | 1 to 10. Default `2`. The test profile sets `1`. |
+| `revisionHistoryLimit` | integer | yes | 1 to 10. Default `3`. |
+| `ports` | array | yes | 1 to 8 items. Default is one TCP port `http` on `8080`. A list replaces the default. See [Ports and metrics](#ports-and-metrics). |
 | `ports[].name` | string | yes | Up to 15 characters, `^[a-z](-?[a-z0-9])*$`. |
 | `ports[].port` | integer | yes | 1 to 65535. The Service port. |
 | `ports[].containerPort` | integer | no | 1024 to 65535. Defaults to `port`. |
 | `ports[].protocol` | string | no | `TCP` (default) or `UDP`. |
-| `metrics` | object | no | `enabled`, `name` and `port` are required once set; defaults `true`, `metrics`, `9090`. `name` follows the port-name pattern; `port` is 1024 to 65535. |
-| `probes` | object | no | `startup`, `readiness` and `liveness` are all required. See [Probes](#probes). |
-| `lifecycle.preStop.seconds` | integer | no | 1 to 120. Default `10`. Native `sleep` action. |
+| `metrics` | object | yes | `enabled`, `name` and `port` are required once set; defaults `true`, `metrics`, `9090`. `name` follows the port-name pattern; `port` is 1024 to 65535. |
+| `probes` | object | yes | `startup`, `readiness` and `liveness` are all required. See [Probes](#probes). |
+| `lifecycle` | object | yes | `preStop` is required. |
+| `lifecycle.preStop.seconds` | integer | yes | 1 to 120. Default `10`. Native `sleep` action. |
 | `lifecycle.preStop.exec.command` | array of strings | no | 1 to 32 non-empty strings. When set, `preStop` runs this command and not `sleep`. It must finish within `preStop.seconds`; the kubelet does not enforce that. |
-| `drainSeconds` | integer | no | 0 to 300. Default `20`. Time the service needs to finish in-flight work after SIGTERM. |
-| `terminationGracePeriodSeconds` | integer | no | 1 to 600. Default `45`. Rule VS08. |
-| `canary.maxSurge` | integer | no | 1 to 10. Default `1`. There is no `maxUnavailable` key; the chart fixes it at `0`. |
-| `canary.steps` | array | no | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
+| `drainSeconds` | integer | yes | 0 to 300. Default `20`. Time the service needs to finish in-flight work after SIGTERM. |
+| `terminationGracePeriodSeconds` | integer | yes | 1 to 600. Default `45`. Rule VS08. |
+| `canary` | object | yes | `maxSurge` and `steps` are required. |
+| `canary.maxSurge` | integer | yes | 1 to 10. Default `1`. There is no `maxUnavailable` key; the chart fixes it at `0`. |
+| `canary.steps` | array | yes | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
 | `canary.analysis` | object | no | Background analysis, rendered only when set. |
 | `canary.steps[].analysis` | object | no | Analysis step. Same shape as `canary.analysis`. |
 | analysis shape | object | no | `templates` is required: 1 to 8 items of `{templateName}` (DNS-1123 label). `args` is optional: up to 16 items of `{name, value}`, with `name` `^[A-Za-z0-9_-]{1,63}$` and a string `value`. |
-| `topologySpread.whenUnsatisfiable` | string | no | `DoNotSchedule` (default) or `ScheduleAnyway`. |
-| `autoscaling.enabled` | boolean | no | Default `false`. See [HPA and replicas](#hpa-and-replicas). |
+| `topologySpread` | object | yes | `whenUnsatisfiable` is required. |
+| `topologySpread.whenUnsatisfiable` | string | yes | `DoNotSchedule` (default) or `ScheduleAnyway`. |
+| `autoscaling` | object | yes | `enabled`, `maxReplicas` and `targetCPUUtilizationPercentage` are required. |
+| `autoscaling.enabled` | boolean | yes | Default `false`. See [HPA and replicas](#hpa-and-replicas). |
 | `autoscaling.maxReplicas` | integer | no | 2 to 20. Default `4`. Rule VS09. |
 | `autoscaling.targetCPUUtilizationPercentage` | integer | no | 10 to 95. Default `70`. |
+| `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
-| `resources.limits` | object | no | `cpu` and `memory` are optional. Default memory `256Mi`, no CPU limit. |
+| `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
 
 CPU quantities match `^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\.[0-9]{1,3})?|0\.[0-9]{1,3})$`.
@@ -95,9 +100,18 @@ validates. Three rules follow:
   other default readiness keys.
 - Lists replace. A service that sets `ports` or `canary.steps` supplies the
   whole list. Set the full list, not only the changed item.
-- `null` removes a default map entry. For example `probes.liveness: null`
-  fails on the required `liveness` key, and `resources.limits: null` drops the
-  default memory limit.
+- `null` removes a default map entry. Every defaulted key the templates read is
+  `required` in the schema, so removing one fails with `missing property`: for
+  example `replicas: null`, `resources: null`, `resources.limits: null`,
+  `lifecycle.preStop: null`, `topologySpread.whenUnsatisfiable: null` and
+  `probes.liveness: null`. A null `serviceAccount` still means the defaults.
+
+The library only supports the `vilna-service:` key. `vilna-service.all` fails
+with `values must be set under the "vilna-service" key` when the subtree is
+missing, which rejects a dependency renamed with `alias`; the schema alone
+cannot catch it, and neither can `--skip-schema-validation`. The ConfigMap
+keys, `whenUnsatisfiable` and the other values the templates write are quoted,
+so a value with a newline cannot add YAML keys.
 
 `lifecycle.preStop` is flat on purpose. A consumer `exec` merges with the
 default `seconds`, so the budget rule in VS08 still has one number to read.
@@ -319,6 +333,11 @@ case that asserts the exact error text.
 - S37.x: `trafficRouting` and `setCanaryScale` are not in the schema. Add them
   with the traffic-router story. Until then `setWeight` is approximated by pod
   counts.
+- With `serviceAccount.create: false` the pod uses the namespace `default`
+  ServiceAccount, with the token still unmounted
+  (`automountServiceAccountToken: false`).
+- The metrics Service port is reachable cluster-wide until the S7.3
+  NetworkPolicies land.
 - `serviceAccount.annotations` values are any string. The cluster-side trust
   policy stays the real control, not this schema.
 
@@ -390,7 +409,10 @@ kubeconform has no schema for the Argo Rollouts `Rollout` kind, so LC007 builds
 one from a vendored CRD. The CRD file is
 `tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml`. The constant
 `CRD_SOURCES` in `scripts/platform_library_chart.py` records its path and
-sha256.
+sha256. `CRD_UPSTREAM_URL`, `CRD_UPSTREAM_TAG` and `CRD_UPSTREAM_COMMIT` record
+where the file came from (tag `v1.10.2`, a 40-hex commit); they are provenance
+only and nothing fetches the URL. The parsing code lives in
+`scripts/platform_library_chart_crd.py`.
 
 Before kubeconform runs, the helper:
 
@@ -407,7 +429,8 @@ Before kubeconform runs, the helper:
 4. Passes `-schema-location` for that directory to kubeconform. Core kinds
    still resolve from the pinned schemas first.
 
-A hash mismatch or a broken CRD file is a tool error (exit 3). kubeconform does
+A hash mismatch, a broken CRD file or a CRD that is not JSON serializable (for
+example a YAML timestamp default) is a tool error (exit 3). kubeconform does
 not run and `report.json` is still written.
 
 To refresh the CRD:

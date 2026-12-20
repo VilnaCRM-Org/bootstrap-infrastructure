@@ -1,0 +1,8 @@
+# expect-error: missing property 'whenUnsatisfiable'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  topologySpread:
+    whenUnsatisfiable: null

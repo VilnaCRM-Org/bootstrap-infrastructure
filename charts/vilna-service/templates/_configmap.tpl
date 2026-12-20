@@ -9,7 +9,7 @@ metadata:
     {{- include "vilna-service.labels" . | nindent 4 }}
 data:
   {{- range $key, $value := .v.config }}
-  {{ $key }}: {{ $value | quote }}
+  {{ $key | quote }}: {{ $value | quote }}
   {{- end }}
 {{- end -}}
 {{- end -}}

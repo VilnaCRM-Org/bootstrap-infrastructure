@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import importlib
 import json
+import re
 import shutil
 import subprocess  # nosec B404
 import sys
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 plc = importlib.import_module("platform_library_chart")
 pv = importlib.import_module("platform_versions")
+crd = importlib.import_module("platform_library_chart_crd")
 
 TODAY = dt.date(2026, 12, 18)
 VALUES = ROOT / plc.CONSUMER / "values"
@@ -968,7 +970,7 @@ def test_t19_conversion_of_the_real_crd_closes_objects_and_keeps_the_root_open()
     """T19 (unit part): uses the real CRD_SOURCES, no repo copy."""
     (rel, pin), *others = plc.CRD_SOURCES
     assert others == []
-    found = plc._crd_schemas(plc._read_crd(ROOT / rel, rel, pin), rel)
+    found = crd._crd_schemas(crd._read_crd(ROOT / rel, rel, pin), rel)
     assert [name for name, _ in found] == ["argoproj.io/rollout_v1alpha1.json"]
     schema = found[0][1]
     assert "additionalProperties" not in schema
@@ -994,7 +996,7 @@ def test_t19_strict_closes_nested_objects_only() -> None:
         },
         "oneOf": [{"properties": {"g": {}}}, "text", 3],
     }
-    plc._strict(schema, root=True)
+    crd._strict(schema, root=True)
     props = schema["properties"]
     assert "additionalProperties" not in schema
     assert props["a"]["additionalProperties"] is False
@@ -1004,12 +1006,12 @@ def test_t19_strict_closes_nested_objects_only() -> None:
     assert "additionalProperties" not in props
     assert props["properties"]["additionalProperties"] is False
     assert schema["oneOf"][0]["additionalProperties"] is False
-    plc._strict("scalar")
+    crd._strict("scalar")
 
 
 def test_t19_a_properties_value_that_is_not_a_mapping_is_left_alone() -> None:
     schema: dict[str, Any] = {"properties": ["not", "a", "map"]}
-    plc._strict(schema)
+    crd._strict(schema)
     assert schema == {"properties": ["not", "a", "map"], "additionalProperties": False}
 
 
@@ -1210,3 +1212,38 @@ def test_t21_the_committed_crd_is_under_vendor_and_matches_its_recorded_hash() -
         assert rel.startswith("tests/charts/vendor/")
         assert ".." not in Path(rel).parts
         assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() == pin
+
+
+def test_t19_a_crd_with_a_timestamp_default_is_exit_3_with_a_report(
+    repo: Path,
+    installs: list[tuple[Any, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document = synthetic_crd_document()
+    schema = document["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+    schema["properties"]["spec"]["properties"]["name"]["default"] = dt.datetime(
+        2020, 1, 2, 3, 4, 5, tzinfo=dt.timezone.utc
+    )
+    use_crd_document(repo, monkeypatch, document)
+    runner = FakeRunner()
+    code, out = run(repo, runner)
+    assert code == 3
+    error = report_of(out)["error"]
+    assert f"{SYNTHETIC_CRD}: CRD is not JSON serializable" in error
+    assert report_of(out)["exit_code"] == 3
+    assert not any(kubeconform(argv) for argv, _ in runner.calls)
+
+
+def test_t21_the_crd_upstream_provenance_pins_a_commit_and_agrees_with_the_path() -> (
+    None
+):
+    """T21: recorded provenance only; nothing fetches the URL."""
+    assert re.fullmatch(r"[0-9a-f]{40}", plc.CRD_UPSTREAM_COMMIT)
+    assert plc.CRD_UPSTREAM_URL == (
+        "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
+        f"{plc.CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
+    )
+    (rel, _pin), *others = plc.CRD_SOURCES
+    assert not others
+    assert f"argo-rollouts-{plc.CRD_UPSTREAM_TAG}/" in rel
+    assert Path(rel).name == Path(plc.CRD_UPSTREAM_URL).name

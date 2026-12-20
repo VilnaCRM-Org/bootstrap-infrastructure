@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import fcntl
-import hashlib
 import json
 import os
 import re
@@ -16,11 +15,13 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-import yaml
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import platform_versions as pv  # noqa: E402
+from platform_library_chart_crd import (  # noqa: E402
+    _crd_schemas,
+    _read_crd,
+)
 
 DEFAULT_OUTPUT_DIR = ".artifacts/platform-library-chart"
 LIBRARY = "charts/vilna-service"
@@ -37,13 +38,14 @@ CRD_SOURCES: tuple[tuple[str, str], ...] = (
         "1562decc7b3720c31cbe382eeb62b6fbfd236f8e81a1f98644a9774d1e7d7933",
     ),
 )
-CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
-_CRD_GROUP = re.compile(
-    r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*"
+# Provenance of the vendored CRD. Recorded only; nothing fetches this URL.
+CRD_UPSTREAM_TAG = "v1.10.2"
+CRD_UPSTREAM_COMMIT = "be8a6221c6c9751cd14497f31a2cb3c33690375a"
+CRD_UPSTREAM_URL = (
+    "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
+    f"{CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
 )
-_CRD_KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")
-_CRD_VERSION = re.compile(r"v[0-9]+((alpha|beta)[0-9]+)?")
-_MAX_GROUP = 253
+CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
 
 def _safe(text: str) -> str:
@@ -292,103 +294,12 @@ def _render_valid(ctx: Context) -> list[Finding]:
     return [*stray, *(item for values in files for item in _render_one(ctx, values))]
 
 
-def _open_object(node: dict[str, Any]) -> bool:
-    """Return whether an object schema should gain ``additionalProperties: false``."""
-    return (
-        "properties" in node
-        and "additionalProperties" not in node
-        and node.get("x-kubernetes-preserve-unknown-fields") is not True
-    )
-
-
-def _strict(node: Any, root: bool = False) -> None:
-    """Close every object schema, as kubeconform's openapi2jsonschema does.
-
-    A mapping with ``properties`` and no ``additionalProperties`` gets
-    ``additionalProperties: false`` unless it is the root or is marked
-    ``x-kubernetes-preserve-unknown-fields: true``. The ``properties`` map
-    itself is not a schema: only its values are walked as schemas.
-    """
-    if isinstance(node, list):
-        for item in node:
-            _strict(item)
-    elif isinstance(node, dict):
-        if not root and _open_object(node):
-            node["additionalProperties"] = False
-        for key, value in node.items():
-            fields = key == "properties" and isinstance(value, dict)
-            for child in value.values() if fields else [value]:
-                _strict(child)
-
-
-def _mapping(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _read_crd(path: Path, rel: str, pin: str) -> Any:
-    """Return the parsed CRD after its sha256 matches the pin."""
+def _schema_json(schema: dict[str, Any], rel: str) -> str:
+    """Serialize one schema; YAML dates and similar values are not JSON."""
     try:
-        raw = path.read_bytes()
-    except OSError as exc:
-        raise pv.ToolError(f"{rel}: cannot read the CRD: {exc}") from exc
-    digest = hashlib.sha256(raw).hexdigest()
-    if digest != pin:
-        raise pv.ToolError(f"{rel}: sha256 {digest} does not match recorded {pin}")
-    try:
-        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        return yaml.load(raw, Loader=loader)  # nosec B506 - a SafeLoader
-    except yaml.YAMLError as exc:
-        raise pv.ToolError(f"{rel}: invalid YAML: {exc}") from exc
-
-
-def _crd_spec(doc: Any, rel: str) -> dict[str, Any]:
-    kind = _mapping(doc).get("kind")
-    if (
-        _mapping(doc).get("apiVersion") != "apiextensions.k8s.io/v1"
-        or kind != "CustomResourceDefinition"
-    ):
-        raise pv.ToolError(f"{rel}: not an apiextensions.k8s.io/v1 CRD")
-    return _mapping(_mapping(doc).get("spec"))
-
-
-def _crd_names(spec: dict[str, Any], rel: str) -> tuple[str, str]:
-    group, kind = spec.get("group"), _mapping(spec.get("names")).get("kind")
-    if not (
-        isinstance(group, str)
-        and len(group) <= _MAX_GROUP
-        and _CRD_GROUP.fullmatch(group)
-    ):
-        raise pv.ToolError(f"{rel}: spec.group is not a DNS-1123 subdomain")
-    if not (isinstance(kind, str) and _CRD_KIND.fullmatch(kind)):
-        raise pv.ToolError(f"{rel}: spec.names.kind does not match {_CRD_KIND.pattern}")
-    return group, kind
-
-
-def _crd_version(entry: Any, rel: str) -> tuple[str, dict[str, Any]]:
-    name = _mapping(entry).get("name")
-    schema = _mapping(_mapping(entry).get("schema")).get("openAPIV3Schema")
-    if (
-        isinstance(name, str)
-        and _CRD_VERSION.fullmatch(name)
-        and isinstance(schema, dict)
-    ):
-        return name, schema
-    raise pv.ToolError(f"{rel}: a version lacks a valid name or schema")
-
-
-def _crd_schemas(doc: Any, rel: str) -> list[tuple[str, dict[str, Any]]]:
-    """Validate a CRD and return ``(relative path, strict schema)`` per version."""
-    spec = _crd_spec(doc, rel)
-    group, kind = _crd_names(spec, rel)
-    versions = spec.get("versions")
-    if not isinstance(versions, list) or not versions:
-        raise pv.ToolError(f"{rel}: spec.versions is empty")
-    found: list[tuple[str, dict[str, Any]]] = []
-    for entry in versions:
-        name, schema = _crd_version(entry, rel)
-        _strict(schema, root=True)
-        found.append((f"{group}/{kind.lower()}_{name}.json", schema))
-    return found
+        return json.dumps(schema, indent=2, sort_keys=True) + "\n"
+    except TypeError as exc:
+        raise pv.ToolError(f"{rel}: CRD is not JSON serializable: {exc}") from exc
 
 
 def _write_crd_schemas(ctx: Context) -> None:
@@ -397,7 +308,7 @@ def _write_crd_schemas(ctx: Context) -> None:
     for rel, pin in CRD_SOURCES:
         doc = _read_crd(ctx.root / rel, rel, pin)
         for name, schema in _crd_schemas(doc, rel):
-            content = json.dumps(schema, indent=2, sort_keys=True) + "\n"
+            content = _schema_json(schema, rel)
             pv._write_file(ctx.crd_schemas / name, content.encode(), 0o644)
 
 

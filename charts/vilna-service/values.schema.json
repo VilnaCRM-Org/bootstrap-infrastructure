@@ -5,7 +5,19 @@
   "additionalProperties": false,
   "required": [
     "name",
-    "image"
+    "image",
+    "replicas",
+    "revisionHistoryLimit",
+    "ports",
+    "metrics",
+    "probes",
+    "lifecycle",
+    "drainSeconds",
+    "terminationGracePeriodSeconds",
+    "canary",
+    "topologySpread",
+    "autoscaling",
+    "resources"
   ],
   "properties": {
     "name": {
@@ -68,6 +80,11 @@
               },
               {
                 "pattern": "^([^/]{1,253}/)?[^/]{1,63}$"
+              },
+              {
+                "not": {
+                  "pattern": "^(eks\\.amazonaws\\.com/role-arn|iam\\.gke\\.io/gcp-service-account|azure\\.workload\\.identity/.*)$"
+                }
               }
             ]
           },
@@ -335,7 +352,10 @@
             }
           }
         }
-      }
+      },
+      "required": [
+        "preStop"
+      ]
     },
     "drainSeconds": {
       "type": "integer",
@@ -407,7 +427,10 @@
             "ScheduleAnyway"
           ]
         }
-      }
+      },
+      "required": [
+        "whenUnsatisfiable"
+      ]
     },
     "autoscaling": {
       "type": "object",
@@ -437,7 +460,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "requests"
+        "requests",
+        "limits"
       ],
       "properties": {
         "requests": {
@@ -470,7 +494,10 @@
               "type": "string",
               "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
             }
-          }
+          },
+          "required": [
+            "memory"
+          ]
         }
       }
     },

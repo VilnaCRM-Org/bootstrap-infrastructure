@@ -68,7 +68,7 @@ spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: {{ $v.topologySpread.whenUnsatisfiable }}
+          whenUnsatisfiable: {{ $v.topologySpread.whenUnsatisfiable | quote }}
           nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:

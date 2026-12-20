@@ -124,3 +124,63 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "invalid propertyName"
+  - it: rejects a role-arn annotation on the service account (T17)
+    values:
+      - ../values/invalid/sa-identity-annotation.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'eks.amazonaws.com/role-arn'"
+  - it: rejects a GKE workload identity annotation (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        iam.gke.io/gcp-service-account: x@y.iam.gserviceaccount.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'iam.gke.io/gcp-service-account'"
+  - it: rejects an Azure workload identity annotation prefix (T17)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.serviceAccount.annotations:
+        azure.workload.identity/client-id: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'azure.workload.identity/client-id'"
+  - it: rejects a null resources.limits (memory limit required)
+    values:
+      - ../values/invalid/limits-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources': missing property 'limits'"
+  - it: rejects a null resources.limits.memory (memory limit required)
+    values:
+      - ../values/invalid/limits-memory-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/resources/limits': missing property 'memory'"
+  - it: rejects a null replicas instead of dropping the default
+    values:
+      - ../values/invalid/replicas-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'replicas'"
+  - it: rejects a null resources instead of dropping the default
+    values:
+      - ../values/invalid/resources-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'resources'"
+  - it: rejects a null lifecycle.preStop instead of dropping the default
+    values:
+      - ../values/invalid/prestop-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/lifecycle': missing property 'preStop'"
+  - it: rejects a null topologySpread.whenUnsatisfiable instead of dropping the default
+    values:
+      - ../values/invalid/topology-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/topologySpread': missing property 'whenUnsatisfiable'"

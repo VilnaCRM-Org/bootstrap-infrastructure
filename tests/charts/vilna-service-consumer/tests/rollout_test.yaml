@@ -348,3 +348,13 @@ tests:
       - equal:
           path: spec.template.spec.enableServiceLinks
           value: false
+  - it: writes whenUnsatisfiable as the exact quoted literal (T12)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable
+          value: DoNotSchedule

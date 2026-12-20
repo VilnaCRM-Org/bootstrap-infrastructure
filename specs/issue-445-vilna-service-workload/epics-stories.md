@@ -174,6 +174,9 @@ the existing required checks are green on the pull request head.
 
 - `metrics.path`, ServiceMonitor, AnalysisTemplates and a default analysis
   reference: S7.4 (adds the AnalysisTemplate CRD to `CRD_SOURCES`).
+- FR-41 "minimal render passes the admission fixtures": no admission policies
+  exist yet. Add the minimal render to the admission fixtures when the
+  admission-policy story (S6.x) lands. NFR7 is field-level until then.
 - A switch for the service-account token for EndpointSlice readers: S7.3.
 - `trafficRouting`, shadow canary steps, `setCanaryScale`,
   `scaleDownDelaySeconds`: S37.x.
