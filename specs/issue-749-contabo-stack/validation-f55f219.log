@@ -1,0 +1,105 @@
+evidence-type: observed local command output (host), not fixture
+code-head: f55f219f830c30dddc8e42579b3d82ee6dc063f4
+cwd: /home/kravtsov/Documents/VilnaCRM/bootstrap-infrastructure/.claude/worktrees/749-contabo-provider-66e6c0
+utc: 2026-12-20T11:23:21Z
+
+$ uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch --cov-report=term-missing
+scripts/contabo_preapply_guard.py                           598      0    226      0   100%
+scripts/contabo_stack.py                                    496      0    134      0   100%
+scripts/contabo_state_backend.py                            213      0     36      0   100%
+7150 passed, 3 skipped, 26 warnings in 206.41s (0:03:26)
+exit=0
+
+$ uv run pytest tests/pulumi -q -p no:cacheprovider
+262 passed in 19.26s
+exit=0
+
+$ uv run ruff check .
+All checks passed!
+exit=0
+
+$ uv run ruff format --check .
+297 files already formatted
+exit=0
+
+$ uv run deptry .
+Success! No dependency issues found.
+exit=0
+
+$ uv run xenon --max-absolute B --max-modules B --max-average A pulumi policy scripts
+exit=0
+
+$ uv run bandit -q -c pyproject.toml -r pulumi policy scripts
+exit=0
+
+$ uv run ty check --extra-search-path policy --extra-search-path scripts --extra-search-path pulumi --ignore missing-argument --ignore invalid-argument-type --ignore conflicting-declarations --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
+warning[unused-type-ignore-comment]: Unused blanket `type: ignore` directive
+help: Remove the unused suppression comment
+Found 1 diagnostic
+exit=0
+
+$ uv run python scripts/workflow_dispatch_inventory.py --check
+contabo-pulumi.yml: guarded
+contabo-state-backup.yml: guarded
+github-environment-legacy-cleanup.yml: guarded
+nightly-quality.yml: guarded
+operations-alert-backfill.yml: guarded
+operations-alert-reconcile.yml: guarded
+scorecard.yml: guarded
+template-sync-app.yml: guarded
+template-sync-pat.yml: guarded
+well-architected-evidence.yml: guarded
+exit=0
+
+$ actionlint .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ uv run yamllint -s .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
+3:27PM INF no leaks found
+exit=0
+
+$ uv run vulture --config pyproject.toml
+scripts/_well_architected_publisher_app.py:20: unused variable 'fp' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'headers' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'newurl' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'req' (100% confidence)
+exit=3
+
+note: vulture is non-gating (exit 3 accepted by make report-dead-code), its paths exclude pulumi/clusters and pulumi/state-backend, and its findings are only in scripts/_well_architected_publisher_app.py, unchanged versus origin/main. 100 percent coverage is also enforced by the CI Unit and Coverage checks (--fail-under=100).
+$ gh api commits/f55f219/check-runs (name, status, conclusion; observed after CI completed)
+Actionlint	completed	success
+An arm64-only failure pushes nothing / Build, attest and push	completed	success
+Architecture	completed	success
+Bandit	completed	success
+Check the published outputs	completed	success
+CodeQL (actions)	completed	success
+CodeQL	completed	success
+CodeQL (python)	completed	success
+CodeRabbit	completed	skipped
+Comment rendered diff	completed	success
+Coverage	completed	success
+Dependency Audit	completed	success
+Dependency Hygiene	completed	success
+Dependency Review	completed	success
+Dispatch Guard / Dispatch Guard	completed	success
+Hadolint	completed	success
+Integration	completed	success
+Local Battery	completed	success
+Maintainability	completed	success
+Mutation	completed	success
+Policy	completed	success
+Publish the fixture to the local registry / Build, attest and push	completed	success
+Ruff	completed	success
+Run Bats Tests	completed	success
+Secrets Scan	completed	success
+Structural	completed	success
+Ty	completed	success
+Unit	completed	success
+Validate pins and render diff	completed	success
+Well-Architected Data Validation (Advisory)	completed	success
+Yamllint	completed	success
+check runs on f55f219: 30 success, 1 skipped (CodeRabbit), 0 failed or pending
+open code-scanning alerts on refs/pull/782/head: 0

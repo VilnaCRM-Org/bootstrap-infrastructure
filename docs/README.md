@@ -163,10 +163,14 @@ fallback is permitted.
 See the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
 and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup,
 protected cleanup and operations-alert reconciliation.
-The PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
+The AWS PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
 `/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
-deleted with AWS and these comments no longer start anything in this
-repository.
+deleted with AWS and no comment starts an AWS deployment. `plan` no longer
+exists as a command. A separate, narrower path remains for the Contabo hosting
+stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): an eligible
+maintainer can still request `/pulumi test|prod preview` or `up` on a pull
+request, and it touches only `pulumi/clusters` and the R2 state backend, never
+an AWS account. See `docs/contabo-provider.md`.
 
 ## CI Quality Gates
 

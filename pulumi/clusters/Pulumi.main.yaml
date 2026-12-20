@@ -1,0 +1,16 @@
+# Committed, non-secret config of the main stack: three EU nodes (k3s,
+# embedded etcd). main-1 adopts the benchmark VPS (212.90.121.155) by its
+# instance id; take the id and display name from the read-only
+# `scripts/contabo_stack.py discover` output. The unset-import and
+# unset-product guards refuse `up` while a REPLACE_WITH_ placeholder remains;
+# previews still run. Never add `secure:` values here.
+config:
+  contabo-clusters:region: EU
+  contabo-clusters:productId: REPLACE_WITH_CLOUD_VPS_8_NVME_PRODUCT_ID
+  contabo-clusters:firewallSourceIpv4:
+    - 212.90.121.155/32
+  contabo-clusters:nodes:
+    - name: main-1
+      importId: REPLACE_WITH_BENCHMARK_INSTANCE_ID
+    - name: main-2
+    - name: main-3
