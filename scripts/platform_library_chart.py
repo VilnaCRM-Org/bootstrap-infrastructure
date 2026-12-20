@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -14,6 +15,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import IO, Any
+
+import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -28,6 +31,19 @@ THIN_TEMPLATE = '{{ include "vilna-service.all" . }}'
 _EXPECT_HEADER = re.compile(r"# expect-error: (\S.*)")
 _MAX_LINE = 300
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+CRD_SOURCES: tuple[tuple[str, str], ...] = (
+    (
+        "tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml",
+        "1562decc7b3720c31cbe382eeb62b6fbfd236f8e81a1f98644a9774d1e7d7933",
+    ),
+)
+CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+_CRD_GROUP = re.compile(
+    r"[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*"
+)
+_CRD_KIND = re.compile(r"[A-Z][A-Za-z0-9]{0,62}")
+_CRD_VERSION = re.compile(r"v[0-9]+((alpha|beta)[0-9]+)?")
+_MAX_GROUP = 253
 
 
 def _safe(text: str) -> str:
@@ -117,6 +133,11 @@ class Context:
         return self.out / "render"
 
     @property
+    def crd_schemas(self) -> Path:
+        """Directory for kubeconform schemas converted from the vendored CRDs."""
+        return self.out / "crd-schemas"
+
+    @property
     def helm_home(self) -> Path:
         """Isolated Helm home."""
         return self.out / "helm-home"
@@ -171,7 +192,8 @@ def _reset_dir(path: Path, out: Path, *, create: bool = True) -> None:
 
 
 def _install(ctx: Context) -> list[Finding]:
-    for stale in (ctx.work, ctx.render, ctx.out / "kubeconform-cache"):
+    stale_dirs = (ctx.work, ctx.render, ctx.crd_schemas, ctx.out / "kubeconform-cache")
+    for stale in stale_dirs:
         _reset_dir(stale, ctx.out, create=False)
     _reset_dir(ctx.tools, ctx.out)
     _reset_dir(ctx.helm_home, ctx.out)
@@ -270,6 +292,115 @@ def _render_valid(ctx: Context) -> list[Finding]:
     return [*stray, *(item for values in files for item in _render_one(ctx, values))]
 
 
+def _open_object(node: dict[str, Any]) -> bool:
+    """Return whether an object schema should gain ``additionalProperties: false``."""
+    return (
+        "properties" in node
+        and "additionalProperties" not in node
+        and node.get("x-kubernetes-preserve-unknown-fields") is not True
+    )
+
+
+def _strict(node: Any, root: bool = False) -> None:
+    """Close every object schema, as kubeconform's openapi2jsonschema does.
+
+    A mapping with ``properties`` and no ``additionalProperties`` gets
+    ``additionalProperties: false`` unless it is the root or is marked
+    ``x-kubernetes-preserve-unknown-fields: true``. The ``properties`` map
+    itself is not a schema: only its values are walked as schemas.
+    """
+    if isinstance(node, list):
+        for item in node:
+            _strict(item)
+    elif isinstance(node, dict):
+        if not root and _open_object(node):
+            node["additionalProperties"] = False
+        for key, value in node.items():
+            fields = key == "properties" and isinstance(value, dict)
+            for child in value.values() if fields else [value]:
+                _strict(child)
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _read_crd(path: Path, rel: str, pin: str) -> Any:
+    """Return the parsed CRD after its sha256 matches the pin."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise pv.ToolError(f"{rel}: cannot read the CRD: {exc}") from exc
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != pin:
+        raise pv.ToolError(f"{rel}: sha256 {digest} does not match recorded {pin}")
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        return yaml.load(raw, Loader=loader)  # nosec B506 - a SafeLoader
+    except yaml.YAMLError as exc:
+        raise pv.ToolError(f"{rel}: invalid YAML: {exc}") from exc
+
+
+def _crd_spec(doc: Any, rel: str) -> dict[str, Any]:
+    kind = _mapping(doc).get("kind")
+    if (
+        _mapping(doc).get("apiVersion") != "apiextensions.k8s.io/v1"
+        or kind != "CustomResourceDefinition"
+    ):
+        raise pv.ToolError(f"{rel}: not an apiextensions.k8s.io/v1 CRD")
+    return _mapping(_mapping(doc).get("spec"))
+
+
+def _crd_names(spec: dict[str, Any], rel: str) -> tuple[str, str]:
+    group, kind = spec.get("group"), _mapping(spec.get("names")).get("kind")
+    if not (
+        isinstance(group, str)
+        and len(group) <= _MAX_GROUP
+        and _CRD_GROUP.fullmatch(group)
+    ):
+        raise pv.ToolError(f"{rel}: spec.group is not a DNS-1123 subdomain")
+    if not (isinstance(kind, str) and _CRD_KIND.fullmatch(kind)):
+        raise pv.ToolError(f"{rel}: spec.names.kind does not match {_CRD_KIND.pattern}")
+    return group, kind
+
+
+def _crd_version(entry: Any, rel: str) -> tuple[str, dict[str, Any]]:
+    name = _mapping(entry).get("name")
+    schema = _mapping(_mapping(entry).get("schema")).get("openAPIV3Schema")
+    if (
+        isinstance(name, str)
+        and _CRD_VERSION.fullmatch(name)
+        and isinstance(schema, dict)
+    ):
+        return name, schema
+    raise pv.ToolError(f"{rel}: a version lacks a valid name or schema")
+
+
+def _crd_schemas(doc: Any, rel: str) -> list[tuple[str, dict[str, Any]]]:
+    """Validate a CRD and return ``(relative path, strict schema)`` per version."""
+    spec = _crd_spec(doc, rel)
+    group, kind = _crd_names(spec, rel)
+    versions = spec.get("versions")
+    if not isinstance(versions, list) or not versions:
+        raise pv.ToolError(f"{rel}: spec.versions is empty")
+    found: list[tuple[str, dict[str, Any]]] = []
+    for entry in versions:
+        name, schema = _crd_version(entry, rel)
+        _strict(schema, root=True)
+        found.append((f"{group}/{kind.lower()}_{name}.json", schema))
+    return found
+
+
+def _write_crd_schemas(ctx: Context) -> None:
+    """Convert every pinned CRD into kubeconform schemas under ``crd_schemas``."""
+    _reset_dir(ctx.crd_schemas, ctx.out)
+    for rel, pin in CRD_SOURCES:
+        doc = _read_crd(ctx.root / rel, rel, pin)
+        for name, schema in _crd_schemas(doc, rel):
+            content = json.dumps(schema, indent=2, sort_keys=True) + "\n"
+            pv._write_file(ctx.crd_schemas / name, content.encode(), 0o644)
+
+
 def _kubeconform_file(ctx: Context, stdout: str) -> str:
     """Name the single failing render file, else the render directory."""
     names = {
@@ -290,12 +421,14 @@ def _kubeconform(ctx: Context) -> list[Finding]:
                 "LC007", str(ctx.render), f"renders of this run are missing: {names}"
             )
         ]
+    _write_crd_schemas(ctx)
     pin = pv._tool_pins(ctx.root / pv.PINS_PATH, ctx.deps)["kubeconform"]
     cache = ctx.out / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = pv._kubeconform_argv(ctx.tools / "bin" / "kubeconform", pin, cache)
     env = pv.closed_env(ctx.helm_home / "home")
-    argv = [*argv, *map(str, renders)]
+    crd_location = f"{ctx.crd_schemas}/{CRD_SCHEMA_TEMPLATE}"
+    argv = [*argv, "-schema-location", crd_location, *map(str, renders)]
     result = pv.run_bounded(argv, env, ctx.deps.runner, pv.KUBECONFORM_TIMEOUT_SECONDS)
     if result.returncode == 0:
         return []
