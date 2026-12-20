@@ -279,3 +279,99 @@ def test_fr11_cluster_target_runs_e2e_on_the_host() -> None:
     block = makefile_block("test-platform-cluster")
     assert "uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)" in block
     assert "$(COMPOSE)" not in block
+
+
+LIBRARY_WORKFLOW = ROOT / ".github/workflows/platform-library-chart.yml"
+
+
+def load_library_workflow() -> dict[Any, Any]:
+    return yaml.safe_load(LIBRARY_WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
+    workflow = load_library_workflow()
+    assert workflow["name"] == "Platform Library Chart"
+    triggers = workflow[True]
+    assert set(triggers) == {"pull_request", "push"}
+    assert triggers["push"] == {"branches": ["main"]}
+    assert triggers["pull_request"] is None
+    text = LIBRARY_WORKFLOW.read_text(encoding="utf-8")
+    assert "pull_request_target" not in text
+    assert "workflow_dispatch" not in text
+    assert "secrets." not in text
+
+
+def test_library_chart_permissions_shell_and_concurrency() -> None:
+    workflow = load_library_workflow()
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["defaults"] == {"run": {"shell": "bash"}}
+    assert workflow["concurrency"] == {
+        "group": (
+            "${{ github.workflow }}-"
+            "${{ github.event.pull_request.number || github.ref }}"
+        ),
+        "cancel-in-progress": True,
+    }
+
+
+def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() -> None:
+    jobs = load_library_workflow()["jobs"]
+    assert list(jobs) == ["lint-and-test"]
+    job = jobs["lint-and-test"]
+    assert job["name"] == "Lint and test library chart"
+    assert job["runs-on"] == "ubuntu-latest"
+    assert job["timeout-minutes"] == 20
+    assert "permissions" not in job and "env" not in job
+    first = steps(job)[0]
+    assert first["uses"].startswith("actions/checkout@")
+    assert first["with"] == {"persist-credentials": False}
+    runs = [step.get("run") for step in steps(job)]
+    assert runs[1:3] == ["make start", "make test-library-chart"]
+    upload = steps(job)[-1]
+    assert upload["uses"].startswith("actions/upload-artifact@")
+    assert upload["if"] == "always()"
+    assert upload["with"]["path"] == ".artifacts/platform-library-chart/report.json"
+    assert upload["with"]["if-no-files-found"] == "ignore"
+    assert upload["with"]["retention-days"] == 7
+
+
+def test_library_chart_actions_are_pinned_to_the_platform_versions_shas() -> None:
+    reference = {
+        step["uses"]
+        for job in load_workflow()["jobs"].values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith(("actions/checkout@", "actions/upload-art"))
+    }
+    uses = {
+        step["uses"]
+        for job in load_library_workflow()["jobs"].values()
+        for step in job["steps"]
+        if "uses" in step
+    }
+    assert uses and uses <= reference
+    assert all(FULL_SHA.match(value) for value in uses), uses
+
+
+def test_library_chart_run_blocks_never_interpolate_expressions() -> None:
+    for name, job in load_library_workflow()["jobs"].items():
+        for step in job["steps"]:
+            assert not EXPRESSION.search(step.get("run", "")), (name, step)
+
+
+def test_library_chart_make_target_is_phony_documented_and_not_in_battery() -> None:
+    text = MAKEFILE.read_text(encoding="utf-8")
+    assert ".PHONY: test-library-chart\n" in text
+    assert len(re.findall(r"^test-library-chart:", text, re.MULTILINE)) == 1
+    help_lines = re.findall(r"^test-library-chart: ## (\S.*)$", text, re.MULTILINE)
+    assert len(help_lines) == 1
+    assert len(re.findall(r"^[^\t\n].*## ", makefile_block("test-library-chart"))) == 1
+    block = makefile_block("test-library-chart")
+    assert "$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE)" in block
+    assert "$(COMPOSE_SERVICE)" not in block
+    assert "CHARTS_COMPOSE_SERVICE ?= charts\n" in text
+    assert "\tmkdir -p .artifacts/platform-library-chart\n" in block
+    assert "uv run python ./scripts/platform_library_chart.py ci" in block
+    assert "--repo-root ." in block
+    assert "--output-dir .artifacts/platform-library-chart" in block
+    battery = makefile_block("test-battery")
+    assert "test-library-chart" not in battery

@@ -1,9 +1,10 @@
 # Platform versions
 
 `platform/versions.yaml` is the single reviewed source of truth for the versions
-of platform add-ons (Helm charts and the images they run), for the two tools
-used to validate them (`helm` and `kubeconform`), for the cluster tools used
-by the local and CI clusters (`kubectl`, `k3d`, `kind` and their node images),
+of platform add-ons (Helm charts and the images they run), for the three tools
+used to validate them (`helm`, `kubeconform` and the `helm-unittest` plugin),
+for the cluster tools used by the local and CI clusters (`kubectl`, `k3d`,
+`kind` and their node images),
 and for the tools and images of the reusable image-publish workflow (`syft`,
 `buildx` and `build_images`; see [service-publish.md](service-publish.md)).
 Every pin is exact, carries a content digest or checksum, and records when it
@@ -16,12 +17,12 @@ difference against the base revision as one sticky pull request comment.
 
 ## Status: tool pins and the first add-on
 
-The `tools` block holds the upstream-verified helm 3.22.1 and kubeconform 0.8.0
-pins (adopted 2026-12-17) and the cluster tools kubectl 1.34.13, k3d 5.9.0 with
-node image `rancher/k3s:v1.34.13-k3s1`, and kind 0.33.0 with node image
-`kindest/node:v1.34.11` (adopted 2026-12-17). Checksums come from the official
-release files. The node images run Kubernetes 1.34, the minor of
-`tools.kubeconform.kubernetes_version`.
+The `tools` block holds the upstream-verified helm 3.22.1, kubeconform 0.8.0
+and helm-unittest 1.3.0 pins (adopted 2026-12-17) and the cluster tools kubectl
+1.34.13, k3d 5.9.0 with node image `rancher/k3s:v1.34.13-k3s1`, and kind 0.33.0
+with node image `kindest/node:v1.34.11` (adopted 2026-12-17). Checksums come
+from the official release files. The node images run Kubernetes 1.34, the
+minor of `tools.kubeconform.kubernetes_version`.
 
 The `addons` block holds `argocd`: the local umbrella chart
 `platform/addons/argocd` (upstream `argo-cd` 10.20.2, released 2026-11-30) with
@@ -53,6 +54,13 @@ tools:
     kubernetes_version: 1.33.0
     schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/<40 hex commit>/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json
     fallback_schema_location: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/<40 hex commit>/{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}{{.KindSuffix}}.json  # optional
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+  helm-unittest:
+    version: 1.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
     sha256:
       linux-amd64: <64 hex>
       linux-arm64: <64 hex>
@@ -139,7 +147,7 @@ from standalone-strict (CRDs) validate non-strictly against the
 non-standalone schema: types and required fields are checked, unknown fields
 are not. Every other kind still validates with `-strict`.
 
-All five cluster and render tools are required in the real pin file; `syft`
+All six cluster and render tools are required in the real pin file; `syft`
 and `buildx` are optional. `k3d` and `kind` must carry a
 `node_image` with exactly `name`, `tag`, `digest`, `released` and `adopted`;
 other tools must not. The node image tag is an exact `v1.MINOR.PATCH` with an
@@ -203,11 +211,12 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `kubectl`, `k3d` and `kind` (an unknown name
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d` and `kind` (an unknown name
 exits 2). The `ci` subcommand and `make test-platform-versions` install only
 helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d
 and kind are plain binaries. Every download is verified against the pinned
-sha256 for the running architecture before it is written to `<dest>/bin`.
+sha256 for the running architecture before it is written to `<dest>/bin` (or,
+for `helm-unittest`, `<dest>/helm-plugins/unittest/`).
 
 Outputs land in `.artifacts/platform-versions/` (`diff.md`, `report.json`,
 `render/`, `tools/`).
@@ -233,12 +242,17 @@ the upstream release page.
 
 Do this for each tool bump.
 
-1. Pick the `helm` 3.x, `kubeconform`, `kubectl`, `k3d` and `kind` releases
-   and confirm each is at least 14 days old.
+1. Pick the `helm` 3.x, `kubeconform`, `helm-unittest`, `kubectl`, `k3d` and
+   `kind` releases and confirm each is at least 14 days old. `helm-unittest`
+   has no major-version rule.
 2. For each tool and for `linux-amd64` and `linux-arm64`, take the sha256 of
    the release archive from the official release assets. Do not copy checksums
    from a third party. Quote any checksum that is all digits, since YAML reads
-   it as an integer.
+   it as an integer. For `helm-unittest` the archives are
+   `helm-unittest-linux-amd64-<version>.tgz` and
+   `helm-unittest-linux-arm64-<version>.tgz`; take both checksums from the
+   release asset `helm-unittest-checksum.sha`. The plugin's `plugin.yaml`
+   `version` must equal the pinned version, or installation fails.
 3. Record `released` (upstream date) and `adopted` (today, UTC).
 4. Set `kubernetes_version` and a `schema_location` pinned to a 40-character
    commit of the schema repository, not a branch, and point
@@ -248,6 +262,36 @@ Do this for each tool bump.
    Kubernetes minor as `kubernetes_version` (for kind, an image listed in the
    kind release notes) and record its own `released` and `adopted` dates.
 6. Run `make test-platform-versions` and attach the output to the pull request.
+
+## Tool installation layout
+
+`install-tools` installs the tools named by `--only` (default
+`helm,kubeconform`); add `helm-unittest` to get the plugin. The `ci` command
+installs only `helm` and `kubeconform`, so the Platform Versions workflow never
+downloads the plugin. `make test-library-chart` installs `helm`, `kubeconform`
+and `helm-unittest`.
+Every requested download is sha256-verified before anything is written, so a
+mismatch on any tool installs nothing.
+
+- `bin/<tool>` (mode 0755) under the destination directory for `helm`,
+  `kubeconform`, `kubectl`, `k3d` and `kind`.
+- `helm-plugins/unittest/plugin.yaml` (0644) and
+  `helm-plugins/unittest/untt-<arch>` (0755) for `helm-unittest`. Point
+  `HELM_PLUGINS` at `<dest>/helm-plugins`. The upstream `plugin.yaml` declares
+  install and update hooks (`install-binary.sh`), but they never run: only
+  `plugin.yaml` and the `untt-<arch>` binary are extracted, and no
+  `helm plugin install` or `helm plugin update` is used. Installation also
+  checks that the `platformCommand` entry for `os: linux` and the current
+  architecture is exactly `$HELM_PLUGIN_DIR/untt-<arch>`, the extracted binary,
+  and that no top-level `command` points elsewhere. Otherwise it exits 3 and
+  writes nothing.
+
+To roll back to an installer from before helm-unittest was pinned, remove
+`<dest>/helm-plugins/unittest` or stop pointing `HELM_PLUGINS` at
+`<dest>/helm-plugins`. The older installer replaces only files under `bin/`,
+so the plugin stays active until you do. Check with
+`HELM_PLUGINS=<dest>/helm-plugins <dest>/bin/helm plugin list`: the list must
+not show `unittest`.
 
 ## Refresh the publish pins
 

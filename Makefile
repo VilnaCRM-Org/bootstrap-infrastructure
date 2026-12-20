@@ -3,6 +3,7 @@ PROJECT            = bootstrap-infrastructure
 ENV_FILE           = .env
 EMPTY_ENV_FILE     = .env.empty
 COMPOSE_SERVICE   ?= pulumi
+CHARTS_COMPOSE_SERVICE ?= charts
 PULUMI_DIR        ?= pulumi
 EFFECTIVE_ENV_FILE := $(firstword $(wildcard $(ENV_FILE)) $(wildcard $(EMPTY_ENV_FILE)))
 
@@ -214,6 +215,12 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py ci \
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+
+.PHONY: test-library-chart
+test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart.
+	mkdir -p .artifacts/platform-library-chart
+	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
+		--repo-root . --output-dir .artifacts/platform-library-chart
 
 PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc

@@ -1,0 +1,13 @@
+ci/
+README.md
+.git/
+.gitignore
+.gitattributes
+.DS_Store
+*.swp
+*.swo
+*.bak
+*.tmp
+*~
+.idea/
+.vscode/

@@ -1,0 +1,6 @@
+# expect-error: at '/name': 'Web' does not match pattern
+vilna-service:
+  name: Web
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

@@ -1,0 +1,6 @@
+# expect-error: at '/image/digest': 'sha256:ABC' does not match pattern
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:ABC
