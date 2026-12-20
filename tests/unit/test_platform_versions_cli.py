@@ -11,6 +11,7 @@ import importlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess  # nosec B404
@@ -28,7 +29,19 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 pv = importlib.import_module("platform_versions")
 
-TODAY = dt.date(2026, 12, 17)
+PUBLISH_WORKFLOW = ROOT / ".github/workflows/service-publish.yml"
+
+
+def _latest_real_adoption() -> dt.date:
+    """Newest `adopted` date of the real pins, so seeded copies never look future."""
+    data = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
+    dates = [tool["adopted"] for tool in data["tools"].values()]
+    dates += [image["adopted"] for image in data["build_images"].values()]
+    dates += [addon["adopted"] for addon in data["addons"].values()]
+    return max([dt.date(2026, 12, 17), *dates])
+
+
+TODAY = _latest_real_adoption()
 HELM_VERSION = "3.19.0"
 KC_VERSION = "0.7.0"
 IMAGE_REF = (
@@ -227,7 +240,16 @@ def make_repo(
     (root / ".github/renovate.json").write_text(
         json.dumps(committed_renovate_without_addon_rules()), encoding="utf-8"
     )
-    real = {"schema_version": 1, "tools": tools_block(), "addons": {}}
+    (root / ".github/workflows").mkdir()
+    shutil.copy(PUBLISH_WORKFLOW, root / ".github/workflows/service-publish.yml")
+    published = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
+    tools = {**tools_block(), **{k: published["tools"][k] for k in ("syft", "buildx")}}
+    real = {
+        "schema_version": 1,
+        "tools": tools,
+        "build_images": published["build_images"],
+        "addons": {},
+    }
     (root / "platform/versions.yaml").write_text(
         yaml.safe_dump(real, sort_keys=False), encoding="utf-8"
     )
@@ -1525,3 +1547,112 @@ def test_copy_of_findings_is_independent() -> None:
     report.add("a", findings)
     findings.clear()
     assert len(report.findings) == 1 and copy.copy(report.stages)[0]["findings"] == 1
+
+
+# --- S6.1: PV014 workflow pin drift wiring ------------------------------------
+
+
+def _tamper_workflow(root: Path) -> None:
+    target = root / ".github/workflows/service-publish.yml"
+    before = target.read_text(encoding="utf-8")
+    after = re.sub(
+        r"^(  SYFT_VERSION: ).*$", r"\g<1>0.0.1", before, count=1, flags=re.MULTILINE
+    )
+    assert after != before
+    target.write_text(after, encoding="utf-8")
+
+
+def _check_real(root: Path, *extra: str) -> int:
+    argv = [
+        "check",
+        "--repo-root",
+        str(root),
+        "--pins",
+        str(root / "platform/versions.yaml"),
+    ]
+    return run_main([*argv, *extra], runner=FakeRunner(), opener=FakeOpener())
+
+
+def test_check_on_the_real_pin_path_passes_when_the_workflow_matches(
+    tmp_path: Path,
+) -> None:
+    assert _check_real(make_repo(tmp_path)) == 0
+
+
+def test_check_on_the_real_pin_path_reports_pv014(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_repo(tmp_path)
+    _tamper_workflow(root)
+    assert _check_real(root) == 1
+    err = capsys.readouterr().err
+    assert "PV014" in err and "env.SYFT_VERSION" in err
+
+
+def test_check_reports_a_missing_workflow_as_pv014(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_repo(tmp_path)
+    (root / ".github/workflows/service-publish.yml").unlink()
+    assert _check_real(root) == 1
+    assert "PV014" in capsys.readouterr().err
+
+
+def test_check_skips_pv014_for_other_pin_files_and_fixture_mode(
+    tmp_path: Path,
+) -> None:
+    root = make_repo(tmp_path)
+    _tamper_workflow(root)
+    copy = tmp_path / "copy.yaml"
+    shutil.copy(root / "platform/versions.yaml", copy)
+    argv = ["check", "--repo-root", str(root), "--pins", str(copy)]
+    assert run_main(argv, runner=FakeRunner(), opener=FakeOpener()) == 0
+    assert _check_real(root, "--fixture-mode") == 0
+    fixture = ["--pins", fixture_pins(root), "--fixture-mode", "--repo-root", str(root)]
+    assert run_main(["check", *fixture]) == 0
+    assert (
+        run_main(
+            [
+                "fixtures",
+                "--repo-root",
+                str(root),
+                "--dir",
+                str(root / pv.FIXTURE_POLICY_DIR),
+            ]
+        )
+        == 0
+    )
+
+
+def test_ci_reports_pv014_in_the_check_stage(tmp_path: Path) -> None:
+    root, out = make_repo(tmp_path), tmp_path / "out"
+    _tamper_workflow(root)
+    assert _ci(root, out, FakeRunner(), None) == 1
+    findings = _report(out)["findings"]
+    assert {item["rule"] for item in findings} == {"PV014"}
+    assert findings[0]["file"] == pv.PUBLISH_WORKFLOW_PATH
+
+
+def test_install_tools_still_installs_only_helm_and_kubeconform(
+    tmp_path: Path,
+) -> None:
+    root = make_repo(tmp_path)
+    opener = FakeOpener()
+    assert _install(tmp_path, root / "platform/versions.yaml", opener) == 0
+    assert sorted(path.name for path in (tmp_path / "tools/bin").iterdir()) == [
+        "helm",
+        "kubeconform",
+    ]
+    assert all("syft" not in url and "buildx" not in url for url, _ in opener.calls)
+
+
+def test_ci_accepts_a_real_pin_adopted_after_the_old_frozen_date(
+    tmp_path: Path,
+) -> None:
+    root, out = make_repo(tmp_path), tmp_path / "out"
+    pins = root / "platform/versions.yaml"
+    data = yaml.safe_load(pins.read_text(encoding="utf-8"))
+    data["tools"]["syft"]["adopted"] = TODAY
+    pins.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    assert _ci(root, out, FakeRunner(), None) == 0
+    assert _report(out)["findings"] == []

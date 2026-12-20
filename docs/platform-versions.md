@@ -2,10 +2,12 @@
 
 `platform/versions.yaml` is the single reviewed source of truth for the versions
 of platform add-ons (Helm charts and the images they run), for the two tools
-used to validate them (`helm` and `kubeconform`), and for the cluster tools used
-by the local and CI clusters (`kubectl`, `k3d`, `kind` and their node images).
-Every pin is exact, carries a content digest, and records when it was released
-and when it was adopted.
+used to validate them (`helm` and `kubeconform`), for the cluster tools used
+by the local and CI clusters (`kubectl`, `k3d`, `kind` and their node images),
+and for the tools and images of the reusable image-publish workflow (`syft`,
+`buildx` and `build_images`; see [service-publish.md](service-publish.md)).
+Every pin is exact, carries a content digest or checksum, and records when it
+was released and when it was adopted.
 
 The `Platform Versions` workflow (`.github/workflows/platform-versions.yml`)
 validates the pin file on every pull request and on pushes to `main`, renders
@@ -27,6 +29,10 @@ the images `quay.io/argoproj/argocd:v3.6.3` and
 `ecr-public.aws.com/docker/library/redis:8.6.4-alpine`. Its `chart.digest` is
 the tree digest of the add-on directory (`digest` subcommand). See
 `docs/platform-tree.md` for the platform tree and "Refresh the tool pins" below.
+
+The optional `syft` and `buildx` tools and the `build_images` block (adopted
+2026-12-17) feed the image-publish workflow. See "Refresh the publish pins"
+below.
 
 ## File layout
 
@@ -83,6 +89,30 @@ tools:
       digest: sha256:<64 hex>
       released: 2026-01-01
       adopted: 2026-01-20
+  # Optional publish tools, validated like the others and never installed by
+  # install-tools. Same fields as helm.
+  syft:
+    version: 1.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+  buildx:
+    version: 0.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
+# Optional images used by service-publish.yml.
+build_images:
+  buildkit:                   # also: buildkit-syft-scanner, registry
+    image: moby/buildkit      # repository only, no tag or digest
+    tag: v0.x.y
+    digest: sha256:<64 hex>
+    released: 2026-01-01
+    adopted: 2026-01-20
 addons:
   cert-manager:
     chart:
@@ -109,7 +139,8 @@ from standalone-strict (CRDs) validate non-strictly against the
 non-standalone schema: types and required fields are checked, unknown fields
 are not. Every other kind still validates with `-strict`.
 
-All five tools are required in the real pin file. `k3d` and `kind` must carry a
+All five cluster and render tools are required in the real pin file; `syft`
+and `buildx` are optional. `k3d` and `kind` must carry a
 `node_image` with exactly `name`, `tag`, `digest`, `released` and `adopted`;
 other tools must not. The node image tag is an exact `v1.MINOR.PATCH` with an
 optional suffix such as `-k3s1`, its Kubernetes minor must equal the minor of
@@ -132,11 +163,12 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |
 | PV008 | A local chart's tree digest does not match its pinned digest. |
-| PV009 | A version or tag changed against the base revision without a new digest, `released` and `adopted`. |
+| PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, `syft`, `buildx` and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
 | PV011 | Duplicate add-on, image or YAML key. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
+| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
@@ -216,6 +248,20 @@ Do this for each tool bump.
    Kubernetes minor as `kubernetes_version` (for kind, an image listed in the
    kind release notes) and record its own `released` and `adopted` dates.
 6. Run `make test-platform-versions` and attach the output to the pull request.
+
+## Refresh the publish pins
+
+Do this for `syft`, `buildx` and each `build_images` entry.
+
+1. Pick a release that is at least 14 days old.
+2. For `syft` and `buildx`, take the `linux-amd64` and `linux-arm64` sha256 values
+   from the official release checksum files. For an image, record the digest of the
+   multi-platform index for the exact tag, and the `released` date of that digest.
+3. Record `released` and `adopted` (today, UTC).
+4. Copy the new values into the top-level `env:` of
+   `.github/workflows/service-publish.yml` (`image:tag@digest` for images). `PV014`
+   fails until the file and the pin file agree.
+5. Run `make test-platform-versions`.
 
 ## Network access
 
