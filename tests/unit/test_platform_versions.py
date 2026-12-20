@@ -65,6 +65,34 @@ def tools_block() -> dict[str, Any]:
             "schema_location": SCHEMA_LOCATION,
             "sha256": {"linux-amd64": "c" * 64, "linux-arm64": "d" * 64},
         },
+        "kubectl": _tool("1.33.5"),
+        "k3d": {
+            **_tool("5.9.0"),
+            "node_image": node_image("rancher/k3s", "v1.33.4-k3s1"),
+        },
+        "kind": {
+            **_tool("0.33.0"),
+            "node_image": node_image("kindest/node", "v1.33.4"),
+        },
+    }
+
+
+def _tool(version: str) -> dict[str, Any]:
+    return {
+        "version": version,
+        "released": dt.date(2026, 9, 1),
+        "adopted": dt.date(2026, 10, 1),
+        "sha256": {"linux-amd64": "e" * 64, "linux-arm64": "f" * 64},
+    }
+
+
+def node_image(name: str, tag: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "tag": tag,
+        "digest": "sha256:" + "9" * 64,
+        "released": dt.date(2026, 9, 1),
+        "adopted": dt.date(2026, 10, 1),
     }
 
 
@@ -597,6 +625,16 @@ def test_u32_duplicate_key_in_base_is_a_usage_error(tmp_path: Path) -> None:
         (("tools", "kubeconform", "schema_location"), SCHEMA_BASE + "x@host.json"),
         (("tools", "kubeconform", "schema_location"), SCHEMA_BASE),
         (("tools", "kubeconform", "schema_location"), 7),
+        (("tools", "kubeconform", "fallback_schema_location"), 7),
+        (
+            ("tools", "kubeconform", "fallback_schema_location"),
+            "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+            "master/{{.ResourceKind}}.json",
+        ),
+        (
+            ("tools", "kubeconform", "fallback_schema_location"),
+            SCHEMA_BASE + "../x/y.json",
+        ),
     ],
 )
 def test_u33_tool_pin_violations_fail_pv030(
@@ -612,6 +650,17 @@ def test_schema_location_allows_template_suffixes_and_dotted_names(
     assert run_edit(tmp_path, path, SCHEMA_BASE + "a..b/{{.ResourceKind}}.json") == []
 
 
+def test_fallback_schema_location_is_optional_and_commit_pinned(
+    tmp_path: Path,
+) -> None:
+    path = ("tools", "kubeconform", "fallback_schema_location")
+    fallback = SCHEMA_BASE + "{{.NormalizedKubernetesVersion}}/{{.ResourceKind}}.json"
+    assert run_edit(tmp_path, path, fallback) == []
+    assert run_edit(
+        tmp_path, ("tools", "helm", "fallback_schema_location"), fallback
+    ) == ["PV001"]
+
+
 def test_u33_missing_arch_checksum_fails_pv030(tmp_path: Path) -> None:
     data = real_doc()
     drop(data, ("tools", "helm", "sha256", "linux-arm64"))
@@ -620,6 +669,131 @@ def test_u33_missing_arch_checksum_fails_pv030(tmp_path: Path) -> None:
 
 def test_u33_missing_checksum_map_is_pv001(tmp_path: Path) -> None:
     assert run_drop(tmp_path, ("tools", "helm", "sha256")) == ["PV001"]
+
+
+K3D_NODE = ("tools", "k3d", "node_image")
+KIND_NODE = ("tools", "kind", "node_image")
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("tools", "kubectl", "version"), "latest"),
+        (("tools", "k3d", "version"), "5.9"),
+        (("tools", "kind", "sha256", "linux-arm64"), "F" * 64),
+        ((*K3D_NODE, "tag"), "latest"),
+        ((*K3D_NODE, "tag"), "Stable"),
+        ((*K3D_NODE, "tag"), "v1.33"),
+        ((*K3D_NODE, "tag"), "v2.33.4"),
+        ((*K3D_NODE, "tag"), "v1.33.4-"),
+        ((*K3D_NODE, "tag"), 1.33),
+        ((*K3D_NODE, "tag"), "v1.34.13-k3s1"),
+        ((*KIND_NODE, "tag"), "v1.32.0"),
+        ((*K3D_NODE, "digest"), "sha256:" + "A" * 64),
+        ((*KIND_NODE, "digest"), "sha256:" + "a" * 63),
+        ((*KIND_NODE, "digest"), 7),
+    ],
+)
+def test_cluster_tool_and_node_image_violations_fail_pv030(
+    tmp_path: Path, path: tuple[Any, ...], value: Any
+) -> None:
+    assert run_edit(tmp_path, path, value) == ["PV030"]
+
+
+def test_node_image_minor_mismatch_names_both_minors(tmp_path: Path) -> None:
+    data = real_doc()
+    edit(data, (*K3D_NODE, "tag"), "v1.34.13-k3s1")
+    found = run_data(tmp_path, data)
+    assert [item.path for item in found] == ["tools.k3d.node_image.tag"]
+    assert "1.34" in found[0].message and "1.33" in found[0].message
+
+
+def test_floating_and_inexact_node_tags_have_distinct_messages(
+    tmp_path: Path,
+) -> None:
+    data = real_doc()
+    edit(data, (*K3D_NODE, "tag"), "latest")
+    assert "floating" in run_data(tmp_path, data)[0].message
+    edit(data, (*K3D_NODE, "tag"), "v1.33")
+    assert "not an exact" in run_data(tmp_path, data)[0].message
+
+
+@pytest.mark.parametrize("tag", ["v1.33.4", "1.33.4", "v1.33.4-k3s1", "v1.33.10"])
+def test_exact_node_image_tags_on_the_kubeconform_minor_pass(
+    tmp_path: Path, tag: str
+) -> None:
+    assert run_edit(tmp_path, (*K3D_NODE, "tag"), tag) == []
+
+
+def test_node_image_minor_is_not_compared_to_an_invalid_kubernetes_version(
+    tmp_path: Path,
+) -> None:
+    data = real_doc()
+    edit(data, ("tools", "kubeconform", "kubernetes_version"), "1.x")
+    edit(data, (*K3D_NODE, "tag"), "v1.34.13-k3s1")
+    found = run_data(tmp_path, data)
+    assert [item.path for item in found] == ["tools.kubeconform.kubernetes_version"]
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (K3D_NODE, "rancher/k3s:v1.33.4-k3s1"),
+        ((*K3D_NODE, "surprise"), 1),
+        ((*KIND_NODE, "name"), 7),
+        (("tools", "helm", "node_image"), node_image("rancher/k3s", "latest")),
+        (("tools", "kubectl", "node_image"), node_image("kindest/node", "v1.33.4")),
+    ],
+)
+def test_node_image_schema_violations_fail_pv001(
+    tmp_path: Path, path: tuple[Any, ...], value: Any
+) -> None:
+    assert run_edit(tmp_path, path, value) == ["PV001"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        K3D_NODE,
+        KIND_NODE,
+        (*K3D_NODE, "name"),
+        (*K3D_NODE, "tag"),
+        (*KIND_NODE, "digest"),
+        (*KIND_NODE, "released"),
+        (*KIND_NODE, "adopted"),
+        ("tools", "kubectl"),
+        ("tools", "kind"),
+    ],
+)
+def test_missing_cluster_tool_fields_fail_pv001_only(
+    tmp_path: Path, path: tuple[Any, ...]
+) -> None:
+    assert run_drop(tmp_path, path) == ["PV001"]
+
+
+def test_node_image_dates_use_the_shared_rules(tmp_path: Path) -> None:
+    data = real_doc()
+    edit(data, (*KIND_NODE, "adopted"), dt.date(2026, 9, 14))
+    found = run_data(tmp_path, data)
+    assert rules_of(found) == ["PV007"]
+    assert found[0].path == "tools.kind.node_image.adopted"
+    edit(data, (*KIND_NODE, "adopted"), dt.date(2999, 1, 1))
+    assert rules_of(run_data(tmp_path, data)) == ["PV006"]
+    edit(data, (*KIND_NODE, "adopted"), "2026-10-01x")
+    assert rules_of(run_data(tmp_path, data)) == ["PV006"]
+    edit(data, (*KIND_NODE, "adopted"), dt.date(2026, 10, 1))
+    edit(data, (*KIND_NODE, "released"), dt.date(2026, 10, 2))
+    assert rules_of(run_data(tmp_path, data)) == ["PV006"]
+
+
+def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
+    found = pv.run_check(
+        ROOT / "platform/versions.yaml",
+        root=ROOT,
+        deps=deps(dt.date(2026, 12, 18)),
+        renovate_config=str(ROOT / ".github/renovate.json"),
+    )
+    assert found == []
 
 
 def test_tool_age_and_dates_use_the_shared_rules(tmp_path: Path) -> None:
@@ -766,6 +940,25 @@ def test_finding_render_and_report_serialisation() -> None:
     assert '"rule": "PV001"' in report.to_json()
 
 
+@pytest.mark.parametrize("name", ["kind", "k3d", "kubectl"])
+def test_empty_tool_entry_reports_missing_fields(tmp_path: Path, name: str) -> None:
+    data = real_doc()
+    edit(data, ("tools", name), {})
+    found = run_data(tmp_path, data)
+    paths = {item.path for item in found if item.rule == "PV001"}
+    fields = ["version", "sha256"] + (["node_image"] if name != "kubectl" else [])
+    for field in fields:
+        assert any(path.startswith(f"tools.{name}.{field}") for path in paths), field
+
+
+def test_install_tools_rejects_an_empty_tool_entry(tmp_path: Path) -> None:
+    data = real_doc()
+    edit(data, ("tools", "kind"), {})
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    with pytest.raises(pv.ToolError, match="are invalid"):
+        pv.install_tools(pins, tmp_path / "dest", deps(), only=("kind",))
+
+
 # --- S6.1: publish tools, build images and PV014 -------------------------------
 
 BUILD0 = ("build_images", "buildkit")
@@ -817,7 +1010,7 @@ def run_publish(tmp_path: Path, path: tuple[Any, ...], value: Any) -> list[str]:
 def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
     assert run_data(tmp_path, publish_doc()) == []
     assert run_data(tmp_path, real_doc()) == []
-    assert pv.TOOL_NAMES == ("helm", "kubeconform")
+    assert pv.TOOL_NAMES == ("helm", "kubeconform", "kubectl", "k3d", "kind")
     assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx")
 
 
@@ -1179,3 +1372,47 @@ def test_empty_publish_tool_mapping_fails_pv001(tmp_path: Path, tool: str) -> No
     data = publish_doc()
     data["tools"][tool] = {}
     assert "PV001" in rules_of(run_data(tmp_path, data))
+
+
+# PV009 for the cluster tools and their node images
+
+
+@pytest.mark.parametrize("name", ["helm", "kubeconform", "kubectl", "k3d", "kind"])
+def test_cluster_tool_version_change_with_same_checksums_fails_pv009(
+    tmp_path: Path, name: str
+) -> None:
+    head = real_doc()
+    major, minor, _ = str(head["tools"][name]["version"]).split(".")
+    head["tools"][name]["version"] = f"{major}.{minor}.99"
+    found = run_data(tmp_path, head, base_data=real_doc())
+    assert rules_of(found) == ["PV009"]
+    assert len(found) == 4  # two checksums, released and adopted unchanged
+
+
+@pytest.mark.parametrize("name", ["k3d", "kind"])
+def test_node_image_tag_change_with_same_digest_fails_pv009(
+    tmp_path: Path, name: str
+) -> None:
+    head = real_doc()
+    image = head["tools"][name]["node_image"]
+    image["tag"] = image["tag"].replace(".", ".9", 2).replace(".9", ".", 1)
+    found = run_data(tmp_path, head, base_data=real_doc())
+    assert [item.rule for item in found] == ["PV009"] * 3
+    assert {item.path for item in found} == {f"tools.{name}.node_image"}
+
+
+def test_node_image_full_bump_passes_pv009(tmp_path: Path) -> None:
+    head = real_doc()
+    image = head["tools"]["k3d"]["node_image"]
+    image["tag"] = image["tag"].replace(".", ".9", 2).replace(".9", ".", 1)
+    image["digest"] = "sha256:" + "7" * 64
+    image["released"] = image["released"] - dt.timedelta(days=1)
+    image["adopted"] = image["adopted"] - dt.timedelta(days=1)
+    assert run_data(tmp_path, head, base_data=real_doc()) == []
+
+
+def test_new_cluster_tools_against_an_older_base_are_not_bumps(tmp_path: Path) -> None:
+    base = real_doc()
+    for name in ("kubectl", "k3d", "kind"):
+        del base["tools"][name]
+    assert run_data(tmp_path, real_doc(), base_data=base) == []

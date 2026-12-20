@@ -1,0 +1,39 @@
+# Negative case (a): a tenant project that allows only namespace fixture-tenant,
+# and an Application in it that targets kube-system. Argo CD must reject it
+# with InvalidSpecError; ConfigMap fixture-escape must not appear anywhere.
+# The e2e harness replaces the canonical repo URL with the snapshot URL.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: fixture-tenant
+  namespace: argocd
+spec:
+  description: e2e fixture tenant (only namespace fixture-tenant)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: fixture-tenant
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: fixture-escape-tenant
+  namespace: argocd
+spec:
+  project: fixture-tenant
+  source:
+    repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+    targetRevision: main
+    path: fixtures/escape
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

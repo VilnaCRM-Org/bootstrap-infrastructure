@@ -1,0 +1,44 @@
+# One Application per platform/addons/<dir>, in project addon-<dir> and
+# namespace <dir>. The root overlay (platform/root/<env>) replaces values-ENV.yaml with
+# values-<env>.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: addons
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - git:
+        repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+        revision: main
+        directories:
+          - path: platform/addons/*
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: '{{ .path.basename }}'
+      namespace: argocd
+    spec:
+      project: 'addon-{{ .path.basename }}'
+      source:
+        repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+        targetRevision: main
+        path: '{{ .path.path }}'
+        helm:
+          releaseName: '{{ .path.basename }}'
+          valueFiles:
+            - values.yaml
+            - values-ENV.yaml
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true

@@ -37,6 +37,11 @@
       "separateMinorPatch": false,
       "ignoreUnstable": true,
       "pinDigests": true
+    },
+    {
+      "groupName": "platform addon argocd",
+      "matchDepTypes": ["argocd"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

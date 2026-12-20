@@ -1,0 +1,9 @@
+# Source of the escape fixtures escape.yaml, escape-platform.yaml and escape-root.yaml
+# (escape-appproject.yaml has its own source). It must never be created: every
+# fixture Application that points here is outside its project's limits.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: fixture-escape
+data:
+  purpose: e2e negative case
