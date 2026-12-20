@@ -5,7 +5,7 @@
 # Never add `secure:` values here.
 config:
   contabo-clusters:region: UK
-  contabo-clusters:productId: REPLACE_WITH_CLOUD_VPS_8_NVME_PRODUCT_ID
+  contabo-clusters:productId: V167
   contabo-clusters:firewallSourceIpv4:
     - 212.90.121.155/32
   contabo-clusters:nodes:
