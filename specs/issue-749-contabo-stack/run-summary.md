@@ -1083,3 +1083,7 @@ CodeRabbit (review of feea8a1, CHANGES_REQUESTED) raised three inline findings a
 - The token-rotation runbook now lists the full execution context (backend URL, passphrase, independent S3 keys, bootstrap token, `-C pulumi/state-backend --stack state`, fresh shell).
 
 The final gate must run again on the new head (iteration 5/5).
+
+## Final gate iteration 5/5 (code head 5bd2a0f)
+
+Evidence: `specs/issue-749-contabo-stack/validation-5bd2a0f.log` (sha256 `9a3e23f2cc45639224d5963369592fde116b9156b7c92a51ed250a24cc1746ed`) replaces the earlier log. It records working directory, UTC time and full code head, then each command with key output and exit code (unit 100 percent branch coverage on the three contabo scripts, tests/pulumi, ruff, deptry, xenon, bandit over pulumi policy scripts, the Makefile ty invocation, dispatch inventory, actionlint, yamllint, gitleaks, vulture raw output with exit 3 limited to an unchanged file) and the completed check runs of the code head. The PR reached 33 passing checks and 0 open code-scanning alerts on 5bd2a0f.

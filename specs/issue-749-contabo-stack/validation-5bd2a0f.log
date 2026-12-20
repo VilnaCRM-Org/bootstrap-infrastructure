@@ -1,0 +1,115 @@
+evidence-type: observed local command output (host), not fixture
+code-head: 5bd2a0f70569d9faa7f7d944cae7e7f2ec7890ef
+cwd: /home/kravtsov/Documents/VilnaCRM/bootstrap-infrastructure/.claude/worktrees/749-contabo-provider-66e6c0
+utc: 2026-12-20T10:37:22Z
+
+$ uv run pytest tests/unit -q -p no:cacheprovider --cov=scripts --cov-branch --cov-report=term-missing
+=============================== warnings summary ===============================
+    warnings.warn("""aws.s3/bucketaccelerateconfigurationv2.BucketAccelerateConfigurationV2 has been deprecated in favor of aws.s3/bucketaccelerateconfiguration.BucketAccelerateConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketaccelerateconfigurationv2.BucketAccelerateConfigurationV2 has been deprecated in favor of aws.s3/bucketaccelerateconfiguration.BucketAccelerateConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketaclv2.BucketAclV2 has been deprecated in favor of aws.s3/bucketacl.BucketAcl""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketaclv2.BucketAclV2 has been deprecated in favor of aws.s3/bucketacl.BucketAcl""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketcorsconfigurationv2.BucketCorsConfigurationV2 has been deprecated in favor of aws.s3/bucketcorsconfiguration.BucketCorsConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketcorsconfigurationv2.BucketCorsConfigurationV2 has been deprecated in favor of aws.s3/bucketcorsconfiguration.BucketCorsConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketlifecycleconfigurationv2.BucketLifecycleConfigurationV2 has been deprecated in favor of aws.s3/bucketlifecycleconfiguration.BucketLifecycleConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketlifecycleconfigurationv2.BucketLifecycleConfigurationV2 has been deprecated in favor of aws.s3/bucketlifecycleconfiguration.BucketLifecycleConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketloggingv2.BucketLoggingV2 has been deprecated in favor of aws.s3/bucketlogging.BucketLogging""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketloggingv2.BucketLoggingV2 has been deprecated in favor of aws.s3/bucketlogging.BucketLogging""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketobjectlockconfigurationv2.BucketObjectLockConfigurationV2 has been deprecated in favor of aws.s3/bucketobjectlockconfiguration.BucketObjectLockConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketobjectlockconfigurationv2.BucketObjectLockConfigurationV2 has been deprecated in favor of aws.s3/bucketobjectlockconfiguration.BucketObjectLockConfiguration""", DeprecationWarning)
+    warnings.warn("""aws.s3/bucketrequestpaymentconfigurationv2.BucketRequestPaymentConfigurationV2 has been deprecated in favor of aws.s3/bucketrequestpaymentconfiguration.BucketRequestPaymentConfiguration""", DeprecationWarning)
+exit=0
+
+$ uv run pytest tests/pulumi -q -p no:cacheprovider
+262 passed in 13.83s
+exit=0
+
+$ uv run ruff check .
+All checks passed!
+exit=0
+
+$ uv run ruff format --check .
+297 files already formatted
+exit=0
+
+$ uv run deptry .
+Success! No dependency issues found.
+exit=0
+
+$ uv run xenon --max-absolute B --max-modules B --max-average A pulumi policy scripts
+exit=0
+
+$ uv run bandit -q -c pyproject.toml -r pulumi policy scripts
+exit=0
+
+$ uv run ty check --extra-search-path policy --extra-search-path scripts --extra-search-path pulumi --ignore missing-argument --ignore invalid-argument-type --ignore conflicting-declarations --exclude pulumi/clusters --exclude pulumi/state-backend pulumi policy scripts
+warning[unused-type-ignore-comment]: Unused blanket `type: ignore` directive
+help: Remove the unused suppression comment
+Found 1 diagnostic
+exit=0
+
+$ uv run python scripts/workflow_dispatch_inventory.py --check
+contabo-pulumi.yml: guarded
+contabo-state-backup.yml: guarded
+github-environment-legacy-cleanup.yml: guarded
+nightly-quality.yml: guarded
+operations-alert-backfill.yml: guarded
+operations-alert-reconcile.yml: guarded
+scorecard.yml: guarded
+template-sync-app.yml: guarded
+template-sync-pat.yml: guarded
+well-architected-evidence.yml: guarded
+exit=0
+
+$ actionlint .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ uv run yamllint -s .github/workflows/contabo-pr-commands.yml .github/workflows/contabo-pulumi.yml .github/workflows/contabo-state-backup.yml
+exit=0
+
+$ gitleaks detect --no-banner --redact --log-opts=origin/main..HEAD
+2:41PM INF no leaks found
+exit=0
+
+$ uv run vulture --config pyproject.toml
+scripts/_well_architected_publisher_app.py:20: unused variable 'fp' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'headers' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'newurl' (100% confidence)
+scripts/_well_architected_publisher_app.py:20: unused variable 'req' (100% confidence)
+exit=3
+
+note: vulture paths exclude pulumi/clusters and pulumi/state-backend; non-gating (exit 3 accepted by make report-dead-code); findings only in scripts/_well_architected_publisher_app.py, which is unchanged versus origin/main.
+$ gh api commits/5bd2a0f/check-runs (name, status, conclusion)
+Actionlint	completed	success
+An arm64-only failure pushes nothing / Build, attest and push	completed	success
+Architecture	completed	success
+Bandit	completed	success
+Check the published outputs	completed	success
+CodeQL (actions)	completed	success
+CodeQL	completed	success
+CodeQL (python)	completed	success
+CodeRabbit	completed	skipped
+Comment rendered diff	completed	success
+Coverage	completed	success
+Dependency Audit	completed	success
+Dependency Hygiene	completed	success
+Dependency Review	completed	success
+Dispatch Guard / Dispatch Guard	completed	success
+Hadolint	completed	success
+Integration	completed	success
+Local Battery	completed	success
+Maintainability	completed	success
+Mutation	completed	success
+Policy	completed	success
+Publish the fixture to the local registry / Build, attest and push	completed	success
+Ruff	completed	success
+Run Bats Tests	completed	success
+Secrets Scan	completed	success
+signal	completed	success
+Structural	completed	success
+Ty	completed	success
+Unit	completed	success
+Validate pins and render diff	completed	success
+Well-Architected Data Validation (Advisory)	completed	success
+Yamllint	completed	success
+open code-scanning alerts on refs/pull/782/head: 0
