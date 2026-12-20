@@ -9,6 +9,13 @@ and the CI passphrase (``pulumiConfigPassphrase``) as SECRET outputs, which
 ``scripts/contabo_state_backend.py migrate``/``init-stacks`` read in memory.
 No Contabo resource and no AWS resource exists here.
 
+Issue 386 adds: lifecycle rules on the state bucket, four more account-owned
+tokens (``contabo-clusters-r2-read``/``-admin`` on the whole account,
+``k3s-etcd-main``/``k3s-etcd-rehearsal`` on the ``backups-etcd`` and
+``backups-etcd-rehearsal`` buckets, default jurisdiction), and the GitHub
+secrets that carry them (one org secret, environment secrets in
+``contabo-test``/``contabo-prod``). No new value is exported.
+
 The owner runs it locally through ``scripts/contabo_state_backend.py`` (``make
 state-backend-init``, ``-preview``, ``-up``, ``-migrate``, ``-init-stacks``);
 see ``docs/state-backend.md``. The Cloudflare bootstrap token and a GitHub
@@ -44,25 +51,53 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
    the organization from the ``github:owner`` config in Pulumi.state.yaml.
 8. R2 S3 credentials derive from an API token as: access key id = token id,
    secret access key = SHA-256 hex of the token value.
+9. (Issue 386) The account-wide groups are named ``Workers R2 Storage Read``
+   and ``Workers R2 Storage Write`` and each matches exactly once.
+10. (Issue 386) The account resource key is
+    ``com.cloudflare.api.account.<account>``, and a default-jurisdiction bucket
+    key is ``com.cloudflare.edge.r2.bucket.<account>_default_<bucket>``.
+11. (Issue 386) ``github.ActionsEnvironmentSecret(repository=..., environment=...,
+    secret_name=..., value=...)`` and ``ActionsOrganizationSecret(value=...)``
+    accept the new ``value`` argument (``plaintext_value`` is deprecated).
+12. (Issue 386) ``cloudflare.R2BucketLifecycle(account_id=..., bucket_name=...,
+    jurisdiction="eu", rules=[...])`` has this rule shape; it replaces the
+    bucket's whole lifecycle configuration and cannot be imported.
 """
 
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pulumi_cloudflare as cloudflare
 import pulumi_github as github
 import pulumi_random as random
-from _token_digest import r2_bucket_resource_key, repository_ids, sha256_hex
+from _token_digest import (
+    DEFAULT_JURISDICTION,
+    account_resource_key,
+    r2_bucket_resource_key,
+    repository_ids,
+    sha256_hex,
+)
 
 import pulumi
 
 BUCKET_NAME = "vilnacrm-pulumi-state"
 JURISDICTION = "eu"
-R2_GROUP_NAMES = (
-    "Workers R2 Storage Bucket Item Read",
-    "Workers R2 Storage Bucket Item Write",
+ITEM_READ_GROUP = "Workers R2 Storage Bucket Item Read"
+ITEM_WRITE_GROUP = "Workers R2 Storage Bucket Item Write"
+ACCOUNT_READ_GROUP = "Workers R2 Storage Read"
+ACCOUNT_WRITE_GROUP = "Workers R2 Storage Write"
+R2_GROUP_NAMES = (ITEM_READ_GROUP, ITEM_WRITE_GROUP)
+ALL_GROUP_NAMES = (
+    ITEM_READ_GROUP,
+    ITEM_WRITE_GROUP,
+    ACCOUNT_READ_GROUP,
+    ACCOUNT_WRITE_GROUP,
 )
+REPOSITORY = "bootstrap-infrastructure"
+TEST_ENVIRONMENT = "contabo-test"
+PROD_ENVIRONMENT = "contabo-prod"
 
 config = pulumi.Config()
 account_id = config.require("accountId")
@@ -92,18 +127,34 @@ bucket = cloudflare.R2Bucket(
 )
 
 # Looked up by name, not hardcoded by id: permission-group ids are
-# Cloudflare-release specific. Exactly the two R2 object groups must match.
+# Cloudflare-release specific. Each required group must match exactly once.
 permission_groups = cloudflare.get_account_api_token_permission_groups_list(
     account_id=account_id
 )
-r2_group_ids = sorted(
-    group.id for group in permission_groups.results if group.name in R2_GROUP_NAMES
-)
-if len(r2_group_ids) != len(R2_GROUP_NAMES):
-    raise pulumi.RunError(
-        f"expected exactly the permission groups {list(R2_GROUP_NAMES)}, "
-        f"found {len(r2_group_ids)}; confirm the names against the provider"
-    )
+group_ids: dict[str, str] = {}
+for group_name in ALL_GROUP_NAMES:
+    matches = [
+        group.id for group in permission_groups.results if group.name == group_name
+    ]
+    if len(matches) != 1:
+        raise pulumi.RunError(
+            f"expected exactly the permission groups {list(ALL_GROUP_NAMES)}, "
+            f"found {len(matches)} named {group_name!r}; confirm the names "
+            "against the provider"
+        )
+    group_ids[group_name] = matches[0]
+
+
+def scoped_policy(group_names: tuple[str, ...], resource_key: str) -> dict[str, object]:
+    """Return one allow policy for the named groups on one resource key."""
+    return {
+        "effect": "allow",
+        "permission_groups": [
+            {"id": group_id} for group_id in sorted(group_ids[n] for n in group_names)
+        ],
+        "resources": json.dumps({resource_key: "*"}),
+    }
+
 
 # Account-owned token (not a user token), object read/write on one bucket.
 token = cloudflare.AccountToken(
@@ -111,13 +162,10 @@ token = cloudflare.AccountToken(
     account_id=account_id,
     name=f"{BUCKET_NAME}-r2",
     policies=[
-        {
-            "effect": "allow",
-            "permission_groups": [{"id": group_id} for group_id in r2_group_ids],
-            "resources": json.dumps(
-                {r2_bucket_resource_key(account_id, BUCKET_NAME, JURISDICTION): "*"}
-            ),
-        }
+        scoped_policy(
+            R2_GROUP_NAMES,
+            r2_bucket_resource_key(account_id, BUCKET_NAME, JURISDICTION),
+        )
     ],
     opts=pulumi.ResourceOptions(protect=True, depends_on=[bucket]),
 )
@@ -159,6 +207,106 @@ account_variable = github.ActionsOrganizationVariable(
     visibility="selected",
     selected_repository_ids=selected_repository_ids,
 )
+
+
+# Issue 386: lifecycle rules on the state bucket (replaces the whole lifecycle
+# configuration of the bucket).
+bucket_lifecycle = cloudflare.R2BucketLifecycle(
+    "pulumi-state-lifecycle",
+    account_id=account_id,
+    bucket_name=BUCKET_NAME,
+    jurisdiction=JURISDICTION,
+    rules=[
+        {
+            "id": "abort-multipart",
+            "enabled": True,
+            "conditions": {"prefix": ""},
+            "abort_multipart_uploads_transition": {
+                "condition": {"type": "Age", "max_age": 604800}
+            },
+        },
+        {
+            "id": "expire-bootstrap-objects",
+            "enabled": True,
+            "conditions": {"prefix": "contabo-bootstrap-objects/"},
+            "delete_objects_transition": {
+                "condition": {"type": "Age", "max_age": 86400}
+            },
+        },
+    ],
+    opts=pulumi.ResourceOptions(
+        protect=True, retain_on_delete=True, depends_on=[bucket]
+    ),
+)
+
+
+def account_token(name: str, group_names: tuple[str, ...], resource_key: str) -> Any:
+    """Return a protected account-owned token with one scoped policy."""
+    return cloudflare.AccountToken(
+        name,
+        account_id=account_id,
+        name=name,
+        policies=[scoped_policy(group_names, resource_key)],
+        opts=pulumi.ResourceOptions(protect=True),
+    )
+
+
+def environment_secret(environment: str, secret_name: str, value: Any) -> Any:
+    """Return a protected bootstrap-infrastructure environment secret."""
+    return github.ActionsEnvironmentSecret(
+        f"env-secret-{environment}-{secret_name.lower().replace('_', '-')}",
+        repository=REPOSITORY,
+        environment=environment,
+        secret_name=secret_name,
+        value=pulumi.Output.secret(value),
+        opts=pulumi.ResourceOptions(protect=True),
+    )
+
+
+account_key = account_resource_key(account_id)
+r2_read_token = account_token(
+    "contabo-clusters-r2-read", (ACCOUNT_READ_GROUP,), account_key
+)
+r2_admin_token = account_token(
+    "contabo-clusters-r2-admin", (ACCOUNT_WRITE_GROUP,), account_key
+)
+etcd_main_token = account_token(
+    "k3s-etcd-main",
+    R2_GROUP_NAMES,
+    r2_bucket_resource_key(account_id, "backups-etcd", DEFAULT_JURISDICTION),
+)
+etcd_rehearsal_token = account_token(
+    "k3s-etcd-rehearsal",
+    R2_GROUP_NAMES,
+    r2_bucket_resource_key(account_id, "backups-etcd-rehearsal", DEFAULT_JURISDICTION),
+)
+
+# A name, not a value: kept in a variable so bandit B106 does not read the
+# literal secret name as a hardcoded password.
+READ_ORG_NAME = "CLOUDFLARE_R2_READ_TOKEN"
+r2_read_secret = github.ActionsOrganizationSecret(
+    "org-secret-cloudflare-r2-read-token",
+    secret_name=READ_ORG_NAME,
+    visibility="selected",
+    selected_repository_ids=selected_repository_ids,
+    value=pulumi.Output.secret(r2_read_token.value),
+    opts=pulumi.ResourceOptions(protect=True),
+)
+admin_secrets = [
+    environment_secret(environment, "CLOUDFLARE_R2_ADMIN_TOKEN", r2_admin_token.value)
+    for environment in (TEST_ENVIRONMENT, PROD_ENVIRONMENT)
+]
+etcd_secrets = [
+    environment_secret(environment, secret_name, value)
+    for environment, token in (
+        (PROD_ENVIRONMENT, etcd_main_token),
+        (TEST_ENVIRONMENT, etcd_rehearsal_token),
+    )
+    for secret_name, value in (
+        ("K3S_ETCD_S3_ACCESS_KEY_ID", token.id),
+        ("K3S_ETCD_S3_SECRET_ACCESS_KEY", token.value.apply(sha256_hex)),
+    )
+]
 
 
 def main() -> None:

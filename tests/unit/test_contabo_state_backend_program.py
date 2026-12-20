@@ -34,7 +34,16 @@ ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
 BUCKET = "vilnacrm-pulumi-state"
 READ_GROUP = "Workers R2 Storage Bucket Item Read"
 WRITE_GROUP = "Workers R2 Storage Bucket Item Write"
-FAKE_TOKEN_VALUE = "fake-token-value"
+ACCOUNT_READ_GROUP = "Workers R2 Storage Read"
+ACCOUNT_WRITE_GROUP = "Workers R2 Storage Write"
+STATE_TOKEN = "pulumi-state-r2"
+EXPECTED_TOKENS = {
+    STATE_TOKEN,
+    "contabo-clusters-r2-read",
+    "contabo-clusters-r2-admin",
+    "k3s-etcd-main",
+    "k3s-etcd-rehearsal",
+}
 
 
 # ----------------------------------------------------------------- pure helpers
@@ -64,6 +73,17 @@ def test_r2_bucket_resource_key_carries_the_eu_jurisdiction() -> None:
     assert digest.r2_bucket_resource_key("a", "b", "fedramp") == (
         "com.cloudflare.edge.r2.bucket.a_fedramp_b"
     )
+
+
+def test_account_resource_key_and_default_jurisdiction_keys() -> None:
+    """Issue 386: account key and default-jurisdiction bucket key shapes."""
+    assert digest.account_resource_key(ACCOUNT) == (
+        f"com.cloudflare.api.account.{ACCOUNT}"
+    )
+    assert digest.DEFAULT_JURISDICTION == "default"
+    assert digest.r2_bucket_resource_key(
+        ACCOUNT, "backups-etcd", digest.DEFAULT_JURISDICTION
+    ) == (f"com.cloudflare.edge.r2.bucket.{ACCOUNT}_default_backups-etcd")
 
 
 def test_repository_ids_are_integers_and_placeholders_only_preview() -> None:
@@ -105,7 +125,13 @@ class Recorder:
     resources: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     exports: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
-    group_names: tuple[str, ...] = (READ_GROUP, WRITE_GROUP, "Zone Read")
+    group_names: tuple[str, ...] = (
+        READ_GROUP,
+        WRITE_GROUP,
+        ACCOUNT_READ_GROUP,
+        ACCOUNT_WRITE_GROUP,
+        "Zone Read",
+    )
 
     def of_kind(self, kind: str) -> list[dict[str, Any]]:
         """Return the keyword arguments of every resource of one kind."""
@@ -120,7 +146,11 @@ def _resource_class(recorder: Recorder, kind: str, **outputs: Any) -> type:
         for key, value in kwargs.items():
             setattr(self, key, FakeOutput(value))
         for key, value in outputs.items():
-            setattr(self, key, FakeOutput(value))
+            setattr(
+                self,
+                key,
+                FakeOutput(value(resource_name) if callable(value) else value),
+            )
 
     return type(kind, (), {"__init__": __init__})
 
@@ -146,8 +176,12 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
     cloudflare = types.ModuleType("pulumi_cloudflare")
     cloudflare.R2Bucket = _resource_class(recorder, "R2Bucket")  # type: ignore[attr-defined]
     cloudflare.AccountToken = _resource_class(  # type: ignore[attr-defined]
-        recorder, "AccountToken", id="fake-token-id", value=FAKE_TOKEN_VALUE
+        recorder,
+        "AccountToken",
+        id=lambda name: f"{name}-id",
+        value=lambda name: f"fake-value-{name}",
     )
+    cloudflare.R2BucketLifecycle = _resource_class(recorder, "Lifecycle")  # type: ignore[attr-defined]
 
     def groups(**kwargs: Any) -> Any:
         assert kwargs == {"account_id": ACCOUNT}
@@ -161,6 +195,7 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
 
     github = types.ModuleType("pulumi_github")
     github.ActionsOrganizationSecret = _resource_class(recorder, "OrgSecret")  # type: ignore[attr-defined]
+    github.ActionsEnvironmentSecret = _resource_class(recorder, "EnvSecret")  # type: ignore[attr-defined]
     github.ActionsOrganizationVariable = _resource_class(recorder, "OrgVariable")  # type: ignore[attr-defined]
 
     random = types.ModuleType("pulumi_random")
@@ -198,6 +233,27 @@ def _run_program(
 # ------------------------------------------------------------- program checks
 
 
+def _token(recorder: Recorder, name: str) -> dict[str, Any]:
+    """Return the kwargs of the one AccountToken resource declared as ``name``."""
+    (found,) = [
+        kw for k, n, kw in recorder.resources if k == "AccountToken" and n == name
+    ]
+    return found
+
+
+def _resources(key: str) -> str:
+    """Return the JSON ``resources`` string of one resource key."""
+    return json.dumps({key: "*"})
+
+
+def _env_secrets(recorder: Recorder) -> dict[tuple[str, str], FakeOutput]:
+    """Map (environment, secret name) to value for every environment secret."""
+    return {
+        (kw["environment"], kw["secret_name"]): kw["value"]
+        for kw in recorder.of_kind("EnvSecret")
+    }
+
+
 def test_program_creates_an_eu_bucket_and_an_account_owned_scoped_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -207,7 +263,7 @@ def test_program_creates_an_eu_bucket_and_an_account_owned_scoped_token(
     assert bucket["jurisdiction"] == "eu"
     assert bucket["name"] == BUCKET
     assert bucket["opts"] == {"protect": True, "retain_on_delete": True}
-    (token,) = recorder.of_kind("AccountToken")
+    token = _token(recorder, STATE_TOKEN)
     assert token["account_id"] == ACCOUNT
     (policy,) = token["policies"]
     assert policy["effect"] == "allow"
@@ -226,6 +282,7 @@ def test_program_scopes_org_secrets_to_the_integer_repository_id(
     recorder = _run_program(monkeypatch)
     secrets = recorder.of_kind("OrgSecret")
     assert sorted(s["secret_name"] for s in secrets) == [
+        "CLOUDFLARE_R2_READ_TOKEN",
         "PULUMI_CONFIG_PASSPHRASE",
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
@@ -235,7 +292,11 @@ def test_program_scopes_org_secrets_to_the_integer_repository_id(
         assert declared["visibility"] == "selected"
         assert declared["selected_repository_ids"] == [123456]
     for secret in secrets:
-        assert secret["plaintext_value"].secret is True
+        if secret["secret_name"] == "CLOUDFLARE_R2_READ_TOKEN":
+            assert "plaintext_value" not in secret
+            assert secret["value"].secret is True
+        else:
+            assert secret["plaintext_value"].secret is True
     assert variable["value"] == ACCOUNT
     assert recorder.warnings == []
 
@@ -247,14 +308,154 @@ def test_program_exports_the_derived_s3_credentials_as_secrets(
     exports = _run_program(monkeypatch).exports
     for name in ("r2AccessKeyId", "r2SecretAccessKey", "pulumiConfigPassphrase"):
         assert exports[name].secret is True, name
-    assert exports["r2AccessKeyId"].value == "fake-token-id"
+    assert exports["r2AccessKeyId"].value == f"{STATE_TOKEN}-id"
     assert exports["r2SecretAccessKey"].value == (
-        hashlib.sha256(FAKE_TOKEN_VALUE.encode()).hexdigest()
+        hashlib.sha256(f"fake-value-{STATE_TOKEN}".encode()).hexdigest()
     )
     assert "tokenId" not in exports
-    assert FAKE_TOKEN_VALUE not in repr(
-        {k: v for k, v in exports.items() if k != "r2SecretAccessKey"}
-    )
+
+
+def test_exports_are_unchanged_and_leak_no_new_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C6: the export set is the original six; no new token value appears."""
+    exports = _run_program(monkeypatch).exports
+    assert set(exports) == {
+        "bucketName",
+        "secretNames",
+        "variableName",
+        "r2AccessKeyId",
+        "r2SecretAccessKey",
+        "pulumiConfigPassphrase",
+    }
+    assert exports["secretNames"] == [
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "PULUMI_CONFIG_PASSPHRASE",
+    ]
+    text = repr(exports)
+    for name in EXPECTED_TOKENS - {STATE_TOKEN}:
+        assert f"fake-value-{name}" not in text
+        assert f"{name}-id" not in text
+
+
+def test_program_declares_exactly_the_five_protected_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C1/FR-9: the account token set is exactly the five expected names."""
+    recorder = _run_program(monkeypatch)
+    names = [n for k, n, _kw in recorder.resources if k == "AccountToken"]
+    assert sorted(names) == sorted(EXPECTED_TOKENS)
+    for name in names:
+        token = _token(recorder, name)
+        if name == STATE_TOKEN:
+            assert token["name"] == f"{BUCKET}-r2"
+            assert "depends_on" in token["opts"]
+        else:
+            assert token["name"] == name
+            assert token["opts"] == {"protect": True}
+        assert token["account_id"] == ACCOUNT
+        assert token["opts"]["protect"] is True
+        assert len(token["policies"]) == 1
+
+
+def test_account_tokens_are_scoped_by_group_and_resource(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C2/C3: account groups on the account key; item groups on default buckets."""
+    recorder = _run_program(monkeypatch)
+    account_key = f"com.cloudflare.api.account.{ACCOUNT}"
+    expected = {
+        "contabo-clusters-r2-read": ([{"id": "id-2"}], account_key),
+        "contabo-clusters-r2-admin": ([{"id": "id-3"}], account_key),
+        "k3s-etcd-main": (
+            [{"id": "id-0"}, {"id": "id-1"}],
+            f"com.cloudflare.edge.r2.bucket.{ACCOUNT}_default_backups-etcd",
+        ),
+        "k3s-etcd-rehearsal": (
+            [{"id": "id-0"}, {"id": "id-1"}],
+            f"com.cloudflare.edge.r2.bucket.{ACCOUNT}_default_backups-etcd-rehearsal",
+        ),
+    }
+    for name, (groups, key) in expected.items():
+        (policy,) = _token(recorder, name)["policies"]
+        assert policy == {
+            "effect": "allow",
+            "permission_groups": groups,
+            "resources": _resources(key),
+        }
+
+
+def test_environment_secrets_table_and_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """C4: exact environment-secret table, secret values and resource names."""
+    recorder = _run_program(monkeypatch)
+    secrets = _env_secrets(recorder)
+    digest_of = lambda name: hashlib.sha256(f"fake-value-{name}".encode()).hexdigest()  # noqa: E731
+    assert {k: v.value for k, v in secrets.items()} == {
+        (
+            "contabo-test",
+            "CLOUDFLARE_R2_ADMIN_TOKEN",
+        ): "fake-value-contabo-clusters-r2-admin",
+        (
+            "contabo-prod",
+            "CLOUDFLARE_R2_ADMIN_TOKEN",
+        ): "fake-value-contabo-clusters-r2-admin",
+        ("contabo-prod", "K3S_ETCD_S3_ACCESS_KEY_ID"): "k3s-etcd-main-id",
+        ("contabo-prod", "K3S_ETCD_S3_SECRET_ACCESS_KEY"): digest_of("k3s-etcd-main"),
+        ("contabo-test", "K3S_ETCD_S3_ACCESS_KEY_ID"): "k3s-etcd-rehearsal-id",
+        ("contabo-test", "K3S_ETCD_S3_SECRET_ACCESS_KEY"): digest_of(
+            "k3s-etcd-rehearsal"
+        ),
+    }
+    assert all(v.secret for v in secrets.values())
+    names = [n for k, n, _kw in recorder.resources if k == "EnvSecret"]
+    assert len(names) == len(set(names)) == 6
+    assert "env-secret-contabo-prod-k3s-etcd-s3-access-key-id" in names
+    for kw in recorder.of_kind("EnvSecret"):
+        assert kw["repository"] == "bootstrap-infrastructure"
+        assert kw["opts"] == {"protect": True}
+        assert "plaintext_value" not in kw
+    (org,) = [
+        kw
+        for kw in recorder.of_kind("OrgSecret")
+        if kw["secret_name"] == "CLOUDFLARE_R2_READ_TOKEN"
+    ]
+    assert org["visibility"] == "selected"
+    assert org["selected_repository_ids"] == [123456]
+    assert org["value"].value == "fake-value-contabo-clusters-r2-read"
+
+
+def test_state_bucket_lifecycle_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C7: exact lifecycle rules on the EU state bucket, protected and retained."""
+    recorder = _run_program(monkeypatch)
+    (lifecycle,) = recorder.of_kind("Lifecycle")
+    assert lifecycle["account_id"] == ACCOUNT
+    assert lifecycle["bucket_name"] == BUCKET
+    assert lifecycle["jurisdiction"] == "eu"
+    assert lifecycle["rules"] == [
+        {
+            "id": "abort-multipart",
+            "enabled": True,
+            "conditions": {"prefix": ""},
+            "abort_multipart_uploads_transition": {
+                "condition": {"type": "Age", "max_age": 604800}
+            },
+        },
+        {
+            "id": "expire-bootstrap-objects",
+            "enabled": True,
+            "conditions": {"prefix": "contabo-bootstrap-objects/"},
+            "delete_objects_transition": {
+                "condition": {"type": "Age", "max_age": 86400}
+            },
+        },
+    ]
+    opts = lifecycle["opts"]
+    assert opts["protect"] is True
+    assert opts["retain_on_delete"] is True
+    assert len(opts["depends_on"]) == 1
 
 
 def test_program_raises_on_a_placeholder_repository_id_outside_preview(
@@ -276,12 +477,25 @@ def test_program_previews_a_placeholder_repository_id_with_a_warning(
         assert declared["selected_repository_ids"] == []
 
 
-def test_program_refuses_unexpected_permission_groups(
+_ALL_GROUPS = (READ_GROUP, WRITE_GROUP, ACCOUNT_READ_GROUP, ACCOUNT_WRITE_GROUP)
+
+
+@pytest.mark.parametrize("missing", _ALL_GROUPS)
+def test_program_refuses_a_missing_permission_group(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """C5: a renamed/missing group fails closed instead of a weaker token."""
+    present = tuple(name for name in _ALL_GROUPS if name != missing)
+    with pytest.raises(FakeRunError, match="^expected exactly the permission groups"):
+        _run_program(monkeypatch, group_names=(*present, "Zone Read"))
+
+
+def test_program_refuses_a_duplicated_permission_group(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A renamed R2 permission group fails closed instead of a weaker token."""
-    with pytest.raises(FakeRunError, match="expected exactly the permission groups"):
-        _run_program(monkeypatch, group_names=(READ_GROUP, "Zone Read"))
+    """C5: a group matching twice is ambiguous and fails closed."""
+    with pytest.raises(FakeRunError, match="^expected exactly the permission groups"):
+        _run_program(monkeypatch, group_names=(*_ALL_GROUPS, ACCOUNT_READ_GROUP))
 
 
 def test_stack_config_sets_the_github_owner_and_no_secret() -> None:

@@ -170,7 +170,9 @@ exists as a command. A separate, narrower path remains for the Contabo hosting
 stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): an eligible
 maintainer can still request `/pulumi test|prod preview` or `up` on a pull
 request, and it touches only `pulumi/clusters` and the R2 state backend, never
-an AWS account. See `docs/contabo-provider.md`.
+an AWS account. See `docs/contabo-provider.md`. The R2 buckets, their locks
+and the scoped Cloudflare tokens are described in the
+[R2 buckets runbook](r2-buckets.md).
 
 ## CI Quality Gates
 

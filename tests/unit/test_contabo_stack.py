@@ -1101,6 +1101,37 @@ def test_summarize_redacts_secret_values_and_handles_missing_results() -> None:
     assert "Guard results: none." in stack.summarize({"steps": []}, [], HEADER)
 
 
+def test_cloudflare_api_token_is_scrubbed_from_preview_and_summary(
+    tmp_path: Path,
+) -> None:
+    """D1b: the Cloudflare token value never survives redact-preview or summarize."""
+    assert "CLOUDFLARE_API_TOKEN" in stack.PREVIEW_SCRUB_ENV
+    value = "fake-cloudflare-token"
+    raw = {
+        "steps": [
+            {
+                "op": "update",
+                "urn": (
+                    "urn:pulumi:rehearsal::p::cloudflare:index/r2Bucket:R2Bucket::"
+                    f"{value}"
+                ),
+                "newState": {"inputs": {"note": value}},
+            }
+        ]
+    }
+    source = _write(tmp_path / "preview.raw.json", raw)
+    output = tmp_path / "preview.redacted.json"
+    argv = ["redact-preview", "--input", str(source), "--output", str(output)]
+    assert stack.main(argv, environ={"CLOUDFLARE_API_TOKEN": value}) == stack.EXIT_OK
+    written = output.read_text(encoding="utf-8")
+    assert value not in written
+    assert "[redacted]" in written
+    header = {**HEADER, "backend": f"backend {value}"}
+    text = stack.summarize(raw, [], header, [value])
+    assert value not in text
+    assert stack.REDACTED in text
+
+
 # ---------------------------------------------------------------------- authorize
 
 

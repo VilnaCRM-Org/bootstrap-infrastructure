@@ -9,11 +9,14 @@ order on a fresh setup:
 * ``up`` previews with ``--json --save-plan``, refuses any delete, replace or
   discard step (no override), and applies exactly that saved plan with
   ``up --plan``.
+* ``preview`` and ``up`` always run against the owner-only local backend,
+  also after ``migrate``: the R2 copy of ``state`` sits in a bucket CI can
+  write, so it is a stale snapshot that this helper never reads.
 * ``migrate`` moves the bootstrap stack into the R2 bucket it created: it
   reads the stack's secret outputs ``r2AccessKeyId``/``r2SecretAccessKey`` in
   memory, exports the local state, creates ``state`` on the R2 backend and
   imports the export there, then marks the local copy as migrated so
-  ``preview``/``up`` refuse the stale local state afterwards.
+  ``migrate`` refuses to run again.
 * ``init-stacks`` creates the Contabo stacks ``test`` and ``prod`` on the R2
   backend with the passphrase secrets provider, keyed with the CI passphrase
   the bootstrap stack generated (the one CI reads as
@@ -76,7 +79,15 @@ R2_OUTPUTS = (
 CI_KEY_OUTPUT = "pulumiConfigPassphrase"
 # Removed from every child environment so an ambient value can never
 # override the passphrase or backend this helper sets.
-AMBIENT_OVERRIDES = ("PULUMI_CONFIG_PASSPHRASE_FILE",)
+AMBIENT_OVERRIDES = (
+    "PULUMI_CONFIG_PASSPHRASE_FILE",
+    "AWS_SESSION_TOKEN",
+    "AWS_PROFILE",
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "CLOUDFLARE_API_KEY",
+    "CLOUDFLARE_EMAIL",
+)
 
 EXIT_OK = 0
 EXIT_REFUSED = 2
@@ -309,17 +320,17 @@ def destructive_findings(preview_json: str) -> list[str]:
 
 
 def _bootstrap_env(context: Context) -> dict[str, str]:
-    """Return the local-backend env with every bootstrap credential."""
-    cloudflare_token = context.readers.cloudflare(context.runner)
-    github_token = context.readers.github(context.runner)
+    """Return the env with every bootstrap credential for preview and up.
+
+    Always the owner-only local backend, with or without the migration marker:
+    the R2 copy of the ``state`` stack is CI-writable and never read here.
+    """
+    tokens = {
+        "CLOUDFLARE_API_TOKEN": context.readers.cloudflare(context.runner),
+        "GITHUB_TOKEN": context.readers.github(context.runner),
+    }
     passphrase = context.readers.passphrase(context.runner)
-    return _child_env(
-        context.environ,
-        context.local_url,
-        passphrase,
-        CLOUDFLARE_API_TOKEN=cloudflare_token,
-        GITHUB_TOKEN=github_token,
-    )
+    return _child_env(context.environ, context.local_url, passphrase, **tokens)
 
 
 def _run_init_command(context: Context) -> int:
@@ -331,15 +342,14 @@ def _run_init_command(context: Context) -> int:
 
 
 def _run_preview_command(context: Context) -> int:
-    """Run a human-readable preview on the local backend."""
-    _refuse_if_migrated(context)
+    """Run a human-readable preview with property diffs (local backend)."""
     env = _bootstrap_env(context)
-    return _run_sequence(context.runner, [(_pulumi_argv("preview"), env)])
+    argv = _pulumi_argv("preview", "--diff")
+    return _run_sequence(context.runner, [(argv, env)])
 
 
 def _run_up_command(context: Context) -> int:
     """Save the guarded preview's plan; refuse destroy/replace; apply that plan."""
-    _refuse_if_migrated(context)
     env = _bootstrap_env(context)
     runner = context.runner
     with tempfile.TemporaryDirectory(prefix="state-backend-plan-") as staging:
@@ -364,12 +374,15 @@ def _run_up_command(context: Context) -> int:
 
 
 def _r2_env(
-    context: Context, passphrase: str, outputs: Mapping[str, str]
+    context: Context,
+    passphrase: str,
+    outputs: Mapping[str, str],
 ) -> tuple[str, dict[str, str]]:
     """Return the R2 backend URL and a child env with the R2 S3 keys."""
     backend_url = r2_backend_url(read_account_id(context.state_config))
     keys = {name: outputs[output] for name, output in R2_OUTPUTS}
-    return backend_url, _child_env(context.environ, backend_url, passphrase, **keys)
+    env = _child_env(context.environ, backend_url, passphrase, **keys)
+    return backend_url, env
 
 
 def _r2_output_names() -> tuple[str, ...]:

@@ -131,7 +131,7 @@ Sequence for each step:
 2. Add the label `allow-destructive-infra-change`. It is an acknowledgement:
    every guard still applies, and the label never overrides a finding.
 3. Comment `/pulumi test up` (or `/pulumi prod up`).
-4. Approve the `apply-plan` environment gate after reading the posted
+4. Approve the `apply-run` environment gate after reading the posted
    re-preview and reinstall block. `pulumi up` runs.
 5. Approve the second gate, the `reinstall-run` environment, after `up`
    finished. The job re-checks the PR and the label, verifies the plan hash,
