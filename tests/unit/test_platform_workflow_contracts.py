@@ -241,14 +241,20 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     install = next(s for s in steps(job) if "ARG UV_SHA256_AMD64" in s.get("run", ""))
     assert "sha256sum -c -" in install["run"]
     assert "--proto '=https'" in install["run"]
-    upload = next(
+    uploads = [
         s
         for s in steps(job)
         if s.get("uses", "").startswith("actions/upload-artifact@")
-    )
+    ]
+    upload, evidence = uploads
     assert upload["if"] == "failure()"
     assert upload["with"]["path"] == ".artifacts/platform-tree/"
     assert upload["with"]["retention-days"] == 7
+    assert evidence["if"] == "always()"
+    assert evidence["uses"] == upload["uses"]
+    assert evidence["with"]["path"] == ".artifacts/platform-tree/**/netpol.txt"
+    assert evidence["with"]["name"] == "platform-tenancy-netpol-${{ matrix.cluster }}"
+    assert evidence["with"]["retention-days"] == 7
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
