@@ -287,6 +287,7 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     text = MAKEFILE.read_text(encoding="utf-8")
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
