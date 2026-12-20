@@ -79,7 +79,11 @@ CONFIG_NAMESPACE = "contabo-clusters"
 NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
 PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
 REGION_KEY = f"{CONFIG_NAMESPACE}:region"
-FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
+ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
+# Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
+# committed source list would be dead config that looks authoritative.
+ATTACH_STRINGS = ("true", "false")
+LEGACY_SOURCE_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
 STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
@@ -110,9 +114,27 @@ ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
 # and camelCase nested names (``srcCidr``); accept both spellings. The 0.1.44
 # schema declares ``rules``, ``inbound`` and ``src_cidr`` as block lists, so a
 # rule source may arrive as an object or as a list of blocks (``srcCidrs``).
-FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
-INBOUND_KEYS = ("inbound", "inbounds")
-SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
+# Provider schema names, pinned to the generated SDK (``pulumi_contabo``
+# ``_inputs.py``, ``FirewallRuleArgsDict`` -> ``inbounds``,
+# ``FirewallRuleInboundArgsDict`` -> ``dest_ports``, ``src_cidrs``, ``protocol``,
+# ``action``, ``status``, ``FirewallRuleInboundSrcCidrArgsDict`` -> ``ipv4s``,
+# ``ipv6s``); the wire form is camelCase. The singular spellings below are NOT
+# provider names: the Terraform bridge drops them silently, so a rule written
+# with them is no rule at all (the #791 firewall was created that way).
+FAMILY_KEYS = {"ipv4": ("ipv4s",), "ipv6": ("ipv6s",)}
+INBOUND_KEYS = ("inbounds",)
+SOURCE_KEYS = ("src_cidrs", "srcCidrs")
+PORT_KEYS = ("dest_ports", "destPorts")
+LEGACY_KEYS = frozenset({"inbound", "src_cidr", "srcCidr", "ipv4", "ipv6"})
+# Keys the guard understands; any other key is refused (fail closed), so a
+# provider-side spelling it does not read can never carry an unchecked source.
+RULES_BLOCK_KEYS = frozenset(INBOUND_KEYS)
+RULE_KEYS = frozenset({"protocol", "action", "status", *PORT_KEYS, *SOURCE_KEYS})
+SOURCE_BLOCK_KEYS = frozenset(key for keys in FAMILY_KEYS.values() for key in keys)
+# S1.3 port set (mirrors ``pulumi/clusters/cluster_network.py``; a unit test
+# keeps them equal). The provider layer accepts only the WireGuard port; the k3s
+# ports are reachable only inside wg0 through the host layer.
+ALLOWED_PORTS = {"udp": frozenset({"51820"})}
 
 
 class GuardInputError(ValueError):
@@ -416,6 +438,11 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     document = _require_mapping(value, "the firewall input must be a JSON object")
     steps = document.get("steps")
     if steps is None:
+        if "rules" not in document:
+            raise GuardInputError(
+                "the firewall input has neither steps nor rules; it is not a "
+                "preview or a firewall spec"
+            )
         return [document]
     if not isinstance(steps, list):
         raise GuardInputError("preview steps must be a list")
@@ -432,21 +459,57 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     return firewalls
 
 
-def _inbound_rules(firewall: Mapping[str, Any]) -> list[Any]:
-    """Return every inbound rule of a firewall spec in either rules shape."""
+def _key_findings(
+    label: str, block: Mapping[str, Any], allowed: frozenset[str]
+) -> list[str]:
+    """Refuse keys outside the provider schema; legacy names are ignored silently."""
+    findings: list[str] = []
+    legacy = sorted(str(key) for key in set(block) & LEGACY_KEYS)
+    if legacy:
+        findings.append(
+            f"{label} uses {legacy}, which the provider ignores silently; the rule "
+            "would be dropped. Use inbounds, src_cidrs, ipv4s and ipv6s"
+        )
+    unknown = sorted(str(key) for key in set(block) - allowed - LEGACY_KEYS)
+    if unknown:
+        findings.append(f"{label} has unknown keys {unknown}")
+    return findings
+
+
+def _inbound_rules(firewall: Mapping[str, Any]) -> tuple[list[Any], list[str]]:
+    """Return every inbound rule of a firewall spec and the shape findings.
+
+    Fails closed: a ``rules`` or ``inbound`` value that is not a list (for
+    example the preview's unknown-value string sentinel) is a finding, never
+    silently skipped.
+    """
     rules: list[Any] = []
-    blocks = [
-        block for block in _as_list(firewall.get("rules")) if isinstance(block, Mapping)
-    ]
+    findings: list[str] = []
+    blocks = firewall.get("rules")
+    if blocks is None:
+        return rules, findings
+    if not isinstance(blocks, list):
+        return rules, ["firewall rules are not a list; the rules cannot be verified"]
     for block in blocks:
+        if not isinstance(block, Mapping):
+            findings.append("a firewall rules block is not an object")
+            continue
+        findings.extend(
+            _key_findings("a firewall rules block", block, RULES_BLOCK_KEYS)
+        )
         for key in INBOUND_KEYS:
-            if block.get(key) is not None:
-                rules.extend(_as_list(block[key]))
-    return rules
+            value = block.get(key)
+            if value is None:
+                continue
+            if isinstance(value, list):
+                rules.extend(value)
+            else:
+                findings.append(f"firewall {key} is not a list; it cannot be verified")
+    return rules, findings
 
 
 def _check_network(label: str, family: str, value: object) -> list[str]:
-    """Validate one CIDR or IP of an inbound rule source; no override exists."""
+    """Validate one source of an inbound rule: a single IPv4 host, never open."""
     if not isinstance(value, str) or not value.strip():
         return [f"{label} has an empty {family} source"]
     try:
@@ -457,44 +520,83 @@ def _check_network(label: str, family: str, value: object) -> list[str]:
         return [f"{label} lists {value!r} under {family}"]
     if network in OPEN_NETWORKS:
         return [f"{label} opens {value!r} to the internet; no override is allowed"]
+    if network.version != 4 or network.prefixlen != network.max_prefixlen:
+        return [f"{label} source {value!r} is not a single IPv4 /32 host"]
     return []
 
 
 def _source_entries(src: object) -> list[tuple[str, object]] | None:
     """Flatten ``src_cidr`` blocks into (family, value) pairs; None if malformed."""
+    if not isinstance(src, list):
+        return None
     entries: list[tuple[str, object]] = []
-    for block in _as_list(src):
+    for block in src:
         if not isinstance(block, Mapping):
             return None
         for family, keys in FAMILY_KEYS.items():
             for key in keys:
                 values = block.get(key)
-                if values is not None:
-                    entries.extend((family, value) for value in _as_list(values))
+                if values is None:
+                    continue
+                if not isinstance(values, list):
+                    return None
+                entries.extend((family, value) for value in values)
     return entries
 
 
-def _rule_source(rule: Mapping[str, Any]) -> object:
-    """Return the ``src_cidr`` block of a rule in either spelling, or None."""
-    for key in SOURCE_KEYS:
+def _first_value(rule: Mapping[str, Any], keys: Sequence[str]) -> object:
+    """Return the first non-null value of a rule under the given spellings."""
+    for key in keys:
         if rule.get(key) is not None:
             return rule[key]
     return None
 
 
+def _check_ports(label: str, protocol: object, ports: object) -> list[str]:
+    """Refuse a protocol or port outside the S1.3 peer set; no port means all."""
+    if not isinstance(protocol, str) or protocol.lower() not in ALLOWED_PORTS:
+        return [f"{label} protocol {protocol!r} is not allowed; only udp is"]
+    if not isinstance(ports, list) or not ports:
+        return [f"{label} has no dest_ports list; Contabo would open every port"]
+    allowed = ALLOWED_PORTS[protocol.lower()]
+    findings: list[str] = []
+    for port in ports:
+        valid = isinstance(port, (str, int)) and not isinstance(port, bool)
+        if not valid or str(port) not in allowed:
+            findings.append(
+                f"{label} accepts {protocol} port {port!r} outside the peer set "
+                f"{sorted(allowed)}"
+            )
+    return findings
+
+
 def check_inbound_rule(label: str, rule: object) -> list[str]:
-    """Require at least one valid source network on an inbound rule."""
+    """Require single-host sources, a known protocol and only peer-set ports."""
     if not isinstance(rule, Mapping):
         return [f"{label} is not an object"]
-    src = _rule_source(cast("Mapping[str, Any]", rule))
+    typed = cast("Mapping[str, Any]", rule)
+    findings = _check_ports(
+        label, typed.get("protocol"), _first_value(typed, PORT_KEYS)
+    )
+    findings.extend(_key_findings(label, typed, RULE_KEYS))
+    src = _first_value(typed, SOURCE_KEYS)
+    if isinstance(src, list):
+        for block in src:
+            if isinstance(block, Mapping):
+                findings.extend(_key_findings(label, block, SOURCE_BLOCK_KEYS))
     if src is None:
-        return [f"{label} has no src_cidr; the provider is reported to panic on it"]
+        return [
+            *findings,
+            f"{label} has no src_cidr; the provider is reported to panic on it",
+        ]
     entries = _source_entries(src)
     if entries is None:
-        return [f"{label} has a malformed src_cidr"]
+        return [*findings, f"{label} has a malformed src_cidr"]
     if not entries:
-        return [f"{label} has an empty src_cidr; the provider is reported to panic"]
-    findings: list[str] = []
+        return [
+            *findings,
+            f"{label} has an empty src_cidr; the provider is reported to panic",
+        ]
     for family, value in entries:
         findings.extend(_check_network(label, family, value))
     return findings
@@ -504,9 +606,37 @@ def check_firewall(document: object) -> GuardResult:
     """Validate every inbound rule of every firewall in the input."""
     findings: list[str] = []
     for firewall_index, firewall in enumerate(extract_firewalls(document)):
-        for rule_index, rule in enumerate(_inbound_rules(firewall)):
+        rules, shape_findings = _inbound_rules(firewall)
+        findings.extend(shape_findings)
+        for rule_index, rule in enumerate(rules):
             label = f"firewall {firewall_index} inbound rule {rule_index}"
             findings.extend(check_inbound_rule(label, rule))
+    return GuardResult("firewall", tuple(findings))
+
+
+def check_stack_firewall(config: StackConfig) -> GuardResult:
+    """Check the committed firewall settings of one stack file.
+
+    ``firewallAttach``, when present, must be a boolean or the exact strings
+    ``"true"`` or ``"false"`` (Pulumi stores config values as strings and
+    ``pulumi.Config.get_bool`` parses only those two); anything else, such as
+    ``"False"`` or ``"yes"``, is refused. The retired
+    ``firewallSourceIpv4`` key must be gone.
+    """
+    findings: list[str] = []
+    if config.legacy_source_key:
+        findings.append(
+            f"Pulumi.{config.stack}.yaml still sets {LEGACY_SOURCE_KEY}; peers "
+            "come from the instance outputs, remove the key"
+        )
+    attach = config.firewall_attach
+    if attach is not None and not (
+        isinstance(attach, bool) or attach in ATTACH_STRINGS
+    ):
+        findings.append(
+            f"Pulumi.{config.stack}.yaml {ATTACH_KEY} must be a boolean, "
+            f"not {config.firewall_attach!r}"
+        )
     return GuardResult("firewall", tuple(findings))
 
 
@@ -604,7 +734,8 @@ class StackConfig:
     nodes: tuple[StackNode, ...]
     product_id: str
     region: str
-    source_ipv4: tuple[str, ...]
+    firewall_attach: object = None
+    legacy_source_key: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -682,13 +813,6 @@ def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
     return nodes
 
 
-def _parse_ipv4(value: object, label: str) -> tuple[str, ...]:
-    """Return the firewall source list; its content is the firewall check's job."""
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise GuardInputError(f"{label} needs a {FIREWALL_KEY} list of strings")
-    return tuple(str(item) for item in value)
-
-
 def parse_stack_config(text: str, stack: str) -> StackConfig:
     """Parse and validate the non-secret config of one stack file."""
     label = f"Pulumi.{stack}.yaml"
@@ -703,19 +827,14 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         nodes=_parse_nodes(config.get(NODES_KEY), label),
         product_id=_config_string(config, PRODUCT_KEY, label),
         region=_config_string(config, REGION_KEY, label),
-        source_ipv4=_parse_ipv4(config.get(FIREWALL_KEY), label),
+        firewall_attach=config.get(ATTACH_KEY),
+        legacy_source_key=LEGACY_SOURCE_KEY in config,
     )
 
 
 def load_stack_config(path: Path) -> StackConfig:
     """Read and parse one committed ``Pulumi.<stack>.yaml`` file."""
     return parse_stack_config(_read_text(path), stack_name(path))
-
-
-def firewall_spec(config: StackConfig) -> dict[str, Any]:
-    """Return the firewall rules a stack declares, in the block-list shape."""
-    source = [{"ipv4": list(config.source_ipv4)}]
-    return {"rules": [{"inbound": [{"src_cidr": source}]}]}
 
 
 # -------------------------------------------------------------------- node cap
@@ -983,6 +1102,72 @@ def check_creates(document: object, config: StackConfig) -> GuardResult:
     return GuardResult("creates", tuple(findings))
 
 
+INSTANCE_IDS_KEYS = ("instanceIds", "instance_ids")
+
+
+def _accept_rules(outputs: object) -> list[Any]:
+    """Return the ``accept`` inbound rules of a firewall's old output rules."""
+    rules = outputs.get("rules") if isinstance(outputs, Mapping) else None
+    found: list[Any] = []
+    for block in _mappings(rules):
+        for key in ("inbounds", "inbound"):
+            found.extend(
+                rule
+                for rule in _mappings(block.get(key))
+                if str(rule.get("action", "")).lower() == "accept"
+            )
+    return found
+
+
+def _mappings(value: object) -> list[Mapping[str, Any]]:
+    """Return the mapping items of a list; anything else yields nothing."""
+    items = value if isinstance(value, list) else []
+    return [
+        cast("Mapping[str, Any]", item) for item in items if isinstance(item, Mapping)
+    ]
+
+
+def _firewall_step_findings(step: Mapping[str, Any], attach: bool) -> list[str]:
+    """Check one non-delete Firewall step: attachment and dropped accept rules."""
+    state = step_state(step)
+    inputs = state.get("inputs")
+    inputs = inputs if isinstance(inputs, Mapping) else {}
+    urn = step.get("urn", "firewall")
+    findings: list[str] = []
+    if not attach and any(
+        inputs.get(key) not in (None, []) for key in INSTANCE_IDS_KEYS
+    ):
+        findings.append(
+            f"{urn} attaches instances but firewallAttach is not true in the "
+            "committed stack config; attaching is a reviewed config change"
+        )
+    old = step.get("oldState")
+    old_outputs = old.get("outputs") if isinstance(old, Mapping) else None
+    if inputs.get("rules") in (None, []) and _accept_rules(old_outputs):
+        findings.append(
+            f"{urn} sets no rules but the live firewall has an accept rule; the "
+            "provider does not diff an empty list, so the old rule would stay "
+            "live. Remove accept rules with an explicit reviewed rule change"
+        )
+    return findings
+
+
+def check_firewall_steps(document: object, config: StackConfig) -> GuardResult:
+    """Refuse an unreviewed attachment and an accept rule that cannot be removed.
+
+    Attaching (``instanceIds``) needs ``firewallAttach`` true (boolean or the
+    string ``"true"``) in the committed stack config. Empty or absent rules
+    cannot remove a live ``accept`` rule, because the provider does not diff an
+    empty list; Contabo's default ``drop`` rule is not an accept rule.
+    """
+    attach = config.firewall_attach is True or config.firewall_attach == "true"
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if protected_kind(step) == "Firewall" and step.get("op") != "delete":
+            findings.extend(_firewall_step_findings(step, attach))
+    return GuardResult("firewall-steps", tuple(findings))
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -1013,7 +1198,9 @@ def _build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--record", type=Path, required=True)
     sign.add_argument("--reviewed-by", required=True)
     sign.add_argument("--reviewed-on", required=True)
-    firewall = commands.add_parser("firewall", help="check firewall source CIDRs")
+    firewall = commands.add_parser(
+        "firewall", help="check firewall rules or committed firewall config"
+    )
     source = firewall.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path)
     source.add_argument("--stack-config", type=Path)
@@ -1050,10 +1237,8 @@ def _run_sign(args: argparse.Namespace) -> list[GuardResult]:
 def _run_firewall(args: argparse.Namespace) -> list[GuardResult]:
     """Check the firewall of a preview or of a committed stack file."""
     if args.stack_config is not None:
-        document: object = firewall_spec(load_stack_config(args.stack_config))
-    else:
-        document = read_json(args.input)
-    return [check_firewall(document)]
+        return [check_stack_firewall(load_stack_config(args.stack_config))]
+    return [check_firewall(read_json(args.input))]
 
 
 def _run_product(args: argparse.Namespace) -> list[GuardResult]:
@@ -1067,7 +1252,11 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
     """Check a preview against the protected-type rules and the create cap."""
     document = read_json(args.input)
     config = load_stack_config(args.stack_config)
-    return [check_preview(document), check_creates(document, config)]
+    return [
+        check_preview(document),
+        check_creates(document, config),
+        check_firewall_steps(document, config),
+    ]
 
 
 def _run_nodes(args: argparse.Namespace) -> list[GuardResult]:
