@@ -315,7 +315,7 @@ def test_preview_uses_every_credential_on_the_local_backend(
     runner = QueueRunner([_result(stdout="diff\n")])
     assert _main("preview", runner, tmp_path) == 0
     argv, kwargs = runner.calls[0]
-    assert argv == state_backend._pulumi_argv("preview")
+    assert argv == state_backend._pulumi_argv("preview", "--diff")
     env = kwargs["env"]
     assert env["CLOUDFLARE_API_TOKEN"] == SECRETS["cloudflare"]
     assert env["GITHUB_TOKEN"] == SECRETS["github"]
@@ -398,7 +398,7 @@ def test_preview_after_migration_stays_on_the_local_backend(
     assert _main("preview", runner, tmp_path) == 0
     assert len(runner.calls) == 1
     argv, kwargs = runner.calls[0]
-    assert argv == state_backend._pulumi_argv("preview")
+    assert argv == state_backend._pulumi_argv("preview", "--diff")
     _assert_local_env(kwargs["env"])
     captured = capsys.readouterr()
     assert stack.r2_backend_url(ACCOUNT) not in captured.out

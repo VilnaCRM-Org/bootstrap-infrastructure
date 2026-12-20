@@ -342,9 +342,10 @@ def _run_init_command(context: Context) -> int:
 
 
 def _run_preview_command(context: Context) -> int:
-    """Run a human-readable preview (always the local backend)."""
+    """Run a human-readable preview with property diffs (local backend)."""
     env = _bootstrap_env(context)
-    return _run_sequence(context.runner, [(_pulumi_argv("preview"), env)])
+    argv = _pulumi_argv("preview", "--diff")
+    return _run_sequence(context.runner, [(argv, env)])
 
 
 def _run_up_command(context: Context) -> int:
