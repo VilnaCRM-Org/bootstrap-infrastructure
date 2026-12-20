@@ -17,7 +17,7 @@ Traces: FR-19 and FR-21 (issue #623, amended by OQ-EDGE / S26.5 on 2026-12-17); 
 
 A **leak** is any value the probe sent in a header other than `CF-Connecting-IP` that reaches the backend. It is detected by the IP markers of forged values. It is checked in `X-Real-IP`, `X-Forwarded-For`, `Forwarded`, `CF-Connecting-IP` and the alias names, with names compared case-insensitively and `_` treated as `-`. A leak always fails the case.
 
-**No-echo guard.** The current guard sits at `_k8s_edge_spike_verdicts.py` lines ~255-256. When the echo observation is `None`, the case is INCONCLUSIVE, never PASS and never FAIL. `None` means a non-200 answer, a body that is not JSON, or a curl failure. This holds for every H3 case, for H4 cases 1, 2, 3 and 5, for the case 3 positive control, and for H5b. H4 case 4 does not read an echo and has its own outcome rule.
+**No-echo guard.** The guard sits in the H3, H4 and H5b evaluators of `_k8s_edge_spike_verdicts.py`. When the echo observation is `None`, the case is INCONCLUSIVE, never PASS and never FAIL. `None` means a non-200 answer, a body that is not JSON, or a curl failure. This holds for every H3 case, for H4 cases 1, 2, 3 and 5, for the case 3 positive control, and for H5b. H4 case 4 does not read an echo and has its own outcome rule.
 
 **Peer check.** The harness reads the stand-in pod IP (`kubectl get pod probe -n cloudflared`). When `X-Real-IP` at the backend differs from that IP, or is missing, the case records the finding "peer address at the backend is not the stand-in pod IP". The status does not change, because this value is never trusted.
 

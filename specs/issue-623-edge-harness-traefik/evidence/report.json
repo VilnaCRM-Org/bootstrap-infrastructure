@@ -2,11 +2,11 @@
   "schema_version": 1,
   "edge_verdict": "pass",
   "metadata": {
-    "commit_sha": "2766bffde8aeae8abdc53c4a5cf7484e0b4cf24f",
+    "commit_sha": "c78bcbd6c54e712e9e9e1475b6a47d97a0ea6270",
     "dirty": false,
-    "run_url": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50611676866",
-    "started_at": "2026-12-20T10:10:42+00:00",
-    "finished_at": "2026-12-20T10:19:49+00:00"
+    "run_url": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50618658685",
+    "started_at": "2026-12-20T11:30:21+00:00",
+    "finished_at": "2026-12-20T11:40:08+00:00"
   },
   "versions": {
     "pins": {
@@ -142,9 +142,9 @@
       "evidence": [
         "weight 25: PASS (v2=49 of 200, accepted 32..68; settled after 5.0s)",
         "weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)",
-        "weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 4.5s)",
-        "after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.2s)",
-        "abort: PASS (v2=200 of 200; v3=0 after abort; settled after 1.3s)"
+        "weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 1.4s)",
+        "after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.4s)",
+        "abort: PASS (v2=200 of 200; v3=0 after abort; settled after 1.4s)"
       ],
       "findings": [],
       "informs": "S26.5 weights; S19.6 rollback"
@@ -212,7 +212,7 @@
       "blocking": true,
       "status": "PASS",
       "evidence": [
-        "warm-up: PASS (HTTP 200 after 4.4s)",
+        "warm-up: PASS (HTTP 200 after 0.7s)",
         "apex: PASS (HTTP 200)",
         "www: PASS (HTTP 200)",
         "hashed asset: PASS (HTTP 200)",
@@ -221,10 +221,10 @@
         "host with port: PASS (HTTP 200)",
         "HEAD: PASS (HTTP 200)",
         "allowedRoutes: PASS (accepted=False hijacked=0 errors=0 website=20 of 20)",
-        "website weight 25: PASS (v2=50 of 200, accepted 32..68; settled after 5.0s)",
+        "website weight 25: PASS (v2=49 of 200, accepted 32..68; settled after 5.0s)",
         "website weight 50: PASS (v2=100 of 200, accepted 79..121; settled after 5.0s)",
-        "website weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 4.4s)",
-        "website after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.3s)"
+        "website weight 100: PASS (v2=200 of 200, accepted 200..200; settled after 4.6s)",
+        "website after promotion: PASS (v2=200 of 200, accepted 200..200; settled after 1.4s)"
       ],
       "findings": [],
       "informs": "S3.10, S19.5, S19.6"
@@ -235,9 +235,9 @@
       "blocking": false,
       "status": "FINDING",
       "evidence": [
-        "proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Length: 457\\nContent-Type: application/json\\nDate: Sun, 20 Dec 2026 10:18:37 GMT\\nConnection: close\\n\\n{\"hostname\":\"apps-6567b6b7d7-dz2tz\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.18\",\"fe80')",
+        "proxy v2 accept: PASS (backend saw 203.0.113.77; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Length: 457\\nContent-Type: application/json\\nDate: Sun, 20 Dec 2026 11:38:40 GMT\\nConnection: close\\n\\n{\"hostname\":\"apps-6567b6b7d7-4zgjw\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.17\",\"fe80')",
         "strict without header: FINDING (HTTP 200)",
-        "untrusted source: PASS (backend saw x-real-ip '10.42.0.11'; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Length: 453\\nContent-Type: application/json\\nDate: Sun, 20 Dec 2026 10:18:42 GMT\\nConnection: close\\n\\n{\"hostname\":\"apps-6567b6b7d7-dz2tz\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.18\",\"fe80')"
+        "untrusted source: PASS (backend saw x-real-ip '10.42.0.11'; raw HTTP 200, first bytes 'HTTP/1.1 200 OK\\nContent-Length: 453\\nContent-Type: application/json\\nDate: Sun, 20 Dec 2026 11:38:45 GMT\\nConnection: close\\n\\n{\"hostname\":\"apps-6567b6b7d7-4zgjw\",\"ip\":[\"127.0.0.1\",\"::1\",\"10.42.0.17\",\"fe80')"
       ],
       "findings": [
         "no strict PROXY mode: a trusted source may omit the header"
@@ -324,8 +324,8 @@
       "blocking": false,
       "status": "FINDING",
       "evidence": [
-        "rotation: PASS (before 58749702cca0b567 after fa3fe0cc1f2ec3e0)",
-        "malformed: FINDING (listener drops invalid certificate; previous certificate not kept: served 079ff84671b0f14c; after malformed: TLS handshake ok, fingerprint 079ff84671b0f14c; https listener: ResolvedRefs=False (InvalidCertificateRef), Programmed=False (Invalid))",
+        "rotation: PASS (before 659e3f13ca60a73c after b20b3664b23eec70)",
+        "malformed: FINDING (listener drops invalid certificate; previous certificate not kept: served 39a05dc2106c14c4; after malformed: TLS handshake ok, fingerprint 39a05dc2106c14c4; https listener: ResolvedRefs=False (InvalidCertificateRef), Programmed=False (Invalid))",
         "hostname: PASS (certificate SAN covers www.edge-spike.test)"
       ],
       "findings": [

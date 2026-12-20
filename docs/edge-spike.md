@@ -65,7 +65,7 @@ changes the verdict. In particular:
   H10 runs each switch in isolation: back to ClusterIP until the ServiceLB
   pods are gone, then the switch, then the probes only when the Service
   type, traffic policy, ServiceLB pods and the proxy rollout match the
-  switch. Otherwise the switch is `INCONCLUSIVE` with the observed state.
+  switch. Otherwise the switch is `INCONCLUSIVE` with the observed state, and a node probe that does not answer is also `INCONCLUSIVE`. For H7a (strict without header) and H7c (unknown SNI) a refusal, timeout, TLS error or connection reset is a rejection (PASS); any other probe error is `INCONCLUSIVE`.
 - H12 records a listener that drops an invalid certificate (any certificate
   other than the previous one, while the listener reports
   `ResolvedRefs=False`) as `FINDING` ("listener drops invalid certificate;
@@ -161,8 +161,8 @@ informational and **not a required check**. The job:
 
 The workflow has `permissions: contents: read`, a 45 minute timeout and
 SHA-pinned actions. It uses no secrets, no AWS variables and no OIDC role. A
-live run against Traefik (T7) now exists: CI run 50611676866 at commit
-2766bff produced an accepted, passing report. The committed evidence for that
+live run against Traefik (T7) now exists: CI run 50618658685 at commit
+c78bcbd produced an accepted, passing report. The committed evidence for that
 run is under `specs/issue-623-edge-harness-traefik/evidence/`.
 
 ## Reading the report
@@ -202,5 +202,5 @@ run is under `specs/issue-623-edge-harness-traefik/evidence/`.
   `Programmed=True`, and whether the alias case is demonstrable against the
   `whoami` echo backend. A live run (T7) now exists: read results from the
   accepted, committed report under
-  `specs/issue-623-edge-harness-traefik/evidence/` (CI run 50611676866 at
-  commit 2766bff, edge verdict `pass`).
+  `specs/issue-623-edge-harness-traefik/evidence/` (CI run 50618658685 at
+  commit c78bcbd, edge verdict `pass`).
