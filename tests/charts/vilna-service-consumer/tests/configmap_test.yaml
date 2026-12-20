@@ -1,0 +1,101 @@
+suite: configmap
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders a ConfigMap with quoted string data (T15)
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: website
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+      - equal:
+          path: data
+          value:
+            APP_ENV: prod
+            LOG_LEVEL: info
+  - it: wires the ConfigMap into the container and checksum (T15)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - configMapRef:
+                name: website
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: 59737b4b45da638252cfdfa8e5ecc6e74ee3ff758283fdeb7741038fd0fa6253
+  - it: keeps numeric-looking values as strings (T15)
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.config:
+        WORKERS: "4"
+        ENABLED: "true"
+    asserts:
+      - equal:
+          path: data
+          value:
+            WORKERS: "4"
+            ENABLED: "true"
+  - it: renders no ConfigMap without config (T15)
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - containsDocument:
+          kind: Service
+          apiVersion: v1
+          any: true
+      - containsDocument:
+          kind: Rollout
+          apiVersion: argoproj.io/v1alpha1
+          any: true
+      - containsDocument:
+          kind: PodDisruptionBudget
+          apiVersion: policy/v1
+          any: true
+      - containsDocument:
+          kind: ServiceAccount
+          apiVersion: v1
+          any: true
+  - it: renders no envFrom or checksum without config (T15)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
+  - it: rejects a numeric config value (T15)
+    values:
+      - ../values/invalid/config-not-string.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/config/WORKERS': got number, want string"
+  - it: rejects a config key that starts with a digit (T15)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.config:
+        9BAD: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName '9BAD'"

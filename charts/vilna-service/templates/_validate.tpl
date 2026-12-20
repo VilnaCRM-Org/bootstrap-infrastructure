@@ -1,0 +1,64 @@
+{{/*
+Cross-field rules that JSON Schema cannot express (VS01 to VS09). The first
+failure stops the render. Every message names the key path and the values.
+*/}}
+{{- define "vilna-service.validate" -}}
+{{- $v := .v -}}
+{{- $names := dict -}}
+{{- range $i, $p := $v.ports -}}
+{{- if hasKey $names $p.name -}}
+{{- fail (printf "vilna-service: ports[%d].name %q is used more than once" $i $p.name) -}}
+{{- end -}}
+{{- $_ := set $names $p.name true -}}
+{{- end -}}
+{{- $servicePorts := dict -}}
+{{- range $i, $p := $v.ports -}}
+{{- $key := toString (int $p.port) -}}
+{{- if hasKey $servicePorts $key -}}
+{{- fail (printf "vilna-service: ports[%d].port %d is used more than once" $i (int $p.port)) -}}
+{{- end -}}
+{{- $_ := set $servicePorts $key true -}}
+{{- end -}}
+{{- $containerPorts := dict -}}
+{{- range $i, $p := $v.ports -}}
+{{- $cp := int (default $p.port $p.containerPort) -}}
+{{- if hasKey $containerPorts (toString $cp) -}}
+{{- fail (printf "vilna-service: ports[%d] container port %d is used more than once" $i $cp) -}}
+{{- end -}}
+{{- $_ := set $containerPorts (toString $cp) true -}}
+{{- end -}}
+{{- range $i, $p := $v.ports -}}
+{{- $cp := int (default $p.port $p.containerPort) -}}
+{{- if lt $cp 1024 -}}
+{{- fail (printf "vilna-service: ports[%d] container port %d must be at least 1024; set containerPort" $i $cp) -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.metrics.enabled -}}
+{{- if hasKey $names $v.metrics.name -}}
+{{- fail (printf "vilna-service: metrics.name %q must differ from every ports[].name" $v.metrics.name) -}}
+{{- end -}}
+{{- $mp := int $v.metrics.port -}}
+{{- if or (hasKey $servicePorts (toString $mp)) (hasKey $containerPorts (toString $mp)) -}}
+{{- fail (printf "vilna-service: metrics.port %d must differ from every ports[].port and container port" $mp) -}}
+{{- end -}}
+{{- end -}}
+{{- $tcp := dict -}}
+{{- range $p := $v.ports -}}
+{{- if eq (default "TCP" $p.protocol) "TCP" -}}
+{{- $_ := set $tcp $p.name true -}}
+{{- end -}}
+{{- end -}}
+{{- range $kind := list "startup" "readiness" "liveness" -}}
+{{- $probe := get $v.probes $kind -}}
+{{- if not (hasKey $tcp $probe.port) -}}
+{{- fail (printf "vilna-service: probes.%s.port %q must name a TCP entry of ports" $kind $probe.port) -}}
+{{- end -}}
+{{- end -}}
+{{- $budget := add (int $v.lifecycle.preStop.seconds) (int $v.drainSeconds) -}}
+{{- if le (int $v.terminationGracePeriodSeconds) $budget -}}
+{{- fail (printf "vilna-service: terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)" (int $v.terminationGracePeriodSeconds) $budget) -}}
+{{- end -}}
+{{- if and $v.autoscaling.enabled (le (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
+{{- fail (printf "vilna-service: autoscaling.maxReplicas (%d) must be greater than replicas (%d)" (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
+{{- end -}}
+{{- end -}}

@@ -104,6 +104,9 @@ tests:
       - failedTemplate:
           errorPattern: "invalid propertyName"
   - it: accepts a dotted label key prefix of exactly 253 characters (T17)
+    documentSelector:
+      path: kind
+      value: ServiceAccount
     values:
       - ../values/valid/minimal.yaml
     set:

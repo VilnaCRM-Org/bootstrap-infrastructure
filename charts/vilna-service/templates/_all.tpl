@@ -5,8 +5,9 @@ joined with "---".
 */}}
 {{- define "vilna-service.all" -}}
 {{- $ctx := dict "root" . "v" (index .Values "vilna-service") -}}
+{{- include "vilna-service.validate" $ctx -}}
 {{- $docs := list -}}
-{{- range $component := list "vilna-service.serviceaccount" -}}
+{{- range $component := list "vilna-service.serviceaccount" "vilna-service.configmap" "vilna-service.service" "vilna-service.rollout" "vilna-service.hpa" "vilna-service.pdb" -}}
 {{- $doc := trim (include $component $ctx) -}}
 {{- if $doc -}}
 {{- $docs = append $docs $doc -}}

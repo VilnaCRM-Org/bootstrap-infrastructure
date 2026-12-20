@@ -1,0 +1,222 @@
+suite: ports
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders the default http and metrics ports in the Service (T11)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: http
+              protocol: TCP
+            - name: metrics
+              port: 9090
+              targetPort: metrics
+              protocol: TCP
+  - it: renders the default container ports (T11)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+  - it: maps Service ports to named container ports for overrides (T8)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 80
+              targetPort: http
+              protocol: TCP
+            - name: grpc
+              port: 9000
+              targetPort: grpc
+              protocol: TCP
+            - name: metrics
+              port: 9464
+              targetPort: metrics
+              protocol: TCP
+  - it: renders container ports for overrides (T8)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/overrides.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: grpc
+              containerPort: 9000
+              protocol: TCP
+            - name: metrics
+              containerPort: 9464
+              protocol: TCP
+  - it: removes the metrics port from the Service when disabled (T11)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.metrics.enabled: false
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: http
+              protocol: TCP
+  - it: removes the metrics port from the container when disabled (T11)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.metrics.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+  - it: rejects duplicate port names (T11)
+    values:
+      - ../values/invalid/duplicate-port-name.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: ports[1].name "http" is used more than once'
+  - it: rejects duplicate Service ports (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+        - name: admin
+          port: 8080
+          containerPort: 8081
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: ports[1].port 8080 is used more than once"
+  - it: rejects duplicate container ports (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+        - name: admin
+          port: 8081
+          containerPort: 8080
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: ports[1] container port 8080 is used more than once"
+  - it: rejects a container port below 1024 (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 80
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: ports[0] container port 80 must be at least 1024; set containerPort"
+  - it: rejects a metrics name that matches a port name (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.metrics.name: http
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: metrics.name "http" must differ from every ports[].name'
+  - it: rejects a metrics port that matches a port (T11)
+    values:
+      - ../values/invalid/metrics-port-collision.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: metrics.port 8080 must differ from every ports[].port and container port"
+  - it: ignores metrics collisions when metrics are disabled (T11)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.metrics:
+        enabled: false
+        name: http
+        port: 8080
+    asserts:
+      - equal:
+          path: spec.ports[0].name
+          value: http
+  - it: rejects an uppercase port name (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: HTTP_1
+          port: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/ports/0/name'"
+  - it: rejects a 16 character port name (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: abcdefghijklmnop
+          port: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/ports/0/name'"
+  - it: rejects a double hyphen in a port name (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports:
+        - name: a--b
+          port: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/ports/0/name'"
+  - it: rejects an empty ports list (T11)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.ports: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "minItems: got 0, want 1"
