@@ -2,8 +2,11 @@
 
 `charts/vilna-service` is a Helm library chart. It holds the Kubernetes objects
 that every VilnaCRM service needs, so each service chart stays thin. A service
-chart only supplies values and one include line. Today the library renders one
-object, a ServiceAccount. Later stories add more components.
+chart only supplies values and one include line. The library renders these
+objects, in this order: ServiceAccount, ConfigMap (only when `config` is not
+empty), Service, Argo Rollouts `Rollout`, HorizontalPodAutoscaler (only when
+`autoscaling.enabled`) and PodDisruptionBudget. Later stories add more
+components.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -22,10 +25,11 @@ This gives three guarantees:
 - Helm adds `global`. The schema allows it, so the schema stays strict
   everywhere else.
 
-The root, `image` and `serviceAccount` use `additionalProperties: false`; the
-maps `commonLabels` and `serviceAccount.annotations` constrain their keys and
-values instead, and `global` is free-form. A typo such as
-`replica` fails and names the key.
+The root and every object key below it use `additionalProperties: false`,
+including each probe, `lifecycle.preStop`, `canary`, `resources` and each
+`canary.steps` item. The maps `commonLabels`, `serviceAccount.annotations` and
+`config` constrain their keys and values instead, and `global` is free-form. A
+typo such as `replica` fails and names the key.
 
 ## Schema contract
 
@@ -39,6 +43,34 @@ values instead, and `global` is free-form. A typo such as
 | `commonLabels` | object | no | Keys are qualified names: an optional lower-case DNS-1123 subdomain prefix (dot-separated segments of at most 63 characters, at most 253 in total) and `/`, then a name of at most 63 characters. Values are valid label values (at most 63 characters). |
 | `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings; its keys follow the same qualified-name rule as `commonLabels` keys. |
 | `global` | object | no | Injected by Helm. |
+| `replicas` | integer | no | 1 to 10. Default `2`. The test profile sets `1`. |
+| `revisionHistoryLimit` | integer | no | 1 to 10. Default `3`. |
+| `ports` | array | no | 1 to 8 items. Default is one TCP port `http` on `8080`. A list replaces the default. See [Ports and metrics](#ports-and-metrics). |
+| `ports[].name` | string | yes | Up to 15 characters, `^[a-z](-?[a-z0-9])*$`. |
+| `ports[].port` | integer | yes | 1 to 65535. The Service port. |
+| `ports[].containerPort` | integer | no | 1024 to 65535. Defaults to `port`. |
+| `ports[].protocol` | string | no | `TCP` (default) or `UDP`. |
+| `metrics` | object | no | `enabled`, `name` and `port` are required once set; defaults `true`, `metrics`, `9090`. `name` follows the port-name pattern; `port` is 1024 to 65535. |
+| `probes` | object | no | `startup`, `readiness` and `liveness` are all required. See [Probes](#probes). |
+| `lifecycle.preStop.seconds` | integer | no | 1 to 120. Default `10`. Native `sleep` action. |
+| `lifecycle.preStop.exec.command` | array of strings | no | 1 to 32 non-empty strings. When set, `preStop` runs this command and not `sleep`. It must finish within `preStop.seconds`; the kubelet does not enforce that. |
+| `drainSeconds` | integer | no | 0 to 300. Default `20`. Time the service needs to finish in-flight work after SIGTERM. |
+| `terminationGracePeriodSeconds` | integer | no | 1 to 600. Default `45`. Rule VS08. |
+| `canary.maxSurge` | integer | no | 1 to 10. Default `1`. There is no `maxUnavailable` key; the chart fixes it at `0`. |
+| `canary.steps` | array | no | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
+| `canary.analysis` | object | no | Background analysis, rendered only when set. |
+| `canary.steps[].analysis` | object | no | Analysis step. Same shape as `canary.analysis`. |
+| analysis shape | object | no | `templates` is required: 1 to 8 items of `{templateName}` (DNS-1123 label). `args` is optional: up to 16 items of `{name, value}`, with `name` `^[A-Za-z0-9_-]{1,63}$` and a string `value`. |
+| `topologySpread.whenUnsatisfiable` | string | no | `DoNotSchedule` (default) or `ScheduleAnyway`. |
+| `autoscaling.enabled` | boolean | no | Default `false`. See [HPA and replicas](#hpa-and-replicas). |
+| `autoscaling.maxReplicas` | integer | no | 2 to 20. Default `4`. Rule VS09. |
+| `autoscaling.targetCPUUtilizationPercentage` | integer | no | 10 to 95. Default `70`. |
+| `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
+| `resources.limits` | object | no | `cpu` and `memory` are optional. Default memory `256Mi`, no CPU limit. |
+| `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
+
+CPU quantities match `^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\.[0-9]{1,3})?|0\.[0-9]{1,3})$`.
+Memory quantities match `^[1-9][0-9]{0,5}(Ki|Mi|Gi)$`.
 
 The exact patterns live in `values.schema.json`. A key that a template uses must
 exist in the schema.
@@ -53,6 +85,155 @@ and the name and instance label values render as quoted strings, so a name such
 as `true` stays a string. The `helm.sh/chart` label is `<chart>-<version>` with
 `+` replaced by `_`, cut to 63 characters, with every trailing `-`, `.` or `_`
 removed.
+
+## Coalescing notes
+
+Helm merges the library defaults into the `vilna-service:` subtree before it
+validates. Three rules follow:
+
+- Maps merge key by key. A service that sets `probes.readiness.path` keeps the
+  other default readiness keys.
+- Lists replace. A service that sets `ports` or `canary.steps` supplies the
+  whole list. Set the full list, not only the changed item.
+- `null` removes a default map entry. For example `probes.liveness: null`
+  fails on the required `liveness` key, and `resources.limits: null` drops the
+  default memory limit.
+
+`lifecycle.preStop` is flat on purpose. A consumer `exec` merges with the
+default `seconds`, so the budget rule in VS08 still has one number to read.
+
+## Rendered objects
+
+Every object has `metadata.name: <name>`, the release namespace and the
+standard labels. Every selector is exactly the selector labels (`name`,
+`instance`), a subset of the pod template labels. The pod template labels
+include `commonLabels`; the selectors do not. Helm sorts documents by kind, so
+tests select them by kind, not by position.
+
+| Object | Notes |
+| --- | --- |
+| ServiceAccount | As in S7.1. |
+| ConfigMap | Only when `config` is not empty. Each value is quoted. The pod gets `envFrom` the ConfigMap and a `checksum/config` annotation, so a config change rolls the pods. |
+| Service | `ClusterIP`. One port per `ports[]` entry, then the metrics port when `metrics.enabled`. `targetPort` is the port name. |
+| Rollout | `argoproj.io/v1alpha1`, canary strategy. The image is `<repository>@<digest>`; `image.tag` is informational and is not rendered. |
+| HorizontalPodAutoscaler | `autoscaling/v2`, only when `autoscaling.enabled`. |
+| PodDisruptionBudget | `policy/v1`, always. |
+
+The pod meets the admission baseline: digest-pinned image, resource requests,
+non-root user, read-only root filesystem (with an `emptyDir` on `/tmp`), no
+privilege escalation, all capabilities dropped, `RuntimeDefault` seccomp, no
+service links, and `automountServiceAccountToken: false`. The Rollout sets
+`serviceAccountName` only when `serviceAccount.create` is true.
+
+### Ports and metrics
+
+`ports[]` entries become Service ports and container ports. The container port
+is `containerPort`, or `port` when `containerPort` is not set. It must be at
+least 1024, because the container is non-root and has no capabilities, so a
+service that exposes port 80 sets `port: 80` and `containerPort: 8080`. When
+`metrics.enabled` is true, the library adds one more TCP port named
+`metrics.name` on `metrics.port`. The chart renders no metrics path; the
+ServiceMonitor story owns it.
+
+### Probes
+
+The chart renders `startupProbe`, `readinessProbe` and `livenessProbe` as an
+HTTP GET on a named TCP port of this container. Defaults:
+
+| Probe | Path | Port | Period | Timeout | Failure threshold | Success threshold |
+| --- | --- | --- | --- | --- | --- | --- |
+| startup | `/healthz/live` | `http` | 5s | 2s | 30 | none |
+| readiness | `/healthz/ready` | `http` | 5s | 2s | 3 | 1 |
+| liveness | `/healthz/live` | `http` | 10s | 2s | 3 | none |
+
+`initialDelaySeconds` (0 to 600) is optional on each probe and
+`successThreshold` (1 to 10) on readiness.
+
+A probe references a downstream service when the kubelet would send it
+anywhere other than this pod, or would run a command that can. The chart
+rejects each of these forms:
+
+| Form | Example | Rejected by |
+| --- | --- | --- |
+| Host field | `host: user-service` | Schema: no `host` property. |
+| Absolute URL as path | `path: http://user-service:8080/healthz` | Schema: the path must start with `/`. |
+| Scheme-relative path | `path: //user-service/healthz` | Schema: no empty segment. |
+| Path escape or query | `/healthz/../proxy`, `/healthz?deps=all` | Schema: no segment that starts with `.`, and no `?`, `#`, `%` or `:`. |
+| Command probe | `exec: {command: [curl, http://user-service/health]}` | Schema: no `exec` property. |
+| Socket or gRPC probe | `tcpSocket: {host: postgres, port: 5432}`, `grpc: ...` | Schema: no `tcpSocket` or `grpc` property. |
+| Headers | `httpHeaders: [{name: Host, value: user-service}]` | Schema: no `httpHeaders` property. |
+| Foreign or numeric port | `port: db`, `port: 5432` | VS07 for a name not in `ports`; schema type for a number. |
+| Probe removed | `liveness: null` | Schema: `liveness` is required. |
+
+The chart cannot see what the service's own handler does. A liveness handler
+must not call dependencies. Service review owns that.
+
+## Zero-downtime defaults
+
+The defaults are the zero-downtime budget. A service that keeps them gets this
+behavior:
+
+- `replicas: 2` in prod. Test values set `replicas: 1` (the fixture
+  `values/valid/test-replicas.yaml`). Replicas are fixed in values, inside the
+  node capacity budget.
+- The PodDisruptionBudget is always rendered with `maxUnavailable: 1` and
+  `unhealthyPodEvictionPolicy: AlwaysAllow`. With one replica it never blocks a
+  node drain; with two it keeps one pod up.
+- Pods spread over hosts with `topologyKey: kubernetes.io/hostname`,
+  `maxSkew: 1`, `whenUnsatisfiable: DoNotSchedule`, `nodeTaintsPolicy: Honor`
+  and `matchLabelKeys: [rollouts-pod-template-hash]`. `Honor` drops cordoned or
+  tainted nodes from the count, so a drain does not leave a pod Pending. The
+  hash key spreads each revision on its own. Set `ScheduleAnyway` to relax the
+  spread.
+- The canary strategy sets `maxUnavailable: 0` and `maxSurge: 1`. The
+  `maxUnavailable` value is fixed in the template; the schema has no key for
+  it. Every stable pod stays until a canary pod is ready. Without
+  `trafficRouting`, Argo Rollouts approximates `setWeight` with pod counts.
+- Shutdown order: endpoint removal starts and `preStop` runs (`seconds`, 10),
+  then SIGTERM, then the service drains (`drainSeconds`, 20). The kubelet kills
+  the pod at `terminationGracePeriodSeconds` (45). The pod gets the annotation
+  `vilna.io/drain-seconds` so the budget is visible to reviewers.
+
+The native `sleep` action needs no binary in the image, so distroless images
+work.
+
+### HPA and replicas
+
+The HorizontalPodAutoscaler is off by default. When `autoscaling.enabled` is
+true:
+
+- The Rollout omits `spec.replicas`. Argo CD would otherwise re-apply it and
+  fight the autoscaler.
+- The HPA targets the Rollout, with `minReplicas` equal to `replicas`,
+  `maxReplicas` from `autoscaling.maxReplicas` and one CPU utilization metric.
+  There is no separate `minReplicas` key.
+- Scale-down is slow and fixed: a 300 second stabilization window and one pod
+  per 60 seconds.
+- Rule VS09 requires `maxReplicas` to be greater than `replicas`.
+
+## Render-time rules
+
+JSON Schema cannot compare two fields, so the library also checks these rules
+before it renders any object. The first failure stops the render. Each message
+starts with `vilna-service: ` and names the key path and the values. In the
+messages `%d` stands for a number, `%q` for a quoted string and `%s` for a
+word. The effective container port is `containerPort`, or `port` when
+`containerPort` is not set. The metrics rules apply only when
+`metrics.enabled` is true.
+
+| ID | Rule | Error text |
+| --- | --- | --- |
+| VS01 | `ports[].name` is unique. | `ports[%d].name %q is used more than once` |
+| VS02 | `ports[].port` is unique. | `ports[%d].port %d is used more than once` |
+| VS03 | Effective container ports are unique. | `ports[%d] container port %d is used more than once` |
+| VS04 | Every effective container port is at least 1024. | `ports[%d] container port %d must be at least 1024; set containerPort` |
+| VS05 | `metrics.name` differs from every `ports[].name`. | `metrics.name %q must differ from every ports[].name` |
+| VS06 | `metrics.port` differs from every `ports[].port` and every effective container port. | `metrics.port %d must differ from every ports[].port and container port` |
+| VS07 | Each probe `port` names a `ports[]` entry with protocol TCP. Checked in the order startup, readiness, liveness. | `probes.%s.port %q must name a TCP entry of ports` |
+| VS08 | `terminationGracePeriodSeconds` is greater than `lifecycle.preStop.seconds + drainSeconds`. | `terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)` |
+| VS09 | With `autoscaling.enabled`, `maxReplicas` is greater than `replicas`. | `autoscaling.maxReplicas (%d) must be greater than replicas (%d)` |
+
+The same port number on TCP and UDP is rejected by VS02 and VS03.
 
 ## Write a thin service chart
 
@@ -114,14 +295,30 @@ The helper checks the one-line rule for the test consumer (rule LC005).
    `values/invalid/`. Every invalid fixture starts with the line
    `# expect-error: <text>`. The text must appear in Helm's error.
 
-S7.2 extends the existing ServiceAccount component. It does not add a second
-one. S7.2 also owns the selector-labels subset check (T8): it must test, through
-the Rollout selector, that `selectorLabels` is a subset of `labels`.
+A component that checks a cross-field rule adds it to `templates/_validate.tpl`
+and gives it the next `VS` number, with an invalid fixture and a helm-unittest
+case that asserts the exact error text.
+
+### Closed S7.1 items
+
+- The selector labels are a subset of the pod template labels. Tests prove it
+  through the Rollout selector, the Service selector, the PDB selector and the
+  spread `labelSelector`; all four equal the selector labels.
+- The pod sets `automountServiceAccountToken: false` with and without a created
+  ServiceAccount, so the pod never overrides `false` from the ServiceAccount.
 
 ### Notes for later stories
 
-- A pod-level `automountServiceAccountToken` must not override `false` from the
-  ServiceAccount. Add a helm-unittest case when a pod template exists.
+- S7.3: the pod has no service-account token. A reader of EndpointSlices (or
+  any other Kubernetes API) needs the token mounted by its own pod spec change;
+  the library does not mount it.
+- S7.4: add `metrics.path` with the ServiceMonitor, because no S7.2 object uses
+  it. S7.4 also supplies the AnalysisTemplates that `canary.analysis` and
+  analysis steps refer to by name, and the AnalysisTemplate CRD as a second
+  entry in `CRD_SOURCES`.
+- S37.x: `trafficRouting` and `setCanaryScale` are not in the schema. Add them
+  with the traffic-router story. Until then `setWeight` is approximated by pod
+  counts.
 - `serviceAccount.annotations` values are any string. The cluster-side trust
   policy stays the real control, not this schema.
 
@@ -159,7 +356,7 @@ directory. It uses a closed environment and no shell. kubeconform gets only
 schemas.
 
 Before it installs anything, the helper deletes `tools/`, `helm-home/`, `work/`,
-`render/` and `kubeconform-cache/` in the output directory and recreates the
+`render/`, `crd-schemas/` and `kubeconform-cache/` in the output directory and recreates the
 ones it needs, so stale or planted files, including cached schemas, cannot
 survive. It refuses a symlink at any of those paths, and it
 refuses symlinks anywhere in the consumer or library source trees (exit 3). The
@@ -181,10 +378,52 @@ without network or binaries.
 
 `platform/versions.yaml` pins `helm` 3.22.1, `kubeconform` 0.8.0 and
 `helm-unittest` 1.3.0. The same file holds the Kubernetes version and the
-schema location that kubeconform uses. See
+schema location that kubeconform uses. The Argo Rollouts CRD is vendored, not
+pinned there; see [CRD schema step](#crd-schema-step). See
 [platform-versions.md](platform-versions.md) for how pins are refreshed. When a
 pin bump changes Helm's error text, update the `# expect-error:` header of the
 affected fixture in the same pull request.
+
+### CRD schema step
+
+kubeconform has no schema for the Argo Rollouts `Rollout` kind, so LC007 builds
+one from a vendored CRD. The CRD file is
+`tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml`. The constant
+`CRD_SOURCES` in `scripts/platform_library_chart.py` records its path and
+sha256.
+
+Before kubeconform runs, the helper:
+
+1. Reads the file and compares its sha256 with the recorded value. It parses the
+   file only after the hash matches.
+2. Checks that it is an `apiextensions.k8s.io/v1` `CustomResourceDefinition`,
+   and that the group, kind and version names are valid, because they become a
+   file path.
+3. Writes one JSON schema per version to
+   `crd-schemas/<group>/<kind lower>_<version>.json`, and closes every object
+   schema with `additionalProperties: false`, except the root and objects
+   marked `x-kubernetes-preserve-unknown-fields: true`. This is the rule of
+   kubeconform's own converter.
+4. Passes `-schema-location` for that directory to kubeconform. Core kinds
+   still resolve from the pinned schemas first.
+
+A hash mismatch or a broken CRD file is a tool error (exit 3). kubeconform does
+not run and `report.json` is still written.
+
+To refresh the CRD:
+
+1. Download the file from the commit of the new Argo Rollouts release tag into
+   a new directory `tests/charts/vendor/argo-rollouts-<version>/`. Never write
+   outside `vendor/`.
+2. Use a release that is at least 14 days old, as for other pins (see
+   [platform-versions.md](platform-versions.md)).
+3. Record the new path and its sha256 in `CRD_SOURCES`, and remove the old
+   directory.
+4. Run `make test-library-chart`.
+
+When the Argo Rollouts add-on is pinned in `platform/versions.yaml`, the add-on
+version and the vendored CRD version must be the same. Change both in one pull
+request. S7.4 adds the AnalysisTemplate CRD as a second `CRD_SOURCES` entry.
 
 ### Outputs
 
@@ -194,6 +433,7 @@ Everything goes to `.artifacts/platform-library-chart/`:
 | --- | --- |
 | `report.json` | `checks` (one entry per rule), `findings`, `error`, `exit_code`. |
 | `render/<fixture>.yaml` | Rendered output of each valid fixture. |
+| `crd-schemas/` | kubeconform schemas converted from the vendored CRDs, as `<group>/<kind>_<version>.json`. They are rebuilt on every run. |
 | `work/consumer` | The staged consumer. It is rebuilt on every run. |
 | `tools/` | Pinned `helm`, `kubeconform` and the `helm-unittest` plugin. |
 | `helm-home/` | Isolated Helm cache, config and data. |
@@ -217,7 +457,7 @@ check and its source path (for LC007, the real `render/` directory under
 | LC004 | `helm lint --strict` on the staged consumer with `values/valid/minimal.yaml`. |
 | LC005 | The consumer `templates/` holds only `all.yaml`, with the one include line. |
 | LC006 | `helm template` succeeds for each `values/valid/*.yaml`. Any other file in `values/valid/`, such as `*.yml`, is a finding. |
-| LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas. The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
+| LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas plus the converted CRD schemas (see [CRD schema step](#crd-schema-step)). The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest` passes on the staged consumer. |
 
