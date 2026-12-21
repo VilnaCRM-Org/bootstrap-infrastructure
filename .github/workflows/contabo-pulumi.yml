@@ -367,10 +367,15 @@ jobs:
               >> "${GITHUB_OUTPUT}"
           fi
           # The backup inventory is read-only metadata and is optional.
-          if [ -f "${out}/backup-inventory.json" ]; then
+          if [ -f "${out}/backup-inventory.json" ] \
+            && [ -f "${out}/backup-inventory.json.sha256" ]; then
             sha256sum -c <(printf '%s  %s\n' \
               "$(cat "${out}/backup-inventory.json.sha256")" \
               "${out}/backup-inventory.json")
+          else
+            # No digest means no trust: drop the JSON so the summary reports
+            # the inventory as missing instead of aborting the job.
+            rm -f "${out}/backup-inventory.json"
           fi
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse
@@ -404,6 +409,14 @@ jobs:
               --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
               --output "${out}/backup-inventory.eval.json" \
               --markdown "${out}/backup-inventory.md" || true
+            # A failed evaluation leaves no block: render an error block instead.
+            if [ ! -f "${out}/backup-inventory.md" ]; then
+              .venv/bin/python scripts/r2_backup_inventory.py evaluate \
+                --inventory "${out}/backup-inventory.json" --root . \
+                --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --output "${out}/backup-inventory.eval.json" \
+                --markdown "${out}/backup-inventory.md" --unreadable || true
+            fi
           elif grep -q '^durable' "${out}/backend.txt"; then
             .venv/bin/python scripts/r2_backup_inventory.py evaluate \
               --inventory "${out}/backup-inventory.json" --root . \

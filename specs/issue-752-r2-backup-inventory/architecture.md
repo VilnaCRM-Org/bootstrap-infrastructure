@@ -33,8 +33,8 @@
      counted. etcd counts only `<layout>/etcd-snapshot-*` (not `.metadata/`,
      not `on-demand-*`, not another folder). Keys: control characters removed,
      Markdown-escaped, capped; nothing is printed to stdout except the
-     command's own fixed status lines. Markdown: one escaped, 160-character-capped line per source, at
-     most 10 keys per source. `--fail-on-alert` exits 1 when any alert fires or
+     command's own fixed status lines. Markdown: one line per source; each key is capped at 160
+     characters before escaping; at most 10 keys per source. `--fail-on-alert` exits 1 when any alert fires or
      any source is `error`/`truncated`.
 2. `contabo-pulumi.yml` (edited).
    - `preview-run`: inside the existing credentialed step (the contract test

@@ -226,17 +226,19 @@ def test_bad_bucket_name_is_an_error_source() -> None:
     assert world.calls == []
 
 
-def test_bucket_absent_by_http_404_and_code_10006() -> None:
-    """Missing buckets are ``absent`` for HTTP 404 and for Cloudflare code 10006."""
-    doc = inv.build_inventory("prod", lister(World()), NOW)
-    assert {s["status"] for s in doc["sources"]} == {"absent"}
+def test_bucket_absent_only_with_code_10006() -> None:
+    """Cloudflare code 10006 means absent (any status); a bare 404 is an error."""
+    doc_ = inv.build_inventory("prod", lister(World()), NOW)
+    assert {x["status"] for x in doc_["sources"]} == {"absent"}
     world = World()
     body = json.dumps({"success": False, "errors": [{"code": 10006}]}).encode()
     world.override = lambda: FakeResponse(400, body)
-    assert (
-        source(inv.build_inventory("prod", lister(world), NOW), "etcd")["status"]
-        == "absent"
-    )
+    built = inv.build_inventory("prod", lister(world), NOW)
+    assert source(built, "etcd")["status"] == "absent"
+    world.override = lambda: FakeResponse(404, b"{}")
+    built = inv.build_inventory("prod", lister(world), NOW)
+    assert source(built, "etcd")["status"] == "error"
+    assert source(built, "etcd")["reason"] == "http 404"
 
 
 @pytest.mark.parametrize(
@@ -623,14 +625,31 @@ def evaluate(
     return code, result, md.read_text() if md.exists() else ""
 
 
-def doc(layout: str, *sources: dict[str, Any]) -> dict[str, Any]:
-    """Build an inventory document."""
+def doc(layout: str, *sources: dict[str, Any], fill: bool = True) -> dict[str, Any]:
+    """Build an inventory document; missing r2 sources are filled with pending ones."""
+    given = [x for x in sources if isinstance(x, dict) and x.get("kind") == "r2"]
+    present = {x.get("name") for x in given}
+    extra = []
+    if fill:
+        for name in rules.SOURCE_NAMES:
+            if name not in present:
+                bucket = "backups-etcd" if name == "etcd" else "backups-pg"
+                status = "listed" if name == "etcd" else "absent"
+                extra.append(
+                    {
+                        "name": name,
+                        "kind": "r2",
+                        "bucket": bucket,
+                        "status": status,
+                        "objects": [],
+                    }
+                )
     return {
         "version": 1,
         "stack": "prod",
         "layout": layout,
         "fetched_at": NOW_TEXT,
-        "sources": list(sources),
+        "sources": [*sources, *extra],
     }
 
 
@@ -1404,3 +1423,55 @@ def test_nested_result_object(flag: str) -> None:
     assert page.prefixes == ["p/"] and page.truncated and page.cursor == "c9"
     plain = {"success": True, "result": {"objects": []}, "result_info": {}}
     assert inv.parse_page(200, json.dumps(plain).encode()).objects == []
+
+
+def test_missing_and_duplicated_sources_are_errors(tmp_path: Path) -> None:
+    """Exactly one r2 source per name is required; violations fail the run."""
+    write_config(tmp_path, "rehearsal", reinstall=False)
+    only_etcd = doc("rehearsal", etcd([]), fill=False)
+    code, result, md = evaluate(tmp_path, only_etcd, "--fail-on-alert")
+    assert code == 1 and result["problems"] == ["pg-base", "pg-wal"]
+    assert "error: source missing" in md
+    twice = doc("rehearsal", etcd([]), etcd([]))
+    code, result, md = evaluate(tmp_path, twice, "--fail-on-alert")
+    assert code == 1 and result["problems"] == ["etcd"]
+    assert "error: source duplicated" in md
+    contabo = {"name": "etcd", "kind": "contabo"}
+    code, _r, _m = evaluate(tmp_path, doc("rehearsal", contabo), "--fail-on-alert")
+    assert code == 0
+
+
+def test_mentions_and_autolinks_are_neutralised() -> None:
+    """Keys cannot mention users or create links in the PR comment."""
+    out = rules.sanitize("@Kravalg https://evil.example www.evil.example WWW.X.io")
+    assert "@\u200bKravalg" in out and ":\u200b//" in out
+    assert "w\u200bww.evil" in out and "W\u200bWW.X" in out
+    assert "@K" not in out and "://" not in out and "www." not in out.lower()
+
+
+def test_null_last_modified_falls_back_to_uploaded() -> None:
+    """A null ``last_modified`` does not hide ``uploaded``."""
+    item = {"key": "k", "size": 1, "last_modified": None, "uploaded": NOW_TEXT}
+    page = inv.parse_page(200, item_body(json.dumps(item)))
+    assert page.objects[0]["last_modified"] == NOW_TEXT
+
+
+def test_unreadable_block(tmp_path: Path) -> None:
+    """``--unreadable`` renders one error row and fails only with the flag."""
+    args = [
+        "evaluate",
+        "--inventory",
+        str(tmp_path / "bad.json"),
+        "--root",
+        str(tmp_path),
+        "--now",
+        NOW_TEXT,
+        "--output",
+        str(tmp_path / "r.json"),
+        "--markdown",
+        str(tmp_path / "r.md"),
+        "--unreadable",
+    ]
+    assert inv.main(args) == 0
+    assert "error: inventory unreadable" in (tmp_path / "r.md").read_text()
+    assert inv.main([*args, "--fail-on-alert"]) == 1

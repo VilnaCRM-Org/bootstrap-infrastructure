@@ -50,6 +50,7 @@ from r2_backup_rules import (
     parse_time,
     render_markdown,
     result_document,
+    unreadable_rows,
 )
 
 EXIT_ALERT = 1
@@ -208,7 +209,7 @@ def _size(value: Any) -> int:
 
 def _modified(item: dict[str, Any]) -> str:
     """Return the object time (``last_modified`` or ``uploaded``) as UTC text."""
-    value = item.get("last_modified", item.get("uploaded"))
+    value = item.get("last_modified") or item.get("uploaded")
     if not isinstance(value, str):
         raise ListError(BAD_TIME)
     try:
@@ -243,7 +244,7 @@ def _strings(value: Any) -> list[str]:
 def _envelope(status: int, body: bytes) -> tuple[list[Any], dict[str, Any]]:
     """Return ``result`` and ``result_info`` (empty when absent) of an answer."""
     doc = _json(body)
-    if status == 404 or _has_missing_code(doc):
+    if _has_missing_code(doc):
         raise BucketAbsent
     if status != 200:
         raise ListError(f"http {status}")
@@ -542,6 +543,7 @@ def _build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--markdown", type=Path)
     evaluate.add_argument("--fail-on-alert", action="store_true")
     evaluate.add_argument("--missing", action="store_true")
+    evaluate.add_argument("--unreadable", action="store_true")
     return parser
 
 
@@ -568,6 +570,8 @@ def _evaluate_rows(
     """Load inputs and return the metadata and rows; raise ``InventoryError``."""
     if args.missing:
         return {}, missing_rows()
+    if args.unreadable:
+        return {}, unreadable_rows()
     meta, sources = load_inventory(args.inventory)
     expected = etcd_expected(args.root, meta["layout"])
     return meta, evaluate_sources(

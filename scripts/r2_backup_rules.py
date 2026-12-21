@@ -48,6 +48,8 @@ STATUSES = ("listed", "absent", "error", "truncated")
 BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
 SEGMENT = r"[0-9A-Fa-f]{24}(?:-[0-9a-f]{40})?(?:\.(?:gz|zst|lz4|bz2))?"
 COMPRESSION = r"(?:\.(?:gz|zip|zst|lz4|bz2))?"
+ZERO_WIDTH = "\u200b"
+AUTOLINK = re.compile(r"@|://|www\.", re.IGNORECASE)
 MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|#!])")
 
 
@@ -275,6 +277,8 @@ def evaluate_sources(
         for s in sources
         if s.kind == "r2"
     )
+    # pg-base and pg-wal judge the newest object across all stanzas of the bucket.
+    # A per-stanza rule is left to issue 803 for buckets that hold several stanzas.
     expected = {"etcd": expected_etcd, "pg-base": pg_expected, "pg-wal": pg_expected}
     rows = []
     for source in sources:
@@ -284,6 +288,17 @@ def evaluate_sources(
             rows.append(Row(source.name, "r2", "", "error", detail=source.reason))
         else:
             rows.append(judge(source, rules[source.name], expected[source.name], now))
+    return rows + _cardinality_rows(sources)
+
+
+def _cardinality_rows(sources: Sequence[Source]) -> list[Row]:
+    """Return an error row for every name without exactly one r2 source."""
+    rows = []
+    for name in SOURCE_NAMES:
+        count = sum(1 for s in sources if s.kind == "r2" and s.name == name)
+        if count != 1:
+            detail = "source missing" if count == 0 else "source duplicated"
+            rows.append(Row(name, "r2", "", "error", detail=detail))
     return rows
 
 
@@ -293,7 +308,14 @@ def evaluate_sources(
 def sanitize(text: str, limit: int = KEY_CAP) -> str:
     """Strip control characters, cap the length and escape Markdown specials."""
     clean = "".join(c for c in text if unicodedata.category(c)[0] != "C")
-    return MD_SPECIAL.sub(r"\\\1", clean[:limit])
+    escaped = MD_SPECIAL.sub(r"\\\1", clean[:limit])
+    return AUTOLINK.sub(_break_link, escaped)
+
+
+def _break_link(match: re.Match[str]) -> str:
+    """Insert a zero-width space so a mention or autolink no longer triggers."""
+    text = match.group(0)
+    return text[0] + ZERO_WIDTH + text[1:]
 
 
 def format_age(seconds: int) -> str:
@@ -353,6 +375,11 @@ def render_markdown(rows: Sequence[Row]) -> str:
 def missing_rows() -> list[Row]:
     """Return the single error row of an absent inventory file."""
     return [Row("inventory", "r2", "", "error", detail="inventory missing")]
+
+
+def unreadable_rows() -> list[Row]:
+    """Return the single error row of an inventory that could not be evaluated."""
+    return [Row("inventory", "r2", "", "error", detail="inventory unreadable")]
 
 
 def result_document(

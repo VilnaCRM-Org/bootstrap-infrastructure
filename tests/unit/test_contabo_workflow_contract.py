@@ -1325,20 +1325,27 @@ def test_pulumi_preview_check_verifies_and_renders_the_backup_inventory() -> Non
     """Issue 752: digest check, evaluate, append and the missing fallback."""
     steps = _steps(PULUMI_JOBS, "preview-check")
     download = next(s for s in steps if s.get("id") == "download")["run"]
-    assert 'if [ -f "${out}/backup-inventory.json" ]; then' in download
-    assert "backup-inventory.json.sha256" in download
+    assert 'if [ -f "${out}/backup-inventory.json" ] \\\n' in download
+    assert '&& [ -f "${out}/backup-inventory.json.sha256" ]; then' in download
+    assert 'rm -f "${out}/backup-inventory.json"' in download
+    assert download.index("sha256sum -c") < download.index(
+        'rm -f "${out}/backup-inventory.json"'
+    )
     assert download.count("sha256sum -c") == 3
     analyse = next(s for s in steps if s.get("id") == "analyse")
     assert "secrets." not in yaml.safe_dump(analyse)
     run = analyse["run"]
     assert run.index("contabo_stack.py summarize") < run.index("r2_backup_inventory.py")
-    assert run.count("r2_backup_inventory.py evaluate") == 2
-    assert run.count('--now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"') == 2
-    assert run.count("--markdown") == 2
+    assert run.count("r2_backup_inventory.py evaluate") == 3
+    assert run.count('--now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"') == 3
+    assert run.count("--markdown") == 3
     assert run.count("--missing") == 1
+    assert run.count("--unreadable") == 1
+    assert 'if [ ! -f "${out}/backup-inventory.md" ]; then' in run
+    assert run.index("--unreadable") < run.index("elif grep -q '^durable'")
     assert "--fail-on-alert" not in run
     assert "grep -q '^durable'" in run
-    assert run.count("|| true") == 2
+    assert run.count("|| true") == 3
     assert 'cat "${out}/backup-inventory.md" >> "${out}/summary/summary.md"' in run
     assert run.rstrip().endswith('exit "${status}"')
     assert run.index('summary.md"') < run.index('exit "${status}"')

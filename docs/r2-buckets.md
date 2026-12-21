@@ -109,7 +109,9 @@ Sources, per layout (`main` or `rehearsal`):
 
 Expectation rule: etcd is expected when a node of the stack has a `reinstall`
 entry in `pulumi/clusters/Pulumi.<layout>.yaml`. A missing bucket or an empty
-source is an alert only when the source is expected.
+source is an alert only when the source is expected. pg is expected only when
+`backup/<stanza>/backup.info` exists; an absent bucket or a bucket without
+`backup.info` is `pending`.
 
 Thresholds (inclusive at the boundary):
 
@@ -144,6 +146,9 @@ Limits:
 - WAL freshness needs `archive_timeout` of 5 minutes or less. S2.5 must set it.
 - The pg directory walk is tested against fixtures only until S2.5 creates a
   real pgBackRest repository.
+- `pg-base` and `pg-wal` judge the newest object across all stanzas of the
+  bucket. A per-stanza rule is left to issue 803 for a bucket with several
+  stanzas.
 - Contabo snapshots are never backups. They do not count here.
 
 ## Approval gate notes
@@ -181,5 +186,5 @@ These buckets and their locks move to a follow-up issue: `backups-pg`,
 (Age 30 days lock), `pulumi-state-backup` and `key-escrow` (Indefinite lock).
 The guard already refuses destructive operations on locks and lifecycles, and
 a lock update, so the follow-up can add them safely. Issue 796 tracks the
-buckets and locks. Issue 803 tracks the pg tokens and the live proof of the
-token scope (AC2) once the pg buckets exist.
+buckets and locks. Issue 803 tracks the pg tokens and the live proof of AC2
+(missing base backup alert) once the pg buckets exist.

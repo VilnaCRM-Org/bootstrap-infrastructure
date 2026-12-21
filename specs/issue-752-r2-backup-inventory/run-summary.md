@@ -33,3 +33,9 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
 | --- | --- | --- |
 | 692d82e | 50707511720 | etcd `error: bad response` (parser too strict); pg `pending (bucket absent)`; `r2-lifecycle-backups-etcd-rehearsal` `same` |
 | 187e976 | 50714223446 | listing works: `rehearsal/` holds 0 objects, `EtcdSnapshotMissing` fires; rehearsal-1 was reinstalled 00:20–00:50 UTC and its first scheduled snapshot is due 06:00 UTC |
+
+## Final gate (after CI green)
+
+| Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed |
+| --- | --- | --- | --- | --- |
+| 1 | 4148550 (CI 52/52 green) | FAIL: F1 missing source evaluates green, F2 AC label in docs, F3 block dropped when evaluate fails; nits N1-N3 | FAIL: 2 important (missing source green; any 404 = absent), 4 nits (mentions/autolinks, null last_modified, sha-less inventory aborts preview-check, AC label) | all, in the next commit |
