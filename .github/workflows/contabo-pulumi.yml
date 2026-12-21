@@ -238,6 +238,19 @@ jobs:
             --input "${out}/preview.raw.json" --output "${out}/preview.redacted.json"
           sha256sum "${out}/preview.redacted.json" | cut -d ' ' -f1 \
             > "${out}/preview.redacted.json.sha256"
+          # Read-only R2 backup inventory (issue 752): metadata listings only.
+          # Its status is reported and never changes the result of this step.
+          inventory_status=0
+          if [ -n "${R2_ACCOUNT_ID}" ]; then
+            .venv/bin/python scripts/r2_backup_inventory.py fetch \
+              --stack "${STACK}" --account-id "${R2_ACCOUNT_ID}" \
+              --output "${out}/backup-inventory.json" || inventory_status=$?
+            if [ -f "${out}/backup-inventory.json" ]; then
+              sha256sum "${out}/backup-inventory.json" | cut -d ' ' -f1 \
+                > "${out}/backup-inventory.json.sha256"
+            fi
+            echo "backup inventory fetch finished with status ${inventory_status}"
+          fi
           status=0
           .venv/bin/python scripts/contabo_stack.py check \
             --root . --stack "${STACK}" --operation "${ACTION}" \
@@ -296,6 +309,8 @@ jobs:
             ${{ runner.temp }}/contabo/backend.txt
             ${{ runner.temp }}/contabo/reinstall-plan.json
             ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
+            ${{ runner.temp }}/contabo/backup-inventory.json
+            ${{ runner.temp }}/contabo/backup-inventory.json.sha256
             ${{ runner.temp }}/contabo/done-reports.json
             ${{ runner.temp }}/contabo/done-reports.json.sha256
           if-no-files-found: ignore
@@ -362,6 +377,17 @@ jobs:
             echo "reinstall_plan_sha256=$(cat "${out}/reinstall-plan.json.sha256")" \
               >> "${GITHUB_OUTPUT}"
           fi
+          # The backup inventory is read-only metadata and is optional.
+          if [ -f "${out}/backup-inventory.json" ] \
+            && [ -f "${out}/backup-inventory.json.sha256" ]; then
+            sha256sum -c <(printf '%s  %s\n' \
+              "$(cat "${out}/backup-inventory.json.sha256")" \
+              "${out}/backup-inventory.json")
+          else
+            # No digest means no trust: drop the JSON so the summary reports
+            # the inventory as missing instead of aborting the job.
+            rm -f "${out}/backup-inventory.json"
+          fi
           # The projected done reports exist only next to the plan.
           if [ -f "${out}/done-reports.json" ]; then
             sha256sum -c <(printf '%s  %s\n' \
@@ -395,6 +421,33 @@ jobs:
             --environment "${TARGET_ENVIRONMENT}" --action "${ACTION}" \
             --stack "${STACK}" --head-sha "${HEAD_SHA}" \
             --backend "$(cat "${out}/backend.txt")" "${plan_args[@]}"
+          # Backup inventory block (issue 752). It only reports; the job
+          # result still comes from the preview guard above.
+          if [ -f "${out}/backup-inventory.json" ]; then
+            .venv/bin/python scripts/r2_backup_inventory.py evaluate \
+              --inventory "${out}/backup-inventory.json" --root . \
+              --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --output "${out}/backup-inventory.eval.json" \
+              --markdown "${out}/backup-inventory.md" || true
+            # A failed evaluation leaves no block: render an error block instead.
+            if [ ! -f "${out}/backup-inventory.md" ]; then
+              .venv/bin/python scripts/r2_backup_inventory.py evaluate \
+                --inventory "${out}/backup-inventory.json" --root . \
+                --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --output "${out}/backup-inventory.eval.json" \
+                --markdown "${out}/backup-inventory.md" --unreadable || true
+            fi
+          elif grep -q '^durable' "${out}/backend.txt"; then
+            .venv/bin/python scripts/r2_backup_inventory.py evaluate \
+              --inventory "${out}/backup-inventory.json" --root . \
+              --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --output "${out}/backup-inventory.eval.json" \
+              --markdown "${out}/backup-inventory.md" --missing || true
+          fi
+          if [ -f "${out}/backup-inventory.md" ]; then
+            printf '\n' >> "${out}/summary/summary.md"
+            cat "${out}/backup-inventory.md" >> "${out}/summary/summary.md"
+          fi
           exit "${status}"
       - name: Upload the redacted summary only
         if: always()
