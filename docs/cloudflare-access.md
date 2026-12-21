@@ -27,7 +27,7 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `zeroTrust` state | Declared |
 | --- | --- |
 | `enabled: false` (committed default) | nothing |
-| `enabled: true`, `zoneId` or `accessIdentityProviderId` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
+| `enabled: true`, `zoneId`, `accessIdentityProviderId` or `accessGithubTeam` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
 | `enabled: true`, everything set | tunnels, configs, the `<stack>-admins` Access policy, one Access application per admin hostname, and one proxied CNAME per hostname |
 
 - The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
@@ -94,11 +94,22 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
     must be the real id of the paired expected resource, or the unknown
-    placeholder only while that resource is created in the same preview and
-    the step's `propertyDependencies` (else `dependencies`) name it;
+    placeholder only on a create while that resource is created in the same
+    preview and the step's `propertyDependencies` (else `dependencies`) name
+    it. A placeholder proves only that the value depends on the target, not
+    that the applied value is the target's id: a crafted computed value such
+    as `tunnel.id.apply(lambda _: "<other id>")` is caught by review of the
+    program diff on first-enable and add-node applies, and by the next
+    preview, which compares the `same` step with its literal ids. A unit test
+    pins the three reference fields of `pulumi/clusters/_zero_trust.py` to the
+    direct `.id` of the stack's own tunnel or policy (no `apply`, literal or
+    other transform); that is review-time protection (changing it is a visible
+    CODEOWNERS-reviewed diff), not a runtime boundary;
   - CI checks the redacted preview, so redaction keeps a secret- or
     token-named key with the value `[redacted]` rather than dropping it.
-  `same` steps are not compared. R2 steps are limited to the stack's own
+  `same` steps are compared like the rest (inputs from the new state, else
+  the old state; none is refused) with literal ids, so an out-of-band change
+  shows in the next preview. R2 steps are limited to the stack's own
   bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
   refused.
 - The token lives only in the `contabo-test` environment secret, read only by

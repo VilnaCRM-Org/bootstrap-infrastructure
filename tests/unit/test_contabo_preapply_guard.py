@@ -2541,7 +2541,8 @@ def _has(findings: list[str], needle: str) -> bool:
 
 
 @pytest.mark.parametrize(
-    ("op", "existing"), [("create", False), ("update", True), ("import", True)]
+    ("op", "existing"),
+    [("create", False), ("update", True), ("import", True), ("same", True)],
 )
 def test_zero_trust_good_steps_pass(op: str, existing: bool) -> None:
     for step in _good_zt_steps(existing):
@@ -2568,9 +2569,59 @@ def test_zero_trust_snake_case_nested_keys_are_accepted() -> None:
     assert _zt_findings(step) == []
 
 
-@pytest.mark.parametrize("op", ["same", "delete", "replace"])
-def test_zero_trust_skips_same_and_destructive_content(op: str) -> None:
-    step = _zt_policy(op, name="test-admins")
+@pytest.mark.parametrize("op", ["delete", "replace"])
+def test_zero_trust_skips_destructive_content(op: str) -> None:
+    """Destructive steps are refused by ``check_preview``, not compared here."""
+    assert _zt_findings(_zt_policy(op, name="test-admins")) == []
+
+
+def _same(step: Any) -> Any:
+    step["op"] = "same"
+    return step
+
+
+def test_zero_trust_same_steps_are_compared_exactly() -> None:
+    assert _has(_zt_findings(_same(_zt_policy(name="test-admins"))), "name")
+    bypass = _same(_zt_policy(decision="bypass", includes=[{"everyone": {}}]))
+    assert _has(_zt_findings(bypass), "decision")
+    assert _has(_zt_findings(_same(_zt_tunnel(tunnelSecret="x"))), "unexpected")
+
+
+def test_zero_trust_same_references_must_be_literal_ids() -> None:
+    placeholder = _same(_zt_app())
+    assert _zt_findings(placeholder, existing=True)
+    assert _has(_zt_findings(_same(_zt_app()), existing=True), "policies")
+    good = _same(_zt_app(policies=[{"id": "policy-id", "precedence": 1}]))
+    assert _zt_findings(good, existing=True) == []
+    foreign = _same(_zt_app(policies=[{"id": "foreign", "precedence": 1}]))
+    assert _has(_zt_findings(foreign, existing=True), "policies")
+    dns = _same(_zt_dns(content="other-id.cfargotunnel.com"))
+    assert _has(_zt_findings(dns, existing=True), "content")
+    config = _same(_zt_tunnel_config())
+    assert _has(_zt_findings(config, existing=True), "tunnelId")
+
+
+def test_zero_trust_same_inputs_fall_back_to_old_state_or_are_refused() -> None:
+    step = _same(_zt_policy())
+    step["oldState"] = {"inputs": step["newState"].pop("inputs")}
+    assert _zt_findings(step) == []
+    del step["oldState"]
+    assert _has(_zt_findings(step), "records no inputs")
+    step["newState"]["inputs"] = "x"
+    assert _has(_zt_findings(step), "records no inputs")
+
+
+def test_zero_trust_create_placeholder_proves_only_a_dependency() -> None:
+    """A placeholder on create is accepted when the dependency info names the target.
+
+    The preview cannot show what a computed value will resolve to, so a program
+    value such as ``tunnel.id.apply(lambda _: "<other id>")`` prints the same
+    placeholder and the same dependency. The guard accepts this by design; the
+    program diff review (first enable, add node) and the next preview, where the
+    ``same`` step carries the literal id, are the controls that catch it.
+    """
+    step = _zt_tunnel_config()
+    step["newState"]["dependencies"].append("urn:pulumi:main::other::x::y")
     assert _zt_findings(step) == []
 
 

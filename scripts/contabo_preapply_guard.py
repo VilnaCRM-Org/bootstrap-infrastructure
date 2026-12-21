@@ -1808,12 +1808,18 @@ def _key_collisions(value: object) -> list[str]:
     return found
 
 
-def _zt_inputs(state: Mapping[str, Any]) -> Any:
-    """Return the raw inputs without the top-level bridge metadata keys."""
-    inputs = state.get("inputs")
-    if not isinstance(inputs, Mapping):
-        return {}
-    return {key: item for key, item in inputs.items() if key not in ZT_METADATA_KEYS}
+def _zt_inputs(step: Mapping[str, Any]) -> Any:
+    """Return the raw inputs without the top-level bridge metadata keys.
+
+    The new state's inputs are used, else the old state's (a ``same`` step may
+    only record them there); None when neither carries inputs.
+    """
+    for key in ("newState", "oldState"):
+        state = step.get(key)
+        inputs = state.get("inputs") if isinstance(state, Mapping) else None
+        if isinstance(inputs, Mapping):
+            return {k: v for k, v in inputs.items() if k not in ZT_METADATA_KEYS}
+    return None
 
 
 def _zt_mismatch(path: str, actual: object, expected: object) -> str:
@@ -1943,10 +1949,12 @@ def _zt_content_findings(
     expected: _Expected,
     index: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> list[str]:
-    """Compare a create/update/import step exactly with its expected inputs."""
+    """Compare a create, update, import or same step exactly with its inputs."""
     urn = step_urn(step)
     state = step_state(step)
-    raw = _zt_inputs(state)
+    raw = _zt_inputs(step)
+    if raw is None:
+        return [f"{urn} records no inputs; it cannot be compared and is refused"]
     findings = [
         f"{urn} inputs have colliding keys {name!r}" for name in _key_collisions(raw)
     ]
@@ -2023,7 +2031,7 @@ def _zt_step_findings(
         findings.append(
             f"{step_urn(step)} {ZT_NOT_DECLARED.format(stack=config.stack)}"
         )
-    elif op in ("create", "update", "import"):
+    elif op in ZT_STEP_OPS:
         findings.extend(_zt_content_findings(step, expected[key], index))
     return findings
 
@@ -2039,12 +2047,19 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     canonical normalisation (camelCase keys, nulls dropped, top-level
     ``__defaults``/``__meta`` dropped); an extra, missing or colliding key is a
     finding, so an inline rule, destination, origin request or secret cannot
-    pass. ``same`` steps are not compared but count as duplicates and as
-    reference targets. The three reference slots (tunnel id of a config, policy
-    id of an application, tunnel id in DNS content) must be the real id of the
-    paired expected resource, or the unknown placeholder only while that
+    pass. ``same`` steps are compared like the rest (inputs from the new state,
+    else the old state; none is refused), which catches an earlier out-of-band
+    change or bad apply on the next preview; their references must be literal
+    ids. The three reference slots (tunnel id of a config, policy id of an
+    application, tunnel id in DNS content) must be the real id of the paired
+    expected resource, or the unknown placeholder only on a create while that
     resource is created in the same preview and the step's dependency info
-    names it. Destructive steps are refused by ``check_preview``.
+    names it. Limit: a placeholder on create proves only that the value depends
+    on the target, not that the applied value is the target's id; a crafted
+    computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
+    review of the program diff on first-enable and add-node applies, and by the
+    next preview, which compares the ``same`` step with literal ids.
+    Destructive steps are refused by ``check_preview``.
     """
     expected = zero_trust_expected(config)
     steps = [

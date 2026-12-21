@@ -7,6 +7,7 @@ every declared resource. No provider, network or credential is involved.
 
 from __future__ import annotations
 
+import ast
 import json
 import runpy
 import sys
@@ -259,6 +260,8 @@ def test_everything_is_protected_and_has_no_secret_or_replace_order(
     [
         {"zoneId": "REPLACE_WITH_ZONE_ID"},
         {"accessIdentityProviderId": "REPLACE_WITH_IDP_ID"},
+        {"accessGithubTeam": "REPLACE_WITH_TEAM"},
+        {"accessGithubTeam": None},
         {"zoneId": None},
     ],
 )
@@ -446,6 +449,10 @@ def _declared(rec: Recorder, guard: Any) -> dict[tuple[str, str], dict[str, Any]
         ),
         (_settings(**{**REAL_SETTINGS, "zoneId": "REPLACE_WITH_ZONE_ID"}), None),
         (
+            _settings(**{**REAL_SETTINGS, "accessGithubTeam": "REPLACE_WITH_TEAM"}),
+            None,
+        ),
+        (
             _settings(
                 **{**REAL_SETTINGS, "accessIdentityProviderId": "REPLACE_WITH_I"}
             ),
@@ -497,12 +504,12 @@ def _depend(
     return info
 
 
-@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("mode", ["create", "existing", "all-same"])
 @pytest.mark.parametrize(
     ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
 )
 def test_declared_resources_pass_the_zero_trust_content_check(
-    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str, existing: bool
+    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str, mode: str
 ) -> None:
     """The program's inputs and dependencies satisfy ``check_zero_trust``."""
     guard = _guard(monkeypatch)
@@ -519,14 +526,19 @@ def test_declared_resources_pass_the_zero_trust_content_check(
             inputs = _camel_inputs(kwargs)
             state: dict[str, Any] = {"type": token, "inputs": inputs}
             op = "create"
-            if existing:
+            if mode == "all-same":
+                # A later preview: every resource is unchanged and carries the
+                # literal ids the program's references resolve to.
+                op = "same"
+                state["id"] = f"{name}-id"
+            elif mode == "existing":
                 # Tunnels and the policy already exist (their ids are the fake
                 # ids the program's references resolve to); the rest updates.
                 op = "update"
                 if kind in ("ZeroTrustTunnelCloudflared", "ZeroTrustAccessPolicy"):
                     op = "same"
                     state["id"] = f"{name}-id"
-            else:
+            if mode == "create":
                 if _slot_value(kind, inputs) is not None:
                     _set_slot(kind, inputs, guard.UNKNOWN_PLACEHOLDER)
                 state.update(_depend(rec, guard, kind, kwargs, urn_of))
@@ -534,3 +546,212 @@ def test_declared_resources_pass_the_zero_trust_content_check(
     assert len(steps) == 3 + 3 + 1 + 2 + 2
     result = guard.check_zero_trust({"steps": steps}, config)
     assert result.ok, result.findings
+
+
+# ----------------------------------------------- reference sites (review-time pin)
+
+ZERO_TRUST_SOURCE = CLUSTERS_DIR / "_zero_trust.py"
+KIND_TUNNEL = "ZeroTrustTunnelCloudflared"
+KIND_POLICY = "ZeroTrustAccessPolicy"
+EXPECTED_SITES = {
+    "ZeroTrustTunnelCloudflaredConfig": 1,
+    "ZeroTrustAccessApplication": 1,
+    "DnsRecord": 1,
+}
+
+
+def _constructor_kind(node: ast.AST) -> str | None:
+    """Return ``X`` for a ``cloudflare.X(...)`` call, else None."""
+    func = node.func if isinstance(node, ast.Call) else None
+    if (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "cloudflare"
+    ):
+        return func.attr
+    return None
+
+
+def _is_id_of(node: ast.AST, var: str) -> bool:
+    """Return True for exactly ``<var>.id``."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr == "id"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == var
+    )
+
+
+def _is_const(node: ast.AST, value: object) -> bool:
+    return isinstance(node, ast.Constant) and node.value == value
+
+
+def _keyword(call: ast.Call, name: str) -> ast.AST | None:
+    return next((kw.value for kw in call.keywords if kw.arg == name), None)
+
+
+def _is_domain_format(node: ast.AST | None, var: str) -> bool:
+    """Return True for exactly the ``Output.format`` of the tunnel id and domain."""
+    if not (isinstance(node, ast.Call) and len(node.args) == 2 and not node.keywords):
+        return False
+    func, template, ref = node.func, node.args[0], node.args[1]
+    return (
+        ast.unparse(func) == "pulumi.Output.format"
+        and isinstance(template, ast.BinOp)
+        and isinstance(template.op, ast.Add)
+        and _is_const(template.left, "{0}.")
+        and isinstance(template.right, ast.Name)
+        and template.right.id == "TUNNEL_DOMAIN"
+        and _is_id_of(ref, var)
+    )
+
+
+def _is_policy_entry(node: ast.AST | None, var: str) -> bool:
+    """Return True for exactly ``[{"id": <var>.id, "precedence": 1}]``."""
+    if not (isinstance(node, ast.List) and len(node.elts) == 1):
+        return False
+    entry = node.elts[0]
+    return (
+        isinstance(entry, ast.Dict)
+        and len(entry.keys) == 2
+        and _is_const(entry.keys[0], "id")
+        and _is_const(entry.keys[1], "precedence")
+        and _is_id_of(entry.values[0], var)
+        and _is_const(entry.values[1], 1)
+    )
+
+
+def _site_problems(call: ast.Call, kind: str, tunnel: str, policy: str) -> list[str]:
+    """Return the problems of one reference site, by the constructor kind."""
+    if kind == "ZeroTrustTunnelCloudflaredConfig":
+        ok = _is_id_of(_keyword(call, "tunnel_id"), tunnel)
+    elif kind == "ZeroTrustAccessApplication":
+        ok = _is_policy_entry(_keyword(call, "policies"), policy)
+    else:
+        ok = _is_domain_format(_keyword(call, "content"), tunnel)
+    return [] if ok else [f"{kind} reference is not the pinned direct output"]
+
+
+def _function_vars(function: ast.FunctionDef) -> tuple[str, str]:
+    """Return the tunnel and policy names a function may reference.
+
+    Each is a variable bound to the constructor result in the same function or
+    a parameter named ``tunnel``/``policy`` (checked at its call site).
+    """
+    bound = {KIND_TUNNEL: "", KIND_POLICY: ""}
+    for node in ast.walk(function):
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            kind = _constructor_kind(node.value)
+            if kind in bound:
+                bound[kind] = node.targets[0].id
+    params = {arg.arg for arg in function.args.args}
+    tunnel = bound[KIND_TUNNEL] or ("tunnel" if "tunnel" in params else "")
+    policy = bound[KIND_POLICY] or ("policy" if "policy" in params else "")
+    return tunnel, policy
+
+
+def _declare_problems(tree: ast.Module) -> list[str]:
+    """Pin how ``declare`` feeds the tunnel and policy to the access helper."""
+    source = ast.unparse(tree)
+    needed = (
+        "policy = _access(stack, account_id, settings, provider)",
+        "hosts[node] = _tunnel(",
+        "for node, tunnel in hosts.items():",
+        "_admin_hostname(node, tunnel, policy, account_id, settings, provider)",
+        "return tunnel",
+    )
+    problems = [f"missing {text!r}" for text in needed if text not in source]
+    constants = [n for n in tree.body if isinstance(n, ast.Assign)]
+    domain = [n for n in constants if ast.unparse(n.targets[0]) == "TUNNEL_DOMAIN"]
+    if not domain or not _is_const(domain[0].value, "cfargotunnel.com"):
+        problems.append("TUNNEL_DOMAIN is not the literal cfargotunnel.com")
+    return problems
+
+
+def reference_site_problems(source: str) -> list[str]:
+    """Check every cross-resource reference of the program source.
+
+    Config ``tunnel_id``, application ``policies[0].id`` and DNS ``content``
+    must be the direct ``.id`` of a tunnel or policy of the same function (no
+    ``.apply``, literal, f-string or other call), and the number of sites must
+    not change. This is review-time protection: changing it is a visible diff.
+    """
+    tree = ast.parse(source)
+    problems = _declare_problems(tree)
+    if any(isinstance(n, ast.Lambda) for n in ast.walk(tree)):
+        problems.append("a lambda is not allowed")
+    if any(
+        isinstance(n, ast.Attribute) and n.attr.startswith("apply")
+        for n in ast.walk(tree)
+    ):
+        problems.append("an apply transform is not allowed")
+    sites = dict.fromkeys(EXPECTED_SITES, 0)
+    for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        tunnel, policy = _function_vars(function)
+        for call in (n for n in ast.walk(function) if isinstance(n, ast.Call)):
+            kind = _constructor_kind(call)
+            if kind in sites:
+                sites[kind] += 1
+                problems.extend(_site_problems(call, kind, tunnel, policy))
+    if sites != EXPECTED_SITES:
+        problems.append(f"reference sites are {sites}; expected {EXPECTED_SITES}")
+    return problems
+
+
+def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
+    """Pin the exact shape of every reference the guard's placeholder trusts.
+
+    The guard accepts the unknown placeholder on create when the dependency
+    info names the target, which cannot prove the applied value. This test is
+    that review-time protection: a program change must edit this test, which is
+    a visible CODEOWNERS-reviewed diff. It is not a runtime boundary.
+    """
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    assert reference_site_problems(source) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("tunnel_id=tunnel.id,", 'tunnel_id=tunnel.id.apply(lambda _: "x"),'),
+        ("tunnel_id=tunnel.id,", 'tunnel_id="0f0f0f0f-0000-0000-0000-000000000000",'),
+        ("tunnel_id=tunnel.id,", 'tunnel_id=f"{tunnel.id}",'),
+        ("tunnel_id=tunnel.id,", "tunnel_id=str(tunnel.id),"),
+        ("tunnel_id=tunnel.id,", "tunnel_id=other.id,"),
+        ('"id": policy.id,', '"id": "0f0f0f0f-0000-0000-0000-000000000000",'),
+        ('"id": policy.id,', '"id": policy.id.apply(lambda _: "x"),'),
+        ('"id": policy.id,', '"id": other.id,'),
+        ('"id": policy.id, "precedence": 1', '"id": policy.id, "precedence": 2'),
+        (
+            'policies=[{"id": policy.id',
+            'policies=[{"id": "x", "decision": "bypass"}, {"id": policy.id',
+        ),
+        ('"{0}." + TUNNEL_DOMAIN, tunnel.id', '"{0}." + TUNNEL_DOMAIN, other.id'),
+        (
+            '"{0}." + TUNNEL_DOMAIN, tunnel.id',
+            '"{0}." + TUNNEL_DOMAIN, tunnel.id.apply(lambda _: "x")',
+        ),
+        ('"{0}." + TUNNEL_DOMAIN', '"x.example.com"'),
+        ('TUNNEL_DOMAIN = "cfargotunnel.com"', 'TUNNEL_DOMAIN = "example.com"'),
+        ("policy = _access(", "policy = _other("),
+        (
+            "_admin_hostname(node, tunnel, policy,",
+            "_admin_hostname(node, tunnel, tunnel,",
+        ),
+    ],
+)
+def test_program_reference_site_mutations_are_refused(old: str, new: str) -> None:
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    assert old in source
+    assert reference_site_problems(source.replace(old, new, 1))
+
+
+def test_program_reference_site_count_change_is_refused() -> None:
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    extra = (
+        "\n\ndef _extra(tunnel: Any, account_id: str) -> None:\n"
+        "    cloudflare.ZeroTrustTunnelCloudflaredConfig(\n"
+        '        "x", account_id=account_id, tunnel_id=tunnel.id, config={}\n'
+        "    )\n"
+    )
+    assert any("expected" in p for p in reference_site_problems(source + extra))
