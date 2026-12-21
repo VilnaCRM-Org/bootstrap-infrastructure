@@ -4,7 +4,11 @@ on:
   push:
     branches:
       - main
+  # Issue #257: on a draft PR the required Local Battery job only runs a stub step that
+  # fails at once, so the check can never pass before the real suite ran.
+  # `ready_for_review` runs the real suite on the same head SHA.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -20,6 +24,7 @@ permissions:
 jobs:
   changes:
     name: Detect changes
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -55,6 +60,12 @@ jobs:
       PULUMI_SKIP_UPDATE_CHECK: "true"
       PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
     steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Local Battery runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false

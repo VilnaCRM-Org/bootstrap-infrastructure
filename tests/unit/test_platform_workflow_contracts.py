@@ -205,7 +205,9 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     triggers = workflow[True]
     assert set(triggers) == {"pull_request", "push"}
     assert triggers["push"] == {"branches": ["main"]}
-    assert triggers["pull_request"] is None
+    assert triggers["pull_request"] == {
+        "types": ["opened", "synchronize", "reopened", "ready_for_review"]
+    }
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert workflow["concurrency"] == load_workflow()["concurrency"]
@@ -232,6 +234,11 @@ def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
 def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     job = load_platform_ci()["jobs"]["cluster"]
     assert "permissions" not in job
+    assert job["if"] == (
+        "${{ !cancelled() && !github.event.pull_request.draft"
+        " && (needs.changes.result != 'success'"
+        " || needs.changes.outputs.platform == 'true') }}"
+    )
     assert job["timeout-minutes"] == 25
     matrix = {"cluster": ["k3d", "kind"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}

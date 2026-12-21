@@ -7,6 +7,9 @@ name: Edge Spike (k3d)
 
 on:
   pull_request:
+    # Issue #257: draft PRs skip this informational job (not a required
+    # check; drafts cannot merge). `ready_for_review` runs it on the same head SHA.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tests/k3d/edge-spike/**
       - scripts/k8s_edge_spike.py
@@ -30,6 +33,7 @@ permissions:
 jobs:
   k8s_edge_spike:
     name: Edge Spike
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

@@ -4,7 +4,12 @@ on:
   push:
     branches:
       - main
+  # Issue #257: draft PRs skip the heavy Argo CD e2e (k3d, kind) jobs. A job
+  # skipped by `if` reports "skipped", which satisfies required checks; drafts
+  # cannot merge. `ready_for_review` runs them on the same head SHA. Detect
+  # changes and Platform tree checks still run on every push.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -67,7 +72,7 @@ jobs:
 
   cluster:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
     name: Argo CD e2e (${{ matrix.cluster }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
