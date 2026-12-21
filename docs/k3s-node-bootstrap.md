@@ -155,7 +155,9 @@ Do the production step only after the matching test-stack step is verified.
   the reviewed preview makes `up` refuse with "the reinstall plan changed";
   run the preview again. `reinstall-run` also refuses with "the live plan
   differs from the approved plan (stale input)" if the verified set changes
-  after the approval; it fails closed and nothing is wiped. A first-boot rerun
+  after the approval; it fails closed and nothing is wiped. The plan's
+  `joinNodes` list (the ledger's join-role nodes) is hashed the same way and
+  changes only with a ledger write. A first-boot rerun
   that flips a report from failed to ok also changes the verified set, so
   re-preview before `up`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
@@ -171,7 +173,7 @@ Do the production step only after the matching test-stack step is verified.
   node with role `join`, the block shows `applications n/a (join)` instead of
   `missing`. The role comes from the plan's `joinNodes` (ledger roles), never
   from the node-written report; an init node without applications still shows
-  `missing`. The 7-day preview artifact
+  `missing`, and a malformed applications value shows `invalid/invalid`. The 7-day preview artifact
   holds only an allowlisted projection of the reports (`done-reports.json`,
   written by `contabo_stack.py project-reports`) with its
   `done-reports.json.sha256`, which `preview-check` verifies like the

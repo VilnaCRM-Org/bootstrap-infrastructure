@@ -2064,38 +2064,57 @@ def test_check_names_in_one_run_are_unique(tmp_path: Path) -> None:
     assert {"firewall", "firewall-config"} <= set(names)
 
 
+def _report_line_of(text: str, node: str) -> str:
+    """Return the one first-boot report line of a node."""
+    (line,) = [row for row in text.splitlines() if row.startswith(f"- {node} ")]
+    return line
+
+
 def test_summarize_shows_join_node_applications_as_not_applicable() -> None:
     """A ledger join node without applications reads n/a; an init node stays missing."""
-    join_report = {**OK_REPORT, "applications": {}}
     reports = stack.project_reports(
-        {"main-1": {**OK_REPORT, "applications": {}}, "main-2": join_report}
+        {
+            "main-1": {**OK_REPORT, "applications": {}},
+            "main-2": {**OK_REPORT, "applications": {}},
+            "main-3": {**OK_REPORT, "applications": "nope"},
+        }
     )
-    plan = {"verified": ["main-1", "main-2"], "joinNodes": ["main-2", "bad name!", 3]}
+    plan = {
+        "verified": ["main-1", "main-2"],
+        "joinNodes": ["main-2", "main-3", "bad name!", 3],
+    }
     text = stack.summarize(
         GOOD_PREVIEW, [], HEADER, wipe_plan=plan, done_reports=reports
     )
-    assert "main-2 generation 1: result ok" in text
-    assert "applications n/a (join)" in text
-    assert "applications root missing, argocd missing" in text
+    assert _report_line_of(text, "main-2").endswith(
+        ": result ok, k3s v1.34.13+k3s1, sealing 9129…3084, applications n/a (join)"
+    )
+    assert _report_line_of(text, "main-1").endswith(
+        "applications root missing, argocd missing"
+    )
+    # A malformed applications value is invalid, never n/a, even on a join node.
+    assert _report_line_of(text, "main-3").endswith(
+        "applications root invalid/invalid, argocd invalid/invalid"
+    )
     # A join node that does report applications shows them as reported.
     synced = stack.project_reports({"main-2": OK_REPORT})
     shown = stack.summarize(
         GOOD_PREVIEW, [], HEADER, wipe_plan=plan, done_reports=synced
     )
-    assert "root Synced/Healthy, argocd Synced/Healthy" in shown
-    assert "n/a (join)" not in shown
+    assert _report_line_of(shown, "main-2").endswith(
+        "root Synced/Healthy, argocd Synced/Healthy"
+    )
     # No role list, or a malformed one, never marks a node as join.
     for other in (None, {"joinNodes": "main-2"}, {"pending": []}):
         assert "n/a (join)" not in stack.summarize(
             GOOD_PREVIEW, [], HEADER, wipe_plan=other, done_reports=reports
         )
-    # A raw report with no applications key, or a non-mapping, is handled too.
-    raw = {"main-2": {**OK_REPORT, "applications": None}, "main-3": {**OK_REPORT}}
-    raw["main-3"]["applications"] = "nope"
-    both = {"joinNodes": ["main-2", "main-3"]}
-    out = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=both, done_reports=raw)
-    assert "main-2 generation 1: result ok" in out and "n/a (join)" in out
-    assert "applications root missing, argocd missing" in out
+    # A raw report with applications null still reads n/a on a join node.
+    raw = {"main-2": {**OK_REPORT, "applications": None}}
+    out = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, wipe_plan={"joinNodes": ["main-2"]}, done_reports=raw
+    )
+    assert _report_line_of(out, "main-2").endswith("applications n/a (join)")
 
 
 def test_summarize_renders_verified_nodes_from_the_plan() -> None:
@@ -2157,7 +2176,10 @@ def test_project_reports_keeps_only_allowlisted_validated_keys() -> None:
     assert out["main-4"]["failedCheck"] == "ok-check"
     assert out["main-4"]["k3sVersion"] is None
     assert out["main-5"]["generation"] == "invalid"
-    assert out["main-5"]["applications"] == {"root": None, "argocd": None}
+    invalid = {"sync": "invalid", "health": "invalid"}
+    assert out["main-5"]["applications"] == {"root": invalid, "argocd": invalid}
+    absent = stack.project_reports({"n": {**OK_REPORT, "applications": None}})
+    assert absent["n"]["applications"] == {"root": None, "argocd": None}
     long_value = {"n": {**OK_REPORT, "k3sVersion": "v1.34.13+k3s1" + "1" * 90}}
     assert stack.project_reports(long_value)["n"]["k3sVersion"] == "invalid"
     assert stack.project_reports(["x"]) is None

@@ -1150,7 +1150,16 @@ def _public_report(report: object, hidden: tuple[str, ...]) -> object:
     if report is None or not isinstance(report, Mapping):
         return None if report is None else "unreadable"
     applications = report.get("applications")
-    states = applications if isinstance(applications, Mapping) else {}
+    # A non-mapping applications value is malformed: show each application as
+    # invalid rather than absent, so it never reads as "no applications".
+    malformed = {name: "malformed" for name in REPORT_APPLICATIONS}
+    states = (
+        applications
+        if isinstance(applications, Mapping)
+        else {}
+        if applications is None
+        else malformed
+    )
     result = report.get("result")
     failed = report.get("failedCheck")
     return {
