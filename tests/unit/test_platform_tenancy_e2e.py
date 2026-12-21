@@ -34,6 +34,11 @@ FIXTURE_TENANTS = FIXTURES / "tenants"
 PSA_LABEL = "pod-security.kubernetes.io/enforce"
 
 
+def expected_classes() -> list[Any]:
+    text = (ROOT / pt.PRIORITY_FILE).read_text(encoding="utf-8")
+    return [doc for doc in yaml.safe_load_all(text) if doc]
+
+
 def done(stdout: str = "", code: int = 0, stderr: str = "") -> Any:
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
@@ -80,9 +85,15 @@ class Lab:
         self.source = URL
         self.identity: dict[str, list[str]] = {}
         self.defaults: Any = {
-            "requests": {"cpu": "50m", "memory": "64Mi"},
-            "limits": {"memory": "256Mi"},
+            "requests": {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "64Mi"},
+            "limits": {"memory": "256Mi", "ephemeral-storage": "256Mi"},
         }
+        self.classes: list[Any] | None = None
+        self.argocd_priorities: list[Any] = [1000000, 1000000]
+        self.prod_reads = 0
+        self.prod_replaced = False
+        self.prod_phase = "Running"
+        self.prod_deleting = False
         self.admit_override: dict[str, Any] = {}
         self.garbage = False
         self.partial = False
@@ -149,7 +160,9 @@ class Lab:
             ("get namespaces,networkpolicies", self.live),
             ("get namespace ", self.namespace),
             ("get crd ", self.crd),
-            ("get priorityclass", self.priority),
+            ("get priorityclasses", self.priority),
+            ("--namespace argocd get pods", self.argocd_pods),
+            ("get pod np-t13-prod-ok", self.prod_pod),
             ("get configmaps,", self.escapes),
             ("get pods --all-namespaces", self.pods),
             ("get pod np-t13-ok", self.t13_pod),
@@ -282,9 +295,30 @@ class Lab:
             0, "customresourcedefinition/x\n" if "crd" in self.existing else ""
         )
 
-    def priority(self, joined: str) -> Any:
-        name = joined.split("priorityclass ")[1].split()[0]
-        return reply(0, f"priorityclass/{name}\n" if name in self.existing else "")
+    def priority(self, _joined: str) -> Any:
+        if self.classes is not None:
+            return reply(0, json.dumps({"items": self.classes}))
+        items = [copy.deepcopy(d) for d in expected_classes()]
+        for item in items:
+            item.pop("description")
+            item.pop("globalDefault")
+        return reply(0, json.dumps({"items": items}))
+
+    def argocd_pods(self, _joined: str) -> Any:
+        items = [
+            {"metadata": {"name": f"argocd-{i}"}, "spec": {"priority": value}}
+            for i, value in enumerate(self.argocd_priorities)
+        ]
+        return reply(0, json.dumps({"items": items}))
+
+    def prod_pod(self, _joined: str) -> Any:
+        self.prod_reads += 1
+        replaced = self.prod_replaced and self.prod_reads > 1
+        meta: dict[str, Any] = {"uid": "uid-2" if replaced else "uid-1"}
+        if self.prod_deleting and self.prod_reads > 1:
+            meta["deletionTimestamp"] = "2026-12-21T01:00:00Z"
+        pod = {"metadata": meta, "status": {"phase": self.prod_phase}}
+        return reply(0, json.dumps(pod))
 
     def escapes(self, _joined: str) -> Any:
         items = [
@@ -314,7 +348,10 @@ class Lab:
             "np-t13-priv": "forbidden: violates PodSecurity restricted:latest",
             "np-t13-nodeports": "exceeded quota: tenancy, services.nodeports=1",
             "np-t13-loadbalancers": "exceeded quota: tenancy, services.loadbalancers=1",
-            "np-t13-high": "exceeded quota: deny-prod-priority, requested: pods=1",
+            "np-t13-high": "exceeded quota: deny-other-priority, requested: pods=1",
+            "np-t13-none": "exceeded quota: deny-other-priority, requested: pods=1",
+            "np-t13-plat": "exceeded quota: deny-platform-priority, requested: pods=1",
+            "np-t13-over": "exceeded quota: tenancy, requested: requests.cpu=2",
         }
         if name in rejected:
             return reply(1, "", rejected[name])
@@ -578,7 +615,6 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
         f"delete pods,jobs,services --all-namespaces -l {tpt.RUN_LABEL}={RUN}",
         "delete applications.argoproj.io --namespace argocd fixture-t18",
         "delete namespace tenancy-open edge observability",
-        "delete priorityclass vilna-test vilna-prod",
         "delete crd sealedsecrets.bitnami.com",
     ):
         assert lab.ran(needle) == 1, needle
@@ -700,21 +736,18 @@ def test_kind_prints_the_skip_line_and_runs_no_probes(env: Env, capsys: Any) -> 
 # ---------------------------------------------------------- stand-ins that pre-exist
 
 
-def test_existing_namespaces_crd_and_priority_classes_are_kept(
-    env: Env, capsys: Any
-) -> None:
+def test_existing_namespaces_and_crd_are_kept(env: Env, capsys: Any) -> None:
     env.lab.existing_namespaces = set(tpt.STANDIN_NAMESPACES)
-    env.lab.existing = {"crd", "vilna-test", "vilna-prod"}
+    env.lab.existing = {"crd"}
     assert env.run() == 0
     assert "using the real SealedSecret CRD" in capsys.readouterr().out
     assert env.lab.ran("create namespace") == 0
     assert env.lab.ran("delete namespace tenancy-open") == 0
-    assert env.lab.ran("delete priorityclass") == 0
     assert env.lab.ran("delete crd") == 0
     assert env.lab.ran("condition=Established") == 0
 
 
-def test_fixture_crd_and_priority_classes_are_installed_then_removed(
+def test_fixture_crd_is_installed_then_removed_and_no_class_is_made(
     env: Env, capsys: Any
 ) -> None:
     assert env.run() == 0
@@ -725,12 +758,9 @@ def test_fixture_crd_and_priority_classes_are_installed_then_removed(
         if "kind: CustomResourceDefinition" in (i or "")
     )
     assert yaml.safe_load(crd)["metadata"]["name"] == "sealedsecrets.bitnami.com"
-    created = [
-        json.loads(i)["metadata"]["name"]
-        for c, i in zip(env.lab.calls, env.lab.inputs)
-        if c[-2:] == ["create", "-f"] or "PriorityClass" in (i or "")
-    ]
-    assert created == ["vilna-test", "vilna-prod"]
+    assert not any("PriorityClass" in (i or "") for i in env.lab.inputs)
+    assert env.lab.ran("get priorityclasses") == 1
+    assert env.lab.ran("delete priorityclass") == 0
 
 
 # ------------------------------------------------------------------- network pool
@@ -898,14 +928,29 @@ def test_project_cases_cover_the_planned_rejections() -> None:
             "LoadBalancer service: expected a rejection",
         ),
         (
-            "np-t13-low",
-            reply(1, "", "denied"),
-            "pod with priority vilna-test (positive control) was rejected",
-        ),
-        (
             "np-t13-high",
             reply(0, "created"),
-            "pod with priority vilna-prod: expected a rejection",
+            "test pod with priority vilna-prod: expected a rejection",
+        ),
+        (
+            "np-t13-none",
+            reply(1, "", "exceeded quota: deny-prod-priority"),
+            "unclassed test pod: expected a rejection containing",
+        ),
+        (
+            "np-t13-plat",
+            reply(0, "created"),
+            "prod pod with vilna-platform: expected a rejection",
+        ),
+        (
+            "np-t13-prod-ok",
+            reply(1, "", "denied"),
+            "prod pod without a priority class (positive control) was rejected",
+        ),
+        (
+            "np-t13-over",
+            reply(0, "created"),
+            "over-quota test pod: expected a rejection",
         ),
     ],
 )
@@ -916,6 +961,143 @@ def test_admission_failures(
     assert env.run("kind") == 1
     assert message in capsys.readouterr().err
     assert env.lab.ran("delete pods,jobs") == 1
+
+
+def create_inputs(env: Env) -> dict[str, Any]:
+    found = {}
+    for call, text in zip(env.lab.calls, env.lab.inputs):
+        if "create" in call and text:
+            obj = json.loads(text)
+            found[obj["metadata"]["name"]] = obj
+    return found
+
+
+def test_admission_pairs_each_priority_rejection_with_a_control(env: Env) -> None:
+    assert env.run() == 0
+    made = create_inputs(env)
+    priority = {n: o["spec"].get("priorityClassName") for n, o in made.items()}
+    namespace = {n: o["metadata"]["namespace"] for n, o in made.items()}
+    assert priority["np-t13-ok"] == "vilna-test"
+    assert priority["np-t13-high"] == "vilna-prod"
+    assert "np-t13-none" in priority and priority["np-t13-none"] is None
+    assert priority["np-t13-plat"] == "vilna-platform"
+    assert namespace["np-t13-plat"] == "website" == namespace["np-t13-prod-ok"]
+    assert priority["np-t13-prod-ok"] is None
+    assert namespace["np-t13-over"] == "website-test"
+    cpu = made["np-t13-over"]["spec"]["containers"][0]["resources"]["requests"]["cpu"]
+    assert cpu == "2"
+    over = next(i for i, t in enumerate(env.lab.inputs) if '"np-t13-over"' in (t or ""))
+    assert env.lab.position("get pod np-t13-prod-ok") < over
+    assert env.lab.ran("get pod np-t13-prod-ok") == 2
+    assert env.lab.ran("wait --for=condition=Ready pod np-t13-prod-ok") == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda lab: setattr(lab, "prod_replaced", True),
+        lambda lab: setattr(lab, "prod_phase", "Failed"),
+        lambda lab: setattr(lab, "prod_deleting", True),
+    ],
+)
+def test_prod_control_pod_must_survive_the_over_quota_rejection(
+    env: Env, capsys: Any, change: Any
+) -> None:
+    change(env.lab)
+    assert env.run("kind") == 1
+    assert (
+        "prod control pod was replaced, evicted or stopped" in capsys.readouterr().err
+    )
+
+
+def test_probe_pods_and_jobs_carry_the_test_priority_only_in_tenant_test_ns(
+    env: Env,
+) -> None:
+    assert env.run() == 0
+    made = create_inputs(env)
+    expected = {
+        pod.name: ("vilna-test" if pod.ns.endswith("-test") else None)
+        for pod in tpt.PODS.values()
+        if pod.ns not in tpt.STANDIN_NAMESPACES
+    }
+    assert expected["np-none"] == "vilna-test" and expected["np-prod-a"] is None
+    applied = [
+        item
+        for call, text in zip(env.lab.calls, env.lab.inputs)
+        if "apply" in call and text and '"kind": "List"' in text
+        for item in json.loads(text)["items"]
+    ]
+    classes = {}
+    for item in applied:
+        key = (item["metadata"]["namespace"], item["metadata"]["name"])
+        classes[key] = item["spec"].get("priorityClassName")
+    for pod in tpt.PODS.values():
+        want = "vilna-test" if tpt._tenant_test_namespace(pod.ns) else None
+        assert classes[(pod.ns, pod.name)] == want, pod.ref
+    assert not tpt._tenant_test_namespace("flags-test")
+    assert tpt._tenant_test_namespace("probe-svc-test")
+    assert not tpt._tenant_test_namespace("probe-svc")
+    assert made["np-t13-ok"]["spec"]["priorityClassName"] == "vilna-test"
+    jobs = [
+        item["spec"]["template"]["spec"] for item in applied if item["kind"] == "Job"
+    ]
+    assert jobs and all(j["priorityClassName"] == "vilna-test" for j in jobs)
+
+
+def test_live_priority_classes_must_equal_the_addon_template(
+    env: Env, capsys: Any
+) -> None:
+    live = copy.deepcopy(expected_classes())
+    live.pop(0)
+    env.lab.classes = live
+    assert env.run("kind") == 1
+    assert "vilna-platform is missing" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "needle"),
+    [
+        ("value", 5, "vilna-test.value: 5"),
+        ("preemptionPolicy", "PreemptLowerPriority", "preemptionPolicy"),
+        ("globalDefault", True, "globalDefault: True"),
+    ],
+)
+def test_live_priority_class_fields_are_compared(
+    env: Env, capsys: Any, key: str, value: Any, needle: str
+) -> None:
+    live = copy.deepcopy(expected_classes())
+    live[3][key] = value
+    live.append("not-a-class")
+    env.lab.classes = live
+    assert env.run("kind") == 1
+    err = capsys.readouterr().err
+    assert "live PriorityClasses differ from the chart" in err and needle in err
+
+
+def test_live_priority_classes_without_global_default_pass(env: Env) -> None:
+    live = copy.deepcopy(expected_classes())
+    for item in live:
+        item.pop("globalDefault")
+    env.lab.classes = live
+    assert env.run() == 0
+
+
+@pytest.mark.parametrize("priorities", [[], [1000000, 0], [1000000, None]])
+def test_every_argocd_pod_must_run_at_platform_priority(
+    env: Env, capsys: Any, priorities: list[Any]
+) -> None:
+    env.lab.argocd_priorities = priorities
+    assert env.run("kind") == 1
+    assert "Argo CD pods must run at priority 1000000" in capsys.readouterr().err
+
+
+def test_the_class_template_is_the_single_source_and_must_be_valid(
+    env: Env, capsys: Any
+) -> None:
+    path = env.root / pt.PRIORITY_FILE
+    path.write_text(path.read_text(encoding="utf-8").replace("-10000", "5"))
+    assert env.run("kind") == 1
+    assert "strictly descending" in capsys.readouterr().err
 
 
 def test_limit_range_defaults_are_checked(env: Env, capsys: Any) -> None:
@@ -961,7 +1143,6 @@ def test_cleanup_failures_are_reported(env: Env, capsys: Any) -> None:
     err = capsys.readouterr().err
     assert "docker network rm: " in err and "network busy" in err
     assert "delete namespace: " in err
-    assert env.lab.ran("delete priorityclass") == 1
 
 
 def test_signals_are_ignored_during_cleanup(env: Env) -> None:
@@ -1418,9 +1599,9 @@ def edit_live(env: Env, kind: str, name: str, change: Any) -> None:
         ),
         (
             "ResourceQuota",
-            "deny-prod-priority",
+            "deny-other-priority",
             lambda i: i["spec"]["scopeSelector"]["matchExpressions"][0].update(
-                operator="NotIn"
+                operator="In"
             ),
             "differs at .spec.scopeSelector.matchExpressions[0].operator",
         ),

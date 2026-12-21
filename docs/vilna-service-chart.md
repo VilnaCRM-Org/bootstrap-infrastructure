@@ -31,6 +31,17 @@ including each probe, `lifecycle.preStop`, `canary`, `resources` and each
 `config` constrain their keys and values instead, and `global` is free-form. A
 typo such as `replica` fails and names the key.
 
+### `priorityClassName`
+
+Optional and absent by default (the pod then has priority 0). The schema allows
+only `vilna-prod`, `vilna-batch` and `vilna-test`; `vilna-platform` and the
+`system-*` classes are rejected. When set, the value is rendered into the pod
+template of the Rollout. A test namespace admits only `vilna-test` pods
+(`deny-other-priority`), so a test deploy must set it; see
+[platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). The library
+version is `0.2.0` for this addition; a consumer's `dependencies` entry must
+name the same version.
+
 ## Schema contract
 
 | Key | Type | Required | Rule |
@@ -301,7 +312,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.1.0
+    version: 0.2.0
     repository: file://../../charts/vilna-service
 ```
 

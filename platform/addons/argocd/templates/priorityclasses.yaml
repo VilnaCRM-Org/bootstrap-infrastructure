@@ -1,0 +1,49 @@
+# Scheduling priority classes of the shared cluster (S38.5, issue 753). Static
+# manifests: scripts/platform_tree.py reads this file as plain YAML, so it holds
+# no template actions. They ship with the argocd add-on so they exist in the same
+# first-boot apply as the Argo CD pods that name vilna-platform. `value` is
+# immutable: a new value needs a new class name. None is globalDefault, so an
+# unclassed pod keeps priority 0, the same as vilna-prod.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: vilna-platform
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+value: 1000000
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: Platform components (Argo CD now; add-ons and the data tier opt in). Above every service class.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: vilna-prod
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+value: 0
+globalDefault: false
+preemptionPolicy: PreemptLowerPriority
+description: Production services. Equal to an unclassed pod, so it never preempts a platform pod; it preempts batch and test.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: vilna-batch
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+value: -1000
+globalDefault: false
+preemptionPolicy: Never
+description: Production batch Jobs. Never preempts; evicted before production services.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: vilna-test
+  annotations:
+    argocd.argoproj.io/sync-options: Delete=false
+value: -10000
+globalDefault: false
+preemptionPolicy: Never
+description: Every pod in a test namespace. Never preempts; evicted first under pressure.

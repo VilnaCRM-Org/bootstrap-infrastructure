@@ -78,11 +78,19 @@ ROOT_DESTINATIONS = [{"server": IN_CLUSTER, "namespace": ARGOCD_NAMESPACE}]
 CLUSTER_KIND_CRD = ("apiextensions.k8s.io", "CustomResourceDefinition")
 CLUSTER_KIND_ROLE = ("rbac.authorization.k8s.io", "ClusterRole")
 CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
+CLUSTER_KIND_PRIORITY = ("scheduling.k8s.io", "PriorityClass")
 # The reviewed policy of cluster-scoped kinds per add-on dir. An add-on story
 # appends its own entry in a reviewed pull request (CODEOWNERS gates platform/).
 # A kind outside the entry fails PT008; Namespace and wildcards never pass.
 ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
-    SELF_ADDON: frozenset({CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
+    SELF_ADDON: frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            CLUSTER_KIND_PRIORITY,
+        }
+    ),
 }
 # Extra destination namespaces per add-on dir (reviewed policy); none for now.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
@@ -161,11 +169,19 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("repoServer", "replicas"): 1,
     ("applicationSet", "replicas"): 1,
     ("global", "networkPolicy", "create"): True,
+    ("global", "priorityClassName"): "vilna-platform",
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
     ("crds", "keep"): True,
     ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
 }
+PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
+PLATFORM_PRIORITY = "vilna-platform"
+# Strictly descending priority; the last two never preempt (R1 of issue 753).
+PRIORITY_ORDER = (PLATFORM_PRIORITY, "vilna-prod", "vilna-batch", "vilna-test")
+PRIORITY_NEVER = frozenset({"vilna-batch", "vilna-test"})
+POD_TEMPLATE_KINDS = frozenset({"Deployment", "StatefulSet", "Job"})
+SYNC_OPTIONS_KEY = "argocd.argoproj.io/sync-options"
 ARGOCD_IMAGE_VALUES = (("global", "image"), ("redis", "image"))
 CORE_WORKLOADS = frozenset(
     {
@@ -1023,6 +1039,67 @@ def _check_argocd_values(ck: Checker, pin: Mapping[Any, Any]) -> None:
         _check_argocd_env(ck, env, _merge(base, overlay or {}), images)
 
 
+def priority_problems(docs: Sequence[Mapping[Any, Any]]) -> list[str]:
+    """Why the PriorityClass documents break the reviewed ordering and policy."""
+    names = sorted(str(_dig(doc, "metadata", "name")) for doc in docs)
+    if names != sorted(PRIORITY_ORDER):
+        return [f"classes must be exactly {list(PRIORITY_ORDER)}, got {names}"]
+    by_name = {str(_dig(doc, "metadata", "name")): doc for doc in docs}
+    problems = []
+    values = [by_name[name].get("value") for name in PRIORITY_ORDER]
+    if any(type(value) is not int for value in values) or any(
+        high <= low for high, low in zip(values, values[1:])
+    ):
+        problems.append(f"values must be integers, strictly descending: {values}")
+    for name, doc in by_name.items():
+        want = "Never" if name in PRIORITY_NEVER else "PreemptLowerPriority"
+        checks = (
+            (doc.get("apiVersion"), "scheduling.k8s.io/v1", "apiVersion"),
+            (doc.get("kind"), "PriorityClass", "kind"),
+            (doc.get("preemptionPolicy"), want, "preemptionPolicy"),
+            (doc.get("globalDefault"), False, "globalDefault"),
+            (
+                _dig(doc, "metadata", "annotations", SYNC_OPTIONS_KEY),
+                "Delete=false",
+                "Delete=false annotation",
+            ),
+        )
+        for got, expected, label in checks:
+            if got != expected or type(got) is not type(expected):
+                problems.append(f"{name}: {label} must be {expected!r}, got {got!r}")
+        description = doc.get("description")
+        if not (isinstance(description, str) and description.strip()):
+            problems.append(f"{name}: description is required")
+    return problems
+
+
+def _check_priority_classes(ck: Checker) -> None:
+    """PT013: the add-on ships exactly the four reviewed PriorityClasses."""
+    docs = ck.docs(PRIORITY_FILE)
+    for message in priority_problems(docs) if docs is not None else []:
+        ck.add("PT013", PRIORITY_FILE, "", message)
+
+
+def rendered_priority_problems(rendered: str) -> list[str]:
+    """Why a rendered Argo CD pod template does not name ``vilna-platform``."""
+    seen = 0
+    problems = []
+    for doc in _yaml().safe_load_all(rendered):
+        kind = _dig(doc, "kind")
+        if kind not in POD_TEMPLATE_KINDS:
+            continue
+        seen += 1
+        got = _dig(doc, "spec", "template", "spec", "priorityClassName")
+        if got != PLATFORM_PRIORITY:
+            who = f"{kind}/{_dig(doc, 'metadata', 'name')}"
+            problems.append(
+                f"{who}: priorityClassName must be {PLATFORM_PRIORITY!r}, got {got!r}"
+            )
+    if not seen:
+        problems.append("the render holds no Deployment, StatefulSet or Job")
+    return problems
+
+
 def _check_root(ck: Checker) -> None:
     for env in ENVIRONMENTS:
         _check_root_application(ck, env)
@@ -1030,7 +1107,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT012 and return unique findings."""
+    """Run offline rules PT001-PT013 and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -1043,6 +1120,8 @@ def run_check(root: Path) -> list[Finding]:
             _check_chart(ck, name, pin)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
         _check_argocd_values(ck, pins[SELF_ADDON])
+    if SELF_ADDON in dirs:
+        _check_priority_classes(ck)
     _check_root(ck)
     _check_sources(ck)
     _check_projects(ck, projects)
@@ -2232,8 +2311,25 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
 # ----------------------------------------------------------------------- CLI
 
 
+def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT013: every Argo CD pod template of every environment render is classed."""
+    findings = []
+    for env in ENVIRONMENTS:
+        rendered = render_argocd(root, env, helm, runner)
+        for message in rendered_priority_problems(rendered):
+            where = f"render[{env}]"
+            findings.append(
+                Finding("PT013", f"{ADDONS_DIR}/{SELF_ADDON}", where, message)
+            )
+    return findings
+
+
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     findings = run_check(Path(args.root))
+    if args.helm:
+        if not Path(args.helm).is_file():
+            raise UsageError(f"--helm {args.helm} is not a file")
+        findings += _render_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0
@@ -2279,7 +2375,7 @@ def _build_parser() -> argparse.ArgumentParser:
     root = ("--root", {"default": str(DEFAULT_ROOT)})
     timeout = ("--timeout", {"type": int, "default": DEFAULT_TIMEOUT_SECONDS})
     specs: dict[str, tuple[tuple[str, dict[str, Any]], ...]] = {
-        "check": (root,),
+        "check": (root, ("--helm", {"default": None})),
         "bootstrap": (
             ("--env", {"choices": ENVIRONMENTS, "required": True}),
             ("--helm", {"required": True}),

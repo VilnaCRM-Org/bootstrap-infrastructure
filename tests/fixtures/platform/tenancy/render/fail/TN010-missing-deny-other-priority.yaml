@@ -1,7 +1,7 @@
-# T17: the test namespace lacks deny-prod-priority
+# T17: the test namespace lacks deny-other-priority
 base: website
 patch:
   - kind: ResourceQuota
     namespace: website-test
-    name: deny-prod-priority
+    name: deny-other-priority
     op: delete

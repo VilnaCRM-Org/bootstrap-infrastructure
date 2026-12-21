@@ -1694,3 +1694,160 @@ def test_pt010_unparsable_catalog_file(tenancy: Path) -> None:
         if item.startswith("PT010 platform/tenancy/tenants/bad.yaml")
     ]
     assert findings(tenancy, "PT010")
+
+
+# ------------------------------------------------------------------- PT013
+
+CLASS_FILE = f"{ADDON}/templates/priorityclasses.yaml"
+
+
+def class_docs(root: Path = ROOT) -> list[Any]:
+    return list(yaml.safe_load_all((root / CLASS_FILE).read_text(encoding="utf-8")))
+
+
+def put_classes(tree: Path, docs: list[Any]) -> None:
+    write(tree, CLASS_FILE, yaml.safe_dump_all(docs, sort_keys=False))
+
+
+def test_pt013_repository_classes_are_valid() -> None:
+    assert pt.priority_problems(class_docs()) == []
+    assert [d["metadata"]["name"] for d in class_docs()] == list(pt.PRIORITY_ORDER)
+    assert pt.ADDON_CLUSTER_KINDS["argocd"] >= {("scheduling.k8s.io", "PriorityClass")}
+
+
+def test_pt013_class_file_missing_is_pt010(tree: Path) -> None:
+    (tree / CLASS_FILE).unlink()
+    assert rules(tree) == ["PT010"]
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        (lambda docs: docs.pop(), "classes must be exactly"),
+        (lambda docs: docs.append(dict(docs[0])), "classes must be exactly"),
+        (lambda docs: docs[1].update(value=2000000), "strictly descending"),
+        (lambda docs: docs[2].update(value=0), "strictly descending"),
+        (lambda docs: docs[3].update(value="-10000"), "strictly descending"),
+        (lambda docs: docs[3].update(preemptionPolicy="PreemptLowerPriority"), "Never"),
+        (lambda docs: docs[2].pop("preemptionPolicy"), "preemptionPolicy"),
+        (lambda docs: docs[0].update(preemptionPolicy="Never"), "preemptionPolicy"),
+        (lambda docs: docs[1].update(globalDefault=True), "globalDefault"),
+        (lambda docs: docs[1].pop("globalDefault"), "globalDefault"),
+        (lambda docs: docs[0]["metadata"].pop("annotations"), "Delete=false"),
+        (lambda docs: docs[0].update(kind="Role"), "kind"),
+        (lambda docs: docs[0].update(apiVersion="v1"), "apiVersion"),
+        (lambda docs: docs[0].pop("description"), "description is required"),
+        (lambda docs: docs[0].update(description="  "), "description is required"),
+    ],
+)
+def test_pt013_class_policy(tree: Path, change: Any, needle: str) -> None:
+    docs = class_docs()
+    change(docs)
+    put_classes(tree, docs)
+    found = findings(tree, "PT013")
+    assert found
+    assert all(item.startswith(f"PT013 {CLASS_FILE} : ") for item in found)
+    assert any(needle in item for item in found)
+
+
+def test_pt013_pt009_pins_the_argocd_priority_class(tree: Path) -> None:
+    set_value(
+        tree, f"{ADDON}/values-prod.yaml", ("global", "priorityClassName"), "vilna-prod"
+    )
+    assert findings(tree, "PT009") == [
+        f"PT009 {ADDON}/values-prod.yaml argo-cd.global.priorityClassName: "
+        "must be 'vilna-platform', got 'vilna-prod'"
+    ]
+
+
+def test_pt008_argocd_project_may_not_drop_priority_class(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"]["clusterResourceWhitelist"].append(
+            {"group": "scheduling.k8s.io", "kind": "PriorityClass"}
+        ),
+    )
+    assert findings(tree, "PT008") == []
+    add_other_project(
+        tree,
+        lambda data: data["spec"].update(
+            clusterResourceWhitelist=[
+                {"group": "scheduling.k8s.io", "kind": "PriorityClass"}
+            ]
+        ),
+    )
+    assert len(findings(tree, "PT008")) == 1
+
+
+def workload(kind: str, name: str, priority: Any = "vilna-platform") -> dict[str, Any]:
+    spec: dict[str, Any] = {}
+    if priority is not None:
+        spec["priorityClassName"] = priority
+    return {
+        "kind": kind,
+        "metadata": {"name": name},
+        "spec": {"template": {"spec": spec}},
+    }
+
+
+def rendered(*docs: Any) -> str:
+    return yaml.safe_dump_all(docs, sort_keys=False)
+
+
+def test_rendered_priority_accepts_classed_pod_templates() -> None:
+    text = rendered(
+        workload("Deployment", "a"),
+        workload("StatefulSet", "b"),
+        workload("Job", "c"),
+        {"kind": "ConfigMap", "metadata": {"name": "ignored"}},
+    )
+    assert pt.rendered_priority_problems(text) == []
+
+
+@pytest.mark.parametrize("kind", ["Deployment", "StatefulSet", "Job"])
+@pytest.mark.parametrize("priority", [None, "vilna-prod", ""])
+def test_rendered_priority_rejects_other_classes(kind: str, priority: Any) -> None:
+    text = rendered(workload("Deployment", "ok"), workload(kind, "bad", priority))
+    problems = pt.rendered_priority_problems(text)
+    assert problems == [
+        f"{kind}/bad: priorityClassName must be 'vilna-platform', got {priority!r}"
+    ]
+
+
+def test_rendered_priority_needs_a_workload() -> None:
+    text = rendered({"kind": "ConfigMap"})
+    assert pt.rendered_priority_problems(text) == [
+        "the render holds no Deployment, StatefulSet or Job"
+    ]
+
+
+def fake_helm(text: str) -> Any:
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    runner.seen = seen  # type: ignore[attr-defined]
+    return runner
+
+
+def test_cli_check_helm_renders_every_environment(
+    tree: Path, tmp_path: Path, capsys: Any
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    runner = fake_helm(rendered(workload("Deployment", "a")))
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 0
+    assert len(runner.seen) == len(pt.ENVIRONMENTS)
+    bad = fake_helm(rendered(workload("Deployment", "a", None)))
+    assert pt.main(argv, pt.Deps(runner=bad)) == 1
+    err = capsys.readouterr().err
+    assert f"PT013 {ADDON} render[prod]: Deployment/a: priorityClassName" in err
+
+
+def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
+    argv = ["check", "--root", str(tree), "--helm", str(tree / "nope")]
+    assert pt.main(argv) == 2
+    assert "is not a file" in capsys.readouterr().err

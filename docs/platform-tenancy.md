@@ -52,9 +52,77 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
-| ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
-| ResourceQuota `deny-prod-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `vilna-prod` |
-| LimitRange `tenancy` | container default requests and memory limit and a memory maximum |
+| ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
+| ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
+| ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
+| LimitRange `tenancy` | container default requests (cpu, memory, ephemeral-storage), default limits (memory, ephemeral-storage) and a memory and ephemeral-storage maximum |
+
+### Size table (`sizes.small`)
+
+All keys are required for every size and env (TN010). CPU and memory are
+unchanged; S4.9 rechecks them against the node budget.
+
+| Key | Field | test | prod |
+| --- | --- | --- | --- |
+| `storage` | `requests.storage` | 5Gi | 20Gi |
+| `pvcs` | `persistentvolumeclaims` | 2 | 4 |
+| `ephemeral` | `requests.ephemeral-storage` | 1Gi | 2Gi |
+| `ephemeralLimit` | `limits.ephemeral-storage` | 2Gi | 4Gi |
+| `configmaps` | `count/configmaps` | 20 | 40 |
+| `secrets` | `count/secrets` | 20 | 40 |
+| `services` | `count/services` | 10 | 10 |
+| `jobs` | `count/jobs.batch` | 10 | 20 |
+| `defaultEphemeral` | LimitRange default request | 64Mi | 64Mi |
+| `defaultEphemeralLimit` | LimitRange default limit | 256Mi | 256Mi |
+| `maxEphemeral` | LimitRange maximum | 1Gi | 2Gi |
+
+The LimitRange default fills `limits.ephemeral-storage` for containers that set
+none, so the quota can track it.
+
+## Scheduling priority (S38.5)
+
+Four PriorityClasses ship with the Argo CD add-on
+(`platform/addons/argocd/templates/priorityclasses.yaml`, static manifests, no
+template actions) so they exist in the same first-boot apply as the Argo CD pods
+that name `vilna-platform`. Each carries `argocd.argoproj.io/sync-options:
+Delete=false`; `value` is immutable, so a new value needs a new class name. No
+class is `globalDefault`: a pod without a class has priority 0.
+
+| Class | value | preemptionPolicy | Used by |
+| --- | --- | --- | --- |
+| `vilna-platform` | 1000000 | PreemptLowerPriority | Argo CD now; platform add-ons and the data tier opt in |
+| `vilna-prod` | 0 | PreemptLowerPriority | prod services |
+| `vilna-batch` | -1000 | Never | prod batch Jobs |
+| `vilna-test` | -10000 | Never | every pod in a test namespace |
+
+`vilna-prod` is 0 on purpose: it equals every unclassed platform pod (k3s
+add-ons, data tier before it opts in), so a prod service never preempts a
+platform component, while it still preempts batch and test. Test and batch are
+negative and `Never`: they preempt nothing and the kubelet ranks them first for
+eviction under memory pressure. k3s CoreDNS and metrics-server keep
+`system-cluster-critical`. `scripts/platform_tree.py check` (PT013) pins the
+strict order, the `Never` policies, `globalDefault: false` and the annotation,
+and, with `--helm`, that every Deployment, StatefulSet and Job of the Argo CD
+render names `vilna-platform` (`make test-platform-tenancy` runs it). A
+service sets its class through the optional `priorityClassName` of the
+[vilna-service chart](vilna-service-chart.md).
+
+Nothing here touches a platform namespace: the quotas and policies live only in
+catalog tenant namespaces.
+
+Documented caveats:
+
+- The kubelet ranks eviction candidates first by usage above requests, then by
+  priority. A prod pod above its requests can go before a test pod within its
+  requests; "test first" holds inside each group. Services keep requests honest
+  through the LimitRange defaults and S4.9 sizing.
+- `vilna-platform` (PreemptLowerPriority) may preempt prod pods when a node is
+  full, notably on the one-node rehearsal cluster. This is intended: Argo CD
+  must run.
+
+Load-test window: k6 load tests run only between 01:00 and 05:00 UTC daily, as
+Jobs in test namespaces at `vilna-test` priority. The k6 Jobs belong to a later
+story; this section records the agreed window.
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
