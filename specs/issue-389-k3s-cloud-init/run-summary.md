@@ -120,8 +120,9 @@ Decisions:
 - The committed-config firewall guard reports as `firewall-config`.
 
 Follow-ups (low): a report key outside the node-name pattern is dropped from
-the projection rather than counted; a non-mapping `applications` container
-renders `missing` rather than `invalid`.
+the projection rather than counted. The non-mapping `applications` case was
+resolved in #816: the projection now shows it as `invalid/invalid`. Only the
+raw, unprojected summary path still renders `missing`.
 
 ## Follow-up PR #814: redact hidden values in the done-report projection
 
@@ -139,6 +140,15 @@ after the plaintext plan is shredded.
 | 1/5 | 36c39b2 | CONDITIONAL: F1 medium (apply re-preview projected without credentials), F2 low (wording), F3 info (falsy `failedCheck`) | PASS | 7612800 |
 | 2/5 | 7612800 | CONDITIONAL: R1 low (runbook wording on dropped names), R2 low (projection before `shred`) | PASS | fbe20f5 |
 | 3/5 | fbe20f5 | PASS | PASS | none |
+| 4/5 | 15c99c3 | CONDITIONAL: C1 medium (coverage evidence without invocation, exit code and hash), P1 medium (gate count restarted at 1/5), L1–L3 low (test covered 3 of 8 credentials; stale evidence; wording) | PASS | this commit |
+
+Iteration 4 follows two changes: CodeRabbit asked for every run credential to
+be scrubbed (1736532), and #816 was merged into this branch (561f830). From
+1736532 on, both `project-reports` and `summarize` scrub the full
+`PREVIEW_SCRUB_ENV` set (Contabo OAuth2 values, R2 keys, Pulumi passphrase,
+Cloudflare token) through `_run_secret_values`, the same helper as the redacted
+preview. The CLI test runs every name in that set. Iteration 5/5 runs on the
+head after this commit, with full evidence.
 
 Local evidence at fbe20f5: 212 passed in the two contabo test files, with
 `scripts/contabo_stack.py` at 100% line and branch coverage (687 statements,

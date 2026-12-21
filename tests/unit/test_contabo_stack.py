@@ -1980,6 +1980,21 @@ def test_summarize_renders_nothing_without_the_reports() -> None:
     assert "First-boot reports" not in stack.summarize(GOOD_PREVIEW, [], HEADER)
 
 
+def test_main_summarize_scrubs_every_run_credential(tmp_path: Path) -> None:
+    """The summary CLI scrubs the same run credentials as the projection."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    good = _write(tmp_path / "done.json", {"n": OK_REPORT})
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    environ = {**FAKE_ENV, "CLOUDFLARE_API_TOKEN": "Synced"}
+    assert stack.main([*argv, "--done-reports", str(good)], environ=environ) == 0
+    text = output.read_text("utf-8")
+    assert "root invalid/Healthy, argocd invalid/Healthy" in text
+    assert "Synced" not in text
+
+
 def test_main_summarize_reads_done_reports_and_survives_bad_json(
     tmp_path: Path,
 ) -> None:
@@ -2239,11 +2254,7 @@ def test_main_project_reports_redacts_the_credential_values(tmp_path: Path) -> N
     }
     assert "Healthy" not in target.read_text("utf-8")
     # Every run credential is scrubbed, not only the Contabo values.
-    for name in (
-        "AWS_SECRET_ACCESS_KEY",
-        "PULUMI_CONFIG_PASSPHRASE",
-        "CLOUDFLARE_API_TOKEN",
-    ):
+    for name in stack.PREVIEW_SCRUB_ENV:
         argv = ["project-reports", "--input", str(source), "--output", str(target)]
         assert stack.main(argv, environ={**FAKE_ENV, name: "Synced"}) == 0
         assert json.loads(target.read_text("utf-8"))["n"]["applications"]["root"] == {

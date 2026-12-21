@@ -1548,7 +1548,7 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
         guard.read_json(args.preview),
         results,
         header,
-        context.hidden,
+        _run_secret_values(context.environ),
         wipe_plan,
         _read_done_reports(args.done_reports),
     )

@@ -238,7 +238,8 @@ VNC console. Follow the recovery table below, then bump the generation.
   differs from the approved plan (stale input)" if the verified set changes
   after the approval; it fails closed and nothing is wiped. The plan's
   `joinNodes` list (the ledger's join-role nodes) is hashed the same way and
-  changes only with a ledger write. A first-boot rerun that flips a report from failed to ok also changes the verified set, so
+  changes only with a ledger write. A first-boot rerun that
+  flips a report from failed to ok also changes the verified set, so
   re-preview before `up`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
 - Every `/pulumi … preview` comment, and the apply re-preview comment posted
@@ -261,8 +262,9 @@ VNC console. Follow the recovery table below, then bump the generation.
   projection runs in the credentialed step of both the preview and the apply
   re-preview. A projected value that equals or contains a run credential (the
   Contabo OAuth2 values, the R2 keys, the Pulumi passphrase or the Cloudflare
-  token, the same set the redacted preview scrubs) is `invalid`. A node name
-  that does is left out of the projection, so that node does not appear in the
+  token, the same set the redacted preview and the summary scrub) is
+  `invalid`. A node name that is not a valid node name or holds a credential
+  is left out of the projection, so that node does not appear in the
   first-boot reports block. The reinstall-plan block (pending nodes and
   Verified nodes) comes from the reviewed stack config and ledger and does not
   apply this rule. In the Guards list, `firewall` is the preview rule check
