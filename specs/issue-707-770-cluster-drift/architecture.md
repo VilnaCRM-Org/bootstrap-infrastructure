@@ -83,7 +83,7 @@ secrets are repository-level already). Jobs:
 
 ## Security notes
 
-Credentialed jobs never get `issues: write`; jobs with `issues: write` never
+The new credentialed jobs (`drift`, `idempotence`) never get `issues: write` (`apply-plan` already had it on main; its new prod-block step only reads issues); jobs with `issues: write` never
 get a secret. Issue labels are fixed strings; titles carry the environment from
 the fixed matrix only. Labels are maintainer-editable, so the prod block can be
 cleared by a maintainer; the `contabo-prod` environment approval still applies.

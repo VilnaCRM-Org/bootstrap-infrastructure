@@ -1,6 +1,6 @@
 # Run summary: issues 707 (S36.25) and 770 (S39.10)
 
-Times in Asia/Tbilisi. Plugin: devops-sdlc (Sonnet implements through
+Times in Asia/Tbilisi. CodeRabbit skipped (rate limit); owner rule from 2026-12-21: the local gate (fr-nfr-reviewer plus high-effort code review) replaces it. Plugin: devops-sdlc (Sonnet implements through
 claude-router:builder, Opus reviews). PR #805 (draft).
 
 | Stage | Status | Evidence |
@@ -15,6 +15,7 @@ claude-router:builder, Opus reviews). PR #805 (draft).
 | --- | --- | --- | --- | --- |
 | 1 | b21739d | PASS (N1, N5, N6 non-blocking) | FAIL: real Pulumi refresh steps have old == new state, so drift never fired; error with partial changes reported as pending | fixed in 94dd86b with real captured preview fixtures |
 | 2 | 94dd86b | PASS (NB1-NB6 non-blocking; NB1, NB3, NB4, NB5 doc fixes and NB6 record-keeping done in the next commit; NB2 documented) | PASS (live dynamic-provider scenarios A-G match; 2 nits accepted: whole-line redaction on a secret substring, `discard` op classed as drift fails closed) | docs only after the gate |
+| 3 | 1b51568 (merges 7ef0b17 and 1b51568 of origin/main: list-entry conflicts in pyproject.toml and the deptry contract; docs/github-actions-secrets.md kept both read-token consumer lists; #752 contract read-token count 2 to 3 for the idempotence job) | PASS (no blocking; NB1 this row) | PASS (156 contabo tests, 197 related contract tests, actionlint, dispatch inventory; 2 doc nits fixed in the next commit) | docs only after the gate |
 
 ## Decisions (owner asleep; recommended defaults)
 

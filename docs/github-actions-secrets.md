@@ -72,7 +72,7 @@ kind. `contabo-pulumi.yml` (`workflow_dispatch` only, dispatched by intake)
 reads four Contabo secrets, `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
 `CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
 `CNTB_OAUTH2_*` environment variables only on the one credentialed step of
-each credentialed job (`preview-run`, `apply-plan`, `apply-run`, `idempotence`)
+each credentialed job (`preview-run`, `apply-plan`, `apply-run`, `reinstall-run`, `idempotence`)
 and on the one credentialed step of `contabo-drift.yml` (`drift`), which holds
 `contents: read` only and no environment. Issue writes of the drift check happen
 in its `report` job, which holds no secret.
