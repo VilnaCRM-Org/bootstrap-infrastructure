@@ -123,6 +123,44 @@ Follow-ups (low): a report key outside the node-name pattern is dropped from
 the projection rather than counted; a non-mapping `applications` container
 renders `missing` rather than `invalid`.
 
+## Follow-up PR #814: redact hidden values in the done-report projection
+
+A security review of merged #799 found that `project_reports` checked the
+node-written fields only against their allowlist patterns. Unlike
+`_report_field` on the summary path, it did not check them against the run
+credentials. #814 passes `context.hidden` into the projection. A field that
+equals or contains a credential becomes `invalid`, and a node name that does
+is dropped. The apply re-preview now projects inside its credentialed step,
+after the plaintext plan is shredded.
+
+| Iteration | Head | FR/NFR reviewer | Code review (high) | Fixed next |
+| --- | --- | --- | --- | --- |
+| 1/5 | 36c39b2 | CONDITIONAL: F1 medium (apply re-preview projected without credentials), F2 low (wording), F3 info (falsy `failedCheck`) | PASS | 7612800 |
+| 2/5 | 7612800 | CONDITIONAL: R1 low (runbook wording on dropped names), R2 low (projection before `shred`) | PASS | fbe20f5 |
+| 3/5 | fbe20f5 | PASS | PASS | none |
+
+Local evidence at fbe20f5: 212 passed in the two contabo test files, with
+`scripts/contabo_stack.py` at 100% line and branch coverage (687 statements,
+216 branches). ruff, xenon B/B/A, actionlint, yamllint and gitleaks are clean.
+ty with the Make flags shows only the existing `deployment_controller.py:397`
+warning.
+
+Decisions:
+- A node name that holds a credential is dropped, not renamed. A key renamed to
+  `invalid` could collide with another key.
+- The rule is "contains", not only "equals", to match `_scrub`/`redact_text`.
+- An empty credential value is ignored, because it would otherwise invalidate
+  every field.
+
+Follow-ups (low, not blocking):
+- No live workflow run yet shows that the artifact and both comments hold no
+  credential substring.
+- In apply-plan, a failure of `fetch` or `gpg` before the shred still leaves
+  the plaintext `plan.json` on the runner (pre-existing). An EXIT trap that
+  shreds it would close this.
+- `result` and `generation` take only fixed values and are not checked
+  against credentials. The risk is negligible.
+
 ## Owner steps
 
 Merge prerequisites for the rollout (none block merging #794):
