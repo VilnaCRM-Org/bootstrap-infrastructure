@@ -49,6 +49,14 @@ Times are Asia/Tbilisi (UTC+4). Counter authority: `attempts.json`.
   The host layer alone already drops every probed port on the reinstalled
   node. The old-OS main nodes answer SSH until their reinstall.
 
+## Live previews (read-only, head e75edf1, posted on #806 2026-12-21)
+
+- `/pulumi test preview` (`rehearsal`): one `update` of `cluster-fw`,
+  changed property `instanceIds` only; `Reinstall: none`, no RI018/RI019
+  (rehearsal-1 is verified); every guard ok, including `firewall-steps`.
+- `/pulumi prod preview` (`main`): no change; `Reinstall: none`; every guard
+  ok. `main` stays detached.
+
 ## Pre-gate review
 
 - code-review high at 95e4f00 parent: 4 nits. Fixed: R63 capture filter,
@@ -73,3 +81,18 @@ Times are Asia/Tbilisi (UTC+4). Counter authority: `attempts.json`.
   unknown ids count as an attach; docstring; docs say first boot never calls
   the Contabo API and that an outside probe cannot split the two layers;
   table row; PRD filter; PR body now says "Part of #792"; CLI test added.
+
+### Iteration 2/5 (head e75edf1, CI 52 checks, 0 failing): PASSED
+
+- fr-nfr-reviewer: PASS. Every iteration 1 fix verified at file:line; no
+  blocking finding. Minor: m1 ledger count (fixed: count 2, closed); m2 the
+  workflow message still says "pending node" (documented, NFR-2 forbids a
+  workflow edit; follow-up); m3 stale `main`-only table row (fixed, docs
+  only); m4 no positive control in the probe (accepted: an `error` state
+  already catches local failures, and the owner runs the probe from a host
+  with working egress; noted for the post-attach run); m5 QA observation
+  lacked artifact paths (accepted).
+- code-review high: PASS, no findings.
+- The only commit after the gate is docs and spec text (m1, m3, this log).
+  CI is re-checked green on that head.
+- Live post-attach checks are owner steps on #792, not merge preconditions.

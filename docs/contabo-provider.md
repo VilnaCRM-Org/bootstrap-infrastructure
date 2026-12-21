@@ -202,7 +202,7 @@ Contabo VNC console of the server.
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |
 | Firewall rules replaced | In-place update of the firewall; on `rehearsal` it is attached and has no accept rule | None while the change adds no accept rule for an admin port |
-| `firewallAttach` stays false | No instance is filtered | None |
+| `firewallAttach` stays false on `main` | No `main` instance is filtered | None |
 | Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
 | `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 or VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
 | Later `firewallAttach: true` on `main` | Everything except UDP 51820 from peers is dropped | Same; RI019 refuses it until all main nodes are verified |
