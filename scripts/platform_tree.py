@@ -1083,8 +1083,8 @@ def _priority_doc_problems(name: str, doc: Mapping[Any, Any]) -> list[str]:
         (doc.get("globalDefault"), False, "globalDefault"),
         (
             _dig(doc, "metadata", "annotations", SYNC_OPTIONS_KEY),
-            "Delete=false",
-            "Delete=false annotation",
+            "Prune=false,Delete=false",
+            "Prune=false,Delete=false annotation",
         ),
     )
     problems = [
@@ -2353,9 +2353,18 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
 
 
 def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT013: every environment render holds exactly the reviewed four classes."""
-    text = (root / PRIORITY_FILE).read_text(encoding="utf-8")
-    reviewed = [doc for doc in _yaml().safe_load_all(text) if isinstance(doc, dict)]
+    """PT013: every environment render holds exactly the reviewed four classes.
+
+    Skipped when the class file cannot be loaded: ``run_check`` has already
+    reported it (PT010), and the render comparison needs the reviewed classes.
+    """
+    yaml = _yaml()
+    try:
+        text = (root / PRIORITY_FILE).read_text(encoding="utf-8")
+        docs = list(yaml.safe_load_all(text))
+    except (OSError, ValueError, yaml.YAMLError):
+        return []
+    reviewed = [doc for doc in docs if isinstance(doc, dict)]
     findings = []
     for env in ENVIRONMENTS:
         rendered = render_argocd(root, env, helm, runner)

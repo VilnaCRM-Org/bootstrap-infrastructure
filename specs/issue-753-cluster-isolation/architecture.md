@@ -15,8 +15,10 @@ class without a first-boot deadlock. In phase 1 no Argo CD pod names a class.
 `addon-argocd` gains `scheduling.k8s.io/PriorityClass` in its
 `clusterResourceWhitelist`, and `ADDON_CLUSTER_KINDS["argocd"]` in
 `scripts/platform_tree.py` (PT008) gains the same kind. Each class carries
-`argocd.argoproj.io/sync-options: Delete=false`, so a removed template never
-deletes a class that running pods still name. `value` is immutable: changing a
+`argocd.argoproj.io/sync-options: Prune=false,Delete=false`: `Prune=false`
+keeps a class when its template is removed (the add-on syncs with automatic
+pruning), and `Delete=false` keeps it when the Application is deleted, so a
+class that running pods still name is never deleted by Argo CD. `value` is immutable: changing a
 value needs a new class name.
 
 | Class | value | preemptionPolicy | Used by |

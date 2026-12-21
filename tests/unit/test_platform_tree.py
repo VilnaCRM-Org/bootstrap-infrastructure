@@ -1841,3 +1841,19 @@ def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
     argv = ["check", "--root", str(tree), "--helm", str(tree / "nope")]
     assert pt.main(argv) == 2
     assert "is not a file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("broken", ["missing", "malformed"])
+def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
+    tree: Path, tmp_path: Path, capsys: Any, broken: str
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    if broken == "missing":
+        (tree / CLASS_FILE).unlink()
+    else:
+        (tree / CLASS_FILE).write_text("a: [\n", encoding="utf-8")
+    runner = fake_helm(class_render())
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 1
+    assert runner.seen == []
+    assert "PT010" in capsys.readouterr().err

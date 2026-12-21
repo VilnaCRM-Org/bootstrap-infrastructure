@@ -84,7 +84,9 @@ none, so the quota can track it.
 Four PriorityClasses ship with the Argo CD add-on
 (`platform/addons/argocd/templates/priorityclasses.yaml`, static manifests, no
 template actions) so they exist in the first-boot apply and are synced by Argo CD itself. Each carries `argocd.argoproj.io/sync-options:
-Delete=false`; `value` is immutable, so a new value needs a new class name. No
+Prune=false,Delete=false`, so neither an automatic prune (a removed template)
+nor an Application deletion deletes a class that running pods still name;
+`value` is immutable, so a new value needs a new class name. No
 class is `globalDefault`: a pod without a class has priority 0.
 
 | Class | value | preemptionPolicy | Used by |
@@ -126,6 +128,16 @@ Documented caveats:
   pod never reaches the scheduler, so it cannot prove that nothing is
   preempted. Preemption safety comes from `vilna-test` and `vilna-batch`
   having `preemptionPolicy: Never` and from the class order.
+
+Rollout order: Argo CD syncs the classes (Application `argocd`) and the tenant
+quotas (Applications `tenancy-<name>`) independently, in either order. Until a
+tenant's `deny-other-priority` and `deny-platform-priority` exist, a pod created
+in that tenant's namespaces could name `vilna-platform`, and a later quota
+rejects only new pods. Phase 1 merges before any service Application deploys
+into a tenant namespace (S8.1), so no tenant workload can use that window. If
+tenant workloads already run when a new class is added, sync the
+`tenancy-<name>` Applications before the `argocd` Application and confirm the
+quotas exist (`kubectl get resourcequota -A`) before the class is synced.
 
 Two-phase rollout: phase 1 (issue 753) ships the four classes only. Phase 2
 (issue 809, after Argo CD has synced the classes on every cluster) sets

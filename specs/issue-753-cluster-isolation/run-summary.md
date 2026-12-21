@@ -89,3 +89,22 @@ CI: `Infrastructure Promotion Scope` fails with startup_failure on every open PR
   `platform_tree.py`, `platform_tenancy.py` and `platform_versions.py`;
   xenon and ty clean except the pre-existing `deployment_controller.py`
   warning.
+
+## CodeRabbit review (head 5fb7506, CHANGES_REQUESTED)
+
+- Merged `origin/main` (clean).
+- Thread docs/vilna-service-chart.md: admission is one-way (prod admits
+  `vilna-test`); docs now say so.
+- Thread scripts/platform_tree.py `_render_findings`: a missing or malformed
+  class file raised after PT010; the render check now skips and keeps PT010
+  (new parametrized CLI test).
+- Thread architecture.md: `Delete=false` does not stop sync pruning; the four
+  classes now carry `Prune=false,Delete=false` and PT013 pins it. The argocd
+  chart digest in `platform/versions.yaml` was refreshed.
+- Architecture finding (class visible before tenant quotas): no service
+  Application deploys into a tenant namespace before S8.1, so no tenant pod
+  can use the window; docs/platform-tenancy.md records the sync order for
+  later class additions.
+- Local: 1645 platform tests passed, 100 % line and branch on
+  `platform_tree.py`, `platform_tenancy.py` and `platform_versions.py`; ty and
+  xenon clean (pre-existing `deployment_controller.py` warning).
