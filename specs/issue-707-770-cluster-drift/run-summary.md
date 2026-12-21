@@ -13,7 +13,8 @@ claude-router:builder, Opus reviews). PR #805 (draft).
 
 | Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed |
 | --- | --- | --- | --- | --- |
-| 1 | b21739d | PASS (N1, N5, N6 non-blocking) | FAIL: real Pulumi refresh steps have old == new state, so drift never fired; error with partial changes reported as pending | fixed in the next commit with real captured preview fixtures |
+| 1 | b21739d | PASS (N1, N5, N6 non-blocking) | FAIL: real Pulumi refresh steps have old == new state, so drift never fired; error with partial changes reported as pending | fixed in 94dd86b with real captured preview fixtures |
+| 2 | 94dd86b | PASS (NB1-NB6 non-blocking; NB1, NB3, NB4, NB5 doc fixes and NB6 record-keeping done in the next commit; NB2 documented) | PASS (live dynamic-provider scenarios A-G match; 2 nits accepted: whole-line redaction on a secret substring, `discard` op classed as drift fails closed) | docs only after the gate |
 
 ## Decisions (owner asleep; recommended defaults)
 

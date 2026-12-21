@@ -11,7 +11,7 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
 
 - AC A1 (FR-1): `matrix` equals `contabo_stack.ENVIRONMENT_STACKS`.
 - AC A2 (FR-2, FR-4, FR-6): `analyse` reports every non-`same` step and every
-  `refresh` step whose old and new inputs or outputs differ, as URN, type,
+  refreshed URN whose state changed (see A2c), as URN, type,
   operation, kind and sorted property names; a reordered firewall rule list is
   named; no value is copied. Refresh changes of the Instance reinstall
   properties are ignored.

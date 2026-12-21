@@ -10,8 +10,9 @@ Subcommands (exit 0 clean, 1 findings, 2 refused input):
 * ``matrix`` prints the nightly job matrix built from
   ``contabo_stack.ENVIRONMENT_STACKS``, the one environment-to-stack map.
 * ``analyse`` turns ``pulumi preview --refresh --json`` output into a report.
-  Any step other than ``same`` is a change; a ``refresh`` step counts only
-  when its old and new state differ.
+  A URN is drift when its refresh step's ``oldState`` differs from the
+  ``oldState`` of its next step (inputs and outputs) or a ``create`` follows
+  the refresh; any other non-``same`` step is pending.
 * ``issue-body`` renders a report (or a gap finding) as escaped Markdown.
 * ``gap`` checks the previous scheduled run of the nightly workflow.
 * ``prod-block`` refuses a prod ``up`` while a test-drift issue is open.

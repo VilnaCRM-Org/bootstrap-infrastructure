@@ -523,6 +523,12 @@ cancelled and late runs only. A nightly preview that overlaps an `up` can see
 in-flight changes and open a transient issue that the next clean run closes.
 The live nightly run on R2 state is verified by the owner after merge.
 
+To re-run a nightly drift run, use "Re-run all jobs". "Re-run failed jobs"
+keeps the passing leg's report under the earlier attempt number, so the report
+job counts that leg as failed (fail closed: a test leg would then block prod).
+A future `Resource.get` in `pulumi/clusters` would show as a `read` step, which
+the analyser counts as pending; revisit the classification before adding one.
+
 ## Cost
 
 - Existing servers are kept. The benchmark VPS and the UK VPS are already
