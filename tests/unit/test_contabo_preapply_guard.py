@@ -1695,7 +1695,7 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         )
     assert [(n.reinstall_generation, n.reinstall_role) for n in main.nodes] == [
         (1, "init"),
-        (None, None),
+        (1, "join"),
         (None, None),
     ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
