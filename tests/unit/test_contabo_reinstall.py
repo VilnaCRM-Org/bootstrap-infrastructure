@@ -3892,10 +3892,34 @@ class TestClusterRebuild:
         )
         assert codes(plan) == ["RI018", "RI019"]
 
-    def test_step2_join_without_the_flag_needs_removal(self, tmp_path: Path) -> None:
-        """Without clusterRebuild the former member main-2 trips RI017."""
+    def test_removing_the_flag_keeps_the_recorded_rebuild(self, tmp_path: Path) -> None:
+        """Without clusterRebuild the ledger's rebuild stays in force."""
         plan = rebuild_plan(tmp_path, after_step1(), (2, 2, 1), None)
-        assert codes(plan) == ["RI017"]
+        assert plan["findings"] == [] and plan["verified"] == ["main-1"]
+        assert plan["pending"][0]["rebuild"] == 1
+
+    def test_removing_the_flag_never_revives_the_old_cluster(
+        self, tmp_path: Path
+    ) -> None:
+        """Security F1: a stale low-named peer is never the join server."""
+        partial = state(entry("main-1"), entry("main-2", 2, rebuilt=1), entry("main-3"))
+        plan = rebuild_plan(tmp_path, partial, (1, 2, 2), None)
+        assert plan["findings"] == [] and plan["verified"] == ["main-2"]
+        assert plan["pending"][0]["joinServer"] == WG_IPS["main-2"]
+        assert plan["pending"][0]["rebuild"] == 1
+        retarget = firewall_preview(old={"inputs": {"instanceIds": ["102"]}})
+        plan = rebuild_plan(
+            tmp_path / "fw", partial, (1, 2, 1), None, preview=with_nodes(retarget)
+        )
+        assert [(f["code"], f["node"]) for f in plan["findings"]] == [
+            ("RI019", "main-1"),
+            ("RI019", "main-3"),
+        ]
+
+    def test_without_any_rebuild_the_rules_are_unchanged(self, tmp_path: Path) -> None:
+        """No flag and no marker: a former member still trips RI017."""
+        plain = state(entry("main-1", 2), entry("main-2"), entry("main-3"))
+        assert codes(rebuild_plan(tmp_path, plain, (2, 2, 1), None)) == ["RI017"]
 
     def test_step2_join_to_the_rebuilt_init(self, tmp_path: Path) -> None:
         """Step 2: main-2 joins main-1; RI017 is satisfied."""

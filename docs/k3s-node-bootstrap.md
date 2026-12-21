@@ -161,16 +161,19 @@ and RI017 refuses a former member that re-joins.
 ### The `clusterRebuild` exception
 
 The reviewed trigger is the stack key `contabo-clusters:clusterRebuild: N` in
-`Pulumi.main.yaml`. N is the rebuild number, an integer from 1. Use 1 for the
-first rebuild and a higher number for each restart. The stack file parser
+`Pulumi.main.yaml`. N is the rebuild number, an integer from 1 to 1000. Use 1
+for the first rebuild and a higher number for each restart. The stack file parser
 refuses the key in any other stack, so `rehearsal` keeps its rules.
 
-An `intent` or `accepted` ledger write made while N is set records
-`rebuildMember: N` on that node's entry (without the flag, a join records the
-marker of its join server, if it has one). Like `memberGeneration`, the value
-is sticky, and a `failed` write never changes it. The plan entry carries
-`rebuild: N`, so the marker is part of the reviewed plan hash. While N is
-set:
+The rebuild in force is N while the key is set. Without the key, it is the
+highest `rebuildMember` in the ledger, so a recorded rebuild stays in force
+when the key is removed. Without either, the rules above apply unchanged.
+
+An `intent` or `accepted` ledger write made while a rebuild N is in force
+records `rebuildMember: N` on that node's entry. Like `memberGeneration`, the
+value is sticky, and a `failed` write never changes it. The plan entry
+carries `rebuild: N`, so the marker is part of the reviewed plan hash. While
+rebuild N is in force:
 
 - Only entries marked `rebuildMember: N` can be verified. Every other
   verification belongs to a cluster that the rebuild replaces, whatever its
@@ -185,7 +188,7 @@ set:
   That node never joined the rebuilt cluster, so the cluster holds no node
   object and no etcd member of it. A node marked N may be a member, so RI017
   applies to it as usual.
-- RI021 refuses an N below a `rebuildMember` already in the ledger. It also
+- RI021 refuses a key value below a `rebuildMember` already in the ledger. It also
   refuses an `init` once another node is marked `rebuildMember: N`. A flag
   left in place therefore cannot wipe the rebuilt cluster, and only a
   reviewed higher N starts another rebuild. The init node's own entry does
@@ -204,12 +207,10 @@ already sit at a higher generation, for example after a rolling replacement.
 Its verification is still void, so a join can never be sent to the old
 cluster.
 
-After the rebuild, every node is marked N. With nothing pending, the flag
-then has no effect, and removing it is an optional cleanup. Without the flag,
-a `join` inherits the marker of its join server, so a node that joins the
-rebuilt cluster later is marked N as well. Re-adding the same number
-therefore cannot waive RI017 for a real member. Start any new rebuild with a
-higher number.
+After the rebuild, every node is marked N. Removing the key then changes
+nothing, because the ledger keeps rebuild N in force: later joins are marked
+N, so RI017 applies to every member, and a node that was never rebuilt stays
+unverified. Start any new rebuild with a higher number.
 
 ### What first boot does during a rebuild
 
@@ -262,7 +263,8 @@ approvals. Each PR also updates the committed-config assertion in
    - Wait until the verified set is main-1 and main-2.
 3. Set main-3 to `reinstall: {generation: 2, role: join}`. Wait until all
    three nodes are verified.
-4. Optional cleanup: remove `clusterRebuild` in a reviewed PR.
+4. Optional cleanup: remove `clusterRebuild` in a reviewed PR. The ledger
+   keeps rebuild N in force, so this changes no plan.
 
 ### When a step fails
 
