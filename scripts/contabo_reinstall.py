@@ -10,8 +10,9 @@ Subcommands:
   nodes and the standard image list into ``--output-dir`` for the preview job.
 * ``plan`` computes the deterministic, secret-free ``reinstall-plan.json`` from
   the committed stack file, the redacted preview, the ``discover`` summary, the
-  ledger and the label acknowledgement. Findings RI001 to RI017 refuse an ``up``
-  while a node is pending.
+  ledger and the label acknowledgement. Findings RI001 to RI019 refuse an ``up``
+  while a node is pending. RI018 and RI019 refuse a firewall attach and also
+  refuse it when no node is pending (issue 792).
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
   approved plan, checks the bootstrap inputs (RI018: the Cloudflare tunnel
   tokens of a Zero Trust stack), then wipes at most one node:
@@ -71,6 +72,10 @@ CERT_RE = re.compile(
 ENV_BY_STACK = {stack: env for env, stack in stack_helpers.ENVIRONMENT_STACKS.items()}
 TENANCY_VALUES = Path("platform/tenancy/values.yaml")
 PLAN_SCHEMA = 1
+ATTACH_CODES = frozenset({"RI018", "RI019"})
+# Only these firewall steps can change the attachment; ``same`` never does.
+ATTACH_OPS = ("create", "update")
+UNKNOWN_IDS = "<unknown>"
 
 # ----------------------------------------------------------------- R2 and Contabo
 R2_REGION = "auto"
@@ -1124,6 +1129,84 @@ def _ledger_findings(inputs: PlanInputs) -> list[Finding]:
     ]
 
 
+def _id_list(value: object) -> tuple[str, ...]:
+    """Return the sorted instance ids of a value.
+
+    ``None`` and an empty value have no id. Any other value that is not a list,
+    such as Pulumi's unknown-value string, is one unknown id, so an unknown
+    attachment fails closed and counts as a change.
+    """
+    if value is None or value in ("", [], ()):
+        return ()
+    if not isinstance(value, list):
+        return (UNKNOWN_IDS,)
+    return tuple(sorted(str(item) for item in value))
+
+
+def _step_ids(state: object) -> list[tuple[str, ...]]:
+    """Return the non-empty instance id lists of a state, inputs and outputs."""
+    found: list[tuple[str, ...]] = []
+    if isinstance(state, Mapping):
+        for section in ("inputs", "outputs"):
+            values = state.get(section)
+            for key in guard.INSTANCE_IDS_KEYS:
+                ids = _id_list(values.get(key)) if isinstance(values, Mapping) else ()
+                if ids:
+                    found.append(ids)
+    return found
+
+
+def _attaches(step: Mapping[str, Any]) -> bool:
+    """Return True when a Firewall step sets instance ids its old state lacks."""
+    new = _step_ids({"inputs": guard.step_state(step).get("inputs")})
+    old = _step_ids(step.get("oldState"))
+    return bool(new) and (not old or any(ids != new[0] for ids in new[1:] + old))
+
+
+def attach_change(preview: object) -> bool:
+    """Return True when the preview attaches or re-targets the cluster firewall.
+
+    A ``create`` or ``update`` step of a ``Firewall`` counts when its new
+    ``instanceIds`` are not empty and differ from the old ones. A ``same`` step
+    never counts, even when its old state lacks the ids. An absent or empty
+    old value counts as different. A detach (empty new ids) does not count.
+    """
+    return any(
+        guard.protected_kind(step) == "Firewall"
+        and step.get("op") in ATTACH_OPS
+        and _attaches(step)
+        for step in guard.preview_steps(preview)
+    )
+
+
+def _attach_findings(inputs: PlanInputs, pending: Sequence[object]) -> list[Finding]:
+    """RI018 and RI019: attach only alone and only after every node is verified."""
+    if not attach_change(inputs.preview):
+        return []
+    findings: list[Finding] = []
+    if pending:
+        findings.append(
+            (
+                "RI018",
+                "",
+                "the preview attaches the firewall in the same apply as a "
+                "pending reinstall; attach in its own apply",
+            )
+        )
+    verified = _verified_nodes(inputs)
+    findings += [
+        (
+            "RI019",
+            node.name,
+            "the preview attaches the firewall but this node is not verified "
+            "(ledger accepted plus an ok done report)",
+        )
+        for node in inputs.configs[inputs.stack].nodes
+        if node.name not in verified
+    ]
+    return findings
+
+
 def _entry_for(
     inputs: PlanInputs,
     node: guard.StackNode,
@@ -1156,9 +1239,10 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
     pending = _pending(inputs)
     findings: list[Finding] = _ledger_findings(inputs)
     entries: list[dict[str, Any]] = []
+    findings += _attach_findings(inputs, pending)
     cidrs = _node_cidrs(inputs)
+    verified = _verified_nodes(inputs)
     if pending:
-        verified = _verified_nodes(inputs)
         image_id, image_findings = _image_findings(inputs)
         findings += _generation_findings(inputs, pending)
         findings += _role_findings(inputs, pending, verified)
@@ -1181,6 +1265,9 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
             for code, node, message in sorted(set(findings))
         ],
         "nodeCidrs": cidrs,
+        # Shown in the preview comment. A change of this set between the reviewed
+        # preview and the apply changes the plan hash and refuses the apply.
+        "verified": sorted(verified),
     }
 
 
@@ -1190,8 +1277,15 @@ def plan_sha256(plan: object) -> str:
 
 
 def blocking(plan: Mapping[str, Any]) -> bool:
-    """Return True when the plan has a pending node and any finding."""
-    return bool(plan["pending"]) and bool(plan["findings"])
+    """Return True when a finding must refuse the ``up``.
+
+    An RI018 or RI019 finding always blocks. Any other finding blocks only
+    while a node is pending.
+    """
+    findings = plan["findings"]
+    if any(item["code"] in ATTACH_CODES for item in findings):
+        return True
+    return bool(plan["pending"]) and bool(findings)
 
 
 # ----------------------------------------------------------------- apply: inputs
@@ -1943,7 +2037,10 @@ def _inputs(
 
 
 def _run_plan(args: argparse.Namespace, ctx: dict[str, Any]) -> int:
-    """Write the plan; exit 1 when it has pending nodes and findings."""
+    """Write the plan; exit 1 when ``blocking`` refuses it.
+
+    That is any RI018 or RI019 finding, or a pending node with any finding.
+    """
     configs = stack_helpers.load_stack_configs(args.root)
     document = _read_optional(args.ledger)
     reports = _read_optional(args.done_reports) or {}

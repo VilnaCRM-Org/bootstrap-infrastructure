@@ -943,12 +943,204 @@ def _wipe_findings(plan: object) -> list[str]:
     return lines
 
 
+NO_REPORTS: Any = object()
+REPORT_VALUE_LIMIT = 80
+REPORT_NODE_LIMIT = 10
+REPORT_INVALID = "invalid"
+# Same names as contabo_reinstall.REPORT_APPLICATIONS (a test pins them equal;
+# contabo_reinstall imports this module, so it cannot be imported here).
+REPORT_APPLICATIONS = ("root", "argocd")
+REPORTS_TITLE = (
+    "First-boot reports (as reported by the node; the plan decides verification):"
+)
+_REPORT_VERSION = re.compile(r"v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\+k3s[0-9]{1,3}")
+_REPORT_CHECK = re.compile(r"[a-z0-9-]{1,40}")
+_REPORT_NODE = re.compile(r"[a-z0-9-]{1,40}")
+_REPORT_STATE = re.compile(r"[A-Za-z]{1,20}")
+_REPORT_SEAL = re.compile(r"[0-9a-f]{64}")
+
+
+def _report_field(
+    value: object, pattern: re.Pattern[str], hidden: tuple[str, ...]
+) -> str:
+    """Return a node-sourced string only if it matches its allowlist."""
+    if not isinstance(value, str):
+        return REPORT_INVALID
+    # An over-long value is invalid outright; never slice it before checking.
+    if len(value) > REPORT_VALUE_LIMIT:
+        return REPORT_INVALID
+    text = redact_text(value, hidden)
+    if not pattern.fullmatch(text):
+        return REPORT_INVALID
+    return escape_markdown(text)
+
+
+def _report_result(value: object) -> str:
+    """Allow only the two results the node script writes."""
+    if isinstance(value, str) and value in ("ok", "failed"):
+        return value
+    return REPORT_INVALID
+
+
+def _report_generation(value: object) -> str:
+    """Allow an integer generation from 1 to 1000; never a bool."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1000:
+        return str(value)
+    return REPORT_INVALID
+
+
+def _report_seal(value: object, hidden: tuple[str, ...]) -> str:
+    """Shorten a 64-hex sealing fingerprint to its first and last four."""
+    if value is None:
+        return "none"
+    text = _report_field(value, _REPORT_SEAL, hidden)
+    if text == REPORT_INVALID:
+        return text
+    return f"{text[:4]}…{text[-4:]}"
+
+
+def _report_applications(value: object, hidden: tuple[str, ...]) -> str:
+    """Render ``name sync/health`` for the reviewed applications only."""
+    states = value if isinstance(value, Mapping) else {}
+    parts = []
+    for name in REPORT_APPLICATIONS:
+        state = states.get(name)
+        if state is None:
+            parts.append(f"{name} missing")
+            continue
+        sync = health = None
+        if isinstance(state, Mapping):
+            sync, health = state.get("sync"), state.get("health")
+        parts.append(
+            f"{name} {_report_field(sync, _REPORT_STATE, hidden)}"
+            f"/{_report_field(health, _REPORT_STATE, hidden)}"
+        )
+    return ", ".join(parts)
+
+
+def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
+    """Render one node's done report from allowlisted fields only."""
+    name = _report_field(node, _REPORT_NODE, hidden)
+    if report is None:
+        return f"- {name}: no report yet"
+    if not isinstance(report, Mapping):
+        return f"- {name}: unreadable"
+    fields = [
+        f"result {_report_result(report.get('result'))}",
+        f"k3s {_report_field(report.get('k3sVersion'), _REPORT_VERSION, hidden)}",
+        f"sealing {_report_seal(report.get('sealingFingerprint'), hidden)}",
+        f"applications {_report_applications(report.get('applications'), hidden)}",
+    ]
+    failed = report.get("failedCheck")
+    if failed not in (None, ""):
+        fields.insert(1, f"failed check {_report_field(failed, _REPORT_CHECK, hidden)}")
+    generation = _report_generation(report.get("generation"))
+    return f"- {name} generation {generation}: " + ", ".join(fields)
+
+
+def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
+    """Render the first-boot reports block; nothing when the file is absent."""
+    if reports is NO_REPORTS:
+        return []
+    if not isinstance(reports, Mapping):
+        return ["First-boot reports: unreadable"]
+    if not reports:
+        return ["First-boot reports: none"]
+    nodes = sorted(reports, key=str)
+    lines = [REPORTS_TITLE]
+    lines.extend(
+        _report_line(node, reports[node], hidden) for node in nodes[:REPORT_NODE_LIMIT]
+    )
+    if len(nodes) > REPORT_NODE_LIMIT:
+        lines.append(f"- … {len(nodes) - REPORT_NODE_LIMIT} more")
+    return lines
+
+
+def _verified_lines(plan: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the plan's verified nodes; nothing when the plan has no such list."""
+    verified = plan.get("verified") if isinstance(plan, Mapping) else None
+    if not isinstance(verified, list):
+        return []
+    names = [_report_field(name, _REPORT_NODE, hidden) for name in verified]
+    if not names:
+        return ["Verified nodes: none"]
+    shown = ", ".join(names[:REPORT_NODE_LIMIT])
+    more = len(names) - REPORT_NODE_LIMIT
+    suffix = f", … {more} more" if more > 0 else ""
+    return [f"Verified nodes: {shown}{suffix}"]
+
+
+def _public_text(value: object, pattern: re.Pattern[str]) -> str | None:
+    """Return a node-written string only if it matches its allowlist, else invalid."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > REPORT_VALUE_LIMIT:
+        return REPORT_INVALID
+    return value if pattern.fullmatch(value) else REPORT_INVALID
+
+
+def _public_application(value: object) -> dict[str, str | None] | None:
+    """Project one application state to its sync and health words."""
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        return {"sync": REPORT_INVALID, "health": REPORT_INVALID}
+    return {
+        "sync": _public_text(value.get("sync"), _REPORT_STATE),
+        "health": _public_text(value.get("health"), _REPORT_STATE),
+    }
+
+
+def _public_generation(value: object) -> object:
+    """Return an integer generation from 1 to 1000, else ``invalid``."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1000:
+        return value
+    return REPORT_INVALID
+
+
+def _public_report(report: object) -> object:
+    """Project one done report to the allowlisted fields; never copy anything else."""
+    if report is None or not isinstance(report, Mapping):
+        return None if report is None else "unreadable"
+    applications = report.get("applications")
+    states = applications if isinstance(applications, Mapping) else {}
+    result = report.get("result")
+    return {
+        "generation": _public_generation(report.get("generation")),
+        "result": result if result in ("ok", "failed") else REPORT_INVALID,
+        "failedCheck": _public_text(report.get("failedCheck") or None, _REPORT_CHECK),
+        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION),
+        "sealingFingerprint": _public_text(
+            report.get("sealingFingerprint"), _REPORT_SEAL
+        ),
+        "applications": {
+            name: _public_application(states.get(name)) for name in REPORT_APPLICATIONS
+        },
+    }
+
+
+def project_reports(reports: object) -> object:
+    """Return the public projection of the node-written done reports.
+
+    Only allowlisted keys survive and every value is validated, so the 7-day
+    artifact never holds a raw node-written byte beyond those fields.
+    """
+    if not isinstance(reports, Mapping):
+        return None
+    return {
+        name: _public_report(report)
+        for name, report in sorted(reports.items(), key=lambda item: str(item[0]))
+        if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+    }
+
+
 def summarize(
     preview: object,
     results: object,
     header: Mapping[str, str],
     secret_values: Iterable[str] = (),
     wipe_plan: object = None,
+    done_reports: object = NO_REPORTS,
 ) -> str:
     """Return the redacted Markdown PR comment for one preview."""
     head = {key: escape_markdown(value) for key, value in header.items()}
@@ -977,8 +1169,12 @@ def summarize(
         lines.extend(["", UNAVAILABLE_WIPE_LINE])
     else:
         lines.extend(["", *_wipe_lines(wipe_plan)])
-    lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
+    lines.extend(_verified_lines(wipe_plan, hidden))
+    report_lines = _report_lines(done_reports, hidden)
+    if report_lines:
+        lines.extend(["", *report_lines])
+    lines.extend(["", "Guards:", *_result_lines(results)])
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
 
 
@@ -1154,9 +1350,15 @@ def _build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--preview", type=Path, required=True)
     summary.add_argument("--results", type=Path)
     summary.add_argument("--reinstall-plan", type=Path)
+    summary.add_argument("--done-reports", type=Path)
     summary.add_argument("--output", type=Path, required=True)
     for key in ("environment", "action", "stack", "head-sha", "backend"):
         summary.add_argument(f"--{key}", required=True)
+    project = commands.add_parser(
+        "project-reports", help="write the allowlisted projection of the done reports"
+    )
+    project.add_argument("--input", type=Path, required=True)
+    project.add_argument("--output", type=Path, required=True)
     allowed = commands.add_parser("authorize", help="parse and authorize a comment")
     allowed.add_argument("--pull-request", type=Path, required=True)
     allowed.add_argument("--repository", required=True)
@@ -1249,6 +1451,16 @@ def _run_digest(args: argparse.Namespace, _context: Context) -> int:
     return EXIT_OK
 
 
+def _read_done_reports(path: Path | None) -> object:
+    """Read the done reports; an unreadable file is reported, never fatal."""
+    if path is None:
+        return NO_REPORTS
+    try:
+        return guard.read_json(path)
+    except (guard.GuardInputError, RecursionError, ValueError):
+        return None
+
+
 def _run_summarize(args: argparse.Namespace, context: Context) -> int:
     """Write the redacted PR comment of a preview."""
     results = None if args.results is None else guard.read_json(args.results)
@@ -1263,10 +1475,26 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
         None if args.reinstall_plan is None else guard.read_json(args.reinstall_plan)
     )
     text = summarize(
-        guard.read_json(args.preview), results, header, context.hidden, wipe_plan
+        guard.read_json(args.preview),
+        results,
+        header,
+        context.hidden,
+        wipe_plan,
+        _read_done_reports(args.done_reports),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8")
+    return EXIT_OK
+
+
+def _run_project_reports(args: argparse.Namespace, _context: Context) -> int:
+    """Write the allowlisted projection of the node-written done reports."""
+    projection = project_reports(_read_done_reports(args.input))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        json.dumps(projection, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
     return EXIT_OK
 
 
@@ -1310,6 +1538,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "redact-preview": _run_redact_preview,
     "digest": _run_digest,
     "summarize": _run_summarize,
+    "project-reports": _run_project_reports,
     "authorize": _run_authorize,
     "verify-dispatch": _run_verify_dispatch,
 }
