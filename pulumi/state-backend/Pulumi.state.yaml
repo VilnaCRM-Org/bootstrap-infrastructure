@@ -17,6 +17,6 @@ config:
   # While a value is a placeholder, the token is declared without its zone
   # policy and a warning is shown.
   contabo-state-backend:zoneIds:
-    test: REPLACE_WITH_TEST_ZONE_ID
-    prod: REPLACE_WITH_PROD_ZONE_ID
+    test: d8065539a4e1bf7bbeae51f9af365e3f
+    prod: ab691b1703ae35c31088fc45151b08fb
 encryptionsalt: v1:kcKiDF20AlI=:v1:vrg7zHusKYfRZDy3:N7MouJhhvBpl2q1pi6H3DWWtptXheg==
