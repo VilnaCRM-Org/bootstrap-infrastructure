@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import ssl
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -216,40 +217,40 @@ def _patch_network(
             raise OSError("refused")
         return _Tls(None)
 
-    monkeypatch.setattr(probe, "_context", lambda version: context)
+    monkeypatch.setattr(probe, "_context", lambda: context)
     monkeypatch.setattr(probe.socket, "create_connection", connect)
 
 
 @pytest.mark.parametrize(("alpn", "expected"), [("h2", "h2"), (None, "")])
-def test_handshake_success(
+def test_tls12_handshake_success(
     monkeypatch: pytest.MonkeyPatch, alpn: str | None, expected: str
 ) -> None:
     _patch_network(monkeypatch, _Context(alpn))
     assert probe.handshake(HOST, "TLSv1_2") == expected
 
 
-@pytest.mark.parametrize("error", [ssl.SSLError("x")])
-def test_handshake_failure_returns_none(
-    monkeypatch: pytest.MonkeyPatch, error: Exception
+def test_tls12_handshake_tls_failure_returns_none(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _patch_network(monkeypatch, _Context(None, error))
+    _patch_network(monkeypatch, _Context(None, ssl.SSLError("x")))
     assert probe.handshake(HOST, "TLSv1_2") is None
 
 
-def test_handshake_network_error_is_raised_not_refused(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("reset", [False, True])
+def test_tls12_handshake_network_error_is_raised(
+    monkeypatch: pytest.MonkeyPatch, reset: bool
 ) -> None:
-    _patch_network(monkeypatch, _Context(None), connect_error=True)
-    with pytest.raises(OSError, match="refused"):
-        probe.handshake(HOST, "TLSv1_1")
+    error = ConnectionResetError("reset") if reset else None
+    _patch_network(monkeypatch, _Context(None, error), connect_error=not reset)
+    with pytest.raises(OSError):
+        probe.handshake(HOST, "TLSv1_2")
 
 
-def test_handshake_socket_error_after_connect_is_raised(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _patch_network(monkeypatch, _Context(None, ConnectionResetError("reset")))
-    with pytest.raises(OSError, match="reset"):
-        probe.handshake(HOST, "TLSv1_1")
+def test_context_is_verifying_tls12_only_with_alpn() -> None:
+    context = probe._context()
+    assert context.minimum_version == context.maximum_version == ssl.TLSVersion.TLSv1_2
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
 
 
 def test_main_reports_a_tls11_network_error(capsys: pytest.CaptureFixture[str]) -> None:
@@ -257,53 +258,84 @@ def test_main_reports_a_tls11_network_error(capsys: pytest.CaptureFixture[str]) 
     assert json.loads(capsys.readouterr().out)["error"] == "OSError"
 
 
-@pytest.mark.parametrize("error", [ssl.SSLError("x"), ValueError("x")])
-def test_handshake_unsupported_version_raises_value_error(
-    monkeypatch: pytest.MonkeyPatch, error: Exception
-) -> None:
-    def refuse(version: Any) -> Any:
+# ------------------------------------------- TLS 1.1 through openssl s_client
+
+ACCEPTED = "CONNECTION ESTABLISHED\nProtocol version: TLSv1.1\n"
+REFUSED = "error:0A00042E:SSL routines:tlsv1 alert protocol version\n"
+
+
+def test_openssl_argv_is_fixed_and_tls11_only() -> None:
+    argv = probe.openssl_tls11_argv(HOST)
+    assert argv[:2] == ["openssl", "s_client"]
+    assert argv[argv.index("-connect") + 1] == f"{HOST}:443"
+    assert argv[argv.index("-servername") + 1] == HOST
+    assert "-tls1_1" in argv
+    assert not any(item.startswith("-tls1_2") or item == "-tls1_3" for item in argv)
+
+
+@pytest.mark.parametrize(
+    ("code", "output", "expected"),
+    [(0, ACCEPTED, ""), (1, REFUSED, None), (0, "CONNECTION ESTABLISHED", None)],
+)
+def test_classify_tls11(code: int, output: str, expected: str | None) -> None:
+    assert probe.classify_tls11(code, output) == expected
+
+
+def test_classify_tls11_local_inability_is_skipped() -> None:
+    with pytest.raises(ValueError, match="TLS 1.1"):
+        probe.classify_tls11(1, "error: no protocols available")
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "BIO_lookup_ex: Name or service not known\nconnect:errno=22",
+        "connect: Connection refused",
+        "Network is unreachable",
+    ],
+)
+def test_classify_tls11_network_error_is_raised(output: str) -> None:
+    with pytest.raises(OSError, match="network error"):
+        probe.classify_tls11(1, output)
+
+
+class _Completed:
+    def __init__(self, code: int, out: str, err: str = "") -> None:
+        self.returncode, self.stdout, self.stderr = code, out, err
+
+
+def test_tls11_handshake_runs_openssl_without_a_request() -> None:
+    seen: dict[str, Any] = {}
+
+    def runner(argv: list[str], **kwargs: Any) -> _Completed:
+        seen.update(argv=argv, **kwargs)
+        return _Completed(1, "", REFUSED)
+
+    assert probe.tls11_handshake(HOST, runner) is None
+    assert seen["argv"] == probe.openssl_tls11_argv(HOST)
+    assert seen["input"] == ""
+    assert seen["check"] is False
+    assert seen["timeout"] == probe.TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize(
+    ("error", "raised"),
+    [
+        (FileNotFoundError("openssl"), ValueError),
+        (subprocess.TimeoutExpired(["openssl"], 10), OSError),
+    ],
+)
+def test_tls11_handshake_runner_errors(error: Exception, raised: type) -> None:
+    def runner(argv: list[str], **kwargs: Any) -> _Completed:
         raise error
 
-    monkeypatch.setattr(probe, "_context", refuse)
-    with pytest.raises(ValueError, match="TLS 1.1"):
-        probe.handshake(HOST, "TLSv1_1")
+    with pytest.raises(raised):
+        probe.tls11_handshake(HOST, runner)
 
 
-def test_context_pins_one_version_and_alpn() -> None:
-    context = probe._context(ssl.TLSVersion.TLSv1_2)
-    assert context.minimum_version == context.maximum_version == ssl.TLSVersion.TLSv1_2
-    assert context.verify_mode == ssl.CERT_REQUIRED
-
-
-def test_context_below_tls12_only_tests_protocol_acceptance() -> None:
-    try:
-        context = probe._context(ssl.TLSVersion.TLSv1_1)
-    except ssl.SSLError:  # pragma: no cover - OpenSSL built without TLS 1.1
-        pytest.skip("local OpenSSL cannot pin TLS 1.1")
-    assert context.verify_mode == ssl.CERT_NONE
-    assert context.check_hostname is False
-
-
-def _ssl_error(reason: str) -> ssl.SSLError:
-    error = ssl.SSLError(reason)
-    error.reason = reason
-    return error
-
-
-def test_handshake_local_no_protocol_is_skipped(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _patch_network(monkeypatch, _Context(None, _ssl_error(probe.LOCAL_NO_PROTOCOL)))
-    with pytest.raises(ValueError, match="TLS 1.1"):
-        probe.handshake(HOST, "TLSv1_1")
-
-
-def test_handshake_server_protocol_alert_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    error = _ssl_error("TLSV1_ALERT_PROTOCOL_VERSION")
-    _patch_network(monkeypatch, _Context(None, error))
-    assert probe.handshake(HOST, "TLSv1_1") is None
+def test_handshake_dispatches_tls11_to_openssl(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe, "tls11_handshake", lambda host: f"tls11:{host}")
+    assert probe.handshake(HOST, "TLSv1_1") == f"tls11:{HOST}"
 
 
 CLOUDFLARE_HEADERS = {"server": "cloudflare", "cf-ray": "1-TBS"}

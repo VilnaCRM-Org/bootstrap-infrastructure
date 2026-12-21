@@ -72,9 +72,9 @@ TLS 1.2 succeeds with ALPN `h2`. It also reports whether
 `Strict-Transport-Security` is present, as information only. With `WAF=1`
 (apex and `www` only) it also sends one harmless Log4Shell-shaped query string
 whose lookup target is `probe.invalid` (never resolves) and requires Cloudflare
-to answer 403. A TLS 1.1 certificate error never counts as a refused handshake:
-that attempt skips certificate checks and only asks whether the protocol is
-accepted. A TLS 1.1 check that this client cannot run is marked `skipped` and fails
+to answer 403. The TLS 1.1 attempt runs in the system `openssl s_client -tls1_1`
+(fixed argv, no shell, no request sent); the probe itself never builds a TLS
+1.1 context. Only a TLS alert counts as a refusal; a network error is an error. A TLS 1.1 check that this client cannot run is marked `skipped` and fails
 the probe (it never passes silently); a network error is reported as an error,
 never as a refused handshake. The WAF check needs a 403 that carries
 `server: cloudflare` and `cf-ray`. Cloudflare's own 301 carries a short HTML

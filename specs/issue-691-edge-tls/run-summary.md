@@ -21,6 +21,8 @@ the coordinator session.
 | implement | PASSED | program, token groups, guard, probe, docs, tests |
 | local unit battery | PASSED | `pytest tests/unit` (uv, serial): 9829 passed, 3 skipped; touched modules 100% line and branch. `make test-unit` could not start: Docker has no free network pool (other sessions' stacks) |
 | lint | PASSED | ruff check/format, bandit, xenon B/B/A on touched files; bats `edge-tls` tests |
+| probe live sanity | PASSED | 2026-12-21: `github.com` (TLS 1.2 floor) passes every check; `cloudflare.com` (accepts TLS 1.1, no redirect) fails `tls11-refused` and `http-redirect` as expected |
+| CodeQL | FAILED then fixed | `py/insecure-protocol` (high) on the probe's own TLS 1.1 context; the TLS 1.1 attempt now runs in `openssl s_client` |
 | live baseline probe | INFO | 2026-12-21: `vilnacrmtest.com` and `vilnacrm.com` do not resolve yet (`gaierror`); public records arrive with S3.10 (#416) |
 
 ## Decisions (owner asleep; each with its reason)

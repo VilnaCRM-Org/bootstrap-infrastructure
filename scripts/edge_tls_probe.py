@@ -24,6 +24,7 @@ import http.client
 import json
 import socket
 import ssl
+import subprocess  # nosec B404 - runs only the fixed openssl s_client argv
 import sys
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -37,11 +38,19 @@ TIMEOUT_SECONDS = 10
 WAF_PROBE_PATH = "/?q=%24%7Bjndi%3Aldap%3A%2F%2Fprobe.invalid%2Fa%7D"
 WAF_BLOCK_STATUS = 403
 SKIPPED_NO_TLS11 = "skipped: client cannot offer TLS 1.1"
-# OpenSSL reason when the local library refuses to offer the pinned version.
-LOCAL_NO_PROTOCOL = "NO_PROTOCOLS_AVAILABLE"
+# Output of ``openssl s_client`` that means the network, not TLS, failed.
+NETWORK_MARKERS = (
+    "connect:errno",
+    "bio_lookup",
+    "name or service not known",
+    "connection refused",
+    "connection timed out",
+    "network is unreachable",
+)
 
 HttpGet = Callable[[str, str, bool], tuple[int, dict[str, str], bytes]]
 Handshake = Callable[[str, str], str | None]
+Runner = Callable[..., Any]
 
 
 def http_get(host: str, path: str, secure: bool) -> tuple[int, dict[str, str], bytes]:
@@ -57,46 +66,90 @@ def http_get(host: str, path: str, secure: bool) -> tuple[int, dict[str, str], b
         connection.close()
 
 
-def _context(version: ssl.TLSVersion) -> ssl.SSLContext:
-    """Return a client context pinned to exactly one TLS version.
-
-    Below TLS 1.2 the context only asks whether the server accepts the
-    protocol: certificate checks are off (no request is sent) and the OpenSSL
-    security level is lowered so a modern client can still offer TLS 1.1. A
-    certificate error therefore never counts as a refused handshake.
-    """
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    if version < ssl.TLSVersion.TLSv1_2:
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
-        context.set_ciphers("DEFAULT:@SECLEVEL=0")
-    context.minimum_version = version
-    context.maximum_version = version
+def _context() -> ssl.SSLContext:
+    """Return a verifying client context pinned to TLS 1.2 that offers h2."""
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
     context.set_alpn_protocols(["h2", "http/1.1"])
     return context
 
 
-def handshake(host: str, version_name: str) -> str | None:
-    """Return the negotiated ALPN protocol (or "") on success, None on refusal.
+def tls12_handshake(host: str) -> str | None:
+    """Return the ALPN protocol (or "") of a TLS 1.2 handshake, None on failure.
 
-    Only a TLS-level failure (an ``ssl.SSLError`` from the server) counts as a
-    refusal. A network error (DNS, timeout, reset) is raised as ``OSError`` so
-    it can never pass as "TLS 1.1 refused". Raises ``ValueError`` when the
-    local OpenSSL cannot offer the version.
+    A network error (DNS, timeout, reset) is raised as ``OSError``.
     """
-    version = ssl.TLSVersion[version_name]
-    try:
-        context = _context(version)
-    except (ssl.SSLError, ValueError) as error:
-        raise ValueError(SKIPPED_NO_TLS11) from error
     try:
         with socket.create_connection((host, 443), timeout=TIMEOUT_SECONDS) as raw:
-            with context.wrap_socket(raw, server_hostname=host) as tls:
+            with _context().wrap_socket(raw, server_hostname=host) as tls:
                 return tls.selected_alpn_protocol() or ""
-    except ssl.SSLError as error:
-        if getattr(error, "reason", None) == LOCAL_NO_PROTOCOL:
-            raise ValueError(SKIPPED_NO_TLS11) from error
+    except ssl.SSLError:
         return None
+
+
+def openssl_tls11_argv(host: str) -> list[str]:
+    """Return the fixed ``openssl s_client`` argv offering only TLS 1.1.
+
+    The probe never builds a TLS 1.1 context of its own: the attempt runs in
+    the system ``openssl`` binary, sends no request (stdin is empty) and only
+    asks whether the server accepts the protocol. The security level is
+    lowered so a modern OpenSSL can still offer TLS 1.1.
+    """
+    return [
+        "openssl",
+        "s_client",
+        "-connect",
+        f"{host}:443",
+        "-servername",
+        host,
+        "-tls1_1",
+        "-cipher",
+        "DEFAULT:@SECLEVEL=0",
+        "-brief",
+    ]
+
+
+def classify_tls11(returncode: int, output: str) -> str | None:
+    """Map an ``openssl s_client -tls1_1`` result to the handshake contract.
+
+    Returns "" when the server accepted TLS 1.1 and None when it refused.
+    Raises ``ValueError`` when this OpenSSL cannot offer TLS 1.1 and
+    ``OSError`` on a network error, so neither can pass as a refusal.
+    """
+    lowered = output.lower()
+    if "no protocols available" in lowered:
+        raise ValueError(SKIPPED_NO_TLS11)
+    if any(marker in lowered for marker in NETWORK_MARKERS):
+        raise OSError(f"network error during the TLS 1.1 attempt: {output[:120]}")
+    if returncode == 0 and "protocol version: tlsv1.1" in lowered:
+        return ""
+    return None
+
+
+def tls11_handshake(host: str, runner: Runner = subprocess.run) -> str | None:
+    """Try TLS 1.1 through ``openssl s_client``; see ``classify_tls11``."""
+    try:
+        result = runner(  # fixed argv, no shell, no request is sent
+            openssl_tls11_argv(host),
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_SECONDS,
+            check=False,
+        )
+    except FileNotFoundError as error:
+        raise ValueError(SKIPPED_NO_TLS11) from error
+    except subprocess.TimeoutExpired as error:
+        raise OSError("TLS 1.1 attempt timed out") from error
+    return classify_tls11(result.returncode, f"{result.stdout}\n{result.stderr}")
+
+
+def handshake(host: str, version_name: str) -> str | None:
+    """Dispatch the TLS 1.1 or TLS 1.2 handshake of one host."""
+    if version_name == "TLSv1_1":
+        return tls11_handshake(host)
+    return tls12_handshake(host)
 
 
 def check_redirect(host: str, getter: HttpGet) -> dict[str, Any]:
