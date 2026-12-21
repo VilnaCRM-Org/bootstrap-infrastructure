@@ -1063,10 +1063,10 @@ def _parse_ssh_key_ids(value: object, label: str) -> tuple[int, ...]:
 
 
 def _parse_rebuild(config: Mapping[str, Any], stack: str, label: str) -> int | None:
-    """Return the optional one-shot ``clusterRebuild`` generation of ``main``.
+    """Return the optional one-shot ``clusterRebuild`` number of ``main``.
 
-    It must be an integer from 2 (generation 1 is the first install, not a
-    rebuild) to the last reinstall generation, and only ``main`` may set it.
+    It is an integer from 1 to the last reinstall generation; only ``main``
+    may set it. The reinstall helper records it as ``rebuildMember``.
     """
     if REBUILD_KEY not in config:
         return None
@@ -1078,11 +1078,10 @@ def _parse_rebuild(config: Mapping[str, Any], stack: str, label: str) -> int | N
     if (
         not isinstance(value, int)
         or isinstance(value, bool)
-        or value < 2
         or value not in REINSTALL_GENERATIONS
     ):
         raise GuardInputError(
-            f"{label} {REBUILD_KEY} must be an integer from 2 to "
+            f"{label} {REBUILD_KEY} must be an integer from 1 to "
             f"{REINSTALL_GENERATIONS.stop - 1}"
         )
     return value

@@ -148,95 +148,114 @@ Do the production step only after the matching test-stack step is verified.
 ## Rebuilding the main cluster
 
 Use this only when the whole `main` cluster is replaced and nothing on it is
-worth keeping (issue 751). The owner chose it on 2026-12-22 to give main-1,
-main-2 and main-3 the Cloudflare host connector: they were verified at
-generation 1, prod has no admin path to run `kubectl delete node`, and the
-cluster held only k3s, Argo CD and platform add-ons. Without the exception,
-RI004 refuses a new `init` while a node is verified, and RI017 refuses the
-re-join of a former member.
+worth keeping (issue 751). The owner chose this on 2026-12-22 so that main-1,
+main-2 and main-3 get the Cloudflare host connector. The reasons:
+
+- All three nodes were verified at generation 1.
+- Prod has no admin path to run `kubectl delete node`.
+- The cluster held only k3s, Argo CD and the platform add-ons.
+
+Without the exception, RI004 refuses a new `init` while a node is verified,
+and RI017 refuses a former member that re-joins.
 
 ### The `clusterRebuild` exception
 
 The reviewed trigger is the stack key `contabo-clusters:clusterRebuild: N` in
-`Pulumi.main.yaml`, where N is the rebuild generation (an integer of 2 or
-more). The stack file parser refuses the key in any other stack, so
-`rehearsal` keeps its rules. While N is set:
+`Pulumi.main.yaml`. N is the rebuild number, an integer from 1. Use 1 for the
+first rebuild and a higher number for each restart. The stack file parser
+refuses the key in any other stack, so `rehearsal` keeps its rules.
 
-- A done report of a ledger generation below N does not count as verified.
-  It belongs to the cluster the rebuild replaces. This applies to peer
-  selection, to RI004, to RI019 and to the `Verified nodes` line.
-- RI004: with no node verified at N or later, the old init node can run
-  `init` at N. This creates a new cluster. Every other RI004 condition still
-  holds: no other node may be pending, and no other node may have an `init`
-  entry in `intent` or `accepted`.
-- RI005: a `join` needs a peer verified at N or later, so every join enters
-  the new cluster. `joinServer` is the lowest-named such peer.
-- RI017 is satisfied for a node that reinstalls at N or later and never
-  reached `intent` or `accepted` at N or later. That node was a member only
-  of the old cluster. The new cluster never had it as a member, so there is
-  no node object or etcd member to delete. A node that did reach N is a
-  possible member of the new cluster, and RI017 applies to it as usual.
-- RI021 refuses a pending node below N. It also refuses an `init` once
-  another node reached `intent` or `accepted` at N or later. A flag left in
-  place therefore cannot wipe the rebuilt cluster. Another rebuild needs a
-  reviewed, higher N. The init node's own entry does not count, so a failed
-  init can retry.
+An `intent` or `accepted` ledger write made while N is set records
+`rebuildMember: N` on that node's entry. Like `memberGeneration`, the value
+is sticky, and a `failed` write never changes it. The plan entry carries
+`rebuild: N`, so the marker is part of the reviewed plan hash. While N is
+set:
+
+- Only entries marked `rebuildMember: N` can be verified. Every other
+  verification belongs to a cluster that the rebuild replaces, whatever its
+  generation. This applies to peer selection, RI004, RI019 and the
+  `Verified nodes` line.
+- RI004: a node can run `init` while no node of rebuild N is verified and no
+  other node has an `init` entry of rebuild N in `intent` or `accepted`.
+  The init creates the new cluster. No other node may be pending.
+- RI005: a `join` needs a peer verified under N, so every join enters the new
+  cluster. `joinServer` is the lowest-named such peer.
+- RI017 is satisfied for a node whose entry is not marked `rebuildMember: N`.
+  That node never joined the rebuilt cluster, so the cluster holds no node
+  object and no etcd member of it. A node marked N may be a member, so RI017
+  applies to it as usual.
+- RI021 refuses an N below a `rebuildMember` already in the ledger. It also
+  refuses an `init` once another node is marked `rebuildMember: N`. A flag
+  left in place therefore cannot wipe the rebuilt cluster, and only a
+  reviewed higher N starts another rebuild. The init node's own entry does
+  not count, so a failed init can retry.
 
 Why RI017 is satisfied automatically instead of through
 `previousMemberRemoved`: that key states that someone ran
 `kubectl delete node` against the cluster the node joins. During a rebuild
-nobody ran it, so setting the key would be a false statement and would
-weaken its meaning for later re-joins. The exception is derived instead from
-the reviewed flag and the ledger, and it covers only nodes that provably were
-never members of the new cluster.
+nobody runs that command. Setting the key would be a false statement and
+would weaken its meaning for later re-joins. The exception comes instead
+from the reviewed flag and the ledger marker. It covers only nodes that the
+ledger shows never joined the rebuilt cluster.
 
-With nothing pending, the flag has no effect once every node is at
-generation N or later. Remove it in a later reviewed PR anyway.
+The marker matters more than the generation. A node of the old cluster can
+already sit at a higher generation, for example after a rolling replacement.
+Its verification is still void, so a join can never be sent to the old
+cluster.
+
+After the rebuild, every node is marked N. With nothing pending, the flag
+then has no effect. Remove it in a later reviewed PR. After removal, never
+set the same number again; always use a higher one.
 
 ### What first boot does during a rebuild
 
-- The `init` node renders `cluster-init: true` and starts a plain
-  `k3s server`. It never passes `cluster-reset` or a restore path. The old
-  cluster's snapshots in `etcdS3Bucket` under the `main/` folder stay there
-  and are never restored. The old nodes keep writing snapshots to that
-  folder until they are wiped.
-- The sealing key is applied again from `K3S_SEALING_CERT_PEM` and
-  `K3S_SEALING_KEY_PEM`, so `sealingCertSha256` does not change. Secrets
-  sealed with that certificate still decrypt. `K3S_CLUSTER_TOKEN` does not change either.
-- WireGuard peers come from the stack file, not from the ledger, so every
-  node keeps the same peer set (RI014). The firewall stays attached. Its
-  preview step stays `same`, so RI018 and RI019 do not fire. A preview that
-  re-targets the firewall during the rebuild is refused, because the old
-  nodes now count as unverified.
-- Until a node is wiped, it keeps running the old cluster. After step 1,
-  main-2 and main-3 still hold the old etcd quorum. After step 2, main-3 runs
-  alone without quorum. The old etcd members reject the new main-1, because
-  its cluster ID differs. Run the three steps without long pauses.
+- **No etcd restore.** The `init` node renders `cluster-init: true` and
+  starts a plain `k3s server`, never with `cluster-reset` or a restore path.
+  The old cluster's snapshots under `main/` in `etcdS3Bucket` are never
+  restored. k3s snapshot retention works per node name, so the new nodes may
+  prune old snapshots that carry their names.
+- **Same secrets.** The sealing key is applied again from
+  `K3S_SEALING_CERT_PEM` and `K3S_SEALING_KEY_PEM`, so `sealingCertSha256`
+  does not change. Secrets sealed with that certificate still decrypt.
+  `K3S_CLUSTER_TOKEN` does not change either.
+- **Same peers and firewall.** WireGuard peers come from the stack file, not
+  from the ledger, so every node keeps the same peer set (RI014). The
+  firewall stays attached and its preview step stays `same`, so RI018 and
+  RI019 do not fire. A preview that re-targets the firewall during the
+  rebuild is refused, because the old nodes now count as unverified.
+- **Old nodes keep running.** A node keeps running the old cluster until it
+  is wiped. After step 1, main-2 and main-3 still hold the old etcd quorum.
+  After step 2, main-3 runs alone without quorum. The old etcd members reject
+  the new main-1 because its cluster ID differs. Run the three steps without
+  long pauses.
 
 ### Prerequisites
 
-- Every prerequisite above still holds (RI007 to RI014). Do not change
-  `k3s-pin.json`, `platform/` or `scripts/platform_tree.py` during the
-  rebuild: RI016 compares the pin with the new main-1 report.
-- To get the host connector, `zeroTrust.enabled: true` must be committed and
-  applied on `main` first, so the tunnels exist (RI020) and
-  `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` is set in `contabo-prod`. See
-  docs/cloudflare-access.md. Otherwise the nodes come back without it.
+- Every prerequisite above still holds (RI007 to RI014).
+- Do not change `k3s-pin.json`, `platform/` or `scripts/platform_tree.py`
+  during the rebuild. RI016 compares the pin with the new main-1 report.
+- For the host connector, `zeroTrust.enabled: true` must already be committed
+  and applied on `main`. Then the tunnels exist (RI020) and
+  `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` is set in `contabo-prod`; see
+  docs/cloudflare-access.md. Otherwise the nodes come back without the
+  connector.
 - The ledger shows all three nodes `accepted` at generation 1.
 
 ### Steps
 
-One PR per step. Each PR is a production rollout step: the label, then
-`/pulumi prod preview`, `/pulumi prod up` and both approvals, as in the
-sequence above. Each PR also updates the committed-config assertion in
+Use one PR per step. Each step is a production rollout step and uses the
+sequence above: the label, `/pulumi prod preview`, `/pulumi prod up` and both
+approvals. Each PR also updates the committed-config assertion in
 `tests/unit/test_contabo_preapply_guard.py`.
 
-1. Add `contabo-clusters:clusterRebuild: 2` and set main-1 to
-   `reinstall: {generation: 2, role: init}`. The preview shows
-   `Verified nodes: none` and no finding. Wait for the main-1 done report
-   `"result": "ok"`. A new preview shows `Verified nodes: main-1`.
-2. Set main-2 to `reinstall: {generation: 2, role: join}`. The plan shows
-   `joinServer` `10.89.0.1`. Wait until the verified set is main-1 and main-2.
+1. Add `contabo-clusters:clusterRebuild: 1` and set main-1 to
+   `reinstall: {generation: 2, role: init}`.
+   - The preview shows `Verified nodes: none` and no finding.
+   - Wait for the main-1 done report with `"result": "ok"`. A new preview
+     then shows `Verified nodes: main-1`.
+2. Set main-2 to `reinstall: {generation: 2, role: join}`.
+   - The plan shows `joinServer` `10.89.0.1`.
+   - Wait until the verified set is main-1 and main-2.
 3. Set main-3 to `reinstall: {generation: 2, role: join}`. Wait until all
    three nodes are verified.
 4. Optional cleanup: remove `clusterRebuild` in a reviewed PR.
@@ -246,13 +265,9 @@ sequence above. Each PR also updates the committed-config assertion in
 | Situation | Action |
 | --- | --- |
 | Refused before any write (exit 2) | Fix the cause and preview again. Nothing changed. |
-| main-1 `failed`, `intent`, or `accepted` without an `ok` report | Bump main-1 to generation 3 with role `init`, and keep `clusterRebuild: 2`. RI021 ignores main-1's own entry. |
-| A join `failed` by definite rejection (`memberGeneration` still 1) | Bump that node to generation 3 with role `join`, and keep the flag. RI017 stays satisfied. |
-| A join reached `intent` or `accepted` without an `ok` report | The node may now be a member of the new cluster, so RI017 applies. Without an admin path, finish the other steps at generation 2 so that every node's ledger is at 2. Then restart with `clusterRebuild: 3`: main-1 `init` at 3, then main-2 and main-3 `join` at 3. |
-
-The restart works only when the nodes share a ledger generation. RI021
-refuses any node below the flag, and RI001 allows only the next generation
-of each node.
+| The rebuild init is `failed`, `intent`, or `accepted` without an `ok` report | Bump that node's generation and keep its role `init` and the flag. RI021 ignores the init node's own entry. |
+| A join `failed` by definite rejection (no marker) | Bump that node's generation and keep its role `join` and the flag. RI017 stays satisfied. |
+| A join is `intent`, or `accepted` without an `ok` report | The node may now be a member of the new cluster, so RI017 applies to it. With no admin path, restart: raise `clusterRebuild` to N + 1 and give this node the next generation with role `init`. RI015 makes it the next node to move anyway. Then the other nodes join at their next generation, one per PR. |
 
 ## Firewall attach
 

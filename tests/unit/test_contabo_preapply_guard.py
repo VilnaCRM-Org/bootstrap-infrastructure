@@ -1546,18 +1546,18 @@ def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
 
 
 def test_parse_stack_config_reads_the_cluster_rebuild_generation() -> None:
-    """Issue 751: ``clusterRebuild`` is an optional integer of 2 or more on main."""
+    """Issue 751: ``clusterRebuild`` is an optional integer of 1 or more on main."""
     assert guard.parse_stack_config(_reinstall_config(), "main").cluster_rebuild is None
-    for value in (2, 7, 1000):
+    for value in (1, 7, 1000):
         text = _reinstall_config(**{guard.REBUILD_KEY: value})
         assert guard.parse_stack_config(text, "main").cluster_rebuild == value
 
 
-@pytest.mark.parametrize("value", [True, False, 0, 1, 1001, "2", 2.0, None, [2]])
+@pytest.mark.parametrize("value", [True, False, 0, -1, 1001, "2", 2.0, None, [2]])
 def test_parse_stack_config_refuses_an_invalid_cluster_rebuild(value: object) -> None:
-    """A rebuild generation is an integer from 2 to the last reinstall generation."""
+    """A rebuild number is an integer from 1 to the last reinstall generation."""
     text = _reinstall_config(**{guard.REBUILD_KEY: value})
-    with pytest.raises(guard.GuardInputError, match="must be an integer from 2"):
+    with pytest.raises(guard.GuardInputError, match="must be an integer from 1"):
         guard.parse_stack_config(text, "main")
 
 

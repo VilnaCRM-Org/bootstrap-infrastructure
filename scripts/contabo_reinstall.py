@@ -611,6 +611,8 @@ def _entry_problem(node: str, entry: object) -> str | None:
         return f"ledger entry {node} lacks instanceId or objectKey"
     if not _member_generation_valid(entry.get("memberGeneration")):
         return f"ledger entry {node} has an invalid memberGeneration"
+    if not _member_generation_valid(entry.get("rebuildMember")):
+        return f"ledger entry {node} has an invalid rebuildMember"
     return None
 
 
@@ -619,6 +621,17 @@ def _member_generation_valid(value: object) -> bool:
     if value is None:
         return True
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
+
+
+def rebuild_member(entry: Mapping[str, Any]) -> int | None:
+    """Return the rebuild number the node may have joined, or None.
+
+    ``rebuildMember`` is sticky. The apply writes it on an intent or an
+    acceptance made while ``clusterRebuild`` was set, so it names the rebuilt
+    cluster the node may belong to. A failure never changes it.
+    """
+    value = entry.get("rebuildMember")
+    return None if value is None else int(value)
 
 
 def member_generation(entry: Mapping[str, Any]) -> int | None:
@@ -837,25 +850,31 @@ def _node_cidrs(inputs: PlanInputs) -> list[str]:
 
 
 def _rebuild(inputs: PlanInputs) -> int | None:
-    """Return the committed one-shot ``clusterRebuild`` generation, or None.
+    """Return the committed one-shot ``clusterRebuild`` number, or None.
 
     Only ``main`` can set it (the stack file parser refuses it elsewhere).
     """
     return inputs.configs[inputs.stack].cluster_rebuild
 
 
+def _in_rebuild(inputs: PlanInputs, entry: Mapping[str, Any]) -> bool:
+    """Return True without ``clusterRebuild``, else when the entry joined it."""
+    rebuild = _rebuild(inputs)
+    return rebuild is None or rebuild_member(entry) == rebuild
+
+
 def _verified_nodes(inputs: PlanInputs) -> set[str]:
     """Return the nodes of the stack the ledger and done reports verify.
 
-    While ``clusterRebuild`` N is set, a verification of a generation below N
-    is void: it belongs to the cluster the rebuild replaces.
+    While ``clusterRebuild`` N is set, only an entry the apply wrote under N
+    (``rebuildMember`` N) can be verified; any other verification belongs to a
+    cluster the rebuild replaces.
     """
     config = inputs.configs[inputs.stack]
-    floor = _rebuild(inputs) or 0
     return {
         name
         for name, entry in inputs.ledger.nodes.items()
-        if entry["generation"] >= floor
+        if _in_rebuild(inputs, entry)
         and is_verified(
             inputs.stack,
             name,
@@ -934,6 +953,7 @@ def _main_role_findings(
         if name != node.name
         and entry["role"] == "init"
         and entry["status"] in ("intent", "accepted")
+        and _in_rebuild(inputs, entry)
     ]
     if verified or others_init or len(pending) > 1:
         return [
@@ -947,22 +967,16 @@ def _main_role_findings(
     return []
 
 
-def _rebuilt_away(
-    inputs: PlanInputs, node: guard.StackNode, previous: Mapping[str, Any]
-) -> bool:
-    """Return True when the node's membership belongs to the replaced cluster.
+def _rebuilt_away(inputs: PlanInputs, previous: Mapping[str, Any]) -> bool:
+    """Return True when the node's membership belongs to a replaced cluster.
 
-    With ``clusterRebuild`` N, a node that reinstalls at N or later and never
-    reached ``intent`` or ``accepted`` at N or later was a member only of the
-    cluster the rebuild init wiped. The cluster it joins (RI005: a peer verified
-    at N or later) never had it as a member, so nothing is left to remove.
+    With ``clusterRebuild`` N, a node whose entry never reached ``intent`` or
+    ``accepted`` under N was never a member of the rebuilt cluster. It joins a
+    peer verified under N (RI005), so that cluster holds no node object and no
+    etcd member of it; there is nothing to remove.
     """
     rebuild = _rebuild(inputs)
-    return (
-        rebuild is not None
-        and (node.reinstall_generation or 0) >= rebuild
-        and (member_generation(previous) or 0) < rebuild
-    )
+    return rebuild is not None and rebuild_member(previous) != rebuild
 
 
 def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[Finding]:
@@ -972,7 +986,7 @@ def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[F
         previous is None
         or member_generation(previous) is None
         or node.previous_member_removed == node.reinstall_generation
-        or _rebuilt_away(inputs, node, previous)
+        or _rebuilt_away(inputs, previous)
     ):
         return []
     return [
@@ -1010,30 +1024,42 @@ def _rebuild_findings(
 ) -> list[Finding]:
     """RI021: the rebuild of main stays one-shot while ``clusterRebuild`` is set.
 
-    Every pending node reinstalls at the rebuild generation N or later, so no
-    node enters the new cluster outside the rebuild rules. An init is refused
-    once another node reached ``intent`` or ``accepted`` at N or later: that
+    ``clusterRebuild`` must not be below a rebuild the ledger already records,
+    so an old number cannot void newer verifications. An init is refused once
+    another node reached ``intent`` or ``accepted`` under the same number: that
     node may belong to the rebuilt cluster, so only a reviewed higher
-    ``clusterRebuild`` may start another rebuild.
+    ``clusterRebuild`` may start another rebuild. The init node's own entry
+    does not count, so a failed rebuild init can retry.
     """
     rebuild = _rebuild(inputs)
     if rebuild is None:
         return []
-    findings: list[Finding] = [
-        (
-            "RI021",
-            node.name,
-            f"reinstall generation {node.reinstall_generation} is below "
-            f"clusterRebuild {rebuild}",
+    recorded = max(
+        (rebuild_member(entry) or 0 for entry in inputs.ledger.nodes.values()),
+        default=0,
+    )
+    findings: list[Finding] = []
+    if recorded > rebuild:
+        findings.append(
+            (
+                "RI021",
+                "",
+                f"clusterRebuild {rebuild} is below rebuild {recorded} in the ledger",
+            )
         )
-        for node in pending
-        if (node.reinstall_generation or 0) < rebuild
-    ]
+    return findings + _rebuild_init_findings(inputs, pending, rebuild)
+
+
+def _rebuild_init_findings(
+    inputs: PlanInputs, pending: Sequence[guard.StackNode], rebuild: int
+) -> list[Finding]:
+    """RI021: refuse an init once another node joined rebuild ``rebuild``."""
     members = sorted(
         name
         for name, entry in inputs.ledger.nodes.items()
-        if (member_generation(entry) or 0) >= rebuild
+        if rebuild_member(entry) == rebuild
     )
+    findings: list[Finding] = []
     for node in pending:
         others = [name for name in members if name != node.name]
         if node.reinstall_role == "init" and others:
@@ -1041,8 +1067,8 @@ def _rebuild_findings(
                 (
                     "RI021",
                     node.name,
-                    f"{', '.join(others)} already reached generation {rebuild} or "
-                    "later; another init needs a reviewed higher clusterRebuild",
+                    f"{', '.join(others)} already joined rebuild {rebuild}; "
+                    "another init needs a reviewed higher clusterRebuild",
                 )
             )
     return findings
@@ -1298,7 +1324,7 @@ def _entry_for(
     }
     join_server = peers[min(peers)] if node.reinstall_role == "join" and peers else None
     ips = _live_ips(inputs.instances)
-    return {
+    entry: dict[str, Any] = {
         "node": node.name,
         "instanceId": str(node.import_id) if node.imports else None,
         "generation": node.reinstall_generation,
@@ -1308,6 +1334,10 @@ def _entry_for(
         "k3sVersion": _k3s_version(inputs.root),
         "publicIpv4": _node_ip(node, ips),
     }
+    rebuild = _rebuild(inputs)
+    if rebuild is not None:
+        entry["rebuild"] = rebuild
+    return entry
 
 
 def build_plan(inputs: PlanInputs) -> dict[str, Any]:
@@ -1705,12 +1735,16 @@ def _entry_record(
     """Return the ledger record of a pending node in one status.
 
     ``memberGeneration`` is carried forward and raised by an intent or an
-    acceptance; a failure never lowers it.
+    acceptance; a failure never lowers it. ``rebuildMember`` is carried forward
+    the same way and set by an intent or an acceptance of a plan entry that
+    carries ``rebuild`` (``clusterRebuild`` was set).
     """
     member = None if previous is None else member_generation(previous)
+    rebuilt = None if previous is None else rebuild_member(previous)
     if status in ("intent", "accepted"):
         member = max(member or 0, int(entry["generation"]))
-    return {
+        rebuilt = entry.get("rebuild", rebuilt)
+    record = {
         "generation": entry["generation"],
         "role": entry["role"],
         "instanceId": entry["instanceId"],
@@ -1721,6 +1755,9 @@ def _entry_record(
         "memberGeneration": member,
         "updatedAt": clock().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if rebuilt is not None:
+        record["rebuildMember"] = rebuilt
+    return record
 
 
 def _node_spec(
