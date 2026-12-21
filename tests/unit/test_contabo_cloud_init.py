@@ -12,6 +12,7 @@ import shutil
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -58,7 +59,7 @@ def urls(**changes: Any) -> ci.BootstrapUrls:
 
 def spec(**changes: Any) -> ci.NodeSpec:
     """Return a valid join node spec with optional field changes."""
-    k3s, helm, kubectl = ci.load_pins(REPO)
+    k3s, helm, kubectl, cloudflared = ci.load_pins(REPO)
     values: dict[str, Any] = {
         "stack": "main",
         "env": "prod",
@@ -70,6 +71,7 @@ def spec(**changes: Any) -> ci.NodeSpec:
         "k3s": k3s,
         "helm": helm,
         "kubectl": kubectl,
+        "cloudflared": cloudflared,
         "etcd_s3_endpoint": HOST,
         "etcd_s3_bucket": "backups-etcd",
         "sealing_fingerprint": FINGERPRINT,
@@ -200,6 +202,8 @@ def test_first_boot_json_carries_pins_and_urls() -> None:
     assert config["k3s"]["version"] == "v1.34.13+k3s1"
     assert config["helm"]["url"].endswith("-linux-amd64.tar.gz")
     assert config["kubectl"]["url"].endswith("/bin/linux/amd64/kubectl")
+    assert config["cloudflared"]["url"].endswith("/cloudflared-linux-amd64")
+    assert config["cloudflared"]["sha256"] == spec().cloudflared.sha256
     assert config["bootstrap"] == {
         "getUrl": data.get_url,
         "deleteUrl": data.delete_url,
@@ -545,7 +549,7 @@ def test_scan_decodes_plain_b64_and_truncated_gzip() -> None:
 
 def test_load_pins_matches_repository_files() -> None:
     """The pins come from k3s-pin.json and platform/versions.yaml."""
-    k3s, helm, kubectl = ci.load_pins(REPO)
+    k3s, helm, kubectl, cloudflared = ci.load_pins(REPO)
     pin = json.loads((REPO / "pulumi/clusters/k3s-pin.json").read_text())
     versions = yaml.safe_load((REPO / "platform/versions.yaml").read_text())["tools"]
     assert (k3s.version, k3s.url, k3s.sha256) == (
@@ -562,6 +566,13 @@ def test_load_pins_matches_repository_files() -> None:
     assert kubectl.url == (
         f"https://dl.k8s.io/release/v{versions['kubectl']['version']}/bin/linux/amd64/kubectl"
     )
+    assert cloudflared.version == str(versions["cloudflared"]["version"])
+    assert cloudflared.sha256 == versions["cloudflared"]["sha256"]["linux-amd64"]
+    assert cloudflared.url == (
+        "https://github.com/cloudflare/cloudflared/releases/download/"
+        f"{cloudflared.version}/cloudflared-linux-amd64"
+    )
+    assert urlsplit(cloudflared.url).hostname in ci.ALLOWED_HOSTS
 
 
 def test_k3s_pin_equals_k3d_node_image_tag() -> None:
@@ -660,4 +671,8 @@ def test_load_pins_refuses_missing_pieces(tmp_path: Path) -> None:
     root = make_root(tmp_path / "c")
     edit_versions(root, lambda d: d["tools"]["helm"]["sha256"].pop("linux-amd64"))
     with pytest.raises(ValueError, match="no linux-amd64 helm pin"):
+        ci.load_pins(root)
+    root = make_root(tmp_path / "d")
+    edit_versions(root, lambda d: d["tools"].pop("cloudflared"))
+    with pytest.raises(ValueError, match="no linux-amd64 cloudflared pin"):
         ci.load_pins(root)

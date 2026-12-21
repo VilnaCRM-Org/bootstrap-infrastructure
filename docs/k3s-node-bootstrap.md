@@ -38,6 +38,10 @@ the platform tree: [docs/platform-tree.md](platform-tree.md).
   the WireGuard private key). First boot fetches it, deletes it right after,
   installs the pinned k3s (version and SHA-256 from
   `pulumi/clusters/k3s-pin.json`), and uploads a done report.
+- When `contabo-clusters:zeroTrust.enabled` is `true` in the committed stack
+  file (missing means disabled), the bootstrap object also carries
+  `cloudflared: {hostToken, ingressToken}` (`null` when disabled; the ingress
+  token is `null` on a `join` node). See "Cloudflare host tunnel" below.
 - A node is verified only when the ledger says `accepted` and its done report
   says `"result": "ok"` with the expected sealing fingerprint and k3s version
   (and Applications `root` and `argocd` Synced and Healthy on the init node).
@@ -149,6 +153,42 @@ Do the production step only after the matching test-stack step is verified.
   `"result": "ok"`. A later preview of the PR (or the next one) lists the node
   as verified and `Reinstall: none`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
+
+## Cloudflare host tunnel (issue 751, S38.3)
+
+Only when `contabo-clusters:zeroTrust.enabled` is `true` for the stack.
+
+- Finding RI018 (apply, environment check): before any ledger write, R2 write
+  or Contabo call, `contabo_reinstall.py apply` reads the connector token of the
+  tunnel `<stack>-host-<node>` (and, for role `init`, of `<stack>-ingress`) with
+  `CLOUDFLARE_API_TOKEN` and `R2_ACCOUNT_ID`: `GET .../cfd_tunnel?name=<name>&is_deleted=false`
+  must return exactly one tunnel, then `GET .../cfd_tunnel/<id>/token`. Any
+  other answer (zero or several tunnels, a non-200 status, a transport error)
+  refuses the apply with RI018 and nothing is written. Errors carry a status
+  or an exception class only, never a response body. `CLOUDFLARE_API_TOKEN`
+  (the `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` environment secret) is required only
+  when enabled; its absence is RI008. Every fetched token and the API token
+  are printed as `::add-mask::` lines first, join the user data scan and the
+  top-level redaction.
+- First boot step `host_tunnel` (after `network`, before `k3s`, so the admin
+  path exists even if k3s fails; skipped when the section is `null`):
+  installs `/usr/local/bin/cloudflared` from the pinned `tools.cloudflared`
+  entry of `platform/versions.yaml` (SHA-256 checked), writes the token to
+  `/etc/vilna/cloudflared/host.token` (mode 0600, root) and enables
+  `/etc/systemd/system/vilna-host-tunnel.service`. The unit runs
+  `cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file
+  ${CREDENTIALS_DIRECTORY}/token` as a `DynamicUser` that receives the file
+  through `LoadCredential=token:...`, with `Restart=always`, `NoNewPrivileges`,
+  `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, an empty
+  `CapabilityBoundingSet` and `RestrictAddressFamilies=AF_INET AF_INET6
+  AF_UNIX AF_NETLINK`. The step is idempotent: a binary that already matches
+  the pin is not downloaded again.
+- First boot step `tunnel_secret` (init node only, after `sealing` and before
+  Argo CD bootstrap): applies namespace `cloudflared` and Secret
+  `tunnel-token` (type `Opaque`, key `token`) from `ingressToken`. The value is
+  never logged; it travels on kubectl stdin.
+- Rotation: rotate the tunnel secret in Cloudflare (or replace the tunnel),
+  then reinstall the node (host token) or the init node (ingress token).
 
 ## Admin access
 

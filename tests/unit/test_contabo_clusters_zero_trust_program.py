@@ -1,0 +1,301 @@
+"""Unit tests for the Zero Trust part of the clusters program (issue 751, B1).
+
+``pulumi/clusters/__main__.py`` is executed from its real path against fake
+``pulumi``, ``pulumi_contabo`` and ``pulumi_cloudflare`` modules that record
+every declared resource. No provider, network or credential is involved.
+"""
+
+from __future__ import annotations
+
+import runpy
+import sys
+import types
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+CLUSTERS_DIR = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
+ZERO_TRUST_KINDS = (
+    "ZeroTrustTunnelCloudflared",
+    "ZeroTrustTunnelCloudflaredConfig",
+    "ZeroTrustAccessPolicy",
+    "ZeroTrustAccessApplication",
+    "DnsRecord",
+)
+
+
+@dataclass
+class FakeOutput:
+    """A resolved stand-in for ``pulumi.Output``."""
+
+    value: Any
+
+    @staticmethod
+    def all(*values: Any) -> FakeOutput:
+        return FakeOutput(list(values))
+
+    @staticmethod
+    def format(template: str, *values: FakeOutput) -> FakeOutput:
+        return FakeOutput(template.format(*[v.value for v in values]))
+
+    def apply(self, func: Any) -> FakeOutput:
+        return FakeOutput(func(self.value))
+
+
+@dataclass
+class Recorder:
+    config: dict[str, Any]
+    stack: str
+    resources: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    exports: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def of(self, kind: str) -> dict[str, dict[str, Any]]:
+        return {n: k for t, n, k in self.resources if t == kind}
+
+
+def _cls(rec: Recorder, kind: str) -> type:
+    def __init__(self: Any, name: str, /, **kwargs: Any) -> None:
+        rec.resources.append((kind, name, kwargs))
+        self.name = name
+        self.id = FakeOutput(f"{name}-id")
+        self.ip_configs = [{"v4s": [{"ip": "8.8.8.8"}]}]
+
+    return type(kind, (), {"__init__": __init__})
+
+
+def _modules(rec: Recorder) -> dict[str, types.ModuleType]:
+    pulumi = types.ModuleType("pulumi")
+
+    class Config:
+        def require(self, key: str) -> Any:
+            return rec.config[key]
+
+        require_object = require
+
+        def get_bool(self, key: str) -> Any:
+            return rec.config.get(key)
+
+        def get_object(self, key: str) -> Any:
+            return rec.config.get(key)
+
+    pulumi.Config = Config  # type: ignore[attr-defined]
+    pulumi.ResourceOptions = lambda **kw: kw  # type: ignore[attr-defined]
+    pulumi.Output = FakeOutput  # type: ignore[attr-defined]
+    pulumi.get_stack = lambda: rec.stack  # type: ignore[attr-defined]
+    pulumi.export = rec.exports.__setitem__  # type: ignore[attr-defined]
+    pulumi.log = types.SimpleNamespace(warn=rec.warnings.append)  # type: ignore[attr-defined]
+    contabo = types.ModuleType("pulumi_contabo")
+    contabo.Instance = _cls(rec, "Instance")  # type: ignore[attr-defined]
+    contabo.Firewall = _cls(rec, "Firewall")  # type: ignore[attr-defined]
+    cloudflare = types.ModuleType("pulumi_cloudflare")
+    for kind in ("Provider", "R2Bucket", "R2BucketLifecycle", *ZERO_TRUST_KINDS):
+        setattr(cloudflare, kind, _cls(rec, kind))
+    return {
+        "pulumi": pulumi,
+        "pulumi_contabo": contabo,
+        "pulumi_cloudflare": cloudflare,
+    }
+
+
+def _settings(**overrides: Any) -> dict[str, Any]:
+    base = {
+        "enabled": True,
+        "zoneName": "example.test",
+        "zoneId": "zone-1",
+        "accessIdentityProviderId": "idp-1",
+        "accessGithubTeam": "platform-admins",
+    }
+    return base | overrides
+
+
+def _run(
+    monkeypatch: pytest.MonkeyPatch,
+    zero_trust: Any,
+    nodes: list[dict[str, Any]] | None = None,
+    stack: str = "main",
+) -> Recorder:
+    config: dict[str, Any] = {
+        "productId": "V167",
+        "region": "EU",
+        "nodes": nodes or [{"name": "n-1", "importId": "1"}, {"name": "n-2"}],
+        "cloudflareAccountId": ACCOUNT,
+    }
+    if zero_trust is not None:
+        config["zeroTrust"] = zero_trust
+    rec = Recorder(config, stack)
+    for name, module in _modules(rec).items():
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.syspath_prepend(str(CLUSTERS_DIR))
+    sys.modules.pop("_r2_layout", None)
+    sys.modules.pop("_zero_trust", None)
+    runpy.run_path(str(CLUSTERS_DIR / "__main__.py"), run_name="__main__")
+    return rec
+
+
+@pytest.mark.parametrize(
+    "settings", [None, {}, _settings(enabled=False), {"enabled": "true"}]
+)
+def test_disabled_declares_nothing_and_exports_nothing(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    rec = _run(monkeypatch, settings)
+    for kind in ZERO_TRUST_KINDS:
+        assert rec.of(kind) == {}
+    assert "tunnelIds" not in rec.exports
+    assert rec.warnings == []
+
+
+def test_full_set_of_resources(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = _run(monkeypatch, _settings())
+    tunnels = rec.of("ZeroTrustTunnelCloudflared")
+    assert {k["name"] for k in tunnels.values()} == {
+        "main-ingress",
+        "main-host-n-1",
+        "main-host-n-2",
+    }
+    assert all(k["config_src"] == "cloudflare" for k in tunnels.values())
+    assert all(k["account_id"] == ACCOUNT for k in tunnels.values())
+    configs = {
+        k["tunnel_id"].value: k["config"]
+        for k in rec.of("ZeroTrustTunnelCloudflaredConfig").values()
+    }
+    assert configs["zt-tunnel-main-ingress-id"] == {
+        "ingresses": [{"service": "http_status:404"}]
+    }
+    for node in ("n-1", "n-2"):
+        assert configs[f"zt-tunnel-host-{node}-id"] == {
+            "ingresses": [
+                {
+                    "hostname": f"kube-{node}.example.test",
+                    "service": "tcp://127.0.0.1:6443",
+                },
+                {"service": "http_status:404"},
+            ]
+        }
+    ((_, policy),) = rec.of("ZeroTrustAccessPolicy").items()
+    assert policy["name"] == "main-admins"
+    assert policy["decision"] == "allow"
+    assert policy["includes"] == [
+        {
+            "github_organization": {
+                "name": "VilnaCRM-Org",
+                "team": "platform-admins",
+                "identity_provider_id": "idp-1",
+            }
+        }
+    ]
+    assert set(rec.exports["tunnelIds"]) == {"ingress", "host-n-1", "host-n-2"}
+    assert rec.exports["tunnelIds"]["host-n-1"].value == "zt-tunnel-host-n-1-id"
+    assert rec.warnings == []
+
+
+def test_apps_carry_only_the_admins_policy_and_dns_follows_the_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings())
+    apps = rec.of("ZeroTrustAccessApplication")
+    records = rec.of("DnsRecord")
+    assert set(apps) == {"zt-app-n-1", "zt-app-n-2"}
+    assert set(records) == {"zt-dns-n-1", "zt-dns-n-2"}
+    policy_id = "zt-policy-admins-id"
+    for node in ("n-1", "n-2"):
+        app = apps[f"zt-app-{node}"]
+        hostname = f"kube-{node}.example.test"
+        assert app["domain"] == hostname
+        assert app["type"] == "self_hosted"
+        assert app["allowed_idps"] == ["idp-1"]
+        assert app["auto_redirect_to_identity"] is True
+        assert app["app_launcher_visible"] is False
+        assert app["session_duration"] == "8h"
+        assert [p["id"].value for p in app["policies"]] == [policy_id]
+        (dependency,) = app["opts"]["depends_on"]
+        assert dependency.id.value == policy_id
+        record = records[f"zt-dns-{node}"]
+        assert record["name"] == hostname
+        assert record["type"] == "CNAME"
+        assert record["ttl"] == 1
+        assert record["proxied"] is True
+        assert record["zone_id"] == "zone-1"
+        assert record["content"].value == f"zt-tunnel-host-{node}-id.cfargotunnel.com"
+        (app_dependency,) = record["opts"]["depends_on"]
+        assert app_dependency.name == f"zt-app-{node}"
+
+
+def test_hostnames_are_first_level_names_of_the_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings())
+    for record in rec.of("DnsRecord").values():
+        label, _dot, rest = record["name"].partition(".")
+        assert rest == "example.test"
+        assert "." not in label
+
+
+def test_everything_is_protected_and_has_no_secret_or_replace_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings())
+    provider = rec.of("Provider")
+    assert len(provider) == 1
+    for kind in ZERO_TRUST_KINDS:
+        assert rec.of(kind), kind
+        for kwargs in rec.of(kind).values():
+            opts = kwargs["opts"]
+            assert opts["protect"] is True
+            assert "delete_before_replace" not in opts
+            assert opts["provider"].__class__.__name__ == "Provider"
+            assert "tunnel_secret" not in kwargs
+            assert "api_token" not in kwargs
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"zoneId": "REPLACE_WITH_ZONE_ID"},
+        {"accessIdentityProviderId": "REPLACE_WITH_IDP_ID"},
+        {"zoneId": None},
+    ],
+)
+def test_placeholder_declares_only_tunnels_and_warns(
+    monkeypatch: pytest.MonkeyPatch, overrides: dict[str, Any]
+) -> None:
+    rec = _run(monkeypatch, _settings(**overrides))
+    assert len(rec.of("ZeroTrustTunnelCloudflared")) == 3
+    assert len(rec.of("ZeroTrustTunnelCloudflaredConfig")) == 3
+    for kind in ("ZeroTrustAccessPolicy", "ZeroTrustAccessApplication", "DnsRecord"):
+        assert rec.of(kind) == {}
+    (warning,) = rec.warnings
+    assert "REPLACE_WITH_" in warning
+    assert set(rec.exports["tunnelIds"]) == {"ingress", "host-n-1", "host-n-2"}
+
+
+def test_node_with_placeholder_import_is_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    nodes = [
+        {"name": "n-1", "importId": "1"},
+        {"name": "p-1", "importId": "REPLACE_WITH_X"},
+    ]
+    rec = _run(monkeypatch, _settings(), nodes)
+    names = {k["name"] for k in rec.of("ZeroTrustTunnelCloudflared").values()}
+    assert names == {"main-ingress", "main-host-n-1"}
+    assert set(rec.of("DnsRecord")) == {"zt-dns-n-1"}
+
+
+@pytest.mark.parametrize(
+    ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
+)
+def test_names_follow_the_stack_file_not_the_ci_alias(
+    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str
+) -> None:
+    """CI runs ``--stack prod|test``; the reinstall helper looks tunnels up by
+    the stack-file name (``main``/``rehearsal``), so both must agree."""
+    rec = _run(monkeypatch, _settings(), stack=ci_stack)
+    names = {k["name"] for k in rec.of("ZeroTrustTunnelCloudflared").values()}
+    assert names == {f"{layout}-ingress", f"{layout}-host-n-1", f"{layout}-host-n-2"}
+    policies = rec.of("ZeroTrustAccessPolicy")
+    assert {k["name"] for k in policies.values()} == {f"{layout}-admins"}

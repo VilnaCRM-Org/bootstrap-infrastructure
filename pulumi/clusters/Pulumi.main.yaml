@@ -19,6 +19,14 @@ config:
   contabo-clusters:etcdS3Bucket: backups-etcd
   contabo-clusters:sealingCertSha256: 4fcad2cbace24bd18f27ef9e1c6a0c69ae8615815833288c567d11719abecaeb
   contabo-clusters:sshKeySecretIds: []
+  # Cloudflare Tunnel and Access (issue 751, S38.3). Off until the zone is
+  # active (#763) and the owner set the ids; see docs/cloudflare-access.md.
+  contabo-clusters:zeroTrust:
+    enabled: false
+    zoneName: vilnacrm.com
+    zoneId: REPLACE_WITH_ZONE_ID
+    accessIdentityProviderId: REPLACE_WITH_IDP_ID
+    accessGithubTeam: platform-admins
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"

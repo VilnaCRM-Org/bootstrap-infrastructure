@@ -39,7 +39,7 @@ PASSPHRASE = "fake-escrow-passphrase-0001"
 # bootstrap project (#798) writes into each environment.
 import contabo_reinstall as cr  # noqa: E402
 
-BOOTSTRAP_798_ENV = {"CLOUDFLARE_R2_ADMIN_TOKEN"}
+BOOTSTRAP_798_ENV = {"CLOUDFLARE_R2_ADMIN_TOKEN", "CLOUDFLARE_CLUSTERS_ADMIN_TOKEN"}
 ORG_NAMES = {
     "CONTABO_CLIENT_ID",
     "CONTABO_CLIENT_SECRET",
@@ -222,7 +222,9 @@ def test_contract_equals_the_names_794_reads_and_the_organization_names() -> Non
         if row["scope"] == "organization":
             assert row["source"] == "state-backend"
         if row["source"] == "state-backend" and row["scope"] == "environment":
-            assert row["name"].startswith(("K3S_ETCD_S3_", "CLOUDFLARE_R2_ADMIN"))
+            assert row["name"].startswith(
+                ("K3S_ETCD_S3_", "CLOUDFLARE_R2_ADMIN", "CLOUDFLARE_CLUSTERS_ADMIN")
+            )
 
 
 def test_contract_wireguard_names_follow_the_real_stack_files() -> None:

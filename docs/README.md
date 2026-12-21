@@ -176,6 +176,10 @@ and the scoped Cloudflare tokens are described in the
 
 Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub App), their owner commands and the custody record are in [Cluster secrets](cluster-secrets.md).
 
+The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
+ingress connector and the Contabo VNC break-glass runbook are in
+[Cloudflare Tunnel and Access](cloudflare-access.md).
+
 ## CI Quality Gates
 
 Use the [CI quality gates guide](ci-quality-gates.md) for blocking thresholds,

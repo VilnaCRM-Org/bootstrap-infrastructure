@@ -188,8 +188,9 @@ firewall load never leaves a running node open. Change the host policy with
 `systemctl reload vilna-host-firewall`, never `restart`: the drop-ins `Require`
 the unit, so a restart would also restart k3s and wg0.
 
-Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
-Contabo VNC console of the server.
+Admin path: Cloudflare Access over the host tunnel (S38.3, see
+`docs/cloudflare-access.md`). Break-glass: the Contabo VNC console of the
+server (runbook in the same document).
 
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |

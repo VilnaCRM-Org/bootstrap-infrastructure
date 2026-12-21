@@ -27,9 +27,9 @@ ingress for public hostnames. The Contabo VNC console is the break-glass path.
   (`GET /accounts/{a}/cfd_tunnel/{t}/token`) needs `Cloudflare Tunnel Write`;
   `Cloudflare Tunnel Read` cannot read a token. So the read token used by PR
   previews may hold Tunnel Read without exposing connector credentials.
-- cloudflared `tunnel run --token-file` exists since 2025.4.0. Latest release
-  2026.12.2 (2026-12-17), asset `cloudflared-linux-amd64` sha256
-  `758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2`.
+- cloudflared `tunnel run --token-file` exists since 2025.4.0. Pinned:
+  2026.12.0 (2026-12-03), the newest release that passes the 14-day release
+  age rule PV007 (2026.12.2 of 2026-12-17 is too new).
 - Secrets reach a node only in the per-node R2 bootstrap object built by
   `scripts/contabo_reinstall.py apply`; first boot (`scripts/k3s_first_boot.py`)
   consumes and deletes it. User data carries no secret.

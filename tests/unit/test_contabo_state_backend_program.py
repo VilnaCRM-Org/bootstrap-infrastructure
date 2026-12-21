@@ -36,8 +36,22 @@ READ_GROUP = "Workers R2 Storage Bucket Item Read"
 WRITE_GROUP = "Workers R2 Storage Bucket Item Write"
 ACCOUNT_READ_GROUP = "Workers R2 Storage Read"
 ACCOUNT_WRITE_GROUP = "Workers R2 Storage Write"
+TUNNEL_GROUP = "Cloudflare Tunnel Write"
+ACCESS_GROUP = "Access: Apps and Policies Write"
+DNS_GROUP = "DNS Write"
+ACCOUNT_SCOPE = "com.cloudflare.api.account"
+ZONE_SCOPE = "com.cloudflare.api.account.zone"
 STATE_TOKEN = "pulumi-state-r2"
+CLUSTERS_TOKENS = {"contabo-clusters-test-admin", "contabo-clusters-prod-admin"}
+ZONES = {"test": "zone-test-id", "prod": "zone-prod-id"}
+# Name, scopes of the groups matched by name and scope (issue 751).
+SCOPED = (
+    (TUNNEL_GROUP, [ACCOUNT_SCOPE]),
+    (ACCESS_GROUP, [ACCOUNT_SCOPE]),
+    (DNS_GROUP, [ZONE_SCOPE]),
+)
 EXPECTED_TOKENS = {
+    *CLUSTERS_TOKENS,
     STATE_TOKEN,
     "contabo-clusters-r2-read",
     "contabo-clusters-r2-admin",
@@ -73,6 +87,11 @@ def test_r2_bucket_resource_key_carries_the_eu_jurisdiction() -> None:
     assert digest.r2_bucket_resource_key("a", "b", "fedramp") == (
         "com.cloudflare.edge.r2.bucket.a_fedramp_b"
     )
+
+
+def test_zone_resource_key_names_the_zone() -> None:
+    """Issue 751: the zone key is the account key scope plus the zone id."""
+    assert digest.zone_resource_key("abc") == "com.cloudflare.api.account.zone.abc"
 
 
 def test_account_resource_key_and_default_jurisdiction_keys() -> None:
@@ -125,6 +144,7 @@ class Recorder:
     resources: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     exports: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    scoped_groups: tuple[tuple[str, list[str]], ...] = SCOPED
     group_names: tuple[str, ...] = (
         READ_GROUP,
         WRITE_GROUP,
@@ -160,8 +180,10 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
     pulumi = types.ModuleType("pulumi")
 
     class Config:
-        def require(self, key: str) -> str:
+        def require(self, key: str) -> Any:
             return recorder.config[key]
+
+        require_object = require
 
     pulumi.Config = Config  # type: ignore[attr-defined]
     pulumi.RunError = FakeRunError  # type: ignore[attr-defined]
@@ -186,8 +208,12 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
     def groups(**kwargs: Any) -> Any:
         assert kwargs == {"account_id": ACCOUNT}
         results = [
-            types.SimpleNamespace(id=f"id-{index}", name=name)
+            types.SimpleNamespace(id=f"id-{index}", name=name, scopes=[])
             for index, name in enumerate(recorder.group_names)
+        ]
+        results += [
+            types.SimpleNamespace(id=f"scoped-{name}", name=name, scopes=scopes)
+            for name, scopes in recorder.scoped_groups
         ]
         return types.SimpleNamespace(results=results)
 
@@ -216,12 +242,20 @@ def _run_program(
     *,
     dry_run: bool = False,
     group_names: tuple[str, ...] | None = None,
+    scoped_groups: tuple[tuple[str, list[str]], ...] | None = None,
+    zone_ids: dict[str, str] | None = None,
 ) -> Recorder:
     """Execute the program from its real path against the fake modules."""
     recorder = Recorder(
-        config={"accountId": ACCOUNT, "repositoryId": repository_id},
+        config={
+            "accountId": ACCOUNT,
+            "repositoryId": repository_id,
+            "zoneIds": ZONES if zone_ids is None else zone_ids,
+        },
         dry_run=dry_run,
     )
+    if scoped_groups is not None:
+        recorder.scoped_groups = scoped_groups
     if group_names is not None:
         recorder.group_names = group_names
     for name, module in _fake_modules(recorder).items():
@@ -339,10 +373,10 @@ def test_exports_are_unchanged_and_leak_no_new_value(
         assert f"{name}-id" not in text
 
 
-def test_program_declares_exactly_the_five_protected_tokens(
+def test_program_declares_exactly_the_seven_protected_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """C1/FR-9: the account token set is exactly the five expected names."""
+    """C1/FR-9: the account token set is exactly the seven expected names."""
     recorder = _run_program(monkeypatch)
     names = [n for k, n, _kw in recorder.resources if k == "AccountToken"]
     assert sorted(names) == sorted(EXPECTED_TOKENS)
@@ -356,7 +390,7 @@ def test_program_declares_exactly_the_five_protected_tokens(
             assert token["opts"] == {"protect": True}
         assert token["account_id"] == ACCOUNT
         assert token["opts"]["protect"] is True
-        assert len(token["policies"]) == 1
+        assert len(token["policies"]) == (2 if name in CLUSTERS_TOKENS else 1)
 
 
 def test_account_tokens_are_scoped_by_group_and_resource(
@@ -402,6 +436,14 @@ def test_environment_secrets_table_and_values(
             "contabo-prod",
             "CLOUDFLARE_R2_ADMIN_TOKEN",
         ): "fake-value-contabo-clusters-r2-admin",
+        (
+            "contabo-test",
+            "CLOUDFLARE_CLUSTERS_ADMIN_TOKEN",
+        ): "fake-value-contabo-clusters-test-admin",
+        (
+            "contabo-prod",
+            "CLOUDFLARE_CLUSTERS_ADMIN_TOKEN",
+        ): "fake-value-contabo-clusters-prod-admin",
         ("contabo-prod", "K3S_ETCD_S3_ACCESS_KEY_ID"): "k3s-etcd-main-id",
         ("contabo-prod", "K3S_ETCD_S3_SECRET_ACCESS_KEY"): digest_of("k3s-etcd-main"),
         ("contabo-test", "K3S_ETCD_S3_ACCESS_KEY_ID"): "k3s-etcd-rehearsal-id",
@@ -411,7 +453,7 @@ def test_environment_secrets_table_and_values(
     }
     assert all(v.secret for v in secrets.values())
     names = [n for k, n, _kw in recorder.resources if k == "EnvSecret"]
-    assert len(names) == len(set(names)) == 6
+    assert len(names) == len(set(names)) == 8
     assert "env-secret-contabo-prod-k3s-etcd-s3-access-key-id" in names
     for kw in recorder.of_kind("EnvSecret"):
         assert kw["repository"] == "bootstrap-infrastructure"
@@ -425,6 +467,85 @@ def test_environment_secrets_table_and_values(
     assert org["visibility"] == "selected"
     assert org["selected_repository_ids"] == [123456]
     assert org["value"].value == "fake-value-contabo-clusters-r2-read"
+
+
+def test_clusters_admin_tokens_scope_account_and_only_their_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: R2/Tunnel/Access on the account, DNS Write on one zone only."""
+    recorder = _run_program(monkeypatch)
+    account_key = f"com.cloudflare.api.account.{ACCOUNT}"
+    for key, zone in ZONES.items():
+        token = _token(recorder, f"contabo-clusters-{key}-admin")
+        account_policy, zone_policy = token["policies"]
+        assert account_policy == {
+            "effect": "allow",
+            "permission_groups": sorted(
+                [
+                    {"id": "id-3"},
+                    {"id": f"scoped-{TUNNEL_GROUP}"},
+                    {"id": f"scoped-{ACCESS_GROUP}"},
+                ],
+                key=lambda group: group["id"],
+            ),
+            "resources": _resources(account_key),
+        }
+        assert zone_policy == {
+            "effect": "allow",
+            "permission_groups": [{"id": f"scoped-{DNS_GROUP}"}],
+            "resources": _resources(f"com.cloudflare.api.account.zone.{zone}"),
+        }
+    assert recorder.warnings == []
+
+
+def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: a placeholder zone id drops only that token's DNS policy."""
+    recorder = _run_program(
+        monkeypatch,
+        zone_ids={"test": "REPLACE_WITH_TEST_ZONE_ID", "prod": ZONES["prod"]},
+    )
+    assert len(_token(recorder, "contabo-clusters-test-admin")["policies"]) == 1
+    assert len(_token(recorder, "contabo-clusters-prod-admin")["policies"]) == 2
+    (warning,) = recorder.warnings
+    assert "zoneIds.test" in warning
+    assert "without its DNS Write policy" in warning
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        (TUNNEL_GROUP, [ZONE_SCOPE]),
+        (ACCESS_GROUP, []),
+        (DNS_GROUP, [ACCOUNT_SCOPE]),
+    ],
+)
+def test_scoped_group_with_the_wrong_scope_is_refused(
+    monkeypatch: pytest.MonkeyPatch, bad: tuple[str, list[str]]
+) -> None:
+    """Issue 751: a group present only under another scope fails closed."""
+    groups = tuple(g for g in SCOPED if g[0] != bad[0]) + (bad,)
+    with pytest.raises(FakeRunError, match="with scope"):
+        _run_program(monkeypatch, scoped_groups=groups)
+
+
+def test_scoped_group_matching_twice_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: two groups with the same name and scope are ambiguous."""
+    with pytest.raises(FakeRunError, match="found 2"):
+        _run_program(monkeypatch, scoped_groups=(*SCOPED, (DNS_GROUP, [ZONE_SCOPE])))
+
+
+def test_scoped_group_with_the_same_name_in_another_scope_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: a same-named group of another scope does not make a duplicate."""
+    recorder = _run_program(
+        monkeypatch, scoped_groups=(*SCOPED, (DNS_GROUP, [ACCOUNT_SCOPE]))
+    )
+    assert len(recorder.of_kind("AccountToken")) == 7
 
 
 def test_state_bucket_lifecycle_rules(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -506,7 +627,10 @@ def test_stack_config_sets_the_github_owner_and_no_secret() -> None:
     config = document["config"]
     assert config["github:owner"] == "VilnaCRM-Org"
     assert config["contabo-state-backend:accountId"] == ACCOUNT
+    assert set(config["contabo-state-backend:zoneIds"]) == {"test", "prod"}
+    zone_ids = config.pop("contabo-state-backend:zoneIds")
     assert all(isinstance(value, str) for value in config.values())
+    assert all(str(value).startswith("REPLACE_WITH_") for value in zone_ids.values())
 
 
 def test_requirements_pin_an_exact_pulumi_cloudflare_6x_release() -> None:

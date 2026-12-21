@@ -170,10 +170,10 @@ targets.
 | PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't set `values-<env>.yaml`. A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
 | PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. |
 | PT008 | A project is not named `platform-root`, `addon-<dir>`, `platform-tenancy` or a tenant project derived from the catalog (`<name>`, `<name>-test` and, for `kafka: true`, `<name>-kafka`, `<name>-test-kafka`), uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind outside `platform-tenancy` (the only project that may hold it), has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. The root and add-on rules apply first, so a tenant file whose stem collides with an `addon-*` project name still gets the add-on rules. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
-| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. |
+| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
 | PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons` and `tenancy` (the shape of `tenancy` is checked by TN013 in `platform_tenancy.py`), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; an add-on's own `templates/` is not, because bootstrap applies its render directly) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails) also fails. |
 
 ## Local end-to-end run
 
@@ -363,3 +363,20 @@ Finally it prints the new tree digest. Then:
    and review the rendered diff comment on the pull request.
 
 `vendor` needs no cluster and no credentials.
+
+## Local chart without an upstream (cloudflared)
+
+An add-on whose pin sets `chart.upstream: false` (allowed only with `source: local`)
+is a plain local chart, not an umbrella over a vendored one. PT003 then requires
+the `Chart.yaml` name and version to equal the pin and forbids `dependencies` and
+the argocd add-on from using it; PT004 forbids the `vilnacrm.io/upstream-sha256`
+annotation and a `charts/` directory; PT009 and PT012 apply as described above.
+`platform/addons/cloudflared` is the first such add-on (issue 751): every
+committed environment sets `enabled: false` and renders nothing until a reviewed
+change enables it after the tunnel token Secret exists. Its project
+`addon-cloudflared` allows only Deployment, PodDisruptionBudget and NetworkPolicy
+in the `cloudflared` namespace, which first boot creates. Its helm-unittest suite
+(`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
+the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns and tunnel
+egress only; kubelet probes rely on k3s kube-router accepting node-local
+sources, which the k3d end-to-end test must prove before the add-on is enabled.

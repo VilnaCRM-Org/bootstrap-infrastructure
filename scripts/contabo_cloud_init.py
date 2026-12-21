@@ -79,6 +79,7 @@ class NodeSpec:
     k3s: ToolPin
     helm: ToolPin
     kubectl: ToolPin
+    cloudflared: ToolPin
     etcd_s3_endpoint: str
     etcd_s3_bucket: str
     sealing_fingerprint: str
@@ -140,8 +141,8 @@ def _tool_entry(versions: dict[str, Any], name: str) -> tuple[str, str]:
         ) from exc
 
 
-def load_pins(root: Path) -> tuple[ToolPin, ToolPin, ToolPin]:
-    """Return the k3s, helm and kubectl pins of the repository at ``root``."""
+def load_pins(root: Path) -> tuple[ToolPin, ToolPin, ToolPin, ToolPin]:
+    """Return the k3s, helm, kubectl and cloudflared pins at ``root``."""
     raw = _read_json(root / K3S_PIN_RELATIVE)
     try:
         k3s = _pin_from(str(raw["version"]), str(raw["url"]), str(raw["sha256"]), "k3s")
@@ -162,7 +163,15 @@ def load_pins(root: Path) -> tuple[ToolPin, ToolPin, ToolPin]:
         kubectl_sha,
         "kubectl",
     )
-    return k3s, helm, kubectl
+    cloudflared_version, cloudflared_sha = _tool_entry(versions, "cloudflared")
+    cloudflared = _pin_from(
+        cloudflared_version,
+        "https://github.com/cloudflare/cloudflared/releases/download/"
+        f"{cloudflared_version}/cloudflared-linux-amd64",
+        cloudflared_sha,
+        "cloudflared",
+    )
+    return k3s, helm, kubectl, cloudflared
 
 
 def _expected_k3s_version(root: Path) -> str:
@@ -283,6 +292,7 @@ def _first_boot_config(spec: NodeSpec, urls: BootstrapUrls) -> str:
         "k3s": _pin_dict(spec.k3s),
         "helm": _pin_dict(spec.helm),
         "kubectl": _pin_dict(spec.kubectl),
+        "cloudflared": _pin_dict(spec.cloudflared),
         "repoUrl": spec.repo_url,
         "repoRevision": spec.repo_revision,
         "sealingFingerprint": spec.sealing_fingerprint,

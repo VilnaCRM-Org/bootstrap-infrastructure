@@ -1,0 +1,186 @@
+"""Cloudflare Tunnel and Access resources of a clusters stack (issue 751, S38.3).
+
+Gated by the committed non-secret stack config object ``zeroTrust`` (see
+``Pulumi.main.yaml``). The caller passes the explicit ``cloudflare.Provider`` of
+the stack, so no API token enters Pulumi state.
+
+* ``enabled`` false (the default): nothing is declared.
+* ``enabled`` true with a ``REPLACE_WITH_`` ``zoneId`` or
+  ``accessIdentityProviderId``: only the tunnels and their configs, plus a
+  warning; no Access application and no DNS record.
+* everything set: tunnels, tunnel configs, one reusable Access policy, one
+  Access application per admin hostname and one proxied CNAME per hostname.
+
+Tunnels are remotely managed (``config_src = "cloudflare"``). ``tunnel_secret``
+is never set; Cloudflare generates it and the reinstall helper fetches the
+connector token at reinstall time. Every resource is protected and none uses
+``delete_before_replace``. A hostname never resolves before its Access
+application exists (the record ``depends_on`` the application, which
+``depends_on`` the policy). Hostnames are first-level names of the zone.
+
+API names checked against ``pulumi-cloudflare==6.15.0`` on 2026-12-21
+(installed in a scratch venv; nothing has run against Cloudflare):
+
+* ``ZeroTrustTunnelCloudflared(account_id, name, config_src)``; ``tunnel_secret``
+  exists and is deliberately unused.
+* ``ZeroTrustTunnelCloudflaredConfig(account_id, tunnel_id,
+  config={"ingresses": [{"hostname", "service"}, ...]})``.
+* ``ZeroTrustAccessPolicy(account_id, name, decision,
+  includes=[{"github_organization": {"name", "team", "identity_provider_id"}}])``.
+* ``ZeroTrustAccessApplication(account_id, name, domain, type="self_hosted",
+  allowed_idps, auto_redirect_to_identity, app_launcher_visible,
+  session_duration, policies=[{"id", "precedence"}])``.
+* ``DnsRecord(zone_id, name, type, ttl, proxied, content)``. ``Record`` is
+  deprecated in 6.15.0 in favour of ``DnsRecord``, so ``DnsRecord`` is used.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pulumi_cloudflare as cloudflare
+
+import pulumi
+
+PLACEHOLDER_PREFIX = "REPLACE_WITH_"
+GITHUB_ORGANIZATION = "VilnaCRM-Org"
+API_SERVICE = "tcp://127.0.0.1:6443"
+CATCH_ALL = {"service": "http_status:404"}
+SESSION_DURATION = "8h"
+TUNNEL_DOMAIN = "cfargotunnel.com"
+
+
+def _is_set(value: Any) -> bool:
+    """Return True when the value is present and not a ``REPLACE_WITH_`` value."""
+    return bool(value) and not str(value).startswith(PLACEHOLDER_PREFIX)
+
+
+def _protected(provider: Any, **extra: Any) -> Any:
+    """Return protected resource options on the stack's explicit provider."""
+    return pulumi.ResourceOptions(provider=provider, protect=True, **extra)
+
+
+def _tunnel(
+    key: str, name: str, account_id: str, ingresses: list[dict[str, str]], provider: Any
+) -> Any:
+    """Declare one remotely managed tunnel and its ingress configuration."""
+    tunnel = cloudflare.ZeroTrustTunnelCloudflared(
+        f"zt-tunnel-{key}",
+        account_id=account_id,
+        name=name,
+        config_src="cloudflare",
+        opts=_protected(provider),
+    )
+    cloudflare.ZeroTrustTunnelCloudflaredConfig(
+        f"zt-config-{key}",
+        account_id=account_id,
+        tunnel_id=tunnel.id,
+        config={"ingresses": ingresses},
+        opts=_protected(provider, depends_on=[tunnel]),
+    )
+    return tunnel
+
+
+def _access(
+    stack: str, account_id: str, settings: dict[str, Any], provider: Any
+) -> Any:
+    """Declare the reusable allow policy of the stack."""
+    return cloudflare.ZeroTrustAccessPolicy(
+        "zt-policy-admins",
+        account_id=account_id,
+        name=f"{stack}-admins",
+        decision="allow",
+        includes=[
+            {
+                "github_organization": {
+                    "name": GITHUB_ORGANIZATION,
+                    "team": settings["accessGithubTeam"],
+                    "identity_provider_id": settings["accessIdentityProviderId"],
+                }
+            }
+        ],
+        opts=_protected(provider),
+    )
+
+
+def _admin_hostname(
+    node: str,
+    tunnel: Any,
+    policy: Any,
+    account_id: str,
+    settings: dict[str, Any],
+    provider: Any,
+) -> None:
+    """Declare the Access application, then the DNS record of one hostname."""
+    hostname = _hostname(node, settings)
+    app = cloudflare.ZeroTrustAccessApplication(
+        f"zt-app-{node}",
+        account_id=account_id,
+        name=hostname,
+        domain=hostname,
+        type="self_hosted",
+        allowed_idps=[settings["accessIdentityProviderId"]],
+        auto_redirect_to_identity=True,
+        app_launcher_visible=False,
+        session_duration=SESSION_DURATION,
+        policies=[{"id": policy.id, "precedence": 1}],
+        opts=_protected(provider, depends_on=[policy]),
+    )
+    cloudflare.DnsRecord(
+        f"zt-dns-{node}",
+        zone_id=settings["zoneId"],
+        name=hostname,
+        type="CNAME",
+        ttl=1,
+        proxied=True,
+        content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
+        opts=_protected(provider, depends_on=[app]),
+    )
+
+
+def _hostname(node: str, settings: dict[str, Any]) -> str:
+    """Return the first-level admin hostname of a node."""
+    return f"kube-{node}.{settings['zoneName']}"
+
+
+def declare(
+    provider: Any,
+    account_id: str,
+    stack: str,
+    node_names: list[str],
+    settings: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Declare the Zero Trust resources; return the tunnel ids, or None if off."""
+    if not settings or settings.get("enabled") is not True:
+        return None
+    ingress = _tunnel(
+        f"{stack}-ingress", f"{stack}-ingress", account_id, [CATCH_ALL], provider
+    )
+    tunnels = {"ingress": ingress.id}
+    hosts = {}
+    for node in node_names:
+        hosts[node] = _tunnel(
+            f"host-{node}",
+            f"{stack}-host-{node}",
+            account_id,
+            [
+                {"hostname": _hostname(node, settings), "service": API_SERVICE},
+                CATCH_ALL,
+            ],
+            provider,
+        )
+        tunnels[f"host-{node}"] = hosts[node].id
+    if not (
+        _is_set(settings.get("zoneId"))
+        and _is_set(settings.get("accessIdentityProviderId"))
+    ):
+        pulumi.log.warn(
+            "zeroTrust is enabled but zoneId or accessIdentityProviderId is "
+            "still a REPLACE_WITH_ placeholder; only the tunnels and their "
+            "configs are declared, with no Access application or DNS record"
+        )
+        return tunnels
+    policy = _access(stack, account_id, settings, provider)
+    for node, tunnel in hosts.items():
+        _admin_hostname(node, tunnel, policy, account_id, settings, provider)
+    return tunnels

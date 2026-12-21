@@ -172,7 +172,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 
 | Rule | Meaning |
 | --- | --- |
-| PV001 | Schema: unknown key, wrong type, `schema_version` other than 1. |
+| PV001 | Schema: unknown key, wrong type, `schema_version` other than 1, or `chart.upstream` other than `false` or used with a source other than `local`. |
 | PV002 | Add-on key is not lowercase `[a-z0-9-]` of at most 63 characters. |
 | PV003 | Chart version is not an exact `x.y.z` (optional `v` prefix); ranges, `latest`, partials and pre-releases are refused. |
 | PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). |
@@ -371,3 +371,15 @@ edit of the same comment on a second push. Setting the fixture image tag to
 `tests/fixtures/platform/policy/pass/` and `fail/` hold one file per rule case.
 The `fixtures` subcommand requires every `pass` file to produce no findings and
 every `fail` file to produce exactly the rule named in its file name.
+
+## Local charts without an upstream
+
+`chart.upstream: false` (only with `source: local`) marks a chart that is its own
+source. It has no `# renovate:` chart annotation (PV012 does not expect one), but
+its images keep their annotation, digest and the 14-day age rule, and PV013 still
+needs the per-add-on `packageRule`. `platform/tree` rules PT003, PT004 and PT009
+check the chart against the pin. `addons.cloudflared` pins
+`docker.io/cloudflare/cloudflared:2026.12.0` (released 2026-12-03, adopted
+2026-12-21), the multi-arch index digest read from the registry on 2026-12-21.
+Bump the chart `digest` with `platform_versions.py digest --chart <dir>` after
+every change to the chart directory, tests included.

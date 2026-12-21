@@ -1,4 +1,4 @@
-# Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20.
+# Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20; cloudflared verified against the release notes checksums and the cloudflared add-on image digest against the registry on 2026-12-21.
 schema_version: 1
 tools:
   helm:
@@ -79,6 +79,13 @@ tools:
     sha256:
       linux-amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
       linux-arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+  cloudflared:
+    version: 2026.12.0
+    released: 2026-12-03
+    adopted: 2026-12-21
+    sha256:
+      linux-amd64: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
+      linux-arm64: 113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373
 build_images:
   buildkit:
     image: moby/buildkit
@@ -124,3 +131,18 @@ addons:
         # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
         tag: 8.6.4-alpine
         digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  cloudflared:
+    chart:
+      name: cloudflared
+      source: local
+      path: platform/addons/cloudflared
+      upstream: false
+      version: 0.1.0
+      digest: sha256:5fbae8db40673d61aa2d713b95014b2ffe98096ab835ab8374ac11fb71250e1f
+    released: 2026-12-03
+    adopted: 2026-12-21
+    images:
+      - name: docker.io/cloudflare/cloudflared
+        # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
+        tag: 2026.12.0
+        digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
