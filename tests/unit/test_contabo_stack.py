@@ -1813,7 +1813,7 @@ OK_REPORT = {
     "result": "ok",
     "failedCheck": None,
     "k3sVersion": "v1.34.13+k3s1",
-    "sealingFingerprint": "9129aaaaaaaaaaaaaaaa3084",
+    "sealingFingerprint": "9129" + "a" * 56 + "3084",
     "applications": {
         "root": {"sync": "Synced", "health": "Healthy"},
         "argocd": {"sync": "Synced", "health": "Healthy"},
@@ -1829,15 +1829,23 @@ def _reports_text(reports: object) -> str:
 def test_summarize_renders_an_ok_done_report_sorted_and_whitelisted() -> None:
     """An ok report renders one line; unknown keys are never echoed."""
     text = _reports_text({"rehearsal-2": None, "rehearsal-1": OK_REPORT})
-    assert "First-boot reports:" in text
+    assert stack.REPORTS_TITLE in text
+    assert "verification" in stack.REPORTS_TITLE
     assert (
         "- rehearsal-1 generation 1: result ok, k3s v1.34.13+k3s1, "
-        "sealing 9129…3084, applications argocd Synced/Healthy, "
-        "root Synced/Healthy"
+        "sealing 9129…3084, applications root Synced/Healthy, "
+        "argocd Synced/Healthy"
     ) in text
     assert "- rehearsal-2: no report yet" in text
     assert text.index("rehearsal-1") < text.index("rehearsal-2")
     assert "secretish" not in text
+
+
+def test_report_applications_match_the_reinstall_plan() -> None:
+    """The preview renders the same applications the reinstall plan checks."""
+    import contabo_reinstall as reinstall
+
+    assert stack.REPORT_APPLICATIONS == reinstall.REPORT_APPLICATIONS
 
 
 def test_summarize_renders_failed_check_of_a_failed_report() -> None:
@@ -1848,34 +1856,114 @@ def test_summarize_renders_failed_check_of_a_failed_report() -> None:
 
 
 def test_summarize_report_tolerates_odd_fields() -> None:
-    """Missing or short fields render placeholders and never crash."""
+    """Missing or malformed fields render placeholders and never crash."""
     text = _reports_text(
         {
             "a": {"result": "ok", "sealingFingerprint": "abcd"},
-            "b": {"applications": {"x": 1}},
+            "b": {"applications": {"root": 1, "argocd": ["x"]}},
+            "c": {"applications": ["root"], "sealingFingerprint": None},
+            "d": {"applications": {"root": {"sync": "Synced"}}},
         }
     )
-    assert "sealing abcd, applications none" in text
-    assert "applications x None/None" in text
+    assert "sealing invalid" in text
+    assert "applications root invalid/invalid, argocd invalid/invalid" in text
+    assert "applications root missing, argocd missing" in text
     assert "sealing none" in text
+    assert "root Synced/invalid, argocd missing" in text
+    assert "generation invalid" in text
 
 
-def test_summarize_report_escapes_and_caps_values() -> None:
-    """Markdown, pipe and backtick injections are escaped; long values capped."""
-    report = {**OK_REPORT, "result": "ok | `x` <b>@team</b>", "k3sVersion": "v" * 200}
-    text = _reports_text({"n|`": report})
-    line = next(line for line in text.splitlines() if line.startswith("- n"))
-    assert "<b>" not in line
-    assert "| " not in line
-    assert "`x`" not in line
-    assert "v" * 81 not in line
-    assert "…" in line
+def test_summarize_report_applications_are_limited_and_bounded() -> None:
+    """A huge applications map and many nodes never grow the comment."""
+    apps = {f"app{i}": {"sync": "Synced", "health": "Healthy"} for i in range(1000)}
+    apps.update(OK_REPORT["applications"])
+    reports = {f"n{i:02d}": {**OK_REPORT, "applications": apps} for i in range(12)}
+    text = _reports_text(reports)
+    assert "app5" not in text
+    assert text.count("root Synced/Healthy") == 10
+    assert "- … 2 more" in text
+    assert "n10" not in text
+    assert len(text) < len(_reports_text(None)) + 4000
+
+
+def test_summarize_report_failed_check_variants() -> None:
+    """An empty failed check is hidden; a non-string one is invalid."""
+    assert "failed check" not in _reports_text({"n": {**OK_REPORT, "failedCheck": ""}})
+    assert "failed check invalid," in _reports_text(
+        {"n": {**OK_REPORT, "failedCheck": {"a": 1}}}
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "https://x.example",
+        "org/repo#1",
+        "@user",
+        "::add-mask::x",
+        "a\u202eb",
+        "x" * 500,
+    ],
+)
+def test_summarize_report_rejects_values_outside_the_allowlists(bad: str) -> None:
+    """Node-sourced strings that break their allowlist render `invalid`."""
+    report = {
+        "generation": True,
+        "result": bad,
+        "failedCheck": bad,
+        "k3sVersion": bad,
+        "sealingFingerprint": bad,
+        "applications": {"root": {"sync": bad, "health": bad}},
+    }
+    text = _reports_text({bad: report})
+    line = next(line for line in text.splitlines() if "generation" in line)
+    assert bad[:6] not in line
+    assert line.startswith("- invalid generation invalid: result invalid, failed")
+    assert "k3s invalid, sealing invalid" in line
+    assert "root invalid/invalid" in line
+
+
+def test_summarize_report_generation_and_version_bounds() -> None:
+    """Generation is an int from 1 to 1000; versions must be k3s releases."""
+    for generation in (0, 1001, "1", 1.5):
+        line = _reports_text({"n": {**OK_REPORT, "generation": generation}})
+        assert "- n generation invalid:" in line
+    assert "- n generation 1000:" in _reports_text(
+        {"n": {**OK_REPORT, "generation": 1000}}
+    )
+    assert "k3s invalid" in _reports_text({"n": {**OK_REPORT, "k3sVersion": "v1"}})
+
+
+def test_summarize_report_node_name_cap_is_exact() -> None:
+    """A 40-character node name renders; 41 characters are invalid."""
+    text = _reports_text({"n" * 40: OK_REPORT, "m" * 41: OK_REPORT})
+    assert f"- {'n' * 40} generation 1" in text
+    assert "m" * 41 not in text
+    assert "- invalid generation 1" in text
+
+
+def test_summarize_report_redacts_whole_values_before_validation() -> None:
+    """A secret value is scrubbed before the allowlist and never echoed."""
+    secret = "toplevelsecretvalue"
+    report = {**OK_REPORT, "failedCheck": secret}
+    text = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, (secret,), done_reports={"n": report}
+    )
+    assert secret not in text
+    assert "failed check invalid," in text
 
 
 def test_summarize_reports_unreadable_when_not_a_mapping() -> None:
     """A non-mapping report document renders `unreadable`."""
     for value in (["x"], None, "text"):
         assert "First-boot reports: unreadable" in _reports_text(value)
+    assert "- n: unreadable" in _reports_text({"n": ["x"]})
+    assert "- n: no report yet" in _reports_text({"n": None})
+
+
+def test_summarize_reports_none_when_the_map_is_empty() -> None:
+    """An empty reports map renders `First-boot reports: none`."""
+    assert "First-boot reports: none" in _reports_text({})
 
 
 def test_summarize_renders_nothing_without_the_reports() -> None:
@@ -1898,4 +1986,12 @@ def test_main_summarize_reads_done_reports_and_survives_bad_json(
     assert stack.main([*argv, "--done-reports", str(good)], environ=FAKE_ENV) == 0
     assert "- n generation 1: result ok" in output.read_text("utf-8")
     assert stack.main([*argv, "--done-reports", str(bad)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    assert stack.main([*argv, "--done-reports", str(deep)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")
+    binary = tmp_path / "bin.json"
+    binary.write_bytes(b"\xff\xfe")
+    assert stack.main([*argv, "--done-reports", str(binary)], environ=FAKE_ENV) == 0
     assert "First-boot reports: unreadable" in output.read_text("utf-8")

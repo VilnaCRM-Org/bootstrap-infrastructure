@@ -1235,6 +1235,15 @@ def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
     run = _secret_step("preview-run")["run"]
     assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
     assert 'cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"' in run
+    copy = run.index('cp "${out}/reinstall/done-reports.json"')
+    assert 'wc -c < "${out}/reinstall/done-reports.json"' in run
+    assert "-le 65536" in run
+    assert "${{" not in run[copy - 400 : copy]
+    assert run.index("contabo_reinstall.py fetch") < copy
+    assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then') < copy
+    assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then\n') < run.index(
+        "contabo_reinstall.py fetch"
+    )
 
 
 def test_apply_report_includes_the_reinstall_result() -> None:

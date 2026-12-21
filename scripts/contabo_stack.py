@@ -945,64 +945,112 @@ def _wipe_findings(plan: object) -> list[str]:
 
 NO_REPORTS: Any = object()
 REPORT_VALUE_LIMIT = 80
-REPORTS_TITLE = "First-boot reports:"
+REPORT_NODE_LIMIT = 10
+REPORT_INVALID = "invalid"
+# Same names as contabo_reinstall.REPORT_APPLICATIONS (a test pins them equal;
+# contabo_reinstall imports this module, so it cannot be imported here).
+REPORT_APPLICATIONS = ("root", "argocd")
+REPORTS_TITLE = (
+    "First-boot reports (as reported by the node; the plan decides verification):"
+)
+_REPORT_VERSION = re.compile(r"v\d+\.\d+\.\d+\+k3s\d+")
+_REPORT_CHECK = re.compile(r"[a-z0-9-]{1,40}")
+_REPORT_NODE = re.compile(r"[a-z0-9-]{1,40}")
+_REPORT_STATE = re.compile(r"[A-Za-z]{1,20}")
+_REPORT_SEAL = re.compile(r"[0-9a-f]{64}")
 
 
-def _report_text(value: object) -> str:
-    """Escape and cap one whitelisted report value."""
-    text = escape_markdown(value)
-    if len(text) > REPORT_VALUE_LIMIT:
-        return text[: REPORT_VALUE_LIMIT - 1] + "…"
-    return text
+def _report_field(
+    value: object, pattern: re.Pattern[str], hidden: tuple[str, ...]
+) -> str:
+    """Return a node-sourced string only if it matches its allowlist."""
+    if not isinstance(value, str):
+        return REPORT_INVALID
+    # Cap the raw value, redact the whole of it, then validate and escape.
+    text = redact_text(value[:REPORT_VALUE_LIMIT], hidden)
+    if not pattern.fullmatch(text):
+        return REPORT_INVALID
+    return escape_markdown(text)
 
 
-def _report_seal(value: object) -> str:
-    """Shorten a sealing fingerprint to its first and last four characters."""
-    if not isinstance(value, str) or not value:
+def _report_result(value: object) -> str:
+    """Allow only the two results the node script writes."""
+    if isinstance(value, str) and value in ("ok", "failed"):
+        return value
+    return REPORT_INVALID
+
+
+def _report_generation(value: object) -> str:
+    """Allow an integer generation from 1 to 1000; never a bool."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1000:
+        return str(value)
+    return REPORT_INVALID
+
+
+def _report_seal(value: object, hidden: tuple[str, ...]) -> str:
+    """Shorten a 64-hex sealing fingerprint to its first and last four."""
+    if value is None:
         return "none"
-    text = value if len(value) <= 8 else f"{value[:4]}…{value[-4:]}"
-    return _report_text(text)
+    text = _report_field(value, _REPORT_SEAL, hidden)
+    if text == REPORT_INVALID:
+        return text
+    return f"{text[:4]}…{text[-4:]}"
 
 
-def _report_applications(value: object) -> str:
-    """Render ``name sync/health`` for each application, sorted by name."""
-    if not isinstance(value, Mapping) or not value:
-        return "none"
+def _report_applications(value: object, hidden: tuple[str, ...]) -> str:
+    """Render ``name sync/health`` for the reviewed applications only."""
+    states = value if isinstance(value, Mapping) else {}
     parts = []
-    for name in sorted(value, key=str):
-        state = value[name]
-        sync = state.get("sync") if isinstance(state, Mapping) else None
-        health = state.get("health") if isinstance(state, Mapping) else None
+    for name in REPORT_APPLICATIONS:
+        state = states.get(name)
+        if state is None:
+            parts.append(f"{name} missing")
+            continue
+        sync = health = None
+        if isinstance(state, Mapping):
+            sync, health = state.get("sync"), state.get("health")
         parts.append(
-            f"{_report_text(name)} {_report_text(sync)}/{_report_text(health)}"
+            f"{name} {_report_field(sync, _REPORT_STATE, hidden)}"
+            f"/{_report_field(health, _REPORT_STATE, hidden)}"
         )
     return ", ".join(parts)
 
 
-def _report_line(node: object, report: object) -> str:
-    """Render one node's done report from whitelisted fields only."""
+def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
+    """Render one node's done report from allowlisted fields only."""
+    name = _report_field(node, _REPORT_NODE, hidden)
+    if report is None:
+        return f"- {name}: no report yet"
     if not isinstance(report, Mapping):
-        return f"- {_report_text(node)}: no report yet"
+        return f"- {name}: unreadable"
     fields = [
-        f"result {_report_text(report.get('result'))}",
-        f"k3s {_report_text(report.get('k3sVersion'))}",
-        f"sealing {_report_seal(report.get('sealingFingerprint'))}",
-        f"applications {_report_applications(report.get('applications'))}",
+        f"result {_report_result(report.get('result'))}",
+        f"k3s {_report_field(report.get('k3sVersion'), _REPORT_VERSION, hidden)}",
+        f"sealing {_report_seal(report.get('sealingFingerprint'), hidden)}",
+        f"applications {_report_applications(report.get('applications'), hidden)}",
     ]
-    if report.get("failedCheck"):
-        fields.insert(1, f"failed check {_report_text(report.get('failedCheck'))}")
-    generation = _report_text(report.get("generation"))
-    return f"- {_report_text(node)} generation {generation}: " + ", ".join(fields)
+    failed = report.get("failedCheck")
+    if failed not in (None, ""):
+        fields.insert(1, f"failed check {_report_field(failed, _REPORT_CHECK, hidden)}")
+    generation = _report_generation(report.get("generation"))
+    return f"- {name} generation {generation}: " + ", ".join(fields)
 
 
-def _report_lines(reports: object) -> list[str]:
+def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
     """Render the first-boot reports block; nothing when the file is absent."""
     if reports is NO_REPORTS:
         return []
     if not isinstance(reports, Mapping):
-        return [f"{REPORTS_TITLE} unreadable"]
+        return ["First-boot reports: unreadable"]
+    if not reports:
+        return ["First-boot reports: none"]
+    nodes = sorted(reports, key=str)
     lines = [REPORTS_TITLE]
-    lines.extend(_report_line(node, reports[node]) for node in sorted(reports, key=str))
+    lines.extend(
+        _report_line(node, reports[node], hidden) for node in nodes[:REPORT_NODE_LIMIT]
+    )
+    if len(nodes) > REPORT_NODE_LIMIT:
+        lines.append(f"- … {len(nodes) - REPORT_NODE_LIMIT} more")
     return lines
 
 
@@ -1041,11 +1089,11 @@ def summarize(
         lines.extend(["", UNAVAILABLE_WIPE_LINE])
     else:
         lines.extend(["", *_wipe_lines(wipe_plan)])
-    report_lines = _report_lines(done_reports)
+    hidden = tuple(secret_values)
+    report_lines = _report_lines(done_reports, hidden)
     if report_lines:
         lines.extend(["", *report_lines])
     lines.extend(["", "Guards:", *_result_lines(results)])
-    hidden = tuple(secret_values)
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
 
 
@@ -1323,7 +1371,7 @@ def _read_done_reports(path: Path | None) -> object:
         return NO_REPORTS
     try:
         return guard.read_json(path)
-    except guard.GuardInputError:
+    except (guard.GuardInputError, RecursionError, ValueError):
         return None
 
 

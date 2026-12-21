@@ -269,7 +269,9 @@ jobs:
                 > "${out}/reinstall-plan.json.sha256"
             fi
             # The done reports hold no secret; the preview comment shows them.
-            if [ -f "${out}/reinstall/done-reports.json" ]; then
+            # Copy only a bounded file; the summary renders just a few fields.
+            if [ -f "${out}/reinstall/done-reports.json" ] \
+              && [ "$(wc -c < "${out}/reinstall/done-reports.json")" -le 65536 ]; then
               cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"
             fi
           fi
