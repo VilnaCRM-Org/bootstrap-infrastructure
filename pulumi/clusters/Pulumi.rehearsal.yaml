@@ -25,3 +25,9 @@ config:
       importId: "203859965"
       wireguardIp: 10.89.1.1
       wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=
+      # Rollout step 1 (docs/k3s-node-bootstrap.md): reinstall rehearsal-1 as a
+      # new one-node cluster. DESTRUCTIVE: wipes the disk. Needs the label
+      # allow-destructive-infra-change and the reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: init

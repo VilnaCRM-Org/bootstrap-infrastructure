@@ -174,6 +174,8 @@ an AWS account. See `docs/contabo-provider.md`. The R2 buckets, their locks
 and the scoped Cloudflare tokens are described in the
 [R2 buckets runbook](r2-buckets.md).
 
+Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub App), their owner commands and the custody record are in [Cluster secrets](cluster-secrets.md).
+
 ## CI Quality Gates
 
 Use the [CI quality gates guide](ci-quality-gates.md) for blocking thresholds,

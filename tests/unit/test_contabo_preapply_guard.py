@@ -1673,7 +1673,7 @@ def test_check_nodes_refuses_a_wireguard_address_used_twice() -> None:
 
 
 def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
-    """The committed files hold the agreed addresses, public keys and no trigger."""
+    """The committed files hold the agreed addresses, keys and the rollout trigger."""
     configs = stack.load_stack_configs(ROOT)
     main, rehearsal = configs["main"], configs["rehearsal"]
     assert [n.wireguard_ip for n in main.nodes] == [
@@ -1693,7 +1693,10 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         assert not any(
             guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
         )
-        assert all(n.reinstall_generation is None for n in config.nodes)
+    assert all(n.reinstall_generation is None for n in main.nodes)
+    assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
+        (1, "init")
+    ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
 

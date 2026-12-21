@@ -79,7 +79,8 @@ limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
 repository can read them from any branch without an approval, and fork pull
 requests do not receive them. The
 owner accepted this risk on 2026-12-17, because only maintainers with write
-access can push.
+access can push. These four Contabo credentials stay organization secrets;
+no migration to environment secrets is planned.
 
 Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
 `contabo-pulumi.yml` maps it to `CLOUDFLARE_API_TOKEN` and reads it from two
@@ -101,6 +102,11 @@ value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `contabo-pulumi.yml` and on the export step of `contabo-state-backup.yml`.
 `PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
 `docs/state-backend.md`.
+
+The cluster bootstrap secrets read by the reinstall job are different: they
+are environment secrets of `contabo-test` and `contabo-prod`, never
+repository or organization secrets. Their contract, owner commands and
+custody record are in [cluster-secrets.md](cluster-secrets.md).
 
 Those credentialed steps are not credential-free: in `preview-run` and
 `apply-plan` the same step that runs `pulumi preview` also runs `discover`
