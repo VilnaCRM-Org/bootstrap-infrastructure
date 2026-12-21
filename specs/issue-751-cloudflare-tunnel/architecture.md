@@ -99,6 +99,9 @@ D5. Tokens (state-backend, owner-run). Revised after gate R1 (finding 4, 5,
   `Access: Apps and Policies Write` (account), and `DNS Write` on only that
   environment's zone id (state-backend config `zoneIds.test|prod`; while a
   zone id is a `REPLACE_WITH_` placeholder the DNS policy is omitted).
+  Since #691 merged into this PR, the zone policy also holds Zone Settings
+  Write and Zone WAF Write (see `specs/issue-691-edge-tls/architecture.md` D3)
+  and the whole zone policy is omitted for a placeholder.
 - Each is written to the env secret `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` of its
   own GitHub environment (`contabo-test` / `contabo-prod`).
 - Permission groups are matched by name AND scope (`com.cloudflare.api.account`

@@ -59,6 +59,7 @@ the same briefs.
 | 5 | FAIL: F1 host-layer check row named the rescue system, which cannot load the node ruleset, and Access gives no host shell; A1 advisory VNC wording | PASS at round 4; diff since is docs only | 924d785 |
 | 6 (loop 4/5) | PASS (static; advisories A2 VNC wording in design summaries, A3 debug image to pin with the credentials follow-up) | PASS carried from round 4: the diff since d6a9e62 is docs, specs and one test rename | 132b854 |
 | C1 (combined #751 + #691 gate, loop 1/5) | FAIL: F1 Access owner step 3 committed state `zoneIds` without clusters `zeroTrust.zoneId`, which fails `test_committed_zone_ids_match_the_clusters_zone`; F2 token scope docs lacked Zone Settings/WAF Write; F3 first preview 'creates' vs 'updates in place' | FAIL: same docs contradiction (2250 tests pass, no code bug) | d9fd4e8 |
+| C2 (loop 2/5) | FAIL: same r2-buckets.md rows/R3, 751 D5 note, and this log's 'everywhere' claim | FAIL: docs/r2-buckets.md token rows and R3 still listed DNS Write as the only zone grant; Pulumi.state.yaml comment and 751 architecture note likewise (67 tests pass) | b8e5d7f |
 
 Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
 Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
@@ -89,7 +90,9 @@ b319c65, and 8128804 committed the owner's non-secret Access values
 (`accessIdentityProviderId`, `accessGithubTeam: infra-admins`; `enabled` stays
 false) and merged main (#815). Round C1 fixes (docs only, plus one warning
 string and its test): one PR commits the zone ids in both stacks; the admin
-token scope lists DNS, Zone Settings and Zone WAF Write everywhere; the first
+token scope lists DNS, Zone Settings and Zone WAF Write in the Access,
+edge-TLS and state-backend docs (C2 then found r2-buckets.md, the state stack
+comment and the 751 D5 note, fixed in the next commit); the first
 state-backend preview shows creates, and only already-existing tokens update
 in place. The combined head opened a new gate (C1, C2, ...), as the owner's
 coordinator asked for one gate over the combined diff.
