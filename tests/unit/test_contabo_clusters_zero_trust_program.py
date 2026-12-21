@@ -651,3 +651,19 @@ def test_public_hosts_enabled_without_zero_trust_warns_and_declares_nothing(
 def test_no_warning_when_both_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
     for zero_trust in (None, {"publicHosts": {"enabled": False}}, {"publicHosts": "x"}):
         assert _run(monkeypatch, zero_trust).warnings == []
+
+
+def test_placeholder_idp_still_declares_public_records_and_says_admin_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(
+        monkeypatch,
+        _settings(
+            accessIdentityProviderId="REPLACE_WITH_IDP_ID", publicHosts=_public()
+        ),
+    )
+    names = sorted(rec.of("DnsRecord"))
+    assert names == [f"zt-dns-public-{key}" for key in ("apex", "app", "flags", "www")]
+    assert rec.of("ZeroTrustAccessApplication") == {}
+    (warning,) = rec.warnings
+    assert "admin (kube-<node>) DNS record" in warning

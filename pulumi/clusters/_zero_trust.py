@@ -311,8 +311,8 @@ def declare(
     ):
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId or accessIdentityProviderId is "
-            "still a REPLACE_WITH_ placeholder; only the tunnels and their "
-            "configs are declared, with no Access application or DNS record"
+            "still a REPLACE_WITH_ placeholder; no Access application and no "
+            "admin (kube-<node>) DNS record is declared"
         )
         return tunnels, names
     policy = _access(stack, account_id, settings, provider)

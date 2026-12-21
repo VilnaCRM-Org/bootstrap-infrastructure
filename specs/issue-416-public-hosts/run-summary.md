@@ -27,6 +27,7 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 | --- | --- | --- | --- |
 | 1 | PASS (static; 6 non-blocking findings) | PASS (3 low findings) | fixes in `fix(#416): tolerate null provider keys and drop the unusable https edge form` |
 | 2 | PASS (static; 4 non-blocking: R4 wording, run-summary evidence, follow-up issue, flags POST check) | PASS (2 informational) | doc fixes in `docs(#416): final gate round 2 log and doc corrections`; at ed9967b the builder ran 1009 tests, 100% line+branch on the guard, `_zero_trust.py`, `__main__.py`; the `/pulumi test preview` at efee37f was refused fail-closed (`head-sha-mismatch`: a push landed before its verify step, run 50809675384) |
+| 3 | PASS (static; non-blocking: warning text, runtime evidence at the new head, run-summary row, id-binding follow-up) | PASS (merge resolutions intact, ruff F811 clean) | at 9925f81 (after merging `main` #817/#804 and #808 head 9b9ed82). Local full unit run: 10154 passed, 3 skipped; `pulumi/clusters` 100% line+branch. Warning text fixed in the next commit (672 targeted tests; guard, `_zero_trust.py`, `__main__.py` 100% line+branch). CI and previews at the new head wait for the owner's runner pause to end. |
 
 ## Previews and CI
 
