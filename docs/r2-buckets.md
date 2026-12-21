@@ -61,8 +61,11 @@ In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
   step only. It lists object metadata and uploads no artifact.
 - `contabo-pulumi.yml` `idempotence` and `contabo-drift.yml` `drift`: from
   `CLOUDFLARE_R2_READ_TOKEN`, on their one Pulumi preview step. The nightly
-  drift refresh excludes the Zero Trust, DNS, ruleset and zone setting types
-  the token cannot read (`docs/contabo-provider.md`, "Drift and idempotence").
+  drift R2 pass excludes the Zero Trust, DNS, ruleset and zone setting types
+  the token cannot read; its edge pass refreshes only those types with the
+  separate read-only `CLOUDFLARE_EDGE_READ_TOKEN` of `contabo-<env>-drift`
+  (issue 751; `docs/contabo-provider.md`, "Drift and idempotence"). Each
+  Pulumi process gets exactly one of the two tokens.
 - No other job or step holds either secret. The Pulumi program never passes the
   token to the provider, so it is not in state or in the plan digest. The
   preview redaction also scrubs it.

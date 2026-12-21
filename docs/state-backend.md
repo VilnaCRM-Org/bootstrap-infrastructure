@@ -196,6 +196,43 @@ committed.
   owner's environment settings: `docs/cloudflare-access.md`, "Test token reach
   and its mitigations".
 
+## 2c. Issue 751 additions (edge drift read tokens)
+
+The bootstrap project also creates, per environment (`test`, `prod`):
+
+- the GitHub environment `contabo-<env>-drift` of this repository: no
+  required reviewer, administrator bypass off, and one deployment branch
+  policy, the branch `main` (`custom_branch_policies: true`,
+  `protected_branches: false`);
+- the account-owned, read-only token `contabo-clusters-<env>-edge-read`:
+  Cloudflare Tunnel Read and Access: Apps and Policies Read on the account,
+  and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only that
+  environment's zone (the zone policy is left out, with a warning, while
+  `zoneIds.<env>` is a placeholder). It holds no write group and no R2 group,
+  and never Tunnel Write, which can read connector tokens;
+- the environment secret `CLOUDFLARE_EDGE_READ_TOKEN` of
+  `contabo-<env>-drift`, read only by the edge pass of the nightly `drift`
+  job of `contabo-drift.yml` (`docs/contabo-provider.md`, "Drift and
+  idempotence").
+
+The six groups are matched by name and scope exactly once each, like the
+admin groups; `Access: Apps and Policies Read` also exists at zone scope,
+which is why the scope is part of the match. The names come from the
+Cloudflare API token permissions reference (checked 2026-12-22); the scope
+strings are confirmed at the first preview.
+
+Owner step: run `make state-backend-preview` from the PR head. It must show
+only creates: two environments, two deployment branch policies, two tokens
+and two environment secrets, and no change to any existing token or secret.
+Then `make state-backend-up`, then the offline export (section 4). The
+nightly drift job fails closed (both legs `failed`, and a `test` failure
+blocks `/pulumi prod up`) until the environment, its branch policy and the
+secret exist, so apply this before the PR merges or right after it. To
+confirm without reading a value: Settings, Environments, `contabo-<env>-drift`
+lists `main` under "Deployment branches and tags" and the secret
+`CLOUDFLARE_EDGE_READ_TOKEN`; the next nightly (or a manual dispatch of
+`contabo-drift.yml` from `main`) reaches the analysis for both environments.
+
 ## 3. Passphrases and salts
 
 - Two passphrases exist. The **state-backend passphrase** (keyring entry

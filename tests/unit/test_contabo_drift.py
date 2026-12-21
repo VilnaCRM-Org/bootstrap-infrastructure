@@ -840,3 +840,213 @@ def test_every_cloudflare_type_is_r2_readable_or_excluded() -> None:
         assert not any(
             _urn_matches(pattern, urn) for pattern in drift.REFRESH_EXCLUDED_URNS
         ), class_name
+
+
+# ------------------------------------------------------- two-pass edge drift (751)
+
+
+def _analyse_parts(
+    tmp_path: Path,
+    parts: list[tuple[object | None, int | None]],
+    env: str = "test",
+) -> tuple[int, dict[str, Any] | None]:
+    """Run ``analyse`` with one ``--preview`` (and status) per part."""
+    argv = ["analyse", "--environment", env]
+    for index, (document, status) in enumerate(parts):
+        preview = tmp_path / f"preview-{index}.json"
+        if document is not None:
+            _write(preview, document)
+        argv += ["--preview", str(preview)]
+        if status is not None:
+            argv += ["--pulumi-status", str(status)]
+    output = tmp_path / "report.json"
+    code = drift.main([*argv, "--output", str(output)])
+    if not output.exists():
+        return code, None
+    return code, json.loads(output.read_text(encoding="utf-8"))
+
+
+def test_real_two_pass_captures_report_only_the_edge_drift(tmp_path: Path) -> None:
+    """G+H: the R2 pass is clean, the targeted edge pass shows the drift."""
+    clean, _ = _analyse_parts(tmp_path, [(_fixture("g"), 0)])
+    assert clean == drift.EXIT_OK
+    code, report = _analyse_parts(tmp_path, [(_fixture("g"), 0), (_fixture("h"), 0)])
+    assert code == drift.EXIT_FINDINGS
+    assert report is not None
+    assert report["status"] == "drift"
+    assert [
+        (c["urn"].rsplit("::", 1)[-1], c["op"], c["properties"])
+        for c in report["changes"]
+    ] == [("edgeone", "refresh", ["v"])]
+    assert report["pulumi_status"] == 0
+
+
+def test_two_passes_combine_statuses_and_keep_the_first_non_zero(
+    tmp_path: Path,
+) -> None:
+    """A failed edge pass fails the report although the R2 pass is clean."""
+    code, report = _analyse_parts(tmp_path, [(_fixture("a"), 0), (_preview(), 255)])
+    assert code == drift.EXIT_FINDINGS
+    assert report is not None
+    assert report["status"] == "failed"
+    assert report["pulumi_status"] == 255
+    pending = _step("p", "update", diffs=["region"])
+    code, report = _analyse_parts(tmp_path, [(_preview(pending), 2), (_preview(), 0)])
+    assert report is not None
+    assert report["status"] == "pending"
+    assert report["pulumi_status"] == 2
+
+
+def test_a_missing_edge_preview_fails_the_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An edge pass that wrote nothing is failed, never clean."""
+    code, report = _analyse_parts(tmp_path, [(_fixture("a"), 0), (None, 0)])
+    assert code == drift.EXIT_FINDINGS
+    assert report is not None
+    assert report["status"] == "failed"
+    assert "preview-1.json is not readable" in capsys.readouterr().out
+
+
+def test_drift_in_one_pass_marks_the_same_urn_of_the_other(tmp_path: Path) -> None:
+    """Drift wins for a URN across passes, as it does within one preview."""
+    steps = _refreshed({"outputs": {"a": 1}}, {"outputs": {"a": 2}})
+    plan = {**steps[1], "op": "update", "diffs": ["a"]}
+    code, report = _analyse_parts(
+        tmp_path, [(_preview(*steps), 0), (_preview(plan), 2)]
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert report is not None
+    assert {c["kind"] for c in report["changes"]} == {"drift"}
+
+
+def test_analyse_defaults_every_status_and_refuses_unpaired_statuses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No status means 0 for every preview; a partial list is refused."""
+    code, report = _analyse_parts(
+        tmp_path, [(_fixture("a"), None), (_fixture("a"), None)]
+    )
+    assert code == drift.EXIT_OK
+    assert report is not None
+    assert report["status"] == "clean"
+    (tmp_path / "report.json").unlink()
+    code, report = _analyse_parts(tmp_path, [(_fixture("a"), 0), (_fixture("a"), None)])
+    assert code == drift.EXIT_REFUSED
+    assert report is None
+    assert "one --pulumi-status per --preview" in capsys.readouterr().err
+
+
+def test_the_edge_token_is_scrubbed_from_the_log(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The edge token name is scrubbed like every preview credential."""
+    monkeypatch.setenv(drift.EDGE_READ_ENV, "edge-token-must-not-appear")
+    assert drift.EDGE_READ_ENV == "CLOUDFLARE_EDGE_READ_TOKEN"
+    assert set(stack.PREVIEW_SCRUB_ENV) < set(drift.SCRUB_ENV)
+    errors = {
+        "diagnostics": [
+            {"severity": "error", "message": "denied edge-token-must-not-appear"}
+        ]
+    }
+    code, report = _analyse_parts(tmp_path, [(_fixture("a"), 0), (errors, 255)])
+    assert code == drift.EXIT_FINDINGS
+    assert report is not None
+    assert report["status"] == "failed"
+    out = capsys.readouterr().out
+    assert "redacted" in out
+    assert "edge-token-must-not-appear" not in out
+
+
+def test_edge_targets_print_the_excluded_patterns(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The edge pass targets exactly what the R2 pass excludes."""
+    assert drift.main(["edge-targets"]) == drift.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == list(drift.EDGE_URNS) == list(drift.REFRESH_EXCLUDED_URNS)
+
+
+# The read permission group the edge token holds for each edge type
+# (pulumi/state-backend/__main__.py, EDGE_READ_GROUPS); a new edge type needs
+# its own reviewed read group, never a write group.
+EDGE_READ_GROUP_OF_TYPE = {
+    "ZeroTrustTunnelCloudflared": "Cloudflare Tunnel Read",
+    "ZeroTrustTunnelCloudflaredConfig": "Cloudflare Tunnel Read",
+    "ZeroTrustAccessPolicy": "Access: Apps and Policies Read",
+    "ZeroTrustAccessApplication": "Access: Apps and Policies Read",
+    "DnsRecord": "DNS Read",
+    "Ruleset": "Zone WAF Read",
+    "ZoneSetting": "Zone Settings Read",
+}
+
+
+def test_every_edge_type_has_a_read_group_of_the_edge_token() -> None:
+    """Each Cloudflare type the edge pass targets maps to one read group."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    classes = {
+        match.group(1)
+        for path in root.glob("*.py")
+        for match in re.finditer(r"cloudflare\.([A-Z]\w*)\(", path.read_text())
+    }
+    edge = {
+        name
+        for name in classes - R2_READABLE_TYPES
+        if any(
+            _urn_matches(
+                pattern,
+                f"urn:pulumi:test::contabo-clusters::{_cloudflare_type_token(name)}::x",
+            )
+            for pattern in drift.EDGE_URNS
+        )
+    }
+    assert edge == set(EDGE_READ_GROUP_OF_TYPE)
+    assert all(group.endswith(" Read") for group in EDGE_READ_GROUP_OF_TYPE.values())
+
+
+def test_tunnel_connection_state_is_not_drift_but_its_config_is(
+    tmp_path: Path,
+) -> None:
+    """A connector reconnect changes only volatile outputs; a rename is drift."""
+    tunnel = drift.TUNNEL_TYPE
+    old = {
+        "inputs": {"name": "rehearsal-host-rehearsal-1"},
+        "outputs": {
+            "name": "rehearsal-host-rehearsal-1",
+            "status": "inactive",
+            "connections": [],
+            "connsActiveAt": None,
+            "connsInactiveAt": "t0",
+        },
+    }
+    reconnected = {
+        "inputs": old["inputs"],
+        "outputs": {
+            **old["outputs"],
+            "status": "healthy",
+            "connections": [{"colo_name": "fra"}],
+            "connsActiveAt": "t1",
+        },
+    }
+    code, report = _analyse(tmp_path, _preview(*_refreshed(old, reconnected, tunnel)))
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    renamed = {**reconnected, "outputs": {**reconnected["outputs"], "name": "x"}}
+    renamed["outputs"]["deletedAt"] = "t2"
+    code, report = _analyse(tmp_path, _preview(*_refreshed(old, renamed, tunnel)))
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert report["changes"][0]["properties"] == ["deletedAt", "name"]
+
+
+def test_volatile_properties_apply_only_to_their_type() -> None:
+    """Another type, or a missing type token, compares every property."""
+    old = {"outputs": {"status": "a"}}
+    new = {"outputs": {"status": "b"}}
+    assert drift.state_diff(old, new, drift.TUNNEL_TYPE) == []
+    assert drift.state_diff(old, new, "cloudflare:index/dnsRecord:DnsRecord") == [
+        "status"
+    ]
+    assert drift.state_diff(old, new, None) == ["status"]

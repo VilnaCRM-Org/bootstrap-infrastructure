@@ -459,11 +459,18 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   environment of the scope map (`contabo_stack.ENVIRONMENT_STACKS`: `test`
   with `Pulumi.rehearsal.yaml`, `prod` with `Pulumi.main.yaml`) the `drift`
   job runs `pulumi preview --refresh --expect-no-changes --json --show-sames`
-  against the R2 state. It uses the preview-only secrets of `preview-run`
-  (the read Cloudflare token), `contents: read` and no GitHub Environment.
+  against the R2 state, in two passes (below). It uses the preview-only
+  secrets of `preview-run` (the R2 read Cloudflare token) plus the read-only
+  edge token `CLOUDFLARE_EDGE_READ_TOKEN`, with `contents: read` and
+  `actions: read`. The edge token is an environment secret of
+  `contabo-<env>-drift` (issue 751), an environment with no required reviewer
+  whose only deployment branch policy is the default branch; the job first
+  checks that policy through the API and fails otherwise. It never uses
+  `contabo-test`/`contabo-prod`, whose approval would hold every nightly run.
   Only the schedule is guaranteed to run default-branch code; a manual
-  dispatch runs the workflow file of the chosen ref (the secrets are
-  repository-level already, so this adds no exposure). The first step writes a
+  dispatch runs the workflow file of the chosen ref, and the branch policy
+  refuses a dispatch of any other ref before the edge token is read (the
+  other secrets are repository-level already). The first step writes a
   failed placeholder report, so a leg that dies early reports failed.
   `scripts/contabo_drift.py analyse` writes a report of resource URNs, types,
   operations, kinds and changed property names; values and Pulumi messages are
@@ -540,18 +547,43 @@ job counts that leg as failed (fail closed: a test leg would then block prod).
 A future `Resource.get` in `pulumi/clusters` would show as a `read` step, which
 the analyser counts as pending; revisit the classification before adding one.
 
-The nightly drift preview holds only the R2 read token, which never gains a
-Zone, DNS, Tunnel or Access permission (`docs/r2-buckets.md`), and a refresh of
-those types would fail with it. It therefore passes `--exclude` for the
-Cloudflare Zero Trust, DNS record, ruleset and zone setting resources
-(`contabo_drift.py refresh-excludes`). Excluded resources are neither refreshed
-nor planned: even an unapplied create or update of one shows as `same`, so the
-nightly does not watch the Cloudflare edge resources at all. The idempotence
-preview has no refresh and no exclude, so it still plans them. A unit test
-fails when `pulumi/clusters` adds a Cloudflare type that is neither R2 nor
-excluded. Watching them nightly needs a separate read-only Zone, DNS, Tunnel
-and Access token; that is a follow-up to settle before `zeroTrust` or
-`edgeTls` is enabled.
+The R2 read token never gains a Zone, DNS, Tunnel or Access permission
+(`docs/r2-buckets.md`), and a refresh of the Cloudflare edge types would fail
+with it. The nightly therefore runs two previews per environment, and each
+Pulumi process sees exactly one Cloudflare token:
+
+1. **R2 pass**: the R2 read token, with `--exclude` for the Cloudflare Zero
+   Trust, DNS record, ruleset and zone setting resources
+   (`contabo_drift.py refresh-excludes`). Excluded resources are neither
+   refreshed nor planned in this pass.
+2. **Edge pass** (issue 751): the read-only edge token
+   `contabo-clusters-<env>-edge-read` as `CLOUDFLARE_API_TOKEN`, with
+   `--target` for exactly the same patterns (`contabo_drift.py edge-targets`),
+   so only the edge types are refreshed and planned. An out-of-band change of
+   a live tunnel, tunnel config, Access policy or application, DNS record, WAF
+   ruleset or zone setting is reported as drift, and an unapplied create or
+   update of one as pending.
+
+`contabo_drift.py analyse` takes both previews (`--preview` and
+`--pulumi-status` in pairs) and writes one report; a pass that is unreadable,
+has an error diagnostic or exits non-zero without a change makes the report
+failed. The real Pulumi v3.223.0 captures `tests/fixtures/contabo_drift/g.json`
+and `h.json` show that `--exclude` and `--target` scope the refresh itself, so
+neither pass reads a resource its token cannot read. A missing edge token
+fails the leg (fail closed), so it must exist before this runs: see
+`docs/state-backend.md`, section 2c. The idempotence preview has no refresh
+and no exclude, so it still plans every resource with the R2 read token. A
+unit test fails when `pulumi/clusters` adds a Cloudflare type that is neither
+R2 nor an edge type, and another when an edge type has no read group of the
+edge token.
+
+The edge token's permission groups are the read twins of the admin token's
+edge groups: Cloudflare Tunnel Read and Access: Apps and Policies Read on the
+account, and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only
+that environment's zone. It never holds Tunnel Write, which can read connector
+tokens, nor any R2 group. Tunnel Read and Access Read exist only at account
+scope, so the test edge token can also read prod tunnels and Access objects
+(read only; no connector token).
 
 ## Cost
 
