@@ -114,3 +114,4 @@ CI: `Infrastructure Promotion Scope` fails with startup_failure on every open PR
 | Loop | Head | fr-nfr-reviewer (Opus) | Code review (high) | Action |
 |---|---|---|---|---|
 | 1 | 4459053 | PASS (static), 3 Low: R1 annotation text, ambiguous "only the Namespaces" bullet, stale "S38.5 owns sizes" bullet | 0 important, 2 nits (same R1 text and stale bullet) | All docs-only; fixed in the next commit |
+| final | this commit (main #804 and #815 merged in) | PASS carries forward: `git diff origin/main...HEAD` has the same 39 files as at 4459053 plus the loop-1 docs fixes; the merged main files (R2 backup inventory, cluster firewall) do not overlap this change | PASS carries forward, same reason | CI on 025ee1d was fully green; CI on d1eafe4 was cancelled by the owner for a runner freeze. CI on this head is the final CI evidence, reported on the PR. This row is pushed with the merge so the runners do only one CI run. |
