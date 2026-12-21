@@ -1050,3 +1050,159 @@ def test_volatile_properties_apply_only_to_their_type() -> None:
         "status"
     ]
     assert drift.state_diff(old, new, None) == ["status"]
+
+
+# Run 50919380569, the first nightly with the edge pass: shapes of the states
+# it refreshed (values are stand-ins; the real ones never leave the runner).
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+
+
+def _delta(ps: dict[str, Any], renamed: dict[str, str] | None = None) -> Any:
+    """Build a ``__pulumi_raw_state_delta`` of the bridged providers."""
+    obj: dict[str, Any] = {"ps": ps}
+    if renamed is not None:
+        obj["renamed"] = renamed
+    return {"obj": obj}
+
+
+def _firewall_state(
+    statuses: list[dict[str, Any]], inbounds: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Build a Contabo firewall state with its raw state delta."""
+    rules = [{"inbounds": inbounds}]
+    status_delta = {"arr": {"el": {str(i): {"obj": {}} for i in range(len(statuses))}}}
+    rules_delta = {
+        "arr": {"el": {"0": {"obj": {"ps": {"inbounds": {"arr": len(inbounds)}}}}}}
+    }
+    return {
+        "inputs": {"instanceIds": [1, 2, 3], "rules": rules, "status": "active"},
+        "outputs": {
+            "instanceIds": [1, 2, 3],
+            "rules": rules,
+            "status": "active",
+            "instancesStatuses": statuses,
+            drift.RAW_STATE_DELTA: _delta(
+                {
+                    "instanceIds": {"arr": {}},
+                    "instancesStatuses": status_delta,
+                    "rules": rules_delta,
+                },
+                {"instancesStatuses": "instances_status"},
+            ),
+        },
+    }
+
+
+ACCEPT = {"protocol": "udp", "destPorts": ["51820"], "action": "accept"}
+REPORTED = [{"instanceId": 1, "status": "active", "errorMessage": ""}]
+
+
+def test_r2_location_hint_case_is_not_drift_but_another_location_is(
+    tmp_path: Path,
+) -> None:
+    """Cloudflare returns the hint ``weur`` as ``WEUR``; ``enam`` is drift."""
+    hint = {"inputs": {"location": "weur"}, "outputs": {"location": "weur"}}
+    upper = {"inputs": {"location": "WEUR"}, "outputs": {"location": "WEUR"}}
+    steps = _refreshed(hint, upper, R2_BUCKET_TYPE)
+    code, report = _analyse(tmp_path, _preview(*steps))
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    moved = {"inputs": {"location": "ENAM"}, "outputs": {"location": "ENAM"}}
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(hint, moved, R2_BUCKET_TYPE))
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert report["changes"][0]["properties"] == ["location"]
+    gone = {"inputs": {}, "outputs": {"location": None}}
+    assert drift.state_diff(hint, gone, R2_BUCKET_TYPE) == ["location"]
+    assert drift.state_diff(hint, upper, "cloudflare:index/dnsRecord:DnsRecord") == [
+        "location"
+    ]
+
+
+def test_firewall_node_statuses_and_their_delta_are_not_drift(tmp_path: Path) -> None:
+    """The test leg: nodes reported after the attach; rules are unchanged."""
+    old = _firewall_state([], [ACCEPT])
+    new = _firewall_state(REPORTED, [ACCEPT])
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(old, new, drift.FIREWALL_TYPE))
+    )
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+
+
+def test_firewall_rules_and_attachment_changes_stay_drift(tmp_path: Path) -> None:
+    """The prod leg: a live rule change is drift, and so is a detach."""
+    old = _firewall_state([], [ACCEPT])
+    extra = {"protocol": "", "destPorts": [], "action": "drop"}
+    new = _firewall_state(REPORTED, [ACCEPT, extra])
+    steps = _refreshed(old, new, drift.FIREWALL_TYPE)
+    plan = {**steps[1], "op": "update", "diffs": ["rules"]}
+    code, report = _analyse(tmp_path, _preview(steps[0], plan))
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert [(c["op"], c["kind"], c["properties"]) for c in report["changes"]] == [
+        ("refresh", "drift", [drift.RAW_STATE_DELTA, "rules"]),
+        ("update", "drift", ["rules"]),
+    ]
+    detached = _firewall_state(REPORTED, [ACCEPT])
+    detached["inputs"]["instanceIds"] = []
+    detached["outputs"]["instanceIds"] = []
+    assert drift.state_diff(old, detached, drift.FIREWALL_TYPE) == ["instanceIds"]
+
+
+def test_tunnel_connection_delta_is_not_drift_but_other_delta_entries_are(
+    tmp_path: Path,
+) -> None:
+    """A connector coming up changes the tunnel delta; ``deletedAt`` does not."""
+    tunnel = drift.TUNNEL_TYPE
+    inactive = {
+        "outputs": {
+            "name": "rehearsal-host-rehearsal-1",
+            "connections": [],
+            drift.RAW_STATE_DELTA: _delta(
+                {"connections": {"arr": {}}, "connsActiveAt": 0, "deletedAt": 0}
+            ),
+        }
+    }
+    connected = {
+        "outputs": {
+            "name": "rehearsal-host-rehearsal-1",
+            "connections": [{"colo_name": "fra"}],
+            drift.RAW_STATE_DELTA: _delta({"deletedAt": 0}),
+        }
+    }
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(inactive, connected, tunnel))
+    )
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    deleted = {
+        "outputs": {
+            **connected["outputs"],
+            drift.RAW_STATE_DELTA: _delta({"deletedAt": 1}),
+        }
+    }
+    assert drift.state_diff(inactive, deleted, tunnel) == [drift.RAW_STATE_DELTA]
+
+
+def test_raw_delta_pruning_keeps_every_other_shape() -> None:
+    """Only the ``ps``/``renamed`` entries of the volatile names are dropped."""
+    names = frozenset({"v"})
+    assert drift._raw_delta_without({"obj": {"ps": {"v": 1}}}, frozenset()) == {
+        "obj": {"ps": {"v": 1}}
+    }
+    assert drift._raw_delta_without(None, names) is None
+    assert drift._raw_delta_without({"arr": {}}, names) == {"arr": {}}
+    assert drift._raw_delta_without({"obj": {"ps": "x", "renamed": {}}}, names) == {
+        "obj": {"ps": "x"}
+    }
+    assert drift._raw_delta_without(
+        {"obj": {"ps": {"v": 1, "k": 2}, "renamed": {"v": "w"}}}, names
+    ) == {"obj": {"ps": {"k": 2}}}
+    delta = {"obj": {"ps": {"v": 1}}}
+    assert drift.state_diff(
+        {"outputs": {drift.RAW_STATE_DELTA: delta}},
+        {"outputs": {drift.RAW_STATE_DELTA: {"obj": {}}}},
+        None,
+    ) == [drift.RAW_STATE_DELTA]

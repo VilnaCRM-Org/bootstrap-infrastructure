@@ -110,10 +110,31 @@ REFRESH_EXCLUDED_URNS = EDGE_URNS
 # drift after every reconnect. Connector health is not configuration drift.
 # A deleted tunnel still shows (``deletedAt``, or a create after the refresh).
 TUNNEL_TYPE = "cloudflare:index/zeroTrustTunnelCloudflared:ZeroTrustTunnelCloudflared"
+# A Contabo firewall's ``instancesStatuses`` output is the per-node apply
+# status Contabo reports after an attach; it changes as nodes report and is
+# never an input. The attachment itself (``instanceIds``) and the ``rules``
+# are still compared.
+FIREWALL_TYPE = "contabo:index/firewall:Firewall"
 VOLATILE_PROPERTIES: dict[str, frozenset[str]] = {
     TUNNEL_TYPE: frozenset(
         {"connections", "connsActiveAt", "connsInactiveAt", "status"}
     ),
+    FIREWALL_TYPE: frozenset({"instancesStatuses"}),
+}
+# The bridged Terraform providers keep ``__pulumi_raw_state_delta``, the shape
+# of each output as raw Terraform state (array lengths, renamed keys). It is
+# bookkeeping derived from the outputs, so the entries of a volatile property
+# (``obj.ps.<name>`` and ``obj.renamed.<name>``) change with it and are left
+# out; every other entry of the delta is still compared.
+RAW_STATE_DELTA = "__pulumi_raw_state_delta"
+RAW_DELTA_SECTIONS = ("ps", "renamed")
+# Properties Cloudflare reads back in another letter case than the program
+# sets: the program sets the R2 location hint ``weur``, the API reports
+# locations in upper case, and the provider plans no change for it. Only a
+# case difference is ignored; any other location difference is still drift.
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+CASE_INSENSITIVE_PROPERTIES: dict[str, frozenset[str]] = {
+    R2_BUCKET_TYPE: frozenset({"location"}),
 }
 # The edge token reaches the edge pass as CLOUDFLARE_API_TOKEN; this name holds
 # it in the analysis step only, so its value is scrubbed from the log too.
@@ -154,14 +175,58 @@ def _section(state: object, name: str) -> Mapping[str, Any]:
     return {}
 
 
+def _raw_delta_without(delta: object, names: frozenset[str]) -> object:
+    """Return a raw state delta without the ``ps``/``renamed`` entries of names.
+
+    Any other shape is returned unchanged, so it is still compared whole.
+    """
+    if not names or not isinstance(delta, Mapping):
+        return delta
+    obj = cast("Mapping[str, Any]", delta).get("obj")
+    if not isinstance(obj, Mapping):
+        return delta
+    pruned = dict(cast("Mapping[str, Any]", obj))
+    for section in RAW_DELTA_SECTIONS:
+        entries = pruned.get(section)
+        if not isinstance(entries, Mapping):
+            continue
+        kept = {
+            key: value
+            for key, value in cast("Mapping[str, Any]", entries).items()
+            if key not in names
+        }
+        if kept:
+            pruned[section] = kept
+        else:
+            del pruned[section]
+    return {**cast("Mapping[str, Any]", delta), "obj": pruned}
+
+
+def _comparable(key: str, value: object, type_token: object) -> object:
+    """Return the value of one property as the drift comparison sees it."""
+    if not isinstance(type_token, str):
+        return value
+    if key == RAW_STATE_DELTA:
+        return _raw_delta_without(
+            value, VOLATILE_PROPERTIES.get(type_token, frozenset())
+        )
+    if key in CASE_INSENSITIVE_PROPERTIES.get(type_token, frozenset()) and (
+        isinstance(value, str)
+    ):
+        return value.casefold()
+    return value
+
+
 def state_diff(old: object, new: object, type_token: object) -> list[str]:
     """Return the top-level names whose inputs or outputs differ between states.
 
     Only the ``inputs`` and ``outputs`` sections are compared (timestamps and
     source positions differ between runs). The reinstall properties of a
     contabo Instance are skipped: the program ignores them and a reinstall
-    changes them, so a difference is not drift. So are the connection-state
-    properties of a Cloudflare tunnel (``VOLATILE_PROPERTIES``).
+    changes them, so a difference is not drift. So are the volatile status
+    properties of a Cloudflare tunnel and a Contabo firewall
+    (``VOLATILE_PROPERTIES``) and their entries in the raw state delta, and a
+    letter-case-only difference of a ``CASE_INSENSITIVE_PROPERTIES`` value.
     """
     ignored: set[str] = set()
     if guard.is_contabo_type(type_token, "Instance"):
@@ -175,7 +240,9 @@ def state_diff(old: object, new: object, type_token: object) -> list[str]:
         for key in before.keys() | after.keys():
             if key in ignored:
                 continue
-            if before.get(key, _ABSENT) != after.get(key, _ABSENT):
+            was = _comparable(str(key), before.get(key, _ABSENT), type_token)
+            now = _comparable(str(key), after.get(key, _ABSENT), type_token)
+            if was != now:
                 names.add(str(key))
     return sorted(names)
 

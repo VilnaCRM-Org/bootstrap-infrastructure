@@ -595,6 +595,25 @@ reported by the nightly. The nightly also refreshes only managed objects, so a
 new, unmanaged DNS record, Access application or bypass policy in the zone or
 account is not reported either.
 
+The first nightly with the edge pass (run 50919380569) also showed three kinds
+of refresh noise, which the analyser now ignores, each by its narrowest path:
+
+- a Contabo firewall's `instancesStatuses`, the per-node apply status Contabo
+  reports after an attach. `instanceIds` (the attachment) and `rules` are
+  still compared, so a detach or a live rule change stays drift;
+- the entries of those volatile properties in `__pulumi_raw_state_delta`
+  (`obj.ps.<name>` and `obj.renamed.<name>`), the raw Terraform shape
+  bookkeeping of the bridged providers. Any other entry of the delta is still
+  compared;
+- a letter-case-only difference of an R2 bucket's `location`: the program
+  sets the lower-case hint `weur`, the Cloudflare API reports locations in
+  upper case, and the provider plans no change for it. Another location is
+  still drift.
+
+A `/pulumi <env> up` previews without `--refresh`, so it plans against the
+state, not the live object: it does not undo a live change the nightly found
+unless that change is first refreshed into the state.
+
 ## Cost
 
 - Existing servers are kept. The benchmark VPS and the UK VPS are already
