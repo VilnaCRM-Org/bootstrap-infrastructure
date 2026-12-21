@@ -25,18 +25,33 @@ import json
 import os
 import re
 import sys
-import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from r2_backup_rules import (
+    BUCKET_RE,
+    EXIT_OK,
+    LAYOUT_BUCKETS,
+    SEGMENT,
+    VERSION,
+    InputError,
+    InventoryError,
+    Row,
+    etcd_expected,
+    evaluate_sources,
+    format_time,
+    load_inventory,
+    missing_rows,
+    parse_time,
+    render_markdown,
+    result_document,
+)
 
-EXIT_OK = 0
 EXIT_ALERT = 1
 EXIT_USAGE = 2
 
@@ -46,19 +61,11 @@ TIMEOUT = 20
 PAGE_SIZE = 1000
 MAX_PAGES = 10
 BUCKET_MISSING_CODE = 10006
-VERSION = 1
-
-# Thresholds (inclusive at the boundary).
-ETCD_MAX_AGE = datetime.timedelta(hours=13)
-PG_BASE_MAX_AGE = datetime.timedelta(hours=26)
-WAL_MAX_LAG = datetime.timedelta(minutes=5)
 
 # Repository prefix inside the pg buckets (pgBackRest ``repo1-path``), with a
 # trailing slash when not empty.
 PG_REPO_PREFIX = ""
 MAX_LABEL_TRIES = 3
-MAX_KEYS = 10
-KEY_CAP = 160
 
 STACK_LAYOUTS = {
     "main": "main",
@@ -66,27 +73,29 @@ STACK_LAYOUTS = {
     "rehearsal": "rehearsal",
     "test": "rehearsal",
 }
-LAYOUT_BUCKETS = {
-    "main": {"etcd": "backups-etcd", "pg": "backups-pg"},
-    "rehearsal": {"etcd": "backups-etcd-rehearsal", "pg": "backups-pg-rehearsal"},
-}
-PENDING_WHY = {
-    "etcd": "no k3s node in the stack config",
-    "pg-base": "stanza not initialised",
-    "pg-wal": "stanza not initialised",
-}
-SOURCE_NAMES = ("etcd", "pg-base", "pg-wal")
-STATUSES = ("listed", "absent", "error", "truncated")
 
 ACCOUNT_RE = re.compile(r"[0-9a-f]{32}")
-BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
 STANZA_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 LABEL_RE = re.compile(r"\d{8}-\d{6}F(?:_\d{8}-\d{6}[DI])?")
 PG_VERSION_RE = re.compile(r"(\d+)-(\d+)")
 WAL_DIR_RE = re.compile(r"[0-9A-Fa-f]{16}")
-SEGMENT = r"[0-9A-Fa-f]{24}(?:-[0-9a-f]{40})?(?:\.(?:gz|zst|lz4|bz2))?"
-COMPRESSION = r"(?:\.(?:gz|zip|zst|lz4|bz2))?"
-MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|#!])")
+
+NESTED_KEYS = {
+    "delimited": "delimited",
+    "cursor": "cursor",
+    "is_truncated": "is_truncated",
+    "truncated": "is_truncated",
+}
+BAD_ENVELOPE = "bad response: envelope"
+BAD_RESULT = "bad response: result"
+BAD_INFO = "bad response: result_info"
+BAD_TRUNCATED = "bad response: is_truncated"
+BAD_CURSOR = "bad response: cursor"
+BAD_DELIMITED = "bad response: delimited"
+BAD_OBJECT_REASON = "bad response: object"
+BAD_KEY = "bad response: key"
+BAD_SIZE = "bad response: size"
+BAD_TIME = "bad response: last_modified"
 
 Opener = Callable[..., Any]
 
@@ -108,32 +117,12 @@ class BucketAbsent(ListError):
         super().__init__("bucket absent")
 
 
-class InventoryError(Exception):
-    """The inventory or a config input cannot be used (exit 2)."""
-
-
-# ------------------------------------------------------------------ time helpers
-
-
-def parse_time(text: str) -> datetime.datetime:
-    """Parse an ISO-8601 timestamp with a zone into UTC; raise ``ValueError``."""
-    value = datetime.datetime.fromisoformat(text)
-    if value.tzinfo is None:
-        raise ValueError("timestamp without zone")
-    return value.astimezone(datetime.timezone.utc)
-
-
-def format_time(value: datetime.datetime) -> str:
-    """Format a UTC instant as ``YYYY-MM-DDTHH:MM:SSZ``."""
-    return value.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def layout_key(stack: str) -> str:
     """Return ``main`` or ``rehearsal`` for a stack name; ``ValueError`` otherwise."""
     try:
         return STACK_LAYOUTS[stack]
     except KeyError:
-        raise ValueError(f"unknown stack {stack!r}") from None
+        raise InputError(f"unknown stack {stack!r}") from None
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -171,7 +160,7 @@ def _http(opener: Opener, request: urllib.request.Request) -> tuple[int, bytes]:
 def _json(body: bytes) -> Any:
     """Decode a JSON body; anything else decodes to None."""
     try:
-        return json.loads(body.decode("utf-8")) if body else None
+        return json.loads(body.decode("utf-8"))
     except ValueError:
         return None
 
@@ -197,7 +186,7 @@ class Page:
     objects: list[dict[str, Any]]
     prefixes: list[str]
     truncated: bool
-    cursor: str | None
+    cursor: str
 
 
 @dataclass(frozen=True)
@@ -208,57 +197,97 @@ class Listing:
     prefixes: list[str]
 
 
+def _size(value: Any) -> int:
+    """Return a size given as an int or a decimal-digit string."""
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        return int(value)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    raise ListError(BAD_SIZE)
+
+
+def _modified(item: dict[str, Any]) -> str:
+    """Return the object time (``last_modified`` or ``uploaded``) as UTC text."""
+    value = item.get("last_modified", item.get("uploaded"))
+    if not isinstance(value, str):
+        raise ListError(BAD_TIME)
+    try:
+        return format_time(parse_time(value))
+    except ValueError:
+        raise ListError(BAD_TIME) from None
+
+
 def _object(item: Any) -> dict[str, Any]:
     """Validate and reduce one API object to key, size and last_modified."""
     if not isinstance(item, dict):
-        raise ListError("bad response")
-    key, size, modified = item.get("key"), item.get("size"), item.get("last_modified")
-    if not (isinstance(key, str) and key and isinstance(modified, str)):
-        raise ListError("bad response")
-    if not isinstance(size, int) or isinstance(size, bool):
-        raise ListError("bad response")
-    try:
-        parse_time(modified)
-    except ValueError:
-        raise ListError("bad response") from None
-    return {"key": key, "size": size, "last_modified": modified}
+        raise ListError(BAD_OBJECT_REASON)
+    key = item.get("key")
+    if not (isinstance(key, str) and key):
+        raise ListError(BAD_KEY)
+    return {
+        "key": key,
+        "size": _size(item.get("size")),
+        "last_modified": _modified(item),
+    }
 
 
 def _strings(value: Any) -> list[str]:
-    """Return a list of strings or raise ``ListError``."""
+    """Return a list of strings (``None`` is empty) or raise ``ListError``."""
     if value is None:
         return []
     if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
-        raise ListError("bad response")
+        raise ListError(BAD_DELIMITED)
     return [str(item) for item in value]
 
 
 def _envelope(status: int, body: bytes) -> tuple[list[Any], dict[str, Any]]:
-    """Return ``result`` and ``result_info`` of a successful answer."""
+    """Return ``result`` and ``result_info`` (empty when absent) of an answer."""
     doc = _json(body)
     if status == 404 or _has_missing_code(doc):
         raise BucketAbsent
     if status != 200:
         raise ListError(f"http {status}")
     if not isinstance(doc, dict) or doc.get("success") is not True:
-        raise ListError("bad response")
-    result, info = doc.get("result"), doc.get("result_info")
-    if not isinstance(result, list) or not isinstance(info, dict):
-        raise ListError("bad response")
-    return result, info
+        raise ListError(BAD_ENVELOPE)
+    info = doc.get("result_info") or {}
+    if not isinstance(info, dict):
+        raise ListError(BAD_INFO)
+    return _unwrap(doc.get("result"), info)
+
+
+def _unwrap(result: Any, info: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """Accept a list, null (empty page) or an object nesting ``objects``."""
+    if result is None:
+        return [], info
+    if isinstance(result, list):
+        return result, info
+    if isinstance(result, dict) and isinstance(result.get("objects"), list):
+        nested = {NESTED_KEYS[k]: v for k, v in result.items() if k in NESTED_KEYS}
+        return result["objects"], {**info, **nested}
+    raise ListError(BAD_RESULT)
+
+
+def _truncated(value: Any) -> bool:
+    """Read ``is_truncated`` as a bool, a ``"true"``/``"false"`` string or absent."""
+    if value is None or isinstance(value, bool):
+        return bool(value)
+    if isinstance(value, str) and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    raise ListError(BAD_TRUNCATED)
 
 
 def parse_page(status: int, body: bytes) -> Page:
     """Turn one HTTP answer into a page; raise ``ListError`` or ``BucketAbsent``."""
     result, info = _envelope(status, body)
-    truncated, cursor = info.get("is_truncated") is True, info.get("cursor")
-    if truncated and not (isinstance(cursor, str) and cursor):
-        raise ListError("bad response")
+    truncated, raw_cursor = _truncated(info.get("is_truncated")), info.get("cursor")
+    cursor = raw_cursor if isinstance(raw_cursor, str) else ""
+    if truncated and not cursor:
+        raise ListError(BAD_CURSOR)
     return Page(
         [_object(item) for item in result],
         _strings(info.get("delimited")),
         truncated,
-        cursor if truncated else None,
+        cursor,
     )
 
 
@@ -268,7 +297,7 @@ class Lister:
     def __init__(self, opener: Opener, token: str, account: str) -> None:
         """Validate the account id and keep the token in memory only."""
         if not ACCOUNT_RE.fullmatch(account):
-            raise ValueError("invalid account id")
+            raise InputError("invalid account id")
         self._open = opener
         self._token = token
         self._account = account
@@ -464,301 +493,6 @@ def build_inventory(
     }
 
 
-# ---------------------------------------------------------------------- evaluate
-
-
-@dataclass(frozen=True)
-class Source:
-    """One validated inventory source."""
-
-    name: str
-    kind: str
-    bucket: str
-    status: str
-    objects: list[tuple[str, datetime.datetime]] = field(default_factory=list)
-    reason: str = ""
-    stanza_initialised: bool = False
-
-
-@dataclass(frozen=True)
-class Row:
-    """The verdict of one source."""
-
-    name: str
-    kind: str
-    bucket: str
-    state: str
-    alert: str = ""
-    detail: str = ""
-    keys: list[dict[str, Any]] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class Rule:
-    """Freshness rule of one source."""
-
-    pattern: re.Pattern[str]
-    limit: datetime.timedelta
-    missing: str
-    stale: str
-
-
-def build_rules(layout: str) -> dict[str, Rule]:
-    """Return the freshness rule of every known source for one layout."""
-    prefix = re.escape(PG_REPO_PREFIX)
-    stanza = r"[A-Za-z0-9._-]{1,64}"
-    etcd = re.escape(f"{layout}/etcd-snapshot-") + r"[A-Za-z0-9._-]+-\d+" + COMPRESSION
-    label = r"\d{8}-\d{6}F(?:_\d{8}-\d{6}[DI])?"
-    base = rf"{prefix}backup/{stanza}/{label}/backup\.manifest"
-    wal = rf"{prefix}archive/{stanza}/\d+-\d+/[0-9A-Fa-f]{{16}}/{SEGMENT}"
-    return {
-        "etcd": Rule(
-            re.compile(etcd), ETCD_MAX_AGE, "EtcdSnapshotMissing", "EtcdSnapshotStale"
-        ),
-        "pg-base": Rule(
-            re.compile(base),
-            PG_BASE_MAX_AGE,
-            "PgBaseBackupMissing",
-            "PgBaseBackupMissing",
-        ),
-        "pg-wal": Rule(
-            re.compile(wal), WAL_MAX_LAG, "PgWalArchiveLag", "PgWalArchiveLag"
-        ),
-    }
-
-
-def _valid_object(item: Any) -> tuple[str, datetime.datetime]:
-    """Validate one inventory object; raise ``ValueError`` when malformed."""
-    if not isinstance(item, dict):
-        raise ValueError("object")
-    key, modified, size = item.get("key"), item.get("last_modified"), item.get("size")
-    if not (isinstance(key, str) and isinstance(modified, str)):
-        raise ValueError("object")
-    if not isinstance(size, int) or isinstance(size, bool):
-        raise ValueError("object")
-    return key, parse_time(modified)
-
-
-def parse_source(raw: Any) -> Source:
-    """Validate one inventory source strictly; malformed becomes an error source."""
-    name = raw.get("name") if isinstance(raw, dict) else None
-    shown = name if isinstance(name, str) and name in SOURCE_NAMES else "unknown"
-    try:
-        return _parse_source(raw)
-    except (ValueError, TypeError):
-        return Source(shown, "r2", "", "error", reason="malformed source")
-
-
-def _parse_source(raw: Any) -> Source:
-    """Parse a source or raise ``ValueError``."""
-    if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
-        raise ValueError("source")
-    kind = raw.get("kind")
-    if not isinstance(kind, str):
-        raise ValueError("kind")
-    if kind != "r2":
-        return Source(raw["name"], kind, "", "listed")
-    return _parse_r2(raw)
-
-
-def _parse_r2(raw: dict[str, Any]) -> Source:
-    """Parse an r2 source or raise ``ValueError``."""
-    bucket, status, objects = raw.get("bucket"), raw.get("status"), raw.get("objects")
-    initialised, reason = raw.get("stanza_initialised", False), raw.get("reason")
-    if raw["name"] not in SOURCE_NAMES or status not in STATUSES:
-        raise ValueError("source")
-    if not isinstance(bucket, str) or not BUCKET_RE.fullmatch(bucket):
-        raise ValueError("source")
-    if not isinstance(objects, list) or not isinstance(initialised, bool):
-        raise ValueError("source")
-    return Source(
-        raw["name"],
-        "r2",
-        bucket,
-        str(status),
-        [_valid_object(o) for o in objects],
-        reason if isinstance(reason, str) else "",
-        initialised,
-    )
-
-
-def load_inventory(path: Path) -> tuple[dict[str, Any], list[Source]]:
-    """Read and validate an inventory file; raise ``InventoryError``."""
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise InventoryError("cannot read inventory") from None
-    if not isinstance(doc, dict) or doc.get("version") != VERSION:
-        raise InventoryError("bad inventory")
-    if doc.get("layout") not in LAYOUT_BUCKETS or not isinstance(
-        doc.get("sources"), list
-    ):
-        raise InventoryError("bad inventory")
-    stack, fetched = doc.get("stack"), doc.get("fetched_at")
-    if not isinstance(stack, str) or not isinstance(fetched, str):
-        raise InventoryError("bad inventory")
-    try:
-        parse_time(fetched)
-    except ValueError:
-        raise InventoryError("bad inventory") from None
-    return doc, [parse_source(item) for item in doc["sources"]]
-
-
-def etcd_expected(root: Path, layout: str) -> bool:
-    """Return True when the stack config gives any node a ``reinstall`` mapping."""
-    path = root / "pulumi" / "clusters" / f"Pulumi.{layout}.yaml"
-    try:
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
-        raise InventoryError("cannot read stack config") from None
-    values = config.get("config") if isinstance(config, dict) else None
-    nodes = values.get("contabo-clusters:nodes") if isinstance(values, dict) else None
-    if not isinstance(nodes, list):
-        return False
-    return any(
-        isinstance(n, dict) and isinstance(n.get("reinstall"), dict) for n in nodes
-    )
-
-
-def _counted(
-    source: Source, rule: Rule, now: datetime.datetime
-) -> list[dict[str, Any]]:
-    """Return the matching keys of a source, newest first, with age in seconds."""
-    found = [
-        {"key": key, "age_seconds": max(0, int((now - when).total_seconds()))}
-        for key, when in source.objects
-        if rule.pattern.fullmatch(key)
-    ]
-    return sorted(found, key=lambda item: item["age_seconds"])
-
-
-def judge(source: Source, rule: Rule, expected: bool, now: datetime.datetime) -> Row:
-    """Apply one freshness rule to an r2 source."""
-    ident = (source.name, "r2", source.bucket)
-    if source.status in ("error", "truncated"):
-        return Row(*ident, "error", detail=source.reason or source.status)
-    keys = _counted(source, rule, now)[:MAX_KEYS] if source.status == "listed" else []
-    if not expected:
-        why = "bucket absent" if source.status == "absent" else PENDING_WHY[source.name]
-        return Row(*ident, "pending", detail=why, keys=keys)
-    if not keys:
-        return Row(*ident, "firing", alert=rule.missing, keys=keys)
-    if keys[0]["age_seconds"] > rule.limit.total_seconds():
-        return Row(*ident, "firing", alert=rule.stale, keys=keys)
-    return Row(*ident, "ok", keys=keys)
-
-
-def _not_counted(source: Source) -> Row:
-    """Return the row of a source that is not an R2 backup."""
-    return Row(source.name, source.kind, "", "not-counted")
-
-
-def evaluate_sources(
-    layout: str, sources: Sequence[Source], expected_etcd: bool, now: datetime.datetime
-) -> list[Row]:
-    """Evaluate every source; non-r2 sources are listed as not counted."""
-    rules = build_rules(layout)
-    pg_expected = any(
-        s.name == "pg-base" and s.status == "listed" and s.stanza_initialised
-        for s in sources
-        if s.kind == "r2"
-    )
-    expected = {"etcd": expected_etcd, "pg-base": pg_expected, "pg-wal": pg_expected}
-    rows = []
-    for source in sources:
-        if source.kind != "r2":
-            rows.append(_not_counted(source))
-        elif source.status == "error" and not source.bucket:
-            rows.append(Row(source.name, "r2", "", "error", detail=source.reason))
-        else:
-            rows.append(judge(source, rules[source.name], expected[source.name], now))
-    return rows
-
-
-# ---------------------------------------------------------------------- rendering
-
-
-def sanitize(text: str, limit: int = KEY_CAP) -> str:
-    """Strip control characters, cap the length and escape Markdown specials."""
-    clean = "".join(c for c in text if unicodedata.category(c)[0] != "C")
-    return MD_SPECIAL.sub(r"\\\1", clean[:limit])
-
-
-def format_age(seconds: int) -> str:
-    """Return a short human age."""
-    if seconds < 120:
-        return f"{seconds} s"
-    if seconds < 7200:
-        return f"{seconds // 60} min"
-    if seconds < 172800:
-        return f"{seconds / 3600:.1f} h"
-    return f"{seconds // 86400} d"
-
-
-def _status_text(row: Row) -> str:
-    """Return the status word of a row."""
-    if row.state == "firing":
-        return f"firing {row.alert}"
-    if row.state == "error":
-        return f"error: {sanitize(row.detail)}"
-    if row.state == "pending":
-        return f"pending ({sanitize(row.detail)})"
-    return row.state
-
-
-def _row_lines(row: Row) -> list[str]:
-    """Render one r2 source: a line with the newest key plus up to nine more."""
-    name, bucket = sanitize(row.name), sanitize(row.bucket)
-    where = f" (bucket {bucket})" if row.bucket else ""
-    head = f"- **{name}**{where}: {_status_text(row)}"
-    if not row.keys:
-        return [f"{head}; no counted objects"]
-    first = row.keys[0]
-    lines = [
-        f"{head}; newest {sanitize(first['key'])}, "
-        f"{format_age(first['age_seconds'])} old"
-    ]
-    for item in row.keys[1:MAX_KEYS]:
-        lines.append(
-            f"  - {sanitize(item['key'])}, {format_age(item['age_seconds'])} old"
-        )
-    return lines
-
-
-def render_markdown(rows: Sequence[Row]) -> str:
-    """Render the ``### Backup inventory`` block."""
-    lines = ["### Backup inventory", ""]
-    skipped = [row for row in rows if row.state == "not-counted"]
-    for row in rows:
-        if row.state != "not-counted":
-            lines += _row_lines(row)
-    if skipped:
-        names = ", ".join(f"{sanitize(r.name)} ({sanitize(r.kind)})" for r in skipped)
-        lines.append(f"- Not counted (not an R2 backup): {names}")
-    return "\n".join(lines) + "\n"
-
-
-def missing_rows() -> list[Row]:
-    """Return the single error row of an absent inventory file."""
-    return [Row("inventory", "r2", "", "error", detail="inventory missing")]
-
-
-def result_document(
-    meta: Mapping[str, Any], rows: Sequence[Row], now: datetime.datetime
-) -> dict[str, Any]:
-    """Build the JSON result of an evaluation."""
-    return {
-        "version": VERSION,
-        "evaluated_at": format_time(now),
-        "stack": meta.get("stack"),
-        "layout": meta.get("layout"),
-        "fetched_at": meta.get("fetched_at"),
-        "alerts": [row.alert for row in rows if row.state == "firing"],
-        "problems": [row.name for row in rows if row.state == "error"],
-        "sources": [asdict(row) for row in rows],
-    }
-
-
 # --------------------------------------------------------------------------- CLI
 
 
@@ -768,9 +502,33 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+class ParserExit(Exception):
+    """The parser wants to end the run (usage error or ``--help``)."""
+
+    def __init__(self, status: int) -> None:
+        """Keep the exit status."""
+        super().__init__(status)
+        self.status = status
+
+
+class _Parser(argparse.ArgumentParser):
+    """Argument parser that reports its exit instead of ending the process."""
+
+    def error(self, message: str) -> Any:
+        """Print the usage line (no argument values) and request exit 2."""
+        del message  # may echo argument values; only the usage line is printed
+        self.print_usage(sys.stderr)
+        raise ParserExit(EXIT_USAGE)
+
+    def exit(self, status: int = 0, message: str | None = None) -> Any:
+        """Request the exit status instead of calling ``sys.exit``."""
+        del message
+        raise ParserExit(status)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser."""
-    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    parser = _Parser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     fetch = commands.add_parser("fetch", help="list the buckets of a stack")
     fetch.add_argument("--stack", required=True, choices=sorted(STACK_LAYOUTS))
@@ -812,7 +570,9 @@ def _evaluate_rows(
         return {}, missing_rows()
     meta, sources = load_inventory(args.inventory)
     expected = etcd_expected(args.root, meta["layout"])
-    return meta, evaluate_sources(meta["layout"], sources, expected, now)
+    return meta, evaluate_sources(
+        meta["layout"], sources, expected, now, PG_REPO_PREFIX
+    )
 
 
 def run_evaluate(args: argparse.Namespace) -> int:
@@ -841,8 +601,8 @@ def main(
     """Entry point; ``env``, ``opener`` and ``now`` are injectable for tests."""
     try:
         args = _build_parser().parse_args(argv)
-    except SystemExit as error:
-        return int(error.code or 0)
+    except ParserExit as error:
+        return error.status
     if args.command == "evaluate":
         return run_evaluate(args)
     moment = now or datetime.datetime.now(datetime.timezone.utc)

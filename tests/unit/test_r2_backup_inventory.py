@@ -24,6 +24,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
 import r2_backup_inventory as inv  # noqa: E402
+import r2_backup_rules as rules  # noqa: E402
 
 UTC = datetime.timezone.utc
 NOW = datetime.datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
@@ -148,6 +149,12 @@ def item_body(item_json: str) -> bytes:
     ).encode()
 
 
+def info_body(info: dict[str, Any]) -> bytes:
+    """Return an empty successful page body with the given ``result_info``."""
+    doc = {"success": True, "result": [], "result_info": info}
+    return json.dumps(doc).encode()
+
+
 def lister(world: Any) -> inv.Lister:
     """Return a lister over a fake world."""
     return inv.Lister(world, TOKEN, ACCOUNT)
@@ -241,62 +248,114 @@ def test_bucket_absent_by_http_404_and_code_10006() -> None:
             "http 403",
         ),
         (500, b"", "http 500"),
-        (200, b"not json", "bad response"),
-        (200, b"", "bad response"),
-        (200, b"[]", "bad response"),
-        (200, b'{"success": false}', "bad response"),
-        (200, b'{"success": true, "result": {}, "result_info": {}}', "bad response"),
-        (200, b'{"success": true, "result": [], "result_info": []}', "bad response"),
-        (200, b'{"success": true, "result": [1], "result_info": {}}', "bad response"),
+        (200, b"not json", "bad response: envelope"),
+        (200, b"", "bad response: envelope"),
+        (200, b"[]", "bad response: envelope"),
+        (200, b'{"success": false}', "bad response: envelope"),
+        (200, b'{"errors": "x", "success": false}', "bad response: envelope"),
+        (
+            200,
+            b'{"success": true, "result": {}, "result_info": {}}',
+            "bad response: result",
+        ),
+        (200, b'{"success": true, "result": "x"}', "bad response: result"),
+        (200, b'{"success": true, "result": {"objects": {}}}', "bad response: result"),
+        (
+            200,
+            b'{"success": true, "result": [], "result_info": "x"}',
+            "bad response: result_info",
+        ),
+        (
+            200,
+            b'{"success": true, "result": [1], "result_info": {}}',
+            "bad response: object",
+        ),
         (
             200,
             item_body(
                 '{"key": "", "size": 1, "last_modified": "2026-01-01T00:00:00Z"}'
             ),
-            "bad response",
+            "bad response: key",
+        ),
+        (
+            200,
+            item_body('{"key": 5, "size": 1, "last_modified": "2026-01-01T00:00:00Z"}'),
+            "bad response: key",
         ),
         (
             200,
             item_body(
                 '{"key": "a", "size": true, "last_modified": "2026-01-01T00:00:00Z"}'
             ),
-            "bad response",
+            "bad response: size",
         ),
         (
             200,
             item_body(
-                '{"key": "a", "size": "1", "last_modified": "2026-01-01T00:00:00Z"}'
+                '{"key": "a", "size": "1x", "last_modified": "2026-01-01T00:00:00Z"}'
             ),
-            "bad response",
+            "bad response: size",
+        ),
+        (
+            200,
+            item_body(
+                '{"key": "a", "size": -1, "last_modified": "2026-01-01T00:00:00Z"}'
+            ),
+            "bad response: size",
+        ),
+        (
+            200,
+            item_body('{"key": "a", "last_modified": "2026-01-01T00:00:00Z"}'),
+            "bad response: size",
         ),
         (
             200,
             item_body('{"key": "a", "size": 1, "last_modified": "yesterday"}'),
-            "bad response",
+            "bad response: last_modified",
         ),
         (
             200,
             item_body(
                 '{"key": "a", "size": 1, "last_modified": "2026-01-01T00:00:00"}'
             ),
-            "bad response",
+            "bad response: last_modified",
+        ),
+        (200, item_body('{"key": "a", "size": 1}'), "bad response: last_modified"),
+        (
+            200,
+            item_body('{"key": "a", "size": 1, "last_modified": 5}'),
+            "bad response: last_modified",
         ),
         (
             200,
             b'{"success": true, "result": [], "result_info": {"delimited": "x"}}',
-            "bad response",
+            "bad response: delimited",
         ),
         (
             200,
             b'{"success": true, "result": [], "result_info": {"delimited": [1]}}',
-            "bad response",
+            "bad response: delimited",
         ),
         (
             200,
             b'{"success": true, "result": [], "result_info": {"is_truncated": true}}',
-            "bad response",
+            "bad response: cursor",
         ),
-        (200, b'{"errors": "x", "success": false}', "bad response"),
+        (
+            200,
+            info_body({"is_truncated": "TRUE", "cursor": ""}),
+            "bad response: cursor",
+        ),
+        (
+            200,
+            b'{"success": true, "result": [], "result_info": {"is_truncated": 1}}',
+            "bad response: is_truncated",
+        ),
+        (
+            200,
+            info_body({"is_truncated": "maybe"}),
+            "bad response: is_truncated",
+        ),
     ],
 )
 def test_error_sources_store_only_a_fixed_reason(
@@ -726,12 +785,12 @@ def test_markdown_escapes_hostile_keys_and_caps_lines(tmp_path: Path) -> None:
 def test_markdown_sanitizer_directly() -> None:
     """Control characters go, specials are escaped, the cap is 160 characters."""
     hostile = "a\nb\r::error::c`d`|e<f>\x00\x1b‮g"
-    out = inv.sanitize(hostile)
+    out = rules.sanitize(hostile)
     assert "\n" not in out and "\x1b" not in out and "‮" not in out
     assert "`" not in out.replace("\\`", "")
     assert "|" not in out.replace("\\|", "") and "<" not in out.replace("\\<", "")
-    assert "a-b.c" == inv.sanitize("a-b.c") and "\\_" in inv.sanitize("_")
-    assert inv.sanitize("a" * 500) == "a" * 160
+    assert "a-b.c" == rules.sanitize("a-b.c") and "\\_" in rules.sanitize("_")
+    assert rules.sanitize("a" * 500) == "a" * 160
 
 
 @pytest.mark.parametrize(
@@ -747,7 +806,7 @@ def test_markdown_sanitizer_directly() -> None:
 )
 def test_format_age(seconds: int, text: str) -> None:
     """Ages are short and deterministic."""
-    assert inv.format_age(seconds) == text
+    assert rules.format_age(seconds) == text
 
 
 # ------------------------------------------------------------------- evaluate: pg
@@ -1039,7 +1098,7 @@ def test_etcd_expected_reads_reinstall_nodes(
     path = tmp_path / "pulumi" / "clusters" / "Pulumi.main.yaml"
     path.parent.mkdir(parents=True)
     path.write_text(text)
-    assert inv.etcd_expected(tmp_path, "main") is expected
+    assert rules.etcd_expected(tmp_path, "main") is expected
 
 
 def test_invalid_yaml_config_is_unreadable(tmp_path: Path) -> None:
@@ -1047,8 +1106,8 @@ def test_invalid_yaml_config_is_unreadable(tmp_path: Path) -> None:
     path = tmp_path / "pulumi" / "clusters" / "Pulumi.main.yaml"
     path.parent.mkdir(parents=True)
     path.write_text("config: [unclosed")
-    with pytest.raises(inv.InventoryError):
-        inv.etcd_expected(tmp_path, "main")
+    with pytest.raises(rules.InventoryError):
+        rules.etcd_expected(tmp_path, "main")
 
 
 # ------------------------------------------------------------------- evaluate: CLI
@@ -1217,7 +1276,7 @@ def test_main_uses_real_clock_when_now_is_not_given(tmp_path: Path) -> None:
     world = World()
     assert inv.main(argv, env={"CLOUDFLARE_API_TOKEN": TOKEN}, opener=world) == 0
     fetched = json.loads((tmp_path / "i.json").read_text())["fetched_at"]
-    assert inv.parse_time(fetched).year >= 2026
+    assert rules.parse_time(fetched).year >= 2026
 
 
 def test_page_without_delimited_and_stanza_with_only_info_copy() -> None:
@@ -1271,3 +1330,77 @@ def test_pending_reasons_and_empty_bucket_rendering(tmp_path: Path) -> None:
         ]
     )
     assert "(bucket" not in missing.read_text()
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ({"size": 5, "last_modified": "2026-12-21T18:00:05.1234567Z"}, 5),
+        ({"size": "12", "last_modified": "2026-12-21T18:00:05+02:00"}, 12),
+        ({"size": 0, "uploaded": "2026-12-21T18:00:05.1Z"}, 0),
+    ],
+)
+def test_tolerant_object_forms(raw: dict[str, Any], expected: int) -> None:
+    """Size may be a digit string; time may be ``uploaded`` with any precision."""
+    item = {"key": "k", **raw}
+    page = inv.parse_page(200, item_body(json.dumps(item)))
+    assert page.objects[0]["size"] == expected
+    assert page.objects[0]["last_modified"].endswith("Z")
+    assert page.objects[0]["last_modified"].startswith("2026-12-21T")
+
+
+def test_offset_timestamp_is_normalised_to_utc() -> None:
+    """An offset time is stored as UTC."""
+    item = {"key": "k", "size": 1, "last_modified": "2026-12-21T18:00:05+02:00"}
+    page = inv.parse_page(200, item_body(json.dumps(item)))
+    assert page.objects[0]["last_modified"] == "2026-12-21T16:00:05Z"
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        "",
+        ', "result_info": null',
+        ', "result_info": {}',
+        ', "result_info": {"delimited": null, "cursor": null}',
+        ', "result_info": {"is_truncated": "false", "cursor": ""}',
+        ', "result_info": {"is_truncated": false, "cursor": 5}',
+    ],
+)
+def test_tolerant_result_info(info: str) -> None:
+    """A missing or null ``result_info`` and null fields mean one plain page."""
+    body = ('{"success": true, "result": []' + info + "}").encode()
+    page = inv.parse_page(200, body)
+    assert page.objects == [] and page.prefixes == []
+    assert not page.truncated and page.cursor == ""
+
+
+def test_string_is_truncated_true_continues_with_cursor() -> None:
+    """``"true"`` as a string still paginates."""
+    body = info_body({"is_truncated": "true", "cursor": "c1"})
+    page = inv.parse_page(200, body)
+    assert page.truncated and page.cursor == "c1"
+
+
+def test_null_or_missing_result_is_an_empty_page() -> None:
+    """An empty listing may answer ``result: null`` or omit it."""
+    for body in (
+        b'{"success": true, "result": null}',
+        b'{"success": true}',
+        b'{"success": true, "result": null, "result_info": {"cursor": null}}',
+    ):
+        page = inv.parse_page(200, body)
+        assert page.objects == [] and page.prefixes == [] and not page.truncated
+
+
+@pytest.mark.parametrize("flag", ["truncated", "is_truncated"])
+def test_nested_result_object(flag: str) -> None:
+    """Some variants nest ``objects``, ``delimited``, ``cursor`` and the flag."""
+    item = {"key": "k", "size": 1, "last_modified": NOW_TEXT}
+    nested = {"objects": [item], "delimited": ["p/"], "cursor": "c9", flag: "true"}
+    body = json.dumps({"success": True, "result": nested}).encode()
+    page = inv.parse_page(200, body)
+    assert [o["key"] for o in page.objects] == ["k"]
+    assert page.prefixes == ["p/"] and page.truncated and page.cursor == "c9"
+    plain = {"success": True, "result": {"objects": []}, "result_info": {}}
+    assert inv.parse_page(200, json.dumps(plain).encode()).objects == []
