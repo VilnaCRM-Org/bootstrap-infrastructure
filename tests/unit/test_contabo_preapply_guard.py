@@ -890,7 +890,9 @@ def test_committed_stack_files_respect_the_node_cap() -> None:
     assert guard.check_nodes(list(configs.values())).ok
     for config in configs.values():
         assert guard.check_stack_firewall(config).ok
-        assert config.firewall_attach is False
+    # Issue 792: only rehearsal attaches now; main attaches after its joins.
+    assert configs["main"].firewall_attach is False
+    assert configs["rehearsal"].firewall_attach is True
 
 
 # ---------------------------------------------------------------- placeholders

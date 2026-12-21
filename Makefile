@@ -95,7 +95,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-dependabot-exception report-alert-route-observation \
         report-security-account-attestation report-production-dr-owner-evidence \
         state-backend-init state-backend-preview state-backend-up \
-        state-backend-migrate state-backend-init-stacks \
+        state-backend-migrate state-backend-init-stacks contabo-network-check \
         cluster-secrets-generate cluster-secrets-argocd cluster-secrets-check \
         cluster-secrets-verify-escrow \
         test-quality test-ruff test-ty test-maintainability \
@@ -286,6 +286,9 @@ state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (own
 
 state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
+
+contabo-network-check: ## Probe the public node addresses from nodeCidrs with TCP connects; set ADDRESS (space-separated) or OUTPUT (JSON file) if needed (run from a non-peer host).
+	uv run python scripts/contabo_network_check.py $(foreach item,$(ADDRESS),--address "$(item)") $(if $(OUTPUT),--output "$(OUTPUT)")
 
 comma := ,
 
