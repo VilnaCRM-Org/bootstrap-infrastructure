@@ -72,7 +72,10 @@ kind. `contabo-pulumi.yml` (`workflow_dispatch` only, dispatched by intake)
 reads four Contabo secrets, `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
 `CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
 `CNTB_OAUTH2_*` environment variables only on the one credentialed step of
-each credentialed job (`preview-run`, `apply-plan`, `apply-run`).
+each credentialed job (`preview-run`, `apply-plan`, `apply-run`, `idempotence`)
+and on the one credentialed step of `contabo-drift.yml` (`drift`), which holds
+`contents: read` only and no environment. Issue writes of the drift check happen
+in its `report` job, which holds no secret.
 
 The four Contabo credentials are organization secrets with visibility
 limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
@@ -85,8 +88,9 @@ no migration to environment secrets is planned.
 Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
 `contabo-pulumi.yml` maps it to `CLOUDFLARE_API_TOKEN` and reads it from two
 places. The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected
-repository: this one) goes to the Pulumi step of `preview-run` and
-`apply-plan`. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
+repository: this one) goes to the Pulumi step of `preview-run`,
+`apply-plan`, `idempotence` and the nightly `drift` job of
+`contabo-drift.yml`. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
 `contabo-test` and `contabo-prod` only, goes to the `up --plan` step of
 `apply-run`, after the environment approval. The environment secrets
 `K3S_ETCD_S3_ACCESS_KEY_ID` and `K3S_ETCD_S3_SECRET_ACCESS_KEY` live in the
@@ -99,7 +103,8 @@ risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
 The bootstrap project `pulumi/state-backend/` writes them; nobody pastes a
 value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `PULUMI_CONFIG_PASSPHRASE` only on the same credentialed steps of
-`contabo-pulumi.yml` and on the export step of `contabo-state-backup.yml`.
+`contabo-pulumi.yml`, on the `drift` step of `contabo-drift.yml` and on the
+export step of `contabo-state-backup.yml`.
 `PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
 `docs/state-backend.md`.
 

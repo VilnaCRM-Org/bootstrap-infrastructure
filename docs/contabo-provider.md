@@ -438,6 +438,51 @@ on every `pulumi preview` and `pulumi up`.
   running the Pulumi program from a trusted, non-PR-authored copy, or moving
   the credentials into environment secrets) is a separate follow-up.
 
+## Drift and idempotence
+
+Issues 707 (FR-88) and 770 (FR-115, NFR-44). Two read-only checks prove the
+Pulumi stacks and the live servers agree. Neither runs `up`, a writing
+`refresh`, `import`, `stack init` or a reinstall.
+
+- **Nightly drift** (`.github/workflows/contabo-drift.yml`, 01:43 UTC plus a
+  guarded `workflow_dispatch`). For each environment of the scope map
+  (`contabo_stack.ENVIRONMENT_STACKS`: `test` with `Pulumi.rehearsal.yaml`,
+  `prod` with `Pulumi.main.yaml`) the `drift` job runs `pulumi preview
+  --refresh --expect-no-changes --json --show-sames` against the R2 state. It
+  uses the preview-only secrets of `preview-run` (the read Cloudflare token),
+  `contents: read`, no GitHub Environment, and checks out the default branch
+  only. `scripts/contabo_drift.py analyse` writes a report of resource URNs,
+  types, operations and changed property names; values are never printed and
+  the raw preview is shredded. An unset `vars.R2_ACCOUNT_ID`, a missing stack,
+  a failed login or any Pulumi error fails the job; nothing is skipped.
+- **Issues.** The `report` job (`issues: write`, no secret) keeps one open
+  issue per environment titled `Contabo drift: stack <environment>`, labelled
+  `contabo-drift` and `contabo-drift-<environment>`. Drift or a failed or
+  missing check opens it or adds a comment; a later clean run closes it. The
+  `gap` job opens an issue labelled `contabo-drift-gap` when the previous
+  scheduled run is missing, older than 26 hours, or ended `cancelled`,
+  `skipped`, `startup_failure` or `stale`; a later run without a gap closes it.
+- **Prod block.** `apply-plan` of `contabo-pulumi.yml` refuses a `/pulumi prod
+  up` while any open issue carries `contabo-drift-test`, before the plan is
+  made. To clear it, fix the test drift (reconcile the code or the server),
+  then either wait for the next clean nightly run or start `contabo-drift.yml`
+  by hand; a clean run closes the issue and the next `/pulumi prod up` passes.
+  Closing the issue by hand also unblocks, so close it only after the fix.
+- **Idempotence.** After `apply-run` succeeds, the `idempotence` job
+  previews the same commit again with `--refresh --expect-no-changes` against
+  the planned backend, using the read token and no environment. Any change
+  fails the job and is named in its log (URN, type, operation, property names),
+  and the apply comment reports `idempotence=<result>`. It does not undo the
+  apply and does not stop a pending reinstall.
+
+Residual risks: a schedule that GitHub disables (after 60 days without
+repository activity) cannot report its own gap; the gap check covers skipped,
+cancelled and late runs only. A nightly preview that overlaps an `up` can see
+in-flight changes and open a transient issue that the next clean run closes.
+A manual dispatch of the drift workflow runs the workflow file of the chosen
+ref, with the same accepted risk as `contabo-pulumi.yml` above. The live
+nightly run on R2 state is verified by the owner after merge.
+
 ## Cost
 
 - Existing servers are kept. The benchmark VPS and the UK VPS are already

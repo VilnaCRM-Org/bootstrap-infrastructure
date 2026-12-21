@@ -1,7 +1,8 @@
 # State-backend runbook (issue 749, S38.1, FR-12..FR-16)
 
 This runbook covers the Cloudflare R2 state backend that
-`contabo-pulumi.yml` and `contabo-state-backup.yml` use, and the one
+`contabo-pulumi.yml`, `contabo-drift.yml` (read-only nightly preview) and
+`contabo-state-backup.yml` use, and the one
 bootstrap Pulumi project (`pulumi/state-backend/`) that creates it. Every
 step is owner-run on the owner's workstation. **Never run the bootstrap stack
 in CI.** Follow the sections in order; each command is complete as written.
