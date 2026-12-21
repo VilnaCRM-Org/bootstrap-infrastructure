@@ -179,6 +179,15 @@ PLATFORM_PRIORITY = "vilna-platform"
 # Strictly descending priority; the last two never preempt (R1 of issue 753).
 PRIORITY_ORDER = (PLATFORM_PRIORITY, "vilna-prod", "vilna-batch", "vilna-test")
 PRIORITY_NEVER = frozenset({"vilna-batch", "vilna-test"})
+# The reviewed values (D1 of issue 753). vilna-prod equals an unclassed pod (0),
+# so a prod service never preempts an unclassed platform pod; values are pinned,
+# not only ordered, because that safety argument depends on the exact numbers.
+PRIORITY_VALUES = {
+    PLATFORM_PRIORITY: 1000000,
+    "vilna-prod": 0,
+    "vilna-batch": -1000,
+    "vilna-test": -10000,
+}
 SYNC_OPTIONS_KEY = "argocd.argoproj.io/sync-options"
 ARGOCD_IMAGE_VALUES = (("global", "image"), ("redis", "image"))
 CORE_WORKLOADS = frozenset(
@@ -1049,6 +1058,10 @@ def priority_problems(docs: Sequence[Mapping[Any, Any]]) -> list[str]:
         high <= low for high, low in zip(values, values[1:])
     ):
         problems.append(f"values must be integers, strictly descending: {values}")
+    for name, want in PRIORITY_VALUES.items():
+        got = by_name[name].get("value")
+        if got != want or type(got) is not int:
+            problems.append(f"{name}: value must be the reviewed {want}, got {got!r}")
     for name, doc in by_name.items():
         want = "Never" if name in PRIORITY_NEVER else "PreemptLowerPriority"
         checks = (

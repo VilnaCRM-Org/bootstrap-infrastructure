@@ -1728,6 +1728,10 @@ def test_pt013_class_file_missing_is_pt010(tree: Path) -> None:
         (lambda docs: docs[1].update(value=2000000), "strictly descending"),
         (lambda docs: docs[2].update(value=0), "strictly descending"),
         (lambda docs: docs[3].update(value="-10000"), "strictly descending"),
+        (lambda docs: docs[1].update(value=100), "vilna-prod: value must be"),
+        (lambda docs: docs[0].update(value=2000000), "vilna-platform: value must"),
+        (lambda docs: docs[2].update(value=-500), "vilna-batch: value must be"),
+        (lambda docs: docs[3].update(value=-20000), "vilna-test: value must be"),
         (lambda docs: docs[3].update(preemptionPolicy="PreemptLowerPriority"), "Never"),
         (lambda docs: docs[2].pop("preemptionPolicy"), "preemptionPolicy"),
         (lambda docs: docs[0].update(preemptionPolicy="Never"), "preemptionPolicy"),
@@ -1750,7 +1754,7 @@ def test_pt013_class_policy(tree: Path, change: Any, needle: str) -> None:
     assert any(needle in item for item in found)
 
 
-def test_pt008_argocd_project_may_not_drop_priority_class(tree: Path) -> None:
+def test_pt008_only_the_argocd_project_may_write_priority_class(tree: Path) -> None:
     edit(
         tree,
         "platform/projects/addon-argocd.yaml",

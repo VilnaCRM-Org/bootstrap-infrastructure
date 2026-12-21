@@ -44,7 +44,7 @@ deadlock the upgrade. Phase 2 lands after Argo CD has synced the classes on
 every cluster. It adds the value to `platform/addons/argocd/values.yaml`, pins
 it in PT009 (`ARGOCD_VALUES`), requires every Argo CD pod template to name
 `vilna-platform` in PT013 (`--helm`) and asserts in the e2e that live Argo CD
-pods have priority 1000000. Phase 2 is a separate follow-up pull request,
+pods have priority 1000000. Phase 2 is issue #809, a separate pull request
 opened only after this one is merged and synced; it also needs a PT013 render
 fixture that contains Argo CD workloads.
 
@@ -92,7 +92,7 @@ omits it is rejected by D3, which is the intended fail-closed behaviour.
 
 ### D6 Off-peak load-test window
 
-Load tests (k6 Jobs in test namespaces, later story) run only 01:00-05:00
+Load tests (k6 Jobs in test namespaces, S9.9 issue #476) run only 01:00-05:00
 UTC daily, at `vilna-test` priority. Recorded in `docs/platform-tenancy.md`.
 
 ## Safety: nothing in the platform is cut off

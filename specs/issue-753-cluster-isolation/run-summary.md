@@ -15,7 +15,7 @@ Updated: 2026-12-21. Branch `claude/753-cluster-isolation-398295`, based on
 
 | # | Decision | Reason |
 | --- | --- | --- |
-| 1 | PriorityClasses ship as a static template in the argocd add-on | Bootstrap applies them in the same apply as Argo CD, so Argo CD can name its own class without a first-boot deadlock |
+| 1 | PriorityClasses ship as a static template in the argocd add-on | They exist from the first-boot apply on every cluster; Argo CD itself is classed only in phase 2 (#809) |
 | 2 | Values: platform 1000000, prod 0, batch -1000, test -10000; no globalDefault | Prod equals unclassed platform pods, so services never preempt platform components; test is lowest and evicted first |
 | 3 | Test and batch use `preemptionPolicy: Never` | Test pods can never preempt prod pods |
 | 4 | Test namespaces admit only `vilna-test` (`NotIn` quota) | An unclassed test pod would otherwise outrank classed test pods |
@@ -62,5 +62,9 @@ live priority assertion. A reviewed patch is in the session notes folder
 
 ## Final review gate
 
+Reviewers: `devops-sdlc:fr-nfr-reviewer` (Opus, read-only) and the
+`code-review` skill at high effort (coordinator, Opus).
+
 | Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed in |
 | --- | --- | --- | --- | --- |
+| 1 | 408a32f / 44d5ca4 | CONDITIONAL: F1 Medium `vilna-prod` value not pinned; F2 Medium deferrals without tracked owners; F3-F6 Low (AC3 caveat, PT008 test name, stale rationale, FR-106 single-instance clause) | 1 important, judged no change needed (no service Application deploys to a test namespace before S8.1); 3 nits: 2 fixed in 44d5ca4, 1 skipped (T13 pod cleanup on the disposable cluster) | F1 exact values pinned in PT013; F2 phase 2 = #809, k6 window run = S9.9 #476; F3-F6 docs and test rename (next commit) |

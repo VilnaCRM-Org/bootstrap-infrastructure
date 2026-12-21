@@ -127,7 +127,7 @@ Documented caveats:
   having `preemptionPolicy: Never` and from the class order.
 
 Two-phase rollout: phase 1 (issue 753) ships the four classes only. Phase 2
-(a separate PR, after Argo CD has synced the classes on every cluster) sets
+(issue 809, after Argo CD has synced the classes on every cluster) sets
 `argo-cd.global.priorityClassName: vilna-platform`. Doing it in one step would
 also class the upstream `redis-secret-init` Job, a Helm pre-install and
 pre-upgrade hook that Argo CD runs as PreSync, before the Sync-phase classes
@@ -135,8 +135,10 @@ exist, so on a running cluster it would wait on a missing class and block the
 upgrade.
 
 Load-test window: k6 load tests run only between 01:00 and 05:00 UTC daily, as
-Jobs in test namespaces at `vilna-test` priority. The k6 Jobs belong to a later
-story; this section records the agreed window.
+Jobs in test namespaces at `vilna-test` priority. The k6 Jobs belong to S9.9
+(issue 476, continuous synthetic load in test), which also owns the k6 run in
+the window with the prod probes (FR-106 acceptance); this section records the
+agreed window.
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
