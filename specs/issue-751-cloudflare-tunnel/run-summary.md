@@ -57,6 +57,7 @@ the same briefs.
 | 3 | FAIL: F1 RI018 reused (main's #792 attach code); F2 #792 attach still listed as follow-up, no 7844/443 check under the firewall; F3 two docs claim Access works today | FAIL: same RI018 clash (953 tests pass) | 8e6254c (merge of #804/#817) |
 | 4 | FAIL: N1 docs/k3s-node-bootstrap.md admin-access section and host-layer check still claimed Access works after any reinstall; N2 stale `ri018` test name; N3 blank line split this table; N4 architecture scope note | PASS (2227 tests run serially by the reviewer) | d6a9e62 |
 | 5 | FAIL: F1 host-layer check row named the rescue system, which cannot load the node ruleset, and Access gives no host shell; A1 advisory VNC wording | PASS at round 4; diff since is docs only | 924d785 |
+| 6 (loop 4/5) | PASS (static; advisories A2 VNC wording in design summaries, A3 debug image to pin with the credentials follow-up) | PASS carried from round 4: the diff since d6a9e62 is docs, specs and one test rename | 132b854 |
 
 Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
 Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
@@ -78,3 +79,6 @@ Access kube path once admin kube credentials exist, and PENDING until then;
 the first-boot recovery line says rescue system plus VNC. Loop count: rounds
 3-5 are loops 1-3 of the gate requested after the #804 merge (rounds 1-2 were
 the earlier gate), so round 6 is loop 4 of 5.
+
+Round 6 is the final gate for the post-merge head. This commit changes only
+this log; CI must be green on it.
