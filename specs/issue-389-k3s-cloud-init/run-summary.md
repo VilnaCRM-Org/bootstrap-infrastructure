@@ -140,17 +140,34 @@ after the plaintext plan is shredded.
 | 1/5 | 36c39b2 | CONDITIONAL: F1 medium (apply re-preview projected without credentials), F2 low (wording), F3 info (falsy `failedCheck`) | PASS | 7612800 |
 | 2/5 | 7612800 | CONDITIONAL: R1 low (runbook wording on dropped names), R2 low (projection before `shred`) | PASS | fbe20f5 |
 | 3/5 | fbe20f5 | PASS | PASS | none |
-| 4/5 | 15c99c3 | CONDITIONAL: C1 medium (coverage evidence without invocation, exit code and hash), P1 medium (gate count restarted at 1/5), L1–L3 low (test covered 3 of 8 credentials; stale evidence; wording) | PASS | this commit |
+| 4/5 | 15c99c3 | CONDITIONAL: C1 medium (coverage evidence without invocation, exit code and hash), P1 medium (gate count restarted at 1/5), L1–L3 low (test covered 3 of 8 credentials; stale evidence; wording) | PASS | 67d63b4 |
+| 5/5 | 67d63b4 | PASS (low: summary CLI test covered one credential; stale evidence line) | PASS (low: date of the summary fix) | test and log text only |
 
 Iteration 4 follows two changes: CodeRabbit asked for every run credential to
 be scrubbed (1736532), and #816 was merged into this branch (561f830). From
-1736532 on, both `project-reports` and `summarize` scrub the full
+1736532 on `project-reports`, and from 67d63b4 on `summarize`, scrub the full
 `PREVIEW_SCRUB_ENV` set (Contabo OAuth2 values, R2 keys, Pulumi passphrase,
 Cloudflare token) through `_run_secret_values`, the same helper as the redacted
-preview. The CLI test runs every name in that set. Iteration 5/5 runs on the
-head after this commit, with full evidence.
+preview. The `project-reports` and `summarize` CLI tests both run every name in
+that set.
 
-Local evidence at fbe20f5: 212 passed in the two contabo test files, with
+Local evidence at 67d63b4 (cwd: the #814 worktree):
+- `uv run pytest -q -p no:cacheprovider tests/unit/test_contabo_{stack,reinstall,workflow_contract,preapply_guard}.py --cov=scripts --cov-branch --cov-report=json:…`
+  exited 0 with 804 passed. Coverage: `contabo_stack.py` 701 statements and
+  222 branches, 0 missed; `contabo_reinstall.py` 881 and 212, 0 missed.
+  coverage.json sha256 starts with `d8de18ff08157a6c`.
+- `-k "contabo or k3s or cluster or doc or workflow" tests/unit` exited 0
+  with 2125 passed.
+- `ruff check scripts tests` and `xenon -b B -m B -a A` on both scripts
+  exited 0.
+- CI on 67d63b4: 49 checks passed. The owner cancelled Ruff, Architecture and
+  Dependency Hygiene when PR CI was paused for deployments. These lanes must
+  run again after the pause.
+
+Iteration 5/5 passed both reviews. Its low findings change only test and log
+text, not behaviour.
+
+Earlier local evidence, at fbe20f5: 212 passed in the two contabo test files, with
 `scripts/contabo_stack.py` at 100% line and branch coverage (687 statements,
 216 branches). ruff, xenon B/B/A, actionlint, yamllint and gitleaks are clean.
 ty with the Make flags shows only the existing `deployment_controller.py:397`

@@ -1988,11 +1988,12 @@ def test_main_summarize_scrubs_every_run_credential(tmp_path: Path) -> None:
     argv = ["summarize", "--preview", str(preview), "--output", str(output)]
     for key, value in HEADER.items():
         argv += [f"--{key.replace('_', '-')}", value]
-    environ = {**FAKE_ENV, "CLOUDFLARE_API_TOKEN": "Synced"}
-    assert stack.main([*argv, "--done-reports", str(good)], environ=environ) == 0
-    text = output.read_text("utf-8")
-    assert "root invalid/Healthy, argocd invalid/Healthy" in text
-    assert "Synced" not in text
+    for name in stack.PREVIEW_SCRUB_ENV:
+        environ = {**FAKE_ENV, name: "Synced"}
+        assert stack.main([*argv, "--done-reports", str(good)], environ=environ) == 0
+        text = output.read_text("utf-8")
+        assert "root invalid/Healthy, argocd invalid/Healthy" in text
+        assert "Synced" not in text
 
 
 def test_main_summarize_reads_done_reports_and_survives_bad_json(
