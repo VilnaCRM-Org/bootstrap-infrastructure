@@ -90,7 +90,10 @@ Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
 places. The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected
 repository: this one) goes to the Pulumi step of `preview-run`,
 `apply-plan`, `idempotence` and the nightly `drift` job of
-`contabo-drift.yml`. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
+`contabo-drift.yml`. Issue 752 adds one more consumer of the read token: the fetch
+step of `r2-backup-inventory.yml`, which lists bucket metadata daily and
+uploads no artifact. `preview-run` also uses the same token for its inventory
+fetch, inside the same Pulumi step. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
 `contabo-test` and `contabo-prod` only, goes to the `up --plan` step of
 `apply-run`, after the environment approval. The environment secrets
 `K3S_ETCD_S3_ACCESS_KEY_ID` and `K3S_ETCD_S3_SECRET_ACCESS_KEY` live in the
