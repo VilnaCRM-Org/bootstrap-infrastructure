@@ -601,9 +601,10 @@ of refresh noise, which the analyser now ignores, each by its narrowest path:
 - a Contabo firewall's `instancesStatuses` changing between two healthy
   lists, the per-node apply status Contabo reports after an attach (the
   provider stores `[]` until it first reads the firewall). A list is healthy
-  when it is empty, or when every entry has only `instanceId`, `status` and
-  `errorMessage`, status `active` and no error message, and its instance ids
-  are exactly the firewall's `instanceIds`. A failed, pending, partial or
+  when every entry has only `instanceId`, `status` and `errorMessage`, status
+  `active` and no error message, and its instance ids are exactly the
+  firewall's `instanceIds`. An empty list is healthy in the stored state, but
+  in the refreshed state only when no instance is attached. A failed, pending, partial or
   foreign status, or an unknown entry shape, is still drift (names only, never
   the message). `instanceIds` and `rules` are always compared; the provider's
   read (`terraform-provider-contabo` v0.1.44, `AddFirewallToData`) sets both

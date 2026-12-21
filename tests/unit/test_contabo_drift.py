@@ -1154,10 +1154,8 @@ def test_firewall_rules_and_attachment_changes_stay_drift(tmp_path: Path) -> Non
     stale = _firewall_state(REPORTED, [ACCEPT])
     stale["outputs"]["instanceIds"] = []
     healthy = _firewall_state(REPORTED, [ACCEPT])
-    assert drift.state_diff(healthy, stale, drift.FIREWALL_TYPE) == [
-        "instanceIds",
-        "instancesStatuses",
-    ]
+    # Unchanged statuses are not a change; the detach itself is the drift.
+    assert drift.state_diff(healthy, stale, drift.FIREWALL_TYPE) == ["instanceIds"]
 
 
 def _status_drift(statuses: list[Any]) -> list[str]:
@@ -1196,6 +1194,13 @@ def test_partial_foreign_or_unknown_firewall_statuses_are_drift() -> None:
     extra_key = [dict(REPORTED[0], note="x"), *REPORTED[1:]]
     assert _status_drift(extra_key) == ["instancesStatuses"]
     assert _status_drift(["active", *REPORTED[1:]]) == ["instancesStatuses"]
+    vanished = [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    assert _status_drift([]) == vanished
+    unattached = _firewall_state([], [ACCEPT])
+    unattached["outputs"]["instanceIds"] = []
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), unattached, drift.FIREWALL_TYPE
+    ) == ["instanceIds"]
     no_ids = _firewall_state(REPORTED, [ACCEPT])
     no_ids["outputs"]["instanceIds"] = None
     assert drift.state_diff(

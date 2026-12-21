@@ -117,10 +117,11 @@ VOLATILE_PROPERTIES: dict[str, frozenset[str]] = {
 }
 # A Contabo firewall's ``instancesStatuses`` output is the per-node apply
 # status Contabo reports once the firewall is attached; the provider stores
-# ``[]`` until its first read. A status list counts as healthy only when it is
-# empty, or when every entry has exactly the known keys, status ``active`` and
-# no error message, and its instance ids are exactly the firewall's
-# ``instanceIds``. Two healthy lists compare equal; any failed, pending,
+# ``[]`` until its first read. A status list counts as healthy when every entry
+# has exactly the known keys, status ``active`` and no error message, and its
+# instance ids are exactly the firewall's ``instanceIds``. An empty list is
+# healthy in the stored (pre-refresh) state, but in the refreshed state only
+# when no instance is attached. Two healthy lists compare equal; any failed, pending,
 # partial, foreign or unknown-shaped list is compared as it is, so a change to
 # it is drift. ``instanceIds`` and ``rules`` are always compared (the provider
 # reads both back from the live firewall).
@@ -223,26 +224,40 @@ def _healthy_entry(entry: object) -> bool:
     )
 
 
-def _firewall_statuses(value: object, section: Mapping[str, Any]) -> object:
-    """Return ``_HEALTHY`` for a healthy firewall status list, else the value."""
+def _firewall_statuses(
+    value: object, section: Mapping[str, Any], stored: bool
+) -> object:
+    """Return ``_HEALTHY`` for a healthy firewall status list, else the value.
+
+    ``stored`` is True for the pre-refresh state, where the provider keeps
+    ``[]`` until it first reads the firewall.
+    """
     if not isinstance(value, list):
         return value
     ids = section.get("instanceIds")
     if not value:
-        return _HEALTHY
-    if not isinstance(ids, list) or not all(_healthy_entry(e) for e in value):
-        return value
-    entries = cast("list[Mapping[str, Any]]", value)
-    reported = sorted(str(entry["instanceId"]) for entry in entries)
-    return _HEALTHY if reported == sorted(str(i) for i in ids) else value
+        return _HEALTHY if stored or not ids else value
+    return _HEALTHY if _statuses_cover(value, ids) else value
+
+
+def _statuses_cover(statuses: list[Any], ids: object) -> bool:
+    """Return True when healthy entries report exactly the attached ids."""
+    if not isinstance(ids, list) or not all(_healthy_entry(e) for e in statuses):
+        return False
+    reported = sorted(str(entry["instanceId"]) for entry in statuses)
+    return reported == sorted(str(i) for i in ids)
 
 
 def _comparable(
-    key: str, value: object, type_token: object, section: Mapping[str, Any]
+    key: str,
+    value: object,
+    type_token: object,
+    section: Mapping[str, Any],
+    stored: bool,
 ) -> object:
     """Return the value of one property as the drift comparison sees it."""
     if type_token == FIREWALL_TYPE and key == FIREWALL_STATUSES:
-        return _firewall_statuses(value, section)
+        return _firewall_statuses(value, section, stored)
     if (
         isinstance(type_token, str)
         and key in CASE_INSENSITIVE_PROPERTIES.get(type_token, frozenset())
@@ -257,27 +272,42 @@ def _section_diff(
 ) -> set[str]:
     """Return the names that differ in one section, before any is ignored."""
     was = {
-        str(k): _comparable(str(k), v, type_token, before) for k, v in before.items()
+        str(k): _comparable(str(k), v, type_token, before, True)
+        for k, v in before.items()
     }
-    now = {str(k): _comparable(str(k), v, type_token, after) for k, v in after.items()}
-    # Raw-delta entries left out: always those of a volatile property, and the
-    # firewall status entries only while both status lists are healthy.
+    now = {
+        str(k): _comparable(str(k), v, type_token, after, False)
+        for k, v in after.items()
+    }
+    quiet = _quiet_names(was, now, type_token)
+    for state in (was, now):
+        if RAW_STATE_DELTA in state:
+            state[RAW_STATE_DELTA] = _raw_delta_without(state[RAW_STATE_DELTA], quiet)
+    # A value equal before normalising is never a change (a refresh step
+    # repeats the stored state as its own new state).
+    return {
+        key
+        for key in was.keys() | now.keys()
+        if before.get(key, _ABSENT) != after.get(key, _ABSENT)
+        and was.get(key, _ABSENT) != now.get(key, _ABSENT)
+    }
+
+
+def _quiet_names(
+    was: Mapping[str, Any], now: Mapping[str, Any], type_token: object
+) -> frozenset[str]:
+    """Return the names whose raw-delta entries are left out of a comparison.
+
+    Always those of a volatile property, and the firewall status entries only
+    while both status lists are healthy.
+    """
     quiet: set[str] = set()
     if isinstance(type_token, str):
         quiet |= VOLATILE_PROPERTIES.get(type_token, frozenset())
     healthy = (was.get(FIREWALL_STATUSES), now.get(FIREWALL_STATUSES))
     if type_token == FIREWALL_TYPE and healthy == (_HEALTHY, _HEALTHY):
         quiet.add(FIREWALL_STATUSES)
-    for state in (was, now):
-        if RAW_STATE_DELTA in state:
-            state[RAW_STATE_DELTA] = _raw_delta_without(
-                state[RAW_STATE_DELTA], frozenset(quiet)
-            )
-    return {
-        key
-        for key in was.keys() | now.keys()
-        if was.get(key, _ABSENT) != now.get(key, _ABSENT)
-    }
+    return frozenset(quiet)
 
 
 def state_diff(old: object, new: object, type_token: object) -> list[str]:
