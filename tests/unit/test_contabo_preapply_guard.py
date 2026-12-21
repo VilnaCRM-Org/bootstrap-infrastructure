@@ -1545,6 +1545,29 @@ def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
     assert config.nodes[0].wireguard_ip is None
 
 
+def test_parse_stack_config_reads_the_cluster_rebuild_generation() -> None:
+    """Issue 751: ``clusterRebuild`` is an optional integer of 2 or more on main."""
+    assert guard.parse_stack_config(_reinstall_config(), "main").cluster_rebuild is None
+    for value in (2, 7, 1000):
+        text = _reinstall_config(**{guard.REBUILD_KEY: value})
+        assert guard.parse_stack_config(text, "main").cluster_rebuild == value
+
+
+@pytest.mark.parametrize("value", [True, False, 0, 1, 1001, "2", 2.0, None, [2]])
+def test_parse_stack_config_refuses_an_invalid_cluster_rebuild(value: object) -> None:
+    """A rebuild generation is an integer from 2 to the last reinstall generation."""
+    text = _reinstall_config(**{guard.REBUILD_KEY: value})
+    with pytest.raises(guard.GuardInputError, match="must be an integer from 2"):
+        guard.parse_stack_config(text, "main")
+
+
+def test_parse_stack_config_refuses_cluster_rebuild_outside_main() -> None:
+    """The rehearsal stack keeps its own rules; the key is refused there."""
+    text = _reinstall_config(**{guard.REBUILD_KEY: 2})
+    with pytest.raises(guard.GuardInputError, match="allowed only on main"):
+        guard.parse_stack_config(text, "rehearsal")
+
+
 def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
     """A REPLACE_WITH_ fingerprint is valid in a preview."""
     text = _reinstall_config(
@@ -1706,6 +1729,8 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
     ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
+    # Issue 751: the rebuild guard lands before any reviewed rebuild sets the key.
+    assert (main.cluster_rebuild, rehearsal.cluster_rebuild) == (None, None)
 
 
 def test_check_nodes_refuses_a_public_key_used_twice() -> None:

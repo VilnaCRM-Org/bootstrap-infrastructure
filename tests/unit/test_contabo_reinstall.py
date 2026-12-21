@@ -3772,3 +3772,288 @@ def test_plan_lists_the_verified_nodes_sorted(tmp_path: Path) -> None:
     assert plan["verified"] == ["main-1"]
     # The join roles come from the ledger, whatever the done report says.
     assert plan["joinNodes"] == ["main-2"]
+
+
+# ------------------------------------------------- main cluster rebuild (issue 751)
+
+REBUILD_KEY = "contabo-clusters:clusterRebuild"
+
+
+def rebuild(generation: int = 2) -> dict[str, Any]:
+    """Return the stack-file arguments that set ``clusterRebuild``."""
+    return {"main_extra": {REBUILD_KEY: generation}}
+
+
+def member(node: str, generation: int, role: str, **kw: Any) -> dict[str, Any]:
+    """Return an accepted ledger entry that records its membership."""
+    return ledger_entry(node, generation, role, memberGeneration=generation, **kw)
+
+
+def cluster(
+    gen1: int = 1, gen2: int = 1, gen3: int = 1, unverified: tuple[str, ...] = ()
+) -> tuple[ri.Ledger, dict[str, Any]]:
+    """Return a ledger of three accepted members and their ``ok`` reports."""
+    entries = {
+        "main-1": member("main-1", gen1, "init"),
+        "main-2": member("main-2", gen2, "join"),
+        "main-3": member("main-3", gen3, "join"),
+    }
+    reports = {
+        name: done_report(name, entry)
+        for name, entry in entries.items()
+        if name not in unverified
+    }
+    return ri.Ledger("main", entries, '"e0"'), reports
+
+
+def step(node: str, role: str, generation: int = 2) -> dict[str, Any]:
+    """Return the ``main_reinstall`` argument of one rebuild step."""
+    return {node: {"generation": generation, "role": role}}
+
+
+@pytest.mark.usefixtures("cloud", "seam")
+class TestClusterRebuild:
+    """Issue 751: the one-shot rebuild of main (RI004, RI005, RI017, RI021)."""
+
+    def test_step1_init_needs_the_flag(self, tmp_path: Path) -> None:
+        """Without clusterRebuild the verified old cluster refuses the init."""
+        ledger, reports = cluster()
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-1", "init"),
+        )
+        assert codes(plan) == ["RI004"]
+        assert plan["verified"] == ["main-1", "main-2", "main-3"]
+
+    def test_step1_init_at_the_rebuild_generation(self, tmp_path: Path) -> None:
+        """Step 1: old verifications are void, so main-1 inits a new cluster."""
+        ledger, reports = cluster()
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-1", "init"),
+            **rebuild(),
+        )
+        assert plan["findings"] == [] and plan["verified"] == []
+        assert [(e["node"], e["role"], e["generation"]) for e in plan["pending"]] == [
+            ("main-1", "init", 2)
+        ]
+        assert plan["pending"][0]["joinServer"] is None
+
+    def test_step1_under_the_attached_firewall(self, tmp_path: Path) -> None:
+        """An attached firewall with unchanged ids raises no RI018 or RI019."""
+        ledger, reports = cluster()
+        attached = firewall_preview(old={"inputs": {"instanceIds": ["101"]}})
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            preview=with_nodes(attached),
+            main_reinstall=step("main-1", "init"),
+            **rebuild(),
+        )
+        assert plan["findings"] == []
+
+    def test_a_retargeted_firewall_still_refuses(self, tmp_path: Path) -> None:
+        """RI018 and RI019 keep working; void old verifications count as unverified."""
+        ledger, reports = cluster()
+        retarget = firewall_preview(old={"inputs": {"instanceIds": ["102"]}})
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            preview=with_nodes(retarget),
+            main_reinstall=step("main-1", "init"),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI018", "RI019"]
+
+    def test_step2_join_without_the_flag_needs_removal(self, tmp_path: Path) -> None:
+        """Without clusterRebuild the former member main-2 trips RI017."""
+        ledger, reports = cluster(gen1=2)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-2", "join"),
+        )
+        assert codes(plan) == ["RI017"]
+
+    def test_step2_join_to_the_rebuilt_init(self, tmp_path: Path) -> None:
+        """Step 2: main-2 joins main-1 at generation 2; RI017 is satisfied."""
+        ledger, reports = cluster(gen1=2)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-2", "join"),
+            **rebuild(),
+        )
+        assert plan["findings"] == [] and plan["verified"] == ["main-1"]
+        assert plan["pending"][0]["joinServer"] == WG_IPS["main-1"]
+
+    def test_step3_join_to_the_rebuilt_cluster(self, tmp_path: Path) -> None:
+        """Step 3: main-3 joins; main-1 and main-2 at generation 2 are its peers."""
+        ledger, reports = cluster(gen1=2, gen2=2)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-3", "join"),
+            **rebuild(),
+        )
+        assert plan["findings"] == [] and plan["verified"] == ["main-1", "main-2"]
+        assert plan["pending"][0]["joinServer"] == WG_IPS["main-1"]
+
+    def test_the_finished_rebuild_leaves_the_flag_inert(self, tmp_path: Path) -> None:
+        """All three at generation 2: with nothing pending the flag changes nothing."""
+        ledger, reports = cluster(gen1=2, gen2=2, gen3=2)
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, **rebuild())
+        assert plan["findings"] == [] and plan["pending"] == []
+        assert plan["verified"] == ["main-1", "main-2", "main-3"]
+
+    def test_a_join_needs_a_peer_at_the_rebuild_generation(
+        self, tmp_path: Path
+    ) -> None:
+        """RI005: a join before the rebuilt init is verified has no peer."""
+        ledger, reports = cluster(gen1=2, unverified=("main-1",))
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-2", "join"),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI005"]
+        old, old_reports = cluster()
+        plan = _plan(
+            tmp_path / "old",
+            ledger=old,
+            reports=old_reports,
+            main_reinstall=step("main-2", "join"),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI005"]
+
+    def test_a_leftover_flag_cannot_rebuild_again(self, tmp_path: Path) -> None:
+        """RI021: after the joins, another init needs a higher clusterRebuild."""
+        ledger, reports = cluster(gen1=2, gen2=2, gen3=2)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-1", "init", 3),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI004", "RI021"]
+        rebuild_finding = next(f for f in plan["findings"] if f["code"] == "RI021")
+        assert rebuild_finding["message"].startswith("main-2, main-3 already reached")
+        unverified, _ = cluster(gen1=2, gen2=2, gen3=2)
+        plan = _plan(
+            tmp_path / "unverified",
+            ledger=unverified,
+            reports={},
+            main_reinstall=step("main-1", "init", 3),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI021"]
+
+    def test_a_higher_flag_may_rebuild_again(self, tmp_path: Path) -> None:
+        """A reviewed higher clusterRebuild restarts the rebuild from its init."""
+        ledger, _ = cluster(gen1=2, gen2=2, gen3=2)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports={},
+            main_reinstall=step("main-1", "init", 3),
+            **rebuild(3),
+        )
+        assert plan["findings"] == []
+        restarted = ledger.with_entry("main-1", member("main-1", 3, "init"), '"e1"')
+        reports = {"main-1": done_report("main-1", restarted.nodes["main-1"])}
+        plan = _plan(
+            tmp_path / "join",
+            ledger=restarted,
+            reports=reports,
+            main_reinstall=step("main-2", "join", 3),
+            **rebuild(3),
+        )
+        assert plan["findings"] == [] and plan["verified"] == ["main-1"]
+
+    def test_a_failed_rebuild_init_may_retry(self, tmp_path: Path) -> None:
+        """The init node's own membership never blocks its retry (RI021)."""
+        accepted, reports = cluster(gen1=2, unverified=("main-1",))
+        rejected = ledger_entry("main-1", 2, "init", "failed", memberGeneration=1)
+        failed = accepted.with_entry("main-1", rejected, '"e1"')
+        for index, ledger in enumerate((accepted, failed)):
+            plan = _plan(
+                tmp_path / str(index),
+                ledger=ledger,
+                reports=reports,
+                main_reinstall=step("main-1", "init", 3),
+                **rebuild(),
+            )
+            assert plan["findings"] == [], index
+
+    def test_a_node_below_the_rebuild_generation_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        """RI021: while the flag is set, no node reinstalls below it."""
+        ledger, reports = cluster()
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-1", "init"),
+            **rebuild(3),
+        )
+        assert codes(plan) == ["RI021"]
+        assert "below clusterRebuild 3" in plan["findings"][0]["message"]
+        ledger, reports = cluster(gen1=3)
+        plan = _plan(
+            tmp_path / "join",
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-2", "join"),
+            **rebuild(3),
+        )
+        assert codes(plan) == ["RI017", "RI021"]
+
+    def test_a_member_of_the_rebuilt_cluster_still_needs_removal(
+        self, tmp_path: Path
+    ) -> None:
+        """RI017: a node that joined at the rebuild generation is a real member."""
+        ledger, reports = cluster(gen1=2, gen2=2, unverified=("main-2",))
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            main_reinstall=step("main-2", "join", 3),
+            **rebuild(),
+        )
+        assert codes(plan) == ["RI017"]
+
+    def test_a_definitely_rejected_join_may_retry(self, tmp_path: Path) -> None:
+        """A join rejected at the rebuild generation was never a new member."""
+        ledger, reports = cluster(gen1=2)
+        rejected = ledger_entry("main-2", 2, "join", "failed", memberGeneration=1)
+        plan = _plan(
+            tmp_path,
+            ledger=ledger.with_entry("main-2", rejected, '"e1"'),
+            reports=reports,
+            main_reinstall=step("main-2", "join", 3),
+            **rebuild(),
+        )
+        assert plan["findings"] == []
+
+    def test_rehearsal_keeps_its_rules(self, tmp_path: Path) -> None:
+        """The rehearsal stack file refuses the key; its plan is unchanged."""
+        with pytest.raises(stack.guard.GuardInputError, match="allowed only on main"):
+            build_inputs(
+                tmp_path,
+                stack_name="rehearsal",
+                rehearsal_extra={REBUILD_KEY: 2},
+            )

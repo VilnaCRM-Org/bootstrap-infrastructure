@@ -10,8 +10,8 @@ Subcommands:
   nodes and the standard image list into ``--output-dir`` for the preview job.
 * ``plan`` computes the deterministic, secret-free ``reinstall-plan.json`` from
   the committed stack file, the redacted preview, the ``discover`` summary, the
-  ledger and the label acknowledgement. Findings RI001 to RI019 refuse an ``up``
-  while a node is pending. RI018 and RI019 refuse a firewall attach and also
+  ledger and the label acknowledgement. Findings RI001 to RI019 and RI021 refuse
+  an ``up`` while a node is pending. RI018 and RI019 refuse a firewall attach and also
   refuse it when no node is pending (issue 792).
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
   approved plan, checks the bootstrap inputs (RI020: the Cloudflare tunnel
@@ -836,13 +836,27 @@ def _node_cidrs(inputs: PlanInputs) -> list[str]:
     return [f"{ip}/32" for ip in sorted(found, key=ipaddress.IPv4Address)]
 
 
+def _rebuild(inputs: PlanInputs) -> int | None:
+    """Return the committed one-shot ``clusterRebuild`` generation, or None.
+
+    Only ``main`` can set it (the stack file parser refuses it elsewhere).
+    """
+    return inputs.configs[inputs.stack].cluster_rebuild
+
+
 def _verified_nodes(inputs: PlanInputs) -> set[str]:
-    """Return the nodes of the stack the ledger and done reports verify."""
+    """Return the nodes of the stack the ledger and done reports verify.
+
+    While ``clusterRebuild`` N is set, a verification of a generation below N
+    is void: it belongs to the cluster the rebuild replaces.
+    """
     config = inputs.configs[inputs.stack]
+    floor = _rebuild(inputs) or 0
     return {
         name
         for name, entry in inputs.ledger.nodes.items()
-        if is_verified(
+        if entry["generation"] >= floor
+        and is_verified(
             inputs.stack,
             name,
             entry,
@@ -933,6 +947,24 @@ def _main_role_findings(
     return []
 
 
+def _rebuilt_away(
+    inputs: PlanInputs, node: guard.StackNode, previous: Mapping[str, Any]
+) -> bool:
+    """Return True when the node's membership belongs to the replaced cluster.
+
+    With ``clusterRebuild`` N, a node that reinstalls at N or later and never
+    reached ``intent`` or ``accepted`` at N or later was a member only of the
+    cluster the rebuild init wiped. The cluster it joins (RI005: a peer verified
+    at N or later) never had it as a member, so nothing is left to remove.
+    """
+    rebuild = _rebuild(inputs)
+    return (
+        rebuild is not None
+        and (node.reinstall_generation or 0) >= rebuild
+        and (member_generation(previous) or 0) < rebuild
+    )
+
+
 def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[Finding]:
     """RI017: a former member rejoins only after its node was removed."""
     previous = inputs.ledger.nodes.get(node.name)
@@ -940,6 +972,7 @@ def _former_member_findings(inputs: PlanInputs, node: guard.StackNode) -> list[F
         previous is None
         or member_generation(previous) is None
         or node.previous_member_removed == node.reinstall_generation
+        or _rebuilt_away(inputs, node, previous)
     ):
         return []
     return [
@@ -970,6 +1003,49 @@ def _join_findings(
         for peer in peers
         if (version := _report_version(inputs, peer)) != pin
     ]
+
+
+def _rebuild_findings(
+    inputs: PlanInputs, pending: Sequence[guard.StackNode]
+) -> list[Finding]:
+    """RI021: the rebuild of main stays one-shot while ``clusterRebuild`` is set.
+
+    Every pending node reinstalls at the rebuild generation N or later, so no
+    node enters the new cluster outside the rebuild rules. An init is refused
+    once another node reached ``intent`` or ``accepted`` at N or later: that
+    node may belong to the rebuilt cluster, so only a reviewed higher
+    ``clusterRebuild`` may start another rebuild.
+    """
+    rebuild = _rebuild(inputs)
+    if rebuild is None:
+        return []
+    findings: list[Finding] = [
+        (
+            "RI021",
+            node.name,
+            f"reinstall generation {node.reinstall_generation} is below "
+            f"clusterRebuild {rebuild}",
+        )
+        for node in pending
+        if (node.reinstall_generation or 0) < rebuild
+    ]
+    members = sorted(
+        name
+        for name, entry in inputs.ledger.nodes.items()
+        if (member_generation(entry) or 0) >= rebuild
+    )
+    for node in pending:
+        others = [name for name in members if name != node.name]
+        if node.reinstall_role == "init" and others:
+            findings.append(
+                (
+                    "RI021",
+                    node.name,
+                    f"{', '.join(others)} already reached generation {rebuild} or "
+                    "later; another init needs a reviewed higher clusterRebuild",
+                )
+            )
+    return findings
 
 
 def _report_version(inputs: PlanInputs, peer: str) -> str:
@@ -1246,6 +1322,7 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
         image_id, image_findings = _image_findings(inputs)
         findings += _generation_findings(inputs, pending)
         findings += _role_findings(inputs, pending, verified)
+        findings += _rebuild_findings(inputs, pending)
         findings += _identity_findings(inputs, pending)
         findings += image_findings
         findings += _config_findings(inputs)
