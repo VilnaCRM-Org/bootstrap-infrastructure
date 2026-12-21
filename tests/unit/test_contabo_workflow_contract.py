@@ -679,6 +679,7 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/reinstall-plan.json",
             f"{temp}/reinstall-plan.json.sha256",
             f"{temp}/done-reports.json",
+            f"{temp}/done-reports.json.sha256",
         },
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/preview.redacted.json",
@@ -1232,15 +1233,22 @@ def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
     assert 'if [ -f "${out}/done-reports.json" ]' in analyse["run"]
     assert '--done-reports "${out}/done-reports.json"' in analyse["run"]
     assert "${{" not in analyse["run"]
+    download = next(
+        s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "download"
+    )
+    assert 'if [ -f "${out}/done-reports.json" ]' in download["run"]
+    assert '"$(cat "${out}/done-reports.json.sha256")"' in download["run"]
+    assert "${{" not in download["run"]
     run = _secret_step("preview-run")["run"]
     assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
-    assert 'cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"' in run
-    copy = run.index('cp "${out}/reinstall/done-reports.json"')
-    assert 'wc -c < "${out}/reinstall/done-reports.json"' in run
-    assert "-le 65536" in run
-    assert "printf '%s\\n' '{\"tooLarge\": true}' > \"${out}/done-reports.json\"" in run
-    assert copy < run.index("else\n", copy) < run.index('"tooLarge"')
-    assert "${{" not in run[copy - 400 : copy]
+    assert "cp " not in run[run.index("contabo_reinstall.py fetch") :].split("fi\n")[0]
+    copy = run.index("contabo_stack.py project-reports")
+    assert '--input "${out}/reinstall/done-reports.json"' in run
+    assert '--output "${out}/done-reports.json"' in run
+    assert 'sha256sum "${out}/done-reports.json"' in run
+    assert '> "${out}/done-reports.json.sha256"' in run
+    assert "tooLarge" not in run
+    assert "${{" not in run[copy - 400 : copy + 400]
     assert run.index("contabo_reinstall.py fetch") < copy
     assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then') < copy
     assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then\n') < run.index(

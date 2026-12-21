@@ -1060,6 +1060,82 @@ def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
     return lines
 
 
+def _verified_lines(plan: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the plan's verified nodes; nothing when the plan has no such list."""
+    verified = plan.get("verified") if isinstance(plan, Mapping) else None
+    if not isinstance(verified, list):
+        return []
+    names = [_report_field(name, _REPORT_NODE, hidden) for name in verified]
+    if not names:
+        return ["Verified nodes: none"]
+    shown = ", ".join(names[:REPORT_NODE_LIMIT])
+    more = len(names) - REPORT_NODE_LIMIT
+    suffix = f", … {more} more" if more > 0 else ""
+    return [f"Verified nodes: {shown}{suffix}"]
+
+
+def _public_text(value: object, pattern: re.Pattern[str]) -> str | None:
+    """Return a node-written string only if it matches its allowlist, else invalid."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > REPORT_VALUE_LIMIT:
+        return REPORT_INVALID
+    return value if pattern.fullmatch(value) else REPORT_INVALID
+
+
+def _public_application(value: object) -> dict[str, str | None] | None:
+    """Project one application state to its sync and health words."""
+    if not isinstance(value, Mapping):
+        return None
+    return {
+        "sync": _public_text(value.get("sync"), _REPORT_STATE),
+        "health": _public_text(value.get("health"), _REPORT_STATE),
+    }
+
+
+def _public_generation(value: object) -> object:
+    """Return an integer generation from 1 to 1000, else ``invalid``."""
+    if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 1000:
+        return value
+    return REPORT_INVALID
+
+
+def _public_report(report: object) -> object:
+    """Project one done report to the allowlisted fields; never copy anything else."""
+    if report is None or not isinstance(report, Mapping):
+        return None if report is None else "unreadable"
+    applications = report.get("applications")
+    states = applications if isinstance(applications, Mapping) else {}
+    result = report.get("result")
+    return {
+        "generation": _public_generation(report.get("generation")),
+        "result": result if result in ("ok", "failed") else REPORT_INVALID,
+        "failedCheck": _public_text(report.get("failedCheck") or None, _REPORT_CHECK),
+        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION),
+        "sealingFingerprint": _public_text(
+            report.get("sealingFingerprint"), _REPORT_SEAL
+        ),
+        "applications": {
+            name: _public_application(states.get(name)) for name in REPORT_APPLICATIONS
+        },
+    }
+
+
+def project_reports(reports: object) -> object:
+    """Return the public projection of the node-written done reports.
+
+    Only allowlisted keys survive and every value is validated, so the 7-day
+    artifact never holds a raw node-written byte beyond those fields.
+    """
+    if not isinstance(reports, Mapping):
+        return None
+    return {
+        name: _public_report(report)
+        for name, report in sorted(reports.items(), key=lambda item: str(item[0]))
+        if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+    }
+
+
 def summarize(
     preview: object,
     results: object,
@@ -1096,6 +1172,7 @@ def summarize(
     else:
         lines.extend(["", *_wipe_lines(wipe_plan)])
     hidden = tuple(secret_values)
+    lines.extend(_verified_lines(wipe_plan, hidden))
     report_lines = _report_lines(done_reports, hidden)
     if report_lines:
         lines.extend(["", *report_lines])
@@ -1279,6 +1356,11 @@ def _build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--output", type=Path, required=True)
     for key in ("environment", "action", "stack", "head-sha", "backend"):
         summary.add_argument(f"--{key}", required=True)
+    project = commands.add_parser(
+        "project-reports", help="write the allowlisted projection of the done reports"
+    )
+    project.add_argument("--input", type=Path, required=True)
+    project.add_argument("--output", type=Path, required=True)
     allowed = commands.add_parser("authorize", help="parse and authorize a comment")
     allowed.add_argument("--pull-request", type=Path, required=True)
     allowed.add_argument("--repository", required=True)
@@ -1407,6 +1489,17 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK
 
 
+def _run_project_reports(args: argparse.Namespace, _context: Context) -> int:
+    """Write the allowlisted projection of the node-written done reports."""
+    projection = project_reports(_read_done_reports(args.input))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(
+        json.dumps(projection, sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    return EXIT_OK
+
+
 def _run_authorize(args: argparse.Namespace, context: Context) -> int:
     """Print the ``GITHUB_OUTPUT`` lines of an authorization decision."""
     pull = guard.read_json(args.pull_request)
@@ -1447,6 +1540,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "redact-preview": _run_redact_preview,
     "digest": _run_digest,
     "summarize": _run_summarize,
+    "project-reports": _run_project_reports,
     "authorize": _run_authorize,
     "verify-dispatch": _run_verify_dispatch,
 }

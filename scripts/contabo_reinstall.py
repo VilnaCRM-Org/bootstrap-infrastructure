@@ -1150,8 +1150,8 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
     findings: list[Finding] = _ledger_findings(inputs)
     entries: list[dict[str, Any]] = []
     cidrs = _node_cidrs(inputs)
+    verified = _verified_nodes(inputs)
     if pending:
-        verified = _verified_nodes(inputs)
         image_id, image_findings = _image_findings(inputs)
         findings += _generation_findings(inputs, pending)
         findings += _role_findings(inputs, pending, verified)
@@ -1174,6 +1174,9 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
             for code, node, message in sorted(set(findings))
         ],
         "nodeCidrs": cidrs,
+        # Shown in the preview comment. A change of this set between the reviewed
+        # preview and the apply changes the plan hash and refuses the apply.
+        "verified": sorted(verified),
     }
 
 

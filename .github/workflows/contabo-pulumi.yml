@@ -268,14 +268,14 @@ jobs:
               sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \
                 > "${out}/reinstall-plan.json.sha256"
             fi
-            # The done reports hold no secret; the preview comment shows them.
-            # Copy only a bounded file; the summary renders just a few fields.
+            # The done reports are node-written. Upload only the allowlisted,
+            # validated projection of them, never the raw file.
             if [ -f "${out}/reinstall/done-reports.json" ]; then
-              if [ "$(wc -c < "${out}/reinstall/done-reports.json")" -le 65536 ]; then
-                cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"
-              else
-                printf '%s\n' '{"tooLarge": true}' > "${out}/done-reports.json"
-              fi
+              .venv/bin/python scripts/contabo_stack.py project-reports \
+                --input "${out}/reinstall/done-reports.json" \
+                --output "${out}/done-reports.json"
+              sha256sum "${out}/done-reports.json" | cut -d ' ' -f1 \
+                > "${out}/done-reports.json.sha256"
             fi
           fi
           if [ "${status}" -ne 0 ]; then
@@ -297,6 +297,7 @@ jobs:
             ${{ runner.temp }}/contabo/reinstall-plan.json
             ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
             ${{ runner.temp }}/contabo/done-reports.json
+            ${{ runner.temp }}/contabo/done-reports.json.sha256
           if-no-files-found: ignore
           retention-days: 7
 
@@ -360,6 +361,12 @@ jobs:
               "${out}/reinstall-plan.json")
             echo "reinstall_plan_sha256=$(cat "${out}/reinstall-plan.json.sha256")" \
               >> "${GITHUB_OUTPUT}"
+          fi
+          # The projected done reports exist only next to the plan.
+          if [ -f "${out}/done-reports.json" ]; then
+            sha256sum -c <(printf '%s  %s\n' \
+              "$(cat "${out}/done-reports.json.sha256")" \
+              "${out}/done-reports.json")
           fi
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse

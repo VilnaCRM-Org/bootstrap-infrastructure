@@ -438,7 +438,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
     results = stack.run_checks(configs, "main", "up", GOOD_PREVIEW, LIVE)
     assert [result.check for result in results] == [
         "nodes",
-        "firewall",
+        "firewall-config",
         "firewall",
         "preview",
         "creates",
@@ -921,7 +921,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
     )
     assert [result.check for result in results] == [
         "nodes",
-        "firewall",
+        "firewall-config",
         "firewall",
         "preview",
         "creates",
@@ -2052,3 +2052,96 @@ def test_summarize_reports_too_large_marker() -> None:
     assert stack.REPORTS_TITLE not in text
     assert "too large" not in _reports_text({"tooLarge": 1})
     assert "too large" not in _reports_text({"tooLarge": True, "n": None})
+
+
+def test_check_names_in_one_run_are_unique(tmp_path: Path) -> None:
+    """Two guards never share a result name in one summary."""
+    configs = stack.load_stack_configs(_root(tmp_path))
+    names = [
+        result.check
+        for result in stack.run_checks(configs, "main", "up", GOOD_PREVIEW, LIVE)
+    ]
+    assert len(names) == len(set(names))
+    assert {"firewall", "firewall-config"} <= set(names)
+
+
+def test_summarize_renders_verified_nodes_from_the_plan() -> None:
+    """The verified line is escaped, allowlisted, bounded and absent without a list."""
+    plan = {"pending": [], "findings": [], "verified": ["rehearsal-1", "bad name!"]}
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "Verified nodes: rehearsal-1, invalid" in text
+    none = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan={"verified": []})
+    assert "Verified nodes: none" in none
+    many = {"verified": [f"n-{i}" for i in range(12)]}
+    assert ", … 2 more" in stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=many)
+    for other in (None, {"pending": []}, {"verified": "x"}):
+        assert "Verified nodes" not in stack.summarize(
+            GOOD_PREVIEW, [], HEADER, wipe_plan=other
+        )
+
+
+ALLOWED_REPORT_KEYS = {
+    "generation",
+    "result",
+    "failedCheck",
+    "k3sVersion",
+    "sealingFingerprint",
+    "applications",
+}
+
+
+def test_project_reports_keeps_only_allowlisted_validated_keys() -> None:
+    """The public projection drops unknown keys and invalidates bad values."""
+    raw = {
+        "main-1": {
+            **OK_REPORT,
+            "token": "secret",
+            "kubeletVersions": {"a": "b"},
+            "applications": {
+                "root": {"sync": "Synced", "health": "Healthy", "message": "x"},
+                "argocd": {"sync": "bad value!", "health": 3},
+                "extra": {"sync": "Synced"},
+            },
+        },
+        "main-2": None,
+        "main-3": "not a mapping",
+        "main-4": {"generation": True, "result": "x", "failedCheck": "ok-check"},
+        "main-5": {"generation": 5000, "applications": "nope"},
+        "BAD NAME": {"result": "ok"},
+        7: {"result": "ok"},
+    }
+    out = stack.project_reports(raw)
+    assert isinstance(out, dict)
+    assert list(out) == ["main-1", "main-2", "main-3", "main-4", "main-5"]
+    assert set(out["main-1"]) == ALLOWED_REPORT_KEYS
+    assert out["main-1"]["applications"] == {
+        "root": {"sync": "Synced", "health": "Healthy"},
+        "argocd": {"sync": "invalid", "health": "invalid"},
+    }
+    assert out["main-2"] is None and out["main-3"] == "unreadable"
+    assert out["main-4"]["generation"] == "invalid"
+    assert out["main-4"]["result"] == "invalid"
+    assert out["main-4"]["failedCheck"] == "ok-check"
+    assert out["main-4"]["k3sVersion"] is None
+    assert out["main-5"]["generation"] == "invalid"
+    assert out["main-5"]["applications"] == {"root": None, "argocd": None}
+    long_value = {"n": {**OK_REPORT, "k3sVersion": "v1.34.13+k3s1" + "1" * 90}}
+    assert stack.project_reports(long_value)["n"]["k3sVersion"] == "invalid"
+    assert stack.project_reports(["x"]) is None
+    assert "secret" not in json.dumps(out)
+
+
+def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:
+    """The CLI writes the projection; unreadable input becomes null."""
+    source = _write(tmp_path / "in.json", {"n": {**OK_REPORT, "token": "t"}})
+    target = tmp_path / "out" / "done-reports.json"
+    argv = ["project-reports", "--input", str(source), "--output", str(target)]
+    assert stack.main(argv, environ=FAKE_ENV) == 0
+    written = json.loads(target.read_text("utf-8"))
+    assert set(written["n"]) == ALLOWED_REPORT_KEYS
+    bad = tmp_path / "bad.json"
+    bad.write_text("{", encoding="utf-8")
+    argv = ["project-reports", "--input", str(bad), "--output", str(target)]
+    assert stack.main(argv, environ=FAKE_ENV) == 0
+    assert target.read_text("utf-8") == "null\n"
+    assert "unreadable" in _reports_text(json.loads(target.read_text("utf-8")))
