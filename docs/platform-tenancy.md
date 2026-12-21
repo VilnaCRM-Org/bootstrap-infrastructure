@@ -100,7 +100,8 @@ platform component, while it still preempts batch and test. Test and batch are
 negative and `Never`: they preempt nothing and the kubelet ranks them first for
 eviction under memory pressure. k3s CoreDNS and metrics-server keep
 `system-cluster-critical`. `scripts/platform_tree.py check` (PT013) pins the
-strict order, the `Never` policies, `globalDefault: false` and the annotation,
+strict order, the reviewed values (1000000, 0, -1000, -10000), the `Never`
+policies, `globalDefault: false` and the annotation,
 and, with `--helm`, that the PriorityClass objects of the rendered Argo CD
 chart equal exactly the reviewed four (`make test-platform-tenancy` runs it).
 `scripts/platform_tenancy.py check` (TN010) fails when a class above

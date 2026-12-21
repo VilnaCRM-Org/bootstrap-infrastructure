@@ -2570,6 +2570,7 @@ As an SRE, I want k6 Jobs per service in test at least twice the AnalysisTemplat
 
 - **Given** a deployed service, **When** the Job runs, **Then** recording rules show traffic above the threshold
 - **Given** a service whose Job is missing, **When** promotion is evaluated, **Then** the gate reports insufficient traffic and never success
+- Amended by S38.5 (#753), 2026-12-21: **Given** the off-peak window of S38.5 (01:00-05:00 UTC, k6 Jobs in test namespaces at PriorityClass `vilna-test`), **When** a k6 load run executes in the window, **Then** the prod probes stay within their budget (FR-106 acceptance, handed over from S38.5)
 
 **Verification:** k6 job test; budget check
 
@@ -8622,7 +8623,7 @@ As an SRE, I want a ResourceQuota and LimitRange per environment, the PriorityCl
 - **Given** memory pressure on a node, **When** the scheduler evicts, **Then** test pods go first
 - Amended by S4.4 (#422), 2026-12-20: **Given** the `tenancy` ResourceQuota of each service namespace (S4.4 caps only CPU and memory requests, memory limits, pods, LoadBalancer and NodePort Services), **When** S38.5 sizes it, **Then** it also adds `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`/`limits.ephemeral-storage` and object-count limits (`count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch`) per env
 
-**Verification:** Admission and NetworkPolicy tests in CI; k6 run in the off-peak window with prod probes
+**Verification:** Admission and NetworkPolicy tests in CI; k6 run in the off-peak window with prod probes (amended by S38.5 (#753), 2026-12-21: the k6 run is handed over to S9.9 (#476); Argo CD at `vilna-platform` is S38.5b (#809))
 
 **Depends on:** S1.8, S4.10
 
