@@ -13,7 +13,7 @@ This record covers the permanent Contabo stack. It replaces the earlier
 "order, test and cancel" spike. The stack declares the servers the platform
 keeps, on the Contabo Terraform provider (`contabo/contabo`) bridged into
 Pulumi as a parameterized package. It states how the provider is pinned, how
-each reported provider problem (P1 to P5) is verified or guarded, the
+each reported provider problem (P1 to P6) is verified or guarded, the
 wrapper-script fallback decision, the import procedure, the state backend and
 the cost.
 
@@ -22,17 +22,26 @@ the cost.
 | `pulumi/clusters/` (Pulumi project `contabo-clusters`) | `Pulumi.yaml` with the exact pin, `__main__.py`, committed non-secret `Pulumi.main.yaml` and `Pulumi.rehearsal.yaml` |
 | `scripts/contabo_preapply_guard.py` | Pre-apply guards: `pin`, `sign`, `firewall`, `product`, `preview`, `nodes`, `unset` |
 | `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
+| `scripts/contabo_reinstall.py` | The only code that reinstalls a node (issue 389): `fetch` and `plan` (read-only, in `preview-run` and `apply-plan`) and `apply` (in `reinstall-run` only). See [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md) |
+| `scripts/contabo_cloud_init.py`, `scripts/k3s_first_boot.py`, `pulumi/clusters/k3s-pin.json` | Cloud-init renderer and scanner, node-side first-boot script, and the k3s pin. The per-node bootstrap object (secrets) lives under `contabo-bootstrap-objects/` in the state bucket; done reports stay under `contabo-bootstrap/` |
 | `.github/workflows/contabo-pr-commands.yml` | Intake for `/pulumi test\|prod preview\|up` PR comments: authorizes the commenter and dispatches `contabo-pulumi.yml`; no PR checkout, no secrets |
 | `.github/workflows/contabo-pulumi.yml` | `workflow_dispatch` workflow that verifies the dispatch, previews, and applies after approval |
 
 No script or workflow in this repository orders a server on its own, and none
-cancels, deletes or reinstalls one. An approved `/pulumi prod up` can create the
+cancels or deletes one. The only reinstall is
+`scripts/contabo_reinstall.py apply`, run by the `reinstall-run` job after
+`pulumi up`, behind the label `allow-destructive-infra-change`, a second
+environment approval and a reviewed per-node `reinstall` generation in the
+stack file (P6; runbook in [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md)).
+An approved `/pulumi prod up` can create the
 two declared `main` servers that are not imports. The API client sends only `GET` requests to
 `https://api.contabo.com`. Its only other request is the OAuth2 password-grant
 token request. RFC 6749 requires that request to be a `POST` to the fixed
 identity-provider URL, and it reads or changes no Contabo resource. A unit
 test fails if the client gains any other verb or any cancel, delete,
-reinstall, order or create function.
+reinstall, order or create function. The reinstall helper has its own client
+whose verbs a unit test pins to `GET`, one `PUT` on
+`/v1/compute/instances/<digits>` and the token `POST`.
 
 ## Signature status
 
@@ -64,7 +73,7 @@ unsigned or stale record blocks every apply.
 To bump the provider:
 
 1. Change the version in `Pulumi.yaml`. The `pin` guard now fails.
-2. Re-read this record and the provider changelog for changes to P1 to P5,
+2. Re-read this record and the provider changelog for changes to P1 to P6,
    to the `Instance` or `Firewall` schema, and to which properties force a
    reinstall or replacement.
 3. Run `/pulumi test preview` and `/pulumi prod preview` on the bump PR and
@@ -72,7 +81,7 @@ To bump the provider:
    pin. A bump must not turn any step into `replace`, `delete` or a change of
    `userData`, `imageId`, `rootPassword` or `sshKeys`. The guard refuses
    those in any case.
-4. Update the P1 to P5 table below where the evidence changed.
+4. Update the P1 to P6 table below where the evidence changed.
 5. Sign the record (only @Kravalg or a reviewer @Kravalg names):
 
    ```bash
@@ -97,7 +106,7 @@ compares the pin with the signed record. The `terraform-provider` bridge
 plugin is the version that the pinned Pulumi CLI 3.223.0 (checksum-verified)
 resolves.
 
-## Provider facts P1 to P5
+## Provider facts P1 to P6
 
 Nothing is verified by destroying, cancelling or reinstalling a server.
 `method` is either a preview or other non-destructive check, or documented
@@ -107,11 +116,99 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 
 | Id | Problem | Method | Status | Guard |
 | --- | --- | --- | --- | --- |
-| P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` rejects a missing or empty `src_cidr`, empty or invalid networks and `0.0.0.0/0` or `::/0` (no override exists), in the object and the block-list shape, on the committed stack config and on the preview JSON. `__main__.py` refuses an empty `firewallSourceIpv4`. |
+| P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` fails closed (S1.3): it rejects non-list or unknown `rules`, `inbound` and `src_cidr` values, a missing or empty port list, any protocol except `udp`, any port except `51820`, any source that is not a single IPv4 `/32` host (so also `0.0.0.0/0` and `::/0`, no override exists), and an empty `src_cidr`, on the preview JSON. On the committed stack file it requires `firewallAttach`, when present, to be a boolean and refuses the retired `firewallSourceIpv4` key. |
 | P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch, matching each node by durable instance id: the committed `importId`, else the `oldState.id` of its `same`, `update` or `refresh` Instance step in the preview, else its display name (a node not yet in state). For `up`, a node Pulumi already manages must resolve to a live server: a state id the Contabo API does not list, or a `same`, `update` or `refresh` step with no `oldState.id`, is refused, and so is a node with no live server, no state id and no `create` step in the preview, so the product check is never silently skipped. `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
 | P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
 | P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any Instance `create` while any live instance id is neither declared as an `importId` in a committed stack file nor already tracked in Pulumi state (the `oldState.id` of a `same`, `update` or `refresh` Instance step in the preview), naming the unaccounted id(s); and refuses any Instance `create` when the live account inventory plus the Instance creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
+| P6 | The provider swallows reinstall errors: `resourceInstanceUpdate` discards the diagnostics of its reinstall call, so a failed reinstall is reported as a successful update (provider v0.1.44, `resource_instance.go`; research R1 of issue 389) | Source reading of the pinned provider. Never provoked by a live reinstall. | Documented. Guard enforced and unit-tested. | Pulumi never reinstalls: `userData`, `imageId`, `rootPassword` and `sshKeys` stay in `ignore_changes` (P4). A reinstall is done only by `scripts/contabo_reinstall.py apply` in `reinstall-run`, which requires HTTP 200 and the matching `instanceId`, writes a two-phase ledger (`intent`, then `accepted` or `failed`) and treats a network error or HTTP 5xx as outcome unknown. A node counts as verified only after its first-boot done report says `ok`. |
+
+## Network policy (S1.3, issue 384)
+
+The nodes form a WireGuard mesh `wg0` (`10.89.0.0/16`, address plan and k3s
+settings owned by S1.8). Two layers share one peer list, derived from the
+instance outputs of the same stack (`ip_configs[].v4s[].ip`), never from
+committed addresses.
+
+| Layer | Accepts inbound | From |
+| --- | --- | --- |
+| Contabo firewall (`main`) | UDP 51820 only | The public `/32` addresses of the main nodes |
+| Contabo firewall (`rehearsal`) | Nothing (no rule; a one-node cluster has no peers) | - |
+| Host `nftables` (`inet vilna_host`) | UDP 51820 | The public peer addresses |
+| Host `nftables` | TCP 6443, 2379, 2380, 10250 and UDP 8472 (VXLAN), only on `iifname "wg0"` | The peers' WireGuard addresses |
+
+Preview evidence on PR #793 (head 0cb6d50): `main` plans an in-place
+`update` of `cluster-fw` (`rules` only) to UDP 51820 from three `/32` peers
+and no `instanceIds`; `rehearsal` shows `same`, because the provider does
+not diff an empty `rules` list. The rehearsal firewall keeps Contabo's
+default rule (one active `drop` rule with no ports or protocol, and no accept). An empty list therefore
+never removes existing accept rules; remove them with a reviewed rule change
+instead.
+
+No rule accepts SSH (22), HTTP (80), HTTPS (443) or any other port. All
+k3s, etcd, kubelet and pod traffic between nodes is inside WireGuard (R63).
+The host table also accepts loopback, established and related traffic, the
+pod and service networks, `cni0`, `flannel.1`, and the ICMP and ICMPv6
+messages needed for path MTU and neighbour discovery. Its `prerouting` chain
+drops new connections to local addresses that are not listed, which closes
+NodePorts, hostPorts and ServiceLB on the host layer while the Contabo
+firewall is detached. The table never runs `flush ruleset`, has its own unit
+`vilna-host-firewall.service` (`DefaultDependencies=no`, before
+`network-pre.target`, no `ExecStop`), and the distro `nftables.service` is
+masked because its default configuration starts with `flush ruleset`.
+
+Attaching: the firewall stays detached (`firewallAttach: false` in both stack
+files). Attaching is a reviewed one-line change that sets `firewallAttach: true`.
+Preconditions: the Cloudflare Access host tunnel (S38.3) works; a port scan and
+a packet capture are planned; and the Contabo firewall has been shown to be
+stateful (replies to outbound cloudflared, apt, DNS, NTP and ICMP path MTU must
+still pass). Until then the live check is tracked in #792.
+Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
+layers; scrape through pods or add peer ports in a reviewed change.
+
+The #791 firewall rule used singular keys (`inbound`, `src_cidr`, `ipv4`) that
+the provider ignores silently, so the firewall was created without effective
+rules. The guard now accepts only the provider names (`inbounds`, `dest_ports`,
+`src_cidrs`, `ipv4s`, `ipv6s`, in either snake or camel case) and refuses the
+singular keys and any other non-provider key.
+
+Creating a new node cannot pass the firewall guard in one run: its public
+address is unknown at preview, so the rules are an unknown value and the guard
+refuses them. Use two phases. First create the instance with the firewall
+unchanged. Then update the rules in a second reviewed PR, once the address is
+known from the instance outputs.
+
+The `wg0.conf` content returned by `node_network` holds the node's WireGuard
+private key. Put the returned files only into the per-node R2 bootstrap object,
+never into the Instance `userData`, Pulumi state, preview JSON, logs or PR
+comments; anything that reaches a Pulumi input must be wrapped in
+`pulumi.Output.secret`. The result also carries systemd drop-ins that make
+`k3s` and `wg-quick@wg0` require `vilna-host-firewall.service`, so a failed
+firewall load never leaves a running node open. Change the host policy with
+`systemctl reload vilna-host-firewall`, never `restart`: the drop-ins `Require`
+the unit, so a restart would also restart k3s and wg0.
+
+Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
+Contabo VNC console of the server.
+
+| Change | Effect on live servers | Lockout risk |
+| --- | --- | --- |
+| Firewall rules replaced | In-place update of a detached firewall | None |
+| `firewallAttach` stays false | No instance is filtered | None |
+| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
+| Future `firewallAttach: true` | Everything except UDP 51820 from peers is dropped | SSH from the internet stops; needs S38.3 or VNC |
+
+S1.8 consumes the policy through
+`scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
+maps every node of the stack to `publicIpv4`, `wireguardIp` and `publicKey`
+(non-secret). The private key is read only from
+`environ["CONTABO_WG_PRIVATE_KEY_<NODE>"]` (node upper-cased, `-` as `_`) and
+appears only in the content of `/etc/wireguard/wg0.conf` (mode 0600). The result
+lists five files (`wg0.conf`, `/etc/vilna/host-firewall.nft`, the unit and the
+two `Requires=` drop-ins for `k3s.service` and `wg-quick@wg0`),
+the units to enable (`vilna-host-firewall`, `wg-quick@wg0`), the unit to mask
+(`nftables`) and the interface. A missing key, an address outside the plan, a
+duplicate address or a malformed public key raises `ValueError`.
 
 ## Wrapper-script fallback (decision, not code)
 
@@ -121,7 +218,7 @@ one of these happens:
 
 - A preview reproduces a panic or silent data loss that no pre-apply guard
   can prevent.
-- A provider bump changes P1 to P5 so that saved-plan applies are no longer
+- A provider bump changes P1 to P6 so that saved-plan applies are no longer
   safe. One example is a property that replaces or reinstalls but is not
   reported in the preview diff.
 - The import preview of an imported VPS cannot be made drift-free on the
@@ -186,8 +283,8 @@ the owner on a monthly term. No second server is ordered for either.
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
    any maintainer with write permission. A required reviewer then approves the
-   environment once, for `apply-plan`; `apply-run` follows without a second
-   approval. See "Workflow and availability".
+   environment once, for `apply-run`, after `apply-plan` and `apply-guard`
+   have finished. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
    preview still runs: `__main__.py` omits a node whose `importId` is still a
    placeholder, with a warning, so the preview shows no `create` for it.
@@ -267,18 +364,31 @@ on every `pulumi preview` and `pulumi up`.
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
 - `up` needs **one environment approval** from a required reviewer per
-  request, on `apply-plan` (owner decision 2026-12-20). `apply-run` has no
-  environment and replays only the plan that `apply-guard` digest-checked. `apply-plan`, before any secret,
-  checks the environment (at least one required reviewer, drawn only
-  from @Kravalg and @dmytrocraft) and that the PR is still open
-  at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
-  re-preview summary and digest to the PR before the second approval is
-  requested, so the approver sees what will be applied. `apply-guard`
+  request, on `apply-run` (owner decision 2026-12-20; issue 386 moved the
+  gate there from `apply-plan`). `apply-plan` has no environment: it runs
+  before the approval with the same code and credentials as the preview. It
+  checks that the PR is still open at the previewed head, then re-previews
+  and saves the plan, and posts the re-preview summary and digest to the PR
+  so the approver sees what will be applied. `apply-run` declares the
+  environment; its first step, before any secret, checks the environment (at
+  least one required reviewer, drawn only from @Kravalg and @dmytrocraft).
+  A pending approval holds the `contabo-apply` concurrency group, so a
+  pending test `up` blocks a prod `up`. `apply-guard`
   requires the previewed digest. `apply-run` re-verifies the encrypted
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
-  plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
+  plan. Its GitHub token is mapped on three credential-free steps only: the environment check, the pull request re-verify step and the artifact download step. The Cloudflare token `CLOUDFLARE_API_TOKEN` comes from the org secret `CLOUDFLARE_R2_READ_TOKEN` on the Pulumi step of `preview-run` and `apply-plan`, and from the environment secret `CLOUDFLARE_R2_ADMIN_TOKEN` only on the `up --plan` step of `apply-run`. See `docs/r2-buckets.md`.
   Apply concurrency never cancels a run in progress.
-- `apply-plan` uses the dedicated `contabo-test` and
+- A node reinstall (issue 389) adds a read-only reinstall plan to
+  `preview-run` and `apply-plan` and one more job, `reinstall-run`. The plan
+  is part of the PR comment (`DESTRUCTIVE: reinstall wipes the disk` or
+  `Reinstall: none`). `apply-guard` requires the same plan hash as the reviewed
+  preview. `reinstall-run` runs only after `apply-run` succeeded and only when
+  a node is pending. It needs a **second environment approval**, re-checks the
+  PR and the label `allow-destructive-infra-change`, and is the only job that
+  reads the bootstrap secrets (`K3S_*`, `ARGOCD_GITHUB_APP_*`,
+  `CONTABO_WG_PRIVATE_KEY_*`). A plain `up` with nothing pending keeps one
+  approval.
+- `apply-run` uses the dedicated `contabo-test` and
   `contabo-prod` GitHub Environments, never the shared `test` and `prod`
   ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
   runs on the PR's own branch (it is dispatched with `--ref`). The
@@ -287,7 +397,7 @@ on every `pulumi preview` and `pulumi up`.
   becomes reachable from a PR branch. Each dedicated environment must
   require a reviewer drawn only from @Kravalg and @dmytrocraft (owner
   decision 2026-12-20: self-review and admin bypass are not enforced, so
-  one person can post and approve an `up`); `apply-plan` fails closed otherwise.
+  one person can post and approve an `up`); `apply-run` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.
@@ -361,7 +471,7 @@ on every `pulumi preview` and `pulumi up`.
   `main`).
 - OQ-4: whether the benchmark VPS is the first `main` node (committed as
   `main-1`).
-- Firewall source: both stack files allow inbound TCP 22 and 6443 only from
-  212.90.121.155/32. The firewall is not attached to any instance.
-  Attaching it, and the final source list, is a separate reviewed change,
-  because attaching restricts inbound traffic on the shared benchmark server.
+- Firewall source: resolved by S1.3 (#384). `main` accepts only UDP 51820
+  from the main peers (derived from the instance addresses), `rehearsal` has
+  no rule, and the firewall is not attached to any instance. Attaching it is
+  tracked in #792.

@@ -1,0 +1,5 @@
+{
+  "version": "v1.34.13+k3s1",
+  "url": "https://github.com/k3s-io/k3s/releases/download/v1.34.13%2Bk3s1/k3s",
+  "sha256": "b9a7c47aab81db66d0253378ddea0d06f8a6dca4dace7a26db3f00fa2f0e3717"
+}

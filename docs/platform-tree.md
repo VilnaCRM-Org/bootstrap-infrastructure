@@ -133,6 +133,15 @@ python3 -I scripts/platform_tree.py bootstrap \
   namespace `argocd` report `status.sync.status` `Synced` and
   `status.health.status` `Healthy` (the e2e does this), and fail first boot
   otherwise. A repeat `bootstrap` does not prove a later recovery either.
+- The caller is `scripts/k3s_first_boot.py` (issue 389), embedded in the node's
+  cloud-init user data and run once per reinstall generation on the init node.
+  It installs the pinned helm and kubectl, runs `bootstrap`, then waits for
+  `root` and `argocd` as described above. Runbook:
+  [k3s node bootstrap](k3s-node-bootstrap.md).
+- Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. A
+  later system-upgrade-controller Plan reads it. Until that story records an
+  upgrade that the reinstall plan (RI016) reads, a join is refused when the pin
+  differs from the version in the newest verified done report of a peer.
 
 ## Offline check
 

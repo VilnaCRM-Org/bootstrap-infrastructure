@@ -63,6 +63,28 @@ DESTRUCTIVE_OPS = frozenset(
     }
 )
 PROTECTED_KINDS = ("Instance", "Firewall")
+# Issue 386: Cloudflare R2 resources of ``pulumi/clusters``. The first three
+# may be created or updated (with protect and retainOnDelete); the zone is
+# protected from any destructive step but stays off the allowlist until a story
+# that declares one.
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+R2_LIFECYCLE_TYPE = "cloudflare:index/r2BucketLifecycle:R2BucketLifecycle"
+R2_LOCK_TYPE = "cloudflare:index/r2BucketLock:R2BucketLock"
+CLOUDFLARE_ZONE_TYPE = "cloudflare:index/zone:Zone"
+CLOUDFLARE_ALLOWED_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
+CLOUDFLARE_PROTECTED_TYPES = frozenset(
+    {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
+)
+DELETE_TRANSITION_KEY = "deleteobjectstransition"
+# Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
+# (``buckets_for_stack``), which a unit test keeps in sync.
+R2_STACK_BUCKETS = {
+    "prod": frozenset({"backups-etcd"}),
+    "main": frozenset({"backups-etcd"}),
+    "test": frozenset({"backups-etcd-rehearsal"}),
+    "rehearsal": frozenset({"backups-etcd-rehearsal"}),
+}
+R2_JURISDICTION = "default"
 # fix-brief-5: every non-same/read preview step must carry a resource type on
 # this allowlist. Anything else (an unexpected Contabo resource type such as
 # ObjectStorage or PrivateNetwork, which this stack never declares) is
@@ -79,7 +101,23 @@ CONFIG_NAMESPACE = "contabo-clusters"
 NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
 PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
 REGION_KEY = f"{CONFIG_NAMESPACE}:region"
-FIREWALL_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
+IMAGE_KEY = f"{CONFIG_NAMESPACE}:image"
+ETCD_BUCKET_KEY = f"{CONFIG_NAMESPACE}:etcdS3Bucket"
+SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingCertSha256"
+SSH_KEYS_KEY = f"{CONFIG_NAMESPACE}:sshKeySecretIds"
+# Issue 389 (S1.8): the non-secret reinstall inputs of the stack files.
+WIREGUARD_NETWORK = ipaddress.ip_network("10.89.0.0/16")
+WIREGUARD_PUBLIC_KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
+IMAGE_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+SEALING_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+REINSTALL_ROLES = ("init", "join")
+REINSTALL_GENERATIONS = range(1, 1001)
+ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
+# Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
+# committed source list would be dead config that looks authoritative.
+ATTACH_STRINGS = ("true", "false")
+LEGACY_SOURCE_KEY = f"{CONFIG_NAMESPACE}:firewallSourceIpv4"
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 MAX_NODES = 4
 STACK_NODE_LIMITS = {"main": 3, "rehearsal": 1}
@@ -102,6 +140,16 @@ INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})
 STACK_FILE = re.compile(r"Pulumi\.([a-z][a-z0-9-]*)\.yaml")
 NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 IMPORT_ID = re.compile(r"\d{1,20}")
+NODE_KEYS = frozenset(
+    {
+        "name",
+        "importId",
+        "displayName",
+        "wireguardIp",
+        "wireguardPublicKey",
+        "reinstall",
+    }
+)
 OPEN_NETWORKS = frozenset(
     {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
 )
@@ -110,9 +158,27 @@ ADDRESS_FAMILIES = {"ipv4": 4, "ipv6": 6}
 # and camelCase nested names (``srcCidr``); accept both spellings. The 0.1.44
 # schema declares ``rules``, ``inbound`` and ``src_cidr`` as block lists, so a
 # rule source may arrive as an object or as a list of blocks (``srcCidrs``).
-FAMILY_KEYS = {"ipv4": ("ipv4", "ipv4s"), "ipv6": ("ipv6", "ipv6s")}
-INBOUND_KEYS = ("inbound", "inbounds")
-SOURCE_KEYS = ("src_cidr", "srcCidr", "srcCidrs")
+# Provider schema names, pinned to the generated SDK (``pulumi_contabo``
+# ``_inputs.py``, ``FirewallRuleArgsDict`` -> ``inbounds``,
+# ``FirewallRuleInboundArgsDict`` -> ``dest_ports``, ``src_cidrs``, ``protocol``,
+# ``action``, ``status``, ``FirewallRuleInboundSrcCidrArgsDict`` -> ``ipv4s``,
+# ``ipv6s``); the wire form is camelCase. The singular spellings below are NOT
+# provider names: the Terraform bridge drops them silently, so a rule written
+# with them is no rule at all (the #791 firewall was created that way).
+FAMILY_KEYS = {"ipv4": ("ipv4s",), "ipv6": ("ipv6s",)}
+INBOUND_KEYS = ("inbounds",)
+SOURCE_KEYS = ("src_cidrs", "srcCidrs")
+PORT_KEYS = ("dest_ports", "destPorts")
+LEGACY_KEYS = frozenset({"inbound", "src_cidr", "srcCidr", "ipv4", "ipv6"})
+# Keys the guard understands; any other key is refused (fail closed), so a
+# provider-side spelling it does not read can never carry an unchecked source.
+RULES_BLOCK_KEYS = frozenset(INBOUND_KEYS)
+RULE_KEYS = frozenset({"protocol", "action", "status", *PORT_KEYS, *SOURCE_KEYS})
+SOURCE_BLOCK_KEYS = frozenset(key for keys in FAMILY_KEYS.values() for key in keys)
+# S1.3 port set (mirrors ``pulumi/clusters/cluster_network.py``; a unit test
+# keeps them equal). The provider layer accepts only the WireGuard port; the k3s
+# ports are reachable only inside wg0 through the host layer.
+ALLOWED_PORTS = {"udp": frozenset({"51820"})}
 
 
 class GuardInputError(ValueError):
@@ -352,7 +418,9 @@ def is_allowlisted_type(type_token: object) -> bool:
     if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
         return True
     return isinstance(type_token, str) and (
-        type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
+        type_token in CLOUDFLARE_ALLOWED_TYPES
+        or type_token == PULUMI_STACK_TYPE
+        or type_token.startswith(PULUMI_PROVIDER_PREFIX)
     )
 
 
@@ -416,6 +484,11 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     document = _require_mapping(value, "the firewall input must be a JSON object")
     steps = document.get("steps")
     if steps is None:
+        if "rules" not in document:
+            raise GuardInputError(
+                "the firewall input has neither steps nor rules; it is not a "
+                "preview or a firewall spec"
+            )
         return [document]
     if not isinstance(steps, list):
         raise GuardInputError("preview steps must be a list")
@@ -432,21 +505,57 @@ def extract_firewalls(value: object) -> list[Mapping[str, Any]]:
     return firewalls
 
 
-def _inbound_rules(firewall: Mapping[str, Any]) -> list[Any]:
-    """Return every inbound rule of a firewall spec in either rules shape."""
+def _key_findings(
+    label: str, block: Mapping[str, Any], allowed: frozenset[str]
+) -> list[str]:
+    """Refuse keys outside the provider schema; legacy names are ignored silently."""
+    findings: list[str] = []
+    legacy = sorted(str(key) for key in set(block) & LEGACY_KEYS)
+    if legacy:
+        findings.append(
+            f"{label} uses {legacy}, which the provider ignores silently; the rule "
+            "would be dropped. Use inbounds, src_cidrs, ipv4s and ipv6s"
+        )
+    unknown = sorted(str(key) for key in set(block) - allowed - LEGACY_KEYS)
+    if unknown:
+        findings.append(f"{label} has unknown keys {unknown}")
+    return findings
+
+
+def _inbound_rules(firewall: Mapping[str, Any]) -> tuple[list[Any], list[str]]:
+    """Return every inbound rule of a firewall spec and the shape findings.
+
+    Fails closed: a ``rules`` or ``inbound`` value that is not a list (for
+    example the preview's unknown-value string sentinel) is a finding, never
+    silently skipped.
+    """
     rules: list[Any] = []
-    blocks = [
-        block for block in _as_list(firewall.get("rules")) if isinstance(block, Mapping)
-    ]
+    findings: list[str] = []
+    blocks = firewall.get("rules")
+    if blocks is None:
+        return rules, findings
+    if not isinstance(blocks, list):
+        return rules, ["firewall rules are not a list; the rules cannot be verified"]
     for block in blocks:
+        if not isinstance(block, Mapping):
+            findings.append("a firewall rules block is not an object")
+            continue
+        findings.extend(
+            _key_findings("a firewall rules block", block, RULES_BLOCK_KEYS)
+        )
         for key in INBOUND_KEYS:
-            if block.get(key) is not None:
-                rules.extend(_as_list(block[key]))
-    return rules
+            value = block.get(key)
+            if value is None:
+                continue
+            if isinstance(value, list):
+                rules.extend(value)
+            else:
+                findings.append(f"firewall {key} is not a list; it cannot be verified")
+    return rules, findings
 
 
 def _check_network(label: str, family: str, value: object) -> list[str]:
-    """Validate one CIDR or IP of an inbound rule source; no override exists."""
+    """Validate one source of an inbound rule: a single IPv4 host, never open."""
     if not isinstance(value, str) or not value.strip():
         return [f"{label} has an empty {family} source"]
     try:
@@ -457,44 +566,83 @@ def _check_network(label: str, family: str, value: object) -> list[str]:
         return [f"{label} lists {value!r} under {family}"]
     if network in OPEN_NETWORKS:
         return [f"{label} opens {value!r} to the internet; no override is allowed"]
+    if network.version != 4 or network.prefixlen != network.max_prefixlen:
+        return [f"{label} source {value!r} is not a single IPv4 /32 host"]
     return []
 
 
 def _source_entries(src: object) -> list[tuple[str, object]] | None:
     """Flatten ``src_cidr`` blocks into (family, value) pairs; None if malformed."""
+    if not isinstance(src, list):
+        return None
     entries: list[tuple[str, object]] = []
-    for block in _as_list(src):
+    for block in src:
         if not isinstance(block, Mapping):
             return None
         for family, keys in FAMILY_KEYS.items():
             for key in keys:
                 values = block.get(key)
-                if values is not None:
-                    entries.extend((family, value) for value in _as_list(values))
+                if values is None:
+                    continue
+                if not isinstance(values, list):
+                    return None
+                entries.extend((family, value) for value in values)
     return entries
 
 
-def _rule_source(rule: Mapping[str, Any]) -> object:
-    """Return the ``src_cidr`` block of a rule in either spelling, or None."""
-    for key in SOURCE_KEYS:
+def _first_value(rule: Mapping[str, Any], keys: Sequence[str]) -> object:
+    """Return the first non-null value of a rule under the given spellings."""
+    for key in keys:
         if rule.get(key) is not None:
             return rule[key]
     return None
 
 
+def _check_ports(label: str, protocol: object, ports: object) -> list[str]:
+    """Refuse a protocol or port outside the S1.3 peer set; no port means all."""
+    if not isinstance(protocol, str) or protocol.lower() not in ALLOWED_PORTS:
+        return [f"{label} protocol {protocol!r} is not allowed; only udp is"]
+    if not isinstance(ports, list) or not ports:
+        return [f"{label} has no dest_ports list; Contabo would open every port"]
+    allowed = ALLOWED_PORTS[protocol.lower()]
+    findings: list[str] = []
+    for port in ports:
+        valid = isinstance(port, (str, int)) and not isinstance(port, bool)
+        if not valid or str(port) not in allowed:
+            findings.append(
+                f"{label} accepts {protocol} port {port!r} outside the peer set "
+                f"{sorted(allowed)}"
+            )
+    return findings
+
+
 def check_inbound_rule(label: str, rule: object) -> list[str]:
-    """Require at least one valid source network on an inbound rule."""
+    """Require single-host sources, a known protocol and only peer-set ports."""
     if not isinstance(rule, Mapping):
         return [f"{label} is not an object"]
-    src = _rule_source(cast("Mapping[str, Any]", rule))
+    typed = cast("Mapping[str, Any]", rule)
+    findings = _check_ports(
+        label, typed.get("protocol"), _first_value(typed, PORT_KEYS)
+    )
+    findings.extend(_key_findings(label, typed, RULE_KEYS))
+    src = _first_value(typed, SOURCE_KEYS)
+    if isinstance(src, list):
+        for block in src:
+            if isinstance(block, Mapping):
+                findings.extend(_key_findings(label, block, SOURCE_BLOCK_KEYS))
     if src is None:
-        return [f"{label} has no src_cidr; the provider is reported to panic on it"]
+        return [
+            *findings,
+            f"{label} has no src_cidr; the provider is reported to panic on it",
+        ]
     entries = _source_entries(src)
     if entries is None:
-        return [f"{label} has a malformed src_cidr"]
+        return [*findings, f"{label} has a malformed src_cidr"]
     if not entries:
-        return [f"{label} has an empty src_cidr; the provider is reported to panic"]
-    findings: list[str] = []
+        return [
+            *findings,
+            f"{label} has an empty src_cidr; the provider is reported to panic",
+        ]
     for family, value in entries:
         findings.extend(_check_network(label, family, value))
     return findings
@@ -504,9 +652,37 @@ def check_firewall(document: object) -> GuardResult:
     """Validate every inbound rule of every firewall in the input."""
     findings: list[str] = []
     for firewall_index, firewall in enumerate(extract_firewalls(document)):
-        for rule_index, rule in enumerate(_inbound_rules(firewall)):
+        rules, shape_findings = _inbound_rules(firewall)
+        findings.extend(shape_findings)
+        for rule_index, rule in enumerate(rules):
             label = f"firewall {firewall_index} inbound rule {rule_index}"
             findings.extend(check_inbound_rule(label, rule))
+    return GuardResult("firewall", tuple(findings))
+
+
+def check_stack_firewall(config: StackConfig) -> GuardResult:
+    """Check the committed firewall settings of one stack file.
+
+    ``firewallAttach``, when present, must be a boolean or the exact strings
+    ``"true"`` or ``"false"`` (Pulumi stores config values as strings and
+    ``pulumi.Config.get_bool`` parses only those two); anything else, such as
+    ``"False"`` or ``"yes"``, is refused. The retired
+    ``firewallSourceIpv4`` key must be gone.
+    """
+    findings: list[str] = []
+    if config.legacy_source_key:
+        findings.append(
+            f"Pulumi.{config.stack}.yaml still sets {LEGACY_SOURCE_KEY}; peers "
+            "come from the instance outputs, remove the key"
+        )
+    attach = config.firewall_attach
+    if attach is not None and not (
+        isinstance(attach, bool) or attach in ATTACH_STRINGS
+    ):
+        findings.append(
+            f"Pulumi.{config.stack}.yaml {ATTACH_KEY} must be a boolean, "
+            f"not {config.firewall_attach!r}"
+        )
     return GuardResult("firewall", tuple(findings))
 
 
@@ -584,6 +760,11 @@ class StackNode:
     name: str
     import_id: str | None = None
     display_name: str | None = None
+    wireguard_ip: str | None = None
+    wireguard_public_key: str | None = None
+    reinstall_generation: int | None = None
+    reinstall_role: str | None = None
+    previous_member_removed: int | None = None
 
     @property
     def import_unset(self) -> bool:
@@ -604,7 +785,12 @@ class StackConfig:
     nodes: tuple[StackNode, ...]
     product_id: str
     region: str
-    source_ipv4: tuple[str, ...]
+    firewall_attach: object = None
+    legacy_source_key: bool = False
+    image: str | None = None
+    etcd_s3_bucket: str | None = None
+    sealing_key_fingerprint: str | None = None
+    ssh_key_secret_ids: tuple[int, ...] = ()
 
 
 def stack_name(path: Path) -> str:
@@ -654,10 +840,97 @@ def _import_id(node: Mapping[str, Any], label: str) -> str | None:
     return value
 
 
+def _wireguard_ip(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard address inside 10.89.0.0/16; None if absent."""
+    value = node.get("wireguardIp")
+    if value is None:
+        return None
+    try:
+        address = ipaddress.IPv4Address(value) if isinstance(value, str) else None
+    except ValueError:
+        address = None
+    if address is None or address not in WIREGUARD_NETWORK:
+        raise GuardInputError(
+            f"{label} wireguardIp must be an IPv4 address inside {WIREGUARD_NETWORK}"
+        )
+    return str(address)
+
+
+def _wireguard_public_key(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard public key or its placeholder; None if absent."""
+    value = node.get("wireguardPublicKey")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or WIREGUARD_PUBLIC_KEY.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} wireguardPublicKey must be a 44-character base64 key or a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_removed(entry: Mapping[str, Any], label: str) -> int | None:
+    """Return the optional ``previousMemberRemoved`` integer (at least 1)."""
+    if "previousMemberRemoved" not in entry:
+        return None
+    removed = entry["previousMemberRemoved"]
+    if not isinstance(removed, int) or isinstance(removed, bool) or removed < 1:
+        raise GuardInputError(
+            f"{label} reinstall previousMemberRemoved must be an integer of at "
+            "least 1 equal to the reinstall generation"
+        )
+    return removed
+
+
+def _parse_reinstall(
+    value: object, label: str
+) -> tuple[int | None, str | None, int | None]:
+    """Validate a node's optional ``reinstall`` trigger.
+
+    Returns the generation, the role and the reviewed ``previousMemberRemoved``
+    acknowledgement (an optional integer that must equal the generation to count;
+    valid only inside ``reinstall``).
+    """
+    if value is None:
+        return None, None, None
+    entry = _require_mapping(value, f"{label} reinstall must be a mapping")
+    if (
+        not {"generation", "role"}
+        <= set(entry)
+        <= {
+            "generation",
+            "role",
+            "previousMemberRemoved",
+        }
+    ):
+        raise GuardInputError(
+            f"{label} reinstall needs exactly generation and role, plus the optional "
+            "previousMemberRemoved"
+        )
+    generation = entry["generation"]
+    if (
+        not isinstance(generation, int)
+        or isinstance(generation, bool)
+        or generation not in REINSTALL_GENERATIONS
+    ):
+        raise GuardInputError(
+            f"{label} reinstall generation must be an integer from "
+            f"{REINSTALL_GENERATIONS.start} to {REINSTALL_GENERATIONS.stop - 1}"
+        )
+    role = entry["role"]
+    if role not in REINSTALL_ROLES:
+        raise GuardInputError(
+            f"{label} reinstall role must be one of {list(REINSTALL_ROLES)}"
+        )
+    return generation, str(role), _parse_removed(entry, label)
+
+
 def _parse_node(value: object, label: str) -> StackNode:
     """Validate one entry of the ``nodes`` list."""
     node = _require_mapping(value, f"{label} must be a mapping")
-    unknown = sorted(set(node) - {"name", "importId", "displayName"})
+    unknown = sorted(set(node) - NODE_KEYS)
     if unknown:
         raise GuardInputError(f"{label} has unsupported keys {unknown}")
     name = node.get("name")
@@ -666,7 +939,17 @@ def _parse_node(value: object, label: str) -> StackNode:
     display = node.get("displayName")
     if display is not None and (not isinstance(display, str) or not display.strip()):
         raise GuardInputError(f"{label} displayName must be a non-empty string")
-    return StackNode(name, _import_id(node, label), display)
+    generation, role, removed = _parse_reinstall(node.get("reinstall"), label)
+    return StackNode(
+        name,
+        _import_id(node, label),
+        display,
+        _wireguard_ip(node, label),
+        _wireguard_public_key(node, label),
+        generation,
+        role,
+        removed,
+    )
 
 
 def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
@@ -682,11 +965,36 @@ def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
     return nodes
 
 
-def _parse_ipv4(value: object, label: str) -> tuple[str, ...]:
-    """Return the firewall source list; its content is the firewall check's job."""
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise GuardInputError(f"{label} needs a {FIREWALL_KEY} list of strings")
-    return tuple(str(item) for item in value)
+def _optional_pattern(
+    config: Mapping[str, Any], key: str, pattern: re.Pattern[str], label: str
+) -> str | None:
+    """Return an optional string config value matching a pattern or placeholder."""
+    value = config.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or pattern.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} {key} must match {pattern.pattern} or be a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_ssh_key_ids(value: object, label: str) -> tuple[int, ...]:
+    """Return the optional Contabo secret ids (integers) of the rescue keys."""
+    if value is None:
+        return ()
+    items = value if isinstance(value, list) else None
+    ids = tuple(
+        item
+        for item in items or ()
+        if isinstance(item, int) and not isinstance(item, bool) and item > 0
+    )
+    if items is None or len(ids) != len(items):
+        raise GuardInputError(f"{label} {SSH_KEYS_KEY} must be a list of integers")
+    return ids
 
 
 def parse_stack_config(text: str, stack: str) -> StackConfig:
@@ -703,19 +1011,20 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         nodes=_parse_nodes(config.get(NODES_KEY), label),
         product_id=_config_string(config, PRODUCT_KEY, label),
         region=_config_string(config, REGION_KEY, label),
-        source_ipv4=_parse_ipv4(config.get(FIREWALL_KEY), label),
+        image=_optional_pattern(config, IMAGE_KEY, IMAGE_NAME, label),
+        etcd_s3_bucket=_optional_pattern(config, ETCD_BUCKET_KEY, BUCKET_NAME, label),
+        sealing_key_fingerprint=_optional_pattern(
+            config, SEALING_KEY, SEALING_FINGERPRINT, label
+        ),
+        ssh_key_secret_ids=_parse_ssh_key_ids(config.get(SSH_KEYS_KEY), label),
+        firewall_attach=config.get(ATTACH_KEY),
+        legacy_source_key=LEGACY_SOURCE_KEY in config,
     )
 
 
 def load_stack_config(path: Path) -> StackConfig:
     """Read and parse one committed ``Pulumi.<stack>.yaml`` file."""
     return parse_stack_config(_read_text(path), stack_name(path))
-
-
-def firewall_spec(config: StackConfig) -> dict[str, Any]:
-    """Return the firewall rules a stack declares, in the block-list shape."""
-    source = [{"ipv4": list(config.source_ipv4)}]
-    return {"rules": [{"inbound": [{"src_cidr": source}]}]}
 
 
 # -------------------------------------------------------------------- node cap
@@ -759,6 +1068,45 @@ def _duplicate_import_findings(configs: Sequence[StackConfig]) -> list[str]:
     return findings
 
 
+def _duplicate_wireguard_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard address given to two nodes across both stacks."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            if node.wireguard_ip is None:
+                continue
+            if node.wireguard_ip.endswith((".0", ".255")):
+                findings.append(
+                    f"{config.stack}/{node.name} wireguardIp {node.wireguard_ip} "
+                    "looks like a network or broadcast address"
+                )
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(node.wireguard_ip, owner)
+            if first != owner:
+                findings.append(
+                    f"{owner} uses wireguardIp {node.wireguard_ip} already "
+                    f"used by {first}"
+                )
+    return findings
+
+
+def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard public key on two nodes; placeholders are exempt."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            key = node.wireguard_public_key
+            if key is None or is_placeholder(key):
+                continue
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(key, owner)
+            if first != owner:
+                findings.append(f"{owner} reuses the wireguardPublicKey of {first}")
+    return findings
+
+
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
     """Cap the declared servers across every committed stack file."""
     findings = _stack_set_findings(configs)
@@ -769,6 +1117,8 @@ def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
             "NVMe servers are approved in total"
         )
     findings.extend(_duplicate_import_findings(configs))
+    findings.extend(_duplicate_wireguard_findings(configs))
+    findings.extend(_duplicate_public_key_findings(configs))
     return GuardResult("nodes", tuple(findings))
 
 
@@ -917,6 +1267,99 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
     return findings
 
 
+def cloudflare_type(step: Mapping[str, Any]) -> str | None:
+    """Return the protected Cloudflare type token of a step, if it has one."""
+    type_token = step_state(step).get("type")
+    if isinstance(type_token, str) and type_token in CLOUDFLARE_PROTECTED_TYPES:
+        return type_token
+    return None
+
+
+def _is_set_transition(key: object, item: object) -> bool:
+    """Return True for a delete-objects transition that carries a condition.
+
+    A bridge echo such as ``{}`` or ``{"condition": null}`` is not a rule.
+    """
+    return (
+        _normalized_key(key) == DELETE_TRANSITION_KEY
+        and isinstance(item, Mapping)
+        and item.get("condition") is not None
+    )
+
+
+def _has_delete_transition(value: object) -> bool:
+    """Return True when the step inputs carry a delete-objects transition.
+
+    Only ``inputs`` are scanned, never provider ``outputs``.
+    """
+    if isinstance(value, Mapping):
+        return any(
+            _is_set_transition(key, item) or _has_delete_transition(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_has_delete_transition(item) for item in value)
+    return False
+
+
+def _r2_layout_findings(
+    step: Mapping[str, Any], type_token: str, urn: str
+) -> list[str]:
+    """Require the stack's own bucket name and the default jurisdiction."""
+    if type_token not in CLOUDFLARE_ALLOWED_TYPES:
+        return []
+    match = re.match(r"urn:pulumi:([^:]*)::", urn)
+    stack = match.group(1) if match else ""
+    allowed = R2_STACK_BUCKETS.get(stack)
+    if allowed is None:
+        return [f"{urn} is an R2 resource of unknown stack {stack!r}"]
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    name_key = "name" if type_token == R2_BUCKET_TYPE else "bucketName"
+    findings = []
+    if values.get(name_key) not in allowed:
+        findings.append(
+            f"{urn} {name_key} is {values.get(name_key)!r}; stack {stack} may "
+            f"only manage {sorted(allowed)}"
+        )
+    if values.get("jurisdiction") != R2_JURISDICTION:
+        findings.append(
+            f"{urn} jurisdiction is {values.get('jurisdiction')!r}; it must be "
+            f"{R2_JURISDICTION!r}"
+        )
+    return findings
+
+
+def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
+    """Return the findings for one R2 bucket, lifecycle, lock or zone step."""
+    urn = step_urn(step)
+    op = step.get("op")
+    if op in DESTRUCTIVE_OPS:
+        return [
+            f"{urn} plans {op}; deleting, replacing or forgetting a Cloudflare "
+            f"resource of type {type_token} is refused"
+        ]
+    if op == "read":
+        return []
+    findings = _option_findings(step, "Cloudflare", urn)
+    if op not in ("create", "update", "import"):
+        return findings
+    if type_token == R2_LOCK_TYPE and op in ("create", "import"):
+        findings.append(
+            f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
+        )
+    findings.extend(_r2_layout_findings(step, type_token, urn))
+    if type_token == R2_LOCK_TYPE and op == "update":
+        findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
+    inputs = step_state(step).get("inputs")
+    if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(inputs):
+        findings.append(
+            f"{urn} {op} sets a delete-objects transition; lifecycle rules may "
+            "only abort multipart uploads"
+        )
+    return findings
+
+
 def check_preview(document: object) -> GuardResult:
     """Validate every preview step against the resource-type allowlist and the
     protected-type rules for Contabo instances and firewalls (fix-brief-5).
@@ -935,6 +1378,9 @@ def check_preview(document: object) -> GuardResult:
         kind = protected_kind(step)
         if kind is not None:
             findings.extend(_protected_step_findings(step, kind))
+        cloudflare = cloudflare_type(step)
+        if cloudflare is not None:
+            findings.extend(_cloudflare_step_findings(step, cloudflare))
     return GuardResult("preview", tuple(findings))
 
 
@@ -983,6 +1429,72 @@ def check_creates(document: object, config: StackConfig) -> GuardResult:
     return GuardResult("creates", tuple(findings))
 
 
+INSTANCE_IDS_KEYS = ("instanceIds", "instance_ids")
+
+
+def _accept_rules(outputs: object) -> list[Any]:
+    """Return the ``accept`` inbound rules of a firewall's old output rules."""
+    rules = outputs.get("rules") if isinstance(outputs, Mapping) else None
+    found: list[Any] = []
+    for block in _mappings(rules):
+        for key in ("inbounds", "inbound"):
+            found.extend(
+                rule
+                for rule in _mappings(block.get(key))
+                if str(rule.get("action", "")).lower() == "accept"
+            )
+    return found
+
+
+def _mappings(value: object) -> list[Mapping[str, Any]]:
+    """Return the mapping items of a list; anything else yields nothing."""
+    items = value if isinstance(value, list) else []
+    return [
+        cast("Mapping[str, Any]", item) for item in items if isinstance(item, Mapping)
+    ]
+
+
+def _firewall_step_findings(step: Mapping[str, Any], attach: bool) -> list[str]:
+    """Check one non-delete Firewall step: attachment and dropped accept rules."""
+    state = step_state(step)
+    inputs = state.get("inputs")
+    inputs = inputs if isinstance(inputs, Mapping) else {}
+    urn = step.get("urn", "firewall")
+    findings: list[str] = []
+    if not attach and any(
+        inputs.get(key) not in (None, []) for key in INSTANCE_IDS_KEYS
+    ):
+        findings.append(
+            f"{urn} attaches instances but firewallAttach is not true in the "
+            "committed stack config; attaching is a reviewed config change"
+        )
+    old = step.get("oldState")
+    old_outputs = old.get("outputs") if isinstance(old, Mapping) else None
+    if inputs.get("rules") in (None, []) and _accept_rules(old_outputs):
+        findings.append(
+            f"{urn} sets no rules but the live firewall has an accept rule; the "
+            "provider does not diff an empty list, so the old rule would stay "
+            "live. Remove accept rules with an explicit reviewed rule change"
+        )
+    return findings
+
+
+def check_firewall_steps(document: object, config: StackConfig) -> GuardResult:
+    """Refuse an unreviewed attachment and an accept rule that cannot be removed.
+
+    Attaching (``instanceIds``) needs ``firewallAttach`` true (boolean or the
+    string ``"true"``) in the committed stack config. Empty or absent rules
+    cannot remove a live ``accept`` rule, because the provider does not diff an
+    empty list; Contabo's default ``drop`` rule is not an accept rule.
+    """
+    attach = config.firewall_attach is True or config.firewall_attach == "true"
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if protected_kind(step) == "Firewall" and step.get("op") != "delete":
+            findings.extend(_firewall_step_findings(step, attach))
+    return GuardResult("firewall-steps", tuple(findings))
+
+
 # --------------------------------------------------------------------------- CLI
 
 
@@ -1013,7 +1525,9 @@ def _build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--record", type=Path, required=True)
     sign.add_argument("--reviewed-by", required=True)
     sign.add_argument("--reviewed-on", required=True)
-    firewall = commands.add_parser("firewall", help="check firewall source CIDRs")
+    firewall = commands.add_parser(
+        "firewall", help="check firewall rules or committed firewall config"
+    )
     source = firewall.add_mutually_exclusive_group(required=True)
     source.add_argument("--input", type=Path)
     source.add_argument("--stack-config", type=Path)
@@ -1050,10 +1564,8 @@ def _run_sign(args: argparse.Namespace) -> list[GuardResult]:
 def _run_firewall(args: argparse.Namespace) -> list[GuardResult]:
     """Check the firewall of a preview or of a committed stack file."""
     if args.stack_config is not None:
-        document: object = firewall_spec(load_stack_config(args.stack_config))
-    else:
-        document = read_json(args.input)
-    return [check_firewall(document)]
+        return [check_stack_firewall(load_stack_config(args.stack_config))]
+    return [check_firewall(read_json(args.input))]
 
 
 def _run_product(args: argparse.Namespace) -> list[GuardResult]:
@@ -1067,7 +1579,11 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
     """Check a preview against the protected-type rules and the create cap."""
     document = read_json(args.input)
     config = load_stack_config(args.stack_config)
-    return [check_preview(document), check_creates(document, config)]
+    return [
+        check_preview(document),
+        check_creates(document, config),
+        check_firewall_steps(document, config),
+    ]
 
 
 def _run_nodes(args: argparse.Namespace) -> list[GuardResult]:

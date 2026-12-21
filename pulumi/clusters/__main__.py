@@ -10,20 +10,39 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   A node whose ``importId`` is still a ``REPLACE_WITH_...`` placeholder is
   omitted with a warning so a preview still runs and shows no create for it;
   the guard ``unset-import`` refuses ``up`` until it is set.
-* one firewall whose inbound rule has a non-empty source CIDR list (the
-  provider is reported to panic on an empty one). It is not attached to any
-  instance; attaching it is a separate reviewed change.
+* one firewall (issue 384, S1.3) whose only inbound rule accepts UDP 51820
+  (WireGuard) from the public /32 addresses of the stack's own instances,
+  read from the instance outputs by ``cluster_network``; a one-node stack has
+  no rule. It is attached to the instances only when the committed boolean
+  ``firewallAttach`` is true (default false); attaching is a reviewed change
+  made after the admin path through Cloudflare Access works.
+
+* the R2 buckets of the stack (issue 386, S1.5; layout in ``_r2_layout.py``),
+  each with a lifecycle that only aborts stale multipart uploads (a follow-up
+  story adds the other buckets and their locks). Every R2 resource is protected and
+  retained on delete. The Cloudflare provider is declared explicitly without
+  ``api_token``: the Terraform provider reads ``CLOUDFLARE_API_TOKEN`` from the
+  environment, so the token never enters Pulumi state.
 
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
-exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Tests never
-import this module.
+exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
+this module against fake SDK modules (no provider, no network).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+import cluster_network
+import pulumi_cloudflare as cloudflare
 import pulumi_contabo as contabo
+from _r2_layout import (
+    JURISDICTION,
+    LOCATION,
+    BucketSpec,
+    buckets_for_stack,
+    lifecycle_rules,
+)
 
 import pulumi
 
@@ -32,8 +51,6 @@ REINSTALL_PROPERTIES = ["userData", "imageId", "rootPassword", "sshKeys"]
 # The provider never reads region back, so an imported server would always
 # show a region diff. A live server cannot move region; ignore it after create.
 IGNORED_PROPERTIES = [*REINSTALL_PROPERTIES, "region"]
-# SSH and the k3s API server; other cluster ports follow with the k3s work.
-CLUSTER_TCP_PORTS = ["22", "6443"]
 
 config = pulumi.Config()
 
@@ -66,29 +83,68 @@ def _instance(node: dict[str, Any], product_id: str, region: str) -> contabo.Ins
     )
 
 
-def _firewall(source_ipv4: list[str]) -> contabo.Firewall:
-    """Declare the cluster firewall in the 0.1.44 block-list rule shape."""
-    if not source_ipv4:
-        raise ValueError("firewallSourceIpv4 must not be empty; no implicit allow-all")
-    return contabo.Firewall(
+def _firewall(instances: list[contabo.Instance]) -> pulumi.Output[Any]:
+    """Declare the cluster firewall in the 0.1.44 block-list rule shape.
+
+    The rules are an ``Output`` derived from the instance addresses, passed
+    straight to the resource (never created inside ``apply``, which would hide
+    the firewall from a preview). While an address is unknown the preview shows
+    an unknown value, which the pre-apply guard refuses. ``instance_ids`` stays
+    unset (detached) unless ``firewallAttach`` is true. Returns the peers.
+    """
+    peers = pulumi.Output.all(*[item.ip_configs for item in instances]).apply(
+        cluster_network.peer_ipv4
+    )
+    attach = config.get_bool("firewallAttach") is True
+    instance_ids = (
+        pulumi.Output.all(*[item.id for item in instances]).apply(
+            cluster_network.firewall_instance_ids
+        )
+        if attach
+        else None
+    )
+    contabo.Firewall(
         "cluster-fw",
         name=f"{pulumi.get_stack()}-cluster",
         status="active",
-        rules=[
-            {
-                "inbound": [
-                    {
-                        "protocol": "tcp",
-                        "dest_ports": list(CLUSTER_TCP_PORTS),
-                        "src_cidr": [{"ipv4": list(source_ipv4)}],
-                        "action": "accept",
-                        "status": "active",
-                    }
-                ]
-            }
-        ],
+        rules=peers.apply(cluster_network.firewall_rules),
+        instance_ids=instance_ids,
         opts=pulumi.ResourceOptions(protect=True, retain_on_delete=True),
     )
+    return peers
+
+
+def _r2_buckets(
+    account_id: str, specs: tuple[BucketSpec, ...], provider: cloudflare.Provider
+) -> list[str]:
+    """Declare each bucket and its lifecycle; return the names."""
+    for spec in specs:
+        options = pulumi.ResourceOptions(
+            provider=provider, protect=True, retain_on_delete=True
+        )
+        bucket = cloudflare.R2Bucket(
+            f"r2-{spec.name}",
+            account_id=account_id,
+            name=spec.name,
+            jurisdiction=JURISDICTION,
+            location=LOCATION,
+            opts=options,
+        )
+        dependent = pulumi.ResourceOptions(
+            provider=provider,
+            protect=True,
+            retain_on_delete=True,
+            depends_on=[bucket],
+        )
+        cloudflare.R2BucketLifecycle(
+            f"r2-lifecycle-{spec.name}",
+            account_id=account_id,
+            bucket_name=spec.name,
+            jurisdiction=JURISDICTION,
+            rules=lifecycle_rules(),
+            opts=dependent,
+        )
+    return [spec.name for spec in specs]
 
 
 def main() -> None:
@@ -106,8 +162,16 @@ def main() -> None:
             )
             continue
         instances.append(_instance(node, product_id, region))
-    _firewall([str(item) for item in config.require_object("firewallSourceIpv4")])
+    peers = _firewall(instances)
     pulumi.export("instanceIds", [instance.id for instance in instances])
+    pulumi.export("peerIpv4", peers)
+    # Resolve the layout first: an unknown stack declares no R2 resource.
+    specs = buckets_for_stack(pulumi.get_stack())
+    provider = cloudflare.Provider("cloudflare")
+    pulumi.export(
+        "r2Buckets",
+        _r2_buckets(config.require("cloudflareAccountId"), specs, provider),
+    )
 
 
 main()

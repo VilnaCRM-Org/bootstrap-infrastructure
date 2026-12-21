@@ -340,7 +340,7 @@ def _stack_text(nodes: list[dict[str, Any]], product: str = "V91") -> str:
             "config": {
                 "contabo-clusters:region": "EU",
                 "contabo-clusters:productId": product,
-                "contabo-clusters:firewallSourceIpv4": ["192.0.2.10/32"],
+                "contabo-clusters:firewallAttach": False,
                 "contabo-clusters:nodes": nodes,
             }
         }
@@ -403,7 +403,17 @@ GOOD_PREVIEW = {
                 "protect": True,
                 "retainOnDelete": True,
                 "inputs": {
-                    "rules": [{"inbound": [{"src_cidr": [{"ipv4": ["192.0.2.1"]}]}]}]
+                    "rules": [
+                        {
+                            "inbounds": [
+                                {
+                                    "protocol": "udp",
+                                    "dest_ports": ["51820"],
+                                    "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
+                                }
+                            ]
+                        }
+                    ]
                 },
             },
         },
@@ -431,6 +441,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
         "product",
@@ -913,6 +924,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
         "firewall",
         "preview",
         "creates",
+        "firewall-steps",
         "unset-import",
         "unset-product",
     ]
@@ -1087,6 +1099,37 @@ def test_summarize_redacts_secret_values_and_handles_missing_results() -> None:
     assert "[redacted]" in text
     assert "Guard results: not available." in text
     assert "Guard results: none." in stack.summarize({"steps": []}, [], HEADER)
+
+
+def test_cloudflare_api_token_is_scrubbed_from_preview_and_summary(
+    tmp_path: Path,
+) -> None:
+    """D1b: the Cloudflare token value never survives redact-preview or summarize."""
+    assert "CLOUDFLARE_API_TOKEN" in stack.PREVIEW_SCRUB_ENV
+    value = "fake-cloudflare-token"
+    raw = {
+        "steps": [
+            {
+                "op": "update",
+                "urn": (
+                    "urn:pulumi:rehearsal::p::cloudflare:index/r2Bucket:R2Bucket::"
+                    f"{value}"
+                ),
+                "newState": {"inputs": {"note": value}},
+            }
+        ]
+    }
+    source = _write(tmp_path / "preview.raw.json", raw)
+    output = tmp_path / "preview.redacted.json"
+    argv = ["redact-preview", "--input", str(source), "--output", str(output)]
+    assert stack.main(argv, environ={"CLOUDFLARE_API_TOKEN": value}) == stack.EXIT_OK
+    written = output.read_text(encoding="utf-8")
+    assert value not in written
+    assert "[redacted]" in written
+    header = {**HEADER, "backend": f"backend {value}"}
+    text = stack.summarize(raw, [], header, [value])
+    assert value not in text
+    assert stack.REDACTED in text
 
 
 # ---------------------------------------------------------------------- authorize
@@ -1673,3 +1716,93 @@ def test_redact_step_passes_a_non_mapping_entry_through_the_scrubber() -> None:
     """The step scrubber stays total: a non-mapping entry is scrubbed, not trusted."""
     assert stack._redact_step("junk", ("junk",)) == "[redacted]"
     assert stack._redact_step("kept", ("junk",)) == "kept"
+
+
+# ------------------------------------------------------- wipe block (S1.8, B6)
+
+WIPE_PLAN = {
+    "schema": 1,
+    "stack": "main",
+    "pending": [
+        {
+            "node": "main-2",
+            "instanceId": "203859931",
+            "generation": 3,
+            "role": "join",
+            "joinServer": "10.89.0.1",
+        },
+        "junk",
+    ],
+    "findings": [
+        {"code": "RI011", "node": "", "message": "the label is absent"},
+        {"code": "RI006", "node": "main-2", "message": "x | <b>@team</b>"},
+        "junk",
+    ],
+}
+
+
+def test_summarize_shows_reinstall_none_without_a_plan() -> None:
+    """B6: no plan, an empty plan or a malformed plan render `Reinstall: none`."""
+    assert "\nReinstall: none\n" in stack.summarize(GOOD_PREVIEW, [], HEADER)
+    for plan in ({"pending": []}, {"pending": "main-1"}, {"pending": ["x"]}, [1]):
+        text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+        assert "Reinstall: none" in text
+        assert "DESTRUCTIVE" not in text
+
+
+def test_summarize_says_unavailable_when_the_durable_plan_is_missing() -> None:
+    """L2: a durable backend without a plan file is not "none"."""
+    durable = {**HEADER, "backend": "durable (R2)"}
+    text = stack.summarize(GOOD_PREVIEW, [], durable)
+    assert "Reinstall: unavailable (plan could not be computed)" in text
+    assert "Reinstall: none" not in text
+    empty = stack.summarize(GOOD_PREVIEW, [], durable, wipe_plan={"pending": []})
+    assert "\nReinstall: none\n" in empty
+
+
+def test_summarize_renders_findings_under_reinstall_none() -> None:
+    """A plan with findings but no pending nodes still shows the findings."""
+    plan = {
+        "pending": [],
+        "findings": [{"code": "RI015", "node": "main-1", "message": "stale"}, "junk"],
+    }
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "\nReinstall: none\n- RI015 main-1: stale\n" in text
+    assert "DESTRUCTIVE" not in text
+
+
+def test_summarize_shows_the_destructive_block_for_pending_nodes() -> None:
+    """B6: each pending node is listed under the DESTRUCTIVE headline."""
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)
+    assert "DESTRUCTIVE: reinstall wipes the disk" in text
+    assert "| main-2 | 203859931 | 3 | join | 10.89.0.1 |" in text
+    assert "Reinstall: none" not in text
+    assert "- RI011 -: the label is absent" in text
+
+
+def test_summarize_wipe_block_escapes_untrusted_values() -> None:
+    """The plan derives from PR code; Markdown, HTML and mentions stay inert."""
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=WIPE_PLAN)
+    assert "<b>" not in text and "@team" not in text
+    assert "x &#124; &lt;b&gt;&#64;team&lt;/b&gt;" in text
+
+
+def test_summarize_wipe_block_without_findings_or_node_fields() -> None:
+    """A pending row with missing fields renders dashes; no findings are fine."""
+    plan = {"pending": [{"node": "rehearsal-1"}]}
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "| rehearsal-1 | - | - | - | - |" in text
+    plan = {"pending": [{"node": "a"}], "findings": "x"}
+    assert "DESTRUCTIVE" in stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+
+
+def test_main_summarize_reads_the_reinstall_plan(tmp_path: Path) -> None:
+    """The CLI takes the plan file through --reinstall-plan."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    plan = _write(tmp_path / "reinstall-plan.json", WIPE_PLAN)
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    assert stack.main([*argv, "--reinstall-plan", str(plan)], environ=FAKE_ENV) == 0
+    assert "DESTRUCTIVE: reinstall wipes the disk" in output.read_text("utf-8")

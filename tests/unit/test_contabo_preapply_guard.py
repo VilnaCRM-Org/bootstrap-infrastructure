@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -17,6 +18,17 @@ import contabo_preapply_guard as guard  # noqa: E402
 import contabo_stack as stack  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _cluster_network() -> Any:
+    """Load the pure network module of the clusters program."""
+    path = ROOT / "pulumi" / "clusters" / "cluster_network.py"
+    spec = importlib.util.spec_from_file_location("cluster_network_guard", path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
 PULUMI_YAML = """name: contabo-clusters
 runtime: python
 packages:
@@ -87,17 +99,18 @@ def _stack_yaml(
     nodes: object,
     product: str = "V91",
     region: str = "EU",
-    sources: object = ("192.0.2.10/32",),
+    attach: object = False,
+    **extra: object,
 ) -> str:
     """Return a stack config file text with the given values."""
     config = {
         "contabo-clusters:region": region,
         "contabo-clusters:productId": product,
-        "contabo-clusters:firewallSourceIpv4": list(sources)
-        if isinstance(sources, tuple)
-        else sources,
         "contabo-clusters:nodes": nodes,
+        **extra,
     }
+    if attach is not None:
+        config["contabo-clusters:firewallAttach"] = attach
     return json.dumps({"config": config})
 
 
@@ -277,21 +290,42 @@ def test_sign_record_validates_review_fields(by: str, on: str) -> None:
 # ---------------------------------------------------------------------- firewall
 
 
-def _firewall(rule: object, rules_key: str = "inbound") -> dict[str, Any]:
-    """Return a firewall spec with one inbound rule."""
-    return {"rules": {rules_key: [rule]}}
+def _rule(**overrides: Any) -> dict[str, Any]:
+    """Return one valid S1.3 inbound rule (UDP 51820 from one /32 host)."""
+    rule: dict[str, Any] = {
+        "protocol": "udp",
+        "dest_ports": ["51820"],
+        "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
+    }
+    rule.update(overrides)
+    return rule
+
+
+def _firewall(rule: object, rules_key: str = "inbounds") -> dict[str, Any]:
+    """Return a firewall spec in the block-list shape with one inbound rule."""
+    return {"rules": [{rules_key: [rule]}]}
+
+
+def test_allowed_ports_match_the_cluster_network_module() -> None:
+    """The guard's port set is the one the Pulumi program emits."""
+    network = _cluster_network()
+    assert guard.ALLOWED_PORTS == {"udp": frozenset({network.WIREGUARD_UDP_PORT})}
+    emitted = network.firewall_rules(["8.8.8.8", "1.1.1.1"])
+    assert guard.check_firewall({"rules": emitted}).ok
 
 
 @pytest.mark.parametrize(
     "rule",
     [
-        {"src_cidr": {"ipv4": ["10.0.0.0/8"]}},
-        {"srcCidr": {"ipv4s": ["10.0.0.1"], "ipv6s": ["2001:db8::/32"]}},
-        {"src_cidr": [{"ipv6": "2001:db8::1"}]},
+        _rule(),
+        _rule(protocol="UDP", dest_ports=[51820]),
+        _rule(destPorts=["51820"], dest_ports=None),
+        _rule(srcCidrs=[{"ipv4s": ["1.1.1.1", "8.8.8.8/32"]}], src_cidrs=None),
+        _rule(src_cidrs=[{"ipv4s": ["8.8.8.8/32"]}, {"ipv4s": ["1.1.1.1/32"]}]),
     ],
 )
-def test_check_firewall_accepts_valid_sources(rule: dict[str, Any]) -> None:
-    """Valid IPv4/IPv6 CIDRs and IPs in either spelling pass."""
+def test_check_firewall_accepts_valid_rules(rule: dict[str, Any]) -> None:
+    """A UDP 51820 rule from single hosts passes in either spelling."""
     assert guard.check_firewall(_firewall(rule)).ok
     assert guard.check_firewall(_firewall(rule, "inbounds")).ok
 
@@ -299,76 +333,145 @@ def test_check_firewall_accepts_valid_sources(rule: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("rule", "fragment"),
     [
-        ({"protocol": "tcp"}, "has no src_cidr"),
-        ({"src_cidr": None}, "has no src_cidr"),
-        ({"src_cidr": {}}, "has an empty src_cidr"),
-        ({"src_cidr": {"ipv4": [], "ipv6": []}}, "has an empty src_cidr"),
-        ({"src_cidr": {"ipv4": [""]}}, "empty ipv4 source"),
-        ({"src_cidr": {"ipv4": [None]}}, "empty ipv4 source"),
-        ({"src_cidr": {"ipv4": ["300.1.1.1/8"]}}, "invalid ipv4 source"),
-        ({"src_cidr": {"ipv6": ["10.0.0.0/8"]}}, "under ipv6"),
-        ({"src_cidr": {"ipv4": ["0.0.0.0/0"]}}, "to the internet"),
-        ({"src_cidr": {"ipv6": ["::/0"]}}, "to the internet"),
-        ({"src_cidr": ["not-a-block"]}, "malformed src_cidr"),
+        (_rule(src_cidrs=None), "has no src_cidr"),
+        (_rule(src_cidrs={}), "malformed src_cidr"),
+        (_rule(src_cidrs="unknown-sentinel"), "malformed src_cidr"),
+        (_rule(src_cidrs=[]), "has an empty src_cidr"),
+        (_rule(src_cidrs=[{"ipv4s": []}, {"ipv6s": []}]), "has an empty src_cidr"),
+        (_rule(src_cidrs=[{"ipv4s": [""]}]), "empty ipv4 source"),
+        (_rule(src_cidrs=[{"ipv4s": [None]}]), "empty ipv4 source"),
+        (_rule(src_cidrs=[{"ipv4s": ["300.1.1.1/8"]}]), "invalid ipv4 source"),
+        (_rule(src_cidrs=[{"ipv6s": ["10.0.0.0/8"]}]), "under ipv6"),
+        (_rule(src_cidrs=[{"ipv4s": ["0.0.0.0/0"]}]), "to the internet"),
+        (_rule(src_cidrs=[{"ipv6s": ["::/0"]}]), "to the internet"),
+        (_rule(src_cidrs=[{"ipv4s": ["8.8.8.0/24"]}]), "not a single IPv4 /32"),
+        (_rule(src_cidrs=[{"ipv4s": "8.8.8.8/32"}]), "malformed src_cidr"),
+        (_rule(src_cidrs=[{"ipv6s": ["2001:db8::1/128"]}]), "not a single IPv4 /32"),
+        (_rule(src_cidrs=["not-a-block"]), "malformed src_cidr"),
+        (_rule(protocol="tcp", dest_ports=["6443"]), "is not allowed"),
+        (_rule(protocol="icmp"), "is not allowed"),
+        (_rule(protocol=None), "is not allowed"),
+        (_rule(dest_ports=None), "has no dest_ports list"),
+        (_rule(dest_ports=[]), "has no dest_ports list"),
+        (_rule(dest_ports="unknown-sentinel"), "has no dest_ports list"),
+        (_rule(dest_ports=["22"]), "outside the peer set"),
+        (_rule(dest_ports=["51820", "443"]), "outside the peer set"),
+        (_rule(dest_ports=["1-65535"]), "outside the peer set"),
+        (_rule(dest_ports=[True]), "outside the peer set"),
+        (_rule(dest_ports=[None]), "outside the peer set"),
         ("not-a-rule", "is not an object"),
     ],
 )
-def test_check_firewall_rejects_bad_sources(rule: object, fragment: str) -> None:
-    """Missing, empty, invalid and open sources are findings."""
+def test_check_firewall_rejects_bad_rules(rule: object, fragment: str) -> None:
+    """Missing, empty, unknown, open and out-of-set values are findings."""
     findings = guard.check_firewall(_firewall(rule)).findings
     assert len(findings) == 1
     assert fragment in findings[0]
 
 
-EMPTY_SOURCE = (
-    "firewall 0 inbound rule 0 has an empty src_cidr; the provider is reported to panic"
+def test_check_firewall_reports_port_and_source_findings_together() -> None:
+    """A rule with a bad port and no source reports both problems."""
+    findings = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidrs=None)))
+    assert len(findings.findings) == 2
+    both = guard.check_firewall(
+        _firewall(_rule(dest_ports=["22"], src_cidrs=[{"ipv4s": []}]))
+    )
+    assert len(both.findings) == 2
+    bad = guard.check_firewall(_firewall(_rule(dest_ports=["22"], src_cidrs=["x"])))
+    assert len(bad.findings) == 2
+
+
+@pytest.mark.parametrize(
+    ("inputs", "fragment"),
+    [
+        ({"rules": "unknown-sentinel"}, "rules are not a list"),
+        ({"rules": {"inbounds": []}}, "rules are not a list"),
+        ({"rules": ["junk"]}, "rules block is not an object"),
+        ({"rules": [{"inbounds": "unknown-sentinel"}]}, "inbounds is not a list"),
+        ({"rules": [{"inbounds": {"x": 1}}]}, "inbounds is not a list"),
+    ],
 )
+def test_check_firewall_fails_closed_on_unknown_shapes(
+    inputs: dict[str, Any], fragment: str
+) -> None:
+    """Non-list rules or inbound values (preview sentinels) are findings."""
+    step = {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": inputs}}
+    findings = guard.check_firewall({"steps": [step]}).findings
+    assert len(findings) == 1
+    assert fragment in findings[0]
 
 
 @pytest.mark.parametrize(
     "inputs",
     [
-        # Object shape from earlier rounds.
-        {"rules": {"inbounds": [{"srcCidr": {"ipv4s": []}}]}},
-        # Block-list shape of the 0.1.44 schema, as the scratch program sends it.
-        {"rules": [{"inbound": [{"src_cidr": [{"ipv4": []}]}]}]},
-        # Block-list shape with bridge pluralisation in preview JSON.
-        {"rules": [{"inbounds": [{"srcCidrs": [{"ipv4s": []}]}]}]},
+        {},
+        {"rules": None},
+        {"rules": []},
+        {"rules": [{}]},
+        {"rules": [{"inbounds": None}]},
     ],
 )
-def test_check_firewall_detects_empty_cidr_in_both_shapes(
-    inputs: dict[str, Any],
-) -> None:
-    """An empty source is a finding in object and block-list preview shapes."""
+def test_check_firewall_accepts_no_inbound_rule(inputs: dict[str, Any]) -> None:
+    """A firewall without inbound rules (the rehearsal stack) passes."""
     step = {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": inputs}}
-    assert guard.check_firewall({"steps": [step]}).findings == (EMPTY_SOURCE,)
-
-
-def test_check_firewall_accepts_block_list_shape_with_source() -> None:
-    """A block-list rule with a valid source passes."""
-    spec = {"rules": [{"inbound": [{"src_cidr": [{"ipv4": ["10.0.0.0/8"]}]}]}]}
-    assert guard.check_firewall(spec).ok
+    assert guard.check_firewall({"steps": [step]}).ok
 
 
 def test_check_firewall_reads_preview_steps() -> None:
     """Firewall steps are checked; deletes, non-firewalls and junk are skipped."""
-    bad_rules = {"rules": [{"inbound": {"src_cidr": {"ipv4": []}}}, "junk"]}
+    bad = {"rules": [{"inbounds": [_rule(dest_ports=["22"])]}]}
     document = {
         "steps": [
             "junk",
-            {"op": "delete", "oldState": {"type": FIREWALL_TYPE, "inputs": bad_rules}},
+            {"op": "delete", "oldState": {"type": FIREWALL_TYPE, "inputs": bad}},
             {"op": "create", "newState": {"type": INSTANCE_TYPE, "inputs": {}}},
             {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": "x"}},
-            {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": bad_rules}},
+            {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": bad}},
             {"op": "create", "newState": {"type": FIREWALL_TYPE, "inputs": {}}},
             {"op": "create"},
         ]
     }
     findings = guard.check_firewall(document).findings
-    assert findings == (
-        "firewall 0 inbound rule 0 has an empty src_cidr; "
-        "the provider is reported to panic",
-    )
+    assert len(findings) == 1
+    assert "firewall 0 inbound rule 0 accepts udp port '22'" in findings[0]
+
+
+def test_check_firewall_refuses_a_document_without_steps_or_rules() -> None:
+    """Not a preview and not a firewall spec: an input error, never a pass."""
+    with pytest.raises(guard.GuardInputError, match="neither steps nor rules"):
+        guard.check_firewall({})
+    with pytest.raises(guard.GuardInputError, match="neither steps nor rules"):
+        guard.check_firewall({"inputs": {}})
+    assert guard.check_firewall({"rules": []}).ok
+
+
+@pytest.mark.parametrize(
+    ("spec", "fragment"),
+    [
+        (
+            {"rules": [{"inbounds": [_rule()], "outbound": []}]},
+            "rules block has unknown",
+        ),
+        ({"rules": [{"srcCidrs": []}]}, "rules block has unknown"),
+        ({"rules": [{"inbounds": [_rule(extra="x")]}]}, "has unknown keys ['extra']"),
+        ({"rules": [{"inbounds": [_rule(mystery=1)]}]}, "has unknown keys ['mystery']"),
+        (
+            {
+                "rules": [
+                    {"inbounds": [_rule(src_cidrs=[{"ipv4s": ["8.8.8.8"], "x": 1}])]}
+                ]
+            },
+            "has unknown keys ['x']",
+        ),
+    ],
+)
+def test_check_firewall_refuses_unknown_keys(
+    spec: dict[str, Any], fragment: str
+) -> None:
+    """Unknown keys in a rules block, a rule or a source block are findings."""
+    findings = guard.check_firewall(spec).findings
+    assert len(findings) == 1
+    assert fragment in findings[0]
 
 
 @pytest.mark.parametrize("document", [[], {"steps": "x"}])
@@ -564,7 +667,8 @@ def test_parse_stack_config_reads_nodes_and_values() -> None:
     assert config.stack == "main"
     assert config.product_id == "V91"
     assert config.region == "EU"
-    assert config.source_ipv4 == ("192.0.2.10/32",)
+    assert config.firewall_attach is False
+    assert not config.legacy_source_key
     first, second, third = config.nodes
     assert (first.import_id, first.display_name, first.imports) == (
         "100200300",
@@ -595,8 +699,6 @@ def test_parse_stack_config_reads_nodes_and_values() -> None:
         (_stack_yaml([{"name": "a", "displayName": 1}]), "displayName"),
         (_stack_yaml([{"name": "a"}], product=""), "productId"),
         (_stack_yaml([{"name": "a"}], region=""), "region"),
-        (_stack_yaml([{"name": "a"}], sources="1.2.3.4/32"), "list of strings"),
-        (_stack_yaml([{"name": "a"}], sources=[1]), "list of strings"),
     ],
 )
 def test_parse_stack_config_rejects_malformed_config(text: str, fragment: str) -> None:
@@ -630,31 +732,106 @@ def test_stack_name_and_load(tmp_path: Path) -> None:
         guard.stack_name(tmp_path / "Pulumi.yaml")
 
 
-def test_firewall_spec_uses_block_list_shape() -> None:
-    """The config firewall is checked in the provider's block-list shape."""
-    config = _config("main", MAIN_NODES)
-    assert guard.firewall_spec(config) == {
-        "rules": [{"inbound": [{"src_cidr": [{"ipv4": ["192.0.2.10/32"]}]}]}]
-    }
-    assert guard.check_firewall(guard.firewall_spec(config)).ok
+# Provider schema names pinned from the generated SDK (pulumi_contabo
+# _inputs.py: FirewallRuleArgsDict.inbounds; FirewallRuleInboundArgsDict
+# .protocol/.dest_ports/.src_cidrs/.action/.status; FirewallRuleInboundSrcCidrArgsDict
+# .ipv4s/.ipv6s). The singular spellings are ignored silently by the bridge.
+SDK_SHAPE = {
+    "rules": [
+        {
+            "inbounds": [
+                {
+                    "protocol": "udp",
+                    "dest_ports": ["51820"],
+                    "src_cidrs": [{"ipv4s": ["8.8.8.8/32"]}],
+                    "action": "accept",
+                    "status": "active",
+                }
+            ]
+        }
+    ]
+}
+
+
+def test_program_rules_use_the_provider_schema_names() -> None:
+    """The emitted rules equal the SDK-named shape and pass the guard."""
+    emitted = _cluster_network().firewall_rules(["8.8.8.8", "1.1.1.1"])
+    assert (
+        emitted[0]["inbounds"][0].keys() == SDK_SHAPE["rules"][0]["inbounds"][0].keys()
+    )
+    assert emitted[0].keys() == SDK_SHAPE["rules"][0].keys()
+    assert emitted[0]["inbounds"][0]["src_cidrs"][0].keys() == {"ipv4s"}
+    assert guard.check_firewall(SDK_SHAPE).ok
+    camel = json.loads(
+        json.dumps(SDK_SHAPE)
+        .replace("dest_ports", "destPorts")
+        .replace("src_cidrs", "srcCidrs")
+    )
+    assert guard.check_firewall(camel).ok
 
 
 @pytest.mark.parametrize(
-    ("sources", "fragment"),
+    "spec",
     [
-        ([], "has an empty src_cidr"),
-        ([""], "empty ipv4 source"),
-        (["0.0.0.0/0"], "to the internet"),
+        {"rules": [{"inbound": [_rule()]}]},
+        {
+            "rules": [
+                {
+                    "inbounds": [
+                        _rule(src_cidr=[{"ipv4s": ["8.8.8.8/32"]}], src_cidrs=None)
+                    ]
+                }
+            ]
+        },
+        {
+            "rules": [
+                {
+                    "inbounds": [
+                        _rule(srcCidr=[{"ipv4s": ["8.8.8.8/32"]}], src_cidrs=None)
+                    ]
+                }
+            ]
+        },
+        {"rules": [{"inbounds": [_rule(src_cidrs=[{"ipv4": ["8.8.8.8/32"]}])]}]},
+        {"rules": [{"inbounds": [_rule(src_cidrs=[{"ipv6": ["::1/128"]}])]}]},
     ],
 )
-def test_firewall_config_check_rejects_empty_or_open_sources(
-    sources: list[str], fragment: str
+def test_check_firewall_refuses_singular_keys_the_provider_ignores(
+    spec: dict[str, Any],
 ) -> None:
-    """FR-5 negative: an empty or open config source is a finding."""
-    config = _config("main", MAIN_NODES, sources=sources)
-    findings = guard.check_firewall(guard.firewall_spec(config)).findings
+    """A rule written with singular keys is silently dropped; it never passes."""
+    findings = guard.check_firewall(spec).findings
+    assert findings
+    assert any("ignores silently" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("attach", [None, True, False, "true", "false"])
+def test_stack_firewall_check_accepts_absent_or_boolean_attach(
+    attach: object,
+) -> None:
+    """firewallAttach may be absent, a boolean or the strings pulumi parses."""
+    config = _config("main", MAIN_NODES, attach=attach)
+    assert guard.check_stack_firewall(config).ok
+
+
+@pytest.mark.parametrize("attach", ["False", "TRUE", " true", 0, 1, [], "yes", ""])
+def test_stack_firewall_check_rejects_a_non_boolean_attach(attach: object) -> None:
+    """Negative: a string or number is not a boolean."""
+    findings = guard.check_stack_firewall(
+        _config("main", MAIN_NODES, attach=attach)
+    ).findings
     assert len(findings) == 1
-    assert fragment in findings[0]
+    assert "must be a boolean" in findings[0]
+
+
+def test_stack_firewall_check_refuses_the_legacy_source_key() -> None:
+    """The retired firewallSourceIpv4 key is a finding, whatever its value."""
+    legacy = {"contabo-clusters:firewallSourceIpv4": ["8.8.8.8/32"]}
+    findings = guard.check_stack_firewall(
+        _config("main", MAIN_NODES, **legacy)
+    ).findings
+    assert len(findings) == 1
+    assert "firewallSourceIpv4" in findings[0]
 
 
 # -------------------------------------------------------------------- node cap
@@ -712,7 +889,8 @@ def test_committed_stack_files_respect_the_node_cap() -> None:
     assert [len(config.nodes) for config in configs.values()] == [3, 1]
     assert guard.check_nodes(list(configs.values())).ok
     for config in configs.values():
-        assert guard.check_firewall(guard.firewall_spec(config)).ok
+        assert guard.check_stack_firewall(config).ok
+        assert config.firewall_attach is False
 
 
 # ---------------------------------------------------------------- placeholders
@@ -1047,13 +1225,17 @@ def test_main_sign_writes_record(tmp_path: Path) -> None:
 
 def test_main_firewall_and_product(tmp_path: Path) -> None:
     """The firewall and product commands map findings to exit code 1."""
-    firewall = _write(tmp_path, "fw.json", _firewall({"src_cidr": {"ipv4": []}}))
+    firewall = _write(tmp_path, "fw.json", _firewall(_rule(src_cidrs=[{"ipv4s": []}])))
     assert guard.main(["firewall", "--input", str(firewall)]) == guard.EXIT_FINDINGS
-    open_fw = _write(tmp_path, "open.json", _firewall({"srcCidr": {"ipv4": "0/0"}}))
+    open_fw = _write(
+        tmp_path,
+        "open.json",
+        _firewall(_rule(srcCidrs=[{"ipv4s": ["0/0"]}], src_cidrs=None)),
+    )
     assert guard.main(["firewall", "--input", str(open_fw)]) == guard.EXIT_FINDINGS
     config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
     assert guard.main(["firewall", "--stack-config", str(config)]) == guard.EXIT_OK
-    empty = _write(tmp_path, "Pulumi.x.yaml", _stack_yaml(MAIN_NODES, sources=[]))
+    empty = _write(tmp_path, "Pulumi.x.yaml", _stack_yaml(MAIN_NODES, attach="no"))
     assert guard.main(["firewall", "--stack-config", str(empty)]) == (
         guard.EXIT_FINDINGS
     )
@@ -1078,7 +1260,7 @@ def test_main_preview_nodes_and_unset(
     argv = ["preview", "--input", str(good), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_OK
     checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
-    assert checks == ["preview", "creates"]
+    assert checks == ["preview", "creates", "firewall-steps"]
     bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
     argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
@@ -1115,7 +1297,7 @@ def test_guard_has_no_override_flag(tmp_path: Path) -> None:
 def test_firewall_command_has_no_allow_open_override(tmp_path: Path) -> None:
     """L1: --allow-open-cidr is removed entirely, so no override exists."""
     open_fw = _write(
-        tmp_path, "open.json", _firewall({"src_cidr": {"ipv4": ["0.0.0.0/0"]}})
+        tmp_path, "open.json", _firewall({"src_cidrs": {"ipv4s": ["0.0.0.0/0"]}})
     )
     argv = ["firewall", "--input", str(open_fw), "--allow-open-cidr"]
     with pytest.raises(SystemExit) as raised:
@@ -1279,3 +1461,601 @@ def test_preview_steps_rejects_malformed_step_entries(steps: list[Any]) -> None:
     with pytest.raises(guard.GuardInputError):
         guard.preview_steps({"steps": steps})
     assert guard.preview_steps({"steps": []}) == []
+
+
+# ------------------------------------------------- reinstall config keys (S1.8)
+
+WG_KEY = "A" * 43 + "="
+FINGERPRINT = "ab" * 32
+
+
+def _reinstall_config(**extra: Any) -> str:
+    """Return a stack file text with the issue 389 keys and overrides."""
+    document = json.loads(_stack_yaml([{"name": "a"}]))
+    document["config"].update(extra)
+    return json.dumps(document)
+
+
+def test_parse_stack_config_reads_the_reinstall_keys() -> None:
+    """Valid node and stack keys are parsed into typed fields."""
+    node = {
+        "name": "main-1",
+        "wireguardIp": "10.89.0.1",
+        "wireguardPublicKey": WG_KEY,
+        "reinstall": {"generation": 2, "role": "join"},
+    }
+    placeholder = {
+        "name": "main-2",
+        "wireguardIp": "10.89.0.2",
+        "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY",
+    }
+    document = json.loads(_stack_yaml([node, placeholder]))
+    document["config"].update(
+        {
+            "contabo-clusters:image": "ubuntu-24.04",
+            "contabo-clusters:etcdS3Bucket": "backups-etcd",
+            "contabo-clusters:sealingCertSha256": FINGERPRINT,
+            "contabo-clusters:sshKeySecretIds": [12, 34],
+        }
+    )
+    config = guard.parse_stack_config(json.dumps(document), "main")
+    first, second = config.nodes
+    assert (first.wireguard_ip, first.wireguard_public_key) == ("10.89.0.1", WG_KEY)
+    assert (first.reinstall_generation, first.reinstall_role) == (2, "join")
+    assert (second.reinstall_generation, second.reinstall_role) == (None, None)
+    assert second.wireguard_public_key == "REPLACE_WITH_WG_PUBLIC_KEY"
+    assert config.image == "ubuntu-24.04"
+    assert config.etcd_s3_bucket == "backups-etcd"
+    assert config.sealing_key_fingerprint == FINGERPRINT
+    assert config.ssh_key_secret_ids == (12, 34)
+
+
+def test_parse_stack_config_reads_previous_member_removed() -> None:
+    """The reviewed acknowledgement is an optional integer inside reinstall."""
+    for value, expected in ((2, 2), (7, 7), (None, None)):
+        reinstall: dict[str, Any] = {"generation": 2, "role": "join"}
+        if value is not None:
+            reinstall["previousMemberRemoved"] = value
+        document = json.loads(_stack_yaml([{"name": "a", "reinstall": reinstall}]))
+        node = guard.parse_stack_config(json.dumps(document), "main").nodes[0]
+        assert node.previous_member_removed is expected
+    assert (
+        guard.parse_stack_config(_reinstall_config(), "main")
+        .nodes[0]
+        .previous_member_removed
+        is None
+    )
+
+
+def test_parse_stack_config_refuses_previous_member_removed_outside_reinstall() -> None:
+    """The key is not a node key of its own."""
+    document = json.loads(_stack_yaml([{"name": "a", "previousMemberRemoved": 1}]))
+    with pytest.raises(guard.GuardInputError, match="unsupported keys"):
+        guard.parse_stack_config(json.dumps(document), "main")
+
+
+def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
+    """An older stack file without the keys still parses."""
+    config = guard.parse_stack_config(_reinstall_config(), "main")
+    assert config.image is None and config.sealing_key_fingerprint is None
+    assert config.etcd_s3_bucket is None and config.ssh_key_secret_ids == ()
+    assert config.nodes[0].wireguard_ip is None
+
+
+def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
+    """A REPLACE_WITH_ fingerprint is valid in a preview."""
+    text = _reinstall_config(
+        **{"contabo-clusters:sealingCertSha256": "REPLACE_WITH_SEALING_KEY_SHA256"}
+    )
+    config = guard.parse_stack_config(text, "main")
+    assert guard.is_placeholder(config.sealing_key_fingerprint)
+
+
+@pytest.mark.parametrize(
+    ("node", "fragment"),
+    [
+        ({"wireguardIp": "10.90.0.1"}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": "not-an-ip"}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": 3}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": "fd00::1"}, "wireguardIp must be an IPv4"),
+        ({"wireguardPublicKey": "short="}, "wireguardPublicKey must be"),
+        ({"wireguardPublicKey": "A" * 44}, "wireguardPublicKey must be"),
+        ({"wireguardPublicKey": 5}, "wireguardPublicKey must be"),
+        ({"reinstall": 1}, "reinstall must be a mapping"),
+        ({"reinstall": {"generation": 1}}, "exactly generation and role"),
+        (
+            {"reinstall": {"generation": 1, "role": "init", "x": 1}},
+            "exactly generation and role",
+        ),
+        ({"reinstall": {"generation": 0, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": 1001, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": True, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": "1", "role": "init"}}, "generation must be"),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": True,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": False,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": 0,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": "2",
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        ({"reinstall": {"generation": 1, "role": "leader"}}, "role must be one of"),
+        ({"reinstall": {"generation": 1, "role": None}}, "role must be one of"),
+    ],
+)
+def test_parse_stack_config_refuses_malformed_node_keys(
+    node: dict[str, Any], fragment: str
+) -> None:
+    """Negative: malformed wireguard or reinstall node keys are input errors."""
+    with pytest.raises(guard.GuardInputError, match=fragment):
+        guard.parse_stack_config(_stack_yaml([{"name": "a", **node}]), "main")
+
+
+def test_parse_stack_config_still_refuses_unknown_node_keys() -> None:
+    """Unknown keys stay refused next to the newly accepted ones."""
+    node = {"name": "a", "wireguardIp": "10.89.0.1", "size": 3}
+    with pytest.raises(guard.GuardInputError, match="unsupported keys"):
+        guard.parse_stack_config(_stack_yaml([node]), "main")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("image", "Ubuntu 24"),
+        ("image", ""),
+        ("image", 3),
+        ("etcdS3Bucket", "X"),
+        ("etcdS3Bucket", "-bad-"),
+        ("sealingCertSha256", "AB" * 32),
+        ("sealingCertSha256", "ab" * 31),
+        ("sshKeySecretIds", "12"),
+        ("sshKeySecretIds", ["12"]),
+        ("sshKeySecretIds", [True]),
+        ("sshKeySecretIds", [0]),
+    ],
+)
+def test_parse_stack_config_refuses_malformed_stack_keys(key: str, value: Any) -> None:
+    """Negative: malformed image, bucket, fingerprint or ssh key ids are refused."""
+    with pytest.raises(guard.GuardInputError):
+        guard.parse_stack_config(
+            _reinstall_config(**{f"contabo-clusters:{key}": value}), "main"
+        )
+
+
+def test_check_nodes_refuses_a_wireguard_address_used_twice() -> None:
+    """Negative: one wireguardIp on two nodes (also across stacks) is a finding."""
+    main = _config(
+        "main",
+        [
+            {"name": "main-1", "wireguardIp": "10.89.0.1"},
+            {"name": "main-2", "wireguardIp": "10.89.0.2"},
+            {"name": "main-3"},
+        ],
+    )
+    rehearsal = _config("rehearsal", [{"name": "r-1", "wireguardIp": "10.89.0.1"}])
+    assert guard.check_nodes([main, rehearsal]).findings == (
+        "rehearsal/r-1 uses wireguardIp 10.89.0.1 already used by main/main-1",
+    )
+    unique = _config("rehearsal", [{"name": "r-1", "wireguardIp": "10.89.1.1"}])
+    assert guard.check_nodes([main, unique]).ok
+
+
+def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
+    """The committed files hold the agreed addresses, public keys and no trigger."""
+    configs = stack.load_stack_configs(ROOT)
+    main, rehearsal = configs["main"], configs["rehearsal"]
+    assert [n.wireguard_ip for n in main.nodes] == [
+        "10.89.0.1",
+        "10.89.0.2",
+        "10.89.0.3",
+    ]
+    assert [n.wireguard_ip for n in rehearsal.nodes] == ["10.89.1.1"]
+    assert (main.etcd_s3_bucket, rehearsal.etcd_s3_bucket) == (
+        "backups-etcd",
+        "backups-etcd-rehearsal",
+    )
+    for config in configs.values():
+        assert config.image == "ubuntu-24.04"
+        assert config.ssh_key_secret_ids == ()
+        assert not guard.is_placeholder(config.sealing_key_fingerprint)
+        assert not any(
+            guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
+        )
+        assert all(n.reinstall_generation is None for n in config.nodes)
+    # Public values from the S1.4/S1.9 generator; each stack has its own.
+    assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
+
+
+def test_check_nodes_refuses_a_public_key_used_twice() -> None:
+    """Review 5: one wireguardPublicKey on two nodes (across stacks) is a finding."""
+    main = _config(
+        "main",
+        [
+            {"name": "main-1", "wireguardPublicKey": WG_KEY},
+            {"name": "main-2", "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY"},
+            {"name": "main-3", "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY"},
+        ],
+    )
+    rehearsal = _config("rehearsal", [{"name": "r-1", "wireguardPublicKey": WG_KEY}])
+    assert guard.check_nodes([main, rehearsal]).findings == (
+        "rehearsal/r-1 reuses the wireguardPublicKey of main/main-1",
+    )
+    other = _config(
+        "rehearsal", [{"name": "r-1", "wireguardPublicKey": "C" * 43 + "="}]
+    )
+    assert guard.check_nodes([main, other]).ok
+
+
+@pytest.mark.parametrize("address", ["10.89.0.0", "10.89.1.255", "10.89.255.255"])
+def test_check_nodes_refuses_network_and_broadcast_looking_addresses(
+    address: str,
+) -> None:
+    """Review 5: a wireguardIp ending .0 or .255 is a finding."""
+    main = _config("main", [{"name": "main-1", "wireguardIp": address}])
+    rehearsal = _config("rehearsal", [{"name": "r-1"}])
+    findings = guard.check_nodes([main, rehearsal]).findings
+    assert findings == (
+        f"main/main-1 wireguardIp {address} looks like a network or broadcast address",
+    )
+
+
+# ------------------------------------------------------- Cloudflare R2 (issue 386)
+
+R2_TYPES = (
+    guard.R2_BUCKET_TYPE,
+    guard.R2_LIFECYCLE_TYPE,
+    guard.R2_LOCK_TYPE,
+)
+ALL_CF_TYPES = (*R2_TYPES, guard.CLOUDFLARE_ZONE_TYPE)
+
+
+def _cf_inputs(type_token: str) -> dict[str, Any]:
+    key = "name" if type_token == guard.R2_BUCKET_TYPE else "bucketName"
+    return {key: "backups-etcd", "jurisdiction": "default"}
+
+
+def _cf_step(
+    type_token: str, op: str = "create", stack: str = "prod", **state: Any
+) -> dict[str, Any]:
+    new_state: dict[str, Any] = {
+        "type": type_token,
+        "protect": True,
+        "retainOnDelete": True,
+        **state,
+    }
+    extra = state.get("inputs", {})
+    if isinstance(extra, dict):
+        new_state["inputs"] = {**_cf_inputs(type_token), **extra}
+    return {
+        "op": op,
+        "urn": f"urn:pulumi:{stack}::contabo-clusters::{type_token}::res",
+        "newState": new_state,
+    }
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("op", ["same", "read"])
+def test_b1_r2_steps_with_protect_and_retain_pass(type_token: str, op: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token, op)]}).ok
+
+
+@pytest.mark.parametrize("type_token", [guard.R2_BUCKET_TYPE, guard.R2_LIFECYCLE_TYPE])
+def test_b1_valid_etcd_bucket_and_lifecycle_create_pass(type_token: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token)]}).ok
+
+
+def test_m1_stack_bucket_mapping_matches_the_layout() -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters"))
+    layout = importlib.import_module("_r2_layout")
+    assert set(guard.R2_STACK_BUCKETS) == set(layout.STACK_LAYOUTS)
+    for stack_name, names in guard.R2_STACK_BUCKETS.items():
+        assert names == {spec.name for spec in layout.buckets_for_stack(stack_name)}
+
+
+def test_m1_lifecycle_on_the_state_bucket_is_refused() -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        inputs={"bucketName": "vilnacrm-pulumi-state", "jurisdiction": "eu"},
+    )
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("bucketName" in finding for finding in findings)
+    assert any("jurisdiction" in finding for finding in findings)
+
+
+def test_m1_wrong_stack_bucket_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, stack="test")
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("may only manage" in finding for finding in findings)
+
+
+def test_m1_unknown_stack_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, stack="other")
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("unknown stack" in finding for finding in findings)
+    step["urn"] = "not-a-urn"
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_m1_missing_inputs_are_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, inputs=None)
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_m1_import_without_protect_is_refused() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, "import", protect=False)
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("lacks protect=True" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("op", ["create", "import"])
+def test_m1_lock_create_and_import_are_refused(op: str) -> None:
+    findings = guard.check_preview(
+        {"steps": [_cf_step(guard.R2_LOCK_TYPE, op)]}
+    ).findings
+    assert any("deferred to issue #796" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_m1_same_step_without_options_is_refused(missing: str) -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, "same", **{missing: False})
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(f"lacks {missing}=True" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("type_token", [guard.R2_BUCKET_TYPE, guard.R2_LIFECYCLE_TYPE])
+def test_b1_bucket_and_lifecycle_updates_pass(type_token: str) -> None:
+    assert guard.check_preview({"steps": [_cf_step(type_token, "update")]}).ok
+
+
+@pytest.mark.parametrize("type_token", ALL_CF_TYPES)
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_b2_destructive_ops_are_refused(type_token: str, op: str) -> None:
+    findings = guard.check_preview({"steps": [_cf_step(type_token, op)]}).findings
+    assert any(f"plans {op}" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("type_token", ALL_CF_TYPES)
+def test_b2_forced_replace_fixture_is_refused(type_token: str) -> None:
+    old = {"type": type_token, "protect": True, "retainOnDelete": True}
+    steps = [
+        {"op": "create-replacement", "urn": "urn:x::a", "newState": old},
+        {"op": "replace", "urn": "urn:x::a", "newState": old},
+        {"op": "delete-replaced", "urn": "urn:x::a", "oldState": old},
+    ]
+    findings = guard.check_preview({"steps": steps}).findings
+    assert sum("Cloudflare resource" in finding for finding in findings) == 3
+
+
+def test_b3_lock_update_is_refused() -> None:
+    findings = guard.check_preview(
+        {"steps": [_cf_step(guard.R2_LOCK_TYPE, "update")]}
+    ).findings
+    assert any("updates an R2 bucket lock" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_b4_missing_options_are_refused(type_token: str, missing: str) -> None:
+    step = _cf_step(type_token)
+    step["newState"][missing] = False
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(f"lacks {missing}=True" in finding for finding in findings)
+
+
+def test_b4_missing_new_state_is_refused() -> None:
+    step = {
+        "op": "create",
+        "urn": "urn:x::a",
+        "oldState": {"type": guard.R2_BUCKET_TYPE},
+    }
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5_other_cloudflare_types_and_zone_create_are_refused() -> None:
+    other = "cloudflare:index/r2CustomDomain:R2CustomDomain"
+    for type_token in (other, guard.CLOUDFLARE_ZONE_TYPE):
+        findings = guard.check_preview({"steps": [_cf_step(type_token)]}).findings
+        assert any("not on the allowed" in finding for finding in findings)
+
+
+def test_b5_allowlist_helper() -> None:
+    assert all(guard.is_allowlisted_type(item) for item in R2_TYPES)
+    assert not guard.is_allowlisted_type(guard.CLOUDFLARE_ZONE_TYPE)
+
+
+@pytest.mark.parametrize("op", ["create", "update"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "deleteObjectsTransition",
+        "delete_objects_transition",
+        "Delete-Objects-Transition",
+    ],
+)
+def test_b5a_delete_transition_is_refused(op: str, key: str) -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        op,
+        inputs={"rules": [{"id": "x", key: {"condition": {"type": "Age"}}}]},
+    )
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("delete-objects transition" in finding for finding in findings)
+
+
+def test_b5a_null_or_absent_delete_transition_passes() -> None:
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        inputs={
+            "rules": [
+                {
+                    "id": "x",
+                    "deleteObjectsTransition": None,
+                    "abortMultipartUploadsTransition": {"a": 1},
+                }
+            ],
+            "other": "text",
+        },
+    )
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5a_delete_transition_only_matters_on_lifecycles() -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, inputs={"deleteObjectsTransition": {"a": 1}})
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+def test_b5a_empty_transition_echo_and_outputs_pass() -> None:
+    """A bridge echo ({} or a null condition) and provider outputs never refuse."""
+    rule = {"id": "x", "deleteObjectsTransition": {}}
+    step = _cf_step(
+        guard.R2_LIFECYCLE_TYPE,
+        "update",
+        inputs={"rules": [rule, {"deleteObjectsTransition": {"condition": None}}]},
+        outputs={"rules": [{"deleteObjectsTransition": {"condition": {"a": 1}}}]},
+    )
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize("token", [["a"], {"type": "x"}, None, 3])
+def test_b5_allowlist_refuses_non_string_type_tokens(token: object) -> None:
+    """A malformed, unhashable type token is a finding, not a TypeError."""
+    assert not guard.is_allowlisted_type(token)
+
+
+# ------------------------------------------------------------- firewall steps
+
+DEFAULT_DROP_OUTPUTS = {
+    "rules": [
+        {
+            "inbounds": [
+                {
+                    "action": "drop",
+                    "destPorts": [],
+                    "protocol": "",
+                    "srcCidrs": [{"ipv4s": [], "ipv6s": []}],
+                    "status": "active",
+                }
+            ]
+        }
+    ]
+}
+ACCEPT_OUTPUTS = {
+    "rules": [{"inbounds": [{"action": "ACCEPT", "protocol": "udp"}, "junk"]}]
+}
+
+
+def _fw_step(
+    inputs: dict[str, Any], outputs: object = None, op: str = "update"
+) -> dict[str, Any]:
+    """Return a firewall preview step with the given inputs and old outputs."""
+    step: dict[str, Any] = {
+        "op": op,
+        "urn": FIREWALL_URN,
+        "newState": {"type": FIREWALL_TYPE, "inputs": inputs},
+    }
+    if outputs is not None:
+        step["oldState"] = {"type": FIREWALL_TYPE, "outputs": outputs}
+    return step
+
+
+def _steps_result(step: dict[str, Any], attach: object = False) -> Any:
+    """Run the firewall-steps check for one step and an attach setting."""
+    config = _config("main", MAIN_NODES, attach=attach)
+    return guard.check_firewall_steps({"steps": [step]}, config)
+
+
+@pytest.mark.parametrize("key", ["instanceIds", "instance_ids"])
+@pytest.mark.parametrize("attach", [None, False, "false"])
+def test_firewall_steps_refuse_attaching_without_the_config(
+    key: str, attach: object
+) -> None:
+    """Instance ids on the firewall need firewallAttach true."""
+    result = _steps_result(_fw_step({key: [1]}), attach)
+    assert len(result.findings) == 1
+    assert "firewallAttach" in result.findings[0]
+    unknown = _steps_result(_fw_step({key: "unknown-sentinel"}), attach)
+    assert len(unknown.findings) == 1
+
+
+@pytest.mark.parametrize("attach", [True, "true"])
+def test_firewall_steps_allow_attaching_with_the_config(attach: object) -> None:
+    """firewallAttach true (boolean or string) allows instance ids."""
+    assert _steps_result(_fw_step({"instanceIds": [1]}), attach).ok
+
+
+@pytest.mark.parametrize("inputs", [{}, {"instanceIds": []}, {"instance_ids": None}])
+def test_firewall_steps_allow_a_detached_firewall(inputs: dict[str, Any]) -> None:
+    """No or empty instance ids are fine with attach false."""
+    assert _steps_result(_fw_step({"rules": [{}], **inputs})).ok
+
+
+@pytest.mark.parametrize("rules", [[], None])
+def test_firewall_steps_refuse_dropping_a_live_accept_rule(rules: object) -> None:
+    """Empty or absent rules cannot remove a live accept rule."""
+    inputs = {} if rules is None else {"rules": rules}
+    result = _steps_result(_fw_step(inputs, ACCEPT_OUTPUTS))
+    assert len(result.findings) == 1
+    assert "explicit reviewed rule change" in result.findings[0]
+    old_shape = {"rules": [{"inbound": [{"action": "accept"}]}]}
+    assert not _steps_result(_fw_step(inputs, old_shape)).ok
+
+
+def test_firewall_steps_ignore_the_default_drop_rule_and_other_cases() -> None:
+    """The Contabo default drop rule, a create, a delete, new rules pass."""
+    assert _steps_result(_fw_step({"rules": []}, DEFAULT_DROP_OUTPUTS)).ok
+    assert _steps_result(_fw_step({"rules": []}, {"rules": "x"})).ok
+    assert _steps_result(_fw_step({"rules": []}, {"rules": ["x", {}]})).ok
+    assert _steps_result(_fw_step({"rules": []}, "not-a-mapping")).ok
+    assert _steps_result(_fw_step({"rules": []})).ok
+    keep = {"rules": [{"inbounds": [_rule()]}]}
+    assert _steps_result(_fw_step(keep, ACCEPT_OUTPUTS)).ok
+    assert _steps_result(_fw_step({}, ACCEPT_OUTPUTS, op="delete")).ok
+    odd = {"op": "same", "urn": FIREWALL_URN, "newState": {"type": FIREWALL_TYPE}}
+    assert _steps_result(odd).ok
+    odd["oldState"] = "x"
+    assert _steps_result(odd).ok
+    no_urn = _fw_step({"instanceIds": [1]})
+    del no_urn["urn"]
+    assert "firewall" in _steps_result(no_urn).findings[0]
+
+
+def test_preview_command_runs_the_firewall_steps_check(tmp_path: Path) -> None:
+    """The preview CLI refuses an unreviewed attach."""
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES))
+    preview = _write(
+        tmp_path, "p.json", {"steps": [_fw_step({"instanceIds": [7]}, op="same")]}
+    )
+    argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
+    assert guard.main(argv) == guard.EXIT_FINDINGS

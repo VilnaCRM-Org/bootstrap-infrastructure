@@ -170,7 +170,9 @@ exists as a command. A separate, narrower path remains for the Contabo hosting
 stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): an eligible
 maintainer can still request `/pulumi test|prod preview` or `up` on a pull
 request, and it touches only `pulumi/clusters` and the R2 state backend, never
-an AWS account. See `docs/contabo-provider.md`.
+an AWS account. See `docs/contabo-provider.md`. The R2 buckets, their locks
+and the scoped Cloudflare tokens are described in the
+[R2 buckets runbook](r2-buckets.md).
 
 Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub App), their owner commands and the custody record are in [Cluster secrets](cluster-secrets.md).
 
@@ -280,6 +282,9 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
+- [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
+  install through cloud-init and the reviewed per-node reinstall of the Contabo
+  nodes (prerequisites, rollout order, verification and recovery).
 
 ## SRE Operations
 

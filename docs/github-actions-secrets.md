@@ -82,6 +82,17 @@ owner accepted this risk on 2026-12-17, because only maintainers with write
 access can push. These four Contabo credentials stay organization secrets;
 no migration to environment secrets is planned.
 
+Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
+`contabo-pulumi.yml` maps it to `CLOUDFLARE_API_TOKEN` and reads it from two
+places. The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected
+repository: this one) goes to the Pulumi step of `preview-run` and
+`apply-plan`. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
+`contabo-test` and `contabo-prod` only, goes to the `up --plan` step of
+`apply-run`, after the environment approval. The environment secrets
+`K3S_ETCD_S3_ACCESS_KEY_ID` and `K3S_ETCD_S3_SECRET_ACCESS_KEY` live in the
+same two environments and are not read by any workflow yet. The bootstrap
+project writes all of them; see `docs/r2-buckets.md`.
+
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
 risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
@@ -123,9 +134,9 @@ runs on the dispatched PR branch, so its apply jobs use the dedicated
 the shared `test`/`prod` environments stay limited to `main` (see
 `docs/contabo-provider.md` "Workflow and availability"). The
 approval for `up` is the required reviewer of the `contabo-test` and
-`contabo-prod` GitHub environments; each `up` asks for one approval, on `apply-plan`. Required settings for both environments: required reviewer
+`contabo-prod` GitHub environments; each `up` asks for one approval, on `apply-run`. Required settings for both environments: required reviewer
 drawn only from `@Kravalg` and `@dmytrocraft` (self-review and admin
-bypass are not enforced, by owner decision). The `apply-plan`
+bypass are not enforced, by owner decision). The `apply-run`
 job reads `GET /repos/{repo}/environments/{env}` before any secret-bearing
 step and fails closed unless those settings hold. The environments do not
 protect the secrets. The workflow touches no AWS account and writes no

@@ -824,6 +824,8 @@ As a security reviewer, I want the Contabo firewall resource and an `nftables` p
 
 **Traces:** FR-3, NFR-13, NFR-16
 
+**Amendment (2026-12-21):** delivered as a WireGuard mesh `wg0` instead of Flannel `wireguard-native`; see `specs/issue-384-contabo-network/architecture.md`, Revision 2.
+
 ### S1.4 Credentials: Cloudflare, R2, Contabo API and the state token
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
