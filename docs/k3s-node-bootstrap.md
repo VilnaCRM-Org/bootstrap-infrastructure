@@ -38,6 +38,10 @@ the platform tree: [docs/platform-tree.md](platform-tree.md).
   the WireGuard private key). First boot fetches it, deletes it right after,
   installs the pinned k3s (version and SHA-256 from
   `pulumi/clusters/k3s-pin.json`), and uploads a done report.
+- When `contabo-clusters:zeroTrust.enabled` is `true` in the committed stack
+  file (missing means disabled), the bootstrap object also carries
+  `cloudflared: {hostToken, ingressToken}` (`null` when disabled; the ingress
+  token is `null` on a `join` node). See "Cloudflare host tunnel" below.
 - A node is verified only when the ledger says `accepted` and its done report
   says `"result": "ok"` with the expected sealing fingerprint and k3s version
   (and Applications `root` and `argocd` Synced and Healthy on the init node).
@@ -154,8 +158,9 @@ that.
 Order, one change per apply:
 
 1. `rehearsal` attaches first (`/pulumi test up`). Preconditions: rehearsal-1
-   is verified (RI019 enforces it), the S38.3 tunnel reaches it and the VNC
-   console works.
+   is verified (RI019 enforces it) and the VNC console works. The S38.3
+   tunnel did not exist at attach time; its check under the attached
+   firewall is an owner step in docs/cloudflare-access.md.
 2. The `main` rollout continues detached: main-1 init, then main-2 and main-3
    join over WireGuard, each in its own apply.
 3. Rehearsal-1 generation 2 reinstall under the attached firewall. A done
@@ -191,11 +196,11 @@ Live checks:
 
 | Check | How | When | Proves |
 | --- | --- | --- | --- |
-| Statefulness, normal traffic | After `/pulumi test up`: rehearsal-1 keeps its Cloudflare tunnel (S38.3) connected and Argo CD keeps syncing from GitHub | Right after the rehearsal attach | Replies to outbound TCP, QUIC/UDP and DNS pass |
+| Statefulness, normal traffic | After `/pulumi test up`: Argo CD keeps syncing from GitHub; the Cloudflare tunnel (S38.3) check follows once zeroTrust is enabled (docs/cloudflare-access.md) | Right after the rehearsal attach | Replies to outbound TCP, QUIC/UDP and DNS pass |
 | Statefulness, first boot | Rehearsal-1 generation 2 reinstall with the firewall attached; done report `"result": "ok"` | Before the `main` attach | First boot (R2, GitHub, apt, DNS, NTP) survives the firewall |
 | External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
 | Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
-| Host layer | `nft list table inet vilna_host` through Cloudflare Access | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
+| Host layer | `kubectl debug node/<node> --profile=sysadmin -it --image=<pinned debug image> -- chroot /host nft list table inet vilna_host` over the Access kube path, once `zeroTrust` is enabled and admin kube credentials exist (docs/cloudflare-access.md follow-ups); record PENDING until then. The rescue system cannot prove it: it does not load the node's ruleset | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
 | WireGuard only (R63) | `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` on main-2 during a pod-to-pod request to main-3 captures no packet | After the `main` joins | Node-to-node traffic is only WireGuard |
 
 `make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
@@ -217,8 +222,8 @@ IPv6 path in the Contabo panel.
 Recovery: the attach and the detach are Contabo API calls made by Pulumi, so
 undoing a wrong attach needs no node access. Open a reviewed PR that reverts
 `firewallAttach` to `false` and comment `/pulumi test up` (or `/pulumi prod up`).
-If a first boot failed under the firewall, the node is reachable through the
-VNC console. Follow the recovery table below, then bump the generation.
+If a first boot failed under the firewall, reach the node through the Contabo
+rescue system plus the VNC console (docs/cloudflare-access.md). Follow the recovery table below, then bump the generation.
 
 ## Verify
 
@@ -254,11 +259,49 @@ VNC console. Follow the recovery table below, then bump the generation.
   reinstall plan; the raw node-written file is never uploaded. In the Guards list, `firewall` is the preview rule
   check and `firewall-config` the committed stack-file check.
 
+## Cloudflare host tunnel (issue 751, S38.3)
+
+Only when `contabo-clusters:zeroTrust.enabled` is `true` for the stack.
+
+- Finding RI020 (apply, environment check): before any ledger write, R2 write
+  or Contabo call, `contabo_reinstall.py apply` reads the connector token of the
+  tunnel `<stack>-host-<node>` (and, for role `init`, of `<stack>-ingress`) with
+  `CLOUDFLARE_API_TOKEN` and `R2_ACCOUNT_ID`: `GET .../cfd_tunnel?name=<name>&is_deleted=false`
+  must return exactly one tunnel, then `GET .../cfd_tunnel/<id>/token`. Any
+  other answer (zero or several tunnels, a non-200 status, a transport error)
+  refuses the apply with RI020 and nothing is written. Errors carry a status
+  or an exception class only, never a response body. `CLOUDFLARE_API_TOKEN`
+  (the `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` environment secret) is required only
+  when enabled; its absence is RI008. Every fetched token and the API token
+  are printed as `::add-mask::` lines first, join the user data scan and the
+  top-level redaction.
+- First boot step `host_tunnel` (after `network`, before `k3s`, so the admin
+  path exists even if k3s fails; skipped when the section is `null`):
+  installs `/usr/local/bin/cloudflared` from the pinned `tools.cloudflared`
+  entry of `platform/versions.yaml` (SHA-256 checked), writes the token to
+  `/etc/vilna/cloudflared/host.token` (mode 0600, root) and enables
+  `/etc/systemd/system/vilna-host-tunnel.service`. The unit runs
+  `cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file
+  ${CREDENTIALS_DIRECTORY}/token` as a `DynamicUser` that receives the file
+  through `LoadCredential=token:...`, with `Restart=always`, `NoNewPrivileges`,
+  `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, an empty
+  `CapabilityBoundingSet` and `RestrictAddressFamilies=AF_INET AF_INET6
+  AF_UNIX AF_NETLINK`. The step is idempotent: a binary that already matches
+  the pin is not downloaded again.
+- First boot step `tunnel_secret` (init node only, after `sealing` and before
+  Argo CD bootstrap): applies namespace `cloudflared` and Secret
+  `tunnel-token` (type `Opaque`, key `token`) from `ingressToken`. The value is
+  never logged; it travels on kubectl stdin.
+- Rotation: rotate the tunnel secret in Cloudflare (or replace the tunnel),
+  then reinstall the node (host token) or the init node (ingress token).
+
 ## Admin access
 
-There is no SSH. After a reinstall, access the node through Cloudflare Access
-(S38.3) or the Contabo VNC console. `sshKeySecretIds` only supports the
-console and rescue path.
+There is no SSH. Cloudflare Access (S38.3) reaches a node only after
+`zeroTrust.enabled` is true and the node is reinstalled. Until then, and as
+break-glass, use the Contabo rescue system plus the VNC console: nodes have no
+console login (docs/cloudflare-access.md). `sshKeySecretIds` only supports the
+rescue path.
 
 ## Recovery
 

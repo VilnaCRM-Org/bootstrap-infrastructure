@@ -1,0 +1,6 @@
+enabled: false
+replicas: 2
+antiAffinity:
+  required: true
+podDisruptionBudget:
+  enabled: true

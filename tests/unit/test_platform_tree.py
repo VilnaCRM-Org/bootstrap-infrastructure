@@ -8,6 +8,7 @@ import http.client
 import importlib
 import io
 import os
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -1694,3 +1695,400 @@ def test_pt010_unparsable_catalog_file(tenancy: Path) -> None:
         if item.startswith("PT010 platform/tenancy/tenants/bad.yaml")
     ]
     assert findings(tenancy, "PT010")
+
+
+# ------------------------------------------- local chart without an upstream
+
+LOCAL = "platform/addons/local"
+ARGO_MSG = "argoproj.io objects are not allowed here"
+LOCAL_IMAGE = {
+    "name": "docker.io/example/local",
+    "tag": "1.2.3",
+    "digest": "sha256:" + "f" * 64,
+}
+
+
+def add_local_addon(tree: Path) -> None:
+    """Add a valid add-on ``local`` whose chart has no upstream (upstream: false)."""
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            local={
+                "chart": {
+                    "name": "local",
+                    "source": "local",
+                    "path": LOCAL,
+                    "upstream": False,
+                    "version": "0.1.0",
+                },
+                "images": [dict(LOCAL_IMAGE)],
+            }
+        ),
+    )
+    write(
+        tree,
+        f"{LOCAL}/Chart.yaml",
+        {"apiVersion": "v2", "name": "local", "version": "0.1.0"},
+    )
+    values = {
+        "enabled": False,
+        "image": {
+            "repository": LOCAL_IMAGE["name"],
+            "tag": LOCAL_IMAGE["tag"],
+            "digest": LOCAL_IMAGE["digest"],
+        },
+    }
+    write(tree, f"{LOCAL}/values.yaml", values)
+    for env in ("local", "test", "prod"):
+        write(tree, f"{LOCAL}/values-{env}.yaml", {"enabled": False})
+    write(tree, f"{LOCAL}/templates/deployment.yaml", "kind: Deployment\n{{ x }}\n")
+    other = load(tree, "platform/projects/addon-argocd.yaml")
+    other["metadata"]["name"] = "addon-local"
+    other["spec"]["clusterResourceWhitelist"] = []
+    other["spec"]["destinations"] = [{**pt.ROOT_DESTINATIONS[0], "namespace": "local"}]
+    write(tree, "platform/projects/addon-local.yaml", other)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-local.yaml"),
+    )
+
+
+def local_rules(tree: Path) -> list[str]:
+    return [item.render() for item in pt.run_check(tree)]
+
+
+def test_local_chart_without_upstream_passes(tree: Path) -> None:
+    add_local_addon(tree)
+    assert local_rules(tree) == []
+
+
+@pytest.mark.parametrize(("key", "value"), [("name", "other"), ("version", "0.2.0")])
+def test_pt003_local_chart_name_and_version_equal_the_pin(
+    tree: Path, key: str, value: str
+) -> None:
+    add_local_addon(tree)
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update({key: value}))
+    assert local_rules(tree) == [
+        f"PT003 {LOCAL}/Chart.yaml {key}: {key} {value!r} differs from pin "
+        f"{'local' if key == 'name' else '0.1.0'!r}"
+    ]
+
+
+def test_pt003_local_chart_has_no_dependencies(tree: Path) -> None:
+    add_local_addon(tree)
+    dep = [{"name": "x", "version": "1.0.0", "repository": "https://x"}]
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update(dependencies=dep))
+    assert local_rules(tree) == [
+        f"PT003 {LOCAL}/Chart.yaml dependencies: "
+        "a local chart without upstream has no dependencies"
+    ]
+
+
+def test_pt003_the_argocd_addon_cannot_opt_out_of_its_upstream(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"]["chart"].update(upstream=False),
+    )
+    assert (
+        "PT003 platform/versions.yaml addons.argocd.chart.upstream: not allowed here"
+        in findings(tree, "PT003")
+    )
+
+
+def test_pt004_local_chart_has_no_upstream_annotation_or_charts_dir(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    annotation = {pt.UPSTREAM_ANNOTATION: "a" * 64}
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update(annotations=annotation))
+    write(tree, f"{LOCAL}/charts/x.tgz", b"x")
+    assert findings(tree, "PT004") == [
+        f"PT004 {LOCAL}/Chart.yaml annotations.{pt.UPSTREAM_ANNOTATION}: "
+        "a local chart without upstream has no upstream annotation",
+        f"PT004 {LOCAL}/charts : a local chart without upstream vendors nothing",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda image: image.update(tag="9.9.9"),
+        lambda image: image.update(digest="sha256:" + "0" * 64),
+        lambda image: image.update(repository="docker.io/example/other"),
+        lambda image: image.clear(),
+    ],
+)
+def test_pt009_local_chart_values_equal_the_pinned_image(
+    tree: Path, change: Any
+) -> None:
+    add_local_addon(tree)
+    edit(tree, f"{LOCAL}/values.yaml", lambda data: change(data["image"]))
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/{name}.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+        for name in ("values", *(f"values-{env}" for env in pt.ENVIRONMENTS))
+    ]
+
+
+def test_pt009_local_chart_base_image_checked_even_when_overlays_mask_it(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    good = load(tree, f"{LOCAL}/values.yaml")["image"]
+    edit(tree, f"{LOCAL}/values.yaml", lambda data: data["image"].update(tag="9.9.9"))
+    for env in pt.ENVIRONMENTS:
+        write(tree, f"{LOCAL}/values-{env}.yaml", {"image": good})
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/values.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+    ]
+
+
+def test_pt009_local_chart_environment_values_cannot_drift(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/values-prod.yaml", {"image": {"tag": "9.9.9"}})
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/values-prod.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+    ]
+
+
+def test_pt009_local_chart_without_base_values_skips_the_image_check(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    (tree / LOCAL / "values.yaml").unlink()
+    assert local_rules(tree) == [
+        f"PT005 {LOCAL}/values.yaml : values file is missing",
+        f"PT010 {LOCAL}/values.yaml : file is missing",
+    ]
+
+
+def test_pt009_local_chart_without_a_pinned_image_list(tree: Path) -> None:
+    add_local_addon(tree)
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["local"].update(images="bad"),
+    )
+    assert len(findings(tree, "PT009")) == 4
+
+
+def test_pt012_local_templates_are_not_parsed_as_yaml(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/sub/x.yaml", "{{- if .Values.enabled }}\n")
+    assert pt012(tree) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "kind: Application\n",
+        "kind: AppProject\n",
+        "{{- /* ApplicationSet */ -}}\n",
+    ],
+)
+def test_pt012_local_templates_refuse_argo_cd_objects(tree: Path, text: str) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/sub/app.yaml", text)
+    assert pt012(tree) == [f"PT012 {LOCAL}/templates/sub/app.yaml : {ARGO_MSG}"]
+
+
+def test_pt012_local_template_helpers_are_scanned_too(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/_helpers.tpl", "argoproj.io\n")
+    assert pt012(tree) == [f"PT012 {LOCAL}/templates/_helpers.tpl : {ARGO_MSG}"]
+
+
+def test_pt012_unreadable_local_template(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/bin.tpl", b"\xff\xfe")
+    assert pt012(tree) == [
+        f"PT012 {LOCAL}/templates/bin.tpl : template is not readable text"
+    ]
+
+
+def test_pt012_a_directory_in_templates_is_skipped(tree: Path) -> None:
+    add_local_addon(tree)
+    (tree / LOCAL / "templates/empty").mkdir()
+    assert pt012(tree) == []
+
+
+def test_pt012_the_argocd_templates_are_not_text_scanned_but_parsed(
+    tree: Path,
+) -> None:
+    write(tree, "platform/addons/argocd/templates/x.tpl", "argoproj.io\n")
+    assert pt012(tree) == []
+
+
+def test_pt012_an_addon_without_templates_is_skipped(tree: Path) -> None:
+    add_local_addon(tree)
+    shutil.rmtree(tree / LOCAL / "templates")
+    assert pt012(tree) == []
+
+
+# ------------------------------------------------------------------- PT013
+
+CLASS_FILE = f"{ADDON}/templates/priorityclasses.yaml"
+
+
+def class_docs(root: Path = ROOT) -> list[Any]:
+    return list(yaml.safe_load_all((root / CLASS_FILE).read_text(encoding="utf-8")))
+
+
+def put_classes(tree: Path, docs: list[Any]) -> None:
+    write(tree, CLASS_FILE, yaml.safe_dump_all(docs, sort_keys=False))
+
+
+def test_pt013_repository_classes_are_valid() -> None:
+    assert pt.priority_problems(class_docs()) == []
+    assert [d["metadata"]["name"] for d in class_docs()] == list(pt.PRIORITY_ORDER)
+    assert pt.ADDON_CLUSTER_KINDS["argocd"] >= {("scheduling.k8s.io", "PriorityClass")}
+
+
+def test_pt013_class_file_missing_is_pt010(tree: Path) -> None:
+    (tree / CLASS_FILE).unlink()
+    assert rules(tree) == ["PT010"]
+
+
+@pytest.mark.parametrize(
+    ("change", "needle"),
+    [
+        (lambda docs: docs.pop(), "classes must be exactly"),
+        (lambda docs: docs.append(dict(docs[0])), "classes must be exactly"),
+        (lambda docs: docs[1].update(value=2000000), "strictly descending"),
+        (lambda docs: docs[2].update(value=0), "strictly descending"),
+        (lambda docs: docs[3].update(value="-10000"), "strictly descending"),
+        (lambda docs: docs[1].update(value=100), "vilna-prod: value must be"),
+        (lambda docs: docs[0].update(value=2000000), "vilna-platform: value must"),
+        (lambda docs: docs[2].update(value=-500), "vilna-batch: value must be"),
+        (lambda docs: docs[3].update(value=-20000), "vilna-test: value must be"),
+        (lambda docs: docs[3].update(preemptionPolicy="PreemptLowerPriority"), "Never"),
+        (lambda docs: docs[2].pop("preemptionPolicy"), "preemptionPolicy"),
+        (lambda docs: docs[0].update(preemptionPolicy="Never"), "preemptionPolicy"),
+        (lambda docs: docs[1].update(globalDefault=True), "globalDefault"),
+        (lambda docs: docs[1].pop("globalDefault"), "globalDefault"),
+        (lambda docs: docs[0]["metadata"].pop("annotations"), "Delete=false"),
+        (lambda docs: docs[0].update(kind="Role"), "kind"),
+        (lambda docs: docs[0].update(apiVersion="v1"), "apiVersion"),
+        (lambda docs: docs[0].pop("description"), "description is required"),
+        (lambda docs: docs[0].update(description="  "), "description is required"),
+    ],
+)
+def test_pt013_class_policy(tree: Path, change: Any, needle: str) -> None:
+    docs = class_docs()
+    change(docs)
+    put_classes(tree, docs)
+    found = findings(tree, "PT013")
+    assert found
+    assert all(item.startswith(f"PT013 {CLASS_FILE} : ") for item in found)
+    assert any(needle in item for item in found)
+
+
+def test_pt008_only_the_argocd_project_may_write_priority_class(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/projects/addon-argocd.yaml",
+        lambda data: data["spec"]["clusterResourceWhitelist"].append(
+            {"group": "scheduling.k8s.io", "kind": "PriorityClass"}
+        ),
+    )
+    assert findings(tree, "PT008") == []
+    add_other_project(
+        tree,
+        lambda data: data["spec"].update(
+            clusterResourceWhitelist=[
+                {"group": "scheduling.k8s.io", "kind": "PriorityClass"}
+            ]
+        ),
+    )
+    assert len(findings(tree, "PT008")) == 1
+
+
+def fake_helm(text: str) -> Any:
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str], **kwargs: Any) -> Any:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    runner.seen = seen  # type: ignore[attr-defined]
+    return runner
+
+
+def class_render(*extra: Any, drop: str | None = None) -> str:
+    docs = [d for d in class_docs() if d["metadata"]["name"] != drop]
+    return yaml.safe_dump_all([*docs, *extra], sort_keys=False)
+
+
+def test_rendered_classes_accept_the_reviewed_four() -> None:
+    other = {"kind": "ConfigMap", "metadata": {"name": "ignored"}}
+    text = class_render(other)
+    assert pt.rendered_priority_problems(text, class_docs()) == []
+    stripped = [
+        {k: v for k, v in d.items() if k != "globalDefault"} for d in class_docs()
+    ]
+    text = yaml.safe_dump_all(stripped, sort_keys=False)
+    assert pt.rendered_priority_problems(text, class_docs()) == []
+
+
+def test_rendered_classes_reject_an_extra_class() -> None:
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    assert pt.rendered_priority_problems(class_render(extra), class_docs()) == [
+        "vilna-extra: PriorityClass is not one of the reviewed four"
+    ]
+
+
+def test_rendered_classes_reject_a_missing_class() -> None:
+    assert pt.rendered_priority_problems(
+        class_render(drop="vilna-test"), class_docs()
+    ) == ["vilna-test: reviewed PriorityClass is missing from the render"]
+
+
+def test_rendered_classes_reject_changed_or_repeated_classes() -> None:
+    changed = dict(class_docs()[1], value=7, globalDefault=True)
+    text = class_render(changed)
+    problems = pt.rendered_priority_problems(text, class_docs())
+    assert len(problems) == 1 and problems[0].startswith("vilna-prod: ")
+    assert "7" in problems[0] and "True" in problems[0]
+
+
+def test_cli_check_helm_renders_every_environment(
+    tree: Path, tmp_path: Path, capsys: Any
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    runner = fake_helm(class_render())
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 0
+    assert len(runner.seen) == len(pt.ENVIRONMENTS)
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    bad = fake_helm(class_render(extra))
+    assert pt.main(argv, pt.Deps(runner=bad)) == 1
+    err = capsys.readouterr().err
+    assert f"PT013 {ADDON} render[prod]: vilna-extra: PriorityClass" in err
+
+
+def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
+    argv = ["check", "--root", str(tree), "--helm", str(tree / "nope")]
+    assert pt.main(argv) == 2
+    assert "is not a file" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("broken", ["missing", "malformed"])
+def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
+    tree: Path, tmp_path: Path, capsys: Any, broken: str
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    if broken == "missing":
+        (tree / CLASS_FILE).unlink()
+    else:
+        (tree / CLASS_FILE).write_text("a: [\n", encoding="utf-8")
+    runner = fake_helm(class_render())
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 1
+    assert runner.seen == []
+    assert "PT010" in capsys.readouterr().err

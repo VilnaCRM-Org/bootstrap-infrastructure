@@ -48,8 +48,8 @@ Answers open item OQ-1 of epic E19 (website). Chart: `charts/vilna-service`.
 - D6 No traffic-router plugin wiring. The Rollout canary stays
   replica-weighted; the route targets the one Service. The Argo Rollouts
   Gateway API plugin is a later story.
-- D7 Chart version 0.2.0 (minor, additive). If #807 (also 0.2.0) merges
-  first, this change rebases to 0.3.0.
+- D7 Chart version 0.3.0 (minor, additive). #807 merged first with 0.2.0
+  (priorityClassName), so this change takes 0.3.0.
 - D8 Cluster smoke. `scripts/platform_chart_smoke.py` runs after the tenancy
   phase of the Platform CI disposable-cluster e2e (`make test-platform-cluster`,
   k3d and kind). It renders the consumer with `values/valid/web.yaml` through

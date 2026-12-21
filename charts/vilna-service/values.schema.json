@@ -374,6 +374,14 @@
       "minimum": 1,
       "maximum": 600
     },
+    "priorityClassName": {
+      "type": "string",
+      "enum": [
+        "vilna-prod",
+        "vilna-batch",
+        "vilna-test"
+      ]
+    },
     "canary": {
       "type": "object",
       "additionalProperties": false,

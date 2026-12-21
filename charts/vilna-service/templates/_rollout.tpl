@@ -111,6 +111,9 @@ spec:
       {{- if dig "create" true $sa }}
       serviceAccountName: {{ include "vilna-service.name" . | quote }}
       {{- end }}
+      {{- with $v.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ int $v.terminationGracePeriodSeconds }}

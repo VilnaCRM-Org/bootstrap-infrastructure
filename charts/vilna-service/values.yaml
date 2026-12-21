@@ -82,3 +82,6 @@ httpRoute:
   parentRefs: []
   hostnames: []
   rules: []
+# priorityClassName is absent by default (the pod gets priority 0). A service sets
+# one of vilna-prod, vilna-batch or vilna-test (S38.5); a test namespace admits
+# only vilna-test pods, so a test deploy that omits it is rejected.

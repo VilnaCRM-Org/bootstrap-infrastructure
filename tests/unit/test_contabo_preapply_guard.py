@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -890,8 +891,8 @@ def test_committed_stack_files_respect_the_node_cap() -> None:
     assert guard.check_nodes(list(configs.values())).ok
     for config in configs.values():
         assert guard.check_stack_firewall(config).ok
-    # Issue 792: only rehearsal attaches now; main attaches after its joins.
-    assert configs["main"].firewall_attach is False
+    # Issue 792: both stacks attach; main only after its joins (RI019).
+    assert configs["main"].firewall_attach is True
     assert configs["rehearsal"].firewall_attach is True
 
 
@@ -1262,7 +1263,7 @@ def test_main_preview_nodes_and_unset(
     argv = ["preview", "--input", str(good), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_OK
     checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
-    assert checks == ["preview", "creates", "firewall-steps"]
+    assert checks == ["preview", "creates", "firewall-steps", "edge-tls"]
     bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
     argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
@@ -1701,7 +1702,7 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         (1, "join"),
     ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
-        (1, "init")
+        (2, "init")
     ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
@@ -2070,9 +2071,291 @@ def test_preview_command_runs_the_firewall_steps_check(tmp_path: Path) -> None:
     assert guard.main(argv) == guard.EXIT_FINDINGS
 
 
+# --------------------------------------------- Cloudflare Zero Trust (issue 751)
+
+ZT_TYPES = (
+    guard.ZT_TUNNEL_TYPE,
+    guard.ZT_TUNNEL_CONFIG_TYPE,
+    guard.ZT_ACCESS_POLICY_TYPE,
+    guard.ZT_ACCESS_APPLICATION_TYPE,
+    guard.DNS_RECORD_TYPE,
+)
+GOOD_DNS = {"type": "CNAME", "proxied": True, "content": "abc.cfargotunnel.com"}
+
+
+def _zt_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
+    if type_token == guard.DNS_RECORD_TYPE and "inputs" not in state:
+        state["inputs"] = dict(GOOD_DNS)
+    step = _cf_step(type_token, op, **state)
+    step["newState"]["inputs"] = state.get("inputs", {})
+    return step
+
+
+def test_zt_type_tokens_match_sdk() -> None:
+    assert guard.ZT_TUNNEL_TYPE.endswith(":ZeroTrustTunnelCloudflared")
+    assert guard.DNS_RECORD_TYPE == "cloudflare:index/dnsRecord:DnsRecord"
+    assert all(guard.is_allowlisted_type(item) for item in ZT_TYPES)
+
+
+@pytest.mark.parametrize("type_token", ZT_TYPES)
+@pytest.mark.parametrize("op", ["create", "update", "same"])
+def test_zt_create_update_pass(type_token: str, op: str) -> None:
+    assert guard.check_preview({"steps": [_zt_step(type_token, op)]}).ok
+
+
+@pytest.mark.parametrize("type_token", ZT_TYPES)
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_zt_destructive_steps_refused(type_token: str, op: str) -> None:
+    findings = guard.check_preview({"steps": [_zt_step(type_token, op)]}).findings
+    assert any("refused" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_zt_requires_protect_and_retain(missing: str) -> None:
+    step = _zt_step(guard.ZT_TUNNEL_TYPE, **{missing: False})
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize(
+    ("override", "needle"),
+    [
+        ({"type": "A"}, "must be CNAME"),
+        ({"proxied": False}, "not proxied"),
+        ({"content": "evil.example.com"}, "cfargotunnel.com"),
+        ({"content": None}, "cfargotunnel.com"),
+    ],
+)
+def test_zt_dns_record_bad_inputs_refused(
+    override: dict[str, Any], needle: str
+) -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, **override})
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(needle in finding for finding in findings)
+
+
+def test_zt_dns_record_without_inputs_refused() -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs=None)
+    assert len(guard.check_preview({"steps": [step]}).findings) == 3
+
+
+def test_zt_dns_record_unknown_content_placeholder_passes() -> None:
+    inputs = {**GOOD_DNS, "content": guard.UNKNOWN_PLACEHOLDER}
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs=inputs)
+    assert guard.check_preview({"steps": [step]}).ok
+
+
 def test_firewall_guards_have_distinct_result_names() -> None:
     """The preview-rule guard and the committed-config guard differ in name."""
     rules = guard.check_firewall({"rules": []})
     config = guard.check_stack_firewall(_config("main", MAIN_NODES))
     assert rules.check == "firewall"
     assert config.check == "firewall-config"
+
+
+# ----------------------------------------------- Cloudflare edge TLS (issue 691)
+
+EDGE_ZONE = "zone-abc"
+EDGE_EXPRESSION = '(http.host in {"example.test" "www.example.test"})'
+GOOD_PAIRS = [
+    ("always_use_https", "on"),
+    ("min_tls_version", "1.2"),
+    ("tls_1_3", "on"),
+]
+
+
+def _edge_config(zone_id: Any = EDGE_ZONE, zone_name: Any = "example.test") -> Any:
+    zero_trust = {"zoneId": zone_id, "zoneName": zone_name}
+    return guard.parse_stack_config(
+        _stack_yaml(MAIN_NODES, **{"contabo-clusters:zeroTrust": zero_trust}), "main"
+    )
+
+
+def _setting(pair: tuple[Any, Any], op: str = "create", **inputs: Any) -> Any:
+    values = {"zoneId": EDGE_ZONE, "settingId": pair[0], "value": pair[1], **inputs}
+    return _zt_step(guard.ZONE_SETTING_TYPE, op, inputs=values)
+
+
+def _good_rule(**overrides: Any) -> dict[str, Any]:
+    rule = {
+        "action": "execute",
+        "actionParameters": {"id": guard.FREE_MANAGED_RULESET_ID},
+        "expression": EDGE_EXPRESSION,
+        "enabled": True,
+    }
+    return rule | overrides
+
+
+def _ruleset(op: str = "create", **overrides: Any) -> Any:
+    values: dict[str, Any] = {
+        "zoneId": EDGE_ZONE,
+        "kind": "zone",
+        "phase": guard.WAF_PHASE,
+        "rules": [_good_rule()],
+    }
+    return _zt_step(guard.RULESET_TYPE, op, inputs=values | overrides)
+
+
+def _edge_findings(step: Any, config: Any = None) -> list[str]:
+    document = {"steps": [step]}
+    config = config or _edge_config()
+    return [
+        *guard.check_preview(document).findings,
+        *guard.check_edge_tls(document, config).findings,
+    ]
+
+
+def test_edge_type_tokens_match_sdk() -> None:
+    assert guard.ZONE_SETTING_TYPE == "cloudflare:index/zoneSetting:ZoneSetting"
+    assert guard.RULESET_TYPE == "cloudflare:index/ruleset:Ruleset"
+    assert guard.is_allowlisted_type(guard.ZONE_SETTING_TYPE)
+    assert guard.is_allowlisted_type(guard.RULESET_TYPE)
+
+
+@pytest.mark.parametrize("pair", GOOD_PAIRS)
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_edge_valid_settings_pass(pair: tuple[str, str], op: str) -> None:
+    assert _edge_findings(_setting(pair, op)) == []
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_edge_valid_ruleset_passes(op: str) -> None:
+    assert _edge_findings(_ruleset(op)) == []
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [
+        ("min_tls_version", "1.0"),
+        ("min_tls_version", 1.2),
+        ("always_use_https", "off"),
+        ("tls_1_3", "off"),
+        ("ssl", "flexible"),
+        ("unknown", "on"),
+        (["x"], "on"),
+        (None, None),
+    ],
+)
+def test_edge_bad_setting_refused(pair: tuple[Any, Any]) -> None:
+    findings = _edge_findings(_setting(pair))
+    assert any("zone setting" in finding for finding in findings)
+
+
+def test_edge_setting_without_inputs_refused() -> None:
+    step = _setting(GOOD_PAIRS[0])
+    step["newState"]["inputs"] = "x"
+    assert _edge_findings(step)
+
+
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+@pytest.mark.parametrize("make", [lambda op: _setting(GOOD_PAIRS[0], op), _ruleset])
+def test_edge_destructive_steps_refused(op: str, make: Any) -> None:
+    findings = _edge_findings(make(op))
+    assert any("refused" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+@pytest.mark.parametrize("make", [lambda: _setting(GOOD_PAIRS[0]), _ruleset])
+def test_edge_requires_protect_and_retain(missing: str, make: Any) -> None:
+    step = make()
+    step["newState"][missing] = False
+    assert any(missing in finding for finding in _edge_findings(step))
+
+
+@pytest.mark.parametrize("zone", ["zone-other", None, "REPLACE_WITH_ZONE_ID"], ids=str)
+def test_edge_wrong_zone_id_refused(zone: Any) -> None:
+    step = _setting(GOOD_PAIRS[0], zoneId=zone)
+    assert any("zoneId" in finding for finding in _edge_findings(step))
+
+
+@pytest.mark.parametrize("zone_id", [None, "REPLACE_WITH_ZONE_ID", ""])
+def test_edge_uncommitted_zone_refuses_any_step(zone_id: Any) -> None:
+    config = _edge_config(zone_id=zone_id)
+    step = _setting(GOOD_PAIRS[0], zoneId="REPLACE_WITH_ZONE_ID")
+    assert any("zoneId" in finding for finding in _edge_findings(step, config))
+
+
+def test_edge_stack_without_zero_trust_has_no_zone() -> None:
+    config = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
+    assert config.zone_id is None
+    assert _edge_findings(_ruleset(), config)
+
+
+@pytest.mark.parametrize(
+    ("override", "needle"),
+    [
+        ({"phase": "http_request_firewall_custom"}, "phase"),
+        ({"kind": "root"}, "kind"),
+        ({"rules": [_good_rule(), _good_rule()]}, "exactly one rule"),
+        ({"rules": []}, "exactly one rule"),
+        ({"rules": "x"}, "exactly one rule"),
+        ({"rules": ["x"]}, "action"),
+        ({"rules": [_good_rule(action="skip")]}, "'execute'"),
+        ({"rules": [_good_rule(enabled=False)]}, "enabled"),
+        ({"rules": [_good_rule(actionParameters={"id": "other"})]}, "must execute"),
+        ({"rules": [_good_rule(actionParameters=None)]}, "must execute"),
+        (
+            {
+                "rules": [
+                    _good_rule(
+                        actionParameters={
+                            "id": guard.FREE_MANAGED_RULESET_ID,
+                            "overrides": {"enabled": False},
+                        }
+                    )
+                ]
+            },
+            "override",
+        ),
+        (
+            {"rules": [_good_rule(expression='(http.host eq "evil.test")')]},
+            "expression",
+        ),
+        ({"rules": [_good_rule(expression=None)]}, "expression"),
+        ({"accountId": "acct"}, "accountId"),
+    ],
+)
+def test_edge_bad_ruleset_refused(override: dict[str, Any], needle: str) -> None:
+    findings = _edge_findings(_ruleset(**override))
+    assert any(needle in finding for finding in findings), findings
+
+
+def test_edge_ruleset_without_inputs_refused() -> None:
+    step = _ruleset()
+    step["newState"]["inputs"] = None
+    assert _edge_findings(step)
+
+
+def test_edge_checks_skip_other_types_and_read_steps() -> None:
+    other = _zt_step(guard.ZT_TUNNEL_TYPE)
+    read = _setting(GOOD_PAIRS[0], "read", zoneId="zone-other")
+    document = {"steps": [other, read]}
+    assert guard.check_edge_tls(document, _edge_config()).ok
+
+
+def test_edge_waf_expression_matches_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert guard.waf_expression("example.test") == EDGE_EXPRESSION
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
+    )
+    monkeypatch.setitem(sys.modules, "pulumi_cloudflare", types.ModuleType("c"))
+    monkeypatch.delitem(sys.modules, "_edge_tls", raising=False)
+    program = importlib.import_module("_edge_tls")
+    monkeypatch.delitem(sys.modules, "_edge_tls", raising=False)
+    assert program.FREE_MANAGED_RULESET_ID == guard.FREE_MANAGED_RULESET_ID
+    assert program.WAF_PHASE == guard.WAF_PHASE
+    assert {(s, v) for _, s, v in program.ZONE_SETTINGS} == guard.EDGE_ZONE_SETTINGS
+
+
+def test_edge_run_preview_includes_the_edge_check(tmp_path: Path) -> None:
+    config = tmp_path / "Pulumi.main.yaml"
+    zero_trust = {"zoneId": EDGE_ZONE, "zoneName": "example.test"}
+    config.write_text(
+        _stack_yaml(MAIN_NODES, **{"contabo-clusters:zeroTrust": zero_trust}),
+        encoding="utf-8",
+    )
+    step = _setting(GOOD_PAIRS[0], zoneId="zone-other")
+    preview = _write(tmp_path, "p.json", {"steps": [step]})
+    argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
+    assert guard.main(argv) == guard.EXIT_FINDINGS

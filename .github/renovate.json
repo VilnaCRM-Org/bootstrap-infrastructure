@@ -42,6 +42,11 @@
       "groupName": "platform addon argocd",
       "matchDepTypes": ["argocd"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon cloudflared",
+      "matchDepTypes": ["cloudflared"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

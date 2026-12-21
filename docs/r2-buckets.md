@@ -38,6 +38,8 @@ Names only. No value is ever written down, printed or committed.
 | `vilnacrm-pulumi-state-r2` (existing) | Item Read/Write on `vilnacrm-pulumi-state` (eu) | org `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | unchanged |
 | `contabo-clusters-r2-read` | Workers R2 Storage Read, account | org `CLOUDFLARE_R2_READ_TOKEN` | selected: this repository |
 | `contabo-clusters-r2-admin` | Workers R2 Storage Write, account | env `CLOUDFLARE_R2_ADMIN_TOKEN` | `contabo-test`, `contabo-prod` |
+| `contabo-clusters-test-admin` (issue 751) | Workers R2 Storage Write, Cloudflare Tunnel Write, Access: Apps and Policies Write (account) plus DNS Write, Zone Settings Write and Zone WAF Write (#691) on the test zone only | env `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` | `contabo-test` |
+| `contabo-clusters-prod-admin` (issue 751) | same, the three zone grants on the prod zone only | same name | `contabo-prod` |
 | `k3s-etcd-main` | Item Read/Write on `backups-etcd` | env `K3S_ETCD_S3_ACCESS_KEY_ID`, `K3S_ETCD_S3_SECRET_ACCESS_KEY` | `contabo-prod` |
 | `k3s-etcd-rehearsal` | Item Read/Write on `backups-etcd-rehearsal` | same names | `contabo-test` |
 
@@ -45,8 +47,18 @@ In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
 
 - `preview-run` and `apply-plan`: from `CLOUDFLARE_R2_READ_TOKEN`, on the
   Pulumi step only.
-- `apply-run`: from `CLOUDFLARE_R2_ADMIN_TOKEN`, on the `up --plan` step only,
-  after the environment approval.
+- `apply-run`: from `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, falling back to
+  `CLOUDFLARE_R2_ADMIN_TOKEN` until the owner has run `make state-backend-up`
+  (the R2 resources keep working, Zero Trust stays disabled meanwhile), on the
+  `up --plan` step only, after the environment approval.
+- `reinstall-run`: `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` on the reinstall step only,
+  with no fallback; the helper fetches the tunnel tokens with it.
+- The old shared `CLOUDFLARE_R2_ADMIN_TOKEN` is retired by a follow-up once the
+  new secrets exist. The read token stays R2-read only and never gains a Tunnel
+  permission (Tunnel Write can read connector tokens, and PR previews run
+  PR-head code).
+- `r2-backup-inventory.yml`: from `CLOUDFLARE_R2_READ_TOKEN`, on the fetch
+  step only. It lists object metadata and uploads no artifact.
 - No other job or step holds either secret. The Pulumi program never passes the
   token to the provider, so it is not in state or in the plan digest. The
   preview redaction also scrubs it.
@@ -88,9 +100,69 @@ Do these in order. Do not post any `/pulumi` command before step 3 is done.
    `/pulumi prod preview` again. Every R2 step must be `same`.
 7. Merge last (owner). Main then never sees a Cloudflare resource without the
    read token in place.
-8. After the rehearsal cluster is up (story S1.8), run `k3s etcd-snapshot ls`
-   on the node. It must list S3 snapshots. This proves the etcd token resource
-   key. It reads metadata only.
+8. After the rehearsal cluster is up (story S1.8), post `/pulumi test preview`
+   and read the Backup inventory block in the comment. It must show the newest
+   rehearsal snapshot under 13 h. This proves the etcd token resource key. It
+   reads metadata only.
+
+## Backup inventory and alerts
+
+Issue 752. A read-only check lists the backup buckets and says whether fresh
+backups exist. It reads metadata only and never changes any bucket.
+
+Sources, per layout (`main` or `rehearsal`):
+
+- `etcd`: snapshots under `<layout>/etcd-snapshot-*` in `backups-etcd` or
+  `backups-etcd-rehearsal`. Metadata files and on-demand snapshots do not count.
+- `pg-base`: the newest base backup in `backups-pg` or `backups-pg-rehearsal`.
+- `pg-wal`: the newest WAL segment in the same bucket.
+
+Expectation rule: etcd is expected when a node of the stack has a `reinstall`
+entry in `pulumi/clusters/Pulumi.<layout>.yaml`. A missing bucket or an empty
+source is an alert only when the source is expected. pg is expected only when
+`backup/<stanza>/backup.info` exists; an absent bucket or a bucket without
+`backup.info` is `pending`.
+
+Thresholds (inclusive at the boundary):
+
+| Source | Alert when the newest object is older than |
+| --- | --- |
+| etcd snapshot | 13 h |
+| pg base backup | 26 h |
+| pg WAL | 5 min |
+
+Statuses of a source: `listed`, `absent` (no bucket), `error` (the listing
+failed) and `truncated` (the listing hit the page cap). An `error` or
+`truncated` source counts as an alert for the scheduled run. Evaluation also
+reports `error: source missing` or `error: source duplicated` when the
+inventory does not hold exactly one entry per source, and
+`error: inventory unreadable` when the file cannot be evaluated.
+
+Where it shows:
+
+- The PR preview comment has a `Backup inventory` block. The block never
+  changes the preview result. Without the durable R2 backend there is no block.
+  With it but no inventory file the block says `error: inventory missing`.
+- The daily `R2 Backup Inventory` workflow (cron `41 6 * * *`, plus a guarded
+  manual dispatch) runs for `main` and `rehearsal`. An alert fails the run and
+  the block goes to the run summary. It uploads no artifact. It runs 41
+  minutes after the 06:00 UTC k3s snapshot, so a healthy cluster shows a fresh
+  snapshot. A node reinstalled less than 13 hours ago may fire
+  `EtcdSnapshotMissing` until its first scheduled snapshot (every 6 hours from
+  00:00 UTC).
+
+Limits:
+
+- The scheduled workflow is a stopgap until the vmalert routing of S2.7.
+- GitHub notifies only the actor who last changed the cron line. GitHub also
+  disables scheduled workflows after 60 days without repository activity.
+- WAL freshness needs `archive_timeout` of 5 minutes or less. S2.5 must set it.
+- The pg directory walk is tested against fixtures only until S2.5 creates a
+  real pgBackRest repository.
+- `pg-base` and `pg-wal` judge the newest object across all stanzas of the
+  bucket. A per-stanza rule is left to issue 803 for a bucket with several
+  stanzas.
+- Contabo snapshots are never backups. They do not count here.
 
 ## Approval gate notes
 
@@ -109,13 +181,22 @@ Do these in order. Do not post any `/pulumi` command before step 3 is done.
   refuses destructive bucket steps, buckets are protected, and the state bucket
   is owned by another stack.
 - R2: the read token can read every object (etcd snapshots, pg backups) and is
-  available to `preview-run`. The token is account-wide (Cloudflare has no
+  available to `preview-run`, `apply-plan` and the fetch step of the scheduled
+  `r2-backup-inventory.yml`. The token is account-wide (Cloudflare has no
   narrower permission group for bucket configuration) and any same-repo
   workflow can reach it. This is comparable to the Contabo API credentials
   that preview-run already holds. Etcd snapshots contain Kubernetes Secrets and
   later pg backups hold customer data, so before those buckets hold data enable
   k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
   S1.8 and follow-up #796).
+- R3 (issue 751): Tunnel and Access permissions are account-wide on one Free
+  account, so the test token (`contabo-clusters-test-admin`) can still change
+  prod tunnels and Access applications; only the zone grants (DNS, Zone Settings and Zone WAF
+  Write) are limited to one zone.
+  Keep the `contabo-test` environment approval as strict as `contabo-prod`. The
+  zone ids come from the state-backend config `zoneIds` (`test`, `prod`); while
+  one is a `REPLACE_WITH_` placeholder that token is created without its zone
+  policy and a warning is shown.
 - The provider behaviour (permission group names, `location` casing, lock
   condition fields) is verified only by the first owner preview.
 
@@ -125,4 +206,6 @@ These buckets and their locks move to a follow-up issue: `backups-pg`,
 `backups-pg-rehearsal`, `log-archive` (Age 400 days lock), `backups-copy-locked`
 (Age 30 days lock), `pulumi-state-backup` and `key-escrow` (Indefinite lock).
 The guard already refuses destructive operations on locks and lifecycles, and
-a lock update, so the follow-up can add them safely.
+a lock update, so the follow-up can add them safely. Issue 796 tracks the
+buckets and locks. Issue 803 tracks the pg tokens and the live proof of AC2
+(missing base backup alert) once the pg buckets exist.

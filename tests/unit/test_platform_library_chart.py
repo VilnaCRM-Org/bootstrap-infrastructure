@@ -24,7 +24,7 @@ plc = importlib.import_module("platform_library_chart")
 pv = importlib.import_module("platform_versions")
 crd = importlib.import_module("platform_library_chart_crd")
 
-TODAY = dt.date(2026, 12, 20)
+TODAY = dt.date(2026, 12, 21)
 VALUES = ROOT / plc.CONSUMER / "values"
 VALID = sorted(path.name for path in (VALUES / "valid").glob("*.yaml"))
 INVALID = sorted(path.name for path in (VALUES / "invalid").glob("*.yaml"))
@@ -1505,3 +1505,74 @@ def test_lc011_a_render_that_is_not_yaml_is_a_finding(
     assert code == 1 and "LC011" in only_rules(out)
     finding = next(f for f in report_of(out)["findings"] if f["rule"] == "LC011")
     assert finding["message"].startswith("render is not valid YAML: ")
+
+
+# ----------------------------------------------------- priorityClassName (S38.5)
+
+LIBRARY = ROOT / "charts/vilna-service"
+PRIORITY_ENUM = ["vilna-prod", "vilna-batch", "vilna-test"]
+
+
+def test_priority_class_schema_is_an_optional_enum() -> None:
+    schema = json.loads((LIBRARY / "values.schema.json").read_text(encoding="utf-8"))
+    assert schema["properties"]["priorityClassName"] == {
+        "type": "string",
+        "enum": PRIORITY_ENUM,
+    }
+    assert "priorityClassName" not in schema["required"]
+    assert "vilna-platform" not in PRIORITY_ENUM
+
+
+def test_priority_class_is_absent_from_the_library_defaults() -> None:
+    values = yaml.safe_load((LIBRARY / "values.yaml").read_text(encoding="utf-8"))
+    assert "priorityClassName" not in values
+
+
+def test_priority_class_reaches_the_pod_template_only_when_set() -> None:
+    text = (LIBRARY / "templates/_rollout.tpl").read_text(encoding="utf-8")
+    assert text.count("priorityClassName") == 2
+    assert "{{- with $v.priorityClassName }}" in text
+    template = text[text.index("  template:") :]
+    assert template.index("priorityClassName") < template.index("containers:")
+
+
+def test_library_version_matches_every_consumer_dependency() -> None:
+    version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
+        "version"
+    ]
+    assert version == "0.3.0"
+    for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
+        chart = yaml.safe_load(
+            (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")
+        )
+        assert [d["version"] for d in chart["dependencies"]] == [version]
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("value", [None, *PRIORITY_ENUM, "vilna-platform", 5])
+def test_priority_class_renders_or_is_rejected_by_real_helm(
+    tmp_path: Path, value: Any
+) -> None:
+    consumer = tmp_path / "tests/charts/vilna-service-consumer"
+    shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", consumer)
+    shutil.copytree(LIBRARY, tmp_path / "charts/vilna-service")
+    shutil.copytree(LIBRARY, consumer / "charts/vilna-service")
+    argv = ["helm", "template", "x", str(consumer)]
+    argv += ["-f", str(consumer / "values/valid/minimal.yaml")]
+    if value is not None:
+        argv += ["--set", f"vilna-service.priorityClassName={value}"]
+    home = str(tmp_path / "helm")
+    env = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": home}
+    env["PATH"] += ":" + str(Path(str(shutil.which("helm"))).parent)
+    out = subprocess.run(  # nosec B603
+        argv, capture_output=True, text=True, check=False, env=env
+    )
+    if value in (None, *PRIORITY_ENUM):
+        assert out.returncode == 0, out.stderr
+        rendered = [d for d in yaml.safe_load_all(out.stdout) if d]
+        rollout = next(d for d in rendered if d["kind"] == "Rollout")
+        pod = rollout["spec"]["template"]["spec"]
+        assert pod.get("priorityClassName") == value
+    else:
+        assert out.returncode != 0
+        assert "at '/priorityClassName'" in out.stderr

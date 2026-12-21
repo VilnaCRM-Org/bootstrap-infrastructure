@@ -62,6 +62,21 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
 12. (Issue 386) ``cloudflare.R2BucketLifecycle(account_id=..., bucket_name=...,
     jurisdiction="eu", rules=[...])`` has this rule shape; it replaces the
     bucket's whole lifecycle configuration and cannot be imported.
+13. (Issue 751) Permission groups ``Cloudflare Tunnel Write`` and ``Access:
+    Apps and Policies Write`` are expected to have scope
+    ``com.cloudflare.api.account`` and
+    ``DNS Write`` scope ``com.cloudflare.api.account.zone`` (the list
+    result items expose ``.scopes``, a list of strings, in 6.15.0; the scope
+    string values themselves are NOT verified); each
+    matches exactly once by name and scope. The zone resource key is
+    ``com.cloudflare.api.account.zone.<zone id>``. The new tokens
+    ``contabo-clusters-test-admin``/``-prod-admin`` and the environment secrets
+    ``CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`` appear only as creates in the preview.
+14. (Issue 691) Permission groups ``Zone Settings Write`` and ``Zone WAF Write``
+    are expected to have scope ``com.cloudflare.api.account.zone`` and each
+    matches exactly once by name and scope (the names and scope strings are NOT
+    verified). They sit in the admin tokens' zone policy next to ``DNS Write``:
+    created with them, or updated in place if the tokens already exist.
 """
 
 from __future__ import annotations
@@ -75,9 +90,11 @@ import pulumi_random as random
 from _token_digest import (
     DEFAULT_JURISDICTION,
     account_resource_key,
+    is_placeholder,
     r2_bucket_resource_key,
     repository_ids,
     sha256_hex,
+    zone_resource_key,
 )
 
 import pulumi
@@ -94,6 +111,22 @@ ALL_GROUP_NAMES = (
     ITEM_WRITE_GROUP,
     ACCOUNT_READ_GROUP,
     ACCOUNT_WRITE_GROUP,
+)
+TUNNEL_WRITE_GROUP = "Cloudflare Tunnel Write"
+ACCESS_WRITE_GROUP = "Access: Apps and Policies Write"
+DNS_WRITE_GROUP = "DNS Write"
+ZONE_SETTINGS_WRITE_GROUP = "Zone Settings Write"
+ZONE_WAF_WRITE_GROUP = "Zone WAF Write"
+ZONE_WRITE_GROUPS = (DNS_WRITE_GROUP, ZONE_SETTINGS_WRITE_GROUP, ZONE_WAF_WRITE_GROUP)
+ACCOUNT_SCOPE = "com.cloudflare.api.account"
+ZONE_SCOPE = "com.cloudflare.api.account.zone"
+# Groups matched by name AND scope (a name can exist under several scopes).
+SCOPED_GROUPS = (
+    (TUNNEL_WRITE_GROUP, ACCOUNT_SCOPE),
+    (ACCESS_WRITE_GROUP, ACCOUNT_SCOPE),
+    (DNS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_SETTINGS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_WAF_WRITE_GROUP, ZONE_SCOPE),
 )
 REPOSITORY = "bootstrap-infrastructure"
 TEST_ENVIRONMENT = "contabo-test"
@@ -141,6 +174,19 @@ for group_name in ALL_GROUP_NAMES:
             f"expected exactly the permission groups {list(ALL_GROUP_NAMES)}, "
             f"found {len(matches)} named {group_name!r}; confirm the names "
             "against the provider"
+        )
+    group_ids[group_name] = matches[0]
+for group_name, group_scope in SCOPED_GROUPS:
+    matches = [
+        group.id
+        for group in permission_groups.results
+        if group.name == group_name and group_scope in group.scopes
+    ]
+    if len(matches) != 1:
+        raise pulumi.RunError(
+            f"expected exactly one permission group named {group_name!r} with "
+            f"scope {group_scope!r}, found {len(matches)}; confirm the name and "
+            "scope against the provider"
         )
     group_ids[group_name] = matches[0]
 
@@ -240,13 +286,18 @@ bucket_lifecycle = cloudflare.R2BucketLifecycle(
 )
 
 
-def account_token(name: str, group_names: tuple[str, ...], resource_key: str) -> Any:
-    """Return a protected account-owned token with one scoped policy."""
+def account_token(
+    name: str,
+    group_names: tuple[str, ...],
+    resource_key: str,
+    extra_policies: tuple[dict[str, object], ...] = (),
+) -> Any:
+    """Return a protected account-owned token: one scoped policy plus extras."""
     return cloudflare.AccountToken(
         name,
         account_id=account_id,
         name=name,
-        policies=[scoped_policy(group_names, resource_key)],
+        policies=[scoped_policy(group_names, resource_key), *extra_policies],
         opts=pulumi.ResourceOptions(protect=True),
     )
 
@@ -292,6 +343,45 @@ r2_read_secret = github.ActionsOrganizationSecret(
     value=pulumi.Output.secret(r2_read_token.value),
     opts=pulumi.ResourceOptions(protect=True),
 )
+
+# Issue 751: one account-owned token per environment for the clusters stack
+# (R2 write, Tunnel write, Access apps and policies write, and DNS write,
+# Zone Settings write and Zone WAF write on only that environment's zone).
+# Tunnel and Access permissions are account-wide on one Free account, so the
+# test token can still change prod tunnels and Access objects; keep the
+# contabo-test approval as strict as contabo-prod.
+zone_ids = config.require_object("zoneIds")
+
+
+def clusters_admin_token(environment_key: str) -> Any:
+    """Return the clusters admin token of one environment ("test" or "prod")."""
+    zone_id = zone_ids[environment_key]
+    zone_policies: tuple[dict[str, object], ...] = ()
+    if is_placeholder(zone_id):
+        pulumi.log.warn(
+            f"zoneIds.{environment_key} is still {zone_id}; the "
+            f"contabo-clusters-{environment_key}-admin token is declared "
+            "without its zone policy until the zone id is committed"
+        )
+    else:
+        zone_policies = (scoped_policy(ZONE_WRITE_GROUPS, zone_resource_key(zone_id)),)
+    return account_token(
+        f"contabo-clusters-{environment_key}-admin",
+        (ACCOUNT_WRITE_GROUP, TUNNEL_WRITE_GROUP, ACCESS_WRITE_GROUP),
+        account_key,
+        zone_policies,
+    )
+
+
+clusters_admin_secrets = [
+    environment_secret(
+        environment, "CLOUDFLARE_CLUSTERS_ADMIN_TOKEN", clusters_admin_token(key).value
+    )
+    for environment, key in (
+        (TEST_ENVIRONMENT, "test"),
+        (PROD_ENVIRONMENT, "prod"),
+    )
+]
 admin_secrets = [
     environment_secret(environment, "CLOUDFLARE_R2_ADMIN_TOKEN", r2_admin_token.value)
     for environment in (TEST_ENVIRONMENT, PROD_ENVIRONMENT)

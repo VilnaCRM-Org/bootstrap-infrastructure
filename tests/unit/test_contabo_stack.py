@@ -443,6 +443,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "preview",
         "creates",
         "firewall-steps",
+        "edge-tls",
         "unset-import",
         "unset-product",
         "product",
@@ -926,6 +927,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
         "preview",
         "creates",
         "firewall-steps",
+        "edge-tls",
         "unset-import",
         "unset-product",
     ]

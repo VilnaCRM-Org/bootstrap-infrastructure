@@ -33,3 +33,9 @@ Times in Asia/Tbilisi. Base origin/main 0b73331. Branch claude/451-init-containe
 - Code review (claude-router:audit, Opus, high): PASS, 0 important. The reviewer ran deptry, ruff, xenon (B/B/A), lint-imports, bandit, the PLATFORM_TREE_TESTS suites (736 passed, 100% line and branch) and the library-chart helper plus contract tests (143 passed).
 - Nits accepted as residual: the smoke's worst-case slow-failure path can exceed the parent's `timeout*4` budget, and that path only drops evidence on a stalled disposable cluster. Header values still accept C0 control characters other than CR, LF and NUL; injection is blocked, and the Gateway rejects the rest at runtime.
 - Before ready: CI must be green on the head that carries this log, including the live k3d and kind smoke.
+
+### Merge of origin/main 3b96cdc (#807, #808, #804, #815, #817)
+- The owner paused CI, then asked for this merge. #807 (chart 0.2.0, priorityClassName) merged first, so this change is now chart 0.3.0 (Chart.yaml, both consumer dependencies, docs, README, D7, and the #807 version test).
+- Conflicts: charts/vilna-service/values.yaml and tests/unit/test_platform_library_chart.py. Both kept both sides; no logic changed. The templates auto-merged: priorityClassName and initContainers live side by side in _rollout.tpl.
+- Local after merge: platform_library_chart.py ci rc 0 (LC001-LC011, helm-unittest green). The library-chart, workflow-contract, quality-contract and chart-smoke unit tests passed (185). ruff and deptry are clean.
+- Chart behaviour did not change beyond the merge itself, so the iteration 3 gate verdict stands. CI on the merge head is the remaining proof.
