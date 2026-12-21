@@ -141,18 +141,15 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
   write-access author the environment approval is the only boundary.
 - The token lives only in the `contabo-test` environment secret, read only by
   jobs that need the environment's approval.
-- Owner recommendation only; this PR neither changes nor enforces these
-  settings, and the owner decides. Live values as of 2026-12-21:
-  `contabo-test` has required reviewer Kravalg; `contabo-prod` has required
-  reviewers Kravalg or dmytrocraft; both have "Prevent self-review" off and no
-  deployment-branch policy. Recommended: Kravalg as the sole required
-  reviewer on both environments with "Prevent self-review" on. Both admin
-  tokens reach the whole Cloudflare account, so the weakest environment sets
-  the bar. Removing dmytrocraft as a `contabo-prod` approver is the owner's
-  call. Steps: Settings, Environments, `<env>`, "Required reviewers" (tick,
-  add Kravalg only) and "Prevent self-review" (tick), save; repeat for the
-  other environment. Do not add a `main`-only deployment-branch rule: applies
-  run from the PR head branch, so it would block every apply.
+- Owner decision, 2026-12-21 (applied live by the owner, not by this PR):
+  Kravalg is the sole required reviewer on both `contabo-test` and
+  `contabo-prod`; dmytrocraft was removed from `contabo-prod`. Both admin
+  tokens reach the whole Cloudflare account, so both environments hold the
+  same bar. "Prevent self-review" stays off by owner choice, because one
+  person runs every apply; administrator bypass stays on; no
+  deployment-branch policy is set. A `main`-only deployment-branch rule would
+  block every apply, because applies run from the PR head branch. To review:
+  Settings, Environments, `<env>`, "Required reviewers".
 - A separate Cloudflare account for test removes the cross-environment reach;
   it is listed under follow-ups.
 
@@ -211,7 +208,7 @@ the network path only. Use another node's hostname if one node is down.
    `make state-backend-up`. If the tokens were already created while the ids
    were placeholders (no zone grants), this preview instead updates the two
    admin tokens in place to add the zone grants.
-4. Confirm the owner's decision on the environment reviewers (recommendation above).
+4. Done 2026-12-21: the owner set Kravalg as the sole required reviewer on both environments (see "Test token reach and its mitigations").
 5. In a reviewed PR set `zeroTrust.enabled: true` (rehearsal first), then `/pulumi test preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.
