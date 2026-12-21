@@ -362,7 +362,7 @@ def test_idempotence_job_is_read_only_ungated_and_after_reinstall_run() -> None:
 
 
 def test_idempotence_previews_the_planned_backend_and_requires_no_changes() -> None:
-    """Same backend as the plan, refresh and expect-no-changes, then analyse."""
+    """Same backend as the plan, no refresh, no exclude, expect-no-changes."""
     job = PULUMI_JOBS["idempotence"]
     assert job["env"]["BACKEND_URL"] == "${{ needs.apply-plan.outputs.backend_url }}"
     refuse = _step(
@@ -378,7 +378,9 @@ def test_idempotence_previews_the_planned_backend_and_requires_no_changes() -> N
     run = _step(PULUMI_JOBS, "idempotence", IDEMPOTENCE_STEP)["run"]
     assert 'pulumi login "${BACKEND_URL}"' in run
     assert "stack init" not in run
-    assert "--refresh --expect-no-changes --json --show-sames" in run
+    assert "--expect-no-changes --json --show-sames" in run
+    assert "--refresh" not in run
+    assert "--exclude" not in run
     assert (
         '--config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml"' in run
     )
@@ -462,18 +464,10 @@ def test_report_job_keeps_going_after_one_failed_environment() -> None:
     assert run.index("handle_gap;") > run.index("done 3<<<")
 
 
-def test_read_token_previews_exclude_unreadable_cloudflare_types() -> None:
-    """Drift and idempotence previews pass the helper's exclude patterns."""
-    runs = [
-        _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"],
-        next(
-            step["run"]
-            for step in _steps(PULUMI_JOBS, "idempotence")
-            if "pulumi -C" in step.get("run", "") and "preview" in step["run"]
-        ),
-    ]
-    for run in runs:
-        assert "scripts/contabo_drift.py refresh-excludes" in run
-        assert '--show-sames "${excludes[@]}"' in run
-        assert 'if [ "${#excludes[@]}" -eq 0 ]; then' in run
-        assert run.index("refresh-excludes") < run.index("--refresh")
+def test_drift_preview_excludes_unreadable_cloudflare_types() -> None:
+    """The nightly refresh passes the helper's exclude patterns."""
+    run = _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"]
+    assert "scripts/contabo_drift.py refresh-excludes" in run
+    assert '--show-sames "${excludes[@]}"' in run
+    assert 'if [ "${#excludes[@]}" -eq 0 ]; then' in run
+    assert run.index("refresh-excludes") < run.index("--refresh")

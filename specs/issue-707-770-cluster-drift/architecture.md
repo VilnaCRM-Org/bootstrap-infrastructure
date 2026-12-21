@@ -40,7 +40,9 @@ Subcommands, all pure file-in/file-out, exit 0 clean, 1 findings, 2 refused
   or `stale`.
 - `refresh-excludes`: prints the `--exclude` URN patterns (Cloudflare Zero
   Trust, DNS record, ruleset, zone setting) that both read-token previews pass,
-  because the R2 read token cannot read those types (merge of #808).
+  because the R2 read token cannot read those types (merge of #808). Only the
+  nightly drift preview uses it; excluded resources show as `same` even for an
+  unapplied change, so the nightly does not watch them (follow-up).
 - `prod-block --issues ISSUES`: exit 1 when any open issue carries
   `contabo-drift-test`.
 
@@ -80,8 +82,9 @@ secrets are repository-level already). Jobs:
   plan time only; it is not re-checked while `apply-run` waits for approval.
 - New job `idempotence` after `apply-run` and `reinstall-run` (success or
   skipped), `contents: read`, no environment, not in the `contabo-apply` group:
-  same commit, login to the planned backend, `preview --refresh
-  --expect-no-changes --json --show-sames`, `analyse`; any non-clean status
+  same commit, login to the planned backend, `preview --expect-no-changes
+  --json --show-sames` with no refresh and no exclude (every resource is
+  planned), `analyse`; any non-clean status
   fails the job and names the resources (FR-6). `apply-report` adds its result.
 
 ## Security notes

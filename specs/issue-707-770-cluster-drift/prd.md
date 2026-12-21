@@ -40,3 +40,10 @@ second preview after an apply is empty.
 
 Live runs (owner applies only), environment protection changes, Slack or
 other alert channels, drift auto-remediation.
+
+Scope limit (merge of #808): the nightly drift preview (FR-2, FR-4) excludes
+the Cloudflare Zero Trust, DNS record, ruleset and zone setting types, because
+the only token it may hold (NFR-1) is the R2 read token, which cannot read
+them. Those resources are not watched nightly; the idempotence preview (FR-6)
+still plans them. Follow-up: a separate read-only Zone, DNS, Tunnel and Access
+token for the nightly, before `zeroTrust` or `edgeTls` is enabled.

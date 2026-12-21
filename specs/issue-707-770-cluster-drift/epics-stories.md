@@ -5,7 +5,10 @@ ids are those of `prd.md`; the design is `architecture.md`.
 
 ## Story A: drift helper (`scripts/contabo_drift.py`)
 
-Subcommands `matrix`, `analyse`, `issue-body`, `gap`, `prod-block`; exit 0
+Subcommands `matrix`, `analyse`, `issue-body`, `gap`, `prod-block`,
+`refresh-excludes` (AC A8: prints the `--exclude` URN patterns of the nightly
+refresh; a unit test fails when `pulumi/clusters` adds a Cloudflare type that is
+neither R2 nor excluded); exit 0
 clean, 1 findings, 2 refused input; 100% line and branch coverage in
 `tests/unit/test_contabo_drift.py`.
 

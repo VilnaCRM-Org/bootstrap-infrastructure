@@ -59,6 +59,10 @@ In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
   PR-head code).
 - `r2-backup-inventory.yml`: from `CLOUDFLARE_R2_READ_TOKEN`, on the fetch
   step only. It lists object metadata and uploads no artifact.
+- `contabo-pulumi.yml` `idempotence` and `contabo-drift.yml` `drift`: from
+  `CLOUDFLARE_R2_READ_TOKEN`, on their one Pulumi preview step. The nightly
+  drift refresh excludes the Zero Trust, DNS, ruleset and zone setting types
+  the token cannot read (`docs/contabo-provider.md`, "Drift and idempotence").
 - No other job or step holds either secret. The Pulumi program never passes the
   token to the provider, so it is not in state or in the plan digest. The
   preview redaction also scrubs it.

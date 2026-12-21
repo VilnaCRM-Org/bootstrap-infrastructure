@@ -16,6 +16,7 @@ claude-router:builder, Opus reviews). PR #805 (draft).
 | 1 | b21739d | PASS (N1, N5, N6 non-blocking) | FAIL: real Pulumi refresh steps have old == new state, so drift never fired; error with partial changes reported as pending | fixed in 94dd86b with real captured preview fixtures |
 | 2 | 94dd86b | PASS (NB1-NB6 non-blocking; NB1, NB3, NB4, NB5 doc fixes and NB6 record-keeping done in the next commit; NB2 documented) | PASS (live dynamic-provider scenarios A-G match; 2 nits accepted: whole-line redaction on a secret substring, `discard` op classed as drift fails closed) | docs only after the gate |
 | 3 | 1b51568 (merges 7ef0b17 and 1b51568 of origin/main: list-entry conflicts in pyproject.toml and the deptry contract; docs/github-actions-secrets.md kept both read-token consumer lists; #752 contract read-token count 2 to 3 for the idempotence job) | PASS (no blocking; NB1 this row) | PASS (156 contabo tests, 197 related contract tests, actionlint, dispatch inventory; 2 doc nits fixed in the next commit) | docs only after the gate |
+| 4 | 04985d2 (merge b959b84 of origin/main with #808; token-map conflict kept both entries; `--exclude` of the Cloudflare edge types in both read-token previews) | PASS (NB1 scope-limit records, NB2 r2-buckets.md consumers, NB3 idempotence plans excluded types: fixed in the next commit) | PASS (patterns match pulumi-cloudflare 6.15.0 tokens; `**` wildcard, dependents and no-match verified on Pulumi 3.223; nit: excluded creates show as `same`, fixed by making idempotence a plain preview) | idempotence without refresh or exclude; docs and records |
 
 ## Decisions (owner asleep; recommended defaults)
 
@@ -25,6 +26,7 @@ claude-router:builder, Opus reviews). PR #805 (draft).
 - Idempotence after the reinstall job and outside the `contabo-apply` concurrency group: a pending approval holds that group and GitHub cancels older pending jobs.
 - One fixed concurrency group for the drift workflow; a cancelled scheduled run is caught by the next gap check.
 - Prod block re-check during the apply approval wait is documented, not enforced: it would add `issues: read` to the credentialed apply job.
+- The nightly refresh excludes the Cloudflare Zero Trust, DNS, ruleset and zone setting types: the R2 read token cannot read them and NFR-1 forbids a wider token. Idempotence became a plain preview (no refresh, no exclude) so it still plans every resource. Follow-up for the owner: a read-only Zone, DNS, Tunnel and Access token for the nightly before `zeroTrust` or `edgeTls` is enabled.
 - `Refs #707, #770` rather than `Closes`: live evidence is owner-pending.
 
 ## Real versus fixture

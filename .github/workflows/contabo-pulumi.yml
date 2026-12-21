@@ -32,7 +32,7 @@ name: Contabo Pulumi
 # Issues 707 and 770: `apply-plan` refuses a prod `up` while an open
 # `contabo-drift-test` issue exists (the nightly `contabo-drift.yml` opens it),
 # and `idempotence` re-previews the same commit after a successful `apply-run`
-# with `--refresh --expect-no-changes` using the read-only token; any change
+# with `--expect-no-changes` (no refresh) using the read-only token; any change
 # fails the job and is named in its log (`contabo_drift.py`).
 
 on:
@@ -1181,8 +1181,8 @@ jobs:
 
   idempotence:
     name: Contabo idempotence preview (read-only token)
-    # After reinstall-run has finished (or was skipped), so a refresh never
-    # sees a node in the middle of a reinstall. Deliberately not in the
+    # After reinstall-run has finished (or was skipped), so the preview never
+    # runs beside a reinstall. Deliberately not in the
     # contabo-apply concurrency group: a pending approval holds that group and
     # GitHub cancels older pending jobs in a group.
     needs: [dispatch-guard, verify, apply-plan, apply-run, reinstall-run]
@@ -1267,20 +1267,14 @@ jobs:
           pulumi -C "${PROJECT_DIR}" --non-interactive \
             stack select "${TARGET_ENVIRONMENT}"
           pulumi_status=0
-          # The read token cannot read Zone, DNS, Tunnel or Access objects;
-          # leave them out of the refresh (contabo_drift.py refresh-excludes).
-          excludes=()
-          while IFS= read -r pattern; do
-            excludes+=(--exclude "${pattern}")
-          done < <(.venv/bin/python scripts/contabo_drift.py refresh-excludes)
-          if [ "${#excludes[@]}" -eq 0 ]; then
-            echo "::error::the refresh exclude list is empty"
-            exit 1
-          fi
+          # The second run of the same code against the just-written state:
+          # no refresh and no exclude, so every resource is planned (the R2
+          # read token plans the Cloudflare edge types as preview-run does;
+          # out-of-band drift is the nightly contabo-drift.yml's job).
           pulumi -C "${PROJECT_DIR}" --non-interactive preview \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
-            --refresh --expect-no-changes --json --show-sames "${excludes[@]}" \
+            --expect-no-changes --json --show-sames \
             > "${out}/preview.raw.json" || pulumi_status=$?
           analyse_status=0
           .venv/bin/python scripts/contabo_drift.py analyse \
