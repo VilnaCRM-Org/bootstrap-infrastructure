@@ -146,9 +146,32 @@ Do the production step only after the matching test-stack step is verified.
 - The ledger `contabo-reinstall/<stack>.json` shows the node `accepted` at the
   new generation.
 - The done report `contabo-bootstrap/<stack>/<node>/<nonce>.done.json` shows
-  `"result": "ok"`. A later preview of the PR (or the next one) lists the node
-  as verified and `Reinstall: none`.
+  `"result": "ok"`. A later preview of the PR (or the next one) shows
+  `Reinstall: none` and a `Verified nodes: <names>` line (or
+  `Verified nodes: none`). The line comes from the `verified` list of the
+  reinstall plan: the accepted ledger nodes whose done report passes the plan
+  checks (identity, k3s version, application health, sealing fingerprint).
+  Because `verified` is part of the hashed plan, a node becoming verified after
+  the reviewed preview makes `up` refuse with "the reinstall plan changed";
+  run the preview again. `reinstall-run` also refuses with "the live plan
+  differs from the approved plan (stale input)" if the verified set changes
+  after the approval; it fails closed and nothing is wiped. A first-boot rerun
+  that flips a report from failed to ok also changes the verified set, so
+  re-preview before `up`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
+- Every `/pulumi … preview` comment, and the apply re-preview comment posted
+  before the apply-run approval, lists the fetched done reports under
+  "First-boot reports (as reported by the node; the plan decides
+  verification)" (at most 10 nodes; result, allowlisted k3s version, shortened
+  sealing fingerprint, root and argocd states; no secret; invalid values show
+  as `invalid`). The block can also read `First-boot reports: unreadable` (the
+  file is not valid JSON), `First-boot reports: none` (no accepted node),
+  and per node `no report yet` or `unreadable`. The 7-day preview artifact
+  holds only an allowlisted projection of the reports (`done-reports.json`,
+  written by `contabo_stack.py project-reports`) with its
+  `done-reports.json.sha256`, which `preview-check` verifies like the
+  reinstall plan; the raw node-written file is never uploaded. In the Guards list, `firewall` is the preview rule
+  check and `firewall-config` the committed stack-file check.
 
 ## Admin access
 

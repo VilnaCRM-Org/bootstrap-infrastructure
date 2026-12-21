@@ -10,6 +10,7 @@ import ast
 import email.message
 import io
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -437,7 +438,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
     results = stack.run_checks(configs, "main", "up", GOOD_PREVIEW, LIVE)
     assert [result.check for result in results] == [
         "nodes",
-        "firewall",
+        "firewall-config",
         "firewall",
         "preview",
         "creates",
@@ -920,7 +921,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
     )
     assert [result.check for result in results] == [
         "nodes",
-        "firewall",
+        "firewall-config",
         "firewall",
         "preview",
         "creates",
@@ -1806,3 +1807,337 @@ def test_main_summarize_reads_the_reinstall_plan(tmp_path: Path) -> None:
         argv += [f"--{key.replace('_', '-')}", value]
     assert stack.main([*argv, "--reinstall-plan", str(plan)], environ=FAKE_ENV) == 0
     assert "DESTRUCTIVE: reinstall wipes the disk" in output.read_text("utf-8")
+
+
+OK_REPORT = {
+    "generation": 1,
+    "result": "ok",
+    "failedCheck": None,
+    "k3sVersion": "v1.34.13+k3s1",
+    "sealingFingerprint": "9129" + "a" * 56 + "3084",
+    "applications": {
+        "root": {"sync": "Synced", "health": "Healthy"},
+        "argocd": {"sync": "Synced", "health": "Healthy"},
+    },
+    "nonce": "secretish-unknown-key",
+}
+
+
+def _reports_text(reports: object) -> str:
+    return stack.summarize(GOOD_PREVIEW, [], HEADER, done_reports=reports)
+
+
+def test_summarize_renders_an_ok_done_report_sorted_and_whitelisted() -> None:
+    """An ok report renders one line; unknown keys are never echoed."""
+    text = _reports_text({"rehearsal-2": None, "rehearsal-1": OK_REPORT})
+    assert stack.REPORTS_TITLE in text
+    assert "verification" in stack.REPORTS_TITLE
+    assert (
+        "- rehearsal-1 generation 1: result ok, k3s v1.34.13+k3s1, "
+        "sealing 9129…3084, applications root Synced/Healthy, "
+        "argocd Synced/Healthy"
+    ) in text
+    assert "- rehearsal-2: no report yet" in text
+    assert text.index("rehearsal-1") < text.index("rehearsal-2")
+    assert "secretish" not in text
+
+
+def test_report_applications_match_the_reinstall_plan() -> None:
+    """The preview renders the same applications the reinstall plan checks."""
+    import contabo_reinstall as reinstall
+
+    assert stack.REPORT_APPLICATIONS == reinstall.REPORT_APPLICATIONS
+
+
+def test_summarize_renders_failed_check_of_a_failed_report() -> None:
+    """A failed report names its failed check."""
+    report = {**OK_REPORT, "result": "failed", "failedCheck": "argocd"}
+    text = _reports_text({"n": report})
+    assert "result failed, failed check argocd," in text
+
+
+def test_summarize_report_tolerates_odd_fields() -> None:
+    """Missing or malformed fields render placeholders and never crash."""
+    text = _reports_text(
+        {
+            "a": {"result": "ok", "sealingFingerprint": "abcd"},
+            "b": {"applications": {"root": 1, "argocd": ["x"]}},
+            "c": {"applications": ["root"], "sealingFingerprint": None},
+            "d": {"applications": {"root": {"sync": "Synced"}}},
+        }
+    )
+    assert "sealing invalid" in text
+    assert "applications root invalid/invalid, argocd invalid/invalid" in text
+    assert "applications root missing, argocd missing" in text
+    assert "argocd invalid/invalid" in _reports_text(
+        {"e": {"applications": {"argocd": [1]}}}
+    )
+    assert stack._public_application([1]) == {"sync": "invalid", "health": "invalid"}
+    assert stack._public_application(None) is None
+    assert "sealing none" in text
+    assert "root Synced/invalid, argocd missing" in text
+    assert "generation invalid" in text
+
+
+def test_summarize_report_applications_are_limited_and_bounded() -> None:
+    """A huge applications map and many nodes never grow the comment."""
+    apps = {f"app{i}": {"sync": "Synced", "health": "Healthy"} for i in range(1000)}
+    apps.update(OK_REPORT["applications"])
+    reports = {f"n{i:02d}": {**OK_REPORT, "applications": apps} for i in range(12)}
+    text = _reports_text(reports)
+    assert "app5" not in text
+    assert text.count("root Synced/Healthy") == 10
+    assert "- … 2 more" in text
+    assert "n10" not in text
+    assert len(text) < len(_reports_text(None)) + 4000
+
+
+def test_summarize_report_failed_check_variants() -> None:
+    """An empty failed check is hidden; a non-string one is invalid."""
+    assert "failed check" not in _reports_text({"n": {**OK_REPORT, "failedCheck": ""}})
+    assert "failed check invalid," in _reports_text(
+        {"n": {**OK_REPORT, "failedCheck": {"a": 1}}}
+    )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "https://x.example",
+        "org/repo#1",
+        "@user",
+        "::add-mask::x",
+        "a\u202eb",
+        "x" * 500,
+    ],
+)
+def test_summarize_report_rejects_values_outside_the_allowlists(bad: str) -> None:
+    """Node-sourced strings that break their allowlist render `invalid`."""
+    report = {
+        "generation": True,
+        "result": bad,
+        "failedCheck": bad,
+        "k3sVersion": bad,
+        "sealingFingerprint": bad,
+        "applications": {"root": {"sync": bad, "health": bad}},
+    }
+    text = _reports_text({bad: report})
+    line = next(line for line in text.splitlines() if "generation" in line)
+    assert bad[:6] not in line
+    assert line.startswith("- invalid generation invalid: result invalid, failed")
+    assert "k3s invalid, sealing invalid" in line
+    assert "root invalid/invalid" in line
+
+
+def test_summarize_report_generation_and_version_bounds() -> None:
+    """Generation is an int from 1 to 1000; versions must be k3s releases."""
+    for generation in (0, 1001, "1", 1.5):
+        line = _reports_text({"n": {**OK_REPORT, "generation": generation}})
+        assert "- n generation invalid:" in line
+    assert "- n generation 1000:" in _reports_text(
+        {"n": {**OK_REPORT, "generation": 1000}}
+    )
+    assert "k3s invalid" in _reports_text({"n": {**OK_REPORT, "k3sVersion": "v1"}})
+
+
+def test_summarize_report_node_name_cap_is_exact() -> None:
+    """A 40-character node name renders; 41 characters are invalid."""
+    text = _reports_text({"n" * 40: OK_REPORT, "m" * 41: OK_REPORT})
+    assert f"- {'n' * 40} generation 1" in text
+    assert "m" * 41 not in text
+    assert "- invalid generation 1" in text
+
+
+def test_summarize_report_redacts_whole_values_before_validation() -> None:
+    """A secret value is scrubbed before the allowlist and never echoed."""
+    secret = "toplevelsecretvalue"
+    report = {**OK_REPORT, "failedCheck": secret}
+    text = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, (secret,), done_reports={"n": report}
+    )
+    assert secret not in text
+    assert "failed check invalid," in text
+
+
+def test_summarize_reports_unreadable_when_not_a_mapping() -> None:
+    """A non-mapping report document renders `unreadable`."""
+    for value in (["x"], None, "text"):
+        assert "First-boot reports: unreadable" in _reports_text(value)
+    assert "- n: unreadable" in _reports_text({"n": ["x"]})
+    assert "- n: no report yet" in _reports_text({"n": None})
+
+
+def test_summarize_reports_none_when_the_map_is_empty() -> None:
+    """An empty reports map renders `First-boot reports: none`."""
+    assert "First-boot reports: none" in _reports_text({})
+
+
+def test_summarize_renders_nothing_without_the_reports() -> None:
+    """Without the file there is no reports block."""
+    assert "First-boot reports" not in stack.summarize(GOOD_PREVIEW, [], HEADER)
+
+
+def test_main_summarize_reads_done_reports_and_survives_bad_json(
+    tmp_path: Path,
+) -> None:
+    """The CLI takes --done-reports; invalid JSON renders `unreadable`."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    good = _write(tmp_path / "done.json", {"n": OK_REPORT})
+    bad = tmp_path / "bad.json"
+    bad.write_text("{nope", encoding="utf-8")
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    assert stack.main([*argv, "--done-reports", str(good)], environ=FAKE_ENV) == 0
+    assert "- n generation 1: result ok" in output.read_text("utf-8")
+    assert stack.main([*argv, "--done-reports", str(bad)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")
+    deep = tmp_path / "deep.json"
+    deep.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+    assert stack.main([*argv, "--done-reports", str(deep)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")
+    binary = tmp_path / "bin.json"
+    binary.write_bytes(b"\xff\xfe")
+    assert stack.main([*argv, "--done-reports", str(binary)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")
+
+
+def test_summarize_report_over_limit_values_are_invalid_not_truncated() -> None:
+    """A long value with a valid prefix is never shown as valid."""
+    long_version = "v1.2.3+k3s" + "1" * 70 + "@everyone"
+    text = _reports_text({"n": {**OK_REPORT, "k3sVersion": long_version}})
+    assert "k3s invalid" in text
+    assert "@everyone" not in text
+    secret = "a" * 100
+    text = stack.summarize(
+        GOOD_PREVIEW,
+        [],
+        HEADER,
+        (secret,),
+        done_reports={"n": {**OK_REPORT, "failedCheck": secret}},
+    )
+    assert "failed check invalid," in text
+    assert "a" * 20 not in text
+
+
+def test_summarize_report_value_exactly_at_the_limit_is_validated() -> None:
+    """An 80-character value is still checked; 81 is invalid."""
+    at_limit = "a" * stack.REPORT_VALUE_LIMIT
+    pattern = re.compile(r"a+")
+    assert stack._report_field(at_limit, pattern, ()) == at_limit
+    assert stack._report_field(at_limit + "a", pattern, ()) == "invalid"
+
+
+def test_summarize_report_rejects_non_ascii_digits() -> None:
+    """Arabic-Indic digits are not accepted in a version."""
+    digit = chr(0x0661)
+    version = f"v{digit}.{digit}.{digit}+k3s{digit}"
+    assert "k3s invalid" in _reports_text({"n": {**OK_REPORT, "k3sVersion": version}})
+
+
+def test_summarize_report_version_secret_suffix_is_never_shown() -> None:
+    """A hidden value glued to a version is invalid and not echoed."""
+    secret = "9" * 100
+    report = {**OK_REPORT, "k3sVersion": "v1.1.1+k3s" + secret}
+    text = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, (secret,), done_reports={"n": report}
+    )
+    assert "9" * 20 not in text
+    assert "k3s invalid" in text
+    assert "k3s invalid" in _reports_text(
+        {"n": {**OK_REPORT, "k3sVersion": "v1.1.1+k3s1234"}}
+    )
+
+
+def test_check_names_in_one_run_are_unique(tmp_path: Path) -> None:
+    """Two guards never share a result name in one summary."""
+    configs = stack.load_stack_configs(_root(tmp_path))
+    names = [
+        result.check
+        for result in stack.run_checks(configs, "main", "up", GOOD_PREVIEW, LIVE)
+    ]
+    assert len(names) == len(set(names))
+    assert {"firewall", "firewall-config"} <= set(names)
+
+
+def test_summarize_renders_verified_nodes_from_the_plan() -> None:
+    """The verified line is escaped, allowlisted, bounded and absent without a list."""
+    plan = {"pending": [], "findings": [], "verified": ["rehearsal-1", "bad name!"]}
+    text = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=plan)
+    assert "Verified nodes: rehearsal-1, invalid" in text
+    none = stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan={"verified": []})
+    assert "Verified nodes: none" in none
+    many = {"verified": [f"n-{i}" for i in range(12)]}
+    assert ", … 2 more" in stack.summarize(GOOD_PREVIEW, [], HEADER, wipe_plan=many)
+    for other in (None, {"pending": []}, {"verified": "x"}):
+        assert "Verified nodes" not in stack.summarize(
+            GOOD_PREVIEW, [], HEADER, wipe_plan=other
+        )
+
+
+ALLOWED_REPORT_KEYS = {
+    "generation",
+    "result",
+    "failedCheck",
+    "k3sVersion",
+    "sealingFingerprint",
+    "applications",
+}
+
+
+def test_project_reports_keeps_only_allowlisted_validated_keys() -> None:
+    """The public projection drops unknown keys and invalidates bad values."""
+    raw = {
+        "main-1": {
+            **OK_REPORT,
+            "token": "secret",
+            "kubeletVersions": {"a": "b"},
+            "applications": {
+                "root": {"sync": "Synced", "health": "Healthy", "message": "x"},
+                "argocd": {"sync": "bad value!", "health": 3},
+                "extra": {"sync": "Synced"},
+            },
+        },
+        "main-2": None,
+        "main-3": "not a mapping",
+        "main-4": {"generation": True, "result": "x", "failedCheck": "ok-check"},
+        "main-5": {"generation": 5000, "applications": "nope"},
+        "BAD NAME": {"result": "ok"},
+        7: {"result": "ok"},
+    }
+    out = stack.project_reports(raw)
+    assert isinstance(out, dict)
+    assert list(out) == ["main-1", "main-2", "main-3", "main-4", "main-5"]
+    assert set(out["main-1"]) == ALLOWED_REPORT_KEYS
+    assert out["main-1"]["applications"] == {
+        "root": {"sync": "Synced", "health": "Healthy"},
+        "argocd": {"sync": "invalid", "health": "invalid"},
+    }
+    assert out["main-2"] is None and out["main-3"] == "unreadable"
+    assert out["main-4"]["generation"] == "invalid"
+    assert out["main-4"]["result"] == "invalid"
+    assert out["main-4"]["failedCheck"] == "ok-check"
+    assert out["main-4"]["k3sVersion"] is None
+    assert out["main-5"]["generation"] == "invalid"
+    assert out["main-5"]["applications"] == {"root": None, "argocd": None}
+    long_value = {"n": {**OK_REPORT, "k3sVersion": "v1.34.13+k3s1" + "1" * 90}}
+    assert stack.project_reports(long_value)["n"]["k3sVersion"] == "invalid"
+    assert stack.project_reports(["x"]) is None
+    assert "secret" not in json.dumps(out)
+
+
+def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:
+    """The CLI writes the projection; unreadable input becomes null."""
+    source = _write(tmp_path / "in.json", {"n": {**OK_REPORT, "token": "t"}})
+    target = tmp_path / "out" / "done-reports.json"
+    argv = ["project-reports", "--input", str(source), "--output", str(target)]
+    assert stack.main(argv, environ=FAKE_ENV) == 0
+    written = json.loads(target.read_text("utf-8"))
+    assert set(written["n"]) == ALLOWED_REPORT_KEYS
+    bad = tmp_path / "bad.json"
+    bad.write_text("{", encoding="utf-8")
+    argv = ["project-reports", "--input", str(bad), "--output", str(target)]
+    assert stack.main(argv, environ=FAKE_ENV) == 0
+    assert target.read_text("utf-8") == "null\n"
+    assert "unreadable" in _reports_text(json.loads(target.read_text("utf-8")))
