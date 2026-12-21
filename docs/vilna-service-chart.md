@@ -50,9 +50,9 @@ namespace rejects every class except `vilna-test`, but the prod quota
 (`deny-platform-priority`) rejects only the platform and `system-*` classes,
 so a prod release that sets `vilna-test` is admitted and runs at the lowest
 priority. Review prod values for it. See
-[platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). The library
-version is `0.2.0` for this addition; a consumer's `dependencies` entry must
-name the same version.
+[platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). This
+field was added in library version `0.2.0`; a consumer's `dependencies` entry
+must name the current library version.
 
 ## Schema contract
 
@@ -323,7 +323,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS10 | When `httpRoute.enabled`, each `httpRoute.rules[].port` names a `ports[]` entry with protocol TCP. The metrics port cannot be routed. | `httpRoute.rules[%d].port %q must name a TCP entry of ports` |
 | VS11 | When `httpRoute.enabled`, within one `set`, `add` or `remove` list of a rule's `requestHeaders` or `responseHeaders`, each header name is unique, compared without regard to case. | `httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive` |
 | VS12 | With `runtimeConfig.enabled`, `name` is not `runtime-config`, the init container name. | `name "runtime-config" is the init container name; choose another name or disable runtimeConfig` |
-| VS13 | When `httpRoute.enabled`, each `parentRefs` entry is unique by namespace, name and `sectionName`, and a Gateway referenced more than once needs a `sectionName` on every reference. The Gateway API CRD enforces this with CEL, which kubeconform cannot evaluate. | `httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique` or `httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once` |
+| VS13 | When `httpRoute.enabled`, each `parentRefs` entry is unique by namespace, name and `sectionName`, and a Gateway referenced more than once needs a `sectionName` on every reference. An omitted `namespace` counts as the release namespace, as in Gateway API. The Gateway API CRD enforces a similar rule with CEL, which kubeconform cannot evaluate; CEL compares namespaces only as written, so VS13 is slightly stricter. | `httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique` or `httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.

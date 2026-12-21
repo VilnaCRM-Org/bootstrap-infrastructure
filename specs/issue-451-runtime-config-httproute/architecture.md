@@ -53,7 +53,7 @@ Answers open item OQ-1 of epic E19 (website). Chart: `charts/vilna-service`.
 - D8 Cluster smoke. `scripts/platform_chart_smoke.py` runs after the tenancy
   phase of the Platform CI disposable-cluster e2e (`make test-platform-cluster`,
   k3d and kind). It renders the consumer with `values/valid/web.yaml` through
-  the pinned helm, applies the sha256-checked vendored HTTPRoute CRD, waits
+  the pinned helm, creates the sha256-checked vendored HTTPRoute CRD, waits
   for Established and server-dry-runs the rendered HTTPRoute (the admitted
   spec must keep every rendered field); a copy with two identical parentRefs
   must be rejected by the CRD's CEL rule. It then runs the rendered pod

@@ -6,7 +6,7 @@ phase, on the same k3d or kind cluster. The smoke
 
 1. renders ``tests/charts/vilna-service-consumer`` with ``values/valid/web.yaml``
    through the pinned helm, staged as ``platform_library_chart`` stages it;
-2. applies the vendored Gateway API HTTPRoute CRD after a sha256 check, waits
+2. creates the vendored Gateway API HTTPRoute CRD after a sha256 check, waits
    until it is Established and server-dry-runs the rendered HTTPRoute, plus a
    copy with two identical parentRefs that the API server must reject;
 3. runs the rendered Rollout pod template as a Pod in a Pod Security
@@ -211,7 +211,7 @@ def crd_text(repo: Path) -> tuple[str, str]:
 
 
 def install_crd(smoke: Smoke) -> None:
-    """Apply the pinned CRD and wait until it is Established."""
+    """Create the pinned CRD and wait until it is Established."""
     text, pin = crd_text(smoke.args.repo)
     kube = smoke.kube
     found = kube.run(
