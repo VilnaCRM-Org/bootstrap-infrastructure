@@ -101,3 +101,10 @@ coordinator asked for one gate over the combined diff.
 
 C4 is the final combined gate. The next commit changes only this log; CI
 must be green on it.
+
+Merge of main #753 (shared-cluster isolation) after the combined gate:
+conflicts only in the `test-platform-tenancy` help text, the PT012/PT013 rows
+of docs/platform-tree.md and appended tests in tests/unit/test_platform_tree.py;
+both sides kept. No #751/#691 behaviour changed, so the gate verdict stands.
+Platform suites: 784 passed, platform_tree and platform_tenancy at 100% line
+and branch.
