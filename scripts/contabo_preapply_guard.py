@@ -67,14 +67,43 @@ PROTECTED_KINDS = ("Instance", "Firewall")
 # may be created or updated (with protect and retainOnDelete); the zone is
 # protected from any destructive step but stays off the allowlist until a story
 # that declares one.
+# Issue 751: the Zero Trust resources of ``pulumi/clusters/_zero_trust.py`` (two
+# tunnel types, Access policy and application, and the proxied tunnel DNS
+# record) follow the same rule: create/update allowed with protect and
+# retainOnDelete, every destructive step refused. A DnsRecord must also be a
+# proxied CNAME to ``<id>.cfargotunnel.com``.
 R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
 R2_LIFECYCLE_TYPE = "cloudflare:index/r2BucketLifecycle:R2BucketLifecycle"
 R2_LOCK_TYPE = "cloudflare:index/r2BucketLock:R2BucketLock"
 CLOUDFLARE_ZONE_TYPE = "cloudflare:index/zone:Zone"
-CLOUDFLARE_ALLOWED_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
+ZT_TUNNEL_TYPE = (
+    "cloudflare:index/zeroTrustTunnelCloudflared:ZeroTrustTunnelCloudflared"
+)
+ZT_TUNNEL_CONFIG_TYPE = (
+    "cloudflare:index/zeroTrustTunnelCloudflaredConfig:ZeroTrustTunnelCloudflaredConfig"
+)
+ZT_ACCESS_POLICY_TYPE = "cloudflare:index/zeroTrustAccessPolicy:ZeroTrustAccessPolicy"
+ZT_ACCESS_APPLICATION_TYPE = (
+    "cloudflare:index/zeroTrustAccessApplication:ZeroTrustAccessApplication"
+)
+DNS_RECORD_TYPE = "cloudflare:index/dnsRecord:DnsRecord"
+R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
+ZERO_TRUST_TYPES = frozenset(
+    {
+        ZT_TUNNEL_TYPE,
+        ZT_TUNNEL_CONFIG_TYPE,
+        ZT_ACCESS_POLICY_TYPE,
+        ZT_ACCESS_APPLICATION_TYPE,
+        DNS_RECORD_TYPE,
+    }
+)
+CLOUDFLARE_ALLOWED_TYPES = frozenset({*R2_TYPES, *ZERO_TRUST_TYPES})
 CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
+TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
+# Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
+UNKNOWN_PLACEHOLDER = "04da6788-b8d2-436e-b188-3c8cd8e3f7e4"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
 # Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
 # (``buckets_for_stack``), which a unit test keeps in sync.
@@ -1306,7 +1335,7 @@ def _r2_layout_findings(
     step: Mapping[str, Any], type_token: str, urn: str
 ) -> list[str]:
     """Require the stack's own bucket name and the default jurisdiction."""
-    if type_token not in CLOUDFLARE_ALLOWED_TYPES:
+    if type_token not in R2_TYPES:
         return []
     match = re.match(r"urn:pulumi:([^:]*)::", urn)
     stack = match.group(1) if match else ""
@@ -1330,8 +1359,30 @@ def _r2_layout_findings(
     return findings
 
 
+def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    findings = []
+    if values.get("type") != "CNAME":
+        findings.append(
+            f"{urn} DNS record type is {values.get('type')!r}; it must be CNAME"
+        )
+    if values.get("proxied") is not True:
+        findings.append(f"{urn} DNS record is not proxied; proxied must be true")
+    content = values.get("content")
+    if content != UNKNOWN_PLACEHOLDER and not (
+        isinstance(content, str) and content.endswith(TUNNEL_CNAME_SUFFIX)
+    ):
+        findings.append(
+            f"{urn} DNS record content is {content!r}; it must end with "
+            f"{TUNNEL_CNAME_SUFFIX!r}"
+        )
+    return findings
+
+
 def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
-    """Return the findings for one R2 bucket, lifecycle, lock or zone step."""
+    """Return the findings for one R2, Zero Trust, DNS record or zone step."""
     urn = step_urn(step)
     op = step.get("op")
     if op in DESTRUCTIVE_OPS:
@@ -1349,6 +1400,8 @@ def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[
             f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
         )
     findings.extend(_r2_layout_findings(step, type_token, urn))
+    if type_token == DNS_RECORD_TYPE:
+        findings.extend(_dns_record_findings(step, urn))
     if type_token == R2_LOCK_TYPE and op == "update":
         findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
     inputs = step_state(step).get("inputs")

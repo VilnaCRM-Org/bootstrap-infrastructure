@@ -272,7 +272,8 @@ the owner on a monthly term. No second server is ordered for either.
    `create` for its `cluster-fw` Firewall, which the create caps do not count.
    The guard refuses a `create` in place of an import, more creates than
    allowed, any delete or replace, any step for a resource type outside the
-   Instance/Firewall/Pulumi-stack/provider allowlist, and a non-empty
+   Instance/Firewall/Pulumi-stack/provider allowlist (plus the Cloudflare R2
+   and Zero Trust types of `pulumi/clusters`, never deleted or replaced), and a non-empty
    `existingInstanceId` on an Instance step. On `up` only (not on a preview),
    it also refuses an Instance `create` whose name matches a live server, any
    Instance `create` while a live instance's id is neither recorded as an

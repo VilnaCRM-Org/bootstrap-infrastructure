@@ -2062,3 +2062,76 @@ def test_preview_command_runs_the_firewall_steps_check(tmp_path: Path) -> None:
     )
     argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
+
+
+# --------------------------------------------- Cloudflare Zero Trust (issue 751)
+
+ZT_TYPES = (
+    guard.ZT_TUNNEL_TYPE,
+    guard.ZT_TUNNEL_CONFIG_TYPE,
+    guard.ZT_ACCESS_POLICY_TYPE,
+    guard.ZT_ACCESS_APPLICATION_TYPE,
+    guard.DNS_RECORD_TYPE,
+)
+GOOD_DNS = {"type": "CNAME", "proxied": True, "content": "abc.cfargotunnel.com"}
+
+
+def _zt_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
+    if type_token == guard.DNS_RECORD_TYPE and "inputs" not in state:
+        state["inputs"] = dict(GOOD_DNS)
+    step = _cf_step(type_token, op, **state)
+    step["newState"]["inputs"] = state.get("inputs", {})
+    return step
+
+
+def test_zt_type_tokens_match_sdk() -> None:
+    assert guard.ZT_TUNNEL_TYPE.endswith(":ZeroTrustTunnelCloudflared")
+    assert guard.DNS_RECORD_TYPE == "cloudflare:index/dnsRecord:DnsRecord"
+    assert all(guard.is_allowlisted_type(item) for item in ZT_TYPES)
+
+
+@pytest.mark.parametrize("type_token", ZT_TYPES)
+@pytest.mark.parametrize("op", ["create", "update", "same"])
+def test_zt_create_update_pass(type_token: str, op: str) -> None:
+    assert guard.check_preview({"steps": [_zt_step(type_token, op)]}).ok
+
+
+@pytest.mark.parametrize("type_token", ZT_TYPES)
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_zt_destructive_steps_refused(type_token: str, op: str) -> None:
+    findings = guard.check_preview({"steps": [_zt_step(type_token, op)]}).findings
+    assert any("refused" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_zt_requires_protect_and_retain(missing: str) -> None:
+    step = _zt_step(guard.ZT_TUNNEL_TYPE, **{missing: False})
+    assert not guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize(
+    ("override", "needle"),
+    [
+        ({"type": "A"}, "must be CNAME"),
+        ({"proxied": False}, "not proxied"),
+        ({"content": "evil.example.com"}, "cfargotunnel.com"),
+        ({"content": None}, "cfargotunnel.com"),
+    ],
+)
+def test_zt_dns_record_bad_inputs_refused(
+    override: dict[str, Any], needle: str
+) -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, **override})
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any(needle in finding for finding in findings)
+
+
+def test_zt_dns_record_without_inputs_refused() -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs=None)
+    assert len(guard.check_preview({"steps": [step]}).findings) == 3
+
+
+def test_zt_dns_record_unknown_content_placeholder_passes() -> None:
+    inputs = {**GOOD_DNS, "content": guard.UNKNOWN_PLACEHOLDER}
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs=inputs)
+    assert guard.check_preview({"steps": [step]}).ok

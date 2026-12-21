@@ -30,6 +30,11 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `enabled: true`, `zoneId` or `accessIdentityProviderId` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
 | `enabled: true`, everything set | tunnels, configs, the `<stack>-admins` Access policy, one Access application per admin hostname, and one proxied CNAME per hostname |
 
+- The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
+  five Cloudflare types (tunnel, tunnel config, Access policy, Access
+  application, `DnsRecord`) only as create or update with `protect` and
+  `retainOnDelete`, refuses any delete or replace, and requires each
+  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is

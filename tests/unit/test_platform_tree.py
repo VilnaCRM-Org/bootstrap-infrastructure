@@ -1827,9 +1827,23 @@ def test_pt009_local_chart_values_equal_the_pinned_image(
     add_local_addon(tree)
     edit(tree, f"{LOCAL}/values.yaml", lambda data: change(data["image"]))
     assert findings(tree, "PT009") == [
-        f"PT009 {LOCAL}/values-{env}.yaml image: "
+        f"PT009 {LOCAL}/{name}.yaml image: "
         "image repository, tag and digest must equal a pinned image"
-        for env in pt.ENVIRONMENTS
+        for name in ("values", *(f"values-{env}" for env in pt.ENVIRONMENTS))
+    ]
+
+
+def test_pt009_local_chart_base_image_checked_even_when_overlays_mask_it(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    good = load(tree, f"{LOCAL}/values.yaml")["image"]
+    edit(tree, f"{LOCAL}/values.yaml", lambda data: data["image"].update(tag="9.9.9"))
+    for env in pt.ENVIRONMENTS:
+        write(tree, f"{LOCAL}/values-{env}.yaml", {"image": good})
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/values.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
     ]
 
 
@@ -1860,7 +1874,7 @@ def test_pt009_local_chart_without_a_pinned_image_list(tree: Path) -> None:
         "platform/versions.yaml",
         lambda data: data["addons"]["local"].update(images="bad"),
     )
-    assert len(findings(tree, "PT009")) == 3
+    assert len(findings(tree, "PT009")) == 4
 
 
 def test_pt012_local_templates_are_not_parsed_as_yaml(tree: Path) -> None:

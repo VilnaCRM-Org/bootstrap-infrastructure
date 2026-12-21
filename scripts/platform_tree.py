@@ -531,6 +531,9 @@ def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
         return
     images = pin.get("images")
     images = images if isinstance(images, list) else []
+    message = _local_image_problem(_dig(base, "image"), images)
+    if message:
+        ck.add("PT009", f"{ADDONS_DIR}/{name}/values.yaml", "image", message)
     for env in ENVIRONMENTS:
         rel = f"{ADDONS_DIR}/{name}/values-{env}.yaml"
         overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
