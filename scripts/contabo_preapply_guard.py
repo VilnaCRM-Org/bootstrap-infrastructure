@@ -166,6 +166,7 @@ REINSTALL_ROLES = ("init", "join")
 REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
+EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -850,6 +851,7 @@ class StackConfig:
     access_github_team: str | None = None
     access_idp_id: str | None = None
     zero_trust_enabled: bool = False
+    edge_tls_enabled: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1084,6 +1086,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         access_github_team=_zone_value(config, "accessGithubTeam"),
         access_idp_id=_zone_value(config, "accessIdentityProviderId"),
         zero_trust_enabled=_zero_trust_enabled(config),
+        edge_tls_enabled=_edge_tls_enabled(config),
     )
 
 
@@ -1091,6 +1094,12 @@ def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
     """Return True only for ``zeroTrust.enabled: true`` (the program's gate)."""
     zero_trust = config.get(ZERO_TRUST_KEY)
     return isinstance(zero_trust, Mapping) and zero_trust.get("enabled") is True
+
+
+def _edge_tls_enabled(config: Mapping[str, Any]) -> bool:
+    """Return True only for ``edgeTls.enabled: true`` (the program's gate)."""
+    edge_tls = config.get(EDGE_TLS_KEY)
+    return isinstance(edge_tls, Mapping) and edge_tls.get("enabled") is True
 
 
 def _optional_string(value: object) -> str | None:
@@ -1568,6 +1577,11 @@ def waf_expression(zone_name: str) -> str:
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Tie one zone setting or ruleset step to the committed zone."""
     urn = step_urn(step)
+    if not config.edge_tls_enabled:
+        return [
+            f"{urn} changes an edge TLS resource while edgeTls.enabled is not "
+            f"true in the committed config of stack {config.stack}"
+        ]
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     zone_id = config.zone_id
@@ -1591,7 +1605,7 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
 
 
 def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
-    """Require edge TLS steps to target the committed zone and WAF hosts.
+    """Require edgeTls.enabled and steps on the committed zone and WAF hosts.
 
     Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
     (create, update and import); destructive steps are refused by
