@@ -1702,7 +1702,7 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         (1, "join"),
     ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
-        (2, "init")
+        (3, "init")
     ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
@@ -3318,3 +3318,9 @@ def test_edge_tls_steps_refused_while_switch_is_off(enabled: Any) -> None:
 def test_edge_tls_switch_absent_parses_as_off() -> None:
     config = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
     assert config.edge_tls_enabled is False
+
+
+def test_unknown_placeholder_is_pulumis_unknown_string() -> None:
+    from pulumi.runtime import rpc
+
+    assert guard.UNKNOWN_PLACEHOLDER == rpc.UNKNOWN

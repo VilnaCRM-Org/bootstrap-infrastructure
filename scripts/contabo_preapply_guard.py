@@ -125,7 +125,7 @@ CLOUDFLARE_PROTECTED_TYPES = frozenset(
 )
 TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
-UNKNOWN_PLACEHOLDER = "04da6788-b8d2-436e-b188-3c8cd8e3f7e4"
+UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
 # Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
 # (``buckets_for_stack``), which a unit test keeps in sync.

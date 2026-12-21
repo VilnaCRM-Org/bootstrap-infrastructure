@@ -198,7 +198,8 @@ the network path only. Use another node's hostname if one node is down.
    carry `accessGithubTeam: infra-admins` (the slug, not the display name) and
    `accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f`. None of
    these values is secret.
-3. Once #763 has made the zones active, commit the zone ids in one reviewed
+3. Done 2026-12-21 (#823, `make state-backend-up`: 4 created, 5 updated in
+   place). Once #763 has made the zones active, commit the zone ids in one reviewed
    PR, in both places a unit test requires to match: `zoneIds.test` /
    `zoneIds.prod` in `pulumi/state-backend/Pulumi.state.yaml` and
    `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml` /
