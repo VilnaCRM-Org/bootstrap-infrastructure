@@ -45,8 +45,10 @@ See `architecture.md` D1-D8 and the security-gate table. Additions:
 - Nothing ran against Cloudflare: permission group names/scopes, the Free
   Managed Ruleset id, and an already-existing managed-phase entry point are
   confirmed at the first test `up`.
-- AC3 (origin TLS floor) and invalid-header dropping wait for the Traefik HTTPS
-  origin listener (S3.1 #407 / S3.2).
+- AC3 (origin TLS floor) and invalid-header dropping are S3.2 (#408) criteria
+  now; they wait for the Traefik HTTPS origin listener.
+- No HSTS between the first serve and S19.4/S19.12; those stories should name
+  it explicitly (planning follow-up).
 
 ## Final gate log
 
@@ -54,3 +56,8 @@ See `architecture.md` D1-D8 and the security-gate table. Additions:
 | --- | --- | --- | --- |
 | 1 | FAIL: F1 AC3/invalid-header deferral had no owner in epics (blocking); F2 tests break on owner steps; F3 skipped TLS 1.1 passed; F4 missing zoneName crashed; F5 body tolerance undocumented; F6 testssl substitution undocumented | PASS with residual risks: P2 import could narrow an existing WAF; P3 WAF 403 not proven Cloudflare; P3 zoneIds placeholder test (= F2) | b5a3d26 |
 | 2 | FAIL: R2-1 TLS 1.1 classifier treated unknown output as refused (blocking); R2-2 S36.9 tasks still named moved work; R2-3 docs wording; R2-4 S19.12 does not name HSTS (pre-existing, follow-up); R2-5 no live WAF negative control | FAIL: same as R2-1 (unknown option, no ciphers, reset after connect counted as refused) | d28ff29 |
+| 3 | PASS (static; runtime ACs blocked on owner steps by design). Non-blocking: WAF negative control could be confused with a network error; `handshake failure` marker weak alone; HSTS follow-up for S19.4/S19.12; story title still names invalid-header handling | PASS (758 targeted tests rerun by the reviewer; live probe on github.com, cloudflare.com, www.google.com discriminates correctly) | 900f9a4 |
+
+Round 3 is the final gate. The next commit fixes one qlty `E501` (a test
+function name) and adds the round 3 notes to the docs and this log; no code
+behaviour changes. CI must be green on that head before the PR is marked ready.

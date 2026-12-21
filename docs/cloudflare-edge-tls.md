@@ -90,6 +90,16 @@ Negative control for the WAF (AC4): before the first `up` with
 the output; the `waf-blocks` check must fail. After `up` the same command must
 pass. Also run it once against a public host of the zone outside the apex and
 `www` expression (for example `app.<zone>`): `waf-blocks` must fail there.
+A valid negative control is a `waf-blocks` entry with `ok: false`,
+`byCloudflare: true` and a status other than 403. A network error (output with
+only `"error"`) or a missing `waf-blocks` entry is not a control; the hosts
+need their public records (S3.10) first. `byCloudflare` cannot tell a WAF block
+from an origin 403 passed through Cloudflare; the origin (Traefik) has no WAF
+until S36.7.
+
+A `handshake failure` alert also comes back for an unknown SNI, so
+`tls11-refused` alone is not proof for a host without a Cloudflare
+certificate; the probe still fails overall there because `tls12-h2` fails.
 
 The story's verification names `testssl`; this probe covers the same three
 assertions (redirect, TLS 1.1 refused, TLS 1.2 with `h2`) without a container
@@ -109,6 +119,9 @@ loosening a value also needs a guard change in the same review.
   the environment token, so `Zone Settings Write` and `Zone WAF Write` on that
   zone could be used directly. The control is review plus environment approval.
 - The WAF covers the apex and `www` only; other hosts follow S36.7.
+- No HSTS is sent between the first serve and S19.4/S19.12 (PM-84, PM-91);
+  those stories should name HSTS (max-age, includeSubDomains, preload)
+  explicitly.
 - Names and scopes of the two permission groups, the Free Managed Ruleset id
   and the absence of an existing entry-point ruleset are not verified against
   Cloudflare; confirm them at the first apply.

@@ -143,7 +143,7 @@ def test_ruleset_name_follows_the_stack_file(
 @pytest.mark.parametrize(
     ("file", "zone"), [("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")]
 )
-def test_committed_stack_files_enable_edge_tls_only_with_a_real_zone(file: str, zone: str) -> None:
+def test_stack_files_enable_edge_tls_with_real_zone(file: str, zone: str) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     edge = config["contabo-clusters:edgeTls"]
