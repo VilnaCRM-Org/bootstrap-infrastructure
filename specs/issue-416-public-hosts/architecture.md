@@ -129,7 +129,10 @@ Public hostnames are the exact names of the stack zone (apex, `www.`, `app.`,
 `flags.`) and are allowed only in `zt-config-<stack file name>-ingress`; their
 service is `http_status:404` or one of the two edge services, with no path and
 no `originRequest`/`origin_request` key (so no `bastionMode`, `httpHostHeader`
-or `originServerName`). The `flags.` rule is either the 404 or an edge service
+or `originServerName`). The `config` must be a mapping whose only key is
+`ingresses` (a config-level `originRequest`, `warpRouting` or any other key is
+refused, even as the unknown placeholder), and `originRequest`/`origin_request`
+is refused on every rule, the catch-all and `kube-` rules included. The `flags.` rule is either the 404 or an edge service
 whose `path` equals `OFREP_PATH` exactly (mirrored from `_zero_trust.py`; a
 test keeps them equal). A `kube-<node>.<zone>` hostname (`<node>` is
 `[a-z0-9-]+`) has service `tcp://127.0.0.1:6443` and appears only in
@@ -137,8 +140,12 @@ test keeps them equal). A `kube-<node>.<zone>` hostname (`<node>` is
 (preview placeholder) config, ingresses, hostname, service or path values are
 findings: the guard fails closed. A `DnsRecord` name must be exactly the zone,
 `www.`, `app.`, `flags.` or `kube-<node>.` of the stack zone, and its content
-must match `<36 hex-or-dash characters>.cfargotunnel.com`; only the content
-(the tunnel id) may be the unknown placeholder.
+must match `<36 hex-or-dash characters>.cfargotunnel.com`. The unknown
+placeholder is accepted as content only for a `create` step in a preview that
+also creates a `ZeroTrustTunnelCloudflared` (first enable, tunnel id not yet
+known); on update, import or without a tunnel create the id is known and must be
+concrete. Binding `zoneId` and the tunnel id to the committed values is deferred
+until the zone ids are committed (follow-up).
 
 D7c. **Ownership with S3.7.** S3.7 (#413) reuses these resource names
 (`zt-dns-public-apex`, `-www`, `-app`, `-flags`) and adds only `api` and

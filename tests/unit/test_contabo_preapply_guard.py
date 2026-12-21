@@ -2151,10 +2151,34 @@ def test_zt_dns_record_without_inputs_refused() -> None:
     assert len(guard.check_preview({"steps": [step]}).findings) == 4
 
 
-def test_zt_dns_record_unknown_content_placeholder_passes() -> None:
+def _unknown_dns(op: str = "create") -> dict[str, Any]:
     inputs = {**GOOD_DNS, "content": guard.UNKNOWN_PLACEHOLDER}
-    step = _zt_step(guard.DNS_RECORD_TYPE, inputs=inputs)
-    assert guard.check_preview({"steps": [step]}).ok
+    return _zt_step(guard.DNS_RECORD_TYPE, op, inputs=inputs)
+
+
+def test_zt_dns_record_unknown_content_passes_on_first_create_with_tunnel() -> None:
+    tunnel = _zt_step(guard.ZT_TUNNEL_TYPE)
+    assert guard.check_preview({"steps": [tunnel, _unknown_dns()]}).ok
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import"])
+def test_zt_dns_record_unknown_content_refused_without_tunnel_create(op: str) -> None:
+    findings = guard.check_preview({"steps": [_unknown_dns(op)]}).findings
+    assert any("tunnel id" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("op", ["update", "import"])
+def test_zt_dns_record_unknown_content_refused_on_non_create_with_tunnel(
+    op: str,
+) -> None:
+    tunnel = _zt_step(guard.ZT_TUNNEL_TYPE)
+    findings = guard.check_preview({"steps": [tunnel, _unknown_dns(op)]}).findings
+    assert any("tunnel id" in finding for finding in findings)
+
+
+def test_zt_dns_record_unknown_content_refused_when_tunnel_only_updates() -> None:
+    tunnel = _zt_step(guard.ZT_TUNNEL_TYPE, "update")
+    assert not guard.check_preview({"steps": [tunnel, _unknown_dns()]}).ok
 
 
 @pytest.mark.parametrize(
@@ -2263,6 +2287,51 @@ def test_zt_config_unknown_values_are_refused(config: Any) -> None:
 )
 def test_zt_config_needs_a_hostless_catch_all_last(ingresses: Any) -> None:
     assert any("last ingress rule" in f for f in _config_findings(ingresses))
+
+
+def _full_config_findings(
+    config: Any, name: str = "zt-config-main-ingress"
+) -> list[str]:
+    step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": config})
+    step["urn"] = step["urn"].rsplit("::", 1)[0] + "::" + name
+    return list(guard.check_preview({"steps": [step]}).findings)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"originRequest": {"bastionMode": True}},
+        {"origin_request": {"bastionMode": True}},
+        {"originRequest": guard.UNKNOWN_PLACEHOLDER},
+        {"warpRouting": {"enabled": True}},
+    ],
+)
+def test_zt_config_level_keys_other_than_ingresses_are_refused(extra: Any) -> None:
+    config = {**GOOD_CONFIG, **extra}
+    assert any("only ingresses is allowed" in f for f in _full_config_findings(config))
+
+
+@pytest.mark.parametrize(
+    "config", [None, "x", ["ingresses"], guard.UNKNOWN_PLACEHOLDER]
+)
+def test_zt_non_mapping_config_is_refused(config: Any) -> None:
+    findings = _full_config_findings(config)
+    assert any("must be a mapping" in f for f in findings)
+
+
+@pytest.mark.parametrize("key", ["originRequest", "origin_request"])
+@pytest.mark.parametrize("where", ["catch-all", "kube", "public"])
+def test_zt_origin_request_refused_on_every_rule(key: str, where: str) -> None:
+    extra = {key: {"bastionMode": True}}
+    catch = {**CATCH, **(extra if where == "catch-all" else {})}
+    if where == "kube":
+        rules = [{**ADMIN_RULE, **extra}, catch]
+        findings = _full_config_findings({"ingresses": rules}, "zt-config-host-n-1")
+    else:
+        pub = {"hostname": "app.vilnacrm.com", "service": EDGE}
+        pub.update(extra if where == "public" else {})
+        findings = _full_config_findings({"ingresses": [pub, catch]})
+    assert any(f"sets {key}" in f for f in findings)
 
 
 def test_zt_config_without_inputs_is_refused() -> None:

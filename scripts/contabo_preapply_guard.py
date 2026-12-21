@@ -1402,8 +1402,14 @@ def _dns_name_ok(name: object, zone: str) -> bool:
     )
 
 
-def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME of a known name that targets a tunnel id host."""
+def _dns_record_findings(
+    step: Mapping[str, Any], urn: str, tunnel_created: bool = False
+) -> list[str]:
+    """Require a proxied CNAME of a known name that targets a tunnel id host.
+
+    The unknown-value placeholder is accepted only for a ``create`` step of a
+    preview that also creates a tunnel (first enable: the id is not known yet).
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     findings = []
@@ -1422,9 +1428,8 @@ def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     if values.get("proxied") is not True:
         findings.append(f"{urn} DNS record is not proxied; proxied must be true")
     content = values.get("content")
-    if content != UNKNOWN_PLACEHOLDER and not (
-        isinstance(content, str) and TUNNEL_CNAME.fullmatch(content)
-    ):
+    late = content == UNKNOWN_PLACEHOLDER and tunnel_created
+    if not late and not (isinstance(content, str) and TUNNEL_CNAME.fullmatch(content)):
         findings.append(
             f"{urn} DNS record content is {content!r}; it must be "
             "<tunnel id>.cfargotunnel.com"
@@ -1528,6 +1533,29 @@ def _ingress_entry_findings(
     return _ingress_host_findings(cast("Mapping[str, Any]", entry), names, urn, zone)
 
 
+def _config_shape_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Refuse a non-mapping config and any config key but ``ingresses``."""
+    inputs = step_state(step).get("inputs")
+    config = inputs.get("config") if isinstance(inputs, Mapping) else None
+    if not isinstance(config, Mapping):
+        return [f"{urn} tunnel config must be a mapping with only ingresses"]
+    return [
+        f"{urn} tunnel config sets {key!r}; only ingresses is allowed"
+        for key in sorted(str(item) for item in set(config) - {"ingresses"})
+    ]
+
+
+def _origin_request_findings(entries: Sequence[Any], urn: str) -> list[str]:
+    """Refuse an origin request on any ingress rule, the catch-all included."""
+    return [
+        f"{urn} ingress rule {index} sets {key}; it must not"
+        for index, entry in enumerate(entries)
+        if isinstance(entry, Mapping)
+        for key in ORIGIN_REQUEST_KEYS
+        if key in entry
+    ]
+
+
 def _tunnel_config_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     """Check the ingress rules of a tunnel config (issue 416, S3.10).
 
@@ -1538,14 +1566,18 @@ def _tunnel_config_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     if stack is None:
         return [f"{urn} is a tunnel config of an unknown stack"]
     entries = _ingress_entries(step)
-    findings = _last_rule_findings(entries[-1] if entries else None, urn)
+    findings = _config_shape_findings(step, urn)
+    findings.extend(_last_rule_findings(entries[-1] if entries else None, urn))
     names = (resource_name(urn), stack[0])
     for entry in entries[:-1]:
         findings.extend(_ingress_entry_findings(entry, names, urn, stack[1]))
+    findings.extend(_origin_request_findings(entries, urn))
     return findings
 
 
-def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
+def _cloudflare_step_findings(
+    step: Mapping[str, Any], type_token: str, tunnel_created: bool = False
+) -> list[str]:
     """Return the findings for one R2, Zero Trust, DNS record or zone step."""
     urn = step_urn(step)
     op = step.get("op")
@@ -1559,12 +1591,16 @@ def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[
     findings = _option_findings(step, "Cloudflare", urn)
     if op not in ("create", "update", "import"):
         return findings
-    findings.extend(_type_specific_findings(step, type_token, op, urn))
+    findings.extend(_type_specific_findings(step, type_token, op, urn, tunnel_created))
     return findings
 
 
 def _type_specific_findings(
-    step: Mapping[str, Any], type_token: str, op: object, urn: str
+    step: Mapping[str, Any],
+    type_token: str,
+    op: object,
+    urn: str,
+    tunnel_created: bool = False,
 ) -> list[str]:
     """Return the per-type rules of a create, update or import step."""
     findings: list[str] = []
@@ -1576,7 +1612,8 @@ def _type_specific_findings(
         )
     findings.extend(_r2_layout_findings(step, type_token, urn))
     if type_token == DNS_RECORD_TYPE:
-        findings.extend(_dns_record_findings(step, urn))
+        late_ok = tunnel_created and op == "create"
+        findings.extend(_dns_record_findings(step, urn, late_ok))
     if type_token == ZT_TUNNEL_CONFIG_TYPE:
         findings.extend(_tunnel_config_findings(step, urn))
     inputs = step_state(step).get("inputs")
@@ -1593,7 +1630,12 @@ def check_preview(document: object) -> GuardResult:
     protected-type rules for Contabo instances and firewalls (fix-brief-5).
     """
     findings: list[str] = []
-    for step in preview_steps(document):
+    steps = preview_steps(document)
+    tunnel_created = any(
+        item.get("op") == "create" and step_state(item).get("type") == ZT_TUNNEL_TYPE
+        for item in steps
+    )
+    for step in steps:
         op = step.get("op")
         if op not in SAME_OR_READ_OPS and not is_allowlisted_type(
             step_state(step).get("type")
@@ -1608,7 +1650,7 @@ def check_preview(document: object) -> GuardResult:
             findings.extend(_protected_step_findings(step, kind))
         cloudflare = cloudflare_type(step)
         if cloudflare is not None:
-            findings.extend(_cloudflare_step_findings(step, cloudflare))
+            findings.extend(_cloudflare_step_findings(step, cloudflare, tunnel_created))
     return GuardResult("preview", tuple(findings))
 
 

@@ -19,6 +19,7 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 | design security gate R1 | REVISE, 8 findings folded in | exact edgeService allowlist; guard rules for tunnel ingress and DNS names; `serve` switch for rollback; MX/SPF owner pre-check; S3.7 reuses the record names; explicit HTTPRoute hostnames handed to S3.1/S7.8; import limits stated; regex edge tests |
 | implement | PASSED | 0e678ec; 555 targeted tests, 735 contract tests; `_zero_trust.py`, `__main__.py`, guard 100% line+branch; ruff, bandit, xenon clean |
 | post-implementation review | PASSED | security audit: 4 bypasses; code review PASS with 6 low findings; automated review 2 findings; all fixed in `fix(#416): fail-closed, zone-aware guard rules for public hosts`: ingress entries and the 404 tail validated (G1), `originRequest` refused on public hosts (G2), unknown tunnel-config values fail closed (G3), per-stack zone map and exact DNS/hostname/content rules (G4), flags rule pinned to the OFREP path (G5), `publicHosts`/`importIds` type errors and an ignored-switch warning (G6), program-to-guard round trip on real stacks and zones with create/import/update (G7), one import-mismatch behaviour in the docs (G8) |
+| security recheck | PASSED | 3 findings fixed (config-level originRequest, unknown DNS content outside first create, originRequest on any rule); zoneId/tunnelId binding deferred until zone ids are committed (follow-up) |
 
 ## Decisions (made autonomously; each with its reason)
 
