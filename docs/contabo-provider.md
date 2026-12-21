@@ -196,15 +196,16 @@ firewall load never leaves a running node open. Change the host policy with
 `systemctl reload vilna-host-firewall`, never `restart`: the drop-ins `Require`
 the unit, so a restart would also restart k3s and wg0.
 
-Admin path: Cloudflare Access over the host tunnel (S38.3). Break-glass: the
-Contabo VNC console of the server.
+Admin path: Cloudflare Access over the host tunnel (S38.3, see
+`docs/cloudflare-access.md`). Break-glass: the Contabo VNC console of the
+server (runbook in the same document).
 
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |
 | Firewall rules replaced | In-place update of the firewall; on `rehearsal` it is attached and has no accept rule | None while the change adds no accept rule for an admin port |
-| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
-| `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 or VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
-| `firewallAttach: true` on `main` (issue 792) | Everything except UDP 51820 from the main peers is dropped | SSH from the internet stops; needs S38.3 or VNC. RI019 refuses it until all main nodes are verified. Undo: reviewed revert plus `/pulumi prod up` (API only) |
+| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access once `zeroTrust` is enabled, else the rescue system plus VNC |
+| `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 (once enabled) or the rescue system plus VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
+| `firewallAttach: true` on `main` (issue 792) | Everything except UDP 51820 from the main peers is dropped | SSH from the internet stops; needs S38.3 (once enabled) or the rescue system plus VNC. RI019 refuses it until all main nodes are verified. Undo: reviewed revert plus `/pulumi prod up` (API only) |
 
 S1.8 consumes the policy through
 `scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
@@ -279,7 +280,8 @@ the owner on a monthly term. No second server is ordered for either.
    `create` for its `cluster-fw` Firewall, which the create caps do not count.
    The guard refuses a `create` in place of an import, more creates than
    allowed, any delete or replace, any step for a resource type outside the
-   Instance/Firewall/Pulumi-stack/provider allowlist, and a non-empty
+   Instance/Firewall/Pulumi-stack/provider allowlist (plus the Cloudflare R2
+   and Zero Trust types of `pulumi/clusters`, never deleted or replaced), and a non-empty
    `existingInstanceId` on an Instance step. On `up` only (not on a preview),
    it also refuses an Instance `create` whose name matches a live server, any
    Instance `create` while a live instance's id is neither recorded as an

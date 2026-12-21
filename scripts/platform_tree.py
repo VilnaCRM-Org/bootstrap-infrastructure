@@ -78,11 +78,19 @@ ROOT_DESTINATIONS = [{"server": IN_CLUSTER, "namespace": ARGOCD_NAMESPACE}]
 CLUSTER_KIND_CRD = ("apiextensions.k8s.io", "CustomResourceDefinition")
 CLUSTER_KIND_ROLE = ("rbac.authorization.k8s.io", "ClusterRole")
 CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
+CLUSTER_KIND_PRIORITY = ("scheduling.k8s.io", "PriorityClass")
 # The reviewed policy of cluster-scoped kinds per add-on dir. An add-on story
 # appends its own entry in a reviewed pull request (CODEOWNERS gates platform/).
 # A kind outside the entry fails PT008; Namespace and wildcards never pass.
 ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
-    SELF_ADDON: frozenset({CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
+    SELF_ADDON: frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            CLUSTER_KIND_PRIORITY,
+        }
+    ),
 }
 # Extra destination namespaces per add-on dir (reviewed policy); none for now.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
@@ -166,6 +174,21 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("crds", "keep"): True,
     ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
 }
+PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
+PLATFORM_PRIORITY = "vilna-platform"
+# Strictly descending priority; the last two never preempt (R1 of issue 753).
+PRIORITY_ORDER = (PLATFORM_PRIORITY, "vilna-prod", "vilna-batch", "vilna-test")
+PRIORITY_NEVER = frozenset({"vilna-batch", "vilna-test"})
+# The reviewed values (D1 of issue 753). vilna-prod equals an unclassed pod (0),
+# so a prod service never preempts an unclassed platform pod; values are pinned,
+# not only ordered, because that safety argument depends on the exact numbers.
+PRIORITY_VALUES = {
+    PLATFORM_PRIORITY: 1000000,
+    "vilna-prod": 0,
+    "vilna-batch": -1000,
+    "vilna-test": -10000,
+}
+SYNC_OPTIONS_KEY = "argocd.argoproj.io/sync-options"
 ARGOCD_IMAGE_VALUES = (("global", "image"), ("redis", "image"))
 CORE_WORKLOADS = frozenset(
     {
@@ -231,6 +254,8 @@ DIAGNOSTICS = (
 _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 _TEARDOWN_SIGNALS = (*_EXIT_SIGNALS, signal.SIGINT)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
+_ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -460,6 +485,9 @@ def _check_chart(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
     chart = ck.doc(rel)
     if chart is None:
         return
+    if _dig(pin, "chart", "upstream") is False:
+        _check_local_only_chart(ck, name, pin, chart)
+        return
     deps = chart.get("dependencies")
     if not (isinstance(deps, list) and len(deps) == 1 and isinstance(deps[0], dict)):
         ck.add("PT003", rel, "dependencies", "expected exactly one dependency")
@@ -476,6 +504,66 @@ def _check_chart(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
         ck.add("PT003", rel, "dependencies[0].repository", message)
     annotation = _dig(chart, "annotations", UPSTREAM_ANNOTATION)
     _check_vendored(ck, name, f"{want[0]}-{want[1]}.tgz", annotation)
+
+
+def _check_local_only_chart(
+    ck: Checker, name: str, pin: Mapping[Any, Any], chart: Mapping[Any, Any]
+) -> None:
+    """PT003 and PT004 for a local chart without upstream (``chart.upstream: false``).
+
+    The chart is the add-on: its name and version equal the pin, it has no
+    dependencies, no upstream annotation and no vendored ``charts/`` directory.
+    The argocd add-on is an umbrella over a vendored chart and cannot opt in.
+    """
+    rel = f"{ADDONS_DIR}/{name}/Chart.yaml"
+    if name == SELF_ADDON:
+        ck.add("PT003", PINS_PATH, f"addons.{name}.chart.upstream", "not allowed here")
+    want = (_dig(pin, "chart", "name"), str(_dig(pin, "chart", "version")))
+    for key, value in zip(("name", "version"), want):
+        if str(chart.get(key)) != str(value):
+            message = f"{key} {chart.get(key)!r} differs from pin {value!r}"
+            ck.add("PT003", rel, key, message)
+    if chart.get("dependencies"):
+        message = "a local chart without upstream has no dependencies"
+        ck.add("PT003", rel, "dependencies", message)
+    if UPSTREAM_ANNOTATION in (_dig(chart, "annotations") or {}):
+        message = "a local chart without upstream has no upstream annotation"
+        ck.add("PT004", rel, f"annotations.{UPSTREAM_ANNOTATION}", message)
+    if (ck.root / ADDONS_DIR / name / "charts").exists():
+        message = "a local chart without upstream vendors nothing"
+        ck.add("PT004", f"{ADDONS_DIR}/{name}/charts", "", message)
+
+
+def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
+    """Why a values ``image`` is not one pinned image (repository, tag, digest)."""
+    got = (_dig(image, "repository"), _dig(image, "tag"), _dig(image, "digest"))
+    pinned = {
+        (item.get("name"), str(item.get("tag")), item.get("digest"))
+        for item in images
+        if isinstance(item, dict)
+    }
+    if (got[0], str(got[1]), got[2]) not in pinned:
+        return "image repository, tag and digest must equal a pinned image"
+    return None
+
+
+def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
+    """PT009: a local chart's values keep its image equal to the pin in every env."""
+    base = ck.doc(f"{ADDONS_DIR}/{name}/values.yaml")
+    if base is None:
+        return
+    images = pin.get("images")
+    images = images if isinstance(images, list) else []
+    message = _local_image_problem(_dig(base, "image"), images)
+    if message:
+        ck.add("PT009", f"{ADDONS_DIR}/{name}/values.yaml", "image", message)
+    for env in ENVIRONMENTS:
+        rel = f"{ADDONS_DIR}/{name}/values-{env}.yaml"
+        overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
+        merged = _merge(base, overlay or {})
+        message = _local_image_problem(_dig(merged, "image"), images)
+        if message:
+            ck.add("PT009", rel, "image", message)
 
 
 def _check_vendored(ck: Checker, name: str, expected: str, annotation: Any) -> None:
@@ -940,19 +1028,41 @@ def _stray_candidates(ck: Checker) -> list[str]:
 def _chart_internal(rel: str) -> bool:
     """Whether ``rel`` is chart-internal and not parsed as a manifest.
 
-    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts) and
-    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render).
-    Add-on ``templates/`` is not exempt: bootstrap applies the argocd render
-    directly.
+    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts),
+    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render) and
+    ``platform/addons/<dir>/templates/`` for every add-on but argocd (Helm
+    templates; ``_check_local_templates`` scans them as text). The argocd
+    ``templates/`` is not exempt: bootstrap applies the argocd render directly.
     """
     parts = rel.split("/")
     base = ADDONS_DIR.split("/")
-    vendored = (
-        parts[: len(base)] == base
-        and len(parts) > len(base) + 2
-        and parts[len(base) + 1] == "charts"
-    )
-    return vendored or rel.startswith(f"{TENANCY_DIR}/templates/")
+    below = len(parts) > len(base) + 2 and parts[: len(base)] == base
+    vendored = below and parts[len(base) + 1] == "charts"
+    templates = below and parts[len(base) + 1] == "templates"
+    templates = templates and parts[len(base)] != SELF_ADDON
+    return vendored or templates or rel.startswith(f"{TENANCY_DIR}/templates/")
+
+
+def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
+    """PT012: add-on templates (not argocd) never mention Argo CD objects.
+
+    These templates are Helm text, so they are scanned as text instead of parsed.
+    """
+    for name in dirs:
+        base = ck.root / ADDONS_DIR / name / "templates"
+        if name == SELF_ADDON or not base.is_dir():
+            continue
+        for item in sorted(base.rglob("*")):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(ck.root).as_posix()
+            try:
+                text = item.read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                ck.add("PT012", rel, "", "template is not readable text")
+                continue
+            if _ARGO_TEXT.search(text):
+                ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
@@ -1023,6 +1133,101 @@ def _check_argocd_values(ck: Checker, pin: Mapping[Any, Any]) -> None:
         _check_argocd_env(ck, env, _merge(base, overlay or {}), images)
 
 
+def priority_problems(docs: Sequence[Mapping[Any, Any]]) -> list[str]:
+    """Why the PriorityClass documents break the reviewed ordering and policy."""
+    names = sorted(str(_dig(doc, "metadata", "name")) for doc in docs)
+    if names != sorted(PRIORITY_ORDER):
+        return [f"classes must be exactly {list(PRIORITY_ORDER)}, got {names}"]
+    by_name = {str(_dig(doc, "metadata", "name")): doc for doc in docs}
+    problems = _priority_value_problems(by_name)
+    for name, doc in by_name.items():
+        problems += _priority_doc_problems(name, doc)
+    return problems
+
+
+def _priority_value_problems(by_name: Mapping[str, Mapping[Any, Any]]) -> list[str]:
+    """PT013: strictly descending integer values equal to the reviewed pins."""
+    problems = []
+    values = [by_name[name].get("value") for name in PRIORITY_ORDER]
+    if any(type(value) is not int for value in values) or any(
+        high <= low for high, low in zip(values, values[1:])
+    ):
+        problems.append(f"values must be integers, strictly descending: {values}")
+    for name, want in PRIORITY_VALUES.items():
+        got = by_name[name].get("value")
+        if got != want or type(got) is not int:
+            problems.append(f"{name}: value must be the reviewed {want}, got {got!r}")
+    return problems
+
+
+def _priority_doc_problems(name: str, doc: Mapping[Any, Any]) -> list[str]:
+    """PT013: kind, preemption policy, no global default, annotation, description."""
+    want = "Never" if name in PRIORITY_NEVER else "PreemptLowerPriority"
+    checks = (
+        (doc.get("apiVersion"), "scheduling.k8s.io/v1", "apiVersion"),
+        (doc.get("kind"), "PriorityClass", "kind"),
+        (doc.get("preemptionPolicy"), want, "preemptionPolicy"),
+        (doc.get("globalDefault"), False, "globalDefault"),
+        (
+            _dig(doc, "metadata", "annotations", SYNC_OPTIONS_KEY),
+            "Prune=false,Delete=false",
+            "Prune=false,Delete=false annotation",
+        ),
+    )
+    problems = [
+        f"{name}: {label} must be {expected!r}, got {got!r}"
+        for got, expected, label in checks
+        if got != expected or type(got) is not type(expected)
+    ]
+    description = doc.get("description")
+    if not (isinstance(description, str) and description.strip()):
+        problems.append(f"{name}: description is required")
+    return problems
+
+
+def _check_priority_classes(ck: Checker) -> None:
+    """PT013: the add-on ships exactly the four reviewed PriorityClasses."""
+    docs = ck.docs(PRIORITY_FILE)
+    for message in priority_problems(docs) if docs is not None else []:
+        ck.add("PT013", PRIORITY_FILE, "", message)
+
+
+PRIORITY_FIELDS = ("value", "preemptionPolicy", "globalDefault")
+
+
+def _priority_summary(doc: Mapping[Any, Any]) -> tuple[Any, ...]:
+    return tuple(
+        doc.get(key, False if key == "globalDefault" else None)
+        for key in PRIORITY_FIELDS
+    )
+
+
+def rendered_priority_problems(
+    rendered: str, reviewed: Sequence[Mapping[Any, Any]]
+) -> list[str]:
+    """Why the PriorityClasses of the rendered chart differ from the reviewed four."""
+    got: dict[str, list[tuple[Any, ...]]] = {}
+    for doc in _yaml().safe_load_all(rendered):
+        if _dig(doc, "kind") == "PriorityClass":
+            name = str(_dig(doc, "metadata", "name"))
+            got.setdefault(name, []).append(_priority_summary(doc))
+    want = {
+        str(_dig(doc, "metadata", "name")): _priority_summary(doc) for doc in reviewed
+    }
+    problems = []
+    for name in sorted(got.keys() - want.keys()):
+        problems.append(f"{name}: PriorityClass is not one of the reviewed four")
+    for name in sorted(want.keys() - got.keys()):
+        problems.append(f"{name}: reviewed PriorityClass is missing from the render")
+    for name in sorted(got.keys() & want.keys()):
+        if got[name] != [want[name]]:
+            problems.append(
+                f"{name}: {list(PRIORITY_FIELDS)} must be {list(want[name])}, "
+                f"got {[list(item) for item in got[name]]}"
+            )
+    return problems
+
+
 def _check_root(ck: Checker) -> None:
     for env in ENVIRONMENTS:
         _check_root_application(ck, env)
@@ -1030,7 +1235,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT012 and return unique findings."""
+    """Run offline rules PT001-PT013 and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -1041,13 +1246,18 @@ def run_check(root: Path) -> list[Finding]:
         pin = pins.get(name)
         if isinstance(pin, dict):
             _check_chart(ck, name, pin)
+            if _dig(pin, "chart", "upstream") is False:
+                _check_local_values(ck, name, pin)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
         _check_argocd_values(ck, pins[SELF_ADDON])
+    if SELF_ADDON in dirs:
+        _check_priority_classes(ck)
     _check_root(ck)
     _check_sources(ck)
     _check_projects(ck, projects)
     _check_applicationsets(ck)
     _check_structure(ck)
+    _check_local_templates(ck, dirs)
     return list(dict.fromkeys(ck.findings))
 
 
@@ -2232,8 +2442,36 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
 # ----------------------------------------------------------------------- CLI
 
 
+def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT013: every environment render holds exactly the reviewed four classes.
+
+    Skipped when the class file cannot be loaded: ``run_check`` has already
+    reported it (PT010), and the render comparison needs the reviewed classes.
+    """
+    yaml = _yaml()
+    try:
+        text = (root / PRIORITY_FILE).read_text(encoding="utf-8")
+        docs = list(yaml.safe_load_all(text))
+    except (OSError, ValueError, yaml.YAMLError):
+        return []
+    reviewed = [doc for doc in docs if isinstance(doc, dict)]
+    findings = []
+    for env in ENVIRONMENTS:
+        rendered = render_argocd(root, env, helm, runner)
+        for message in rendered_priority_problems(rendered, reviewed):
+            where = f"render[{env}]"
+            findings.append(
+                Finding("PT013", f"{ADDONS_DIR}/{SELF_ADDON}", where, message)
+            )
+    return findings
+
+
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     findings = run_check(Path(args.root))
+    if args.helm:
+        if not Path(args.helm).is_file():
+            raise UsageError(f"--helm {args.helm} is not a file")
+        findings += _render_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0
@@ -2279,7 +2517,7 @@ def _build_parser() -> argparse.ArgumentParser:
     root = ("--root", {"default": str(DEFAULT_ROOT)})
     timeout = ("--timeout", {"type": int, "default": DEFAULT_TIMEOUT_SECONDS})
     specs: dict[str, tuple[tuple[str, dict[str, Any]], ...]] = {
-        "check": (root,),
+        "check": (root, ("--helm", {"default": None})),
         "bootstrap": (
             ("--env", {"choices": ENVIRONMENTS, "required": True}),
             ("--helm", {"required": True}),

@@ -97,6 +97,9 @@ S_APP_KEY = "sentinel-app-key"
 S_WG = "sentinel-wg-private"
 S_R2_ID = "sentinel-r2-id"
 S_R2_SECRET = "sentinel-r2-secret"
+S_CF_API = "sentinel-cloudflare-api"
+S_HOST_TOKEN = "sentinel-host-tunnel-token"
+S_INGRESS_TOKEN = "sentinel-ingress-tunnel-token"
 S_CONTABO = ("sentinel-cid", "sentinel-csecret", "sentinel-cuser", "sentinel-cpass")
 SENTINELS = (
     S_TOKEN,
@@ -109,6 +112,9 @@ SENTINELS = (
     S_WG,
     S_R2_ID,
     S_R2_SECRET,
+    S_CF_API,
+    S_HOST_TOKEN,
+    S_INGRESS_TOKEN,
     *S_CONTABO,
 )
 
@@ -126,6 +132,7 @@ def env_for(node: str = "main-1", **overrides: str | None) -> dict[str, str]:
         "ARGOCD_GITHUB_APP_PRIVATE_KEY": S_APP_KEY,
         ri.wg_env_name(node): S_WG,
         "R2_ACCOUNT_ID": ACCOUNT,
+        "CLOUDFLARE_API_TOKEN": S_CF_API,
         "R2_ACCESS_KEY_ID": S_R2_ID,
         "R2_SECRET_ACCESS_KEY": S_R2_SECRET,
         "CNTB_OAUTH2_CLIENT_ID": S_CONTABO[0],
@@ -167,6 +174,7 @@ class FakeSpec:
     k3s: FakePin
     helm: FakePin
     kubectl: FakePin
+    cloudflared: FakePin
     etcd_s3_endpoint: str
     etcd_s3_bucket: str
     sealing_fingerprint: str
@@ -199,14 +207,15 @@ class FakeCloudInit:
         self.rendered: list[tuple[FakeSpec, FakeUrls]] = []
         self.scanned: list[tuple[str, tuple[str, ...]]] = []
 
-    def load_pins(self, root: Path) -> tuple[FakePin, FakePin, FakePin]:
-        """Return the three pins or raise the configured error."""
+    def load_pins(self, root: Path) -> tuple[FakePin, FakePin, FakePin, FakePin]:
+        """Return the four pins or raise the configured error."""
         if self.pin_error is not None:
             raise self.pin_error
         return (
             FakePin(PIN, "https://k3s.invalid/k3s", "a" * 64),
             FakePin("3.22.1", "https://helm.invalid/helm", "b" * 64),
             FakePin("1.34.13", "https://kubectl.invalid/kubectl", "c" * 64),
+            FakePin("2026.12.0", "https://cf.invalid/cloudflared", "d" * 64),
         )
 
     def check_k3s_pin(self, root: Path) -> list[str]:
@@ -2024,7 +2033,14 @@ def make_rig(
     environ = env_for(node) if environ is None else environ
     out: list[str] = []
     ctx = ri.ApplyContext(
-        r2, client, environ, lambda: NOW, ri.scan_secrets(environ), out.append, REVISION
+        r2,
+        client,
+        environ,
+        lambda: NOW,
+        ri.scan_secrets(environ),
+        out.append,
+        REVISION,
+        world,
     )
     approved = ri.build_plan(replace(inputs, destructive_ack=True))
     return Rig(world, ctx, inputs, approved, out)
@@ -2639,7 +2655,8 @@ def test_the_write_client_is_pinned_to_one_put_and_get_verbs() -> None:
     assert sorted(methods_of(classes["ContaboReinstallClient"])) == ["GET", "PUT"]
     assert methods_of(classes["R2Client"]) == ["<dynamic>"]
     outside = [n for n in tree.body if not isinstance(n, ast.ClassDef)]
-    assert methods_of(ast.Module(body=outside, type_ignores=[])) == []
+    # The one read outside the classes is the Cloudflare tunnel lookup (GET).
+    assert methods_of(ast.Module(body=outside, type_ignores=[])) == ["GET"]
     strings = {
         n.value
         for n in ast.walk(tree)
@@ -3430,6 +3447,313 @@ def test_the_seam_receives_only_its_own_key(
     assert rig.run() == 0
     assert seam.calls[0][2] == {"CONTABO_WG_PRIVATE_KEY_MAIN_1": S_WG}
     assert ri.seam_env("main-1", {}) == {}
+
+
+# ------------------------------------------------------ Cloudflare tunnel tokens
+
+ZERO_TRUST_ON = {"contabo-clusters:zeroTrust": {"enabled": True}}
+MASK = "::add-mask::"
+
+
+class CloudflareFake:
+    """Fake of the Cloudflare tunnel API with per-call overrides."""
+
+    def __init__(self) -> None:
+        """Know the tunnels of the main stack and their tokens."""
+        self.ids = {
+            "main-host-main-1": "id-host-1",
+            "main-host-main-2": "id-host-2",
+            "main-ingress": "id-ingress",
+        }
+        self.tokens = {
+            "id-host-1": S_HOST_TOKEN,
+            "id-host-2": S_HOST_TOKEN,
+            "id-ingress": S_INGRESS_TOKEN,
+        }
+        self.calls: list[str] = []
+        self.lookups: dict[str, Any] = {}
+        self.token_answers: dict[str, Any] = {}
+
+    def __call__(self, request: urllib.request.Request, host: str, path: str) -> Any:
+        """Serve the two calls; other hosts fall through."""
+        if host != "api.cloudflare.com":
+            return None
+        assert request.get_method() == "GET"
+        assert request.get_header("Authorization") == f"Bearer {S_CF_API}"
+        self.calls.append(path)
+        assert path.startswith(f"/client/v4/accounts/{ACCOUNT}/cfd_tunnel")
+        if path.endswith("/token"):
+            tunnel = path.rsplit("/", 2)[1]
+            if tunnel in self.token_answers:
+                return self._answer(self.token_answers[tunnel])
+            return _json(200, {"success": True, "result": self.tokens[tunnel]})
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        assert query["is_deleted"] == ["false"]
+        name = query["name"][0]
+        if name in self.lookups:
+            return self._answer(self.lookups[name])
+        return _json(200, {"result": [{"id": self.ids[name], "name": name}]})
+
+    @staticmethod
+    def _answer(answer: Any) -> Any:
+        """Return a canned response, or raise a canned exception."""
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def zt_rig(
+    tmp_path: Path,
+    cloud: FakeCloudInit,
+    fake: CloudflareFake | None = None,
+    node: str = "main-1",
+    role: str = "init",
+    environ: dict[str, str] | None = None,
+    **kw: Any,
+) -> tuple[Rig, CloudflareFake]:
+    """Return a rig of a stack with Zero Trust enabled and a Cloudflare fake."""
+    fake = fake or CloudflareFake()
+    rig = make_rig(tmp_path, cloud, node, role, environ, main_extra=ZERO_TRUST_ON, **kw)
+    rig.world.hooks.append(fake)
+    return rig, fake
+
+
+def join_kwargs() -> dict[str, Any]:
+    """Return the keyword arguments of a main-2 join rig."""
+    ledger, reports = verified_main1()
+    environ = {
+        k: v
+        for k, v in env_for("main-2").items()
+        if not k.startswith(("K3S_SEALING", "ARGOCD"))
+    }
+    return {
+        "node": "main-2",
+        "role": "join",
+        "environ": environ,
+        "ledger": ledger,
+        "reports": reports,
+    }
+
+
+def unmasked(rig: Rig) -> str:
+    """Return the output without the ``::add-mask::`` lines."""
+    return "\n".join(line for line in rig.out if not line.startswith(MASK))
+
+
+def test_zero_trust_enabled_reads_only_an_explicit_true(tmp_path: Path) -> None:
+    """Missing, false and non-true values mean disabled."""
+    for extra, expected in (
+        ({}, False),
+        ({"contabo-clusters:zeroTrust": {"enabled": False}}, False),
+        ({"contabo-clusters:zeroTrust": {"enabled": "true"}}, False),
+        ({"contabo-clusters:zeroTrust": {}}, False),
+        (ZERO_TRUST_ON, True),
+    ):
+        write_stack_files(tmp_path, main_extra=extra)
+        assert ri.zero_trust_enabled(tmp_path, "main") is expected
+    (tmp_path / "pulumi/clusters/Pulumi.main.yaml").write_text("")
+    assert ri.zero_trust_enabled(tmp_path, "main") is False
+
+
+def test_disabled_stack_makes_no_cloudflare_call(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """Zero Trust off: no lookup, a null cloudflared section, no env needed."""
+    environ = env_for(CLOUDFLARE_API_TOKEN=None)
+    rig = make_rig(tmp_path, cloud, environ=environ)
+    fake = CloudflareFake()
+    rig.world.hooks.append(fake)
+    assert rig.run() == 0
+    assert fake.calls == []
+    key = rig.ledger()["nodes"]["main-1"]["objectKey"]
+    assert json.loads(rig.world.objects[key][0])["cloudflared"] is None
+    assert not [line for line in rig.out if line.startswith(MASK)]
+
+
+def test_enabled_init_node_fetches_both_tokens_before_any_write(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """D6: both tokens go into the object; masks come first; scan covers them."""
+    rig, fake = zt_rig(tmp_path, cloud)
+    order: list[str] = []
+    rig.world.hooks.insert(0, lambda r, h, p: order.append(h) and None)
+    assert rig.run() == 0
+    assert order.index("api.cloudflare.com") < order.index(STATE_HOST)
+    assert [c for c in fake.calls if c.endswith("/token")] == [
+        "/client/v4/accounts/acct123/cfd_tunnel/id-host-1/token",
+        "/client/v4/accounts/acct123/cfd_tunnel/id-ingress/token",
+    ]
+    key = rig.ledger()["nodes"]["main-1"]["objectKey"]
+    document = json.loads(rig.world.objects[key][0])
+    assert document["cloudflared"] == {
+        "hostToken": S_HOST_TOKEN,
+        "ingressToken": S_INGRESS_TOKEN,
+    }
+    assert rig.out[:3] == [
+        f"{MASK}{S_CF_API}",
+        f"{MASK}{S_HOST_TOKEN}",
+        f"{MASK}{S_INGRESS_TOKEN}",
+    ]
+    assert all(value not in unmasked(rig) for value in SENTINELS)
+    scanned = cloud.scanned[-1][1]
+    assert (
+        S_HOST_TOKEN in scanned and S_INGRESS_TOKEN in scanned and S_CF_API in scanned
+    )
+    assert S_HOST_TOKEN not in cloud.scanned[-1][0]
+
+
+def test_enabled_join_node_fetches_only_its_host_token(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """A join node gets no ingress token and no ingress lookup."""
+    rig, fake = zt_rig(tmp_path, cloud, **join_kwargs())
+    assert rig.run() == 0
+    assert not any("ingress" in call for call in fake.calls)
+    key = rig.ledger()["nodes"]["main-2"]["objectKey"]
+    document = json.loads(rig.world.objects[key][0])
+    assert document["cloudflared"] == {"hostToken": S_HOST_TOKEN, "ingressToken": None}
+
+
+def test_missing_cloudflare_credential_is_ri008_names_only(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """Enabled without CLOUDFLARE_API_TOKEN refuses before any write."""
+    rig, fake = zt_rig(tmp_path, cloud, environ=env_for(CLOUDFLARE_API_TOKEN=None))
+    assert rig.run() == 2
+    assert "RI008 main-1: missing variables: CLOUDFLARE_API_TOKEN" in rig.text
+    assert fake.calls == [] and rig.world.events == []
+
+
+@pytest.mark.parametrize(
+    ("lookup", "message"),
+    [
+        (_json(200, {"result": []}), "lookup found 0 tunnels"),
+        (
+            _json(200, {"result": [{"id": "a"}, {"id": "b"}]}),
+            "lookup found 2 tunnels",
+        ),
+        (_json(500, {"result": [{"id": "a"}]}), "lookup failed: HTTP 500"),
+        (_json(200, {"result": "nope"}), "lookup failed: HTTP 200"),
+        (FakeResponse(200, b"not json"), "lookup failed: HTTP 200"),
+        (_json(200, {"result": [{"name": "x"}]}), "returned no usable id"),
+        (_json(200, {"result": ["x"]}), "returned no usable id"),
+        (_json(200, {"result": [{"id": "../x"}]}), "returned no usable id"),
+        (FakeResponse(302, b"", {"Location": "https://evil.test"}), "HTTP 302"),
+        (urllib.error.URLError("boom " + S_HOST_TOKEN), "failed: URLError"),
+    ],
+)
+def test_lookup_failures_are_ri020_and_write_nothing(
+    tmp_path: Path,
+    cloud: FakeCloudInit,
+    seam: FakeSeam,
+    lookup: Any,
+    message: str,
+) -> None:
+    """Zero, two, malformed or failing lookups block with nothing written."""
+    fake = CloudflareFake()
+    fake.lookups["main-host-main-1"] = lookup
+    rig, _ = zt_rig(tmp_path, cloud, fake)
+    assert rig.run() == 2
+    assert "RI020 main-1: " in rig.text and message in rig.text
+    assert rig.world.events == [] and rig.world.objects.keys() <= {
+        ri.ledger_key("main")
+    }
+    assert not rig.world.contabo_bodies
+    assert all(value not in unmasked(rig) for value in SENTINELS)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _json(500, {"errors": [{"message": S_HOST_TOKEN}], "result": S_HOST_TOKEN}),
+        _json(200, {"result": 5}),
+        _json(200, {"result": "has space"}),
+        _json(200, {"result": ""}),
+        FakeResponse(200, b"[]"),
+        FakeResponse(200, b""),
+    ],
+)
+def test_failing_token_fetch_never_prints_the_token(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam, answer: Any
+) -> None:
+    """A failing token GET that echoes the token prints nothing of it."""
+    fake = CloudflareFake()
+    fake.token_answers["id-host-1"] = answer
+    rig, _ = zt_rig(tmp_path, cloud, fake)
+    assert rig.run() == 2
+    assert "RI020 main-1: tunnel main-host-main-1 token fetch failed" in rig.text
+    assert S_HOST_TOKEN not in rig.text
+    assert rig.world.events == []
+
+
+def test_ingress_failure_keeps_the_host_token_hidden(
+    tmp_path: Path, cloud: FakeCloudInit, seam: FakeSeam
+) -> None:
+    """A later failure still redacts the token that was already fetched."""
+    fake = CloudflareFake()
+    fake.token_answers["id-ingress"] = _json(404, {"result": S_INGRESS_TOKEN})
+    rig, _ = zt_rig(tmp_path, cloud, fake)
+    assert rig.run() == 2
+    assert rig.ctx.tunnels["main-1"] == {
+        "hostToken": S_HOST_TOKEN,
+        "ingressToken": None,
+    }
+    assert S_HOST_TOKEN in rig.ctx.secrets_now()
+    assert S_INGRESS_TOKEN not in rig.text
+    assert rig.world.events == []
+
+
+def test_tunnel_tokens_collects_only_set_values() -> None:
+    """The helper skips null tokens."""
+    tunnels = {"a": {"hostToken": "x", "ingressToken": None}, "b": {"hostToken": "y"}}
+    assert ri.tunnel_tokens(tunnels) == ("x", "y")
+
+
+def test_main_redacts_fetched_tokens_from_a_late_error(
+    tmp_path: Path,
+    cloud: FakeCloudInit,
+    seam: FakeSeam,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The top-level handler scrubs tokens fetched during apply."""
+    write_stack_files(tmp_path, main_extra=ZERO_TRUST_ON, **init_main1())
+    world = World()
+    world.hooks.append(CloudflareFake())
+    inputs = build_inputs(
+        tmp_path / "scratch", main_extra=ZERO_TRUST_ON, **init_main1()
+    )
+    inputs = replace(
+        inputs,
+        root=tmp_path,
+        instances={"data": [stack.instance_summary(i) for i in world.instances]},
+    )
+    approved = ri.build_plan(inputs)
+
+    def boom(*_args: Any, **_kwargs: Any) -> Any:
+        raise ri.ReinstallError(f"late failure {S_HOST_TOKEN} {S_INGRESS_TOKEN}")
+
+    monkeypatch.setattr(ri, "_wipe", boom)
+    assert _apply_cli(tmp_path, world, approved, env_for()) == 2
+    captured = capsys.readouterr()
+    assert S_HOST_TOKEN not in captured.err and S_INGRESS_TOKEN not in captured.err
+    assert "contabo reinstall refused" in captured.err
+    assert f"{MASK}{S_HOST_TOKEN}" in captured.out
+    assert not world.contabo_bodies
+
+
+def test_default_apply_context_has_a_redirect_refusing_opener() -> None:
+    """Without an injected opener the context uses the module default."""
+    ctx = ri.ApplyContext(
+        None,
+        None,
+        {},
+        lambda: NOW,
+        (),
+        print,
+        REVISION,
+    )
+    assert callable(ctx.opener) and ctx.tunnels == {}
 
 
 @pytest.mark.usefixtures("cloud", "seam")

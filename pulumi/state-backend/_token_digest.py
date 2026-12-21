@@ -44,6 +44,11 @@ def account_resource_key(account_id: str) -> str:
     return f"com.cloudflare.api.account.{account_id}"
 
 
+def zone_resource_key(zone_id: str) -> str:
+    """Return the Cloudflare token resource key of one DNS zone."""
+    return f"com.cloudflare.api.account.zone.{zone_id}"
+
+
 def repository_ids(repository_id: str, *, dry_run: bool) -> list[int]:
     """Return ``selected_repository_ids`` for the org secrets and variable.
 

@@ -191,6 +191,41 @@ def run_drop(tmp_path: Path, path: tuple[Any, ...], **kwargs: Any) -> list[str]:
     return rules_of(run_data(tmp_path, data, **kwargs))
 
 
+def local_only_doc(tmp_path: Path) -> dict[str, Any]:
+    """A fixture-mode pin whose local chart has no upstream (upstream: false)."""
+    chart_dir = tmp_path / "chart"
+    chart_dir.mkdir()
+    (chart_dir / "Chart.yaml").write_text("name: x\n", encoding="utf-8")
+    data = fixture_doc()
+    data["addons"]["cert-manager"]["chart"] = {
+        "name": "x",
+        "source": "local",
+        "path": "chart",
+        "version": "0.1.0",
+        "upstream": False,
+        "digest": pv._tree_digest(chart_dir),
+    }
+    return data
+
+
+def test_upstream_false_is_allowed_for_a_local_chart(tmp_path: Path) -> None:
+    data = local_only_doc(tmp_path)
+    assert run_data(tmp_path, data, fixture=True) == []
+
+
+@pytest.mark.parametrize("value", [True, "false", 0])
+def test_upstream_other_than_false_is_pv001(tmp_path: Path, value: Any) -> None:
+    data = local_only_doc(tmp_path)
+    data["addons"]["cert-manager"]["chart"]["upstream"] = value
+    assert "PV001" in rules_of(run_data(tmp_path, data, fixture=True))
+
+
+def test_upstream_false_with_a_remote_chart_is_pv001(tmp_path: Path) -> None:
+    data = fixture_doc()
+    data["addons"]["cert-manager"]["chart"]["upstream"] = False
+    assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV001"]
+
+
 def test_baseline_documents_pass(tmp_path: Path) -> None:
     assert run_data(tmp_path, real_doc()) == []
     assert run_data(tmp_path, fixture_doc(), fixture=True) == []
@@ -817,7 +852,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 20)),
+        deps=deps(dt.date(2026, 12, 21)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1047,6 +1082,7 @@ def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
         "kind",
     )
     assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign")
+    assert pv.HOST_TOOL_NAMES == ("cloudflared",)
 
 
 @pytest.mark.parametrize("tag", ["latest", "v1", "1.2", "stable"])
@@ -1493,6 +1529,17 @@ def test_cosign_version_change_with_same_checksums_fails_pv009(tmp_path: Path) -
     head["tools"]["cosign"]["version"] = "3.1.7"
     found = run_data(tmp_path, head, base_data=publish_doc())
     assert rules_of(found) == ["PV009"]
+
+
+def test_cloudflared_is_a_checked_optional_host_tool(tmp_path: Path) -> None:
+    data = real_doc()
+    data["tools"]["cloudflared"] = publish_tool("ab", "2026.12.0")
+    assert run_data(tmp_path, data) == []
+    data["tools"]["cloudflared"]["surprise"] = 1
+    assert rules_of(run_data(tmp_path, data)) == ["PV001"]
+    data["tools"]["cloudflared"] = publish_tool("ab", "2026.12.0")
+    data["tools"]["cloudflared"]["released"] = dt.date(2026, 12, 10)
+    assert rules_of(run_data(tmp_path, data)) == ["PV007"]
 
 
 def test_cosign_is_optional_in_non_real_documents(tmp_path: Path) -> None:

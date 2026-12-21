@@ -39,6 +39,7 @@ TOOL_NAMES = ("helm", "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
 NODE_IMAGE_TOOLS = ("k3d", "kind")
 PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
+HOST_TOOL_NAMES = ("cloudflared",)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -160,7 +161,12 @@ _PUBLIC_KEY_PEM = re.compile(
 )
 _SCHEMA_ADDON = {"chart": dict, "released": None, "adopted": None, "images": list}
 _SCHEMA_CHART = {"name": str, "source": str, "version": None}
-_SCHEMA_CHART_OPTIONAL = {"digest": None, "repository": str, "path": str}
+_SCHEMA_CHART_OPTIONAL = {
+    "digest": None,
+    "repository": str,
+    "path": str,
+    "upstream": bool,
+}
 _SCHEMA_IMAGE = {"name": str, "tag": None}
 _SOURCE_REQUIRES = {"local": "path", "helm": "repository", "oci": "repository"}
 
@@ -591,11 +597,12 @@ def _check_tool(
 
 def _check_tools(ctx: Context, tools: Any, base: Any = None) -> list[Finding]:
     required = {name: dict for name in TOOL_NAMES}
-    optional = {name: dict for name in PUBLISH_TOOL_NAMES}
+    optional_names = (*PUBLISH_TOOL_NAMES, *HOST_TOOL_NAMES)
+    optional = {name: dict for name in optional_names}
     findings = _check_keys(ctx, "tools", tools, required, optional)
     present = _as_map(tools)
     base_tools = _as_map(base)
-    for name in (*TOOL_NAMES, *(n for n in PUBLISH_TOOL_NAMES if n in present)):
+    for name in (*TOOL_NAMES, *(n for n in optional_names if n in present)):
         findings.extend(_check_tool(ctx, name, present, base_tools.get(name)))
     return findings
 
@@ -674,6 +681,9 @@ def _check_chart_schema(
     if needed not in chart:
         message = f"required for source {source}"
         findings.append(_finding(ctx, "PV001", _join(path, needed), message))
+    if "upstream" in chart and not (chart["upstream"] is False and source == "local"):
+        message = "upstream is only allowed as false with source local"
+        findings.append(_finding(ctx, "PV001", _join(path, "upstream"), message))
     return findings
 
 
@@ -1007,7 +1017,9 @@ def _expected_renovate_deps(
     for key, addon in addons.items():
         entry = _as_map(addon)
         chart = _as_map(entry.get("chart"))
-        expected.add((str(chart.get("name")), str(chart.get("version")), "", str(key)))
+        if chart.get("upstream") is not False:
+            name, version = str(chart.get("name")), str(chart.get("version"))
+            expected.add((name, version, "", str(key)))
         for image in _as_list(entry.get("images")):
             item = _as_map(image)
             expected.add(

@@ -1678,6 +1678,25 @@ def test_u49_missing_duplicate_and_stray_package_rules_are_pv013(
         assert rules_of(found) == ["PV013"], rules
 
 
+def test_u49_local_chart_without_upstream_needs_no_chart_annotation(
+    tmp_path: Path,
+) -> None:
+    chart_dir = tmp_path / "chart"
+    chart_dir.mkdir()
+    (chart_dir / "Chart.yaml").write_text("name: x\n", encoding="utf-8")
+    text = real_pins_text(chart_note=None)
+    text = text.replace(
+        "      source: helm\n      repository: https://charts.jetstack.io\n",
+        "      source: local\n      path: chart\n      upstream: false\n",
+    ).replace("name: cert-manager\n      source", "name: x\n      source")
+    text = text.replace(
+        "v1.16.1\n      digest: " + CHART_DIGEST,
+        "0.1.0\n      digest: " + pv._tree_digest(chart_dir),
+        1,
+    )
+    assert renovate_check(tmp_path, text, renovate_config()) == []
+
+
 def test_u49_js_named_groups_convert_to_python() -> None:
     compiled = pv._js_regex_to_python(r"(?:^|\n)x=(?<value>[0-9]+)")
     match = compiled.search("x=42")

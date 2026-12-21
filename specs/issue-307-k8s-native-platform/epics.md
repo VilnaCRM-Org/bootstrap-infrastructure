@@ -1282,8 +1282,10 @@ As a platform maintainer, I want certificates for origin hostnames issued by cer
 - **Given** an origin host, **When** a Certificate is requested, **Then** it issues by DNS-01 in test staging first
 - **Given** a plain HTTP request to a public host, **When** it reaches Cloudflare, **Then** it is answered with a permanent redirect to HTTPS and no content (S36.9)
 - **Given** the solver token, **When** its scope is read, **Then** it covers the zone only
+- **Given** a TLS 1.1 client on the HTTPS origin listener of the edge (Traefik `TLSOption` `minVersion: VersionTLS12`), **When** it connects, **Then** the handshake fails, and a TLS 1.2 client negotiates ALPN `h2` or `http/1.1` (moved from S36.9 AC3 on 2026-12-21: the edge had no HTTPS origin listener when S36.9 was built)
+- **Given** a request whose header field name is not `[-A-Za-z0-9]+`, **When** it reaches the edge, **Then** the header is dropped or the request is refused, matching ALB `drop_invalid_header_fields` (PM-86, US-P-20; moved from S36.9 on 2026-12-21)
 
-**Verification:** Staging issuance in test; route tests
+**Verification:** Staging issuance in test; route tests; conformance tests for the origin TLS floor, ALPN and invalid header names
 
 **Depends on:** S3.1, S4.11
 
@@ -2570,6 +2572,7 @@ As an SRE, I want k6 Jobs per service in test at least twice the AnalysisTemplat
 
 - **Given** a deployed service, **When** the Job runs, **Then** recording rules show traffic above the threshold
 - **Given** a service whose Job is missing, **When** promotion is evaluated, **Then** the gate reports insufficient traffic and never success
+- Amended by S38.5 (#753), 2026-12-21: **Given** the off-peak window of S38.5 (01:00-05:00 UTC, k6 Jobs in test namespaces at PriorityClass `vilna-test`), **When** a k6 load run executes in the window, **Then** the prod probes stay within their budget (FR-106 acceptance, handed over from S38.5)
 
 **Verification:** k6 job test; budget check
 
@@ -6983,7 +6986,7 @@ serves port 80 and ACME uses DNS-01).
 
 - **Given** `http://app.<domain>/x`, **When** it is requested, **Then** Cloudflare answers a permanent redirect to the same path on HTTPS and no content
 - **Given** a TLS 1.1 client, **When** it connects to Cloudflare, **Then** the handshake fails
-- **Given** a TLS 1.1 client on the origin listener of the edge, **When** it connects, **Then** the handshake fails
+- **Given** a TLS 1.1 client on the origin listener of the edge, **When** it connects, **Then** the handshake fails (moved to S3.2 on 2026-12-21 with the invalid-header criterion; the edge had no HTTPS origin listener yet)
 - **Given** the Cloudflare Free managed ruleset on the apex and `www`,
   **When** a known attack probe is sent, **Then** Cloudflare blocks it, and
   with the ruleset off the check fails (the in-cluster Coraza WAF of S36.7
@@ -6992,14 +6995,14 @@ serves port 80 and ACME uses DNS-01).
 **Tasks:**
 
 - **T36.9.1** Set Always Use HTTPS and the minimum TLS at Cloudflare through Pulumi
-- **T36.9.2** Set the TLS minimum and ALPN
-- **T36.9.3** Test the three cases (redirect, Cloudflare floor, origin floor)
+- **T36.9.2** Set the TLS minimum and ALPN (the origin listener part moved to S3.2 on 2026-12-21; at Cloudflare HTTP/2 is always on)
+- **T36.9.3** Test the three cases (redirect, Cloudflare floor, origin floor; the origin floor test moved to S3.2 on 2026-12-21)
 - **T36.9.4** Enable the Cloudflare Free managed ruleset for the apex and
   `www` through Pulumi and test it with one probe
 
 **Verification:** Route tests; `testssl` run in test
 
-**Depends on:** S3.1, S3.2
+**Depends on:** S3.1, S3.2 (the Cloudflare part shipped first, on 2026-12-21, gated off until the zone ids are committed)
 
 **Traces:** FR-82, FR-24
 
@@ -8622,7 +8625,7 @@ As an SRE, I want a ResourceQuota and LimitRange per environment, the PriorityCl
 - **Given** memory pressure on a node, **When** the scheduler evicts, **Then** test pods go first
 - Amended by S4.4 (#422), 2026-12-20: **Given** the `tenancy` ResourceQuota of each service namespace (S4.4 caps only CPU and memory requests, memory limits, pods, LoadBalancer and NodePort Services), **When** S38.5 sizes it, **Then** it also adds `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`/`limits.ephemeral-storage` and object-count limits (`count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch`) per env
 
-**Verification:** Admission and NetworkPolicy tests in CI; k6 run in the off-peak window with prod probes
+**Verification:** Admission and NetworkPolicy tests in CI; k6 run in the off-peak window with prod probes (amended by S38.5 (#753), 2026-12-21: the k6 run is handed over to S9.9 (#476); Argo CD at `vilna-platform` is S38.5b (#809))
 
 **Depends on:** S1.8, S4.10
 

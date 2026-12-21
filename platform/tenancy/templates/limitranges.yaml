@@ -14,8 +14,11 @@ spec:
       defaultRequest:
         cpu: {{ $s.defaultCpu | quote }}
         memory: {{ $s.defaultMemory | quote }}
+        ephemeral-storage: {{ $s.defaultEphemeral | quote }}
       default:
         memory: {{ $s.defaultMemoryLimit | quote }}
+        ephemeral-storage: {{ $s.defaultEphemeralLimit | quote }}
       max:
         memory: {{ $s.maxMemory | quote }}
+        ephemeral-storage: {{ $s.maxEphemeral | quote }}
 {{- end }}
