@@ -1,0 +1,682 @@
+"""Drift and idempotence helpers for the Contabo cluster stacks (issues 707, 770).
+
+Pure file-in, file-out logic for ``contabo-drift.yml`` and the idempotence job
+of ``contabo-pulumi.yml``. Nothing here reads a credential, calls Contabo or
+Pulumi, or prints a property value: reports hold resource identifiers and
+property *names* only.
+
+Subcommands (exit 0 clean, 1 findings, 2 refused input):
+
+* ``matrix`` prints the nightly job matrix built from
+  ``contabo_stack.ENVIRONMENT_STACKS``, the one environment-to-stack map.
+* ``analyse`` turns ``pulumi preview --refresh --json`` output into a report.
+  A URN is drift when its refresh step's ``oldState`` differs from the
+  ``oldState`` of its next step (inputs and outputs) or a ``create`` follows
+  the refresh; any other non-``same`` step is pending.
+* ``issue-body`` renders a report (or a gap finding) as escaped Markdown.
+* ``gap`` checks the previous scheduled run of the nightly workflow.
+* ``prod-block`` refuses a prod ``up`` while a test-drift issue is open.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any, cast
+
+import contabo_preapply_guard as guard
+import contabo_stack as stack
+
+EXIT_OK = stack.EXIT_OK
+EXIT_FINDINGS = stack.EXIT_FINDINGS
+EXIT_REFUSED = stack.EXIT_REFUSED
+
+DESCRIPTION = "Drift and idempotence helpers for the Contabo cluster stacks."
+
+STATUS_CLEAN = "clean"
+STATUS_PENDING = "pending"
+STATUS_DRIFT = "drift"
+STATUS_FAILED = "failed"
+STATUSES = (STATUS_CLEAN, STATUS_PENDING, STATUS_DRIFT, STATUS_FAILED)
+# A change is drift when a refresh step changed the URN's state (out-of-band);
+# it is pending when only a plan step differs: the checked-out code and the
+# state disagree, for example an applied but unmerged PR.
+KIND_DRIFT = "drift"
+KIND_PENDING = "pending"
+
+OP_SAME = "same"
+OP_REFRESH = "refresh"
+OP_CREATE = "create"
+# Every step operation Pulumi documents; an operation outside this set is
+# treated as drift (fail closed) rather than as a code-only difference.
+KNOWN_OPS = frozenset(
+    {
+        OP_SAME,
+        OP_REFRESH,
+        OP_CREATE,
+        "update",
+        "delete",
+        "replace",
+        "create-replacement",
+        "delete-replaced",
+        "read",
+        "read-replacement",
+        "read-discard",
+        "discard-replaced",
+        "remove-pending-replace",
+        "import",
+        "import-replacement",
+    }
+)
+UNKNOWN_OP = "unknown"
+UNKNOWN_TYPE = "<unknown type>"
+
+# Label that blocks a prod ``up`` (FR-5); the nightly workflow applies it.
+TEST_DRIFT_LABEL = "contabo-drift-test"
+# Scheduled-run conclusions that mean the check did not really run (FR-7).
+# ``timed_out`` and ``failure`` are left out on purpose: the drift issue
+# already covers a run that started and failed.
+GAP_CONCLUSIONS = frozenset({"cancelled", "skipped", "startup_failure", "stale"})
+DEFAULT_MAX_GAP_HOURS = 26.0
+SECONDS_PER_HOUR = 3600
+MAX_TABLE_ROWS = 200
+MAX_DIAGNOSTICS = 20
+# The nightly drift preview holds only the R2 read token
+# (CLOUDFLARE_R2_READ_TOKEN), which by design never gains a Zone, DNS, Tunnel or
+# Access permission (docs/r2-buckets.md). A refresh of these Cloudflare types
+# would fail with that token, so the nightly leaves them out of the refresh and
+# of the plan (`pulumi preview --exclude`) and does not watch them. The
+# post-apply idempotence preview has no refresh and must not use this list.
+REFRESH_EXCLUDED_URNS = (
+    "**cloudflare:index/zeroTrust**",
+    "**cloudflare:index/dnsRecord:DnsRecord::**",
+    "**cloudflare:index/ruleset:Ruleset::**",
+    "**cloudflare:index/zoneSetting:ZoneSetting::**",
+)
+MAX_DIAGNOSTIC_CHARS = 500
+SEVERITY_ERROR = "error"
+
+_ABSENT = object()
+
+
+class DriftError(ValueError):
+    """Raised when an input is missing or malformed."""
+
+
+# ------------------------------------------------------------------------ matrix
+
+
+def build_matrix() -> dict[str, list[dict[str, str]]]:
+    """Return the job matrix of the scope map, one leg per environment."""
+    return {
+        "include": [
+            {"environment": environment, "stack": stack_name}
+            for environment, stack_name in stack.ENVIRONMENT_STACKS.items()
+        ]
+    }
+
+
+# ----------------------------------------------------------------------- analyse
+
+
+def _section(state: object, name: str) -> Mapping[str, Any]:
+    """Return the ``inputs`` or ``outputs`` mapping of a state, or empty."""
+    if isinstance(state, Mapping):
+        value = cast("Mapping[str, Any]", state).get(name)
+        if isinstance(value, Mapping):
+            return cast("Mapping[str, Any]", value)
+    return {}
+
+
+def state_diff(old: object, new: object, type_token: object) -> list[str]:
+    """Return the top-level names whose inputs or outputs differ between states.
+
+    Only the ``inputs`` and ``outputs`` sections are compared (timestamps and
+    source positions differ between runs). The reinstall properties of a
+    contabo Instance are skipped: the program ignores them and a reinstall
+    changes them, so a difference is not drift.
+    """
+    ignored: set[str] = set()
+    if guard.is_contabo_type(type_token, "Instance"):
+        ignored = set(guard.IGNORED_PROPERTIES)
+    names: set[str] = set()
+    for section in ("inputs", "outputs"):
+        before = _section(old, section)
+        after = _section(new, section)
+        for key in before.keys() | after.keys():
+            if key in ignored:
+                continue
+            if before.get(key, _ABSENT) != after.get(key, _ABSENT):
+                names.add(str(key))
+    return sorted(names)
+
+
+def _step_op(step: Mapping[str, Any]) -> str:
+    """Return the operation of a preview step as text."""
+    op = step.get("op")
+    return op if isinstance(op, str) and op else UNKNOWN_OP
+
+
+def _refresh_findings(
+    step: Mapping[str, Any], following: Mapping[str, Any] | None
+) -> tuple[list[str], bool]:
+    """Return the changed names of a refresh step and whether the URN vanished.
+
+    Real Pulumi output repeats the pre-refresh state in both ``oldState`` and
+    ``newState`` of a refresh step; the refreshed state is the ``oldState``
+    of the URN's next non-refresh step, so that is the one compared. The
+    refresh step's own old and new states are kept as a harmless fallback.
+    """
+    type_token = guard.step_state(step).get("type")
+    names = set(state_diff(step.get("oldState"), step.get("newState"), type_token))
+    vanished = False
+    if following is not None:
+        if following.get("op") == OP_CREATE:
+            vanished = True
+        elif isinstance(following.get("oldState"), Mapping):
+            names |= set(
+                state_diff(step.get("oldState"), following["oldState"], type_token)
+            )
+    return sorted(names), vanished
+
+
+def step_change(
+    step: Mapping[str, Any], following: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """Return the change record of one preview step, or None for no change.
+
+    ``following`` is the next non-refresh step of the same URN, if any.
+    """
+    op = _step_op(step)
+    if op == OP_SAME:
+        return None
+    kind = KIND_PENDING if op in KNOWN_OPS else KIND_DRIFT
+    if op == OP_REFRESH:
+        properties, vanished = _refresh_findings(step, following)
+        old_present = isinstance(step.get("oldState"), Mapping)
+        new_present = isinstance(step.get("newState"), Mapping)
+        if not properties and not vanished and old_present == new_present:
+            return None
+        kind = KIND_DRIFT
+    else:
+        properties = sorted(guard.changed_properties(step))
+    return {
+        "urn": guard.step_urn(step),
+        "type": str(guard.step_state(step).get("type") or UNKNOWN_TYPE),
+        "op": op,
+        "kind": kind,
+        "properties": properties,
+    }
+
+
+def collect_changes(document: object) -> list[dict[str, Any]]:
+    """Return the sorted change records of a ``pulumi preview --json`` document."""
+    steps = guard.preview_steps(document)
+    following: dict[str, Mapping[str, Any]] = {}
+    for step in steps:
+        if _step_op(step) != OP_REFRESH:
+            following.setdefault(guard.step_urn(step), step)
+    changes = [
+        change
+        for change in (
+            step_change(step, following.get(guard.step_urn(step))) for step in steps
+        )
+        if change is not None
+    ]
+    drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
+    for change in changes:
+        if change["urn"] in drifted:
+            change["kind"] = KIND_DRIFT
+    return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
+
+
+def _diagnostics(document: object) -> list[Mapping[str, Any]]:
+    """Return the error-severity diagnostics of a preview document, if any."""
+    if not isinstance(document, Mapping):
+        return []
+    items = cast("Mapping[str, Any]", document).get("diagnostics")
+    if not isinstance(items, list):
+        return []
+    return [
+        cast("Mapping[str, Any]", item)
+        for item in items
+        if isinstance(item, Mapping) and item.get("severity") == SEVERITY_ERROR
+    ]
+
+
+def _status(changes: Sequence[Mapping[str, Any]], failed: bool) -> str:
+    """Return the report status; failed beats drift beats pending beats clean."""
+    if failed:
+        return STATUS_FAILED
+    if any(change["kind"] == KIND_DRIFT for change in changes):
+        return STATUS_DRIFT
+    return STATUS_PENDING if changes else STATUS_CLEAN
+
+
+def build_report(
+    environment: str,
+    document: object | None,
+    pulumi_status: int,
+) -> dict[str, Any]:
+    """Build the report; ``document`` is None when the preview was unreadable.
+
+    Status precedence is failed, then drift, then pending, then clean.
+    ``failed`` means the check could not prove the stack matches its code:
+    the preview has no steps, or Pulumi exited non-zero with no change that
+    explains it. The report keeps only the count and URNs of error
+    diagnostics, never their messages.
+    """
+    try:
+        changes = [] if document is None else collect_changes(document)
+        readable = document is not None
+    except ValueError:
+        changes, readable = [], False
+    errors = _diagnostics(document)
+    # Failed whenever the check is incomplete: an unreadable preview, any
+    # error diagnostic, or a bad exit that no change explains. The changes
+    # found stay in the report.
+    failed = not readable or bool(errors) or (not changes and pulumi_status != 0)
+    status = _status(changes, failed)
+    return {
+        "environment": environment,
+        "stack": stack.ENVIRONMENT_STACKS[environment],
+        "status": status,
+        "changes": changes,
+        "pulumi_status": pulumi_status,
+        "diagnostics_count": len(errors),
+        "diagnostics_urns": sorted({str(e["urn"]) for e in errors if e.get("urn")}),
+    }
+
+
+def _write_json(path: Path, document: object) -> None:
+    """Write a deterministic JSON document with a trailing newline."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def _change_line(change: Mapping[str, Any]) -> str:
+    """Return one log line for a change; the indent keeps it off ``::`` commands."""
+    names = ", ".join(stack.escape_markdown(name) for name in change["properties"])
+    return (
+        f"  - {stack.escape_markdown(change['urn'])} "
+        f"({stack.escape_markdown(change['type'])}) "
+        f"{stack.escape_markdown(change['kind'])} "
+        f"{stack.escape_markdown(change['op'])}" + (f": {names}" if names else "")
+    )
+
+
+def _diagnostic_line(diagnostic: Mapping[str, Any]) -> str:
+    """Return one scrubbed, escaped, truncated log line of an error diagnostic."""
+    hidden = tuple(
+        os.environ[name] for name in stack.PREVIEW_SCRUB_ENV if os.environ.get(name)
+    )
+    message = stack.redact_text(str(diagnostic.get("message", "")), hidden)
+    return "  ! " + stack.escape_markdown(message)[:MAX_DIAGNOSTIC_CHARS]
+
+
+def _run_analyse(args: argparse.Namespace) -> int:
+    """Write the report of one preview and name every change in the log."""
+    document: object | None = None
+    try:
+        document = guard.read_json(args.preview)
+        guard.preview_steps(document)
+    except ValueError as error:
+        print(f"contabo drift: the preview is not readable: {error}")
+    # An unreadable document may still carry the Pulumi failure diagnostics.
+    report = build_report(args.environment, document, args.pulumi_status)
+    _write_json(args.output, report)
+    print(f"contabo drift: {args.environment} is {report['status']}")
+    for change in report["changes"]:
+        print(_change_line(change))
+    for diagnostic in _diagnostics(document)[:MAX_DIAGNOSTICS]:
+        print(_diagnostic_line(diagnostic))
+    return EXIT_OK if report["status"] == STATUS_CLEAN else EXIT_FINDINGS
+
+
+# --------------------------------------------------------------------- issue body
+
+
+def _require_mapping(value: object, label: str) -> Mapping[str, Any]:
+    """Return a JSON object or raise a refusal."""
+    if not isinstance(value, Mapping):
+        raise DriftError(f"{label} must be a JSON object")
+    return cast("Mapping[str, Any]", value)
+
+
+def _read_object(path: Path, label: str) -> Mapping[str, Any]:
+    """Read a JSON object file or raise a refusal."""
+    return _require_mapping(guard.read_json(path), label)
+
+
+def _change_row(value: object) -> str:
+    """Render one change record as an escaped table row."""
+    change = _require_mapping(value, "a report change")
+    properties = change.get("properties")
+    if not isinstance(properties, list):
+        raise DriftError("a report change must list its properties")
+    names = ", ".join(stack.escape_markdown(name) for name in properties)
+    cells = [
+        stack.escape_markdown(change.get("urn", "")),
+        stack.escape_markdown(change.get("type", "")),
+        stack.escape_markdown(change.get("op", "")),
+        stack.escape_markdown(change.get("kind", "")),
+        names or "-",
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+def _check_run_url(run_url: str) -> str:
+    """Return the escaped run URL; only an https URL is accepted."""
+    if not run_url.startswith("https://"):
+        raise DriftError("the run URL must start with https://")
+    return stack.escape_markdown(run_url)
+
+
+def _exit_status(value: object) -> str:
+    """Render the Pulumi exit status; null means Pulumi never ran."""
+    return "not run" if value is None else stack.escape_markdown(value)
+
+
+def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
+    """Return the explanatory lines of a status."""
+    if status == STATUS_FAILED:
+        lines = [
+            "The check could not prove the stack matches its code: the preview "
+            "was missing or unreadable, or Pulumi failed with no change to "
+            "explain it. See the run log.",
+            "",
+        ]
+        if report.get("reason"):
+            lines += [f"Reason: {stack.escape_markdown(report['reason'])}", ""]
+        return lines
+    if status == STATUS_PENDING:
+        return [
+            "The code on the default branch differs from the state, and the "
+            "refresh detected no out-of-band change. Typical causes are an "
+            "applied but unmerged pull request, or a merged change not yet "
+            "applied. This does not block a prod up.",
+            "",
+        ]
+    return ["No drift."] if status == STATUS_CLEAN else []
+
+
+def _changes_table(changes: Sequence[object]) -> list[str]:
+    """Render the change table, capped, with a note that values are omitted."""
+    if not changes:
+        return []
+    lines = [
+        "| Resource | Type | Operation | Kind | Changed properties |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    lines += [_change_row(change) for change in changes[:MAX_TABLE_ROWS]]
+    if len(changes) > MAX_TABLE_ROWS:
+        lines += ["", f"{len(changes) - MAX_TABLE_ROWS} more changes not shown."]
+    return [*lines, "", "Property names only; values are never printed."]
+
+
+def drift_body(report: Mapping[str, Any], run_url: str) -> str:
+    """Render the issue body of a drift report; every value is escaped."""
+    status = report.get("status")
+    environment = report.get("environment")
+    changes = report.get("changes")
+    if status not in STATUSES or environment not in stack.ENVIRONMENT_STACKS:
+        raise DriftError("the report has no valid status and environment")
+    if not isinstance(changes, list):
+        raise DriftError("the report must list its changes")
+    lines = [
+        f"Contabo drift check of stack {stack.escape_markdown(environment)}: "
+        f"{stack.escape_markdown(status)}.",
+        "",
+        f"Run: {_check_run_url(run_url)}",
+        f"Pulumi exit status: {_exit_status(report.get('pulumi_status'))}",
+        "",
+        *_status_notes(report, status),
+        *_changes_table(changes),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def gap_body(gap: Mapping[str, Any], run_url: str) -> str:
+    """Render the issue body of a schedule-gap finding; every value is escaped."""
+    reasons = gap.get("reasons")
+    if not isinstance(reasons, list):
+        raise DriftError("the gap finding must list its reasons")
+    lines = [
+        "The nightly Contabo drift check did not run as scheduled.",
+        "",
+        f"Run: {_check_run_url(run_url)}",
+        "",
+    ]
+    lines += [f"- {stack.escape_markdown(reason)}" for reason in reasons]
+    lines += [
+        "",
+        f"Previous scheduled run: {stack.escape_markdown(gap.get('previous_run_id'))}",
+        f"Created at: {stack.escape_markdown(gap.get('previous_created_at'))}",
+        f"Conclusion: {stack.escape_markdown(gap.get('previous_conclusion'))}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _run_issue_body(args: argparse.Namespace) -> int:
+    """Print the escaped issue body of a report or of a gap finding."""
+    document = _read_object(args.report, "the report")
+    render = gap_body if args.kind == "gap" else drift_body
+    sys.stdout.write(render(document, args.run_url))
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- gap
+
+
+def parse_timestamp(value: object, label: str) -> datetime:
+    """Parse a timezone-aware ISO 8601 timestamp or raise a refusal."""
+    if not isinstance(value, str):
+        raise DriftError(f"{label} must be an ISO 8601 timestamp")
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise DriftError(f"{label} is not an ISO 8601 timestamp") from error
+    if moment.tzinfo is None:
+        raise DriftError(f"{label} must carry a timezone")
+    return moment
+
+
+def _workflow_runs(document: object) -> list[Mapping[str, Any]]:
+    """Return the run objects of the workflow-runs API response."""
+    runs = document
+    if isinstance(document, Mapping):
+        runs = cast("Mapping[str, Any]", document).get("workflow_runs")
+    if not isinstance(runs, list) or not all(isinstance(r, Mapping) for r in runs):
+        raise DriftError("the runs input must be a workflow runs list")
+    return cast("list[Mapping[str, Any]]", runs)
+
+
+def find_gap(
+    document: object, current_run_id: str, now: datetime, max_gap_hours: float
+) -> dict[str, Any]:
+    """Return the gap finding for the latest scheduled run before this one.
+
+    The age is measured from the current run's own ``created_at`` when the
+    response lists it (a late start of this run is not the previous run's
+    fault), otherwise from ``now``. The first scheduled run ever (no earlier
+    one) is not a gap.
+    """
+    earlier = []
+    for run in _workflow_runs(document):
+        created_at = parse_timestamp(run.get("created_at"), "a run created_at")
+        if str(run.get("id")) == current_run_id:
+            now = created_at
+        else:
+            earlier.append((created_at, run))
+    finding: dict[str, Any] = {
+        "gap": False,
+        "reasons": [],
+        "previous_run_id": None,
+        "previous_created_at": None,
+        "previous_conclusion": None,
+        "max_gap_hours": max_gap_hours,
+    }
+    if not earlier:
+        return finding
+    created, latest = max(earlier, key=lambda item: item[0])
+    conclusion = latest.get("conclusion")
+    age_hours = (now - created).total_seconds() / SECONDS_PER_HOUR
+    finding["previous_run_id"] = latest.get("id")
+    finding["previous_created_at"] = latest.get("created_at")
+    finding["previous_conclusion"] = conclusion
+    if conclusion in GAP_CONCLUSIONS:
+        finding["reasons"].append(f"the previous scheduled run concluded {conclusion}")
+    if age_hours > max_gap_hours:
+        finding["reasons"].append(
+            f"the previous scheduled run is {age_hours:.1f} hours old, "
+            f"over the {max_gap_hours:g} hour limit"
+        )
+    finding["gap"] = bool(finding["reasons"])
+    return finding
+
+
+def _run_gap(args: argparse.Namespace) -> int:
+    """Print the gap finding as JSON; exit 1 on a gap."""
+    now = parse_timestamp(args.now, "--now")
+    finding = find_gap(
+        guard.read_json(args.runs), str(args.current_run_id), now, args.max_gap_hours
+    )
+    print(json.dumps(finding, sort_keys=True))
+    return EXIT_FINDINGS if finding["gap"] else EXIT_OK
+
+
+# --------------------------------------------------------------------- prod block
+
+
+def _label_names(issue: Mapping[str, Any]) -> set[str]:
+    """Return the label names of one ``gh issue list --json labels`` entry."""
+    labels = issue.get("labels")
+    if not isinstance(labels, list):
+        raise DriftError("an issue must list its labels")
+    names: set[str] = set()
+    for label in labels:
+        name = label.get("name") if isinstance(label, Mapping) else label
+        if not isinstance(name, str):
+            raise DriftError("an issue label must be a name")
+        names.add(name)
+    return names
+
+
+def blocking_issues(document: object) -> list[int]:
+    """Return the numbers of open issues that carry the test-drift label."""
+    if not isinstance(document, list):
+        raise DriftError("the issues input must be a JSON list")
+    numbers: list[int] = []
+    for value in document:
+        issue = _require_mapping(value, "an issue")
+        number = issue.get("number")
+        state = issue.get("state")
+        if not isinstance(number, int) or isinstance(number, bool):
+            raise DriftError("an issue must have a number")
+        if not isinstance(state, str):
+            raise DriftError("an issue must have a state")
+        if state.lower() == "open" and TEST_DRIFT_LABEL in _label_names(issue):
+            numbers.append(number)
+    return sorted(numbers)
+
+
+def _run_prod_block(args: argparse.Namespace) -> int:
+    """Refuse (exit 1) while any open test-drift issue exists."""
+    numbers = blocking_issues(guard.read_json(args.issues))
+    if not numbers:
+        print(f"no open {TEST_DRIFT_LABEL} issue; prod up may continue")
+        return EXIT_OK
+    listed = ", ".join(f"#{number}" for number in numbers)
+    print(
+        f"refusing prod up: open {TEST_DRIFT_LABEL} issue(s) {listed}; fix the "
+        "test drift, then a clean nightly or manual drift run closes them"
+    )
+    return EXIT_FINDINGS
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def _run_matrix(_args: argparse.Namespace) -> int:
+    """Print the nightly matrix as one JSON line."""
+    print(json.dumps(build_matrix()))
+    return EXIT_OK
+
+
+def _run_refresh_excludes(_args: argparse.Namespace) -> int:
+    """Print one ``--exclude`` URN pattern per line for the nightly drift preview."""
+    print("\n".join(REFRESH_EXCLUDED_URNS))
+    return EXIT_OK
+
+
+def _positive_hours(text: str) -> float:
+    """Parse a positive number of hours for argparse."""
+    try:
+        value = float(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from error
+    if not value > 0:
+        raise argparse.ArgumentTypeError("the limit must be greater than zero")
+    return value
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    """Build the command-line parser; every subcommand is file in, file out."""
+    parser = argparse.ArgumentParser(description=DESCRIPTION)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("matrix", help="print the nightly job matrix")
+    commands.add_parser(
+        "refresh-excludes", help="print the URN patterns the previews exclude"
+    )
+    analyse = commands.add_parser("analyse", help="report drift in a preview")
+    analyse.add_argument("--preview", type=Path, required=True)
+    analyse.add_argument(
+        "--environment", choices=sorted(stack.ENVIRONMENT_STACKS), required=True
+    )
+    analyse.add_argument("--pulumi-status", type=int, default=0)
+    analyse.add_argument("--output", type=Path, required=True)
+    body = commands.add_parser("issue-body", help="render a report as Markdown")
+    body.add_argument("--report", type=Path, required=True)
+    body.add_argument("--run-url", required=True)
+    body.add_argument("--kind", choices=("drift", "gap"), default="drift")
+    gap = commands.add_parser("gap", help="check the previous scheduled run")
+    gap.add_argument("--runs", type=Path, required=True)
+    gap.add_argument("--current-run-id", required=True)
+    gap.add_argument("--now", required=True)
+    gap.add_argument(
+        "--max-gap-hours", type=_positive_hours, default=DEFAULT_MAX_GAP_HOURS
+    )
+    block = commands.add_parser("prod-block", help="refuse prod up on test drift")
+    block.add_argument("--issues", type=Path, required=True)
+    return parser
+
+
+COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
+    "matrix": _run_matrix,
+    "refresh-excludes": _run_refresh_excludes,
+    "analyse": _run_analyse,
+    "issue-body": _run_issue_body,
+    "gap": _run_gap,
+    "prod-block": _run_prod_block,
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one subcommand; malformed input is a refusal (exit 2)."""
+    args = _build_parser().parse_args(argv)
+    try:
+        return COMMANDS[args.command](args)
+    except (OSError, ValueError) as error:
+        print(f"contabo drift refused: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
