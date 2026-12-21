@@ -238,8 +238,7 @@ VNC console. Follow the recovery table below, then bump the generation.
   differs from the approved plan (stale input)" if the verified set changes
   after the approval; it fails closed and nothing is wiped. The plan's
   `joinNodes` list (the ledger's join-role nodes) is hashed the same way and
-  changes only with a ledger write. A first-boot rerun
-  that flips a report from failed to ok also changes the verified set, so
+  changes only with a ledger write. A first-boot rerun that flips a report from failed to ok also changes the verified set, so
   re-preview before `up`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
 - Every `/pulumi … preview` comment, and the apply re-preview comment posted
@@ -254,8 +253,8 @@ VNC console. Follow the recovery table below, then bump the generation.
   node with role `join`, the block shows `applications n/a (join)` instead of
   `missing`. The role comes from the plan's `joinNodes` (ledger roles), never
   from the node-written report; an init node without applications still shows
-  `missing`, and a malformed applications value shows `invalid/invalid`. The 7-day preview artifact
-  holds only an allowlisted projection of the reports (`done-reports.json`,
+  `missing`, and a malformed applications value shows `invalid/invalid`. The
+  7-day preview artifact holds only an allowlisted projection of the reports (`done-reports.json`,
   written by `contabo_stack.py project-reports`) with its
   `done-reports.json.sha256`, which `preview-check` verifies like the
   reinstall plan; the raw node-written file is never uploaded. The
@@ -266,9 +265,8 @@ VNC console. Follow the recovery table below, then bump the generation.
   that does is left out of the projection, so that node does not appear in the
   first-boot reports block. The reinstall-plan block (pending nodes and
   Verified nodes) comes from the reviewed stack config and ledger and does not
-  apply this rule. In the Guards list,
-  `firewall` is the preview rule check and `firewall-config` the committed
-  stack-file check.
+  apply this rule. In the Guards list, `firewall` is the preview rule check
+  and `firewall-config` the committed stack-file check.
 
 ## Admin access
 
