@@ -1120,12 +1120,14 @@ def _public_report(report: object, hidden: tuple[str, ...]) -> object:
     applications = report.get("applications")
     states = applications if isinstance(applications, Mapping) else {}
     result = report.get("result")
+    failed = report.get("failedCheck")
     return {
         "generation": _public_generation(report.get("generation")),
         "result": result if result in ("ok", "failed") else REPORT_INVALID,
-        "failedCheck": _public_text(
-            report.get("failedCheck") or None, _REPORT_CHECK, hidden
-        ),
+        # An empty failed check means none; any other non-string is invalid.
+        "failedCheck": None
+        if failed == ""
+        else _public_text(failed, _REPORT_CHECK, hidden),
         "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION, hidden),
         "sealingFingerprint": _public_text(
             report.get("sealingFingerprint"), _REPORT_SEAL, hidden
@@ -1142,8 +1144,9 @@ def project_reports(reports: object, secret_values: Iterable[str] = ()) -> objec
 
     Only allowlisted keys survive and every value is validated, so the 7-day
     artifact never holds a raw node-written byte beyond those fields. A value
-    that equals or contains one of ``secret_values`` becomes ``invalid``, and a
-    node name that does is dropped, as on the summary path.
+    that equals or contains one of ``secret_values`` becomes ``invalid``, as on
+    the summary path; a node name that does is dropped, where the summary shows
+    it as ``invalid``.
     """
     if not isinstance(reports, Mapping):
         return None

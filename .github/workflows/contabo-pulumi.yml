@@ -600,6 +600,14 @@ jobs:
             --images "${out}/reinstall/images.json" \
             --destructive-ack "${DESTRUCTIVE_ACK}" \
             --output "${out}/reinstall-plan.json" || reinstall_status=$?
+          # Project the node-written reports here, where the credential values
+          # are set, so a value that holds one becomes invalid. The summary
+          # step below has no credentials and reads only this projection.
+          if [ -f "${out}/reinstall/done-reports.json" ]; then
+            .venv/bin/python scripts/contabo_stack.py project-reports \
+              --input "${out}/reinstall/done-reports.json" \
+              --output "${out}/done-reports.json"
+          fi
           gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
             --output "${out}/plan.json.gpg" "${out}/plan.json" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
@@ -627,14 +635,11 @@ jobs:
             --preview "${out}/preview.redacted.json" --skip-product \
             --output "${out}/check.json"
           mkdir -p "${out}/summary"
-          # Show the allowlisted projection of the fetched node reports, the
-          # same block the preview comment has. It is produced here, not
-          # downloaded, so it needs no artifact or digest.
+          # Show the allowlisted, credential-redacted projection of the fetched
+          # node reports that the step above wrote; the same block the preview
+          # comment has. It stays on this runner, so it needs no digest.
           reports_args=()
-          if [ -f "${out}/reinstall/done-reports.json" ]; then
-            .venv/bin/python scripts/contabo_stack.py project-reports \
-              --input "${out}/reinstall/done-reports.json" \
-              --output "${out}/done-reports.json"
+          if [ -f "${out}/done-reports.json" ]; then
             reports_args=(--done-reports "${out}/done-reports.json")
           fi
           .venv/bin/python scripts/contabo_stack.py summarize \

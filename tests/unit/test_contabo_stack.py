@@ -2161,6 +2161,9 @@ def test_project_reports_invalidates_values_holding_a_hidden_secret() -> None:
     text = json.dumps(out)
     assert all(secret not in text for secret in secrets if secret)
     # An empty secret value never invalidates anything.
+    odd = stack.project_reports({"a": {"failedCheck": 0}, "b": {"failedCheck": ""}})
+    assert odd["a"]["failedCheck"] == "invalid"
+    assert odd["b"]["failedCheck"] is None
     assert stack.project_reports({"n": OK_REPORT}, ("",))["n"]["k3sVersion"] == (
         "v1.34.13+k3s1"
     )
