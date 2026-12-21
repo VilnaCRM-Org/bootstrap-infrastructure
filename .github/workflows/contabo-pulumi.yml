@@ -1190,7 +1190,7 @@ jobs:
             --output "${out}/${TARGET_ENVIRONMENT}.report.json" || analyse_status=$?
           shred -u "${out}/preview.raw.json"
           if [ "${analyse_status}" -ne 0 ]; then
-            echo "::error::the second preview is not empty; the apply is not idempotent"
+            echo "::error::the second preview is not clean; the apply is not idempotent, or another PR ran an up between apply-run and this job"
           fi
           exit "${analyse_status}"
       - name: Upload the names-only idempotence report

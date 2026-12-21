@@ -50,6 +50,28 @@ KIND_PENDING = "pending"
 
 OP_SAME = "same"
 OP_REFRESH = "refresh"
+OP_CREATE = "create"
+# Every step operation Pulumi documents; an operation outside this set is
+# treated as drift (fail closed) rather than as a code-only difference.
+KNOWN_OPS = frozenset(
+    {
+        OP_SAME,
+        OP_REFRESH,
+        OP_CREATE,
+        "update",
+        "delete",
+        "replace",
+        "create-replacement",
+        "delete-replaced",
+        "read",
+        "read-replacement",
+        "read-discard",
+        "discard-replaced",
+        "remove-pending-replace",
+        "import",
+        "import-replacement",
+    }
+)
 UNKNOWN_OP = "unknown"
 UNKNOWN_TYPE = "<unknown type>"
 
@@ -98,18 +120,16 @@ def _section(state: object, name: str) -> Mapping[str, Any]:
     return {}
 
 
-def refresh_properties(step: Mapping[str, Any]) -> list[str]:
-    """Return the top-level names whose old and new inputs or outputs differ.
+def state_diff(old: object, new: object, type_token: object) -> list[str]:
+    """Return the top-level names whose inputs or outputs differ between states.
 
-    A resource that appears or vanishes during the refresh is a change even
-    when it carries no property, so a missing side is reported by its names.
+    Only the ``inputs`` and ``outputs`` sections are compared (timestamps and
+    source positions differ between runs). The reinstall properties of a
+    contabo Instance are skipped: the program ignores them and a reinstall
+    changes them, so a difference is not drift.
     """
-    old = step.get("oldState")
-    new = step.get("newState")
     ignored: set[str] = set()
-    if guard.is_contabo_type(guard.step_state(step).get("type"), "Instance"):
-        # Reinstall properties are never read back reliably and are ignored
-        # by the program (ignore_changes), so a refresh change is noise.
+    if guard.is_contabo_type(type_token, "Instance"):
         ignored = set(guard.IGNORED_PROPERTIES)
     names: set[str] = set()
     for section in ("inputs", "outputs"):
@@ -129,33 +149,70 @@ def _step_op(step: Mapping[str, Any]) -> str:
     return op if isinstance(op, str) and op else UNKNOWN_OP
 
 
-def step_change(step: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the change record of one preview step, or None for no change."""
+def _refresh_findings(
+    step: Mapping[str, Any], following: Mapping[str, Any] | None
+) -> tuple[list[str], bool]:
+    """Return the changed names of a refresh step and whether the URN vanished.
+
+    Real Pulumi output repeats the pre-refresh state in both ``oldState`` and
+    ``newState`` of a refresh step; the refreshed state is the ``oldState``
+    of the URN's next non-refresh step, so that is the one compared. The
+    refresh step's own old and new states are kept as a harmless fallback.
+    """
+    type_token = guard.step_state(step).get("type")
+    names = set(state_diff(step.get("oldState"), step.get("newState"), type_token))
+    vanished = False
+    if following is not None:
+        if following.get("op") == OP_CREATE:
+            vanished = True
+        elif isinstance(following.get("oldState"), Mapping):
+            names |= set(
+                state_diff(step.get("oldState"), following["oldState"], type_token)
+            )
+    return sorted(names), vanished
+
+
+def step_change(
+    step: Mapping[str, Any], following: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """Return the change record of one preview step, or None for no change.
+
+    ``following`` is the next non-refresh step of the same URN, if any.
+    """
     op = _step_op(step)
     if op == OP_SAME:
         return None
+    kind = KIND_PENDING if op in KNOWN_OPS else KIND_DRIFT
     if op == OP_REFRESH:
-        properties = refresh_properties(step)
+        properties, vanished = _refresh_findings(step, following)
         old_present = isinstance(step.get("oldState"), Mapping)
         new_present = isinstance(step.get("newState"), Mapping)
-        if not properties and old_present == new_present:
+        if not properties and not vanished and old_present == new_present:
             return None
+        kind = KIND_DRIFT
     else:
         properties = sorted(guard.changed_properties(step))
     return {
         "urn": guard.step_urn(step),
         "type": str(guard.step_state(step).get("type") or UNKNOWN_TYPE),
         "op": op,
-        "kind": KIND_DRIFT if op == OP_REFRESH else KIND_PENDING,
+        "kind": kind,
         "properties": properties,
     }
 
 
 def collect_changes(document: object) -> list[dict[str, Any]]:
     """Return the sorted change records of a ``pulumi preview --json`` document."""
+    steps = guard.preview_steps(document)
+    following: dict[str, Mapping[str, Any]] = {}
+    for step in steps:
+        if _step_op(step) != OP_REFRESH:
+            following.setdefault(guard.step_urn(step), step)
     changes = [
         change
-        for change in (step_change(step) for step in guard.preview_steps(document))
+        for change in (
+            step_change(step, following.get(guard.step_urn(step))) for step in steps
+        )
         if change is not None
     ]
     drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
@@ -179,9 +236,9 @@ def _diagnostics(document: object) -> list[Mapping[str, Any]]:
     ]
 
 
-def _status(changes: Sequence[Mapping[str, Any]], healthy: bool) -> str:
+def _status(changes: Sequence[Mapping[str, Any]], failed: bool) -> str:
     """Return the report status; failed beats drift beats pending beats clean."""
-    if not changes and not healthy:
+    if failed:
         return STATUS_FAILED
     if any(change["kind"] == KIND_DRIFT for change in changes):
         return STATUS_DRIFT
@@ -207,7 +264,11 @@ def build_report(
     except ValueError:
         changes, readable = [], False
     errors = _diagnostics(document)
-    status = _status(changes, readable and pulumi_status == 0)
+    # Failed whenever the check is incomplete: an unreadable preview, any
+    # error diagnostic, or a bad exit that no change explains. The changes
+    # found stay in the report.
+    failed = not readable or bool(errors) or (not changes and pulumi_status != 0)
+    status = _status(changes, failed)
     return {
         "environment": environment,
         "stack": stack.ENVIRONMENT_STACKS[environment],
@@ -240,7 +301,9 @@ def _change_line(change: Mapping[str, Any]) -> str:
 
 def _diagnostic_line(diagnostic: Mapping[str, Any]) -> str:
     """Return one scrubbed, escaped, truncated log line of an error diagnostic."""
-    hidden = stack.credential_values(os.environ)
+    hidden = tuple(
+        os.environ[name] for name in stack.PREVIEW_SCRUB_ENV if os.environ.get(name)
+    )
     message = stack.redact_text(str(diagnostic.get("message", "")), hidden)
     return "  ! " + stack.escape_markdown(message)[:MAX_DIAGNOSTIC_CHARS]
 
@@ -303,6 +366,11 @@ def _check_run_url(run_url: str) -> str:
     return stack.escape_markdown(run_url)
 
 
+def _exit_status(value: object) -> str:
+    """Render the Pulumi exit status; null means Pulumi never ran."""
+    return "not run" if value is None else stack.escape_markdown(value)
+
+
 def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
     """Return the explanatory lines of a status."""
     if status == STATUS_FAILED:
@@ -317,9 +385,10 @@ def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
         return lines
     if status == STATUS_PENDING:
         return [
-            "The state matches the infrastructure, but the checked-out code "
-            "differs from the state: an applied but unmerged pull request, or "
-            "a merged change not yet applied. This does not block a prod up.",
+            "The code on the default branch differs from the state, and the "
+            "refresh detected no out-of-band change. Typical causes are an "
+            "applied but unmerged pull request, or a merged change not yet "
+            "applied. This does not block a prod up.",
             "",
         ]
     return ["No drift."] if status == STATUS_CLEAN else []
@@ -353,7 +422,7 @@ def drift_body(report: Mapping[str, Any], run_url: str) -> str:
         f"{stack.escape_markdown(status)}.",
         "",
         f"Run: {_check_run_url(run_url)}",
-        f"Pulumi exit status: {stack.escape_markdown(report.get('pulumi_status'))}",
+        f"Pulumi exit status: {_exit_status(report.get('pulumi_status'))}",
         "",
         *_status_notes(report, status),
         *_changes_table(changes),

@@ -15,8 +15,12 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
   operation, kind and sorted property names; a reordered firewall rule list is
   named; no value is copied. Refresh changes of the Instance reinstall
   properties are ignored.
+- AC A2c (FR-4): drift is detected from real Pulumi shape (refresh `oldState`
+  versus the next step's `oldState`, inputs and outputs only; a `create` after a
+  refresh is a vanished resource); an unknown op is drift; tests use trimmed real
+  captures under `tests/fixtures/contabo_drift/`.
 - AC A2b (FR-4): kind `drift` (a refresh changed the URN's state) versus
-  `pending` (plan-only difference); status precedence failed, drift, pending,
+  `pending` (plan-only difference); status precedence failed (also on any error diagnostic), drift, pending,
   clean; failed, drift and pending exit 1.
 - AC A3 (FR-3): a missing or malformed preview, or a non-zero Pulumi status
   with no change, gives status `failed`.

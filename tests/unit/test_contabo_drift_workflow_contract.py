@@ -386,8 +386,10 @@ def test_idempotence_previews_the_planned_backend_and_requires_no_changes() -> N
     assert run.index("preview") < run.index("contabo_drift.py analyse")
     assert run.index("contabo_drift.py analyse") < run.index("shred -u")
     assert 'exit "${analyse_status}"' in run
+    commands = [line for line in run.splitlines() if "::error::" not in line]
     for forbidden in (" up ", "--yes", "--save-plan", "reinstall"):
-        assert forbidden not in run
+        assert forbidden not in "\n".join(commands)
+    assert "another PR ran an up" in run
     upload = job["steps"][-1]
     assert upload["if"] == "always()"
     assert upload["with"]["path"].endswith(".report.json")
@@ -442,3 +444,19 @@ def test_report_downloads_only_the_current_attempts_artifact_and_calls_matrix() 
         "gap",
         "drift",
     ]
+
+
+def test_report_job_keeps_going_after_one_failed_environment() -> None:
+    """A transient gh failure sets bad=1 and the loop and gap handling continue."""
+    run = _step(
+        DRIFT_JOBS,
+        "report",
+        "Open, update or close one issue per environment and for a gap",
+    )["run"]
+    assert "handle_environment()" in run
+    assert "handle_gap()" in run
+    assert 'if handle_environment "${environment}"; then :; else' in run
+    assert "if handle_gap; then :; else" in run
+    assert run.count("|| return 1") >= 10
+    assert run.rstrip().endswith('exit "${bad}"')
+    assert run.index("handle_gap;") > run.index("done 3<<<")

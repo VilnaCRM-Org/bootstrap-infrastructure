@@ -463,12 +463,17 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   Refresh changes of the reinstall properties of an Instance (`userData`,
   `imageId`, `rootPassword`, `sshKeys`, `region`) are ignored, as the program
   ignores them.
-- **Drift versus pending.** A change is `drift` when a refresh step changed the
-  state of its resource (out-of-band change). It is `pending` when only a plan
+- **Drift versus pending.** A change is `drift` when the refresh changed the
+  state of its resource (out-of-band change): Pulumi shows the refreshed state
+  as the `oldState` of the resource's next step, so the analyser compares the
+  `inputs` and `outputs` of the refresh step with that step, and a resource
+  that vanished (a `create` after the refresh) counts too. An unknown step
+  operation is drift (fail closed). It is `pending` when only a plan
   step differs: the code on the default branch and the state disagree, for
   example a pull request that was applied with `/pulumi test up` but is not
-  merged yet, or a merged change not yet applied. Status precedence is failed,
-  then drift, then pending, then clean. Failed, drift and pending all keep the
+  merged yet, or a merged change not yet applied. Status precedence is failed (an
+  unreadable preview or any error diagnostic, whatever else was found), then
+  drift, then pending, then clean. Failed, drift and pending all keep the
   run red.
 - **Issues and labels.** The `report` job (`issues: write`, no secret) uses
   the exact artifact of the current run attempt; a missing artifact is a failed
@@ -490,7 +495,10 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   difference of that unmerged PR; it is blocked by out-of-band drift or a
   failed test check. The block runs from the dispatched PR head and the labels
   are maintainer-editable, so a maintainer can remove it; this is accepted
-  residual risk, and the `contabo-prod` environment approval still applies. To
+  residual risk, and the `contabo-prod` environment approval still applies.
+  The block is checked in `apply-plan` only: a test-drift issue opened while
+  `apply-run` waits for approval is not re-checked, so the approver must look at
+  the open `contabo-drift-test` issues. To
   clear it, fix the drift (reconcile the code or the server), then wait for the
   next clean nightly run or start `contabo-drift.yml` by hand; a clean run
   closes the issue and the next `/pulumi prod up` passes.
@@ -503,6 +511,11 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   reports `idempotence=<result>`. It does not undo the apply. It is not in the
   `contabo-apply` concurrency group, because a pending approval holds that
   group and GitHub cancels older pending jobs in a group.
+
+Reinstall-managed Instance properties (`userData`, `imageId`, `rootPassword`,
+`sshKeys`, `region`) are deliberately not drift: a reinstall changes them and
+drift never writes state. The residual risk is that an out-of-band change of
+`sshKeys` or `imageId` is not reported.
 
 Residual risks: a schedule that GitHub disables (after 60 days without
 repository activity) cannot report its own gap; the gap check covers skipped,

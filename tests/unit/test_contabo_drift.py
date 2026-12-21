@@ -88,13 +88,41 @@ def test_matrix_equals_the_scope_map(capsys: pytest.CaptureFixture[str]) -> None
 # ---------------------------------------------------------------------- analyse
 
 
-def test_clean_preview_is_clean(
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contabo_drift"
+DYNAMIC = "pulumi-python:dynamic:Resource"
+
+
+def _fixture(name: str) -> dict[str, Any]:
+    """Load a trimmed real ``pulumi preview --refresh --json`` capture."""
+    return json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+
+
+def _by_urn(report: dict[str, Any]) -> dict[tuple[str, str], dict[str, Any]]:
+    """Index the changes of a report by (resource name, op)."""
+    return {(c["urn"].rsplit("::", 1)[-1], c["op"]): c for c in report["changes"]}
+
+
+def _refreshed(
+    old: dict[str, Any], new: dict[str, Any], type_token: str = INSTANCE_TYPE
+) -> list[dict[str, Any]]:
+    """Build real-shape steps: a refresh (pre-refresh state twice), then a
+    ``same`` step whose oldState is the refreshed state."""
+    urn = f"{URN}{type_token}::n"
+
+    def state(values: dict[str, Any]) -> dict[str, Any]:
+        return {"urn": urn, "type": type_token, "created": "t", **values}
+
+    return [
+        {"op": "refresh", "urn": urn, "oldState": state(old), "newState": state(old)},
+        {"op": "same", "urn": urn, "oldState": state(new), "newState": state(new)},
+    ]
+
+
+def test_real_clean_capture_is_clean(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Only ``same`` steps and an unchanged refresh step: no drift."""
-    unchanged = _step("main-1", "refresh", oldState={"outputs": {"a": 1}})
-    unchanged["newState"] = {"outputs": {"a": 1}, "inputs": {}}
-    code, report = _analyse(tmp_path, _preview(_step("main-1"), unchanged))
+    """A: refresh then same for every URN is clean."""
+    code, report = _analyse(tmp_path, _fixture("a"))
     assert code == drift.EXIT_OK
     assert report == {
         "environment": "test",
@@ -108,76 +136,140 @@ def test_clean_preview_is_clean(
     assert "test is clean" in capsys.readouterr().out
 
 
-def test_seeded_drift_is_named_without_any_value(
+def test_real_out_of_band_capture_is_drift_with_names_only(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An update, a changed refresh and a reordered firewall rule are named."""
-    update = _step(
-        "main-1",
-        "update",
-        detailedDiff={"displayName": {"kind": "update"}, "sshKeys[0]": {}},
-    )
-    refreshed = _step("main-2", "refresh")
-    refreshed["oldState"] = {
-        "inputs": {"region": "EU"},
-        "outputs": {"status": "running", "rootPassword": SECRET_VALUE, "same": 1},
-    }
-    refreshed["newState"] = {
-        "inputs": {"region": "EU"},
-        "outputs": {"status": "stopped", "rootPassword": "other", "same": 1},
-    }
-    firewall_urn = f"{URN}{FIREWALL_TYPE}::fw"
-    reordered = {
-        "op": "update",
-        "urn": firewall_urn,
-        "newState": {"type": FIREWALL_TYPE},
-        "diffs": ["rules"],
-        "detailedDiff": {"rules[1]": {"kind": "update"}, "rules[0]": {"kind": "u"}},
-    }
-    code, report = _analyse(tmp_path, _preview(update, refreshed, reordered))
+    """B: an output of ``a`` and a status of ``b`` changed after the refresh."""
+    code, report = _analyse(tmp_path, _fixture("b"), status=2)
     assert code == drift.EXIT_FINDINGS
     assert report["status"] == "drift"
-    by_urn = {change["urn"]: change for change in report["changes"]}
-    assert by_urn[firewall_urn]["kind"] == "pending"
-    assert by_urn[update["urn"]]["kind"] == "pending"
-    assert by_urn[refreshed["urn"]]["kind"] == "drift"
-    assert by_urn[firewall_urn]["properties"] == ["rules"]
-    assert by_urn[firewall_urn]["type"] == FIREWALL_TYPE
-    assert by_urn[update["urn"]]["properties"] == ["displayName", "sshKeys"]
-    assert by_urn[update["urn"]]["op"] == "update"
-    assert by_urn[refreshed["urn"]]["properties"] == ["rootPassword", "status"]
-    assert by_urn[refreshed["urn"]]["op"] == "refresh"
-    assert [c["urn"] for c in report["changes"]] == sorted(by_urn)
+    changes = _by_urn(report)
+    assert changes[("a", "refresh")]["properties"] == ["size"]
+    assert changes[("a", "refresh")]["kind"] == "drift"
+    assert changes[("a", "update")]["kind"] == "drift"
+    assert changes[("b", "refresh")]["properties"] == ["status"]
+    assert changes[("b", "refresh")]["type"] == DYNAMIC
+    assert [c["urn"] for c in report["changes"]] == sorted(
+        c["urn"] for c in report["changes"]
+    )
     text = json.dumps(report) + capsys.readouterr().out
-    assert SECRET_VALUE not in text
     assert "stopped" not in text
+    assert "running" not in text
 
 
-def test_refresh_reports_a_resource_that_vanishes_or_appears() -> None:
-    """A refresh with one missing side is a change even with no property."""
+def test_real_code_only_capture_is_pending(tmp_path: Path) -> None:
+    """C: only the program changed; the refresh found nothing."""
+    code, report = _analyse(tmp_path, _fixture("c"), status=2)
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "pending"
+    assert [c["kind"] for c in report["changes"]] == ["pending"]
+    assert report["changes"][0]["op"] == "update"
+
+
+def test_real_program_error_capture_is_failed_and_keeps_its_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """E: a preview that died after the refresh steps is failed."""
+    code, report = _analyse(tmp_path, _fixture("e"), status=255)
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "failed"
+    assert report["diagnostics_count"] == 2
+    assert report["diagnostics_urns"] == [f"urn:pulumi:dev::driftexp::{DYNAMIC}::b"]
+    assert "Preview failed" not in json.dumps(report)
+    assert "Preview failed" in capsys.readouterr().out
+
+
+def test_real_error_with_changes_is_failed_and_lists_them(tmp_path: Path) -> None:
+    """F: an error diagnostic beats a pending change; the change stays listed."""
+    code, report = _analyse(tmp_path, _fixture("f"), status=1)
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "failed"
+    assert report["changes"]
+    assert {c["kind"] for c in report["changes"]} == {"pending"}
+
+
+def test_a_resource_missing_after_the_refresh_is_drift(tmp_path: Path) -> None:
+    """A refresh followed by a create of the same URN means it vanished."""
+    steps = _refreshed({"outputs": {"a": 1}}, {"outputs": {"a": 1}})
+    steps[1] = {"op": "create", "urn": steps[1]["urn"], "newState": {"type": "t"}}
+    code, report = _analyse(tmp_path, _preview(*steps))
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert _by_urn(report)[("n", "refresh")]["properties"] == []
+    assert _by_urn(report)[("n", "create")]["kind"] == "drift"
+
+
+def test_refresh_without_a_following_step_compares_its_own_states() -> None:
+    """The fallback: a refresh whose old and new state differ, or a side missing."""
+    changed = {
+        "op": "refresh",
+        "urn": "urn:x",
+        "oldState": {"outputs": {"s": 1}},
+        "newState": {"outputs": {"s": 2}},
+    }
+    assert drift.step_change(changed)["properties"] == ["s"]  # type: ignore[index]
     gone = {"op": "refresh", "urn": "urn:x", "oldState": {"type": "t:a:b"}}
     appeared = {"op": "refresh", "urn": "urn:y", "newState": {"type": "t:a:b"}}
-    assert drift.step_change(gone) == {
-        "urn": "urn:x",
-        "type": "t:a:b",
-        "op": "refresh",
-        "kind": "drift",
-        "properties": [],
-    }
+    assert drift.step_change(gone)["properties"] == []  # type: ignore[index]
     assert drift.step_change(appeared) is not None
     assert drift.step_change({"op": "refresh", "urn": "urn:z"}) is None
+    no_state = {"op": "update", "urn": "urn:u"}
+    assert drift.step_change({"op": "refresh", "urn": "urn:u"}, no_state) is None
 
 
-def test_any_other_op_is_a_change_and_unknown_ops_are_named() -> None:
-    """Replace, delete, create and a step without an op all count."""
+def test_a_reordered_firewall_rule_list_is_named(tmp_path: Path) -> None:
+    """A rules list reordered in the refreshed state is drift on ``rules``."""
+    old = {"outputs": {"rules": [{"port": 22}, {"port": 80}], "name": "fw"}}
+    new = {"outputs": {"rules": [{"port": 80}, {"port": 22}], "name": "fw"}}
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(old, new, FIREWALL_TYPE)), status=2
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert report["changes"][0]["properties"] == ["rules"]
+    assert report["changes"][0]["type"] == FIREWALL_TYPE
+
+
+def test_refresh_of_ignored_instance_properties_is_not_drift(tmp_path: Path) -> None:
+    """Only imageId (or any reinstall property) differing on an Instance is clean."""
+    for name in drift.guard.IGNORED_PROPERTIES:
+        steps = _refreshed({"inputs": {name: "a"}}, {"inputs": {name: "b"}})
+        code, report = _analyse(tmp_path, _preview(*steps))
+        assert (code, report["status"]) == (drift.EXIT_OK, "clean"), name
+    steps = _refreshed({"outputs": {"imageId": "a"}}, {"outputs": {"imageId": "b"}})
+    assert _analyse(tmp_path, _preview(*steps))[1]["status"] == "clean"
+    other = _refreshed(
+        {"inputs": {"imageId": "a"}}, {"inputs": {"imageId": "b"}}, FIREWALL_TYPE
+    )
+    assert _analyse(tmp_path, _preview(*other))[1]["status"] == "drift"
+    mixed = _refreshed(
+        {"outputs": {"imageId": "a", "status": "x"}},
+        {"outputs": {"imageId": "b", "status": "y"}},
+    )
+    report = _analyse(tmp_path, _preview(*mixed))[1]
+    assert report["changes"][0]["properties"] == ["status"]
+
+
+def test_timestamps_are_not_compared(tmp_path: Path) -> None:
+    """Only inputs and outputs count; created and modified differ per run."""
+    steps = _refreshed({"outputs": {"a": 1}}, {"outputs": {"a": 1}})
+    steps[1]["oldState"]["modified"] = "later"
+    assert _analyse(tmp_path, _preview(*steps))[1]["status"] == "clean"
+
+
+def test_any_other_op_is_a_change_and_unknown_ops_are_drift() -> None:
+    """Known plan ops are pending; an unknown or missing op fails closed."""
     for op in ("create", "delete", "replace", "read", "create-replacement"):
         change = drift.step_change({"op": op, "urn": "urn:a"})
         assert change is not None
-        assert change["op"] == op
+        assert (change["op"], change["kind"]) == (op, "pending")
         assert change["type"] == drift.UNKNOWN_TYPE
     unnamed = drift.step_change({"urn": "urn:a"})
     assert unnamed is not None
-    assert unnamed["op"] == drift.UNKNOWN_OP
+    assert (unnamed["op"], unnamed["kind"]) == (drift.UNKNOWN_OP, "drift")
+    odd = drift.step_change({"op": "teleport", "urn": "urn:a"})
+    assert odd is not None
+    assert odd["kind"] == "drift"
     assert drift.step_change({"op": 7, "urn": "urn:a"}) is not None
 
 
@@ -202,18 +294,19 @@ def test_changes_win_over_a_pulumi_status(tmp_path: Path) -> None:
 def test_a_plan_step_after_a_refresh_change_of_the_same_urn_is_drift(
     tmp_path: Path,
 ) -> None:
-    """A URN whose refresh changed state is drift in every one of its steps."""
-    refreshed = _step("main-1", "refresh")
-    refreshed["oldState"] = {"outputs": {"status": "running"}}
-    refreshed["newState"] = {"outputs": {"status": "stopped"}}
-    update = _step("main-1", "update", diffs=["displayName"])
-    other = _step("main-2", "update", diffs=["displayName"])
-    _code, report = _analyse(tmp_path, _preview(refreshed, update, other))
+    """A URN with refresh drift is drift in every step; others stay pending."""
+    steps = _refreshed({"outputs": {"s": 1}}, {"outputs": {"s": 2}})
+    steps[1]["op"] = "update"
+    steps[1]["diffs"] = ["displayName"]
+    other = _step("other", "update", diffs=["displayName"])
+    _code, report = _analyse(tmp_path, _preview(*steps, other))
     assert report["status"] == "drift"
-    kinds = {(c["urn"], c["op"]): c["kind"] for c in report["changes"]}
-    assert kinds[(update["urn"], "update")] == "drift"
-    assert kinds[(update["urn"], "refresh")] == "drift"
-    assert kinds[(other["urn"], "update")] == "pending"
+    kinds = {key: c["kind"] for key, c in _by_urn(report).items()}
+    assert kinds == {
+        ("n", "refresh"): "drift",
+        ("n", "update"): "drift",
+        ("other", "update"): "pending",
+    }
 
 
 def test_a_plan_only_difference_is_pending(tmp_path: Path) -> None:
@@ -224,35 +317,6 @@ def test_a_plan_only_difference_is_pending(tmp_path: Path) -> None:
     assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
 
 
-def test_refresh_of_ignored_instance_properties_is_not_drift(tmp_path: Path) -> None:
-    """A reinstall property changed on an Instance by the refresh is clean."""
-    for name in drift.guard.IGNORED_PROPERTIES:
-        step = _step("main-1", "refresh")
-        step["oldState"] = {"type": INSTANCE_TYPE, "inputs": {name: "a"}}
-        step["newState"] = {
-            "type": INSTANCE_TYPE,
-            "inputs": {name: "b"},
-            "outputs": {name: "b"},
-        }
-        code, report = _analyse(tmp_path, _preview(step))
-        assert (code, report["status"]) == (drift.EXIT_OK, "clean"), name
-    other = _step("fw", "refresh")
-    other["oldState"] = {"type": FIREWALL_TYPE, "inputs": {"imageId": "a"}}
-    other["newState"] = {"type": FIREWALL_TYPE, "inputs": {"imageId": "b"}}
-    assert _analyse(tmp_path, _preview(other))[1]["status"] == "drift"
-    mixed = _step("main-1", "refresh")
-    mixed["oldState"] = {
-        "type": INSTANCE_TYPE,
-        "outputs": {"imageId": "a", "status": "x"},
-    }
-    mixed["newState"] = {
-        "type": INSTANCE_TYPE,
-        "outputs": {"imageId": "b", "status": "y"},
-    }
-    report = _analyse(tmp_path, _preview(mixed))[1]
-    assert report["changes"][0]["properties"] == ["status"]
-
-
 def test_diagnostics_are_logged_scrubbed_and_never_stored(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -260,9 +324,15 @@ def test_diagnostics_are_logged_scrubbed_and_never_stored(
 ) -> None:
     """A diagnostics-only document is failed; messages reach only the log."""
     monkeypatch.setenv("CNTB_OAUTH2_PASS", SECRET_VALUE)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "r2-secret-must-not-appear")
+    monkeypatch.setenv("PULUMI_CONFIG_PASSPHRASE", "passphrase-must-not-appear")
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-token-must-not-appear")
     diagnostics = [
         {"severity": "error", "message": "boom @team | " + "x" * 700, "urn": "urn:a"},
         {"severity": "error", "message": f"leaked {SECRET_VALUE}"},
+        {"severity": "error", "message": "r2-secret-must-not-appear"},
+        {"severity": "error", "message": "passphrase-must-not-appear"},
+        {"severity": "error", "message": "cf-token-must-not-appear"},
         {"severity": "warning", "message": "only a warning"},
         "not a mapping",
     ]
@@ -271,11 +341,11 @@ def test_diagnostics_are_logged_scrubbed_and_never_stored(
     out = capsys.readouterr().out
     assert code == drift.EXIT_FINDINGS
     assert report["status"] == "failed"
-    assert report["diagnostics_count"] == 27
+    assert report["diagnostics_count"] == 30
     assert report["diagnostics_urns"] == ["urn:a"]
-    text = json.dumps(report)
-    assert "boom" not in text
-    assert SECRET_VALUE not in out
+    assert "boom" not in json.dumps(report)
+    for hidden in (SECRET_VALUE, "r2-secret", "passphrase-must", "cf-token"):
+        assert hidden not in out
     assert "only a warning" not in out
     lines = [line for line in out.splitlines() if line.startswith("  ! ")]
     assert len(lines) == drift.MAX_DIAGNOSTICS
@@ -392,6 +462,11 @@ def test_issue_body_failed_and_clean_texts(tmp_path: Path) -> None:
     assert "Reason: ended &#64;early" in text
     _code, pending, _err = _body(tmp_path, _report("pending"), "--run-url", RUN_URL)
     assert "does not block a prod up" in pending
+    assert "state matches the infrastructure" not in pending
+    assert "no out-of-band change" in pending
+    never_ran = {**_report("failed"), "pulumi_status": None}
+    _code, text, _err = _body(tmp_path, never_ran, "--run-url", RUN_URL)
+    assert "Pulumi exit status: not run" in text
 
 
 def test_issue_body_truncates_a_long_table(tmp_path: Path) -> None:
