@@ -1,0 +1,7 @@
+# the prod namespace lacks deny-platform-priority
+base: website
+patch:
+  - kind: ResourceQuota
+    namespace: website
+    name: deny-platform-priority
+    op: delete

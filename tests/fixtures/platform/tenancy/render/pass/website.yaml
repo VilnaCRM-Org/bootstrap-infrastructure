@@ -172,9 +172,33 @@ objects:
         requests.cpu: '1'
         requests.memory: 1Gi
         limits.memory: 2Gi
+        requests.storage: 20Gi
+        persistentvolumeclaims: '4'
+        requests.ephemeral-storage: 2Gi
+        limits.ephemeral-storage: 4Gi
+        count/configmaps: '40'
+        count/secrets: '40'
+        count/services: '10'
+        count/jobs.batch: '20'
         pods: '20'
         services.loadbalancers: '0'
         services.nodeports: '0'
+  - apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: deny-platform-priority
+      namespace: website
+    spec:
+      hard:
+        pods: '0'
+      scopeSelector:
+        matchExpressions:
+          - scopeName: PriorityClass
+            operator: In
+            values:
+              - vilna-platform
+              - system-cluster-critical
+              - system-node-critical
   - apiVersion: v1
     kind: ResourceQuota
     metadata:
@@ -185,13 +209,21 @@ objects:
         requests.cpu: 500m
         requests.memory: 512Mi
         limits.memory: 1Gi
+        requests.storage: 5Gi
+        persistentvolumeclaims: '2'
+        requests.ephemeral-storage: 1Gi
+        limits.ephemeral-storage: 2Gi
+        count/configmaps: '20'
+        count/secrets: '20'
+        count/services: '10'
+        count/jobs.batch: '10'
         pods: '10'
         services.loadbalancers: '0'
         services.nodeports: '0'
   - apiVersion: v1
     kind: ResourceQuota
     metadata:
-      name: deny-prod-priority
+      name: deny-other-priority
       namespace: website-test
     spec:
       hard:
@@ -199,9 +231,9 @@ objects:
       scopeSelector:
         matchExpressions:
           - scopeName: PriorityClass
-            operator: In
+            operator: NotIn
             values:
-              - vilna-prod
+              - vilna-test
   - apiVersion: v1
     kind: LimitRange
     metadata:
@@ -213,10 +245,13 @@ objects:
           defaultRequest:
             cpu: 50m
             memory: 64Mi
+            ephemeral-storage: 64Mi
           default:
             memory: 256Mi
+            ephemeral-storage: 256Mi
           max:
             memory: 2Gi
+            ephemeral-storage: 2Gi
   - apiVersion: v1
     kind: LimitRange
     metadata:
@@ -228,7 +263,10 @@ objects:
           defaultRequest:
             cpu: 50m
             memory: 64Mi
+            ephemeral-storage: 64Mi
           default:
             memory: 256Mi
+            ephemeral-storage: 256Mi
           max:
             memory: 1Gi
+            ephemeral-storage: 1Gi

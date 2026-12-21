@@ -54,6 +54,17 @@ sizes:
       defaultMemory: 64Mi
       defaultMemoryLimit: 256Mi
       maxMemory: 1Gi
+      storage: 5Gi
+      pvcs: 2
+      ephemeral: 1Gi
+      ephemeralLimit: 2Gi
+      configmaps: 20
+      secrets: 20
+      services: 10
+      jobs: 10
+      defaultEphemeral: 64Mi
+      defaultEphemeralLimit: 256Mi
+      maxEphemeral: 1Gi
     prod:
       cpu: "1"
       memory: 1Gi
@@ -63,3 +74,14 @@ sizes:
       defaultMemory: 64Mi
       defaultMemoryLimit: 256Mi
       maxMemory: 2Gi
+      storage: 20Gi
+      pvcs: 4
+      ephemeral: 2Gi
+      ephemeralLimit: 4Gi
+      configmaps: 40
+      secrets: 40
+      services: 10
+      jobs: 20
+      defaultEphemeral: 64Mi
+      defaultEphemeralLimit: 256Mi
+      maxEphemeral: 2Gi

@@ -53,7 +53,7 @@ The cluster-scoped kinds of each add-on are the explicit per-add-on allowlist
 `ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py`. Each add-on story appends
 its own entry in a reviewed pull request. `Namespace` and wildcards are never
 allowed in any project. Today only `argocd` has an entry
-(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`).
+(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`, `scheduling.k8s.io/PriorityClass`).
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -173,6 +173,7 @@ targets.
 | PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
 | PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons` and `tenancy` (the shape of `tenancy` is checked by TN013 in `platform_tenancy.py`), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
+| PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails) also fails. |
 
 ## Local end-to-end run
@@ -281,10 +282,16 @@ noted.
    nowhere afterwards.
 4. Live admission in `website-test` (T13): a privileged pod is rejected by PSA,
    NodePort and LoadBalancer Services by the quota, a pod with PriorityClass
-   `vilna-prod` by `deny-prod-priority` (fixture PriorityClasses `vilna-test` and
-   `vilna-prod` are created when absent). Controls: a restricted pod without
-   resources is admitted and gets the LimitRange defaults, and a ClusterIP
-   Service and a `vilna-test` pod are admitted.
+   `vilna-prod` and an unclassed pod by `deny-other-priority`, a `vilna-platform`
+   pod in the prod namespace by `deny-platform-priority`, and an over-quota test
+   pod by `tenancy`; an admission-only control checks that a prod pod created
+   before keeps its UID and stays Running (a rejected pod never reaches the
+   scheduler, so this does not prove the absence of preemption; that rests on
+   `vilna-test` having `preemptionPolicy: Never` and on the class order). Controls: a restricted `vilna-test` pod without resources is
+   admitted and gets the LimitRange defaults (including ephemeral-storage), an
+   unclassed prod pod and a ClusterIP Service are admitted. Before that the run
+   asserts that the four live PriorityClasses equal the add-on template (the e2e
+   creates no stand-in classes). Probe pods and Jobs in `*-test` tenant namespaces name `vilna-test`.
 5. On kind it prints `e2e: netpol probes skipped on kind (enforcement proof runs
    on k3d with kube-router)`. On k3d it runs the NetworkPolicy matrix (T2-T11):
    - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags-test`,

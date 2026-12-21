@@ -617,6 +617,56 @@ def test_tn010_sizes_must_be_complete(site: Path, sizes: Any) -> None:
     assert not any(f.startswith("TN014") for f in run_rules(site))
 
 
+CLASSES_REL = "platform/addons/argocd/templates/priorityclasses.yaml"
+
+
+def put_class_docs(root: Path, change: Any) -> None:
+    path = root / CLASSES_REL
+    docs = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+    change(docs)
+    path.write_text(yaml.safe_dump_all(docs, sort_keys=False), encoding="utf-8")
+
+
+def test_tn010_a_class_above_prod_must_be_in_the_prod_deny_list(site: Path) -> None:
+    assert [f for f in run_rules(site) if "priorityclasses" in f] == []
+    extra = {
+        "kind": "PriorityClass",
+        "metadata": {"name": "vilna-ops"},
+        "value": 500,
+    }
+    put_class_docs(site, lambda docs: docs.append(extra))
+    found = [f for f in run_rules(site) if "priorityclasses" in f]
+    assert len(found) == 1 and found[0].startswith(f"TN010 {CLASSES_REL} vilna-ops")
+    assert "deny-platform-priority" in found[0]
+
+
+def test_tn010_a_denied_or_lower_class_is_accepted(site: Path) -> None:
+    def change(docs: list[Any]) -> None:
+        docs.append({"metadata": {"name": "system-cluster-critical"}, "value": 5})
+        docs.append({"metadata": {"name": "unvalued"}, "value": None})
+        docs.append("not a mapping")
+
+    put_class_docs(site, change)
+    assert [f for f in run_rules(site) if "priorityclasses" in f] == []
+
+
+def test_tn010_the_class_file_must_exist(site: Path) -> None:
+    (site / CLASSES_REL).unlink()
+    found = [f for f in run_rules(site) if "priorityclasses" in f]
+    assert found == [f"TN010 {CLASSES_REL} : file is missing"]
+
+
+def test_tn010_a_class_file_without_prod_class_is_left_to_pt013(site: Path) -> None:
+    put_class_docs(site, lambda docs: docs.__setitem__(1, {"metadata": {"name": "x"}}))
+    assert [f for f in run_rules(site) if "priorityclasses" in f] == []
+
+
+def test_tn014_an_unreadable_class_file_is_reported(site: Path) -> None:
+    (site / CLASSES_REL).write_text("a: [unclosed\n", encoding="utf-8")
+    found = [f for f in run_rules(site) if "priorityclasses" in f]
+    assert len(found) == 1 and found[0].startswith(f"TN014 {CLASSES_REL} : ")
+
+
 # -------------------------------------------------------- helm runner, TN014
 
 
