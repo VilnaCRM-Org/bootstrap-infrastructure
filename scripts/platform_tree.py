@@ -179,7 +179,6 @@ PLATFORM_PRIORITY = "vilna-platform"
 # Strictly descending priority; the last two never preempt (R1 of issue 753).
 PRIORITY_ORDER = (PLATFORM_PRIORITY, "vilna-prod", "vilna-batch", "vilna-test")
 PRIORITY_NEVER = frozenset({"vilna-batch", "vilna-test"})
-POD_TEMPLATE_KINDS = frozenset({"Deployment", "StatefulSet", "Job"})
 SYNC_OPTIONS_KEY = "argocd.argoproj.io/sync-options"
 ARGOCD_IMAGE_VALUES = (("global", "image"), ("redis", "image"))
 CORE_WORKLOADS = frozenset(

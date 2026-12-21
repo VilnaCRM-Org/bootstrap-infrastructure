@@ -25,7 +25,8 @@ and under node pressure test pods go first.
 1. PriorityClasses `vilna-platform`, `vilna-prod`, `vilna-batch`, `vilna-test`
    (platform above services above batch, test lowest), shipped with the Argo CD
    add-on so they exist before any pod that names them.
-2. Argo CD pods run at `vilna-platform`.
+2. Argo CD pods run at `vilna-platform`: deferred to a phase-2 follow-up PR
+   (security review F1, PreSync hook ordering).
 3. Priority enforcement quotas: test namespaces admit only `vilna-test`; prod
    namespaces refuse `vilna-platform` and the `system-*` classes.
 4. The amended S4.4 hand-over: `requests.storage`, `persistentvolumeclaims`,

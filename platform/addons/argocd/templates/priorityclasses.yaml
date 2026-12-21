@@ -1,7 +1,8 @@
 # Scheduling priority classes of the shared cluster (S38.5, issue 753). Static
 # manifests: scripts/platform_tree.py reads this file as plain YAML, so it holds
-# no template actions. They ship with the argocd add-on so they exist in the same
-# first-boot apply as the Argo CD pods that name vilna-platform. `value` is
+# no template actions. They ship with the argocd add-on, so first-boot bootstrap
+# creates them in the same apply as Argo CD; Argo CD itself moves to
+# vilna-platform in a follow-up change (phase 2). `value` is
 # immutable: a new value needs a new class name. None is globalDefault, so an
 # unclassed pod keeps priority 0, the same as vilna-prod.
 apiVersion: scheduling.k8s.io/v1
@@ -13,7 +14,7 @@ metadata:
 value: 1000000
 globalDefault: false
 preemptionPolicy: PreemptLowerPriority
-description: Platform components (Argo CD now; add-ons and the data tier opt in). Above every service class.
+description: Platform components (Argo CD from phase 2; add-ons and the data tier opt in). Above every service class.
 ---
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass

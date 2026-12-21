@@ -7,7 +7,7 @@ Traces: FR-106, FR-29, R57. Design: `architecture.md`.
 | ID | Requirement | Source | Tests |
 | --- | --- | --- | --- |
 | R1 | PriorityClasses `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test`; test and batch `preemptionPolicy: Never`; none `globalDefault`; shipped with the argocd add-on, `Delete=false` | FR-106, story text | U1, U3 |
-| R2 | Argo CD pods run at `vilna-platform`; PT009 pins the value | task (platform above services) | U1 |
+| R2 | Deferred to phase 2 (follow-up PR): Argo CD pods run at `vilna-platform` and PT009 pins the value. Phase 1 must not class Argo CD (PreSync hook deadlock, security review F1) | task (platform above services) | U1 (phase 2) |
 | R3 | Test namespaces admit only `vilna-test` pods (`deny-other-priority`); prod namespaces refuse `vilna-platform` and `system-*` (`deny-platform-priority`) | AC1, AC3 | U2, E1 |
 | R4 | `tenancy` quota adds `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` per env; LimitRange adds ephemeral-storage default request, default limit and max | S4.4 amended AC | U2 |
 | R5 | `vilna-service` chart accepts optional `priorityClassName` (enum) and renders it into pod templates | FR-106 (test workloads use `vilna-test`) | U4 |

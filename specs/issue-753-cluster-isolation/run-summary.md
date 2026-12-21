@@ -29,15 +29,36 @@ Updated: 2026-12-21. Branch `claude/753-cluster-isolation-398295`, based on
 
 - Gate (Opus, fresh context), round 1: REVISE with three findings, all
   accepted into architecture.md (e2e pods classed, live class assertion in
-  place of stand-ins, render check that all Argo CD pods use `vilna-platform`).
+  place of stand-ins, render check that all Argo CD pods use `vilna-platform`;
+  the last one moved to phase 2 after security review F1).
 
 ## Implementation
 
-- Pending (Sonnet subagent running).
+- 97db73e: Sonnet subagent, design D1-D6. Local evidence, run natively with
+  `uv run` because Docker compose failed on exhausted address pools on the
+  shared host: pytest on the platform and chart tests 874 passed; 100 % line
+  and branch coverage of `platform_tree.py` and `platform_tenancy.py`;
+  `platform_tree.py check` and `check --helm`; `platform_tenancy.py check
+  --helm` (repo and fixture catalog); ruff; ty with the Makefile flags (one
+  pre-existing warning in `scripts/deployment_controller.py`).
+- ef7f68d: security round 1 fixes (Sonnet subagent), 868 passed, coverage
+  100 %.
+- Final head: R2-1 stale text and R2-2 dead constant fixed by the coordinator.
 
 ## Review rounds
 
-- Pending.
+Reviewer: `devops-sdlc:security-reviewer` (Opus), read-only.
+
+| Round | Head | Verdict | Findings | Fixed in |
+| --- | --- | --- | --- | --- |
+| 1 | 97db73e | FAIL | F1 High: Argo CD upgrade deadlock (PreSync `redis-secret-init` hook names `vilna-platform` before the Sync-phase class exists); F2 Medium: prod priority deny-list; F3-F5 Low | ef7f68d: Argo CD priority moved to phase 2; TN010 deny-list completeness; PT013 rendered class set; docs |
+| 2 | ef7f68d | PASS | R2-1 Low stale text; R2-2 Low dead constant | next commit |
+
+Phase 2 (follow-up PR, after this PR is merged and synced on every cluster):
+Argo CD `global.priorityClassName: vilna-platform`, PT009 pin, PT013 pod
+template check (needs a render fixture with Argo CD workloads) and the e2e
+live priority assertion. A reviewed patch is in the session notes folder
+(`s38-5-argocd-priority-phase2.patch`).
 
 ## Final review gate
 
