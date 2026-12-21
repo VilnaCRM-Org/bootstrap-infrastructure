@@ -1693,7 +1693,11 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         assert not any(
             guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
         )
-    assert all(n.reinstall_generation is None for n in main.nodes)
+    assert [(n.reinstall_generation, n.reinstall_role) for n in main.nodes] == [
+        (1, "init"),
+        (None, None),
+        (None, None),
+    ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
         (1, "init")
     ]
