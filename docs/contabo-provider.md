@@ -619,10 +619,21 @@ of refresh noise, which the analyser now ignores, each by its narrowest path:
   `rules` are compared without exactly one such trailing rule, and the
   `update` of `rules` the provider then plans is ignored when the live rules
   are the program's plus exactly that rule. Port and source lists are sets
-  in the provider schema, so they compare sorted, and an empty source list
-  equals an absent one. Any other extra, missing, reordered or changed rule,
-  a second default rule, a default rule that is not trailing, or a vanished
-  default rule in the stored state is still drift;
+  in the provider schema, so they compare sorted. Every source entry is
+  compared with both address families as explicit lists: the provider sends
+  an unset family as `[]` (`getSrcCidrIpv6Addresses` returns an empty list)
+  and stores both as sets, so the state outputs hold `ipv6s: []` where the
+  program sets only `ipv4s`. A missing family therefore counts as `[]`, and
+  `None` or any address (`AnyIPv6`, `::/0`) still differs. Any other extra,
+  missing, reordered or changed rule, a second default rule, a default rule
+  that is not trailing, or a vanished default rule in the stored state is
+  still drift. Residual risk: while the stored state holds only the reviewed
+  rule, a default rule that disappears from the live firewall is not
+  reported (the live rules then equal the stored ones), exactly as before
+  this change. The Contabo panel states that inbound traffic is blocked by
+  default, so the rule appears to display the policy rather than enforce it;
+  a separate check that the attached firewall ends with exactly one default
+  rule is a possible follow-up;
 - the entries (`obj.ps.<name>` and `obj.renamed.<name>`) in
   `__pulumi_raw_state_delta`, the raw Terraform shape bookkeeping of the
   bridged providers, of the tunnel's volatile properties and of firewall

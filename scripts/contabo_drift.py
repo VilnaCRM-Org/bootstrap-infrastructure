@@ -135,8 +135,11 @@ FIREWALL_STATUS_HEALTHY = "ok"
 # ``rules`` list is compared without exactly one such trailing rule, so the
 # reviewed rules plus that rule equal the reviewed rules. Any other extra,
 # missing, reordered or changed rule is still drift. The port and source
-# lists are sets in the provider schema, so they compare sorted, and an empty
-# source list equals an absent one.
+# lists are sets in the provider schema, so they compare sorted. Every source
+# entry carries both address families as explicit lists: the provider always
+# sends both (an unset one as ``[]``) and stores both as sets, so a missing
+# family is filled in as ``[]`` and any other value (``None``, a non-empty
+# list) is compared as it is.
 FIREWALL_RULES = "rules"
 FIREWALL_INBOUNDS = "inbounds"
 FIREWALL_SET_KEYS = ("destPorts",)
@@ -145,7 +148,7 @@ FIREWALL_DEFAULT_RULE: dict[str, Any] = {
     "action": "drop",
     "protocol": "",
     "destPorts": [],
-    "srcCidrs": [{}],
+    "srcCidrs": [{"ipv4s": [], "ipv6s": []}],
     "status": "active",
 }
 FIREWALL_DEFAULT_RULE_NAME = "Block all traffic"
@@ -276,14 +279,19 @@ def _sorted_set(value: object) -> object:
 
 
 def _canonical_cidr(cidr: object) -> object:
-    """Return a source entry with sorted address sets and no empty set."""
+    """Return a source entry with both address families as sorted sets.
+
+    A family the entry leaves out is an explicit ``[]``; a present value is
+    kept (sorted when it is a list of strings), so ``None`` or any address
+    still differs from ``[]``.
+    """
     if not isinstance(cidr, Mapping):
         return cidr
-    entry = cast("Mapping[str, Any]", cidr)
+    entry = {key: [] for key in FIREWALL_CIDR_KEYS}
+    entry.update(cast("Mapping[str, Any]", cidr))
     return {
         key: _sorted_set(value) if key in FIREWALL_CIDR_KEYS else value
         for key, value in entry.items()
-        if not (key in FIREWALL_CIDR_KEYS and value == [])
     }
 
 

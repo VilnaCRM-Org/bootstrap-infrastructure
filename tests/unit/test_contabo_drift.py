@@ -1354,6 +1354,17 @@ def test_contabo_default_rule_after_the_reviewed_rule_is_not_drift(
         (LIVE_RULE, {**ACCEPT, "destPorts": ["22"]}, DEFAULT_RULE),
         ({**LIVE_RULE, "status": "inactive"}, DEFAULT_RULE),
         ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS[:2]}]}, DEFAULT_RULE),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ["AnyIPv6"]}]},),
+        (
+            {**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ["::/0"]}]},
+            DEFAULT_RULE,
+        ),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": None}]}, DEFAULT_RULE),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv6s": []}]}, DEFAULT_RULE),
+        (
+            {**LIVE_RULE, "srcCidrs": [{"ipv4s": ["AnyIPv4"], "ipv6s": []}]},
+            DEFAULT_RULE,
+        ),
         (DEFAULT_RULE,),
     ],
 )
@@ -1424,3 +1435,28 @@ def test_firewall_rule_canonical_form_keeps_unknown_shapes() -> None:
     assert canonical(_rules(), live=True) == _rules()
     assert canonical(_rules(DEFAULT_RULE), live=True) == _rules()
     assert canonical(_rules(DEFAULT_RULE), live=False) != _rules()
+
+
+def test_a_missing_address_family_is_an_explicit_empty_set() -> None:
+    """Absent equals ``[]`` in both directions; any address or None differs."""
+    canonical = drift._firewall_rules
+    peers_only = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS}]}
+    explicit = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": []}]}
+    assert canonical(_rules(peers_only), live=False) == canonical(
+        _rules(explicit), live=True
+    )
+    assert canonical(_rules(explicit), live=False) == canonical(
+        _rules(peers_only), live=True
+    )
+    for ipv6 in (["2001:db8::/32"], ["AnyIPv6"], None):
+        wider = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ipv6}]}
+        assert canonical(_rules(peers_only), live=False) != canonical(
+            _rules(wider), live=True
+        )
+        assert canonical(_rules(wider), live=False) != canonical(
+            _rules(peers_only), live=True
+        )
+    bare_default = {**DEFAULT_RULE, "srcCidrs": [{}]}
+    assert canonical(_rules(LIVE_RULE, bare_default), live=True) == canonical(
+        _rules(DESIRED_RULE), live=False
+    )
