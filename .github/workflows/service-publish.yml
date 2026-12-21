@@ -1,7 +1,9 @@
 name: Service Publish
 
 # Reusable workflow: build linux/amd64 and linux/arm64 in one BuildKit solve,
-# attach an SBOM and SLSA provenance, push by digest and verify the result.
+# attach an SBOM and SLSA provenance, push by digest and verify the result, then
+# sign the image (and an optional chart) with a cosign key and keylessly, attest
+# the SBOMs and provenance both ways and push the chart to the OCI registry.
 # Pins below are copied from platform/versions.yaml; PV014 keeps them in sync.
 
 on:
@@ -27,6 +29,28 @@ on:
         type: boolean
         required: false
         default: false
+      chart:
+        description: Chart directory relative to the repository root; empty publishes no chart.
+        type: string
+        required: false
+        default: ""
+      signing-key:
+        description: auto (secret on ghcr, ephemeral on local), secret or ephemeral (never on ghcr).
+        type: string
+        required: false
+        default: auto
+      expect-signing-key-failure:
+        description: Self-test mode; the signing key must be missing and nothing may be built (local target, secret mode only).
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      COSIGN_PRIVATE_KEY:
+        description: Encrypted cosign private key (PEM).
+        required: false
+      COSIGN_PASSWORD:
+        description: Password of the cosign private key.
+        required: false
     outputs:
       image:
         description: Image name without tag.
@@ -34,6 +58,18 @@ on:
       digest:
         description: Index digest, sha256 followed by 64 hex characters.
         value: ${{ jobs.publish.outputs.digest }}
+      chart:
+        description: Chart reference without tag, empty without a chart.
+        value: ${{ jobs.publish.outputs.chart }}
+      chart-digest:
+        description: Chart manifest digest, empty without a chart.
+        value: ${{ jobs.publish.outputs.chart-digest }}
+      signatures:
+        description: key+keyless, key, or empty when nothing was signed.
+        value: ${{ jobs.publish.outputs.signatures }}
+      signing-key:
+        description: present or missing.
+        value: ${{ jobs.publish.outputs.signing-key }}
 
 permissions:
   contents: read
@@ -47,9 +83,15 @@ env:
   SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
   BUILDX_VERSION: 0.39.1
   BUILDX_SHA256: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+  COSIGN_VERSION: 3.1.6
+  COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+  HELM_VERSION: 3.22.1
+  HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
   BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
   SYFT_SCANNER_IMAGE: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
   REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+  # Copy of platform/signing/cosign.pub (PV015); empty until the owner publishes the key (O1).
+  COSIGN_PUBLIC_KEY: ""
 
 jobs:
   publish:
@@ -59,9 +101,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     outputs:
       image: ${{ steps.resolve.outputs.image }}
       digest: ${{ steps.digest.outputs.digest }}
+      chart: ${{ steps.push.outputs.chart }}
+      chart-digest: ${{ steps.push.outputs.chart_digest }}
+      signatures: ${{ steps.sign.outputs.signatures }}
+      signing-key: ${{ steps.signing-key.outputs.key }}
     steps:
       - name: Resolve and validate inputs
         id: resolve
@@ -70,6 +117,9 @@ jobs:
           INPUT_EXPECT_FAILURE: ${{ inputs.expect-build-failure }}
           INPUT_CONTEXT: ${{ inputs.context }}
           INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
+          INPUT_CHART: ${{ inputs.chart }}
+          INPUT_SIGNING_KEY: ${{ inputs.signing-key }}
+          INPUT_EXPECT_KEY_FAILURE: ${{ inputs.expect-signing-key-failure }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
@@ -90,9 +140,20 @@ jobs:
           }
           valid_path "$INPUT_CONTEXT" || fail "context must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
           valid_path "$INPUT_DOCKERFILE" || fail "dockerfile must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          if [[ -n "$INPUT_CHART" ]]; then
+            valid_path "$INPUT_CHART" || fail "chart must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          fi
           case "$INPUT_TARGET" in
             ghcr | local) ;;
             *) fail "target must be ghcr or local" ;;
+          esac
+          case "$INPUT_SIGNING_KEY" in
+            auto | secret | ephemeral) ;;
+            *) fail "signing-key must be auto, secret or ephemeral" ;;
+          esac
+          case "$INPUT_EXPECT_KEY_FAILURE" in
+            true | false) ;;
+            *) fail "expect-signing-key-failure must be true or false" ;;
           esac
           case "$INPUT_EXPECT_FAILURE" in
             true | false) ;;
@@ -109,6 +170,27 @@ jobs:
           if [[ "$INPUT_EXPECT_FAILURE" == true && "$INPUT_TARGET" != local ]]; then
             fail "expect-build-failure is only allowed with the local target"
           fi
+          key_mode="$INPUT_SIGNING_KEY"
+          if [[ "$key_mode" == auto ]]; then
+            if [[ "$target" == ghcr ]]; then key_mode=secret; else key_mode=ephemeral; fi
+          fi
+          if [[ "$key_mode" == ephemeral && "$target" == ghcr ]]; then
+            fail "an ephemeral signing key is never allowed on the ghcr target"
+          fi
+          if [[ "$INPUT_EXPECT_KEY_FAILURE" == true ]]; then
+            if [[ "$INPUT_TARGET" != local || "$INPUT_SIGNING_KEY" != secret || "$INPUT_EXPECT_FAILURE" != false ]]; then
+              fail "expect-signing-key-failure needs target local, signing-key secret and expect-build-failure false"
+            fi
+          fi
+          if [[ "$key_mode" == secret && "$target" != ghcr && "$INPUT_EXPECT_KEY_FAILURE" != true ]]; then
+            fail "the secret signing key is only usable on the effective ghcr target (a main push of a vilnacrm-org repository)"
+          fi
+          # Keyless verification pins the canonical repository's workflow identity, so a
+          # renamed fork under the same organisation must not sign keylessly on the local target.
+          keyless_ok=false
+          if [[ "${REPOSITORY,,}" == vilnacrm-org/bootstrap-infrastructure ]]; then
+            keyless_ok=true
+          fi
           if [[ "$target" == ghcr ]]; then
             registry=ghcr.io/vilnacrm-org
           else
@@ -121,20 +203,103 @@ jobs:
             echo "context=$INPUT_CONTEXT"
             echo "dockerfile=$INPUT_DOCKERFILE"
             echo "expect_failure=$INPUT_EXPECT_FAILURE"
+            echo "chart=$INPUT_CHART"
+            echo "key_mode=$key_mode"
+            echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
+            echo "keyless_ok=$keyless_ok"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Require the signing key
+        id: signing-key
+        env:
+          KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          EXPECT_KEY_FAILURE: ${{ steps.resolve.outputs.expect_key_failure }}
+          KEYLESS_OK: ${{ steps.resolve.outputs.keyless_ok }}
+          HAS_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          # Fail closed: a missing key stops the job before anything is built or pushed.
+          missing=()
+          if [[ "$KEY_MODE" == secret ]]; then
+            [[ "$HAS_PRIVATE_KEY" == true ]] || missing+=("secret COSIGN_PRIVATE_KEY")
+            [[ "$HAS_PASSWORD" == true ]] || missing+=("secret COSIGN_PASSWORD")
+            [[ -n "${COSIGN_PUBLIC_KEY//[[:space:]]/}" ]] || missing+=("the committed public key (platform/signing/cosign.pub)")
+            if [[ "$TARGET" == ghcr && -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+              missing+=("the OIDC token endpoint (id-token: write)")
+            fi
+          fi
+          keyless=yes
+          reason=""
+          if [[ "$TARGET" == local ]]; then
+            if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+              keyless=no
+              reason="no OIDC token"
+            elif [[ "$KEYLESS_OK" != true ]]; then
+              keyless=no
+              reason="not the canonical bootstrap-infrastructure repository"
+            fi
+          fi
+          key=present
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            key=missing
+          fi
+          {
+            echo "key=$key"
+            echo "keyless=$keyless"
+            echo "keyless_reason=$reason"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$EXPECT_KEY_FAILURE" == true ]]; then
+            if [[ "$key" == present ]]; then
+              echo "::error::the signing key is present but this self-test expects it to be missing"
+              exit 1
+            fi
+            echo "Signing key missing as expected: nothing is built or pushed."
+            exit 0
+          fi
+          if [[ "$key" == missing ]]; then
+            for item in "${missing[@]}"; do
+              echo "::error::missing $item"
+            done
+            echo "::error::refusing to publish without the cosign key"
+            exit 1
+          fi
+          if [[ "$keyless" == no ]]; then
+            echo "::warning::keyless signing skipped: $reason"
+          fi
+
       - name: Check out the caller repository
+        if: steps.signing-key.outputs.key == 'present'
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
 
       - name: Confine the build context to the workspace
+        if: steps.signing-key.outputs.key == 'present'
         env:
           CONTEXT: ${{ steps.resolve.outputs.context }}
           DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
+          CHART: ${{ steps.resolve.outputs.chart }}
         run: |
           set -euo pipefail
           workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
+          if [[ -n "$CHART" ]]; then
+            chart_dir="$(realpath -e -- "$CHART")"
+            if [[ "$chart_dir" != "$workspace" && "$chart_dir" != "$workspace"/* ]]; then
+              echo "::error::the chart must resolve inside the workspace"
+              exit 1
+            fi
+            if [[ ! -f "$chart_dir/Chart.yaml" ]]; then
+              echo "::error::the chart directory has no Chart.yaml"
+              exit 1
+            fi
+            # A symlink inside the chart could pack a runner file into a public chart.
+            if [[ -n "$(find "$chart_dir" -type l)" ]]; then
+              echo "::error::the chart directory must not contain symbolic links"
+              exit 1
+            fi
+          fi
           context_dir="$(realpath -e -- "$CONTEXT")"
           dockerfile_path="$(realpath -e -- "${CONTEXT%/}/$DOCKERFILE")"
           for resolved in "$context_dir" "$dockerfile_path"; do
@@ -173,7 +338,8 @@ jobs:
                   sys.exit(1)
           PY
 
-      - name: Install buildx and syft
+      - name: Install buildx, syft, cosign and helm
+        if: steps.signing-key.outputs.key == 'present'
         run: |
           set -euo pipefail
           if [[ "$RUNNER_ARCH" != X64 ]]; then
@@ -192,12 +358,109 @@ jobs:
           fetch "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz" "$downloads/syft.tar.gz"
           echo "${SYFT_SHA256}  $downloads/syft.tar.gz" | sha256sum --check --strict -
           tar -xzf "$downloads/syft.tar.gz" -C "$RUNNER_TEMP/bin" syft
+          fetch "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64" "$downloads/cosign"
+          echo "${COSIGN_SHA256}  $downloads/cosign" | sha256sum --check --strict -
+          install -m 0755 "$downloads/cosign" "$RUNNER_TEMP/bin/cosign"
+          fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" "$downloads/helm.tar.gz"
+          echo "${HELM_SHA256}  $downloads/helm.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$downloads/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           docker buildx version
           "$RUNNER_TEMP/bin/syft" version
+          "$RUNNER_TEMP/bin/cosign" version
+          "$RUNNER_TEMP/bin/helm" version --short
+
+      - name: Prepare the signing key
+        if: steps.signing-key.outputs.key == 'present'
+        env:
+          KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
+          COSIGN_PRIVATE_KEY: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PRIVATE_KEY || '' }}
+          COSIGN_PASSWORD: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key_dir="$RUNNER_TEMP/cosign"
+          mkdir -p "$key_dir"
+          strip() {
+            tr -d '[:space:]'
+          }
+          if [[ "$KEY_MODE" == secret ]]; then
+            # A wrong password or a damaged key fails here, before anything is pushed.
+            cosign public-key --key env://COSIGN_PRIVATE_KEY > "$key_dir/derived.pub"
+            if [[ "$(strip < "$key_dir/derived.pub")" != "$(printf '%s' "$COSIGN_PUBLIC_KEY" | strip)" ]]; then
+              echo "::error::the cosign key does not match the published public key"
+              exit 1
+            fi
+            printf '%s\n' "${COSIGN_PUBLIC_KEY%$'\n'}" > "$key_dir/cosign.pub"
+          else
+            password="$(openssl rand -hex 32)"
+            echo "::add-mask::$password"
+            printf '%s' "$password" > "$key_dir/password"
+            env "COSIGN_PASSWORD=$password" cosign generate-key-pair --output-key-prefix "$key_dir/cosign"
+          fi
+          # A second, unrelated key pair proves that verification rejects a foreign key.
+          decoy_password="$(openssl rand -hex 32)"
+          echo "::add-mask::$decoy_password"
+          env "COSIGN_PASSWORD=$decoy_password" cosign generate-key-pair --output-key-prefix "$key_dir/decoy"
+
+      - name: Package the chart
+        id: package
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.chart != ''
+        env:
+          CHART: ${{ steps.resolve.outputs.chart }}
+          IMAGE: ${{ steps.resolve.outputs.image }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          python3 -I -c 'import yaml' 2> /dev/null || fail "python3 with PyYAML is required to read Chart.yaml but is not available on this runner"
+          helm package "$CHART" --destination "$RUNNER_TEMP/chart"
+          # Read the source file: helm re-marshals the chart, which would hide duplicate keys.
+          cp -- "$CHART/Chart.yaml" "$RUNNER_TEMP/chart-metadata.yaml"
+          # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
+          read -r name version < <(python3 -I - "$RUNNER_TEMP/chart-metadata.yaml" <<'PY'
+          import sys
+
+          import yaml
+
+
+          class Loader(yaml.SafeLoader):
+              pass
+
+
+          def construct(loader, node, deep=False):
+              keys = [loader.construct_object(key, deep=True) for key, _ in node.value]
+              if len(keys) != len(set(keys)):
+                  raise yaml.YAMLError("duplicate key")
+              return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+
+          Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct)
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              document = yaml.load(handle, Loader=Loader)  # nosec B506
+          name = document.get("name")
+          version = document.get("version")
+          if not isinstance(name, str) or not isinstance(version, str):
+              sys.exit(1)
+          print(name, version)
+          PY
+          ) || fail "Chart.yaml must have exactly one string name and one string version"
+          [[ -n "${name:-}" && -n "${version:-}" ]] || fail "Chart.yaml must have exactly one string name and one string version"
+          [[ "$name" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || fail "the chart name must be a plain lowercase name"
+          [[ "$name" == "${IMAGE##*/}" ]] || fail "the chart name must equal the image name ${IMAGE##*/}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$ ]] || fail "the chart version must be a semantic version"
+          package="$RUNNER_TEMP/chart/$name-$version.tgz"
+          [[ -f "$package" ]] || fail "helm package did not write $package"
+          {
+            echo "chart_tgz=$package"
+            echo "chart_name=$name"
+            echo "chart_version=$version"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Start the local registry
-        if: steps.resolve.outputs.target == 'local'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'local'
         run: |
           set -euo pipefail
           docker run -d --name registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
@@ -211,14 +474,23 @@ jobs:
           exit 1
 
       - name: Log in to GHCR
-        if: steps.resolve.outputs.target == 'ghcr'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
+      - name: Log helm in to the chart registry
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
       - name: Create the BuildKit builder
+        if: steps.signing-key.outputs.key == 'present'
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/buildkitd.toml"
@@ -236,6 +508,7 @@ jobs:
 
       - name: Build and push by digest
         id: build
+        if: steps.signing-key.outputs.key == 'present'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           CONTEXT: ${{ steps.resolve.outputs.context }}
@@ -249,7 +522,7 @@ jobs:
             --platform linux/amd64,linux/arm64 \
             --file "${CONTEXT%/}/$DOCKERFILE" \
             --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
-            --attest type=provenance,mode=max \
+            --attest type=provenance,mode=max,version=v1 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
@@ -263,7 +536,7 @@ jobs:
           fi
 
       - name: Assert the expected arm64 build failure
-        if: steps.resolve.outputs.expect_failure == 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure == 'true'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           BUILD_STATUS: ${{ steps.build.outputs.status }}
@@ -303,7 +576,7 @@ jobs:
 
       - name: Read the image digest
         id: digest
-        if: steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
         run: |
           set -euo pipefail
           digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/metadata.json")"
@@ -317,7 +590,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Verify platforms, SBOM and provenance
-        if: steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -340,7 +613,7 @@ jobs:
           echo "Verified $reference: linux/amd64 and linux/arm64, SPDX SBOM and SLSA provenance each."
 
       - name: Export per-platform SBOMs with syft
-        if: steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -356,7 +629,7 @@ jobs:
           done
 
       - name: Upload the SBOMs
-        if: steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sbom-${{ steps.digest.outputs.short }}
@@ -364,12 +637,271 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Sign and attest the image
+        id: sign
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          SHORT: ${{ steps.digest.outputs.short }}
+          KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
+          KEYLESS: ${{ steps.signing-key.outputs.keyless }}
+          COSIGN_PRIVATE_KEY: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PRIVATE_KEY || '' }}
+          COSIGN_PASSWORD: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          key_dir="$RUNNER_TEMP/cosign"
+          reference="$IMAGE@$DIGEST"
+          sbom_dir="$RUNNER_TEMP/sbom"
+          provenance_dir="$RUNNER_TEMP/provenance"
+          mkdir -p "$provenance_dir"
+          load_key() {
+            if [[ "$KEY_MODE" != secret ]]; then
+              export "COSIGN_PRIVATE_KEY=$(cat "$key_dir/cosign.key")"
+              export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
+            fi
+          }
+          # BuildKit v0.35.1 writes SLSA v1 provenance; read each platform predicate back from the index.
+          inspected="$(docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
+          for platform in linux/amd64 linux/arm64; do
+            file="$provenance_dir/${platform//\//-}.json"
+            jq --arg platform "$platform" '.[$platform].SLSA' <<< "$inspected" > "$file"
+            jq -e '(type == "object") and ((.buildDefinition.buildType // "") | (type == "string") and (length > 0))' "$file" > /dev/null \
+              || fail "provenance predicate for $platform is empty or not SLSA v1"
+          done
+          # Two equal provenance statements could not prove that both platforms are covered. SBOMs of a
+          # multi-arch image can legitimately list the same packages, so their coverage rests on the two
+          # per-platform syft exports and the attested-equals-exported check in the verify step.
+          differs() {
+            [[ "$(jq -S -c "$3" "$1")" != "$(jq -S -c "$3" "$2")" ]]
+          }
+          differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
+            || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
+          load_key
+          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
+          for platform in linux/amd64 linux/arm64; do
+            slug="${platform//\//-}"
+            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+          done
+          signatures=key
+          if [[ "$KEYLESS" == yes ]]; then
+            unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
+            cosign sign --yes --recursive "$reference"
+            for platform in linux/amd64 linux/arm64; do
+              slug="${platform//\//-}"
+              cosign attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+              cosign attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+            done
+            signatures=key+keyless
+          fi
+          echo "signatures=$signatures" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the image signatures and attestations
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          SHORT: ${{ steps.digest.outputs.short }}
+          KEYLESS: ${{ steps.signing-key.outputs.keyless }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          key_dir="$RUNNER_TEMP/cosign"
+          reference="$IMAGE@$DIGEST"
+          index_hex="${DIGEST#sha256:}"
+          work="$RUNNER_TEMP/verify"
+          mkdir -p "$work"
+          sbom_dir="$RUNNER_TEMP/sbom"
+          provenance_dir="$RUNNER_TEMP/provenance"
+          inspect() {
+            docker buildx imagetools inspect --builder publish "$reference" --format "$1"
+          }
+          mapfile -t platform_digests < <(inspect '{{json .}}' | jq -r '.manifest.manifests[] | select((.annotations // {}) | has("vnd.docker.reference.type") | not) | .digest')
+          [[ "${#platform_digests[@]}" -eq 2 ]] || fail "expected two platform manifests, found ${#platform_digests[@]}"
+          refs=("$reference")
+          for platform_digest in "${platform_digests[@]}"; do
+            refs+=("$IMAGE@$platform_digest")
+          done
+          key_flags=(--key "$key_dir/cosign.pub")
+          identity_flags=(
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            --certificate-identity-regexp '^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@'
+          )
+          keyless_flags=(
+            "${identity_flags[@]}"
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY"
+            --certificate-github-workflow-ref "$GITHUB_REF"
+            --certificate-github-workflow-trigger "$GITHUB_EVENT_NAME"
+            --certificate-github-workflow-sha "$GITHUB_SHA"
+          )
+          for ref in "${refs[@]}"; do
+            cosign verify "${key_flags[@]}" "$ref" > /dev/null
+            if [[ "$KEYLESS" == yes ]]; then
+              cosign verify "${keyless_flags[@]}" "$ref" > /dev/null
+            fi
+          done
+          cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
+          # Each attestation type must carry exactly one statement per platform, for the index digest.
+          check_attestations() {
+            local method="$1" type="$2" predicate_type="$3" filter="$4"
+            shift 4
+            local out="$work/$method-$type.json"
+            cosign verify-attestation "$@" --type "$type" "$reference" > "$out"
+            jq -e -s --arg type "$predicate_type" --arg hex "$index_hex" '
+              length == 2 and all(.[]; (.payload | @base64d | fromjson) as $statement
+                | ($statement.predicateType == $type)
+                and ([$statement.subject[].digest.sha256] | (length > 0) and all(. == $hex)))' "$out" > /dev/null \
+              || fail "$method $type attestations: expected exactly two statements for the index digest"
+            local decoded expected file
+            decoded="$(jq -S -c ".payload | @base64d | fromjson | .predicate | $filter" "$out" | sort)"
+            expected="$(for file in "${files[@]}"; do jq -S -c "$filter" "$file"; done | sort)"
+            [[ "$decoded" == "$expected" ]] || fail "$method $type attestations differ from the per-platform predicates"
+          }
+          sbom_files=("$sbom_dir/sbom-linux-amd64-$SHORT.spdx.json" "$sbom_dir/sbom-linux-arm64-$SHORT.spdx.json")
+          provenance_files=("$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json")
+          verify_attestations() {
+            local method="$1"
+            shift
+            files=("${sbom_files[@]}")
+            check_attestations "$method" spdxjson https://spdx.dev/Document . "$@"
+            files=("${provenance_files[@]}")
+            check_attestations "$method" slsaprovenance1 https://slsa.dev/provenance/v1 .buildDefinition "$@"
+            local decoded_types inspected_types
+            decoded_types="$(jq -r '.payload | @base64d | fromjson | .predicate.buildDefinition.buildType // ""' "$work/$method-slsaprovenance1.json" | sort)"
+            inspected_types="$(inspect '{{json .Provenance}}' | jq -r '.["linux/amd64"].SLSA.buildDefinition.buildType // "", .["linux/arm64"].SLSA.buildDefinition.buildType // ""' | sort)"
+            if grep -q '^$' <<< "$decoded_types" || [[ "$decoded_types" != "$inspected_types" ]]; then
+              fail "$method provenance buildType does not match the inspected provenance"
+            fi
+          }
+          verify_attestations key "${key_flags[@]}"
+          if [[ "$KEYLESS" == yes ]]; then
+            verify_attestations keyless "${keyless_flags[@]}"
+          fi
+          # Negatives: the verifier must fail for the expected reason, not for a network error.
+          expect_rejection() {
+            local pattern="$1"
+            shift
+            if cosign verify "$@" "$reference" > /dev/null 2> "$work/negative.log"; then
+              fail "a verification that must fail succeeded"
+            fi
+            if ! grep -Eq "$pattern" "$work/negative.log"; then
+              cat "$work/negative.log" >&2
+              fail "the verification failed with an unexpected error"
+            fi
+          }
+          expect_rejection 'no matching (signatures|attestations)' --key "$key_dir/decoy.pub"
+          if [[ "$KEYLESS" == yes ]]; then
+            # The bundle path reports: expected GithubWorkflowRepository to be "<value>", got "<actual>".
+            wrong_repository=VilnaCRM-Org/not-a-repository
+            escaped="$(printf '%s' "$wrong_repository" | sed 's/[].[*^(){}?+|]/\\&/g')"
+            expect_rejection "expected GithubWorkflowRepository to be \"$escaped\"" \
+              "${identity_flags[@]}" --certificate-github-workflow-repository "$wrong_repository"
+          fi
+          echo "Verified $reference and both platform manifests, SBOM and provenance attestations, decoy key rejected."
+
+      - name: Push the chart
+        id: push
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        env:
+          REGISTRY: ${{ steps.resolve.outputs.registry }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          CHART_TGZ: ${{ steps.package.outputs.chart_tgz }}
+          CHART_NAME: ${{ steps.package.outputs.chart_name }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$TARGET" == local ]]; then
+            flags+=(--plain-http)
+          fi
+          log="$RUNNER_TEMP/helm-push.log"
+          # helm prints the digest on stderr, so both streams go through the log.
+          helm push "$CHART_TGZ" "oci://$REGISTRY/charts" "${flags[@]}" 2>&1 | tee "$log"
+          mapfile -t digests < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$log")
+          if [[ "${#digests[@]}" -ne 1 ]]; then
+            echo "::error::helm push did not report exactly one chart digest"
+            exit 1
+          fi
+          {
+            echo "chart=$REGISTRY/charts/$CHART_NAME"
+            echo "chart_digest=${digests[0]}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Sign and verify the chart
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        env:
+          CHART: ${{ steps.push.outputs.chart }}
+          CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
+          KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
+          KEYLESS: ${{ steps.signing-key.outputs.keyless }}
+          COSIGN_PRIVATE_KEY: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PRIVATE_KEY || '' }}
+          COSIGN_PASSWORD: ${{ steps.resolve.outputs.key_mode == 'secret' && secrets.COSIGN_PASSWORD || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          key_dir="$RUNNER_TEMP/cosign"
+          reference="$CHART@$CHART_DIGEST"
+          work="$RUNNER_TEMP/verify"
+          mkdir -p "$work"
+          load_key() {
+            if [[ "$KEY_MODE" != secret ]]; then
+              export "COSIGN_PRIVATE_KEY=$(cat "$key_dir/cosign.key")"
+              export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
+            fi
+          }
+          load_key
+          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
+          if [[ "$KEYLESS" == yes ]]; then
+            unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
+            cosign sign --yes "$reference"
+          fi
+          key_flags=(--key "$key_dir/cosign.pub")
+          identity_flags=(
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            --certificate-identity-regexp '^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@'
+          )
+          cosign verify "${key_flags[@]}" "$reference" > /dev/null
+          cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
+          if [[ "$KEYLESS" == yes ]]; then
+            cosign verify "${identity_flags[@]}" \
+              --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+              --certificate-github-workflow-ref "$GITHUB_REF" \
+              --certificate-github-workflow-trigger "$GITHUB_EVENT_NAME" \
+              --certificate-github-workflow-sha "$GITHUB_SHA" "$reference" > /dev/null
+          fi
+          if cosign verify --key "$key_dir/decoy.pub" "$reference" > /dev/null 2> "$work/chart-negative.log"; then
+            fail "the decoy key verified the chart"
+          fi
+          if ! grep -Eq 'no matching (signatures|attestations)' "$work/chart-negative.log"; then
+            cat "$work/chart-negative.log" >&2
+            fail "the decoy verification failed with an unexpected error"
+          fi
+          echo "Signed and verified $reference."
+
       - name: Write the job summary
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           TARGET: ${{ steps.resolve.outputs.target }}
           DIGEST: ${{ steps.digest.outputs.digest }}
           EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
+          KEY_MODE: ${{ steps.resolve.outputs.key_mode }}
+          KEY_STATE: ${{ steps.signing-key.outputs.key }}
+          KEYLESS_REASON: ${{ steps.signing-key.outputs.keyless_reason }}
+          SIGNATURES: ${{ steps.sign.outputs.signatures }}
+          CHART: ${{ steps.push.outputs.chart }}
+          CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
         run: |
           set -euo pipefail
           {
@@ -377,12 +909,22 @@ jobs:
             echo
             echo "- Target: \`$TARGET\`"
             echo "- Image: \`$IMAGE\`"
-            if [[ "$EXPECT_FAILURE" == true ]]; then
+            echo "- Signing key mode: \`$KEY_MODE\`"
+            if [[ "$KEY_STATE" == missing ]]; then
+              echo "- Result: signing key missing: nothing built or pushed"
+            elif [[ "$EXPECT_FAILURE" == true ]]; then
               echo "- Result: expected linux/arm64 build failure confirmed, nothing pushed"
             else
               echo "- Digest: \`$DIGEST\`"
               echo "- Platforms: linux/amd64, linux/arm64"
               echo "- Attestations: SPDX SBOM and SLSA provenance per platform"
+              echo "- Signatures: \`$SIGNATURES\` (two SBOM and two provenance attestations per method)"
+              if [[ -n "$KEYLESS_REASON" ]]; then
+                echo "- Keyless skipped: $KEYLESS_REASON"
+              fi
+              if [[ -n "$CHART" ]]; then
+                echo "- Chart: \`$CHART@$CHART_DIGEST\`"
+              fi
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -397,6 +939,18 @@ jobs:
             echo
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up the signing material
+        if: always()
+        env:
+          TARGET: ${{ steps.resolve.outputs.target }}
+          CHART: ${{ steps.resolve.outputs.chart }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/cosign"
+          if [[ "$TARGET" == ghcr && -n "$CHART" ]] && command -v helm > /dev/null; then
+            helm registry logout ghcr.io
+          fi
 
       - name: Log out of GHCR
         if: always() && steps.resolve.outputs.target == 'ghcr'

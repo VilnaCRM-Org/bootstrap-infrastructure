@@ -1,4 +1,4 @@
-# Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17.
+# Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20.
 schema_version: 1
 tools:
   helm:
@@ -72,6 +72,13 @@ tools:
     sha256:
       linux-amd64: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
       linux-arm64: 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8
+  cosign:
+    version: 3.1.6
+    released: 2026-11-25
+    adopted: 2026-12-20
+    sha256:
+      linux-amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+      linux-arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 build_images:
   buildkit:
     image: moby/buildkit
