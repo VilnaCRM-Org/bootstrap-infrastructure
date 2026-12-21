@@ -123,7 +123,10 @@ Thresholds (inclusive at the boundary):
 
 Statuses of a source: `listed`, `absent` (no bucket), `error` (the listing
 failed) and `truncated` (the listing hit the page cap). An `error` or
-`truncated` source counts as an alert for the scheduled run.
+`truncated` source counts as an alert for the scheduled run. Evaluation also
+reports `error: source missing` or `error: source duplicated` when the
+inventory does not hold exactly one entry per source, and
+`error: inventory unreadable` when the file cannot be evaluated.
 
 Where it shows:
 

@@ -10,6 +10,8 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
 | Stage | Attempt | Status | Evidence |
 | --- | --- | --- | --- |
 | do-sdlc-plan | 1/5 | PASSED | readiness.md (gate REVISE, then READY) |
+| do-sdlc-implement | 1/5 | PASSED | 692d82e; targeted tests pass, both modules 100% line and branch |
+| do-sdlc-review | 1/5 | PASSED | final gate iteration 2 on d1946f0 |
 
 ## Decisions (owner asleep; recommended choice taken)
 
@@ -33,9 +35,15 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
 | --- | --- | --- |
 | 692d82e | 50707511720 | etcd `error: bad response` (parser too strict); pg `pending (bucket absent)`; `r2-lifecycle-backups-etcd-rehearsal` `same` |
 | 187e976 | 50714223446 | listing works: `rehearsal/` holds 0 objects, `EtcdSnapshotMissing` fires; rehearsal-1 was reinstalled 00:20–00:50 UTC and its first scheduled snapshot is due 06:00 UTC |
+| d1946f0 | 50719932561 | etcd `firing EtcdSnapshotMissing` (0 objects, snapshot not yet due); pg `pending (bucket absent)` via Cloudflare code 10006; `r2-lifecycle-backups-etcd-rehearsal` `same` |
 
 ## Final gate (after CI green)
 
 | Iteration | Head | fr-nfr-reviewer | code-review (high) | Findings fixed |
 | --- | --- | --- | --- | --- |
 | 1 | 4148550 (CI 52/52 green) | FAIL: F1 missing source evaluates green, F2 AC label in docs, F3 block dropped when evaluate fails; nits N1-N3 | FAIL: 2 important (missing source green; any 404 = absent), 4 nits (mentions/autolinks, null last_modified, sha-less inventory aborts preview-check, AC label) | all, in the next commit |
+| 2 | d1946f0 (CI 52/52 green) | PASS, 0 new findings | PASS, 0 findings | docs nit (new error rows) in the logging commit |
+
+AC4 (newest rehearsal snapshot shown) stays pending-live until the first
+scheduled snapshot at 06:00 UTC; a read-only `/pulumi test preview` after it is
+the check.
