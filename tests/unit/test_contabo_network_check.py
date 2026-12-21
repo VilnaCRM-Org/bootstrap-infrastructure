@@ -47,7 +47,7 @@ def test_the_port_list_and_limits_are_fixed() -> None:
     """The probe is small and polite."""
     assert nc.PORTS == (22, 80, 443, 2379, 2380, 6443, 9100, 10249, 10250)
     assert nc.MAX_WORKERS == 8
-    assert nc.DEFAULT_TIMEOUT == 3.0
+    assert nc.DEFAULT_TIMEOUT == pytest.approx(3.0)
 
 
 @pytest.mark.parametrize(
@@ -188,8 +188,8 @@ def test_summary_and_report_shape() -> None:
 
 def test_positive_timeout_parser() -> None:
     """The timeout must be a number above zero."""
-    assert nc._positive("0.5") == 0.5
-    for text in ("0", "-1", "x"):
+    assert nc._positive("0.5") == pytest.approx(0.5)
+    for text in ("0", "-1", "x", "nan", "inf"):
         with pytest.raises(argparse.ArgumentTypeError):
             nc._positive(text)
 
@@ -246,12 +246,8 @@ def test_tcp_connect_uses_a_timeout_and_closes(monkeypatch: pytest.MonkeyPatch) 
     calls: list[Any] = []
 
     class FakeSocket:
-        def __enter__(self) -> FakeSocket:
-            calls.append("enter")
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            calls.append("exit")
+        def close(self) -> None:
+            calls.append("close")
 
     def create(target: tuple[str, int], timeout: float) -> FakeSocket:
         calls.append((target, timeout))
@@ -259,4 +255,4 @@ def test_tcp_connect_uses_a_timeout_and_closes(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(socket, "create_connection", create)
     nc.tcp_connect(A1, 22, 3.0)
-    assert calls == [((A1, 22), 3.0), "enter", "exit"]
+    assert calls == [((A1, 22), 3.0), "close"]

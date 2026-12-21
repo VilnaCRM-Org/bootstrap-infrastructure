@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import math
 import socket
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -54,8 +55,7 @@ class InputError(ValueError):
 
 def tcp_connect(address: str, port: int, timeout: float) -> None:
     """Open and close one TCP connection; raise ``OSError`` when it fails."""
-    with socket.create_connection((address, port), timeout=timeout):
-        pass
+    socket.create_connection((address, port), timeout=timeout).close()
 
 
 def parse_address(text: str) -> str:
@@ -145,8 +145,10 @@ def _positive(text: str) -> float:
         value = float(text)
     except ValueError as error:
         raise argparse.ArgumentTypeError(f"{text!r} is not a number") from error
-    if not value > 0:
-        raise argparse.ArgumentTypeError("the timeout must be greater than zero")
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(
+            "the timeout must be a finite number above zero"
+        )
     return value
 
 
