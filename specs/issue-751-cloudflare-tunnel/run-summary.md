@@ -61,6 +61,7 @@ the same briefs.
 | C1 (combined #751 + #691 gate, loop 1/5) | FAIL: F1 Access owner step 3 committed state `zoneIds` without clusters `zeroTrust.zoneId`, which fails `test_committed_zone_ids_match_the_clusters_zone`; F2 token scope docs lacked Zone Settings/WAF Write; F3 first preview 'creates' vs 'updates in place' | FAIL: same docs contradiction (2250 tests pass, no code bug) | d9fd4e8 |
 | C2 (loop 2/5) | FAIL: same r2-buckets.md rows/R3, 751 D5 note, and this log's 'everywhere' claim | FAIL: docs/r2-buckets.md token rows and R3 still listed DNS Write as the only zone grant; Pulumi.state.yaml comment and 751 architecture note likewise (67 tests pass) | b8e5d7f |
 | C3 (loop 3/5) | FAIL: #691 spec owner step 1 'merge #808, then this PR' and D8 retarget note (fixed in c7ee63e) | FAIL at 8f4a6ca on the same line; PASS at c7ee63e (575 tests) | 8f4a6ca / c7ee63e |
+| C4 (loop 4/5) | PASS (static; both stories' ACs traced, no contradictions) | PASS carried from C3 at c7ee63e (diff since: this log only) | 4ea2fab |
 
 Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
 Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
@@ -97,3 +98,6 @@ comment and the 751 D5 note, fixed in the next commit); the first
 state-backend preview shows creates, and only already-existing tokens update
 in place. The combined head opened a new gate (C1, C2, ...), as the owner's
 coordinator asked for one gate over the combined diff.
+
+C4 is the final combined gate. The next commit changes only this log; CI
+must be green on it.
