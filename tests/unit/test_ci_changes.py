@@ -296,16 +296,6 @@ OPTIONAL_DEFERRED = {
     "platform-ci.yml": "cluster",
     "k8s-edge-spike.yml": "k8s_edge_spike",
 }
-FAST_REQUIRED_WORKFLOWS = (
-    "pulumi-unit.yml",
-    "pulumi-structural.yml",
-    "pulumi-policy.yml",
-    "python-quality.yml",
-    "security-scans.yml",
-    "codeql.yml",
-    "bats-tests.yml",
-    "well-architected-evidence.yml",
-)
 
 
 def _workflow(name):
@@ -321,7 +311,8 @@ def test_required_heavy_checks_fail_on_drafts_and_run_when_ready():
     for name, (key, check) in REQUIRED_DEFERRED.items():
         workflow = _workflow(name)
         assert _pr_types(workflow) == PR_TYPES, name
-        assert workflow["jobs"]["changes"]["if"] == "${{ " + DRAFT_GUARD + " }}"
+        changes_if = workflow["jobs"]["changes"]["if"]
+        assert changes_if == "${{ " + DRAFT_GUARD + " }}", name
         job = workflow["jobs"][key]
         assert job["name"] == check
         # No draft guard on the job: a skipped job would report as passing.
@@ -343,8 +334,20 @@ def test_informational_heavy_jobs_skip_on_drafts():
     assert DRAFT_GUARD not in platform["static"]["if"]
 
 
-def test_fast_required_checks_still_run_on_every_draft_push():
-    for name in FAST_REQUIRED_WORKFLOWS:
+def _per_push_pr_workflows():
+    deferred = set(REQUIRED_DEFERRED) | set(OPTIONAL_DEFERRED)
+    for path in WORKFLOWS:
+        workflow = yaml.safe_load(path.read_text())
+        triggers = workflow.get("on", workflow.get(True))
+        if isinstance(triggers, dict) and "pull_request" in triggers:
+            if path.name not in deferred:
+                yield path.name
+
+
+def test_fast_checks_still_run_on_every_draft_push():
+    names = list(_per_push_pr_workflows())
+    assert {"pulumi-unit.yml", "python-quality.yml", "security-scans.yml"} <= set(names)
+    for name in names:
         text = (WORKFLOWS[0].parent / name).read_text()
         assert "pull_request.draft" not in text, name
         assert "ready_for_review" not in text, name

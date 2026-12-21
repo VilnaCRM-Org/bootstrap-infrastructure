@@ -20,12 +20,22 @@
 
 ## Local validation
 
-- Workflow contract tests (10 files): 579 passed.
+- Workflow contract tests, worktree root, exit 0: `UV_PROJECT_ENVIRONMENT=$HOME/.venvs/bootstrap-infrastructure uv run pytest -q -p no:cacheprovider --no-cov tests/unit/test_ci_changes.py tests/unit/test_platform_workflow_contracts.py tests/pulumi/test_edge_spike_workflow.py tests/pulumi/test_delivery_contracts.py tests/pulumi/test_project_structure.py tests/pulumi/test_ci_guardrails.py tests/pulumi/test_quality_contracts.py tests/unit/test_service_publish_workflow_contracts.py tests/unit/test_workflow_dispatch_inventory.py tests/unit/test_protection_metadata_regressions.py`: 579 passed.
 - Full suites on the final tree: `tests/unit` 9,790 passed, 3 skipped; `tests/pulumi` 271 passed (single worker).
 - `actionlint` and `yamllint -s` on the five workflows: clean.
 - `ruff check` and `ruff format --check` on the edited tests: clean.
+
+## Live draft evidence (PR #822, head 97bd98c, event `opened`, draft)
+
+- Mutation run 50856705462: `Detect changes` skipped, `Mutation` failure in 3 s at the stub.
+- Integration run 50856705314: `Integration` failure in 2 s at the stub.
+- Local Battery run 50856707769: `Local Battery` failure in 3 s at the stub.
+- Edge Spike run 50856705313 and Platform CI run 50856705143: the deferred jobs were skipped.
+- Immediately after `gh pr ready 822`, the three checks still showed failure,
+  and the merge state was BLOCKED until the ready run reported.
 
 ## Review gate log
 
 | Loop | Head | fr-nfr-reviewer | code review (high) | Notes |
 |---|---|---|---|---|
+| 1 | 97bd98c | FAIL (5: D8 cited a removed consumer; queue time not quantified; 2-day sample labelled as 7 days; FR3 not traced; tree changed mid-review) | 5 nits (misleading platform-ci comment; `always()` upload after the stub; fast-check list incomplete; assert lacks name; platform re-run cost not counted) | All fixed in the next head: decisions D8/D11, queue estimate, sample labels; workflow comment, upload guard, derived fast-check list |

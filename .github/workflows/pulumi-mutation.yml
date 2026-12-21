@@ -78,7 +78,7 @@ jobs:
         run: make test-mutation
 
       - name: Upload semantic security mutation evidence
-        if: always()
+        if: ${{ always() && !github.event.pull_request.draft }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: semantic-security-mutation
