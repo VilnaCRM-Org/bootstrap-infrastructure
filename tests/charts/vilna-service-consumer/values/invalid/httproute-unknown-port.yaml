@@ -1,0 +1,15 @@
+# expect-error: vilna-service: httpRoute.rules[0].port "web" must name a TCP entry of ports
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: web

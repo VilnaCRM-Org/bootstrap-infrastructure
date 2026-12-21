@@ -246,7 +246,7 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
         for s in steps(job)
         if s.get("uses", "").startswith("actions/upload-artifact@")
     ]
-    upload, evidence = uploads
+    upload, evidence, smoke = uploads
     assert upload["if"] == "failure()"
     assert upload["with"]["path"] == ".artifacts/platform-tree/"
     assert upload["with"]["retention-days"] == 7
@@ -255,6 +255,11 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     assert evidence["with"]["path"] == ".artifacts/platform-tree/**/netpol.txt"
     assert evidence["with"]["name"] == "platform-tenancy-netpol-${{ matrix.cluster }}"
     assert evidence["with"]["retention-days"] == 7
+    assert smoke["if"] == "always()"
+    assert smoke["uses"] == upload["uses"]
+    assert smoke["with"]["path"] == ".artifacts/platform-tree/**/chart-smoke.txt"
+    assert smoke["with"]["name"] == "platform-chart-smoke-${{ matrix.cluster }}"
+    assert smoke["with"]["retention-days"] == 7
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
@@ -287,13 +292,17 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "uv run python ./scripts/platform_tree.py check" in block
     assert "uv run pytest -q -rs $(PLATFORM_TREE_TESTS)" in block
     assert "scripts/platform_tenancy.py" in block
-    include = "--include='scripts/platform_tree.py,scripts/platform_tenancy.py'"
+    include = (
+        "--include='scripts/platform_tree.py,scripts/platform_tenancy.py,"
+        "scripts/platform_chart_smoke.py'"
+    )
     assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3
     text = MAKEFILE.read_text(encoding="utf-8")
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
     assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_chart_smoke.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:

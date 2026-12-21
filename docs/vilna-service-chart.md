@@ -4,9 +4,12 @@
 that every VilnaCRM service needs, so each service chart stays thin. A service
 chart only supplies values and one include line. The library renders these
 objects, in this order: ServiceAccount, ConfigMap (only when `config` is not
-empty), Service, Argo Rollouts `Rollout`, HorizontalPodAutoscaler (only when
-`autoscaling.enabled`) and PodDisruptionBudget. Later stories add more
-components.
+empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
+Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
+and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
+`runtime-config` init container. Later stories add more components. The chart
+version is 0.3.0: 0.2.0 added `priorityClassName` (S38.5), and 0.3.0 adds
+`runtimeConfig` and `httpRoute` (S7.8).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -26,9 +29,11 @@ This gives three guarantees:
   everywhere else.
 
 The root and every object key below it use `additionalProperties: false`,
-including each probe, `lifecycle.preStop`, `canary`, `resources` and each
-`canary.steps` item. The maps `commonLabels`, `serviceAccount.annotations` and
-`config` constrain their keys and values instead, and `global` is free-form. A
+including each probe, `lifecycle.preStop`, `canary`, `resources`, each
+`canary.steps` item, `runtimeConfig`, `httpRoute` and every route rule, match,
+parent reference and header modifier. The maps `commonLabels`,
+`serviceAccount.annotations`, `config` and `runtimeConfig.env` constrain their
+keys and values instead, and `global` is free-form. A
 typo such as `replica` fails and names the key.
 
 ### `priorityClassName`
@@ -45,9 +50,9 @@ namespace rejects every class except `vilna-test`, but the prod quota
 (`deny-platform-priority`) rejects only the platform and `system-*` classes,
 so a prod release that sets `vilna-test` is admitted and runs at the lowest
 priority. Review prod values for it. See
-[platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). The library
-version is `0.2.0` for this addition; a consumer's `dependencies` entry must
-name the same version.
+[platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). This
+field was added in library version `0.2.0`; a consumer's `dependencies` entry
+must name the current library version.
 
 ## Schema contract
 
@@ -91,6 +96,21 @@ name the same version.
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
+| `runtimeConfig` | object | yes | `enabled`, `command`, `env`, `mountPath`, `sizeLimit` and `resources` are required once set (all defaulted). See [Web services](#web-services-runtime-config-and-httproute). |
+| `runtimeConfig.enabled` | boolean | yes | Default `false`. |
+| `runtimeConfig.command` | array of strings | yes | Up to 32 non-empty strings. At least 1 when `enabled` (schema `if`/`then`). Default empty. |
+| `runtimeConfig.env` | object | yes | Up to 50 keys matching `^[A-Z_][A-Z0-9_]{0,127}$`; the key `RUNTIME_CONFIG_TARGET_DIR` is rejected because the chart sets it. String values of at most 4096 characters. Default empty. |
+| `runtimeConfig.mountPath` | string | yes | Absolute path of at most 256 characters, `^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$` (no `/`, no `..`, no trailing `/`), and not `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`, or under one of them: the `emptyDir` would hide those image files. Pick a dedicated empty directory. Default `/srv/runtime-config`. |
+| `runtimeConfig.sizeLimit` | string | yes | Memory quantity. Default `64Mi`. |
+| `runtimeConfig.resources` | object | yes | Same shape as `resources`. Default requests `50m` and `64Mi`, memory limit `128Mi`. |
+| `httpRoute` | object | yes | `enabled`, `parentRefs`, `hostnames` and `rules` are required once set (all defaulted). |
+| `httpRoute.enabled` | boolean | yes | Default `false`. |
+| `httpRoute.parentRefs` | array | yes | Up to 4 items, at least 1 when `enabled`. Each is `{name, namespace, sectionName}`: `name` (required) and `namespace` are DNS-1123 labels; `sectionName` is a DNS-1123 subdomain. The kind is always `Gateway`. |
+| `httpRoute.hostnames` | array | yes | Up to 16 unique items, at least 1 when `enabled`. Lower-case RFC 1123 hostnames with an optional leading `*.`, at most 253 characters, no port, and not an IPv4 literal (Gateway API forbids IP hostnames). |
+| `httpRoute.rules` | array | yes | Up to 16 items, at least 1 when `enabled`. |
+| `httpRoute.rules[].port` | string | yes | A `ports[].name` with protocol TCP. Rule VS10. |
+| `httpRoute.rules[].matches` | array | no | Up to 8 items of `{path: {type, value}}`. `type` is `PathPrefix` or `Exact`; `value` is an absolute path of at most 1024 characters with the probe-path pattern (no `..`, `//`, `?`, `#`, `%` or `:`). Empty means one `PathPrefix /` match. |
+| `httpRoute.rules[].requestHeaders`, `.responseHeaders` | object | no | Header modifier: `set` and `add` are up to 16 `{name, value}` items, `remove` up to 16 names. Names are HTTP tokens, ``^[A-Za-z0-9!#$%&'*+\-.^_`\|~]+$`` (at most 256 characters); values are 1 to 4096 characters with no CR, LF or NUL. Rule VS11. |
 
 CPU quantities match `^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\.[0-9]{1,3})?|0\.[0-9]{1,3})$`.
 Memory quantities match `^[1-9][0-9]{0,5}(Ki|Mi|Gi)$`.
@@ -165,6 +185,7 @@ tests select them by kind, not by position.
 | ConfigMap | Only when `config` is not empty. Each value is quoted. The pod gets `envFrom` the ConfigMap and a `checksum/config` annotation, so a config change rolls the pods. |
 | Service | `ClusterIP`. One port per `ports[]` entry, then the metrics port when `metrics.enabled`. `targetPort` is the port name. |
 | Rollout | `argoproj.io/v1alpha1`, canary strategy. The image is `<repository>@<digest>`; `image.tag` is informational and is not rendered. |
+| HTTPRoute | `gateway.networking.k8s.io/v1`, only when `httpRoute.enabled`. See [Web services](#web-services-runtime-config-and-httproute). |
 | HorizontalPodAutoscaler | `autoscaling/v2`, only when `autoscaling.enabled`. |
 | PodDisruptionBudget | `policy/v1`, always. |
 
@@ -299,6 +320,10 @@ word. The effective container port is `containerPort`, or `port` when
 | VS07 | Each probe `port` names a `ports[]` entry with protocol TCP. Checked in the order startup, readiness, liveness. | `probes.%s.port %q must name a TCP entry of ports` |
 | VS08 | `terminationGracePeriodSeconds` is greater than `lifecycle.preStop.seconds + drainSeconds`. | `terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)` |
 | VS09 | With `autoscaling.enabled`, `maxReplicas` is at least `replicas`. | `autoscaling.maxReplicas (%d) must be at least replicas (%d)` |
+| VS10 | When `httpRoute.enabled`, each `httpRoute.rules[].port` names a `ports[]` entry with protocol TCP. The metrics port cannot be routed. | `httpRoute.rules[%d].port %q must name a TCP entry of ports` |
+| VS11 | When `httpRoute.enabled`, within one `set`, `add` or `remove` list of a rule's `requestHeaders` or `responseHeaders`, each header name is unique, compared without regard to case. | `httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive` |
+| VS12 | With `runtimeConfig.enabled`, `name` is not `runtime-config`, the init container name. | `name "runtime-config" is the init container name; choose another name or disable runtimeConfig` |
+| VS13 | When `httpRoute.enabled`, each `parentRefs` entry is unique by namespace, name and `sectionName`, and a Gateway referenced more than once needs a `sectionName` on every reference. An omitted `namespace` counts as the release namespace, as in Gateway API. The Gateway API CRD enforces a similar rule with CEL, which kubeconform cannot evaluate; CEL compares namespaces only as written, so VS13 is slightly stricter. | `httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique` or `httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -319,7 +344,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.2.0
+    version: 0.3.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -348,6 +373,135 @@ helm template website services/website
 ```
 
 The helper checks the one-line rule for the test consumer (rule LC005).
+
+## Web services: runtime config and HTTPRoute
+
+S7.8 adds two opt-in features for a static web service such as the website.
+Both are off by default; with them off, every existing values file renders the
+same objects as chart 0.1.0.
+
+### Runtime config init container
+
+With `runtimeConfig.enabled: true` the Rollout gets one init container named
+`runtime-config`:
+
+- It runs the main `image` (`<repository>@<digest>`). There is no second image
+  key, so one digest runs everywhere (D1).
+- It runs `runtimeConfig.command`. The chart owns the volume, not the command
+  (D2): it mounts an `emptyDir` named `runtime-config` read-write at
+  `runtimeConfig.mountPath`, limited to `runtimeConfig.sizeLimit`, and sets
+  `RUNTIME_CONFIG_TARGET_DIR` to that path. The main container mounts the same
+  volume read-only at the same path. Both keep `/tmp`.
+- Its env is `RUNTIME_CONFIG_TARGET_DIR` first, then `runtimeConfig.env` sorted
+  by key. Kubernetes expands `$(NAME)` references in these values (and in
+  `command`) against earlier entries, and `$$` becomes `$`; write `$$(` for a
+  literal `$(`. These values reach only the init container (D3). `config` still
+  reaches both containers through `envFrom` and rolls the pods through its
+  checksum annotation.
+- It has its own `runtimeConfig.resources` and the same security context as the
+  main container: `readOnlyRootFilesystem: true`, non-root, no privilege
+  escalation, all capabilities dropped. It writes only to the `emptyDir` and
+  `/tmp`.
+
+### HTTPRoute
+
+With `httpRoute.enabled: true` the chart renders one Gateway API `HTTPRoute`
+named like the service:
+
+- `parentRefs` always carry `group: gateway.networking.k8s.io` and
+  `kind: Gateway`; `namespace` and `sectionName` render only when set.
+- Each rule backs onto this chart's Service only (D4). `port` names a
+  `ports[]` entry, and the backendRef carries that entry's Service port number
+  (`port`, not `containerPort`). VS10 rejects any other name. LC011 then proves
+  that every backendRef of each rendered fixture resolves to a Service and port
+  in the same render.
+- A rule without `matches` gets one `PathPrefix /` match.
+- Filters are typed (D5): `requestHeaders` renders a `RequestHeaderModifier`
+  and then `responseHeaders` a `ResponseHeaderModifier`, each only when it has
+  a `set`, `add` or `remove` entry; empty lists are omitted. Redirects and URL
+  rewrites stay with the static web server and are out of scope.
+- The Rollout canary stays replica-weighted (D6). The route targets the one
+  Service, and the Argo Rollouts Gateway API traffic-router plugin is not
+  wired; a later story adds it.
+
+### Website example
+
+The fixture `tests/charts/vilna-service-consumer/values/valid/web.yaml` is the
+website profile:
+
+```yaml
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 8080
+      containerPort: 8080
+  metrics:
+    enabled: false
+    name: metrics
+    port: 9090
+  probes:
+    startup: {path: /, port: http, periodSeconds: 5, timeoutSeconds: 2, failureThreshold: 30}
+    readiness: {path: /index.html, port: http, periodSeconds: 5, timeoutSeconds: 2, failureThreshold: 3}
+    liveness: {path: /, port: http, periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3}
+  runtimeConfig:
+    enabled: true
+    command: [node, scripts/render-runtime-config.mjs, out, "$(RUNTIME_CONFIG_TARGET_DIR)"]
+    env:
+      RUNTIME_GRAPHQL_API_URL: https://api.vilnacrmtest.com/graphql
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+        sectionName: http
+    hostnames:
+      - vilnacrmtest.com
+      - www.vilnacrmtest.com
+    rules:
+      - port: http
+        responseHeaders:
+          set:
+            - name: X-Robots-Tag
+              value: noindex, nofollow
+```
+
+The route attaches to the plain-HTTP `http` listener of the `edge` Gateway.
+The Cloudflare tunnel ends TLS at Cloudflare and sends plain HTTP to the edge
+Service `traefik.edge.svc.cluster.local:80`. The tunnel passes the original
+`Host` header, so the `hostnames` above still match.
+
+The test profile filter (OQ-1) is the `X-Robots-Tag: noindex, nofollow`
+response header. The helm-unittest case `sets the X-Robots-Tag response header;
+fails when the chart cannot express it` in `tests/httproute_test.yaml` asserts
+the exact `ResponseHeaderModifier` filter, so a chart that cannot express it
+fails LC009. The web fixture also proves per-probe path overrides (FR-4).
+
+OQ-1 of the website epic is answered: the library chart expresses the
+test-only response header and the per-probe paths, and the runtime config is
+written by an init container from the same image into an `emptyDir`.
+
+The cluster smoke (D8) runs in the Platform CI disposable-cluster e2e
+(`make test-platform-cluster`, k3d and kind) after the tenancy phase, through
+`scripts/platform_chart_smoke.py`:
+
+- It renders the consumer with `values/valid/web.yaml` and server-dry-runs
+  the HTTPRoute against the vendored CRD, so the API server's OpenAPI and CEL
+  rules admit it. A copy with two identical parentRefs must be rejected.
+- It runs the rendered pod template as a Pod in a Pod Security `restricted`
+  namespace, with only images and commands swapped for the pinned probe
+  image. The init container writes into the `emptyDir`, the main container
+  reads the file, and writes to the read-only mount and to `/` fail with
+  EROFS.
+- Evidence: `.artifacts/platform-tree/<run>/chart-smoke.txt`, uploaded as
+  `platform-chart-smoke-<cluster>`.
+
+Routing through a real Gateway (the `X-Robots-Tag` header on a response) is
+proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
+`platform/` has no Gateway yet.
 
 ## Add a component
 
@@ -386,7 +540,7 @@ case that asserts the exact error text.
   entry in `CRD_SOURCES`.
 - S37.x: `trafficRouting` and `setCanaryScale` are not in the schema. Add them
   with the traffic-router story. Until then `setWeight` is approximated by pod
-  counts.
+  counts, also when an `HTTPRoute` is rendered (D6).
 - With `serviceAccount.create: false` the pod uses the namespace `default`
   ServiceAccount, with the token still unmounted
   (`automountServiceAccountToken: false`).
@@ -451,21 +605,31 @@ without network or binaries.
 
 `platform/versions.yaml` pins `helm` 3.22.1, `kubeconform` 0.8.0 and
 `helm-unittest` 1.3.0. The same file holds the Kubernetes version and the
-schema location that kubeconform uses. The Argo Rollouts CRD is vendored, not
-pinned there; see [CRD schema step](#crd-schema-step). See
+schema location that kubeconform uses. The Argo Rollouts and Gateway API
+`HTTPRoute` CRDs are vendored, not pinned there; see [CRD schema step](#crd-schema-step). See
 [platform-versions.md](platform-versions.md) for how pins are refreshed. When a
 pin bump changes Helm's error text, update the `# expect-error:` header of the
 affected fixture in the same pull request.
 
 ### CRD schema step
 
-kubeconform has no schema for the Argo Rollouts `Rollout` kind, so LC007 builds
-one from a vendored CRD. The CRD file is
-`tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml`. The constant
-`CRD_SOURCES` in `scripts/platform_library_chart.py` records its path and
-sha256. `CRD_UPSTREAM_URL`, `CRD_UPSTREAM_TAG` and `CRD_UPSTREAM_COMMIT` record
-where the file came from (tag `v1.10.2`, a 40-hex commit); they are provenance
-only and nothing fetches the URL. The parsing code lives in
+kubeconform has no schema for the Argo Rollouts `Rollout` or the Gateway API
+`HTTPRoute` kind, so LC007 builds them from vendored CRDs. The constant
+`CRD_SOURCES` in `scripts/platform_library_chart.py` records the path and
+sha256 of each file:
+
+- `tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml`.
+  `CRD_UPSTREAM_URL`, `CRD_UPSTREAM_TAG` and `CRD_UPSTREAM_COMMIT` record where
+  it came from (tag `v1.10.2`, a 40-hex commit).
+- `tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml`, the
+  `HTTPRoute` document of the Gateway API v1.7.0 standard-channel bundle,
+  verbatim, with versions `v1` and `v1beta1`. `GATEWAY_API_BUNDLE_URL`,
+  `GATEWAY_API_BUNDLE_SHA256`, `GATEWAY_API_BUNDLE_DOCUMENT`, `GATEWAY_API_TAG`
+  and `GATEWAY_API_CHANNEL` record the bundle. The bundle URL and sha256 equal
+  the `gateway_api` pin of `tests/k3d/edge-spike/versions.json`; a unit test
+  keeps them equal.
+
+The provenance constants are records only; nothing fetches the URLs. The parsing code lives in
 `scripts/platform_library_chart_crd.py`.
 
 Before kubeconform runs, the helper:
@@ -500,7 +664,11 @@ To refresh the CRD:
 
 When the Argo Rollouts add-on is pinned in `platform/versions.yaml`, the add-on
 version and the vendored CRD version must be the same. Change both in one pull
-request. S7.4 adds the AnalysisTemplate CRD as a second `CRD_SOURCES` entry.
+request. S7.4 adds the AnalysisTemplate CRD as another `CRD_SOURCES` entry. To
+refresh the `HTTPRoute` CRD, extract the `HTTPRoute` document verbatim from the
+new standard-install bundle into `tests/charts/vendor/gateway-api-<version>/`,
+and update `CRD_SOURCES`, the `GATEWAY_API_*` constants and the edge-spike pin
+together.
 
 ### Outputs
 
@@ -523,7 +691,7 @@ on pushes to `main`. It uploads `report.json` as an artifact.
 Each finding prints one line: `LC0nn <file>: <message>`. The helper keeps going
 after a finding, except when a tool fails. A tool, usage or file-system error
 stops the run and prints `error: LC0nn <path>: <message>`, naming the active
-check and its source path (for LC007, the real `render/` directory under
+check and its source path (for LC007 and LC011, the real `render/` directory under
 `--output-dir`). It exits 3, or 2 for a usage error.
 
 | Rule | Check |
@@ -535,6 +703,7 @@ check and its source path (for LC007, the real `render/` directory under
 | LC005 | The consumer `templates/` holds only `all.yaml`, with the one include line. |
 | LC006 | `helm template` succeeds for each `values/valid/*.yaml`. Any other file in `values/valid/`, such as `*.yml`, is a finding. |
 | LC007 | `kubeconform -strict -summary` passes on every render that LC006 wrote in this run (a missing render is a finding), with the pinned Kubernetes version and schemas plus the converted CRD schemas (see [CRD schema step](#crd-schema-step)). The finding names the failing render file when kubeconform reports exactly one, otherwise the render directory. |
+| LC011 | Runs after LC007. In every render that LC006 wrote, each `HTTPRoute` backendRef to a core Service (`kind` `Service` or absent, `group` `""` or absent) must match a `v1` Service of the same name and namespace (the route's namespace when unset) in the same render with that port number. Otherwise: `HTTPRoute <name> backendRef <service>:<port> has no matching Service port`. A render that is not YAML is a finding. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest` passes on the staged consumer. |
 | LC010 | The alias guard works: the staged `tests/charts/vilna-service-aliased-consumer` (its dependency has `alias: web`) fails `helm template` with `must not use an alias` for each `values/invalid/*.yaml`, even when those values also carry invalid top-level `vilna-service:` values. |

@@ -1,0 +1,56 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 8080
+      containerPort: 8080
+  metrics:
+    enabled: false
+    name: metrics
+    port: 9090
+  probes:
+    startup:
+      path: /
+      port: http
+      periodSeconds: 5
+      timeoutSeconds: 2
+      failureThreshold: 30
+    readiness:
+      path: /index.html
+      port: http
+      periodSeconds: 5
+      timeoutSeconds: 2
+      failureThreshold: 3
+    liveness:
+      path: /
+      port: http
+      periodSeconds: 10
+      timeoutSeconds: 2
+      failureThreshold: 3
+  runtimeConfig:
+    enabled: true
+    command:
+      - node
+      - scripts/render-runtime-config.mjs
+      - out
+      - $(RUNTIME_CONFIG_TARGET_DIR)
+    env:
+      RUNTIME_GRAPHQL_API_URL: https://api.vilnacrmtest.com/graphql
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+        sectionName: http
+    hostnames:
+      - vilnacrmtest.com
+      - www.vilnacrmtest.com
+    rules:
+      - port: http
+        responseHeaders:
+          set:
+            - name: X-Robots-Tag
+              value: noindex, nofollow

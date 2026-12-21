@@ -17,8 +17,61 @@ successThreshold: {{ int .p.successThreshold }}
 {{- end }}
 {{- end -}}
 
+{{/*
+Container security context shared by the main and the runtime-config init
+container.
+*/}}
+{{- define "vilna-service.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+runAsNonRoot: true
+capabilities:
+  drop:
+    - ALL
+{{- end -}}
+
+{{/*
+The runtime-config init container (D1, D2, D3): the main image and digest, the
+chart-owned RUNTIME_CONFIG_TARGET_DIR first, then runtimeConfig.env by key.
+It writes into the runtime-config emptyDir; the root filesystem stays
+read-only.
+*/}}
+{{- define "vilna-service.runtimeConfigContainer" -}}
+{{- $v := .v -}}
+{{- $rc := $v.runtimeConfig -}}
+- name: runtime-config
+  image: {{ printf "%s@%s" $v.image.repository $v.image.digest | quote }}
+  imagePullPolicy: IfNotPresent
+  command:
+    {{- range $arg := $rc.command }}
+    - {{ $arg | quote }}
+    {{- end }}
+  env:
+    - name: RUNTIME_CONFIG_TARGET_DIR
+      value: {{ $rc.mountPath | quote }}
+    {{- range $key, $value := $rc.env }}
+    - name: {{ $key | quote }}
+      value: {{ $value | quote }}
+    {{- end }}
+  {{- if $v.config }}
+  envFrom:
+    - configMapRef:
+        name: {{ include "vilna-service.name" . | quote }}
+  {{- end }}
+  resources:
+    {{- toYaml $rc.resources | nindent 4 }}
+  securityContext:
+    {{- include "vilna-service.containerSecurityContext" . | nindent 4 }}
+  volumeMounts:
+    - name: runtime-config
+      mountPath: {{ $rc.mountPath | quote }}
+    - name: tmp
+      mountPath: /tmp
+{{- end -}}
+
 {{- define "vilna-service.rollout" -}}
 {{- $v := .v -}}
+{{- $rc := $v.runtimeConfig -}}
 {{- $sa := $v.serviceAccount | default dict -}}
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
@@ -78,6 +131,10 @@ spec:
               {{- include "vilna-service.selectorLabels" . | nindent 14 }}
           matchLabelKeys:
             - rollouts-pod-template-hash
+      {{- if $rc.enabled }}
+      initContainers:
+        {{- include "vilna-service.runtimeConfigContainer" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: {{ include "vilna-service.name" . | quote }}
           image: {{ printf "%s@%s" $v.image.repository $v.image.digest | quote }}
@@ -117,17 +174,22 @@ spec:
           resources:
             {{- toYaml $v.resources | nindent 12 }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            runAsNonRoot: true
-            capabilities:
-              drop:
-                - ALL
+            {{- include "vilna-service.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if $rc.enabled }}
+            - name: runtime-config
+              mountPath: {{ $rc.mountPath | quote }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
+        {{- if $rc.enabled }}
+        - name: runtime-config
+          emptyDir:
+            sizeLimit: {{ $rc.sizeLimit | quote }}
+        {{- end }}
 {{- end -}}

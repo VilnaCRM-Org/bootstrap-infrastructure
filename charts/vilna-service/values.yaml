@@ -61,6 +61,27 @@ resources:
   limits:
     memory: 256Mi
 config: {}
+# Web services only. An init container runs the main image once per pod and
+# writes runtime files into an emptyDir that the main container mounts
+# read-only at the same path.
+runtimeConfig:
+  enabled: false
+  command: []
+  env: {}
+  mountPath: /srv/runtime-config
+  sizeLimit: 64Mi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+# Gateway API HTTPRoute to this chart's Service.
+httpRoute:
+  enabled: false
+  parentRefs: []
+  hostnames: []
+  rules: []
 # priorityClassName is absent by default (the pod gets priority 0). A service sets
 # one of vilna-prod, vilna-batch or vilna-test (S38.5); a test namespace admits
 # only vilna-test pods, so a test deploy that omits it is rejected.

@@ -1,4 +1,4 @@
-"""Library chart helper tests: LC001-LC010, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC011, exit codes and isolation (T10-T13, T16)."""
 
 from __future__ import annotations
 
@@ -209,7 +209,9 @@ def test_success_runs_every_check_and_writes_report(
     data = report_of(out)
     assert data["findings"] == [] and data["error"] is None and data["exit_code"] == 0
     assert [item["check"] for item in data["checks"]] == [
-        f"LC{n:03d}" for n in range(1, 11)
+        *(f"LC{n:03d}" for n in range(1, 8)),
+        "LC011",
+        *(f"LC{n:03d}" for n in range(8, 11)),
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
     assert len(installs) == 1
@@ -794,7 +796,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 10
+    assert len(report_of(out)["checks"]) == 11
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -1031,8 +1033,7 @@ def test_t19_conversion_of_the_real_crd_closes_objects_and_keeps_the_root_open()
     None
 ):
     """T19 (unit part): uses the real CRD_SOURCES, no repo copy."""
-    (rel, pin), *others = plc.CRD_SOURCES
-    assert others == []
+    (rel, pin), *_others = plc.CRD_SOURCES
     found = crd._crd_schemas(crd._read_crd(ROOT / rel, rel, pin), rel)
     assert [name for name, _ in found] == ["argoproj.io/rollout_v1alpha1.json"]
     schema = found[0][1]
@@ -1347,10 +1348,163 @@ def test_t21_the_crd_upstream_provenance_pins_a_commit_and_agrees_with_the_path(
         "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
         f"{plc.CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
     )
-    (rel, _pin), *others = plc.CRD_SOURCES
-    assert not others
+    (rel, _pin), *_others = plc.CRD_SOURCES
     assert f"argo-rollouts-{plc.CRD_UPSTREAM_TAG}/" in rel
     assert Path(rel).name == Path(plc.CRD_UPSTREAM_URL).name
+
+
+def test_t21_the_crd_sources_are_the_rollout_and_the_httproute() -> None:
+    """NFR-3: both CRDs are pinned; uses the real CRD_SOURCES."""
+    assert [Path(rel).name for rel, _ in plc.CRD_SOURCES] == [
+        "rollout-crd.yaml",
+        "httproute-crd.yaml",
+    ]
+    assert dict(plc.CRD_SOURCES)[
+        "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml"
+    ] == ("182df77ee164806b699437708e6b508c511c670adaabf117042b2f9a16d6a3e7")
+
+
+def test_t19_conversion_of_the_real_httproute_crd_closes_objects() -> None:
+    """NFR-3: the vendored HTTPRoute CRD converts to strict v1 and v1beta1."""
+    rel, pin = plc.CRD_SOURCES[1]
+    found = crd._crd_schemas(crd._read_crd(ROOT / rel, rel, pin), rel)
+    assert [name for name, _ in found] == [
+        "gateway.networking.k8s.io/httproute_v1.json",
+        "gateway.networking.k8s.io/httproute_v1beta1.json",
+    ]
+    schema = found[0][1]
+    assert "additionalProperties" not in schema
+    spec = schema["properties"]["spec"]
+    rules = spec["properties"]["rules"]["items"]
+    backend = rules["properties"]["backendRefs"]["items"]
+    for closed in (spec, rules, backend):
+        assert closed["additionalProperties"] is False
+
+
+def test_t21_the_httproute_crd_provenance_agrees_with_the_bundle_and_the_file() -> None:
+    """NFR-3: recorded provenance only; nothing fetches the URL."""
+    assert plc.GATEWAY_API_BUNDLE_URL == (
+        "https://github.com/kubernetes-sigs/gateway-api/releases/download/"
+        f"{plc.GATEWAY_API_TAG}/standard-install.yaml"
+    )
+    spike = json.loads(
+        (ROOT / "tests/k3d/edge-spike/versions.json").read_text(encoding="utf-8")
+    )["gateway_api"]
+    assert spike["version"] == plc.GATEWAY_API_TAG
+    assert spike["channel"] == plc.GATEWAY_API_CHANNEL
+    assert spike["url"] == plc.GATEWAY_API_BUNDLE_URL
+    assert spike["sha256"] == plc.GATEWAY_API_BUNDLE_SHA256
+    rel, _pin = plc.CRD_SOURCES[1]
+    assert f"gateway-api-{plc.GATEWAY_API_TAG}/" in rel
+    raw = (ROOT / rel).read_text(encoding="utf-8")
+    assert f"# {plc.GATEWAY_API_BUNDLE_DOCUMENT}\n" in raw.split("apiVersion:", 1)[0]
+    annotations = yaml.safe_load(raw)["metadata"]["annotations"]
+    assert annotations["gateway.networking.k8s.io/bundle-version"] == (
+        plc.GATEWAY_API_TAG
+    )
+    assert annotations["gateway.networking.k8s.io/channel"] == plc.GATEWAY_API_CHANNEL
+
+
+SERVICE_RENDER = """\
+apiVersion: v1
+kind: Service
+metadata:
+  name: website
+  namespace: default
+spec:
+  ports:
+    - name: http
+      port: 8080
+    - name: broken
+"""
+
+
+def route_render(*refs: dict[str, Any], namespace: str = "default") -> str:
+    """A render with the Service above and one HTTPRoute with these backends."""
+    route = {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "HTTPRoute",
+        "metadata": {"name": "website", "namespace": namespace},
+        "spec": {"rules": [{"backendRefs": list(refs)}, {"matches": []}, "bad"]},
+    }
+    return SERVICE_RENDER + "---\n" + yaml.safe_dump(route) + "---\nnull\n"
+
+
+def render_minimal_as(stdout: str) -> FakeRunner:
+    runner = FakeRunner()
+    runner.when(
+        lambda argv: (
+            helm("template")(argv) and argv[-1].endswith("/valid/minimal.yaml")
+        ),
+        result(0, stdout=stdout),
+    )
+    return runner
+
+
+def test_lc011_backend_refs_that_resolve_pass(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    render = route_render(
+        {"group": "", "kind": "Service", "name": "website", "port": 8080},
+        {"name": "website", "port": 8080},
+        {"name": "website", "namespace": "default", "port": 8080},
+    )
+    code, out = run(repo, render_minimal_as(render))
+    assert code == 0
+    assert {"check": "LC011", "findings": 0} in report_of(out)["checks"]
+
+
+@pytest.mark.parametrize(
+    ("ref", "shown"),
+    [
+        ({"kind": "Service", "name": "api", "port": 8080}, "api:8080"),
+        ({"kind": "Service", "name": "website", "port": 9090}, "website:9090"),
+        ({"name": "website", "namespace": "other", "port": 8080}, "website:8080"),
+        ({"name": "website"}, "website:None"),
+        ({"name": "website", "port": "8080"}, "website:8080"),
+        ({"name": "website", "port": True}, "website:True"),
+    ],
+)
+def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], ref: dict[str, Any], shown: str
+) -> None:
+    """FR-2/AC2: a missing Service, port, namespace or numeric port fails."""
+    code, out = run(repo, render_minimal_as(route_render(ref)))
+    assert code == 1 and only_rules(out) == ["LC011"]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == str(out.resolve() / "render" / "minimal.yaml")
+    assert finding["message"] == (
+        f"HTTPRoute website backendRef {shown} has no matching Service port"
+    )
+
+
+def test_lc011_ignores_backends_that_are_not_core_services(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    render = route_render(
+        {"group": "example.com", "kind": "Backend", "name": "x", "port": 1},
+        {"group": "example.com", "kind": "Service", "name": "x", "port": 1},
+        {"kind": "ServiceImport", "name": "x", "port": 1},
+    )
+    code, out = run(repo, render_minimal_as(render))
+    assert code == 0 and only_rules(out) == []
+
+
+def test_lc011_route_in_another_namespace_needs_its_own_service(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    render = route_render({"name": "website", "port": 8080}, namespace="edge")
+    code, out = run(repo, render_minimal_as(render))
+    assert code == 1 and only_rules(out) == ["LC011"]
+
+
+def test_lc011_a_render_that_is_not_yaml_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    code, out = run(repo, render_minimal_as("kind: [unclosed\n"))
+    assert code == 1 and "LC011" in only_rules(out)
+    finding = next(f for f in report_of(out)["findings"] if f["rule"] == "LC011")
+    assert finding["message"].startswith("render is not valid YAML: ")
 
 
 # ----------------------------------------------------- priorityClassName (S38.5)
@@ -1386,7 +1540,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.2.0"
+    assert version == "0.3.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")

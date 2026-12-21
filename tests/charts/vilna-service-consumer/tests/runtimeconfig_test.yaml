@@ -1,0 +1,371 @@
+suite: runtime-config init container (S7.8)
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders no init container and no runtime-config volume by default (NFR-1)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+  - it: runs the init container from the main image and digest (AC1, D1)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.initContainers
+          count: 1
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: runtime-config
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: ghcr.io/vilnacrm-org/website@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - equal:
+          path: spec.template.spec.initContainers[0].imagePullPolicy
+          value: IfNotPresent
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value:
+            - node
+            - scripts/render-runtime-config.mjs
+            - out
+            - $(RUNTIME_CONFIG_TARGET_DIR)
+  - it: writes into the emptyDir while every root filesystem stays read-only (AC1)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: runtime-config
+              mountPath: /srv/runtime-config
+            - name: tmp
+              mountPath: /tmp
+      - notExists:
+          path: spec.template.spec.initContainers[0].volumeMounts[0].readOnly
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: runtime-config
+              mountPath: /srv/runtime-config
+              readOnly: true
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: runtime-config
+              emptyDir:
+                sizeLimit: 64Mi
+  - it: sets RUNTIME_CONFIG_TARGET_DIR first, then the env map by key (D2, D3)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /srv/web-config
+      vilna-service.runtimeConfig.env:
+        ZED: last
+        ALPHA: first
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: RUNTIME_CONFIG_TARGET_DIR
+              value: /srv/web-config
+            - name: ALPHA
+              value: first
+            - name: RUNTIME_GRAPHQL_API_URL
+              value: https://api.vilnacrmtest.com/graphql
+            - name: ZED
+              value: last
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1].mountPath
+          value: /srv/web-config
+      - notExists:
+          path: spec.template.spec.containers[0].env
+  - it: applies the init container resources and the size limit (AC1)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.sizeLimit: 16Mi
+      vilna-service.runtimeConfig.resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          memory: 48Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].resources
+          value:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 48Mi
+      - equal:
+          path: spec.template.spec.volumes[1].emptyDir.sizeLimit
+          value: 16Mi
+  - it: shares the ConfigMap with the init container only when config is set (D3)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.config:
+        APP_ENV: test
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].envFrom
+          value:
+            - configMapRef:
+                name: website
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - configMapRef:
+                name: website
+  - it: renders no init container envFrom without config (D3)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[0].envFrom
+  - it: overrides each probe path for a web service (FR-4)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /index.html
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.path
+          value: /
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+  - it: rejects an enabled runtimeConfig without a command (D2)
+    values:
+      - ../values/invalid/runtime-config-no-command.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/command': minItems: got 0, want 1"
+  - it: rejects an empty command argument (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.command:
+        - node
+        - ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/command/1'"
+  - it: rejects 33 command arguments (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.command: [a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/command': maxItems"
+  - it: rejects RUNTIME_CONFIG_TARGET_DIR in env (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.env:
+        RUNTIME_CONFIG_TARGET_DIR: /elsewhere
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'RUNTIME_CONFIG_TARGET_DIR'"
+  - it: rejects a lowercase env key (D3)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.env:
+        api_url: x
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'api_url'"
+  - it: rejects a numeric env value (D3)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.env:
+        WORKERS: 4
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/env/WORKERS': got number, want string"
+  - it: rejects /tmp as the mount path (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /tmp
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects a mount path under /tmp (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /tmp/config
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects / as the mount path (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects a relative mount path (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: srv/config
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects a parent segment in the mount path (D2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /srv/../etc
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: accepts a mount path that only starts with tmp (D2)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /tmpl
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1].name
+          value: runtime-config
+  - it: rejects a malformed size limit (AC1)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.sizeLimit: 64MB
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/sizeLimit'"
+  - it: rejects an unknown key in runtimeConfig (NFR-2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.image: ghcr.io/vilnacrm-org/other
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig': additional properties 'image' not allowed"
+  - it: rejects an unknown key in runtimeConfig.resources.limits (NFR-2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.resources.limits.bogus: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/resources/limits': additional properties 'bogus' not allowed"
+  - it: rejects a null runtimeConfig instead of dropping the default (NFR-2)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.runtimeConfig: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'runtimeConfig'"
+  - it: rejects the init container name as the service name (VS12)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.name: runtime-config
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: name "runtime-config" is the init container name; choose another name or disable runtimeConfig'
+  - it: rejects a system directory as the mount path (it would hide image files)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /usr
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects a mount path under a system directory
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /etc/nginx/html
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: accepts a dedicated directory that only starts like a system one
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /usrdata/site
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1].name
+          value: runtime-config
