@@ -15,6 +15,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import IO, Any
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import platform_versions as pv  # noqa: E402
@@ -38,13 +40,31 @@ CRD_SOURCES: tuple[tuple[str, str], ...] = (
         "tests/charts/vendor/argo-rollouts-v1.10.2/rollout-crd.yaml",
         "1562decc7b3720c31cbe382eeb62b6fbfd236f8e81a1f98644a9774d1e7d7933",
     ),
+    (
+        "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml",
+        "182df77ee164806b699437708e6b508c511c670adaabf117042b2f9a16d6a3e7",
+    ),
 )
-# Provenance of the vendored CRD. Recorded only; nothing fetches this URL.
+# Provenance of the vendored Rollout CRD. Recorded only; nothing fetches this URL.
 CRD_UPSTREAM_TAG = "v1.10.2"
 CRD_UPSTREAM_COMMIT = "be8a6221c6c9751cd14497f31a2cb3c33690375a"
 CRD_UPSTREAM_URL = (
     "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
     f"{CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
+)
+# Provenance of the vendored HTTPRoute CRD: the HTTPRoute document of the
+# standard-channel install bundle, verbatim. Recorded only; nothing fetches it.
+GATEWAY_API_TAG = "v1.7.0"
+GATEWAY_API_CHANNEL = "standard"
+GATEWAY_API_BUNDLE_URL = (
+    "https://github.com/kubernetes-sigs/gateway-api/releases/download/"
+    f"{GATEWAY_API_TAG}/standard-install.yaml"
+)
+GATEWAY_API_BUNDLE_SHA256 = (
+    "4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1"
+)
+GATEWAY_API_BUNDLE_DOCUMENT = (
+    "config/crd/standard/gateway.networking.k8s.io_httproutes.yaml"
 )
 CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
@@ -357,6 +377,76 @@ def _kubeconform(ctx: Context) -> list[Finding]:
     return [Finding("LC007", file, f"kubeconform failed: {detail}")]
 
 
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _sequence(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _service_ports(docs: list[Any]) -> dict[tuple[str, str], set[int]]:
+    """Map ``(namespace, name)`` of every v1 Service to its integer ports."""
+    found: dict[tuple[str, str], set[int]] = {}
+    for doc in map(_mapping, docs):
+        if doc.get("apiVersion") == "v1" and doc.get("kind") == "Service":
+            meta = _mapping(doc.get("metadata"))
+            ports = _sequence(_mapping(doc.get("spec")).get("ports"))
+            key = (str(meta.get("namespace", "")), str(meta.get("name", "")))
+            numbers = [_mapping(port).get("port") for port in ports]
+            found[key] = {item for item in numbers if isinstance(item, int)}
+    return found
+
+
+def _route_backends(doc: dict[str, Any]) -> list[tuple[str, str, Any]]:
+    """Return ``(namespace, name, port)`` of each Service backendRef of a route.
+
+    A backendRef without ``kind`` or ``group`` means the core Service, and one
+    without ``namespace`` means the route's own namespace.
+    """
+    namespace = str(_mapping(doc.get("metadata")).get("namespace", ""))
+    found = []
+    for rule in _sequence(_mapping(doc.get("spec")).get("rules")):
+        for ref in map(_mapping, _sequence(_mapping(rule).get("backendRefs"))):
+            if ref.get("kind", "Service") == "Service" and ref.get("group", "") == "":
+                ref_ns = str(ref.get("namespace", namespace))
+                found.append((ref_ns, str(ref.get("name", "")), ref.get("port")))
+    return found
+
+
+def _route_findings(path: Path) -> list[Finding]:
+    """Check one render: every HTTPRoute Service backend has its Service port."""
+    try:
+        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+        docs = list(yaml.load_all(path.read_bytes(), Loader=loader))
+    except yaml.YAMLError as exc:
+        return [Finding("LC011", str(path), f"render is not valid YAML: {exc}")]
+    services = _service_ports(docs)
+    findings = []
+    for doc in map(_mapping, docs):
+        if doc.get("kind") != "HTTPRoute":
+            continue
+        route = _mapping(doc.get("metadata")).get("name", "")
+        for namespace, name, port in _route_backends(doc):
+            known = services.get((namespace, name), set())
+            if not isinstance(port, int) or port not in known:
+                message = (
+                    f"HTTPRoute {route} backendRef {name}:{port} "
+                    "has no matching Service port"
+                )
+                findings.append(Finding("LC011", str(path), message))
+    return findings
+
+
+def _route_backends_check(ctx: Context) -> list[Finding]:
+    """LC011: each rendered HTTPRoute backend resolves in the same render.
+
+    Renders that LC007 already reported as missing are skipped.
+    """
+    renders = [path for path in ctx.rendered if path.is_file()]
+    return [item for path in renders for item in _route_findings(path)]
+
+
 def _invalid_one(ctx: Context, values: Path, chart: Path, base: str) -> list[Finding]:
     label = f"{base}/values/invalid/{values.name}"
     lines = values.read_text(encoding="utf-8").splitlines() or [""]
@@ -413,6 +503,7 @@ STEPS: tuple[tuple[str, Callable[[Context], list[Finding]]], ...] = (
     ("LC005", _thin_check),
     ("LC006", _render_valid),
     ("LC007", _kubeconform),
+    ("LC011", _route_backends_check),
     ("LC008", _check_invalid),
     ("LC009", _unittest),
     ("LC010", _check_aliased),
@@ -440,7 +531,7 @@ CHECK_FILES = {
 
 def _run_steps(ctx: Context, report: Report) -> None:
     where = ""
-    files = {**CHECK_FILES, "LC007": str(ctx.render)}
+    files = {**CHECK_FILES, "LC007": str(ctx.render), "LC011": str(ctx.render)}
     try:
         _validate_root(ctx.root)
         for code, step in STEPS:

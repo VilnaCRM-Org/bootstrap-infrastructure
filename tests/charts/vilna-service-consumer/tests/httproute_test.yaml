@@ -1,0 +1,460 @@
+suite: HTTPRoute (S7.8)
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders no HTTPRoute by default (NFR-1)
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - isKind:
+          of: Service
+        documentIndex: 1
+      - isKind:
+          of: Rollout
+        documentIndex: 2
+  - it: renders one HTTPRoute after the Service for web values (FR-2)
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - hasDocuments:
+          count: 5
+      - containsDocument:
+          kind: HTTPRoute
+          apiVersion: gateway.networking.k8s.io/v1
+          name: website
+          namespace: NAMESPACE
+          any: true
+      - isKind:
+          of: HTTPRoute
+        documentIndex: 2
+  - it: binds the route to the named Gateway listener and hostnames
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - group: gateway.networking.k8s.io
+              kind: Gateway
+              name: edge
+              namespace: edge
+              sectionName: http
+      - equal:
+          path: spec.hostnames
+          value:
+            - vilnacrmtest.com
+            - www.vilnacrmtest.com
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: website
+  - it: omits an unset parentRef namespace and sectionName
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - group: gateway.networking.k8s.io
+              kind: Gateway
+              name: edge
+  - it: sets the X-Robots-Tag response header; fails when the chart cannot express it (AC3, OQ-1)
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].filters
+          value:
+            - type: ResponseHeaderModifier
+              responseHeaderModifier:
+                set:
+                  - name: X-Robots-Tag
+                    value: noindex, nofollow
+  - it: matches every path by default and backs onto the Service port (FR-2, D4)
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: PathPrefix
+                value: /
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - group: ""
+              kind: Service
+              name: website
+              port: 8080
+  - it: resolves the Service port number, not the container port (D4)
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 80
+          containerPort: 8080
+        - name: admin
+          port: 8081
+    asserts:
+      - equal:
+          path: spec.rules[0].backendRefs[0].port
+          value: 80
+  - it: the backendRef names the rendered Service (D4)
+    documentSelector:
+      path: kind
+      value: Service
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: website
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: http
+              protocol: TCP
+  - it: renders request then response filters, explicit matches and no empty lists (D5)
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          matches:
+            - path:
+                type: Exact
+                value: /index.html
+            - path:
+                type: PathPrefix
+                value: /assets/
+          requestHeaders:
+            add:
+              - name: X-Edge
+                value: "1"
+            remove:
+              - X-Debug
+          responseHeaders:
+            set: []
+            remove:
+              - Server
+        - port: http
+          requestHeaders: {}
+    asserts:
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path:
+                type: Exact
+                value: /index.html
+            - path:
+                type: PathPrefix
+                value: /assets/
+      - equal:
+          path: spec.rules[0].filters
+          value:
+            - type: RequestHeaderModifier
+              requestHeaderModifier:
+                add:
+                  - name: X-Edge
+                    value: "1"
+                remove:
+                  - X-Debug
+            - type: ResponseHeaderModifier
+              responseHeaderModifier:
+                remove:
+                  - Server
+      - notExists:
+          path: spec.rules[1].filters
+      - equal:
+          path: spec.rules[1].backendRefs[0].port
+          value: 8080
+  - it: rejects a rule port that is not in ports (VS10)
+    values:
+      - ../values/invalid/httproute-unknown-port.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: httpRoute.rules[0].port "web" must name a TCP entry of ports'
+  - it: rejects a rule on the metrics port name (VS10)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.metrics.enabled: true
+      vilna-service.httpRoute.rules:
+        - port: metrics
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: httpRoute.rules[0].port "metrics" must name a TCP entry of ports'
+  - it: rejects a rule on a UDP entry (VS10)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.ports:
+        - name: http
+          port: 8080
+        - name: dns
+          port: 5353
+          protocol: UDP
+      vilna-service.httpRoute.rules:
+        - port: dns
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: httpRoute.rules[0].port "dns" must name a TCP entry of ports'
+  - it: rejects a header set twice regardless of case (VS11)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            set:
+              - name: X-Robots-Tag
+                value: noindex
+              - name: x-robots-tag
+                value: none
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: httpRoute.rules[0].responseHeaders.set[1] header "x-robots-tag" is used more than once; header names are case-insensitive'
+  - it: rejects a header removed twice (VS11)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          requestHeaders:
+            remove:
+              - X-Debug
+              - X-DEBUG
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: httpRoute.rules[0].requestHeaders.remove[1] header "X-DEBUG" is used more than once; header names are case-insensitive'
+  - it: accepts the same header in set and add lists (VS11)
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            set:
+              - name: Vary
+                value: Accept
+            add:
+              - name: Vary
+                value: Origin
+    asserts:
+      - lengthEqual:
+          path: spec.rules[0].filters
+          count: 1
+  - it: rejects an unknown key in a rule (NFR-2, D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          filters:
+            - type: URLRewrite
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0': additional properties 'filters' not allowed"
+  - it: rejects an unknown key in a header modifier (NFR-2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            replace: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/responseHeaders': additional properties 'replace' not allowed"
+  - it: rejects an unknown key in httpRoute (NFR-2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.gatewayClassName: traefik
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute': additional properties 'gatewayClassName' not allowed"
+  - it: rejects a header name with a space or colon (D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            set:
+              - name: "X-Robots-Tag:"
+                value: noindex
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/responseHeaders/set/0/name'"
+  - it: rejects an empty header value (D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            set:
+              - name: X-Robots-Tag
+                value: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/responseHeaders/set/0/value'"
+  - it: rejects 17 headers in one list (D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          requestHeaders:
+            remove: [A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q]
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/requestHeaders/remove': maxItems"
+  - it: rejects a path match with a parent segment (D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          matches:
+            - path:
+                type: PathPrefix
+                value: /assets/../admin
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/matches/0/path/value'"
+  - it: rejects a regular expression path match (D5)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          matches:
+            - path:
+                type: RegularExpression
+                value: /.*
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/matches/0/path/type'"
+  - it: rejects a rule without a port (NFR-2)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - matches: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0': missing property 'port'"
+  - it: rejects an enabled route without hostnames
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.hostnames: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/hostnames': minItems: got 0, want 1"
+  - it: rejects an enabled route without parentRefs
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/parentRefs': minItems: got 0, want 1"
+  - it: rejects an enabled route without rules
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules': minItems: got 0, want 1"
+  - it: rejects a hostname with a port or an uppercase letter
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.hostnames:
+        - VilnaCRMtest.com:443
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/hostnames/0'"
+  - it: accepts a wildcard hostname
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.hostnames:
+        - "*.vilnacrmtest.com"
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value:
+            - "*.vilnacrmtest.com"
+  - it: rejects a duplicate hostname
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.hostnames:
+        - vilnacrmtest.com
+        - vilnacrmtest.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/hostnames'"
+  - it: rejects a parentRef kind (Gateway only)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+          kind: Service
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/parentRefs/0': additional properties 'kind' not allowed"
+  - it: renders no HTTPRoute when disabled with rules left in place
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 4
+  - it: rejects a null httpRoute instead of dropping the default (NFR-2)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.httpRoute: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'httpRoute'"

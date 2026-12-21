@@ -1,0 +1,8 @@
+# expect-error: at '/runtimeConfig/command': minItems: got 0, want 1
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  runtimeConfig:
+    enabled: true

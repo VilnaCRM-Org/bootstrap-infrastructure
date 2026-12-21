@@ -17,7 +17,9 @@
     "canary",
     "topologySpread",
     "autoscaling",
-    "resources"
+    "resources",
+    "runtimeConfig",
+    "httpRoute"
   ],
   "properties": {
     "name": {
@@ -516,6 +518,261 @@
         "type": "string",
         "maxLength": 4096
       }
+    },
+    "runtimeConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "command",
+        "env",
+        "mountPath",
+        "sizeLimit",
+        "resources"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "env": {
+          "type": "object",
+          "maxProperties": 50,
+          "propertyNames": {
+            "allOf": [
+              {
+                "pattern": "^[A-Z_][A-Z0-9_]{0,127}$"
+              },
+              {
+                "not": {
+                  "const": "RUNTIME_CONFIG_TARGET_DIR"
+                }
+              }
+            ]
+          },
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 4096
+          }
+        },
+        "mountPath": {
+          "type": "string",
+          "maxLength": 256,
+          "allOf": [
+            {
+              "pattern": "^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
+            },
+            {
+              "not": {
+                "pattern": "^/tmp(/|$)"
+              }
+            }
+          ]
+        },
+        "sizeLimit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "requests",
+            "limits"
+          ],
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "cpu",
+                "memory"
+              ],
+              "properties": {
+                "cpu": {
+                  "type": "string",
+                  "pattern": "^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\\.[0-9]{1,3})?|0\\.[0-9]{1,3})$"
+                },
+                "memory": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
+                }
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "cpu": {
+                  "type": "string",
+                  "pattern": "^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\\.[0-9]{1,3})?|0\\.[0-9]{1,3})$"
+                },
+                "memory": {
+                  "type": "string",
+                  "pattern": "^[1-9][0-9]{0,5}(Ki|Mi|Gi)$"
+                }
+              },
+              "required": [
+                "memory"
+              ]
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "command": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "httpRoute": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "parentRefs",
+        "hostnames",
+        "rules"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "parentRefs": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "namespace": {
+                "type": "string",
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "sectionName": {
+                "type": "string",
+                "maxLength": 253,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+              }
+            }
+          }
+        },
+        "hostnames": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "port"
+            ],
+            "properties": {
+              "port": {
+                "type": "string",
+                "maxLength": 15,
+                "pattern": "^[a-z](-?[a-z0-9])*$"
+              },
+              "matches": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "type",
+                        "value"
+                      ],
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "PathPrefix",
+                            "Exact"
+                          ]
+                        },
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1024,
+                          "pattern": "^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?$"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "requestHeaders": {
+                "$ref": "#/$defs/headerModifier"
+              },
+              "responseHeaders": {
+                "$ref": "#/$defs/headerModifier"
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "parentRefs": {
+            "minItems": 1
+          },
+          "hostnames": {
+            "minItems": 1
+          },
+          "rules": {
+            "minItems": 1
+          }
+        }
+      }
     }
   },
   "$defs": {
@@ -564,6 +821,68 @@
                 "type": "string"
               }
             }
+          }
+        }
+      }
+    },
+    "headerName": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9!#$%&'*+\\-.^_`|~]+$"
+    },
+    "headerModifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "set": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/headerName"
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            }
+          }
+        },
+        "add": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "value"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "#/$defs/headerName"
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            }
+          }
+        },
+        "remove": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/headerName"
           }
         }
       }
