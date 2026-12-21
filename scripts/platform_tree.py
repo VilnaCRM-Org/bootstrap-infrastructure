@@ -2048,6 +2048,18 @@ def _tenancy_apps(root: Path) -> list[str]:
     return [f"tenancy-{stem}" for stem in stems]
 
 
+def _phase(deps: Deps, label: str, argv: list[str], timeout: float) -> None:
+    """Run one e2e phase in a child process and print its output."""
+    try:
+        result = deps.runner(argv, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolError(f"{label} failed: {exc}") from exc
+    print(result.stdout, end="", flush=True)
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-2000:]
+        raise E2EError(f"{label} exited {result.returncode}: {tail}")
+
+
 def _tenancy_e2e(
     cfg: E2EConfig, deps: Deps, state: E2EState, snapshot: tuple[str, str]
 ) -> None:
@@ -2060,14 +2072,18 @@ def _tenancy_e2e(
     argv += ["--root", str(cfg.srv), "--repo", str(cfg.repo)]
     argv += ["--artifacts", str(cfg.repo / ARTIFACT_DIR / cfg.name)]
     argv += ["--timeout", str(cfg.timeout)]
-    try:
-        result = deps.runner(argv, timeout=cfg.timeout * 8)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ToolError(f"tenancy e2e failed: {exc}") from exc
-    print(result.stdout, end="", flush=True)
-    if result.returncode != 0:
-        tail = (result.stderr or "").strip()[-2000:]
-        raise E2EError(f"tenancy e2e exited {result.returncode}: {tail}")
+    _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
+
+
+def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Run the vilna-service web-profile smoke (S7.8) on the same cluster."""
+    script = cfg.repo / "scripts" / "platform_chart_smoke.py"
+    argv = [sys.executable, str(script), "e2e", "--helm", state.tools["helm"]]
+    argv += ["--kubectl", state.tools["kubectl"], "--kubeconfig", str(cfg.kubeconfig)]
+    argv += ["--run-name", cfg.name, "--repo", str(cfg.repo)]
+    argv += ["--artifacts", str(cfg.repo / ARTIFACT_DIR / cfg.name)]
+    argv += ["--timeout", str(cfg.timeout)]
+    _phase(deps, "chart smoke", argv, cfg.timeout * 4)
 
 
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
@@ -2091,6 +2107,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _chart_smoke(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,

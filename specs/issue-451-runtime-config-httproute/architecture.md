@@ -50,7 +50,19 @@ Answers open item OQ-1 of epic E19 (website). Chart: `charts/vilna-service`.
   Gateway API plugin is a later story.
 - D7 Chart version 0.2.0 (minor, additive). If #807 (also 0.2.0) merges
   first, this change rebases to 0.3.0.
-- D8 Kind smoke: the repository has no k3d or kind harness for the library
-  chart, and this host cannot create Docker networks. Strict kubeconform
-  against the pinned CRDs is the offline proof; the live proof is S19.5/S19.6
-  on rehearsal-1. Logged as residual risk.
+- D8 Cluster smoke. `scripts/platform_chart_smoke.py` runs after the tenancy
+  phase of the Platform CI disposable-cluster e2e (`make test-platform-cluster`,
+  k3d and kind). It renders the consumer with `values/valid/web.yaml` through
+  the pinned helm, applies the sha256-checked vendored HTTPRoute CRD, waits
+  for Established and server-dry-runs the rendered HTTPRoute (the admitted
+  spec must keep every rendered field); a copy with two identical parentRefs
+  must be rejected by the CRD's CEL rule. It then runs the rendered pod
+  template as a Pod in a Pod Security `restricted` namespace; only images and
+  commands change (the pinned `build_images.netpol-probe` alpine), plus
+  `runAsUser: 65534` (the image defaults to root), `restartPolicy: Never` and
+  no `serviceAccountName`. The init container must exit 0, the main container
+  must read the file, and writes to the mount and to `/` must fail with EROFS.
+  Evidence: `.artifacts/platform-tree/<run>/chart-smoke.txt`, uploaded as
+  `platform-chart-smoke-<cluster>`. Routing through a real Gateway (the
+  `X-Robots-Tag` header on a response) stays with S19.5/S19.6 on rehearsal-1,
+  because `platform/` has no Gateway yet.

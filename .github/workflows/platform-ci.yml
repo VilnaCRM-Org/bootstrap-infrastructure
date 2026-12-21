@@ -120,3 +120,12 @@ jobs:
           path: .artifacts/platform-tree/**/netpol.txt
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Upload library chart smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-chart-smoke-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/**/chart-smoke.txt
+          if-no-files-found: ignore
+          retention-days: 7

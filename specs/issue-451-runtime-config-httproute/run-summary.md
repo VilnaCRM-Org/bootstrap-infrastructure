@@ -14,3 +14,9 @@ Times in Asia/Tbilisi. Base origin/main 0b73331. Branch claude/451-init-containe
 
 ## Final review gate
 (see below)
+
+### Iteration 1
+- Code review (high, inline): 3 nits (mountPath shadowing system dirs, VS10/VS11 when disabled, IPv4 hostnames). All fixed in 8dbc0ff.
+- FR/NFR (devops-sdlc:fr-nfr-reviewer): FAIL, 5 findings. F1 P3 kind smoke missing; F2-F5 P4 (target path duplicated, VS10 when disabled, duplicate parentRefs, boolean port in LC011). F2-F5 fixed in 8dbc0ff (VS13 added).
+- F1: the devops-sdlc implementer refused to write without a host attestation and returned a patch. The coordinator applied it: scripts/platform_chart_smoke.py runs after the tenancy phase of the Platform CI k3d/kind e2e. It server-dry-runs the HTTPRoute against the vendored CRD (CEL included), rejects duplicate parentRefs, and runs the rendered pod template in a PSA restricted namespace, proving an emptyDir write and EROFS on the mount and on /. Unit tests are at 100% line and branch coverage. The live run happens in CI, because this host cannot create Docker networks.
+- Local note: tests/unit/test_platform_tree_cluster.py::test_t10_forced_failure_dumps_and_cleans_up fails only in this worktree, because its path contains "secrets". It does not fail in CI.

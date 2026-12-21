@@ -463,9 +463,24 @@ OQ-1 of the website epic is answered: the library chart expresses the
 test-only response header and the per-probe paths, and the runtime config is
 written by an init container from the same image into an `emptyDir`.
 
-No kind or k3d smoke runs for the library chart (D8): strict kubeconform
-against the pinned Rollout and HTTPRoute CRDs is the offline proof, and the
-live proof is the website rollout on the rehearsal cluster.
+The cluster smoke (D8) runs in the Platform CI disposable-cluster e2e
+(`make test-platform-cluster`, k3d and kind) after the tenancy phase, through
+`scripts/platform_chart_smoke.py`:
+
+- It renders the consumer with `values/valid/web.yaml` and server-dry-runs
+  the HTTPRoute against the vendored CRD, so the API server's OpenAPI and CEL
+  rules admit it. A copy with two identical parentRefs must be rejected.
+- It runs the rendered pod template as a Pod in a Pod Security `restricted`
+  namespace, with only images and commands swapped for the pinned probe
+  image. The init container writes into the `emptyDir`, the main container
+  reads the file, and writes to the read-only mount and to `/` fail with
+  EROFS.
+- Evidence: `.artifacts/platform-tree/<run>/chart-smoke.txt`, uploaded as
+  `platform-chart-smoke-<cluster>`.
+
+Routing through a real Gateway (the `X-Robots-Tag` header on a response) is
+proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
+`platform/` has no Gateway yet.
 
 ## Add a component
 
