@@ -37,7 +37,11 @@ Optional and absent by default (the pod then has priority 0). The schema allows
 only `vilna-prod`, `vilna-batch` and `vilna-test`; `vilna-platform` and the
 `system-*` classes are rejected. When set, the value is rendered into the pod
 template of the Rollout. A test namespace admits only `vilna-test` pods
-(`deny-other-priority`), so a test deploy must set it; see
+(`deny-other-priority`), so a test deploy must set it. The chart has no
+environment input, so the schema cannot tie the class to the env: use
+`vilna-test` in test values, and `vilna-prod` (services) or `vilna-batch`
+(Jobs) in prod values. A wrong pairing renders cleanly and fails only at
+admission. See
 [platform-tenancy.md](platform-tenancy.md#scheduling-priority-s385). The library
 version is `0.2.0` for this addition; a consumer's `dependencies` entry must
 name the same version.

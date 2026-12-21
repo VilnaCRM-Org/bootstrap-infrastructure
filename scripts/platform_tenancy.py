@@ -686,6 +686,9 @@ def _namespace_object(tenant: Mapping[str, Any], env: str) -> dict[str, Any]:
 
 # D3 of issue 753: a test namespace admits only vilna-test pods; a prod namespace
 # refuses the platform and system classes. An unclassed pod has PriorityClass "".
+# The prod list is a deny-list: TN010 (_check_priority_deny) keeps it complete for
+# the classes of the argocd add-on file only. A class shipped by another add-on
+# must be added here in the same reviewed change.
 DENY_PRIORITY: dict[str, tuple[str, str, list[str]]] = {
     "test": ("deny-other-priority", "NotIn", ["vilna-test"]),
     "prod": (
