@@ -87,6 +87,42 @@ directory); this file copies its observations.
   settle `failed` from the pre-intent entry instead.
 - NFR-389-4: hash-pin the apt packages and k3s system images.
 
+## Follow-up PR #799: done reports in the preview
+
+`fix(#389): show verified done reports in the preview`. Ships an allowlisted
+projection of the first-boot done reports and the plan's verified set in the
+preview and apply re-preview comments; no new credential, job or live change.
+
+Live evidence (run 50704854210, `/pulumi test preview` on d5f9d2f, 2026-12-21
+05:05 Tbilisi): rehearsal-1 generation 1, result ok, k3s v1.34.13+k3s1,
+sealing 9129…3084, root and argocd Synced/Healthy.
+
+Pre-gate review rounds (security + code, in parallel):
+
+1. ebcefb2: security FAIL (medium: unbounded applications map could push the
+   comment past GitHub's limit), code PASS (lows). Fixed in d5f9d2f.
+2. d5f9d2f: both PASS (lows). Fixed in f6249c5.
+
+Final gate (fr-nfr-reviewer + high-effort code review):
+
+| Iteration | Head | FR/NFR | Code review | Fixed in |
+| --- | --- | --- | --- | --- |
+| 1/5 | 152d112 | CONDITIONAL (F1 medium: runbook said "verified", nothing rendered it) | PASS | 3fa83ff |
+| 2/5 | 3fa83ff | CONDITIONAL (lows: dead size marker, apply re-preview lacked reports, doc gap) | PASS | 5624d57 |
+| 3/5 | 5624d57 | PASS | PASS | - |
+
+Decisions:
+
+- `verified` is part of the hashed reinstall plan: preview and apply recompute
+  it identically; a node verifying between preview and `up` makes `up` refuse
+  (fail-closed, re-preview fixes it). Chosen over a separate unhashed file.
+- The artifact holds only the allowlisted projection, never the raw report.
+- The committed-config firewall guard reports as `firewall-config`.
+
+Follow-ups (low): a report key outside the node-name pattern is dropped from
+the projection rather than counted; a non-mapping `applications` container
+renders `missing` rather than `invalid`.
+
 ## Owner steps
 
 Merge prerequisites for the rollout (none block merging #794):
