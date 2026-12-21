@@ -23,6 +23,7 @@ the cost.
 | `scripts/contabo_preapply_guard.py` | Pre-apply guards: `pin`, `sign`, `firewall`, `product`, `preview`, `nodes`, `unset` |
 | `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
 | `scripts/contabo_reinstall.py` | The only code that reinstalls a node (issue 389): `fetch` and `plan` (read-only, in `preview-run` and `apply-plan`) and `apply` (in `reinstall-run` only). See [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md) |
+| `scripts/contabo_network_check.py` | Read-only external TCP probe of the node addresses (issue 792, `make contabo-network-check`); no credential |
 | `scripts/contabo_cloud_init.py`, `scripts/k3s_first_boot.py`, `pulumi/clusters/k3s-pin.json` | Cloud-init renderer and scanner, node-side first-boot script, and the k3s pin. The per-node bootstrap object (secrets) lives under `contabo-bootstrap-objects/` in the state bucket; done reports stay under `contabo-bootstrap/` |
 | `.github/workflows/contabo-pr-commands.yml` | Intake for `/pulumi test\|prod preview\|up` PR comments: authorizes the commenter and dispatches `contabo-pulumi.yml`; no PR checkout, no secrets |
 | `.github/workflows/contabo-pulumi.yml` | `workflow_dispatch` workflow that verifies the dispatch, previews, and applies after approval |
@@ -157,12 +158,19 @@ firewall is detached. The table never runs `flush ruleset`, has its own unit
 `network-pre.target`, no `ExecStop`), and the distro `nftables.service` is
 masked because its default configuration starts with `flush ruleset`.
 
-Attaching: the firewall stays detached (`firewallAttach: false` in both stack
-files). Attaching is a reviewed one-line change that sets `firewallAttach: true`.
-Preconditions: the Cloudflare Access host tunnel (S38.3) works; a port scan and
-a packet capture are planned; and the Contabo firewall has been shown to be
-stateful (replies to outbound cloudflared, apt, DNS, NTP and ICMP path MTU must
-still pass). Until then the live check is tracked in #792.
+Attaching (issue 792): `firewallAttach: true` in `Pulumi.rehearsal.yaml`
+attaches the firewall to the rehearsal node. This is the statefulness canary:
+Contabo does not document whether replies to outbound connections pass, so the
+first attach is on a disposable one-node stack. That stack has no accept rule,
+so all inbound traffic is dropped. `Pulumi.main.yaml` stays `false`. `main`
+attaches in its own later one-line PR, after main-1, main-2 and main-3 are
+verified and the rehearsal generation 2 reinstall under the attached firewall
+passed. The reinstall plan enforces the order: RI018 refuses an attach in the
+same apply as a pending reinstall, and RI019 refuses an attach while a
+configured node is not verified. Both block an `up` even when no node is
+pending. The order, the live checks and the recovery are in
+[docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md#firewall-attach).
+`make contabo-network-check` probes the public node addresses from outside.
 Hostnetwork exporters scraped across nodes (9100, 10249) are dropped by both
 layers; scrape through pods or add peer ports in a reviewed change.
 
@@ -194,10 +202,11 @@ server (runbook in the same document).
 
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |
-| Firewall rules replaced | In-place update of a detached firewall | None |
-| `firewallAttach` stays false | No instance is filtered | None |
+| Firewall rules replaced | In-place update of the firewall; on `rehearsal` it is attached and has no accept rule | None while the change adds no accept rule for an admin port |
+| `firewallAttach` stays false on `main` | No `main` instance is filtered | None |
 | Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
-| Future `firewallAttach: true` | Everything except UDP 51820 from peers is dropped | SSH from the internet stops; needs S38.3 or VNC |
+| `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 or VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
+| Later `firewallAttach: true` on `main` | Everything except UDP 51820 from peers is dropped | Same; RI019 refuses it until all main nodes are verified |
 
 S1.8 consumes the policy through
 `scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
@@ -475,5 +484,5 @@ on every `pulumi preview` and `pulumi up`.
   `main-1`).
 - Firewall source: resolved by S1.3 (#384). `main` accepts only UDP 51820
   from the main peers (derived from the instance addresses), `rehearsal` has
-  no rule, and the firewall is not attached to any instance. Attaching it is
-  tracked in #792.
+  no rule. The firewall is attached on `rehearsal` only (issue 792); the
+  `main` attach is a later PR after the joins (RI019).

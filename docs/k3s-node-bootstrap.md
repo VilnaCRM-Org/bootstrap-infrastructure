@@ -143,6 +143,87 @@ Sequence for each step:
 
 Do the production step only after the matching test-stack step is verified.
 
+## Firewall attach
+
+The Contabo firewall `cluster-fw` is attached by `firewallAttach: true` in the
+stack file (issue 792). The host `nftables` policy is already in force on every
+reinstalled node, so the provider layer is a second layer. Contabo documents a
+permanent inbound drop and open outbound traffic, but not whether replies to
+outbound connections pass. The order below proves this on a disposable node
+first. First boot fetches from R2, GitHub, the Ubuntu archive and the k3s
+release assets; it never calls the Contabo API. Only the `reinstall-run` job,
+on a GitHub runner, calls the Contabo API, and the firewall does not filter
+that.
+
+Order, one change per apply:
+
+1. `rehearsal` attaches first (`/pulumi test up`). Preconditions: rehearsal-1
+   is verified (RI019 enforces it), the S38.3 tunnel reaches it and the VNC
+   console works.
+2. The `main` rollout continues detached: main-1 init, then main-2 and main-3
+   join over WireGuard, each in its own apply.
+3. Rehearsal-1 generation 2 reinstall under the attached firewall. A done
+   report with `"result": "ok"` proves that first boot survives the firewall.
+4. `main` attaches in a separate one-line PR, after all three main nodes are
+   verified (RI019 enforces it) and step 3 passed.
+
+Why `main` attaches after the joins:
+
+- A join's first boot needs outbound HTTPS and DNS, and WireGuard to the init
+  peer. Attaching first would add an unproven failure mode to the most fragile
+  step. A failed join costs a generation bump and an etcd member cleanup
+  (RI017).
+- During the joins the host policy already drops every public port except UDP
+  51820 from peers. A delay of a few applies adds little exposure.
+- The S38.3 tunnel exists on a node only after its reinstall.
+- One change per apply keeps a failure attributable.
+
+Plan checks (`contabo_reinstall.py plan`):
+
+- RI018: the preview attaches or re-targets the firewall in the same apply as
+  a pending reinstall.
+- RI019: the preview attaches or re-targets the firewall and a configured node
+  of the stack is not verified. One finding per node.
+
+Both refuse an `up` even when no node is pending, and they show in the preview
+comment under `Reinstall: none`. Other findings keep the rule that they block
+only while a node is pending. A detach is never refused. The `apply-plan` job
+log then says `the reinstall plan has findings for a pending node`; read the
+RI018 or RI019 lines printed above it, because no node needs to be pending.
+
+Live checks:
+
+| Check | How | When | Proves |
+| --- | --- | --- | --- |
+| Statefulness, normal traffic | After `/pulumi test up`: rehearsal-1 keeps its Cloudflare tunnel (S38.3) connected and Argo CD keeps syncing from GitHub | Right after the rehearsal attach | Replies to outbound TCP, QUIC/UDP and DNS pass |
+| Statefulness, first boot | Rehearsal-1 generation 2 reinstall with the firewall attached; done report `"result": "ok"` | Before the `main` attach | First boot (R2, GitHub, apt, DNS, NTP) survives the firewall |
+| External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
+| Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
+| Host layer | `nft list table inet vilna_host` through Cloudflare Access | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
+| WireGuard only (R63) | `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` on main-2 during a pod-to-pod request to main-3 captures no packet | After the `main` joins | Node-to-node traffic is only WireGuard |
+
+`make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
+from `platform/tenancy/values.yaml` (or repeated `ADDRESS` values), makes one
+TCP connect per port (22, 80, 443, 2379, 2380, 6443, 9100, 10249, 10250), and
+prints `open`, `closed`, `filtered` or `error` per address. Only a timeout
+counts as `filtered`; a local failure such as no route or an egress block is
+`error`, because it proves nothing. Exit 0 means every probe is `filtered`.
+Exit 1 means something answered. Exit 2 means an input error or an `error`
+probe (inconclusive). While the host policy already drops these ports, an
+outside probe cannot tell the two layers apart. The preview after `up` proves
+the provider layer, and `nft list table` proves the host layer. Set
+`OUTPUT=<file>` for a JSON report. UDP 51820 cannot be proven from outside,
+because WireGuard never answers an unauthenticated packet. The reviewed rule
+set in the preview and the pre-apply firewall guard prove it. The check probes
+IPv4 only. The host table is `inet` and drops IPv6 too. The owner checks the
+IPv6 path in the Contabo panel.
+
+Recovery: the attach and the detach are Contabo API calls made by Pulumi, so
+undoing a wrong attach needs no node access. Open a reviewed PR that reverts
+`firewallAttach` to `false` and comment `/pulumi test up` (or `/pulumi prod up`).
+If a first boot failed under the firewall, the node is reachable through the
+VNC console. Follow the recovery table below, then bump the generation.
+
 ## Verify
 
 - The `reinstall-run` log prints node names, ids, generation and the object key
@@ -150,9 +231,32 @@ Do the production step only after the matching test-stack step is verified.
 - The ledger `contabo-reinstall/<stack>.json` shows the node `accepted` at the
   new generation.
 - The done report `contabo-bootstrap/<stack>/<node>/<nonce>.done.json` shows
-  `"result": "ok"`. A later preview of the PR (or the next one) lists the node
-  as verified and `Reinstall: none`.
+  `"result": "ok"`. A later preview of the PR (or the next one) shows
+  `Reinstall: none` and a `Verified nodes: <names>` line (or
+  `Verified nodes: none`). The line comes from the `verified` list of the
+  reinstall plan: the accepted ledger nodes whose done report passes the plan
+  checks (identity, k3s version, application health, sealing fingerprint).
+  Because `verified` is part of the hashed plan, a node becoming verified after
+  the reviewed preview makes `up` refuse with "the reinstall plan changed";
+  run the preview again. `reinstall-run` also refuses with "the live plan
+  differs from the approved plan (stale input)" if the verified set changes
+  after the approval; it fails closed and nothing is wiped. A first-boot rerun
+  that flips a report from failed to ok also changes the verified set, so
+  re-preview before `up`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
+- Every `/pulumi … preview` comment, and the apply re-preview comment posted
+  before the apply-run approval, lists the fetched done reports under
+  "First-boot reports (as reported by the node; the plan decides
+  verification)" (at most 10 nodes; result, allowlisted k3s version, shortened
+  sealing fingerprint, root and argocd states; no secret; invalid values show
+  as `invalid`). The block can also read `First-boot reports: unreadable` (the
+  file is not valid JSON), `First-boot reports: none` (no accepted node),
+  and per node `no report yet` or `unreadable`. The 7-day preview artifact
+  holds only an allowlisted projection of the reports (`done-reports.json`,
+  written by `contabo_stack.py project-reports`) with its
+  `done-reports.json.sha256`, which `preview-check` verifies like the
+  reinstall plan; the raw node-written file is never uploaded. In the Guards list, `firewall` is the preview rule
+  check and `firewall-config` the committed stack-file check.
 
 ## Cloudflare host tunnel (issue 751, S38.3)
 

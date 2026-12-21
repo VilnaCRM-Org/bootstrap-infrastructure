@@ -8,10 +8,12 @@ config:
   contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: UK
   contabo-clusters:productId: V167
-  # The firewall stays detached until the Cloudflare Access host tunnel
-  # (S38.3) works; the Contabo VNC console is the break-glass path. Attaching
-  # is a reviewed one-line change (see docs/contabo-provider.md).
-  contabo-clusters:firewallAttach: false
+  # The rehearsal attach is the statefulness canary (issue 792). This is a
+  # one-node stack, so the firewall has no accept rule and drops all inbound
+  # traffic. Admin access is Cloudflare Access (S38.3) or the Contabo VNC
+  # console. To undo: a reviewed revert plus `/pulumi test up`. That is an API
+  # call and needs no node access (see docs/k3s-node-bootstrap.md).
+  contabo-clusters:firewallAttach: true
   # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry is
   # added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
   contabo-clusters:image: ubuntu-24.04

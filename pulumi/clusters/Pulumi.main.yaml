@@ -9,9 +9,10 @@ config:
   contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: EU
   contabo-clusters:productId: V167
-  # The firewall stays detached until the Cloudflare Access host tunnel
-  # (S38.3) works; the Contabo VNC console is the break-glass path. Attaching
-  # is a reviewed one-line change (see docs/contabo-provider.md).
+  # The firewall stays detached for now. Attach it in its own later PR, after
+  # main-1, main-2 and main-3 are verified and the rehearsal generation 2
+  # reinstall under the attached firewall passed. The plan check RI019 refuses
+  # an earlier attach (issue 792, docs/k3s-node-bootstrap.md).
   contabo-clusters:firewallAttach: false
   # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry per
   # node is added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
@@ -32,11 +33,31 @@ config:
       importId: "203850598"
       wireguardIp: 10.89.0.1
       wireguardPublicKey: 5gqImiLq67BPNZ0R2RPU8uoQlKkTicHM6wnjP90G03Y=
+      # Rollout step 2 (docs/k3s-node-bootstrap.md): reinstall main-1 as the
+      # init node of the main cluster. DESTRUCTIVE: wipes the disk. Needs the
+      # label allow-destructive-infra-change and the reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: init
     - name: main-2
       importId: "203859931"
       wireguardIp: 10.89.0.2
       wireguardPublicKey: ly1dMuKRX/wXQcHCwVChHcvaunjA5IJ8xG+b5j34OzU=
+      # Rollout step 3 (docs/k3s-node-bootstrap.md): reinstall main-2 and join
+      # it to main-1. DESTRUCTIVE: wipes the disk. Needs a verified main-1 done
+      # report (RI016), the label allow-destructive-infra-change and the
+      # reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: join
     - name: main-3
       importId: "203859932"
       wireguardIp: 10.89.0.3
       wireguardPublicKey: bgsokWapBOUrydj/vIaKvf6sTeNX7xrdOvJW/V0YNhs=
+      # Rollout step 4 (docs/k3s-node-bootstrap.md): reinstall main-3 and join
+      # it to main-1. DESTRUCTIVE: wipes the disk. Needs a verified main-1 done
+      # report (RI016), the label allow-destructive-infra-change and the
+      # reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: join

@@ -1112,8 +1112,16 @@ def test_main_init_plan_has_the_documented_shape(
         ],
         "findings": [],
         "nodeCidrs": sorted(CIDRS),
+        "verified": [],
     }
-    assert set(plan) == {"schema", "stack", "pending", "findings", "nodeCidrs"}
+    assert set(plan) == {
+        "schema",
+        "stack",
+        "pending",
+        "findings",
+        "nodeCidrs",
+        "verified",
+    }
 
 
 def test_rehearsal_init_plan_passes(
@@ -1160,6 +1168,157 @@ def test_plan_is_deterministic_and_has_no_secret_dependent_field(
         inputs, instances={"data": list(reversed(inputs.instances["data"]))}
     )
     assert ri.plan_sha256(ri.build_plan(reordered)) == ri.plan_sha256(first)
+
+
+# ------------------------------------------------------- plan: firewall attach
+
+FIREWALL_TYPE = "contabo:index/firewall:Firewall"
+
+
+def firewall_preview(
+    new_ids: Any = None,
+    old: dict[str, Any] | None = None,
+    op: str = "update",
+    key: str = "instanceIds",
+) -> dict[str, Any]:
+    """Return a redacted preview with one Firewall step and the node steps."""
+    new_ids = ["101"] if new_ids is None else new_ids
+    step: dict[str, Any] = {
+        "op": op,
+        "urn": "urn:pulumi:main::contabo-clusters::" + FIREWALL_TYPE + "::cluster-fw",
+        "newState": {"type": FIREWALL_TYPE, "inputs": {key: new_ids}},
+    }
+    if old is not None:
+        step["oldState"] = {"type": FIREWALL_TYPE, **old}
+    return {"steps": [step]}
+
+
+def with_nodes(preview: dict[str, Any]) -> dict[str, Any]:
+    """Add the tracked main node steps to a firewall preview."""
+    return {"steps": [*preview_for("main")["steps"], *preview["steps"]]}
+
+
+def test_attach_change_compares_the_new_ids_with_the_old_state() -> None:
+    """Absent, empty or different old ids attach; the same ids and a detach do not."""
+    cases: list[tuple[dict[str, Any], bool]] = [
+        (firewall_preview(old=None, op="create"), True),
+        (firewall_preview(old={"inputs": {"instanceIds": []}}), True),
+        (firewall_preview(old={"outputs": {"instance_ids": ["102"]}}), True),
+        (firewall_preview(old={"inputs": {"instanceIds": ["101"]}}), False),
+        (firewall_preview(old={"outputs": {"instanceIds": ["101"]}}), False),
+        (firewall_preview(old={"outputs": {"instance_ids": ["101"]}}), False),
+        (firewall_preview(old={"inputs": "x", "outputs": None}), True),
+        (firewall_preview(new_ids=[], old={"inputs": {"instanceIds": ["1"]}}), False),
+        (firewall_preview(new_ids="101", old=None), True),
+        (firewall_preview(new_ids="", old=None), False),
+        (firewall_preview(new_ids=None, old={"inputs": {"instanceIds": "u"}}), True),
+        (
+            firewall_preview(
+                old={"inputs": {"instanceIds": ["101"]}}, key="instance_ids"
+            ),
+            False,
+        ),
+        (firewall_preview(op="delete", old={"inputs": {}}), False),
+        (firewall_preview(op="same", old={"inputs": {}}), False),
+        (firewall_preview(op="same", old=None), False),
+    ]
+    for preview, expected in cases:
+        assert ri.attach_change(preview) is expected, preview
+    assert ri.attach_change(preview_for("main")) is False
+    mixed = firewall_preview(
+        ["101", "102"], {"inputs": {"instanceIds": ["102", "101"]}}
+    )
+    assert ri.attach_change(mixed) is False
+    both = firewall_preview(
+        ["101"],
+        {"inputs": {"instanceIds": ["101"]}, "outputs": {"instanceIds": ["9"]}},
+    )
+    assert ri.attach_change(both) is True
+    two_new = firewall_preview(["101"], {"inputs": {"instanceIds": ["101"]}})
+    two_new["steps"][0]["newState"]["inputs"]["instance_ids"] = ["102"]
+    assert ri.attach_change(two_new) is True
+
+
+@pytest.mark.usefixtures("cloud", "seam")
+class TestAttachFindings:
+    """RI018 and RI019: attach only alone and only after every node is verified."""
+
+    @staticmethod
+    def _verified_main() -> tuple[ri.Ledger, dict[str, Any]]:
+        entries = {
+            "main_1": ledger_entry("main-1"),
+            "main_2": ledger_entry("main-2", role="join"),
+            "main_3": ledger_entry("main-3", role="join"),
+        }
+        reports = {
+            k.replace("_", "-"): done_report(k.replace("_", "-"), e)
+            for k, e in entries.items()
+        }
+        return make_ledger(**entries), reports
+
+    def test_ri018_attach_with_a_pending_reinstall(self, tmp_path: Path) -> None:
+        """RI018: attach and a pending reinstall of the stack refuse the up."""
+        ledger, reports = self._verified_main()
+        acked = {
+            "main-2": {"generation": 2, "role": "join", "previousMemberRemoved": 2}
+        }
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            preview=with_nodes(firewall_preview(old=None, op="create")),
+            main_reinstall=acked,
+        )
+        assert "RI018" in codes(plan)
+        assert ri.blocking(plan)
+
+    def test_ri019_attach_with_an_unverified_node(self, tmp_path: Path) -> None:
+        """RI019: each configured node that is not verified gets one finding."""
+        ledger, reports = verified_main1()
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            preview=with_nodes(firewall_preview(old=None, op="create")),
+        )
+        found = [(f["code"], f["node"]) for f in plan["findings"]]
+        assert found == [("RI019", "main-2"), ("RI019", "main-3")]
+        assert plan["pending"] == [] and ri.blocking(plan)
+
+    def test_attach_with_all_nodes_verified_passes(self, tmp_path: Path) -> None:
+        """No finding and no block when every node is verified and none pending."""
+        ledger, reports = self._verified_main()
+        plan = _plan(
+            tmp_path,
+            ledger=ledger,
+            reports=reports,
+            preview=with_nodes(firewall_preview(old=None, op="create")),
+        )
+        assert plan["findings"] == [] and not ri.blocking(plan)
+
+    def test_no_attach_change_has_no_finding(self, tmp_path: Path) -> None:
+        """Unchanged instance ids never produce RI018 or RI019."""
+        preview = firewall_preview(old={"inputs": {"instanceIds": ["101"]}})
+        plan = _plan(tmp_path, preview=with_nodes(preview))
+        assert plan["findings"] == [] and not ri.blocking(plan)
+
+    def test_detach_has_no_finding(self, tmp_path: Path) -> None:
+        """Empty new ids detach the firewall; that is never refused."""
+        preview = firewall_preview([], {"inputs": {"instanceIds": ["101"]}})
+        plan = _plan(tmp_path, preview=with_nodes(preview))
+        assert plan["findings"] == [] and not ri.blocking(plan)
+
+
+def test_blocking_rule_for_attach_and_other_findings() -> None:
+    """RI018 and RI019 block without a pending node; other findings do not."""
+    finding = {"code": "RI019", "node": "main-2", "message": "m"}
+    assert ri.blocking({"pending": [], "findings": [finding]})
+    assert ri.blocking({"pending": [], "findings": [{**finding, "code": "RI018"}]})
+    other = {**finding, "code": "RI015"}
+    assert not ri.blocking({"pending": [], "findings": [other]})
+    assert ri.blocking({"pending": [{"node": "x"}], "findings": [other]})
+    assert not ri.blocking({"pending": [{"node": "x"}], "findings": []})
+    assert not ri.blocking({"pending": [], "findings": []})
 
 
 # ------------------------------------------------------------ plan: findings
@@ -2619,6 +2778,34 @@ def test_cli_plan_writes_canonical_json_and_exit_codes(
     assert "RI011" in capsys.readouterr().out
 
 
+def test_cli_plan_exits_1_for_ri019_without_a_pending_node(
+    tmp_path: Path,
+    cloud: FakeCloudInit,
+    seam: FakeSeam,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """plan: an attach while nodes are unverified exits 1 with nothing pending."""
+    write_stack_files(tmp_path)
+    instances = _write(tmp_path / "in" / "instances.json", discover_doc())
+    output = tmp_path / "out" / "reinstall-plan.json"
+    argv = [
+        *_cli_args(tmp_path, "plan"),
+        "--instances",
+        str(instances),
+        "--output",
+        str(output),
+    ]
+    _write(
+        tmp_path / "in" / "preview.json",
+        with_nodes(firewall_preview(old=None, op="create")),
+    )
+    capsys.readouterr()
+    assert ri.main(argv, environ={}) == 1
+    out = capsys.readouterr().out
+    assert "0 pending" in out and "RI019 main-1" in out
+    assert json.loads(output.read_text(encoding="utf-8"))["pending"] == []
+
+
 def test_cli_plan_refuses_missing_inputs(
     tmp_path: Path, cloud: FakeCloudInit, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3565,3 +3752,19 @@ def test_default_apply_context_has_a_redirect_refusing_opener() -> None:
         REVISION,
     )
     assert callable(ctx.opener) and ctx.tunnels == {}
+
+
+@pytest.mark.usefixtures("cloud", "seam")
+def test_plan_lists_the_verified_nodes_sorted(tmp_path: Path) -> None:
+    """Accepted nodes with a passing done report appear in the plan's verified."""
+    e1, e2 = ledger_entry("main-1"), ledger_entry("main-2", role="join")
+    reports = {
+        "main-1": done_report("main-1", e1),
+        "main-2": done_report("main-2", e2, result="failed"),
+    }
+    plan = ri.build_plan(
+        build_inputs(
+            tmp_path, ledger=make_ledger(main_1=e1, main_2=e2), reports=reports
+        )
+    )
+    assert plan["verified"] == ["main-1"]
