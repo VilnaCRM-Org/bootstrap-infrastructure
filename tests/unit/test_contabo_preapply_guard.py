@@ -2985,7 +2985,7 @@ def test_zero_trust_config_without_config_and_extra_keys_refused() -> None:
     assert _has(_zt_findings(step), "warpRouting is unexpected")
     step = _zt_tunnel_config()
     step["newState"]["inputs"]["config"] = "x"
-    assert _has(_zt_findings(step), "config is 'x'")
+    assert _has(_zt_findings(step), "config is a str")
     step = _zt_tunnel_config()
     step["newState"]["inputs"] = None
     assert _zt_findings(step)
@@ -3195,7 +3195,7 @@ def test_zero_trust_placeholder_requires_dependency_binding(build: Any) -> None:
         else:
             state["propertyDependencies"] = "x"
             state["dependencies"] = "x"
-        assert _has(_zt_findings(step), "is not bound by dependencies")
+        assert _has(_zt_findings(step), "shows no dependency on")
 
 
 def test_zero_trust_placeholder_binding_falls_back_to_dependencies() -> None:
@@ -3207,7 +3207,7 @@ def test_zero_trust_placeholder_binding_falls_back_to_dependencies() -> None:
 def test_zero_trust_property_dependency_wins_over_resource_dependencies() -> None:
     step = _zt_app()
     step["newState"]["propertyDependencies"]["policies"] = []
-    assert _has(_zt_findings(step), "is not bound by dependencies")
+    assert _has(_zt_findings(step), "shows no dependency on")
 
 
 # --------------------------------------------------- normalisation collisions
@@ -3264,3 +3264,35 @@ def test_secret_key_survives_redaction_and_is_refused() -> None:
     assert _has(findings, "tunnelSecret is unexpected")
     clean = stack.redact_preview({"steps": [_zt_tunnel()]})
     assert guard.check_zero_trust(clean, _zt_config()).ok
+
+
+SECRET = "PLAINTEXT-SECRET-input-9f3a"
+
+
+def test_zero_trust_findings_never_echo_actual_values() -> None:
+    """The check runs on the raw preview; no actual input may reach a finding."""
+    findings: list[str] = []
+    # scalar, list-length, list-element and mapping-type mismatches
+    findings += _zt_findings(_zt_policy(name=SECRET, decision=SECRET))
+    findings += _zt_findings(_zt_policy(includes=[SECRET, SECRET]))
+    findings += _zt_findings(_zt_policy(includes=SECRET))
+    findings += _zt_findings(_zt_app(allowedIdps=[SECRET], type=SECRET))
+    findings += _zt_findings(_zt_tunnel_config([{"service": SECRET}]))
+    config = _zt_tunnel_config()
+    config["newState"]["inputs"]["config"] = SECRET
+    findings += _zt_findings(config)
+    # unexpected key with a secret value, and a secret-named key
+    findings += _zt_findings(_zt_tunnel(**{"extra": SECRET}))
+    # reference mismatches: placeholder slot, literal id, content, policy id
+    foreign = _zt_tunnel_config()
+    foreign["newState"]["inputs"]["tunnelId"] = SECRET
+    findings += _zt_findings(foreign)
+    findings += _zt_findings(foreign, existing=True)
+    app = _zt_app(policies=[{"id": SECRET, "precedence": 1}])
+    findings += _zt_findings(app) + _zt_findings(app, existing=True)
+    dns = _zt_dns("update", content=SECRET + ".cfargotunnel.com")
+    findings += _zt_findings(dns, existing=True)
+    assert findings
+    assert not any(SECRET in item for item in findings)
+    assert _has(findings, "is not the id of")
+    assert _has(findings, "is not the unknown placeholder")

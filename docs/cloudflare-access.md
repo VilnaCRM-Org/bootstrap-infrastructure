@@ -96,11 +96,12 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
   - the config `tunnelId`, the DNS content and the application's policy id
     must be the real id of the paired expected resource, or the unknown
     placeholder only on a create while that resource is created in the same
-    preview and the step's `propertyDependencies` (else `dependencies`) name
-    it. A placeholder proves only that the value depends on the target, not
-    that the applied value is the target's id: a crafted computed value such
-    as `tunnel.id.apply(lambda _: "<other id>")` is caught by review of the
-    program diff on first-enable and add-node applies, and by the next
+    preview and the step's `propertyDependencies` entry for that input (else
+    its `dependencies`) lists the target. That shows only that the value
+    depends on the target, not that the applied value is the target's id: a
+    crafted computed value such as `tunnel.id.apply(lambda _: "<other id>")`
+    is caught by the apply approver's review of the program diff on
+    first-enable and add-node applies, and by the next
     preview, which compares the `same` step with its literal ids. A unit test
     lints, by `ast`, the three reference fields of
     `pulumi/clusters/_zero_trust.py` (config `tunnel_id`, application
@@ -111,9 +112,13 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     `Output.format` the program uses, and Zero Trust or DNS constructors in
     other `pulumi/clusters` modules. It
     is a best-effort lint, not a security boundary: deliberate Python
-    indirection defeats it. The boundaries are the runtime exact-match guard,
-    `same`-step detection on the next preview and CODEOWNERS review of program
-    changes;
+    indirection defeats it. The apply-time boundaries are the runtime
+    exact-match guard, `same`-step detection on the next preview and the
+    `contabo-<env>` environment approval of the apply (below);
+  - findings never print an input's actual value (the check runs on the raw
+    preview): they give the property path, the expected value from the
+    committed config and the actual value's type, and for references only
+    "is not the id of <target>";
   - CI checks the redacted preview, so redaction keeps a secret- or
     token-named key with the value `[redacted]` rather than dropping it.
   `same` steps are compared like the rest (inputs from the new state, else
@@ -121,16 +126,30 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
   shows in the next preview. R2 steps are limited to the stack's own
   bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
   refused.
+- What the guard trusts. `/pulumi test|prod up` dispatches
+  `contabo-pulumi.yml` at the PR head ref, so plan and apply run the
+  unmerged PR-head program and the PR-head `Pulumi.<stack>.yaml`. The guard's
+  "committed config" is therefore the PR head's stack file: a PR can change
+  `zoneName`, `accessGithubTeam`, the nodes or the account id, and the guard
+  follows it. CODEOWNERS and branch protection are a merge gate only. The
+  apply-time boundaries are the runtime exact-match guard and the
+  `contabo-<env>` environment approval of the apply (required reviewer), which
+  is meaningful only if the approver reviews the PR diff including the
+  `Pulumi.<stack>.yaml` diff before approving.
 - The token lives only in the `contabo-test` environment secret, read only by
   jobs that need the environment's approval.
-- Owner recommendation: make both environments equally strict. In GitHub,
-  repository Settings, Environments, `contabo-test`: under "Deployment
-  protection rules" tick "Required reviewers" with the same reviewer as
-  `contabo-prod`; under "Deployment branches and tags" choose "Selected
-  branches and tags", "Add deployment branch or tag rule", type `main`, save.
-  Do the same for `contabo-prod` (today neither environment has a branch
-  rule). Before saving, confirm in a recent `apply-run` log that the job runs
-  on `refs/heads/main`, or the rule would block the apply.
+- Owner recommendation only; this PR neither changes nor enforces these
+  settings, and the owner decides. Live values as of 2026-12-21:
+  `contabo-test` has required reviewer Kravalg; `contabo-prod` has required
+  reviewers Kravalg or dmytrocraft; both have "Prevent self-review" off and no
+  deployment-branch policy. Recommended: Kravalg as the sole required
+  reviewer on both environments with "Prevent self-review" on. Both admin
+  tokens reach the whole Cloudflare account, so the weakest environment sets
+  the bar. Removing dmytrocraft as a `contabo-prod` approver is the owner's
+  call. Steps: Settings, Environments, `<env>`, "Required reviewers" (tick,
+  add Kravalg only) and "Prevent self-review" (tick), save; repeat for the
+  other environment. Do not add a `main`-only deployment-branch rule: applies
+  run from the PR head branch, so it would block every apply.
 - A separate Cloudflare account for test removes the cross-environment reach;
   it is listed under follow-ups.
 
@@ -189,7 +208,7 @@ the network path only. Use another node's hostname if one node is down.
    `make state-backend-up`. If the tokens were already created while the ids
    were placeholders (no zone grants), this preview instead updates the two
    admin tokens in place to add the zone grants.
-4. Confirm that `contabo-test` requires the same reviewer as `contabo-prod`.
+4. Confirm the owner's decision on the environment reviewers (recommendation above).
 5. In a reviewed PR set `zeroTrust.enabled: true` (rehearsal first), then `/pulumi test preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.

@@ -1825,8 +1825,13 @@ def _zt_inputs(step: Mapping[str, Any]) -> Any:
 
 
 def _zt_mismatch(path: str, actual: object, expected: object) -> str:
-    """Return the finding text of one differing value."""
-    return f"{path} is {actual!r}; it must be {expected!r}"
+    """Return the finding text of one differing value.
+
+    The check runs on the raw preview, so the actual value is never printed
+    (it could be a plaintext input); only its type and the expected value, which
+    comes from the committed config, are.
+    """
+    return f"{path} is a {type(actual).__name__}; it must be {expected!r}"
 
 
 def _zt_diff_mapping(
@@ -1902,7 +1907,7 @@ def _step_id(step: Mapping[str, Any]) -> str | None:
 
 
 def _zt_bound(ctx: _ZtStep, prop: str, target: Mapping[str, Any]) -> bool:
-    """Return True when the step's dependency info names the target's URN.
+    """Return True when the step's dependency info lists the target's URN.
 
     Pulumi records the resources an input was computed from in the state's
     ``propertyDependencies`` and the union with ``depends_on`` in
@@ -1921,7 +1926,8 @@ def _zt_ref_findings(ctx: _ZtStep, ref: _Ref, actual: object) -> list[str]:
 
     The unknown placeholder is valid only while the target is created in the
     same preview, the referring step is a create and the step's dependency info
-    binds the input to the target; otherwise the value must be the real id of a
+    shows the input (or, failing a per-property entry, the resource) depends on
+    the target; otherwise the value must be the real id of a
     target that is ``same``, updated or imported (never read). A missing target
     or id fails closed.
     """
@@ -1933,21 +1939,29 @@ def _zt_ref_findings(ctx: _ZtStep, ref: _Ref, actual: object) -> list[str]:
     if op == "create":
         if ctx.op != "create":
             return [f"{ctx.urn} {label} refers to {name}, created in this preview"]
-        findings = _expect_value(ctx.urn, label, actual, UNKNOWN_PLACEHOLDER)
+        findings = _ref_equals(
+            ctx.urn, label, actual, UNKNOWN_PLACEHOLDER, "the unknown placeholder"
+        )
         if not _zt_bound(ctx, label, step):
-            findings.append(f"{ctx.urn} {label} is not bound by dependencies to {name}")
+            findings.append(f"{ctx.urn} {label} shows no dependency on {name}")
         return findings
     resource_id = _step_id(step)
     if op not in ZT_ID_OPS or resource_id is None:
         return [f"{ctx.urn} {label} refers to {name}, which has no usable id"]
-    return _expect_value(ctx.urn, label, actual, ref.template.format(resource_id))
+    expected = ref.template.format(resource_id)
+    return _ref_equals(ctx.urn, label, actual, expected, f"the id of {name}")
 
 
-def _expect_value(urn: str, label: str, actual: object, expected: object) -> list[str]:
-    """Return one finding unless the actual value equals the expected one."""
+def _ref_equals(
+    urn: str, label: str, actual: object, expected: object, what: str
+) -> list[str]:
+    """Return one finding unless the reference equals the expected value.
+
+    Neither the actual value nor the expected id is echoed.
+    """
     if actual == expected and type(actual) is type(expected):
         return []
-    return [f"{urn} {_zt_mismatch(label, actual, expected)}"]
+    return [f"{urn} {label} is not {what}"]
 
 
 def _zt_content_findings(
