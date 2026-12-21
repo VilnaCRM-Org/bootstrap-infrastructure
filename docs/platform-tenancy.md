@@ -302,11 +302,11 @@ Limits).
 - The live NetworkPolicy proof runs on k3d (kube-router) only. kind still proves
   sync, project scope and admission; its run prints
   `e2e: netpol probes skipped on kind (enforcement proof runs on k3d with kube-router)`.
-- Only the Namespaces carry `Delete=false`. A manual cascade delete of a
+- Among the tenancy chart objects, only the Namespaces carry `Delete=false`. A manual cascade delete of a
   `tenancy-<name>` Application (for example from the Argo CD UI) removes its
   NetworkPolicies, ResourceQuotas and LimitRange while the namespace and its
   workloads stay, so the namespace loses default-deny. Delete these
   Applications only without cascade; removing a catalog file is safe because
   the ApplicationSet sets `preserveResourcesOnDeletion`.
-- Quota numbers are placeholders; S38.5 owns the final sizes and the
-  PriorityClasses.
+- S4.9 rechecks the CPU and memory quota numbers; the storage and
+  object-count numbers are small S38.5 defaults.

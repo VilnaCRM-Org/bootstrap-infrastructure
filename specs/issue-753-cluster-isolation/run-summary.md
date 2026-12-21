@@ -108,3 +108,9 @@ CI: `Infrastructure Promotion Scope` fails with startup_failure on every open PR
 - Local: 1645 platform tests passed, 100 % line and branch on
   `platform_tree.py`, `platform_tenancy.py` and `platform_versions.py`; ty and
   xenon clean (pre-existing `deployment_controller.py` warning).
+
+## Local final gate (owner rule 2026-12-21: local reviewers only, no CodeRabbit)
+
+| Loop | Head | fr-nfr-reviewer (Opus) | Code review (high) | Action |
+|---|---|---|---|---|
+| 1 | 4459053 | PASS (static), 3 Low: R1 annotation text, ambiguous "only the Namespaces" bullet, stale "S38.5 owns sizes" bullet | 0 important, 2 nits (same R1 text and stale bullet) | All docs-only; fixed in the next commit |
