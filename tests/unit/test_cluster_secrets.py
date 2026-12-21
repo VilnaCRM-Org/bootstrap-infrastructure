@@ -35,21 +35,11 @@ import cluster_secrets as cs  # noqa: E402
 
 REPO = cs.DEFAULT_REPO
 PASSPHRASE = "fake-escrow-passphrase-0001"
-# What contracts #794 reads (docs/k3s-node-bootstrap.md, reinstall-run job).
-BOOTSTRAP_794 = {
-    "K3S_CLUSTER_TOKEN",
-    "K3S_ETCD_S3_ACCESS_KEY_ID",
-    "K3S_ETCD_S3_SECRET_ACCESS_KEY",
-    "K3S_SEALING_CERT_PEM",
-    "K3S_SEALING_KEY_PEM",
-    "ARGOCD_GITHUB_APP_ID",
-    "ARGOCD_GITHUB_APP_INSTALLATION_ID",
-    "ARGOCD_GITHUB_APP_PRIVATE_KEY",
-    "CONTABO_WG_PRIVATE_KEY_MAIN_1",
-    "CONTABO_WG_PRIVATE_KEY_MAIN_2",
-    "CONTABO_WG_PRIVATE_KEY_MAIN_3",
-    "CONTABO_WG_PRIVATE_KEY_REHEARSAL_1",
-}
+# What #794 reads, taken from the reinstall helper itself, plus what the
+# bootstrap project (#798) writes into each environment.
+import contabo_reinstall as cr  # noqa: E402
+
+BOOTSTRAP_798_ENV = {"CLOUDFLARE_R2_ADMIN_TOKEN"}
 ORG_NAMES = {
     "CONTABO_CLIENT_ID",
     "CONTABO_CLIENT_SECRET",
@@ -58,9 +48,12 @@ ORG_NAMES = {
     "R2_ACCESS_KEY_ID",
     "R2_SECRET_ACCESS_KEY",
     "PULUMI_CONFIG_PASSPHRASE",
+    "CLOUDFLARE_R2_READ_TOKEN",
 }
 TEST_WG = "CONTABO_WG_PRIVATE_KEY_REHEARSAL_1"
 PROD_WG = [f"CONTABO_WG_PRIVATE_KEY_MAIN_{i}" for i in (1, 2, 3)]
+BOOTSTRAP_794 = {*cr.COMMON_ENV, *cr.INIT_ENV}
+ENV_794 = BOOTSTRAP_794 | BOOTSTRAP_798_ENV
 RULES = [
     {
         "type": "required_reviewers",
@@ -217,15 +210,19 @@ def make_pair(escrow: Path, env: str = "test") -> tuple[Path, str]:
 def test_contract_equals_the_names_794_reads_and_the_organization_names() -> None:
     """AC-1: environment names are exactly what #794 reads; org names are listed."""
     contract = ct.load_contract()
-    assert ct.bootstrap_names(contract) == BOOTSTRAP_794
-    assert ct.env_names(contract, "test") == (BOOTSTRAP_794 - set(PROD_WG))
-    assert ct.env_names(contract, "prod") == (BOOTSTRAP_794 - {TEST_WG})
+    assert all(n.startswith(cr.WG_ENV_PREFIX) for n in [TEST_WG, *PROD_WG])
+    assert ct.bootstrap_names(contract) == ENV_794 | {TEST_WG, *PROD_WG}
+    assert ct.env_names(contract, "test") == ENV_794 | {TEST_WG}
+    assert ct.env_names(contract, "prod") == ENV_794 | set(PROD_WG)
     org = {r["name"] for r in contract["secrets"] if r["scope"] == "organization"}
     assert org == ORG_NAMES
     for row in contract["secrets"]:
         assert {"consumer", "rotation"} <= set(row)
         assert (row["scope"] == "organization") == (row["environments"] == [])
-        assert (row["source"] == "state-backend") == (row["name"] in ORG_NAMES)
+        if row["scope"] == "organization":
+            assert row["source"] == "state-backend"
+        if row["source"] == "state-backend" and row["scope"] == "environment":
+            assert row["name"].startswith(("K3S_ETCD_S3_", "CLOUDFLARE_R2_ADMIN"))
 
 
 def test_contract_wireguard_names_follow_the_real_stack_files() -> None:

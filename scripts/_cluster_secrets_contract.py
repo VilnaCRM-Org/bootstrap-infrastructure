@@ -15,7 +15,7 @@ CLUSTERS_DIR = REPO_ROOT / "pulumi" / "clusters"
 CONTRACT_NAME = "cluster-secrets.json"
 PLACEHOLDER = "REPLACE_WITH_"
 SCOPES = ("environment", "organization")
-SOURCES = ("generated", "owner", "r2-etcd-key", "state-backend")
+SOURCES = ("generated", "owner", "state-backend")
 FINGERPRINT_KEY = "contabo-clusters:sealingCertSha256"
 NODES_KEY = "contabo-clusters:nodes"
 

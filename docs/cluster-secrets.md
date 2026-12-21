@@ -17,8 +17,9 @@ every value must differ per environment (the generator makes fresh values per ru
 | Name | Scope and environments | Source | Consumer | Rotation |
 | --- | --- | --- | --- | --- |
 | `K3S_CLUSTER_TOKEN` | environment: test, prod | generated | reinstall-run, every node | `make cluster-secrets-generate ENV=<env> ESCROW_DIR=<dir> ROTATE=K3S_CLUSTER_TOKEN`, then reinstall every node |
-| `K3S_ETCD_S3_ACCESS_KEY_ID` | environment: test, prod | r2-etcd-key | reinstall-run, every node | rotate the per-cluster etcd R2 key (S1.5), then `gh secret set` |
-| `K3S_ETCD_S3_SECRET_ACCESS_KEY` | environment: test, prod | r2-etcd-key | reinstall-run, every node | as above |
+| `K3S_ETCD_S3_ACCESS_KEY_ID` | environment: test (rehearsal token), prod (main token) | state-backend | reinstall-run, every node | bootstrap project, see `docs/r2-buckets.md`; no manual `gh secret set` |
+| `K3S_ETCD_S3_SECRET_ACCESS_KEY` | environment: test, prod | state-backend | reinstall-run, every node | as above |
+| `CLOUDFLARE_R2_ADMIN_TOKEN` | environment: test, prod | state-backend | `contabo-pulumi.yml` apply-run `up --plan` step | as above |
 | `K3S_SEALING_CERT_PEM` | environment: test, prod | generated | reinstall-run, init node | `make cluster-secrets-generate ENV=<env> ESCROW_DIR=<dir> ROTATE=sealing` (the pair), then re-seal every SealedSecret |
 | `K3S_SEALING_KEY_PEM` | environment: test, prod | generated | reinstall-run, init node | as above (`ROTATE=sealing`, the pair) |
 | `ARGOCD_GITHUB_APP_ID` | environment: test, prod | owner | reinstall-run, init node | `make cluster-secrets-argocd ENV=<env> APP_ID=<digits> INSTALLATION_ID=<digits> KEY_FILE=<pem> ROTATE=argocd` |
@@ -28,10 +29,12 @@ every value must differ per environment (the generator makes fresh values per ru
 | `CONTABO_WG_PRIVATE_KEY_REHEARSAL_1` | environment: test only | generated | reinstall-run, node rehearsal-1 | as above |
 | `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`, `CONTABO_API_USER`, `CONTABO_API_PASSWORD` | organization | state-backend | credentialed steps of `contabo-pulumi.yml` | see human step H1 |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `PULUMI_CONFIG_PASSPHRASE` | organization | state-backend | credentialed steps of `contabo-pulumi.yml` | see `docs/state-backend.md` |
+| `CLOUDFLARE_R2_READ_TOKEN` | organization | state-backend | preview and plan steps of `contabo-pulumi.yml` | bootstrap project, see `docs/r2-buckets.md` |
 
 The organization rows are listed for completeness; `check` does not require
-them in the environments. The etcd S3 key is its own per-cluster R2 key (S1.5
-purpose `etcd`), never the state-backend key.
+them in the environments. The etcd S3 key is its own per-cluster R2 token
+(`k3s-etcd-main` for prod, `k3s-etcd-rehearsal` for test), never the
+state-backend key.
 
 ## Owner commands
 
@@ -100,15 +103,13 @@ deployment branch policy would block it. A deployment branch policy,
 hardening follow-up, not a requirement of `check`. Run
 `make cluster-secrets-check ENV=all` after the secrets are stored.
 
-## etcd S3 key (owner step)
+## etcd S3 key and R2 tokens (bootstrap project)
 
-Create the per-cluster etcd R2 key (S1.5, purpose `etcd`), then store it with
-the interactive prompt, never on the command line:
-
-```bash
-gh secret set K3S_ETCD_S3_ACCESS_KEY_ID --env contabo-<env> --repo VilnaCRM-Org/bootstrap-infrastructure
-gh secret set K3S_ETCD_S3_SECRET_ACCESS_KEY --env contabo-<env> --repo VilnaCRM-Org/bootstrap-infrastructure
-```
+The bootstrap project (`pulumi/state-backend`) writes `K3S_ETCD_S3_ACCESS_KEY_ID`,
+`K3S_ETCD_S3_SECRET_ACCESS_KEY` and `CLOUDFLARE_R2_ADMIN_TOKEN` into the
+environments and the organization secret `CLOUDFLARE_R2_READ_TOKEN`; see
+`docs/r2-buckets.md`. The owner sets nothing by hand. After that apply,
+`make cluster-secrets-check ENV=all` confirms the names are present.
 
 ## Argo CD GitHub App (owner step)
 
@@ -137,7 +138,7 @@ Create exactly one app per environment, `vilnacrm-argocd-prod` and
 | H3 State backend passphrase and token per `docs/state-backend.md` | Kravalg | to be recorded by the owner |
 | `generate` test and prod, escrow copies handed to custodians | Kravalg | to be recorded by the owner |
 | Argo CD GitHub App created and installed | Kravalg | to be recorded by the owner |
-| etcd R2 keys stored (S1.5) | Kravalg | to be recorded by the owner |
+| bootstrap project applied (etcd and R2 tokens written, `docs/r2-buckets.md`) | Kravalg | to be recorded by the owner |
 
 ## Custody record
 
