@@ -200,7 +200,7 @@ Live checks:
 | Statefulness, first boot | Rehearsal-1 generation 2 reinstall with the firewall attached; done report `"result": "ok"` | Before the `main` attach | First boot (R2, GitHub, apt, DNS, NTP) survives the firewall |
 | External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
 | Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
-| Host layer | `nft list table inet vilna_host` through Cloudflare Access once `zeroTrust` is enabled; before that from the rescue system (docs/cloudflare-access.md) | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
+| Host layer | `kubectl debug node/<node> --profile=sysadmin -it --image=<pinned debug image> -- chroot /host nft list table inet vilna_host` over the Access kube path, once `zeroTrust` is enabled and admin kube credentials exist (docs/cloudflare-access.md follow-ups); record PENDING until then. The rescue system cannot prove it: it does not load the node's ruleset | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
 | WireGuard only (R63) | `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` on main-2 during a pod-to-pod request to main-3 captures no packet | After the `main` joins | Node-to-node traffic is only WireGuard |
 
 `make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
@@ -222,8 +222,8 @@ IPv6 path in the Contabo panel.
 Recovery: the attach and the detach are Contabo API calls made by Pulumi, so
 undoing a wrong attach needs no node access. Open a reviewed PR that reverts
 `firewallAttach` to `false` and comment `/pulumi test up` (or `/pulumi prod up`).
-If a first boot failed under the firewall, the node is reachable through the
-VNC console. Follow the recovery table below, then bump the generation.
+If a first boot failed under the firewall, reach the node through the Contabo
+rescue system plus the VNC console (docs/cloudflare-access.md). Follow the recovery table below, then bump the generation.
 
 ## Verify
 
