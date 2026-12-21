@@ -3318,3 +3318,9 @@ def test_edge_tls_steps_refused_while_switch_is_off(enabled: Any) -> None:
 def test_edge_tls_switch_absent_parses_as_off() -> None:
     config = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
     assert config.edge_tls_enabled is False
+
+
+def test_unknown_placeholder_is_pulumis_unknown_string() -> None:
+    from pulumi.runtime import rpc
+
+    assert guard.UNKNOWN_PLACEHOLDER == rpc.UNKNOWN
