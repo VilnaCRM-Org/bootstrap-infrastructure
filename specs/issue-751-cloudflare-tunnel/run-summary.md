@@ -60,6 +60,7 @@ the same briefs.
 | 6 (loop 4/5) | PASS (static; advisories A2 VNC wording in design summaries, A3 debug image to pin with the credentials follow-up) | PASS carried from round 4: the diff since d6a9e62 is docs, specs and one test rename | 132b854 |
 | C1 (combined #751 + #691 gate, loop 1/5) | FAIL: F1 Access owner step 3 committed state `zoneIds` without clusters `zeroTrust.zoneId`, which fails `test_committed_zone_ids_match_the_clusters_zone`; F2 token scope docs lacked Zone Settings/WAF Write; F3 first preview 'creates' vs 'updates in place' | FAIL: same docs contradiction (2250 tests pass, no code bug) | d9fd4e8 |
 | C2 (loop 2/5) | FAIL: same r2-buckets.md rows/R3, 751 D5 note, and this log's 'everywhere' claim | FAIL: docs/r2-buckets.md token rows and R3 still listed DNS Write as the only zone grant; Pulumi.state.yaml comment and 751 architecture note likewise (67 tests pass) | b8e5d7f |
+| C3 (loop 3/5) | FAIL: #691 spec owner step 1 'merge #808, then this PR' and D8 retarget note (fixed in c7ee63e) | FAIL at 8f4a6ca on the same line; PASS at c7ee63e (575 tests) | 8f4a6ca / c7ee63e |
 
 Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
 Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
