@@ -193,8 +193,8 @@ def create_namespace(smoke: Smoke) -> None:
     labels = {pt.E2E_LABEL: smoke.args.run, **PSA_LABELS}
     meta = {"name": smoke.args.namespace, "labels": labels}
     obj = {"apiVersion": "v1", "kind": "Namespace", "metadata": meta}
-    smoke.made_namespace = True
     smoke.kube.run("create", "-f", "-", input_text=json.dumps(obj))
+    smoke.made_namespace = True
     smoke.note(f"chart-smoke: namespace {smoke.args.namespace} enforces restricted")
 
 
@@ -221,8 +221,10 @@ def install_crd(smoke: Smoke) -> None:
         raise pt.E2EError(
             f"{HTTPROUTE_CRD_NAME} already exists; the smoke needs the vendored CRD"
         )
+    # create, not apply: it fails if another run created the CRD meanwhile,
+    # so only the run whose create succeeded owns (and deletes) the CRD.
+    kube.run("create", "-f", "-", input_text=text)
     smoke.made_crd = True
-    kube.run(*APPLY, "-f", "-", input_text=text)
     deadline = smoke.deps.monotonic() + smoke.args.timeout
     target = f"crd/{HTTPROUTE_CRD_NAME}"
     kube.retry("wait", "--for=condition=Established", target, deadline=deadline)

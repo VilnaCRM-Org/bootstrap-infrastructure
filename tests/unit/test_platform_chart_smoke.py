@@ -238,7 +238,9 @@ def evidence(tmp_path: Path) -> str:
 
 def created(cluster: Cluster, kind: str) -> Any:
     for call, text in zip(cluster.calls, cluster.inputs, strict=True):
-        if "create" in call and text and json.loads(text).get("kind") == kind:
+        if "create" not in call or not text or not text.startswith("{"):
+            continue
+        if json.loads(text).get("kind") == kind:
             return json.loads(text)
     raise AssertionError(f"no {kind} was created")
 
@@ -294,12 +296,16 @@ def test_smoke_passes_and_keeps_the_template(tmp_path: Path) -> None:
     namespace = created(cluster, "Namespace")
     labels = namespace["metadata"]["labels"]
     assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
-    applied = [
-        text
+    crd_text = (ROOT / cs.HTTPROUTE_CRD).read_text(encoding="utf-8")
+    crd_calls = [
+        call
         for call, text in zip(cluster.calls, cluster.inputs, strict=True)
-        if "apply" in call and "--dry-run=server" not in call
+        if text == crd_text
     ]
-    assert applied == [(ROOT / cs.HTTPROUTE_CRD).read_text(encoding="utf-8")]
+    assert [call[3:6] for call in crd_calls] == [["create", "-f", "-"]]
+    assert not any(
+        "apply" in call and "--dry-run=server" not in call for call in cluster.calls
+    )
     assert deleted(cluster, "namespace") and deleted(cluster, "crd")
     text = evidence(tmp_path)
     for needle in (
@@ -489,3 +495,32 @@ def test_cleanup_problem_is_a_tool_error(tmp_path: Path) -> None:
 @pytest.mark.parametrize("script", [cs.INIT_SCRIPT, cs.MAIN_SCRIPT])
 def test_scripts_are_valid_sh(script: str) -> None:
     subprocess.run(["sh", "-n", "-c", script], check=True)  # nosec B603 B607
+
+
+def test_failed_namespace_create_does_not_authorize_its_deletion(
+    tmp_path: Path,
+) -> None:
+    """A pre-existing namespace (reused run name) is never deleted."""
+    cluster = Cluster()
+    cluster.fail["create -f -"] = done("", 1, "namespaces already exists")
+    assert run(tmp_path, cluster) == 3
+    assert not deleted(cluster, "namespace") and not deleted(cluster, "crd")
+
+
+def test_lost_crd_race_does_not_authorize_its_deletion(tmp_path: Path) -> None:
+    """Only the run whose CRD create succeeded deletes the CRD."""
+    cluster = Cluster()
+    crd_text = (ROOT / cs.HTTPROUTE_CRD).read_text(encoding="utf-8")
+    original = cluster.__call__
+
+    def racing(argv: list[str], **kwargs: Any) -> Any:
+        if kwargs.get("input_text") == crd_text:
+            cluster.calls.append(list(argv))
+            cluster.inputs.append(crd_text)
+            return done("", 1, "customresourcedefinitions already exists")
+        return original(argv, **kwargs)
+
+    clock = Clock()
+    deps = cs.Deps(racing, clock.sleep, clock.monotonic)
+    assert cs.main(argv(tmp_path), deps) == 3
+    assert deleted(cluster, "namespace") and not deleted(cluster, "crd")

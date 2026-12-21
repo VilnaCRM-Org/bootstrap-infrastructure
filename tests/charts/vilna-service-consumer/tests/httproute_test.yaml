@@ -535,3 +535,49 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "at '/httpRoute/rules/0/responseHeaders/set/0/value'"
+  - it: treats an omitted parentRef namespace as the release namespace (VS13)
+    release:
+      namespace: website
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+          sectionName: http
+        - name: edge
+          namespace: website
+          sectionName: http
+    asserts:
+      - failedTemplate:
+          errorPattern: "httpRoute.parentRefs\\[1\\] repeats the Gateway \"website/edge/http\""
+  - it: needs a sectionName for an omitted and an explicit release namespace (VS13)
+    release:
+      namespace: website
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+        - name: edge
+          namespace: website
+          sectionName: http
+    asserts:
+      - failedTemplate:
+          errorPattern: "httpRoute.parentRefs\\[0\\] needs a sectionName"
+  - it: keeps one Gateway name in two namespaces distinct (VS13)
+    release:
+      namespace: website
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+        - name: edge
+          namespace: edge
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    asserts:
+      - lengthEqual:
+          path: spec.parentRefs
+          count: 2

@@ -65,7 +65,7 @@ failure stops the render. Every message names the key path and the values.
 {{- if $v.httpRoute.enabled -}}
 {{- $parents := dict -}}
 {{- range $i, $ref := $v.httpRoute.parentRefs -}}
-{{- $key := printf "%s/%s/%s" (default "" $ref.namespace) $ref.name (default "" $ref.sectionName) -}}
+{{- $key := printf "%s/%s/%s" (default $.root.Release.Namespace $ref.namespace) $ref.name (default "" $ref.sectionName) -}}
 {{- if hasKey $parents $key -}}
 {{- fail (printf "vilna-service: httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique" $i $key) -}}
 {{- end -}}
@@ -73,7 +73,7 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- range $i, $ref := $v.httpRoute.parentRefs -}}
 {{- range $j, $other := $v.httpRoute.parentRefs -}}
-{{- if and (ne $i $j) (eq (default "" $ref.namespace) (default "" $other.namespace)) (eq $ref.name $other.name) (not $ref.sectionName) -}}
+{{- if and (ne $i $j) (eq (default $.root.Release.Namespace $ref.namespace) (default $.root.Release.Namespace $other.namespace)) (eq $ref.name $other.name) (not $ref.sectionName) -}}
 {{- fail (printf "vilna-service: httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once" $i $ref.name) -}}
 {{- end -}}
 {{- end -}}
