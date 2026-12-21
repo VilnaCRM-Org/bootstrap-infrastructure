@@ -173,8 +173,8 @@ Do the production step only after the matching test-stack step is verified.
   reinstall plan; the raw node-written file is never uploaded. The
   projection runs in the credentialed step of both the preview and the apply
   re-preview: as in the comment, a projected value that equals or contains a
-  run credential is `invalid`, and a node name that does is dropped (the
-  comment shows it as `invalid`). In the Guards list,
+  run credential is `invalid`, and a node name that does is left out of the
+  projection, so that node does not appear in the comment. In the Guards list,
   `firewall` is the preview rule check and `firewall-config` the committed
   stack-file check.
 

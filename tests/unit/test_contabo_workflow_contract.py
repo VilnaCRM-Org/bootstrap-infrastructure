@@ -1336,3 +1336,5 @@ def test_apply_plan_summary_shows_projected_reports() -> None:
     assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in secret["run"]
     assert '--output "${out}/done-reports.json"' in secret["run"][project:]
     assert secret["run"].index("contabo_reinstall.py plan") < project
+    # The plaintext plan is encrypted and shredded before the projection runs.
+    assert secret["run"].index('shred -u "${out}/plan.json"') < project

@@ -600,6 +600,10 @@ jobs:
             --images "${out}/reinstall/images.json" \
             --destructive-ack "${DESTRUCTIVE_ACK}" \
             --output "${out}/reinstall-plan.json" || reinstall_status=$?
+          gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
+            --output "${out}/plan.json.gpg" "${out}/plan.json" \
+            3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          shred -u "${out}/plan.json"
           # Project the node-written reports here, where the credential values
           # are set, so a value that holds one becomes invalid. The summary
           # step below has no credentials and reads only this projection.
@@ -608,10 +612,6 @@ jobs:
               --input "${out}/reinstall/done-reports.json" \
               --output "${out}/done-reports.json"
           fi
-          gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
-            --output "${out}/plan.json.gpg" "${out}/plan.json" \
-            3<<< "${PULUMI_CONFIG_PASSPHRASE}"
-          shred -u "${out}/plan.json"
           if [ "${status}" -ne 0 ]; then
             exit "${status}"
           fi

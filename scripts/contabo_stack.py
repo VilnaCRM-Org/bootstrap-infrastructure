@@ -1145,8 +1145,8 @@ def project_reports(reports: object, secret_values: Iterable[str] = ()) -> objec
     Only allowlisted keys survive and every value is validated, so the 7-day
     artifact never holds a raw node-written byte beyond those fields. A value
     that equals or contains one of ``secret_values`` becomes ``invalid``, as on
-    the summary path; a node name that does is dropped, where the summary shows
-    it as ``invalid``.
+    the summary path. A node name that does is dropped, so that node does not
+    appear in a comment built from the projection.
     """
     if not isinstance(reports, Mapping):
         return None
