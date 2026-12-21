@@ -1872,8 +1872,11 @@ def test_summarize_report_tolerates_odd_fields() -> None:
     assert "argocd invalid/invalid" in _reports_text(
         {"e": {"applications": {"argocd": [1]}}}
     )
-    assert stack._public_application([1]) == {"sync": "invalid", "health": "invalid"}
-    assert stack._public_application(None) is None
+    assert stack._public_application([1], ()) == {
+        "sync": "invalid",
+        "health": "invalid",
+    }
+    assert stack._public_application(None, ()) is None
     assert "sealing none" in text
     assert "root Synced/invalid, argocd missing" in text
     assert "generation invalid" in text
@@ -2125,6 +2128,57 @@ def test_project_reports_keeps_only_allowlisted_validated_keys() -> None:
     assert stack.project_reports(long_value)["n"]["k3sVersion"] == "invalid"
     assert stack.project_reports(["x"]) is None
     assert "secret" not in json.dumps(out)
+
+
+def test_project_reports_invalidates_values_holding_a_hidden_secret() -> None:
+    """A field equal to or containing a secret is invalid, as in the summary."""
+    raw = {
+        "main-1": {
+            **OK_REPORT,
+            "result": "failed",
+            "failedCheck": "probe-leak7-x",
+            "applications": {
+                "root": {"sync": "Synced", "health": "Healthy"},
+                "argocd": {"sync": "Synced", "health": "OutOfSync"},
+            },
+        },
+        "leak7-node": OK_REPORT,
+        "main-2": OK_REPORT,
+    }
+    secrets = ("", "Synced", "k3s1", "aaaa", "leak7")
+    out = stack.project_reports(raw, secrets)
+    assert isinstance(out, dict)
+    assert list(out) == ["main-1", "main-2"]
+    first = out["main-1"]
+    assert first["result"] == "failed" and first["generation"] == 1
+    assert first["failedCheck"] == "invalid"
+    assert first["k3sVersion"] == "invalid"
+    assert first["sealingFingerprint"] == "invalid"
+    assert first["applications"] == {
+        "root": {"sync": "invalid", "health": "Healthy"},
+        "argocd": {"sync": "invalid", "health": "OutOfSync"},
+    }
+    text = json.dumps(out)
+    assert all(secret not in text for secret in secrets if secret)
+    # An empty secret value never invalidates anything.
+    assert stack.project_reports({"n": OK_REPORT}, ("",))["n"]["k3sVersion"] == (
+        "v1.34.13+k3s1"
+    )
+
+
+def test_main_project_reports_redacts_the_credential_values(tmp_path: Path) -> None:
+    """The CLI passes the run's credential values into the projection."""
+    source = _write(tmp_path / "in.json", {"n": OK_REPORT})
+    target = tmp_path / "done-reports.json"
+    environ = {**FAKE_ENV, "CNTB_OAUTH2_PASS": "Healthy"}
+    argv = ["project-reports", "--input", str(source), "--output", str(target)]
+    assert stack.main(argv, environ=environ) == 0
+    written = json.loads(target.read_text("utf-8"))
+    assert written["n"]["applications"]["root"] == {
+        "sync": "Synced",
+        "health": "invalid",
+    }
+    assert "Healthy" not in target.read_text("utf-8")
 
 
 def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:

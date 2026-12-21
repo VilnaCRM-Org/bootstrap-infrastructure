@@ -1070,24 +1070,39 @@ def _verified_lines(plan: object, hidden: tuple[str, ...]) -> list[str]:
     return [f"Verified nodes: {shown}{suffix}"]
 
 
-def _public_text(value: object, pattern: re.Pattern[str]) -> str | None:
-    """Return a node-written string only if it matches its allowlist, else invalid."""
+def _holds_secret(value: str, hidden: tuple[str, ...]) -> bool:
+    """Return True when the value equals or contains a hidden secret value."""
+    return any(item in value for item in hidden)
+
+
+def _public_text(
+    value: object, pattern: re.Pattern[str], hidden: tuple[str, ...]
+) -> str | None:
+    """Return a node-written string only if it matches its allowlist, else invalid.
+
+    A value that equals or contains a hidden secret is invalid too, the same
+    rule the summary applies, so the artifact never carries a secret.
+    """
     if value is None:
         return None
     if not isinstance(value, str) or len(value) > REPORT_VALUE_LIMIT:
         return REPORT_INVALID
-    return value if pattern.fullmatch(value) else REPORT_INVALID
+    if _holds_secret(value, hidden) or not pattern.fullmatch(value):
+        return REPORT_INVALID
+    return value
 
 
-def _public_application(value: object) -> dict[str, str | None] | None:
+def _public_application(
+    value: object, hidden: tuple[str, ...]
+) -> dict[str, str | None] | None:
     """Project one application state to its sync and health words."""
     if value is None:
         return None
     if not isinstance(value, Mapping):
         return {"sync": REPORT_INVALID, "health": REPORT_INVALID}
     return {
-        "sync": _public_text(value.get("sync"), _REPORT_STATE),
-        "health": _public_text(value.get("health"), _REPORT_STATE),
+        "sync": _public_text(value.get("sync"), _REPORT_STATE, hidden),
+        "health": _public_text(value.get("health"), _REPORT_STATE, hidden),
     }
 
 
@@ -1098,7 +1113,7 @@ def _public_generation(value: object) -> object:
     return REPORT_INVALID
 
 
-def _public_report(report: object) -> object:
+def _public_report(report: object, hidden: tuple[str, ...]) -> object:
     """Project one done report to the allowlisted fields; never copy anything else."""
     if report is None or not isinstance(report, Mapping):
         return None if report is None else "unreadable"
@@ -1108,29 +1123,37 @@ def _public_report(report: object) -> object:
     return {
         "generation": _public_generation(report.get("generation")),
         "result": result if result in ("ok", "failed") else REPORT_INVALID,
-        "failedCheck": _public_text(report.get("failedCheck") or None, _REPORT_CHECK),
-        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION),
+        "failedCheck": _public_text(
+            report.get("failedCheck") or None, _REPORT_CHECK, hidden
+        ),
+        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION, hidden),
         "sealingFingerprint": _public_text(
-            report.get("sealingFingerprint"), _REPORT_SEAL
+            report.get("sealingFingerprint"), _REPORT_SEAL, hidden
         ),
         "applications": {
-            name: _public_application(states.get(name)) for name in REPORT_APPLICATIONS
+            name: _public_application(states.get(name), hidden)
+            for name in REPORT_APPLICATIONS
         },
     }
 
 
-def project_reports(reports: object) -> object:
+def project_reports(reports: object, secret_values: Iterable[str] = ()) -> object:
     """Return the public projection of the node-written done reports.
 
     Only allowlisted keys survive and every value is validated, so the 7-day
-    artifact never holds a raw node-written byte beyond those fields.
+    artifact never holds a raw node-written byte beyond those fields. A value
+    that equals or contains one of ``secret_values`` becomes ``invalid``, and a
+    node name that does is dropped, as on the summary path.
     """
     if not isinstance(reports, Mapping):
         return None
+    hidden = tuple(item for item in secret_values if item)
     return {
-        name: _public_report(report)
+        name: _public_report(report, hidden)
         for name, report in sorted(reports.items(), key=lambda item: str(item[0]))
-        if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+        if isinstance(name, str)
+        and _REPORT_NODE.fullmatch(name)
+        and not _holds_secret(name, hidden)
     }
 
 
@@ -1487,9 +1510,9 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK
 
 
-def _run_project_reports(args: argparse.Namespace, _context: Context) -> int:
-    """Write the allowlisted projection of the node-written done reports."""
-    projection = project_reports(_read_done_reports(args.input))
+def _run_project_reports(args: argparse.Namespace, context: Context) -> int:
+    """Write the allowlisted, redacted projection of the node-written done reports."""
+    projection = project_reports(_read_done_reports(args.input), context.hidden)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(projection, sort_keys=True, separators=(",", ":")) + "\n",

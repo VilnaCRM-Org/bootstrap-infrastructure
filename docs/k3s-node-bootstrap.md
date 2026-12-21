@@ -170,8 +170,11 @@ Do the production step only after the matching test-stack step is verified.
   holds only an allowlisted projection of the reports (`done-reports.json`,
   written by `contabo_stack.py project-reports`) with its
   `done-reports.json.sha256`, which `preview-check` verifies like the
-  reinstall plan; the raw node-written file is never uploaded. In the Guards list, `firewall` is the preview rule
-  check and `firewall-config` the committed stack-file check.
+  reinstall plan; the raw node-written file is never uploaded. As in the
+  comment, a projected value that equals or contains a run credential is
+  `invalid`, and a node name that does is dropped. In the Guards list,
+  `firewall` is the preview rule check and `firewall-config` the committed
+  stack-file check.
 
 ## Admin access
 
