@@ -17,16 +17,9 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pulumi-structural.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards` | Validates Pulumi metadata, workflow contracts, repository catalogs, static fanout, and Dockerfile safeguards |
-| `pulumi-policy.yml` | `make test-policy` | Validates the Pulumi policy pack and AWS guardrail coverage |
-| `security-scans.yml` | `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile` | Runs blocking security and repo-hygiene checks plus GitHub dependency review |
+| `pr-checks.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-heavy.yml` | `make test-mutation`, `make test-integration`, `make ci-pr`, `make test-platform-cluster` | Mutation, Integration, Local Battery and the Argo CD e2e matrix with the draft semantics below; also runs on `ready_for_review` |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
-| `python-quality.yml` | `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage` | Blocking Python quality, maintainability, architecture, dependency, and coverage gates |
-| `pulumi-unit.yml` | `make test-unit` | Mock-based Pulumi component tests with full coverage |
-| `pulumi-integration.yml` | `make test-integration` | Automation API lifecycle tests against a local file backend |
-| `pulumi-mutation.yml` | `make test-mutation` | Mutation analysis of the Pulumi component layer |
-| `bats-tests.yml` | `make test-cli` | CLI contract tests for the Makefile interface |
-| `pulumi-local.yml` | `make ci-pr` | Non-mutation PR-equivalent battery inside Docker |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
@@ -108,6 +101,54 @@ OIDC token permission. Privileged jobs should pass `allowed-account-ids` with
 the active environment's `AWS_ACCOUNT_ID` and use purpose-specific roles:
 preview/drift roles for non-mutating checks and apply roles for deployments.
 
+### Workflow layout and shared `Detect changes`
+
+Required checks are bare job names, so jobs can move between workflow files
+without renaming a check. Reusable workflows are not used for this because
+they rename checks to `caller / job`. The per-push pull request jobs are
+grouped by trigger profile:
+
+- `pr-checks.yml` ("PR Checks"): `push` to `main` and `pull_request` with the
+  default types. One `Detect changes` job gates the fast jobs.
+- `pr-heavy.yml` ("PR Heavy Suites"): adds `ready_for_review`, so the heavy
+  suites run on the same head when a draft is marked ready. It has its own
+  `Detect changes` job, skipped on drafts. The fast jobs stay out of it so
+  `ready_for_review` does not re-run them.
+- `service-publish-selftest.yml` stays separate because its jobs hold
+  `packages: write` and `id-token: write`. `well-architected-evidence.yml`
+  keeps its schedule, dispatch guard and concurrency. `codeql.yml` has no
+  `Detect changes` job. `k8s-edge-spike.yml` uses workflow-level `paths` and
+  is informational.
+- The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
+  the dev-image action or its cache.
+
+Each of the four workflows that gate jobs has one `Detect changes` job. A new
+job that needs gating joins the matching workflow and adds `needs: changes`.
+
+### Dev image cache
+
+Jobs that run `make start` first run the `./.github/actions/dev-image` local
+action in `restore` mode, which loads a zstd `docker save` tarball from
+`actions/cache/restore` (pinned to a full SHA) so `docker compose up -d` finds
+the image and skips the build. `Run Bats Tests` is excluded because
+`COMPOSE_TARGET=test` with `run --build` rebuilds regardless. `make start` and
+the Makefile are unchanged, so local runs use the developer's Docker cache.
+
+- Key: `dev-image-v1-<os>-<arch>-<target>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+  The digest comes from the pinned `ARG BASE_IMAGE` line. The ISO week forces a
+  weekly rebuild so unpinned apt packages pick up security updates. Matching is
+  exact, with no `restore-keys`, so a stale image is never used.
+- Only the `dev_image` job in `pr-checks.yml` writes (`prime` mode). It runs
+  `make build` and saves only on a cache miss, and only for a `push` to `main`
+  or a pull request whose head repository is this repository. Fork pull
+  requests never write.
+- GitHub scopes caches by ref: a same-repository PR writes only to its own
+  scope and only `main` writes the shared scope. Consumers restore read-only.
+- A loaded image must carry the expected tag. If load or inspect fails, the
+  step removes the partial image, emits a warning and continues, so the cache
+  can save time but never fail a job. `dev_image` is not a required check and
+  no job needs it.
+
 ### Change-based job skipping
 
 Heavy pull request jobs skip themselves when none of the files they read
@@ -141,8 +182,8 @@ Rules:
 
 ### Draft PRs
 
-Draft pull requests do not run the heavy suites (issue #257). Their workflows
-also listen for `ready_for_review`, so marking the PR ready runs the full set
+Draft pull requests do not run the heavy suites (issue #257). They live in
+`pr-heavy.yml`, which also listens for `ready_for_review`, so marking the PR ready runs the full set
 on the same head SHA. To get the full run, mark the PR ready for review.
 
 - The required `Mutation`, `Integration` and `Local Battery` jobs run only a
@@ -151,7 +192,7 @@ on the same head SHA. To get the full run, mark the PR ready for review.
   and after `ready` that stale result would satisfy branch protection until
   the real job is created, which can take minutes under runner contention. A
   failed check cannot let a merge through, and the real run replaces it. The
-  `Detect changes` job in these workflows is skipped on drafts.
+  `Detect changes` job in `pr-heavy.yml` is skipped on drafts.
 - The informational `Argo CD e2e (k3d)`, `Argo CD e2e (kind)` and `Edge Spike`
   jobs are not required checks, so drafts skip them with
   `!github.event.pull_request.draft` in their `if:`.

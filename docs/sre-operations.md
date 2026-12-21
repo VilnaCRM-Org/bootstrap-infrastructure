@@ -28,7 +28,7 @@ make test
 
 Before pushing a branch that changes infrastructure logic, Docker wiring, or CI
 contracts, use the same non-mutation battery that GitHub runs in
-`pulumi-local.yml`:
+the `Local Battery` job in `pr-heavy.yml`:
 
 ```bash
 make ci-pr

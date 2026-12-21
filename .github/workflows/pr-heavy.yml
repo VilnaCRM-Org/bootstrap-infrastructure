@@ -1,14 +1,14 @@
-name: Platform CI
+name: PR Heavy Suites
 
+# Issue #257: on a draft PR the required Mutation, Integration and Local Battery
+# jobs only run a stub step that fails at once, so the check can never pass
+# before the real suite ran. The informational Argo CD e2e matrix skips on
+# drafts and Detect changes is skipped on drafts. `ready_for_review` runs the
+# real suites on the same head SHA.
 on:
   push:
     branches:
       - main
-  # Issue #257: draft PRs skip the informational Argo CD e2e (k3d, kind) jobs.
-  # They are not required checks. A required job must never skip on drafts (a
-  # stale skip passes protection after `ready`); it uses the failing stub in
-  # pulumi-mutation.yml instead. `ready_for_review` runs the e2e on the same
-  # head SHA. Detect changes and Platform tree checks still run on every push.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -26,6 +26,7 @@ permissions:
 jobs:
   changes:
     name: Detect changes
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -51,25 +52,122 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci_changes.py
 
-  static:
+  mutation:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
-    name: Platform tree checks
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    name: Mutation
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
     steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Mutation runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
 
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
       - name: Start development environment
         run: make start
 
-      - name: Check the platform tree
-        run: make test-platform-tree
+      - name: Run mutation suite inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: make test-mutation
 
-      - name: Check the tenancy templates
-        run: make test-platform-tenancy
+      - name: Upload semantic security mutation evidence
+        if: ${{ always() && !github.event.pull_request.draft }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: semantic-security-mutation
+          path: .artifacts/security-mutation
+          if-no-files-found: warn
+          retention-days: 7
+
+  integration:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
+    steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Integration runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
+      - name: Start development environment
+        run: make start
+
+      - name: Run integration suite inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: |
+          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
+            make test-integration
+          else
+            make test-integration-unprivileged
+          fi
+
+  local_battery:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true' || needs.changes.outputs.evidence == 'true') }}
+    name: Local Battery
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
+    steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Local Battery runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
+      - name: Start development environment
+        run: make start
+
+      - name: Run non-mutation PR battery inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: |
+          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
+            make ci-pr
+          else
+            make ci-pr-unprivileged
+          fi
 
   cluster:
     needs: changes

@@ -10,7 +10,7 @@ and for the tools and images of the reusable image-publish workflow (`syft`,
 Every pin is exact, carries a content digest or checksum, and records when it
 was released and when it was adopted.
 
-The `Platform Versions` workflow (`.github/workflows/platform-versions.yml`)
+The `Validate pins and render diff` job (`.github/workflows/pr-checks.yml`)
 validates the pin file on every pull request and on pushes to `main`, renders
 each add-on for `test` and `prod`, runs `kubeconform`, and posts the rendered
 difference against the base revision as one sticky pull request comment.

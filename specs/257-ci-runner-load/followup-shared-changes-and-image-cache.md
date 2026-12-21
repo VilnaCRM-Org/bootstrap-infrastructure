@@ -1,0 +1,91 @@
+# #257 follow-up: one shared `Detect changes` job and a cached dev image
+
+Follow-up to PR #822 (merged 2026-12-21 18:54Z). Pure CI scheduling and
+caching; no required check is removed, renamed or softened.
+
+## Inputs measured before the change
+
+- `make start` in CI takes about 55 s per job on a fresh runner (base image
+  and apt about 10 s, pinned tools about 5 s, `uv sync` about 10 s, layer
+  export about 15 s; Unit job of run 50858483425). About 21 PR jobs per push
+  run `make start`.
+- `docker save | zstd -3` of the dev image is about 300 MB (1.45 GB
+  uncompressed).
+- 14 workflows each start their own `Detect changes` job.
+
+## Decisions
+
+F1. **Consolidate by trigger profile, keep job names.** Required contexts are
+bare job names, so jobs can move between workflow files without changing
+their check names. Reusable workflows are rejected because they rename checks
+to `caller / job`.
+- `.github/workflows/pr-checks.yml` ("PR Checks", `push` to main plus
+  `pull_request` with default types) takes the per-push jobs from
+  bats-tests, platform-ci (`static`), platform-library-chart,
+  platform-versions, pulumi-policy, pulumi-structural, pulumi-unit,
+  python-quality and security-scans.
+- `.github/workflows/pr-heavy.yml` ("PR Heavy Suites", `push` to main plus
+  `pull_request` with `ready_for_review`) takes Mutation, Integration, Local
+  Battery and the Argo CD e2e matrix with the #822 draft semantics
+  unchanged: required jobs keep the failing draft stub, the e2e matrix skips
+  on drafts, and `Detect changes` is skipped on drafts.
+- They stay separate because `ready_for_review` must not re-run the fast jobs
+  (36 jobs) once per PR. Skipping them on that event instead would let a newer
+  skipped run mask an older failure.
+
+F2. **Workflows that stay separate.**
+- `service-publish-selftest.yml`: its jobs hold `packages: write` and
+  `id-token: write`. Keep that trust surface isolated.
+- `well-architected-evidence.yml`: it has schedule and dispatch triggers, a
+  dispatch guard and its own concurrency.
+- `codeql.yml`: no `Detect changes` job.
+- `k8s-edge-spike.yml`: workflow-level `paths`, informational.
+
+F3. **Detect-changes jobs per push go from 14 to 4** (PR Checks, PR Heavy
+Suites, Service Publish Self-test, Well-Architected). On drafts they go from
+11 to 3, because the heavy one is skipped.
+
+F4. **Dev image cache.** Use `actions/cache/restore` and `actions/cache/save`,
+pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
+`docker save` tarball. It is loaded before the unchanged `make start`, so
+`docker compose up -d` finds the image and skips the build.
+- Local parity: `make start` and the Makefile are unchanged. Locally the image
+  comes from the developer's Docker cache, exactly as before.
+- Key: `dev-image-v1-<os>-<arch>-<target>-<base image digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+  - The base digest is read from the pinned `ARG BASE_IMAGE` line in the
+    Dockerfile and also listed in the key on its own.
+  - The ISO week forces a weekly rebuild, so unpinned apt packages pick up
+    security updates.
+  - Exact match only, with no `restore-keys`, so a stale image is never used.
+- Writes happen only in one `dev_image` job in PR Checks. It runs only on a
+  cache miss, and only on `push` to main or on a same-repository PR
+  (`github.event.pull_request.head.repo.full_name == github.repository`).
+  Fork PRs never write.
+- GitHub scopes caches by ref: a same-repository PR writes only to its own
+  PR scope, and only `main` runs write the shared scope.
+- Consumers restore read-only. On a miss they build as today.
+- A loaded image must carry the expected tag. If the load fails, the step
+  removes the partial image and `make start` builds as today, so the cache can
+  only save time and never fails a job.
+- Not used for the Bats job: `COMPOSE_TARGET=test` with `run --build`
+  rebuilds regardless.
+
+F5. **Deploy workflows are untouched.** `contabo-pulumi.yml`,
+`contabo-pr-commands.yml` and `contabo-drift.yml` do not use the new
+workflows, jobs, action or cache, so they cannot get slower or depend on PR
+jobs.
+
+F6. **Scope classification is unchanged in kind.** In
+`scripts/deployment_scopes.py` the old `pulumi-*.yml`, `python-quality.yml`
+and `bats-tests.yml` paths were already "unclassified". `platform-*.yml` and
+`security-scans.yml` were classified. The new `pr-*.yml` paths and the
+composite action are also unclassified. That file is a reviewed governance
+mapping and is not edited here; a follow-up should add explicit
+validation-only entries for the CI workflow files.
+
+F7. **Expected effect per non-draft push:**
+- About 10 fewer `Detect changes` jobs, each about 0.3 runner-minutes plus a
+  runner slot.
+- About 30 s saved on each of about 21 `make start` jobs on a cache hit,
+  which is about 10 runner-minutes.
+- Measured on the PR itself, against #822's last head (ec668fa).

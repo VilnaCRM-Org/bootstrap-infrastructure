@@ -248,9 +248,10 @@ listings and Argo CD pod logs are written to
 `.artifacts/platform-tree/<run-name>/`. Secrets are never dumped. CI uploads
 that dir as the `platform-tree-<cluster>` artifact.
 
-The `Platform CI` workflow (`.github/workflows/platform-ci.yml`) runs
-`make test-platform-tree` and the e2e on both k3d and kind for every pull
-request and every push to `main`.
+The `Platform tree checks` job (`.github/workflows/pr-checks.yml`) runs
+`make test-platform-tree` for every pull request and every push to `main`. The
+`Argo CD e2e` matrix (`.github/workflows/pr-heavy.yml`) runs the e2e on both k3d
+and kind and skips draft pull requests.
 
 ## Tenancy phase of the e2e
 
