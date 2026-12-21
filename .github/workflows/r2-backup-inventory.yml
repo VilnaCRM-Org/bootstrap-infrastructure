@@ -1,0 +1,95 @@
+name: R2 Backup Inventory
+
+# Issue 752. Daily read-only check that the R2 backup buckets hold fresh
+# backups: etcd snapshots (13 h), pg base backups (26 h) and WAL (5 min).
+# It lists object metadata only and uploads no artifact. This is a stopgap
+# until the vmalert routing of S2.7 exists. Limits of a scheduled alert:
+# GitHub notifies the actor who last changed the cron line, and it disables
+# scheduled workflows after 60 days without repository activity. The dispatch
+# guard restricts the manual trigger to the two maintainers (docs/
+# dispatch-guards.md); the schedule is unaffected by it.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.9.21
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  inventory:
+    name: Check the R2 backup inventory
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [main, rehearsal]
+    env:
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      STACK: ${{ matrix.stack }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies without credentials
+        run: uv sync --frozen
+      - name: Refuse the check without the durable R2 backend
+        run: |
+          if [ -z "${R2_ACCOUNT_ID}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID is not set; the inventory needs the R2 account"
+            exit 1
+          fi
+      - name: Fetch the bucket listings (read-only token)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/r2-inventory"
+          .venv/bin/python scripts/r2_backup_inventory.py fetch \
+            --stack "${STACK}" --account-id "${R2_ACCOUNT_ID}" \
+            --output "${RUNNER_TEMP}/r2-inventory/inventory.json"
+      - name: Evaluate the inventory and fail on an alert (no credentials)
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/r2-inventory"
+          status=0
+          .venv/bin/python scripts/r2_backup_inventory.py evaluate \
+            --inventory "${out}/inventory.json" --root . \
+            --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --output "${out}/evaluation.json" \
+            --markdown "${out}/inventory.md" --fail-on-alert || status=$?
+          if [ -f "${out}/inventory.md" ]; then
+            cat "${out}/inventory.md" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          exit "${status}"

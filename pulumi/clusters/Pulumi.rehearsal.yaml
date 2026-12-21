@@ -35,9 +35,12 @@ config:
       importId: "203859965"
       wireguardIp: 10.89.1.1
       wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=
-      # Rollout step 1 (docs/k3s-node-bootstrap.md): reinstall rehearsal-1 as a
-      # new one-node cluster. DESTRUCTIVE: wipes the disk. Needs the label
+      # Generation 2 (issue 792, firewall attach step 3): reinstall rehearsal-1
+      # under the attached cluster firewall. A done report "ok" proves that
+      # first boot (R2, GitHub, apt, DNS, NTP) survives the firewall. Apply
+      # only after the rehearsal attach is applied; RI018 refuses both in one
+      # apply. DESTRUCTIVE: wipes the disk. Needs the label
       # allow-destructive-infra-change and the reinstall-run approval.
       reinstall:
-        generation: 1
+        generation: 2
         role: init

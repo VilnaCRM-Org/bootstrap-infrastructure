@@ -689,6 +689,8 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/backend.txt",
             f"{temp}/reinstall-plan.json",
             f"{temp}/reinstall-plan.json.sha256",
+            f"{temp}/backup-inventory.json",
+            f"{temp}/backup-inventory.json.sha256",
             f"{temp}/done-reports.json",
             f"{temp}/done-reports.json.sha256",
         },
@@ -1326,6 +1328,64 @@ def test_preview_run_captures_the_fetch_status_and_skips_plan_on_failure() -> No
     assert run.index('"${ACTION}" = "up"') > plan
     assert 'exit "${reinstall_status}"' in run
     assert "${{" not in run
+
+
+def _preview_run_step() -> dict[str, Any]:
+    """Return the credentialed step of preview-run."""
+    return _secret_step("preview-run")
+
+
+def test_pulumi_preview_fetches_the_backup_inventory_without_gating_the_step() -> None:
+    """Issue 752 FR-4: the fetch sits in the credentialed step, before any exit."""
+    run = _preview_run_step()["run"]
+    fetch = "scripts/r2_backup_inventory.py fetch"
+    assert run.count(fetch) == 1
+    assert run.index("redact-preview") < run.index(fetch)
+    assert run.index(fetch) < run.index(
+        "\nstatus=0\n.venv/bin/python scripts/contabo_stack.py check"
+    )
+    assert run.index(fetch) < run.index('exit "${status}"')
+    guard = run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then', run.index("redact-preview"))
+    assert guard < run.index(fetch)
+    line_end = run.index("\n", run.index('--output "${out}/backup-inventory.json"'))
+    assert run[:line_end].endswith("|| inventory_status=$?")
+    assert "inventory_status=0" in run
+    assert 'exit "${inventory_status}"' not in run
+    assert '--account-id "${R2_ACCOUNT_ID}"' in run
+    assert "backup-inventory.json.sha256" in run
+    assert PULUMI_TEXT.count("r2_backup_inventory.py fetch") == 1
+    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 2
+
+
+def test_pulumi_preview_check_verifies_and_renders_the_backup_inventory() -> None:
+    """Issue 752: digest check, evaluate, append and the missing fallback."""
+    steps = _steps(PULUMI_JOBS, "preview-check")
+    download = next(s for s in steps if s.get("id") == "download")["run"]
+    assert 'if [ -f "${out}/backup-inventory.json" ] \\\n' in download
+    assert '&& [ -f "${out}/backup-inventory.json.sha256" ]; then' in download
+    assert 'rm -f "${out}/backup-inventory.json"' in download
+    assert download.index("sha256sum -c") < download.index(
+        'rm -f "${out}/backup-inventory.json"'
+    )
+    # preview, reinstall plan, backup inventory and done reports (issue 389).
+    assert download.count("sha256sum -c") == 4
+    analyse = next(s for s in steps if s.get("id") == "analyse")
+    assert "secrets." not in yaml.safe_dump(analyse)
+    run = analyse["run"]
+    assert run.index("contabo_stack.py summarize") < run.index("r2_backup_inventory.py")
+    assert run.count("r2_backup_inventory.py evaluate") == 3
+    assert run.count('--now "$(date -u +%Y-%m-%dT%H:%M:%SZ)"') == 3
+    assert run.count("--markdown") == 3
+    assert run.count("--missing") == 1
+    assert run.count("--unreadable") == 1
+    assert 'if [ ! -f "${out}/backup-inventory.md" ]; then' in run
+    assert run.index("--unreadable") < run.index("elif grep -q '^durable'")
+    assert "--fail-on-alert" not in run
+    assert "grep -q '^durable'" in run
+    assert run.count("|| true") == 3
+    assert 'cat "${out}/backup-inventory.md" >> "${out}/summary/summary.md"' in run
+    assert run.rstrip().endswith('exit "${status}"')
+    assert run.index('summary.md"') < run.index('exit "${status}"')
 
 
 def test_apply_plan_summary_shows_projected_reports() -> None:
