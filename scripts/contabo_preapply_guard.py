@@ -1395,15 +1395,24 @@ def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[
     findings = _option_findings(step, "Cloudflare", urn)
     if op not in ("create", "update", "import"):
         return findings
-    if type_token == R2_LOCK_TYPE and op in ("create", "import"):
+    findings.extend(_type_specific_findings(step, type_token, op, urn))
+    return findings
+
+
+def _type_specific_findings(
+    step: Mapping[str, Any], type_token: str, op: object, urn: str
+) -> list[str]:
+    """Return the per-type rules of a create, update or import step."""
+    findings: list[str] = []
+    if type_token == R2_LOCK_TYPE:
         findings.append(
             f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
+            if op in ("create", "import")
+            else f"{urn} updates an R2 bucket lock; locks are never changed"
         )
     findings.extend(_r2_layout_findings(step, type_token, urn))
     if type_token == DNS_RECORD_TYPE:
         findings.extend(_dns_record_findings(step, urn))
-    if type_token == R2_LOCK_TYPE and op == "update":
-        findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
     inputs = step_state(step).get("inputs")
     if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(inputs):
         findings.append(

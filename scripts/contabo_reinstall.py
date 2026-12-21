@@ -1309,14 +1309,16 @@ def _cloudflare_get(opener: Opener, url: str, api_token: str) -> tuple[int, Any]
     return status, _json_body(body)
 
 
-def fetch_tunnel_token(
-    opener: Opener, account_id: str, api_token: str, name: str
-) -> str:
-    """Return the connector token of the one live tunnel named ``name``."""
-    base = f"{CLOUDFLARE_API}/accounts/{urllib.parse.quote(account_id, safe='')}"
+def _payload_result(payload: Any) -> Any:
+    """Return the ``result`` member of a Cloudflare JSON envelope, or None."""
+    return payload.get("result") if isinstance(payload, dict) else None
+
+
+def _lookup_tunnel_id(opener: Opener, base: str, api_token: str, name: str) -> str:
+    """Return the id of the one live tunnel named ``name``."""
     query = urllib.parse.urlencode({"name": name, "is_deleted": "false"})
     status, payload = _cloudflare_get(opener, f"{base}/cfd_tunnel?{query}", api_token)
-    result = payload.get("result") if isinstance(payload, dict) else None
+    result = _payload_result(payload)
     if status != 200 or not isinstance(result, list):
         raise ReinstallError(f"tunnel {name} lookup failed: HTTP {status}")
     if len(result) != 1:
@@ -1324,10 +1326,19 @@ def fetch_tunnel_token(
     tunnel_id = result[0].get("id") if isinstance(result[0], dict) else None
     if not isinstance(tunnel_id, str) or not TUNNEL_ID.fullmatch(tunnel_id):
         raise ReinstallError(f"tunnel {name} lookup returned no usable id")
+    return tunnel_id
+
+
+def fetch_tunnel_token(
+    opener: Opener, account_id: str, api_token: str, name: str
+) -> str:
+    """Return the connector token of the one live tunnel named ``name``."""
+    base = f"{CLOUDFLARE_API}/accounts/{urllib.parse.quote(account_id, safe='')}"
+    tunnel_id = _lookup_tunnel_id(opener, base, api_token, name)
     status, payload = _cloudflare_get(
         opener, f"{base}/cfd_tunnel/{tunnel_id}/token", api_token
     )
-    token = payload.get("result") if isinstance(payload, dict) else None
+    token = _payload_result(payload)
     if status != 200 or not (isinstance(token, str) and TUNNEL_TOKEN.fullmatch(token)):
         raise ReinstallError(f"tunnel {name} token fetch failed: HTTP {status}")
     return token

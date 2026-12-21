@@ -1425,7 +1425,7 @@ def test_disabled_tunnel_skips_host_tunnel_and_secret(tmp_path: Path) -> None:
     assert node.main() == 0
     assert (node.root / "var/lib/vilna/first-boot/g1/host_tunnel.done").exists()
     assert not (node.root / fb.CLOUDFLARED_BIN.lstrip("/")).exists()
-    assert not (node.root / fb.CLOUDFLARED_TOKEN.lstrip("/")).exists()
+    assert not (node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")).exists()
     assert not (node.root / fb.CLOUDFLARED_UNIT.lstrip("/")).exists()
     assert CLOUDFLARED_URL not in [url for _, url in node.requests]
     assert all("vilna-host-tunnel.service" not in " ".join(c) for c in node.calls)
@@ -1470,7 +1470,7 @@ def test_init_node_installs_host_tunnel_and_applies_ingress_secret(
     binary = node.root / fb.CLOUDFLARED_BIN.lstrip("/")
     assert binary.read_bytes() == b"CLOUDFLARED-BIN"
     assert binary.stat().st_mode & 0o777 == 0o755
-    token = node.root / fb.CLOUDFLARED_TOKEN.lstrip("/")
+    token = node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")
     assert token.read_text() == SENTINELS["host"]
     assert token.stat().st_mode & 0o777 == 0o600
     unit = node.root / fb.CLOUDFLARED_UNIT.lstrip("/")
@@ -1533,7 +1533,7 @@ def test_join_node_gets_host_tunnel_but_no_ingress_secret(tmp_path: Path) -> Non
     """Only the init node applies the ingress Secret."""
     node = Node(tmp_path, role="join", node="main-2", tunnel=True)
     assert node.main() == 0
-    assert (node.root / fb.CLOUDFLARED_TOKEN.lstrip("/")).read_text() == SENTINELS[
+    assert (node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")).read_text() == SENTINELS[
         "host"
     ]
     assert node.applied == []

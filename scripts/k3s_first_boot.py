@@ -52,7 +52,7 @@ K3S_BIN = "/usr/local/bin/k3s"
 HELM_BIN = "/usr/local/bin/helm"
 KUBECTL_BIN = "/usr/local/bin/kubectl"
 CLOUDFLARED_BIN = "/usr/local/bin/cloudflared"
-CLOUDFLARED_TOKEN = "/etc/vilna/cloudflared/host.token"
+CLOUDFLARED_CREDENTIAL = "/etc/vilna/cloudflared/host.token"
 CLOUDFLARED_UNIT = "/etc/systemd/system/vilna-host-tunnel.service"
 CLOUDFLARED_UNIT_NAME = "vilna-host-tunnel.service"
 K3S_UNIT = "/etc/systemd/system/k3s.service"
@@ -658,7 +658,7 @@ class FirstBoot:
         ):
             data = self.download(self.cfg.cloudflared, "cloudflared")
             self.write_file(CLOUDFLARED_BIN, data, 0o755)
-        self.write_file(CLOUDFLARED_TOKEN, token.encode("ascii"), 0o600)
+        self.write_file(CLOUDFLARED_CREDENTIAL, token.encode("ascii"), 0o600)
         if self.write_file(CLOUDFLARED_UNIT, HOST_TUNNEL_UNIT_TEXT.encode(), 0o644):
             self.run_cmd(["systemctl", "daemon-reload"], "systemctl daemon-reload")
         self.run_cmd(
