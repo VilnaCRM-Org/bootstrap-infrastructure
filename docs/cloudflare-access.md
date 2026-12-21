@@ -32,9 +32,11 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 
 - The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
   five Cloudflare types (tunnel, tunnel config, Access policy, Access
-  application, `DnsRecord`) only as create or update with `protect` and
-  `retainOnDelete`, refuses any delete or replace, and requires each
-  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`.
+  application, `DnsRecord`) only as create, update or import with `protect`
+  and `retainOnDelete`, refuses any delete or replace, and requires each
+  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`. Its
+  `zero-trust` check (below) also pins the contents of every such step and
+  refuses any input key the program does not set.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -70,13 +72,29 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
 
 - Every `/pulumi test up` replays a reviewed saved plan, and the pre-apply
   guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) refuses any
-  Zero Trust step that is not named for that stack: tunnels `<stack>-ingress`
-  and `<stack>-host-<node>`, policy `<stack>-admins`, hostnames
-  `kube-<node>.<zone>` of the stack's own nodes and zone id, the committed
-  account id, an `allow` policy with only the `VilnaCRM-Org` /
-  `accessGithubTeam` include, exactly one policy per application, and the
-  reviewed ingress rules. R2 steps are limited to the stack's own bucket
-  (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is refused.
+  create, update or import of a Zero Trust step that is not exactly what the
+  stack's program declares:
+  - names belong to the stack: tunnels `<stack>-ingress` and
+    `<stack>-host-<node>`, policy `<stack>-admins`, hostnames
+    `kube-<node>.<zone>` of the stack's own declared nodes, the committed
+    zone id and account id;
+  - an `allow` policy with only the `VilnaCRM-Org` / `accessGithubTeam`
+    include on the committed identity provider, and no exclude or require;
+  - an application whose only policy entry is `{id, precedence: 1}` with the
+    id of this stack's `zt-policy-admins` (taken from that step in the same
+    preview, or the unknown placeholder only while the policy is created
+    there); inline rules are refused, as are a missing or id-less policy step;
+  - a tunnel config whose `tunnelId` is its own tunnel's id and a DNS record
+    whose content is `<own host tunnel id>.cfargotunnel.com`, by the same
+    rule (placeholder only on create with the tunnel created in the preview);
+  - exactly the reviewed ingress rules, and the pinned application settings
+    (`autoRedirectToIdentity`, `appLauncherVisible`, `sessionDuration`, DNS
+    `ttl`);
+  - any other input key (a destination, origin request, session or approval
+    setting, comment, `tunnelSecret`) fails closed. Keys starting with `__`
+    are ignored.
+  R2 steps are limited to the stack's own bucket (`R2_STACK_BUCKETS`), and
+  every destructive Cloudflare step is refused.
 - The token lives only in the `contabo-test` environment secret, read only by
   jobs that need the environment's approval.
 - Owner recommendation: make both environments equally strict. In GitHub,

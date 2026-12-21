@@ -363,11 +363,12 @@ def _to_camel(name: str) -> str:
     return head + "".join(part.capitalize() for part in rest)
 
 
+@pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize(
     ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
 )
 def test_declared_resources_pass_the_zero_trust_content_check(
-    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str
+    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str, existing: bool
 ) -> None:
     """The program inputs satisfy ``check_zero_trust`` with committed values."""
     scripts = str(Path(__file__).resolve().parents[2] / "scripts")
@@ -405,18 +406,36 @@ def test_declared_resources_pass_the_zero_trust_content_check(
     for kind, token in tokens.items():
         for name, kwargs in rec.of(kind).items():
             inputs = _camel_inputs(kwargs)
-            if kind == "DnsRecord":
-                inputs["content"] = guard.UNKNOWN_PLACEHOLDER
-            if kind == "ZeroTrustAccessApplication":
-                for policy in inputs["policies"]:
-                    policy["id"] = guard.UNKNOWN_PLACEHOLDER
+            state: dict[str, Any] = {"type": token, "inputs": inputs}
+            op = "create"
+            if existing:
+                # Tunnels and the policy already exist (their ids are the fake
+                # ids the program's references resolve to); the rest updates.
+                op = "update"
+                if kind in ("ZeroTrustTunnelCloudflared", "ZeroTrustAccessPolicy"):
+                    op = "same"
+                    state["id"] = f"{name}-id"
+            else:
+                _unknown_references(guard, kind, inputs)
             steps.append(
                 {
-                    "op": "create",
+                    "op": op,
                     "urn": f"urn:pulumi:{ci_stack}::contabo-clusters::{token}::{name}",
-                    "newState": {"type": token, "inputs": inputs},
+                    "newState": state,
                 }
             )
     assert len(steps) == 3 + 3 + 1 + 2 + 2
     result = guard.check_zero_trust({"steps": steps}, stack_config)
     assert result.ok, result.findings
+
+
+def _unknown_references(guard: Any, kind: str, inputs: dict[str, Any]) -> None:
+    """Make the ids the preview cannot know yet print as the unknown placeholder."""
+    unknown = guard.UNKNOWN_PLACEHOLDER
+    if kind == "DnsRecord":
+        inputs["content"] = unknown
+    if kind == "ZeroTrustTunnelCloudflaredConfig":
+        inputs["tunnelId"] = unknown
+    if kind == "ZeroTrustAccessApplication":
+        for policy in inputs["policies"]:
+            policy["id"] = unknown
