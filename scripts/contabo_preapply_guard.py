@@ -63,6 +63,28 @@ DESTRUCTIVE_OPS = frozenset(
     }
 )
 PROTECTED_KINDS = ("Instance", "Firewall")
+# Issue 386: Cloudflare R2 resources of ``pulumi/clusters``. The first three
+# may be created or updated (with protect and retainOnDelete); the zone is
+# protected from any destructive step but stays off the allowlist until a story
+# that declares one.
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+R2_LIFECYCLE_TYPE = "cloudflare:index/r2BucketLifecycle:R2BucketLifecycle"
+R2_LOCK_TYPE = "cloudflare:index/r2BucketLock:R2BucketLock"
+CLOUDFLARE_ZONE_TYPE = "cloudflare:index/zone:Zone"
+CLOUDFLARE_ALLOWED_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
+CLOUDFLARE_PROTECTED_TYPES = frozenset(
+    {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
+)
+DELETE_TRANSITION_KEY = "deleteobjectstransition"
+# Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
+# (``buckets_for_stack``), which a unit test keeps in sync.
+R2_STACK_BUCKETS = {
+    "prod": frozenset({"backups-etcd"}),
+    "main": frozenset({"backups-etcd"}),
+    "test": frozenset({"backups-etcd-rehearsal"}),
+    "rehearsal": frozenset({"backups-etcd-rehearsal"}),
+}
+R2_JURISDICTION = "default"
 # fix-brief-5: every non-same/read preview step must carry a resource type on
 # this allowlist. Anything else (an unexpected Contabo resource type such as
 # ObjectStorage or PrivateNetwork, which this stack never declares) is
@@ -79,6 +101,18 @@ CONFIG_NAMESPACE = "contabo-clusters"
 NODES_KEY = f"{CONFIG_NAMESPACE}:nodes"
 PRODUCT_KEY = f"{CONFIG_NAMESPACE}:productId"
 REGION_KEY = f"{CONFIG_NAMESPACE}:region"
+IMAGE_KEY = f"{CONFIG_NAMESPACE}:image"
+ETCD_BUCKET_KEY = f"{CONFIG_NAMESPACE}:etcdS3Bucket"
+SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingCertSha256"
+SSH_KEYS_KEY = f"{CONFIG_NAMESPACE}:sshKeySecretIds"
+# Issue 389 (S1.8): the non-secret reinstall inputs of the stack files.
+WIREGUARD_NETWORK = ipaddress.ip_network("10.89.0.0/16")
+WIREGUARD_PUBLIC_KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
+IMAGE_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+SEALING_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+REINSTALL_ROLES = ("init", "join")
+REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -106,6 +140,16 @@ INSTANCE_UPDATE_ALLOWED_PROPERTIES = frozenset({"displayName"})
 STACK_FILE = re.compile(r"Pulumi\.([a-z][a-z0-9-]*)\.yaml")
 NODE_NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 IMPORT_ID = re.compile(r"\d{1,20}")
+NODE_KEYS = frozenset(
+    {
+        "name",
+        "importId",
+        "displayName",
+        "wireguardIp",
+        "wireguardPublicKey",
+        "reinstall",
+    }
+)
 OPEN_NETWORKS = frozenset(
     {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
 )
@@ -374,7 +418,9 @@ def is_allowlisted_type(type_token: object) -> bool:
     if any(is_contabo_type(type_token, kind) for kind in PROTECTED_KINDS):
         return True
     return isinstance(type_token, str) and (
-        type_token == PULUMI_STACK_TYPE or type_token.startswith(PULUMI_PROVIDER_PREFIX)
+        type_token in CLOUDFLARE_ALLOWED_TYPES
+        or type_token == PULUMI_STACK_TYPE
+        or type_token.startswith(PULUMI_PROVIDER_PREFIX)
     )
 
 
@@ -714,6 +760,11 @@ class StackNode:
     name: str
     import_id: str | None = None
     display_name: str | None = None
+    wireguard_ip: str | None = None
+    wireguard_public_key: str | None = None
+    reinstall_generation: int | None = None
+    reinstall_role: str | None = None
+    previous_member_removed: int | None = None
 
     @property
     def import_unset(self) -> bool:
@@ -736,6 +787,10 @@ class StackConfig:
     region: str
     firewall_attach: object = None
     legacy_source_key: bool = False
+    image: str | None = None
+    etcd_s3_bucket: str | None = None
+    sealing_key_fingerprint: str | None = None
+    ssh_key_secret_ids: tuple[int, ...] = ()
 
 
 def stack_name(path: Path) -> str:
@@ -785,10 +840,97 @@ def _import_id(node: Mapping[str, Any], label: str) -> str | None:
     return value
 
 
+def _wireguard_ip(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard address inside 10.89.0.0/16; None if absent."""
+    value = node.get("wireguardIp")
+    if value is None:
+        return None
+    try:
+        address = ipaddress.IPv4Address(value) if isinstance(value, str) else None
+    except ValueError:
+        address = None
+    if address is None or address not in WIREGUARD_NETWORK:
+        raise GuardInputError(
+            f"{label} wireguardIp must be an IPv4 address inside {WIREGUARD_NETWORK}"
+        )
+    return str(address)
+
+
+def _wireguard_public_key(node: Mapping[str, Any], label: str) -> str | None:
+    """Return a node's WireGuard public key or its placeholder; None if absent."""
+    value = node.get("wireguardPublicKey")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or WIREGUARD_PUBLIC_KEY.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} wireguardPublicKey must be a 44-character base64 key or a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_removed(entry: Mapping[str, Any], label: str) -> int | None:
+    """Return the optional ``previousMemberRemoved`` integer (at least 1)."""
+    if "previousMemberRemoved" not in entry:
+        return None
+    removed = entry["previousMemberRemoved"]
+    if not isinstance(removed, int) or isinstance(removed, bool) or removed < 1:
+        raise GuardInputError(
+            f"{label} reinstall previousMemberRemoved must be an integer of at "
+            "least 1 equal to the reinstall generation"
+        )
+    return removed
+
+
+def _parse_reinstall(
+    value: object, label: str
+) -> tuple[int | None, str | None, int | None]:
+    """Validate a node's optional ``reinstall`` trigger.
+
+    Returns the generation, the role and the reviewed ``previousMemberRemoved``
+    acknowledgement (an optional integer that must equal the generation to count;
+    valid only inside ``reinstall``).
+    """
+    if value is None:
+        return None, None, None
+    entry = _require_mapping(value, f"{label} reinstall must be a mapping")
+    if (
+        not {"generation", "role"}
+        <= set(entry)
+        <= {
+            "generation",
+            "role",
+            "previousMemberRemoved",
+        }
+    ):
+        raise GuardInputError(
+            f"{label} reinstall needs exactly generation and role, plus the optional "
+            "previousMemberRemoved"
+        )
+    generation = entry["generation"]
+    if (
+        not isinstance(generation, int)
+        or isinstance(generation, bool)
+        or generation not in REINSTALL_GENERATIONS
+    ):
+        raise GuardInputError(
+            f"{label} reinstall generation must be an integer from "
+            f"{REINSTALL_GENERATIONS.start} to {REINSTALL_GENERATIONS.stop - 1}"
+        )
+    role = entry["role"]
+    if role not in REINSTALL_ROLES:
+        raise GuardInputError(
+            f"{label} reinstall role must be one of {list(REINSTALL_ROLES)}"
+        )
+    return generation, str(role), _parse_removed(entry, label)
+
+
 def _parse_node(value: object, label: str) -> StackNode:
     """Validate one entry of the ``nodes`` list."""
     node = _require_mapping(value, f"{label} must be a mapping")
-    unknown = sorted(set(node) - {"name", "importId", "displayName"})
+    unknown = sorted(set(node) - NODE_KEYS)
     if unknown:
         raise GuardInputError(f"{label} has unsupported keys {unknown}")
     name = node.get("name")
@@ -797,7 +939,17 @@ def _parse_node(value: object, label: str) -> StackNode:
     display = node.get("displayName")
     if display is not None and (not isinstance(display, str) or not display.strip()):
         raise GuardInputError(f"{label} displayName must be a non-empty string")
-    return StackNode(name, _import_id(node, label), display)
+    generation, role, removed = _parse_reinstall(node.get("reinstall"), label)
+    return StackNode(
+        name,
+        _import_id(node, label),
+        display,
+        _wireguard_ip(node, label),
+        _wireguard_public_key(node, label),
+        generation,
+        role,
+        removed,
+    )
 
 
 def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
@@ -811,6 +963,38 @@ def _parse_nodes(value: object, label: str) -> tuple[StackNode, ...]:
     if len(set(names)) != len(names):
         raise GuardInputError(f"{label} declares duplicate node names")
     return nodes
+
+
+def _optional_pattern(
+    config: Mapping[str, Any], key: str, pattern: re.Pattern[str], label: str
+) -> str | None:
+    """Return an optional string config value matching a pattern or placeholder."""
+    value = config.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not (
+        is_placeholder(value) or pattern.fullmatch(value)
+    ):
+        raise GuardInputError(
+            f"{label} {key} must match {pattern.pattern} or be a "
+            f"{PLACEHOLDER_PREFIX} placeholder"
+        )
+    return value
+
+
+def _parse_ssh_key_ids(value: object, label: str) -> tuple[int, ...]:
+    """Return the optional Contabo secret ids (integers) of the rescue keys."""
+    if value is None:
+        return ()
+    items = value if isinstance(value, list) else None
+    ids = tuple(
+        item
+        for item in items or ()
+        if isinstance(item, int) and not isinstance(item, bool) and item > 0
+    )
+    if items is None or len(ids) != len(items):
+        raise GuardInputError(f"{label} {SSH_KEYS_KEY} must be a list of integers")
+    return ids
 
 
 def parse_stack_config(text: str, stack: str) -> StackConfig:
@@ -827,6 +1011,12 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         nodes=_parse_nodes(config.get(NODES_KEY), label),
         product_id=_config_string(config, PRODUCT_KEY, label),
         region=_config_string(config, REGION_KEY, label),
+        image=_optional_pattern(config, IMAGE_KEY, IMAGE_NAME, label),
+        etcd_s3_bucket=_optional_pattern(config, ETCD_BUCKET_KEY, BUCKET_NAME, label),
+        sealing_key_fingerprint=_optional_pattern(
+            config, SEALING_KEY, SEALING_FINGERPRINT, label
+        ),
+        ssh_key_secret_ids=_parse_ssh_key_ids(config.get(SSH_KEYS_KEY), label),
         firewall_attach=config.get(ATTACH_KEY),
         legacy_source_key=LEGACY_SOURCE_KEY in config,
     )
@@ -878,6 +1068,45 @@ def _duplicate_import_findings(configs: Sequence[StackConfig]) -> list[str]:
     return findings
 
 
+def _duplicate_wireguard_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard address given to two nodes across both stacks."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            if node.wireguard_ip is None:
+                continue
+            if node.wireguard_ip.endswith((".0", ".255")):
+                findings.append(
+                    f"{config.stack}/{node.name} wireguardIp {node.wireguard_ip} "
+                    "looks like a network or broadcast address"
+                )
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(node.wireguard_ip, owner)
+            if first != owner:
+                findings.append(
+                    f"{owner} uses wireguardIp {node.wireguard_ip} already "
+                    f"used by {first}"
+                )
+    return findings
+
+
+def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Refuse one WireGuard public key on two nodes; placeholders are exempt."""
+    owners: dict[str, str] = {}
+    findings: list[str] = []
+    for config in configs:
+        for node in config.nodes:
+            key = node.wireguard_public_key
+            if key is None or is_placeholder(key):
+                continue
+            owner = f"{config.stack}/{node.name}"
+            first = owners.setdefault(key, owner)
+            if first != owner:
+                findings.append(f"{owner} reuses the wireguardPublicKey of {first}")
+    return findings
+
+
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
     """Cap the declared servers across every committed stack file."""
     findings = _stack_set_findings(configs)
@@ -888,6 +1117,8 @@ def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
             "NVMe servers are approved in total"
         )
     findings.extend(_duplicate_import_findings(configs))
+    findings.extend(_duplicate_wireguard_findings(configs))
+    findings.extend(_duplicate_public_key_findings(configs))
     return GuardResult("nodes", tuple(findings))
 
 
@@ -1036,6 +1267,99 @@ def _protected_step_findings(step: Mapping[str, Any], kind: str) -> list[str]:
     return findings
 
 
+def cloudflare_type(step: Mapping[str, Any]) -> str | None:
+    """Return the protected Cloudflare type token of a step, if it has one."""
+    type_token = step_state(step).get("type")
+    if isinstance(type_token, str) and type_token in CLOUDFLARE_PROTECTED_TYPES:
+        return type_token
+    return None
+
+
+def _is_set_transition(key: object, item: object) -> bool:
+    """Return True for a delete-objects transition that carries a condition.
+
+    A bridge echo such as ``{}`` or ``{"condition": null}`` is not a rule.
+    """
+    return (
+        _normalized_key(key) == DELETE_TRANSITION_KEY
+        and isinstance(item, Mapping)
+        and item.get("condition") is not None
+    )
+
+
+def _has_delete_transition(value: object) -> bool:
+    """Return True when the step inputs carry a delete-objects transition.
+
+    Only ``inputs`` are scanned, never provider ``outputs``.
+    """
+    if isinstance(value, Mapping):
+        return any(
+            _is_set_transition(key, item) or _has_delete_transition(item)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_has_delete_transition(item) for item in value)
+    return False
+
+
+def _r2_layout_findings(
+    step: Mapping[str, Any], type_token: str, urn: str
+) -> list[str]:
+    """Require the stack's own bucket name and the default jurisdiction."""
+    if type_token not in CLOUDFLARE_ALLOWED_TYPES:
+        return []
+    match = re.match(r"urn:pulumi:([^:]*)::", urn)
+    stack = match.group(1) if match else ""
+    allowed = R2_STACK_BUCKETS.get(stack)
+    if allowed is None:
+        return [f"{urn} is an R2 resource of unknown stack {stack!r}"]
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    name_key = "name" if type_token == R2_BUCKET_TYPE else "bucketName"
+    findings = []
+    if values.get(name_key) not in allowed:
+        findings.append(
+            f"{urn} {name_key} is {values.get(name_key)!r}; stack {stack} may "
+            f"only manage {sorted(allowed)}"
+        )
+    if values.get("jurisdiction") != R2_JURISDICTION:
+        findings.append(
+            f"{urn} jurisdiction is {values.get('jurisdiction')!r}; it must be "
+            f"{R2_JURISDICTION!r}"
+        )
+    return findings
+
+
+def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
+    """Return the findings for one R2 bucket, lifecycle, lock or zone step."""
+    urn = step_urn(step)
+    op = step.get("op")
+    if op in DESTRUCTIVE_OPS:
+        return [
+            f"{urn} plans {op}; deleting, replacing or forgetting a Cloudflare "
+            f"resource of type {type_token} is refused"
+        ]
+    if op == "read":
+        return []
+    findings = _option_findings(step, "Cloudflare", urn)
+    if op not in ("create", "update", "import"):
+        return findings
+    if type_token == R2_LOCK_TYPE and op in ("create", "import"):
+        findings.append(
+            f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
+        )
+    findings.extend(_r2_layout_findings(step, type_token, urn))
+    if type_token == R2_LOCK_TYPE and op == "update":
+        findings.append(f"{urn} updates an R2 bucket lock; locks are never changed")
+    inputs = step_state(step).get("inputs")
+    if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(inputs):
+        findings.append(
+            f"{urn} {op} sets a delete-objects transition; lifecycle rules may "
+            "only abort multipart uploads"
+        )
+    return findings
+
+
 def check_preview(document: object) -> GuardResult:
     """Validate every preview step against the resource-type allowlist and the
     protected-type rules for Contabo instances and firewalls (fix-brief-5).
@@ -1054,6 +1378,9 @@ def check_preview(document: object) -> GuardResult:
         kind = protected_kind(step)
         if kind is not None:
             findings.extend(_protected_step_findings(step, kind))
+        cloudflare = cloudflare_type(step)
+        if cloudflare is not None:
+            findings.extend(_cloudflare_step_findings(step, cloudflare))
     return GuardResult("preview", tuple(findings))
 
 

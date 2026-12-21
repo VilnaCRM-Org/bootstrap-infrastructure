@@ -85,8 +85,11 @@ in `scripts/platform_tenancy.py` (TN007), so a port change needs both edits in
 one reviewed change. The external `except` list is compared for exact equality
 (TN008), so the `100.64.0.0/10` entry cannot be dropped or reordered silently.
 
-`cluster.nodeCidrs` is empty until S1.8 fills it with one `/32` per node. Until
-then the external class can reach the node public IPs on TCP 443 and 587.
+`cluster.nodeCidrs` lists the four node public `/32`s (main-1..3 and
+rehearsal-1, S1.8), appended after the reserved ranges, so the external class
+cannot reach the node public IPs. A node IP change needs this list updated in
+the same reviewed change: RI012 refuses a reinstall when the list and the
+discovered node IPs disagree.
 
 ## Rendering like Argo CD
 

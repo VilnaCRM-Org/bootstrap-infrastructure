@@ -4,14 +4,24 @@
 # unset-product guard refuses `up` while the product id is a placeholder.
 # Never add `secure:` values here.
 config:
+  # Cloudflare account owning the R2 buckets; not secret (the API token comes from the environment).
+  contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: UK
   contabo-clusters:productId: V167
   # The firewall stays detached until the Cloudflare Access host tunnel
   # (S38.3) works; the Contabo VNC console is the break-glass path. Attaching
   # is a reviewed one-line change (see docs/contabo-provider.md).
   contabo-clusters:firewallAttach: false
+  # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry is
+  # added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
+  contabo-clusters:image: ubuntu-24.04
+  contabo-clusters:etcdS3Bucket: backups-etcd-rehearsal
+  contabo-clusters:sealingCertSha256: 9129d91f8e3a79bc30d496d7f8677cede2035b6b1fb7fdca8ca4607957e43084
+  contabo-clusters:sshKeySecretIds: []
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
       # never created; the id comes from `discover`.
       importId: "203859965"
+      wireguardIp: 10.89.1.1
+      wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=

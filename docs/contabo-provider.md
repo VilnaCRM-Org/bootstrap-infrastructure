@@ -13,7 +13,7 @@ This record covers the permanent Contabo stack. It replaces the earlier
 "order, test and cancel" spike. The stack declares the servers the platform
 keeps, on the Contabo Terraform provider (`contabo/contabo`) bridged into
 Pulumi as a parameterized package. It states how the provider is pinned, how
-each reported provider problem (P1 to P5) is verified or guarded, the
+each reported provider problem (P1 to P6) is verified or guarded, the
 wrapper-script fallback decision, the import procedure, the state backend and
 the cost.
 
@@ -22,17 +22,26 @@ the cost.
 | `pulumi/clusters/` (Pulumi project `contabo-clusters`) | `Pulumi.yaml` with the exact pin, `__main__.py`, committed non-secret `Pulumi.main.yaml` and `Pulumi.rehearsal.yaml` |
 | `scripts/contabo_preapply_guard.py` | Pre-apply guards: `pin`, `sign`, `firewall`, `product`, `preview`, `nodes`, `unset` |
 | `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
+| `scripts/contabo_reinstall.py` | The only code that reinstalls a node (issue 389): `fetch` and `plan` (read-only, in `preview-run` and `apply-plan`) and `apply` (in `reinstall-run` only). See [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md) |
+| `scripts/contabo_cloud_init.py`, `scripts/k3s_first_boot.py`, `pulumi/clusters/k3s-pin.json` | Cloud-init renderer and scanner, node-side first-boot script, and the k3s pin. The per-node bootstrap object (secrets) lives under `contabo-bootstrap-objects/` in the state bucket; done reports stay under `contabo-bootstrap/` |
 | `.github/workflows/contabo-pr-commands.yml` | Intake for `/pulumi test\|prod preview\|up` PR comments: authorizes the commenter and dispatches `contabo-pulumi.yml`; no PR checkout, no secrets |
 | `.github/workflows/contabo-pulumi.yml` | `workflow_dispatch` workflow that verifies the dispatch, previews, and applies after approval |
 
 No script or workflow in this repository orders a server on its own, and none
-cancels, deletes or reinstalls one. An approved `/pulumi prod up` can create the
+cancels or deletes one. The only reinstall is
+`scripts/contabo_reinstall.py apply`, run by the `reinstall-run` job after
+`pulumi up`, behind the label `allow-destructive-infra-change`, a second
+environment approval and a reviewed per-node `reinstall` generation in the
+stack file (P6; runbook in [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md)).
+An approved `/pulumi prod up` can create the
 two declared `main` servers that are not imports. The API client sends only `GET` requests to
 `https://api.contabo.com`. Its only other request is the OAuth2 password-grant
 token request. RFC 6749 requires that request to be a `POST` to the fixed
 identity-provider URL, and it reads or changes no Contabo resource. A unit
 test fails if the client gains any other verb or any cancel, delete,
-reinstall, order or create function.
+reinstall, order or create function. The reinstall helper has its own client
+whose verbs a unit test pins to `GET`, one `PUT` on
+`/v1/compute/instances/<digits>` and the token `POST`.
 
 ## Signature status
 
@@ -64,7 +73,7 @@ unsigned or stale record blocks every apply.
 To bump the provider:
 
 1. Change the version in `Pulumi.yaml`. The `pin` guard now fails.
-2. Re-read this record and the provider changelog for changes to P1 to P5,
+2. Re-read this record and the provider changelog for changes to P1 to P6,
    to the `Instance` or `Firewall` schema, and to which properties force a
    reinstall or replacement.
 3. Run `/pulumi test preview` and `/pulumi prod preview` on the bump PR and
@@ -72,7 +81,7 @@ To bump the provider:
    pin. A bump must not turn any step into `replace`, `delete` or a change of
    `userData`, `imageId`, `rootPassword` or `sshKeys`. The guard refuses
    those in any case.
-4. Update the P1 to P5 table below where the evidence changed.
+4. Update the P1 to P6 table below where the evidence changed.
 5. Sign the record (only @Kravalg or a reviewer @Kravalg names):
 
    ```bash
@@ -97,7 +106,7 @@ compares the pin with the signed record. The `terraform-provider` bridge
 plugin is the version that the pinned Pulumi CLI 3.223.0 (checksum-verified)
 resolves.
 
-## Provider facts P1 to P5
+## Provider facts P1 to P6
 
 Nothing is verified by destroying, cancelling or reinstalling a server.
 `method` is either a preview or other non-destructive check, or documented
@@ -112,6 +121,7 @@ evidence that needs a live preview. The workflow cannot run before merge (see
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
 | P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
 | P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any Instance `create` while any live instance id is neither declared as an `importId` in a committed stack file nor already tracked in Pulumi state (the `oldState.id` of a `same`, `update` or `refresh` Instance step in the preview), naming the unaccounted id(s); and refuses any Instance `create` when the live account inventory plus the Instance creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
+| P6 | The provider swallows reinstall errors: `resourceInstanceUpdate` discards the diagnostics of its reinstall call, so a failed reinstall is reported as a successful update (provider v0.1.44, `resource_instance.go`; research R1 of issue 389) | Source reading of the pinned provider. Never provoked by a live reinstall. | Documented. Guard enforced and unit-tested. | Pulumi never reinstalls: `userData`, `imageId`, `rootPassword` and `sshKeys` stay in `ignore_changes` (P4). A reinstall is done only by `scripts/contabo_reinstall.py apply` in `reinstall-run`, which requires HTTP 200 and the matching `instanceId`, writes a two-phase ledger (`intent`, then `accepted` or `failed`) and treats a network error or HTTP 5xx as outcome unknown. A node counts as verified only after its first-boot done report says `ok`. |
 
 ## Network policy (S1.3, issue 384)
 
@@ -208,7 +218,7 @@ one of these happens:
 
 - A preview reproduces a panic or silent data loss that no pre-apply guard
   can prevent.
-- A provider bump changes P1 to P5 so that saved-plan applies are no longer
+- A provider bump changes P1 to P6 so that saved-plan applies are no longer
   safe. One example is a property that replaces or reinstalls but is not
   reported in the preview diff.
 - The import preview of an imported VPS cannot be made drift-free on the
@@ -273,8 +283,8 @@ the owner on a monthly term. No second server is ordered for either.
    works.
 4. Only after the owner decides: `/pulumi test up` or `/pulumi prod up` from
    any maintainer with write permission. A required reviewer then approves the
-   environment once, for `apply-plan`; `apply-run` follows without a second
-   approval. See "Workflow and availability".
+   environment once, for `apply-run`, after `apply-plan` and `apply-guard`
+   have finished. See "Workflow and availability".
 5. Until step 2 is done, `unset-import` and `unset-product` refuse `up`. A
    preview still runs: `__main__.py` omits a node whose `importId` is still a
    placeholder, with a warning, so the preview shows no `create` for it.
@@ -354,18 +364,31 @@ on every `pulumi preview` and `pulumi up`.
   `apply-guard`) verify the SHA-256 of what they download and run every
   static guard (`check --skip-product`) and `digest`, and `preview-check` also runs `summarize`, without any credential.
 - `up` needs **one environment approval** from a required reviewer per
-  request, on `apply-plan` (owner decision 2026-12-20). `apply-run` has no
-  environment and replays only the plan that `apply-guard` digest-checked. `apply-plan`, before any secret,
-  checks the environment (at least one required reviewer, drawn only
-  from @Kravalg and @dmytrocraft) and that the PR is still open
-  at the previewed head, then re-previews and saves the plan. `apply-plan` also posts the
-  re-preview summary and digest to the PR before the second approval is
-  requested, so the approver sees what will be applied. `apply-guard`
+  request, on `apply-run` (owner decision 2026-12-20; issue 386 moved the
+  gate there from `apply-plan`). `apply-plan` has no environment: it runs
+  before the approval with the same code and credentials as the preview. It
+  checks that the PR is still open at the previewed head, then re-previews
+  and saves the plan, and posts the re-preview summary and digest to the PR
+  so the approver sees what will be applied. `apply-run` declares the
+  environment; its first step, before any secret, checks the environment (at
+  least one required reviewer, drawn only from @Kravalg and @dmytrocraft).
+  A pending approval holds the `contabo-apply` concurrency group, so a
+  pending test `up` blocks a prod `up`. `apply-guard`
   requires the previewed digest. `apply-run` re-verifies the encrypted
   plan's SHA-256, decrypts it and runs `pulumi up --plan` on exactly that
-  plan. Its GitHub token is mapped on two credential-free steps only: the pull request re-verify step and the artifact download step.
+  plan. Its GitHub token is mapped on three credential-free steps only: the environment check, the pull request re-verify step and the artifact download step. The Cloudflare token `CLOUDFLARE_API_TOKEN` comes from the org secret `CLOUDFLARE_R2_READ_TOKEN` on the Pulumi step of `preview-run` and `apply-plan`, and from the environment secret `CLOUDFLARE_R2_ADMIN_TOKEN` only on the `up --plan` step of `apply-run`. See `docs/r2-buckets.md`.
   Apply concurrency never cancels a run in progress.
-- `apply-plan` uses the dedicated `contabo-test` and
+- A node reinstall (issue 389) adds a read-only reinstall plan to
+  `preview-run` and `apply-plan` and one more job, `reinstall-run`. The plan
+  is part of the PR comment (`DESTRUCTIVE: reinstall wipes the disk` or
+  `Reinstall: none`). `apply-guard` requires the same plan hash as the reviewed
+  preview. `reinstall-run` runs only after `apply-run` succeeded and only when
+  a node is pending. It needs a **second environment approval**, re-checks the
+  PR and the label `allow-destructive-infra-change`, and is the only job that
+  reads the bootstrap secrets (`K3S_*`, `ARGOCD_GITHUB_APP_*`,
+  `CONTABO_WG_PRIVATE_KEY_*`). A plain `up` with nothing pending keeps one
+  approval.
+- `apply-run` uses the dedicated `contabo-test` and
   `contabo-prod` GitHub Environments, never the shared `test` and `prod`
   ones. The shared environments allow only `main`, and `contabo-pulumi.yml`
   runs on the PR's own branch (it is dispatched with `--ref`). The
@@ -374,7 +397,7 @@ on every `pulumi preview` and `pulumi up`.
   becomes reachable from a PR branch. Each dedicated environment must
   require a reviewer drawn only from @Kravalg and @dmytrocraft (owner
   decision 2026-12-20: self-review and admin bypass are not enforced, so
-  one person can post and approve an `up`); `apply-plan` fails closed otherwise.
+  one person can post and approve an `up`); `apply-run` fails closed otherwise.
 - Every value in the PR comment (resource names, operations, type tokens,
   property names, import ids and guard findings) is escaped by one helper so
   it renders as inert text.
