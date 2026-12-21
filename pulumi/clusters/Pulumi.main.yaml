@@ -24,6 +24,12 @@ config:
       importId: "203850598"
       wireguardIp: 10.89.0.1
       wireguardPublicKey: 5gqImiLq67BPNZ0R2RPU8uoQlKkTicHM6wnjP90G03Y=
+      # Rollout step 2 (docs/k3s-node-bootstrap.md): reinstall main-1 as the
+      # init node of the main cluster. DESTRUCTIVE: wipes the disk. Needs the
+      # label allow-destructive-infra-change and the reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: init
     - name: main-2
       importId: "203859931"
       wireguardIp: 10.89.0.2
