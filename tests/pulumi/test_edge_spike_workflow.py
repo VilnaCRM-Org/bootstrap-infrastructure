@@ -140,8 +140,9 @@ def test_edge_spike_make_target_runs_on_host_outside_batteries() -> None:
     assert "$(COMPOSE)" not in recipe
     for target in BATTERY_TARGETS:
         assert "edge-spike" not in _recipe(target), target
-    local_battery = PROJECT_ROOT / ".github" / "workflows" / "pulumi-local.yml"
-    assert "edge-spike" not in local_battery.read_text(encoding="utf-8")
+    for name in ("pr-heavy.yml", "pr-checks.yml"):
+        workflow = PROJECT_ROOT / ".github" / "workflows" / name
+        assert "edge-spike" not in workflow.read_text(encoding="utf-8"), name
 
 
 def test_edge_spike_docs_are_present_and_indexed() -> None:

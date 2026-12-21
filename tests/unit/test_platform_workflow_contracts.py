@@ -10,15 +10,32 @@ from typing import Any
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = ROOT / ".github/workflows/platform-versions.yml"
+WORKFLOW = ROOT / ".github/workflows/pr-checks.yml"
+HEAVY_WORKFLOW = ROOT / ".github/workflows/pr-heavy.yml"
+DEV_IMAGE_ACTION = "./.github/actions/dev-image"
+RESTORE_STEP = {
+    "name": "Restore cached dev image",
+    "uses": DEV_IMAGE_ACTION,
+    "with": {"mode": "restore"},
+}
+PLATFORM_VERSIONS_JOBS = ("validate", "comment")
 RENOVATE = ROOT / ".github/renovate.json"
 MAKEFILE = ROOT / "Makefile"
 FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+# Read-only: actions: read lets the dev image restore check the PR cache scope.
+PR_WORKFLOW_PERMISSIONS = {"contents": "read", "actions": "read"}
+
+
+def load_pr_checks() -> dict[Any, Any]:
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def load_workflow() -> dict[Any, Any]:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    """Return PR Checks restricted to the platform-versions jobs."""
+    workflow = load_pr_checks()
+    jobs = {key: workflow["jobs"][key] for key in PLATFORM_VERSIONS_JOBS}
+    return {**workflow, "jobs": jobs}
 
 
 def steps(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -35,7 +52,7 @@ def test_c50_triggers_are_pull_request_and_push_main_only() -> None:
 
 def test_c50_top_level_permissions_are_read_only() -> None:
     workflow = load_workflow()
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     concurrency = workflow["concurrency"]
     assert concurrency["cancel-in-progress"] is True
@@ -55,6 +72,8 @@ def test_c50_validate_job_is_unprivileged_and_bounded() -> None:
     assert base["with"]["persist-credentials"] is False
     runs = [step.get("run") for step in steps(job)]
     assert "make start" in runs and "make test-platform-versions" in runs
+    start = runs.index("make start")
+    assert steps(job)[start - 1] == RESTORE_STEP
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-versions")
     assert (
         gate["env"]["PLATFORM_VERSIONS_BASE_ROOT"].count(".artifacts/platform-base")
@@ -115,7 +134,7 @@ def test_c50_every_action_is_pinned_to_a_full_commit_sha() -> None:
         step["uses"]
         for job in load_workflow()["jobs"].values()
         for step in job["steps"]
-        if "uses" in step
+        if "uses" in step and step["uses"] != DEV_IMAGE_ACTION
     ]
     assert uses
     assert all(FULL_SHA.match(value) for value in uses), uses
@@ -193,22 +212,28 @@ def test_b52_recipe_runs_ci_and_passes_base_root_only_when_set() -> None:
 
 # --- Platform CI (S4.2, FR-11)
 
-PLATFORM_CI = ROOT / ".github/workflows/platform-ci.yml"
+PLATFORM_CI = HEAVY_WORKFLOW
 
 
 def load_platform_ci() -> dict[Any, Any]:
-    return yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
+    """Return the heavy workflow restricted to the Argo CD e2e cluster job."""
+    workflow = yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
+    return {**workflow, "jobs": {"cluster": workflow["jobs"]["cluster"]}}
+
+
+def load_static_job() -> dict[str, Any]:
+    return load_pr_checks()["jobs"]["static"]
 
 
 def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
-    workflow = load_platform_ci()
+    workflow = yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
     triggers = workflow[True]
     assert set(triggers) == {"pull_request", "push"}
     assert triggers["push"] == {"branches": ["main"]}
     assert triggers["pull_request"] == {
         "types": ["opened", "synchronize", "reopened", "ready_for_review"]
     }
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert workflow["concurrency"] == load_workflow()["concurrency"]
     text = PLATFORM_CI.read_text(encoding="utf-8")
@@ -217,14 +242,15 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
 
 
 def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
-    job = load_platform_ci()["jobs"]["static"]
+    job = load_static_job()
     assert "permissions" not in job
     assert job["timeout-minutes"] == 20
     first = steps(job)[0]
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
-    assert runs[1:] == [
+    assert steps(job)[1] == RESTORE_STEP
+    assert runs[2:] == [
         "make start",
         "make test-platform-tree",
         "make test-platform-tenancy",
@@ -270,9 +296,12 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
-    jobs = load_platform_ci()["jobs"]
+    jobs = {**load_platform_ci()["jobs"], "static": load_static_job()}
     uses = [
-        step["uses"] for job in jobs.values() for step in job["steps"] if "uses" in step
+        step["uses"]
+        for job in jobs.values()
+        for step in job["steps"]
+        if "uses" in step and step["uses"] != DEV_IMAGE_ACTION
     ]
     assert uses and all(FULL_SHA.match(value) for value in uses), uses
     for name, job in jobs.items():
@@ -335,16 +364,18 @@ def test_fr11_cluster_target_runs_e2e_on_the_host() -> None:
     assert "$(COMPOSE)" not in block
 
 
-LIBRARY_WORKFLOW = ROOT / ".github/workflows/platform-library-chart.yml"
+LIBRARY_WORKFLOW = WORKFLOW
 
 
 def load_library_workflow() -> dict[Any, Any]:
-    return yaml.safe_load(LIBRARY_WORKFLOW.read_text(encoding="utf-8"))
+    """Return PR Checks restricted to the library chart job."""
+    workflow = yaml.safe_load(LIBRARY_WORKFLOW.read_text(encoding="utf-8"))
+    return {**workflow, "jobs": {"lint-and-test": workflow["jobs"]["lint-and-test"]}}
 
 
 def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
     workflow = load_library_workflow()
-    assert workflow["name"] == "Platform Library Chart"
+    assert workflow["name"] == "PR Checks"
     triggers = workflow[True]
     assert set(triggers) == {"pull_request", "push"}
     assert triggers["push"] == {"branches": ["main"]}
@@ -357,7 +388,7 @@ def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
 
 def test_library_chart_permissions_shell_and_concurrency() -> None:
     workflow = load_library_workflow()
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert workflow["concurrency"] == {
         "group": (
@@ -369,8 +400,7 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
 
 
 def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() -> None:
-    jobs = load_library_workflow()["jobs"]
-    assert list(jobs) == ["changes", "lint-and-test"]
+    jobs = load_pr_checks()["jobs"]
     assert jobs["changes"]["name"] == "Detect changes"
     job = jobs["lint-and-test"]
     assert job["needs"] == "changes"
@@ -386,6 +416,8 @@ def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() ->
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
+    # No cached image: the charts build reuses the BuildKit cache from make start.
+    assert RESTORE_STEP not in steps(job)
     assert runs[1:3] == ["make start", "make test-library-chart"]
     upload = steps(job)[-1]
     assert upload["uses"].startswith("actions/upload-artifact@")
@@ -406,7 +438,7 @@ def test_library_chart_actions_are_pinned_to_the_platform_versions_shas() -> Non
         step["uses"]
         for job in load_library_workflow()["jobs"].values()
         for step in job["steps"]
-        if "uses" in step
+        if "uses" in step and step["uses"] != DEV_IMAGE_ACTION
     }
     assert uses and uses <= reference
     assert all(FULL_SHA.match(value) for value in uses), uses

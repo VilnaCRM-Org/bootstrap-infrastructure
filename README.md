@@ -2,14 +2,8 @@
 
 [![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://supportukrainenow.org/)
 
-[![Pulumi Unit Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-unit.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-unit.yml)
-[![Pulumi Integration Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-integration.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-integration.yml)
-[![Pulumi Structural Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-structural.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-structural.yml)
-[![Pulumi Policy Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-policy.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-policy.yml)
-[![Pulumi Mutation Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-mutation.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pulumi-mutation.yml)
-[![CLI Tests](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/bats-tests.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/bats-tests.yml)
-[![Python Quality Checks](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/python-quality.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/python-quality.yml)
-[![Security Scans](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/security-scans.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/security-scans.yml)
+[![PR Checks](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml)
+[![PR Heavy Suites](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml)
 
 Production-ready scaffold for teams that want to ship infrastructure-as-code with Pulumi and Docker from day zero.
 

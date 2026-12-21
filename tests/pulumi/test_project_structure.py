@@ -163,7 +163,7 @@ def test_repository_uses_current_python_tooling_contract() -> None:
 
 
 def test_quality_workflows_cover_current_local_targets() -> None:
-    quality = (ROOT / ".github" / "workflows" / "python-quality.yml").read_text()
+    quality = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
 
     for target in (
         "make test-ruff",
@@ -177,7 +177,7 @@ def test_quality_workflows_cover_current_local_targets() -> None:
 
 
 def test_security_workflows_cover_current_local_targets() -> None:
-    security = (ROOT / ".github" / "workflows" / "security-scans.yml").read_text()
+    security = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
 
     for target in (
         "make test-secrets",
@@ -191,15 +191,13 @@ def test_security_workflows_cover_current_local_targets() -> None:
 
 
 def test_pulumi_workflows_cover_current_local_targets() -> None:
-    structural = (ROOT / ".github" / "workflows" / "pulumi-structural.yml").read_text()
-    unit = (ROOT / ".github" / "workflows" / "pulumi-unit.yml").read_text()
-    integration = (
-        ROOT / ".github" / "workflows" / "pulumi-integration.yml"
-    ).read_text()
-    mutation = (ROOT / ".github" / "workflows" / "pulumi-mutation.yml").read_text()
-    bats = (ROOT / ".github" / "workflows" / "bats-tests.yml").read_text()
-    policy = (ROOT / ".github" / "workflows" / "pulumi-policy.yml").read_text()
-    local_battery = (ROOT / ".github" / "workflows" / "pulumi-local.yml").read_text()
+    structural = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
+    unit = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
+    integration = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
+    mutation = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
+    bats = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
+    policy = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
+    local_battery = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
 
     assert "make test-pulumi" in structural  # nosec B101
     assert "make test-repository-catalogs" in structural  # nosec B101

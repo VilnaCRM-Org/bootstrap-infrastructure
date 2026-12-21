@@ -129,17 +129,10 @@ Ruff and Ty as fast Rust-based quality gates.
 
 ## CI/CD and Secrets
 
-CI checks are split into focused workflows that run inside the Docker workspace:
+CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
-- `pulumi-structural.yml` validates Pulumi project metadata.
-- `pulumi-unit.yml` runs unit tests with Pulumi mocks.
-- `pulumi-integration.yml` runs Pulumi Automation tests with a local file backend.
-- `pulumi-policy.yml` executes the Pulumi policy-pack suite.
-- `pulumi-mutation.yml` executes mutation testing.
-- `python-quality.yml` runs Ruff, Ty, maintainability, architecture, dependency-hygiene, and coverage checks.
-- `security-scans.yml` runs secrets, Bandit, dependency audit/review, workflow linting, YAML linting, and Hadolint.
-- `bats-tests.yml` validates the Makefile CLI surface.
-- `pulumi-local.yml` runs `make ci-pr`, the non-mutation pull-request battery inside Docker.
+- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: Pulumi structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
+- `pr-heavy.yml` ("PR Heavy Suites") holds Mutation, Integration, `make ci-pr` (Local Battery) and the Argo CD e2e matrix. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
@@ -277,8 +270,8 @@ Continuous integration runs automatically on every pull request. You can also va
   you are running instead of exporting it globally.
 - `make pulumi-preview` to review planned resources before applying.
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
-- GitHub Actions mirrors `make ci-pr` through the `Pulumi Local Test Battery` workflow, while mutation remains isolated in `pulumi-mutation.yml`.
-- `Security Scans` exposes its focused Make entrypoints as dedicated CI checks.
+- GitHub Actions mirrors `make ci-pr` through the `Local Battery` job of `pr-heavy.yml`, while mutation remains isolated in the `Mutation` job of `pr-heavy.yml`.
+- The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
 
 ## Kubernetes Platform
 
