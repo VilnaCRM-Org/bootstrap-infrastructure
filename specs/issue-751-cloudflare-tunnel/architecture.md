@@ -75,8 +75,8 @@ contabo-clusters:zeroTrust:
   enabled: false
   zoneName: vilnacrmtest.com          # vilnacrm.com in main
   zoneId: REPLACE_WITH_ZONE_ID
-  accessIdentityProviderId: REPLACE_WITH_IDP_ID
-  accessGithubTeam: platform-admins
+  accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
+  accessGithubTeam: infra-admins
 ```
 
 - `enabled: false` (committed default): the program declares no Zero Trust
@@ -192,9 +192,11 @@ and `docs/platform-tree.md` if it lists add-ons.
 
 ## Owner steps (after merge)
 
-1. Create the Zero Trust organization on the Free plan (team domain).
-2. Add the GitHub login method (an OAuth app of VilnaCRM-Org) and a GitHub team
-   of the admins; commit `accessIdentityProviderId` and `accessGithubTeam`.
+1. Done 2026-12-21: Zero Trust organization (Free plan, team domain
+   `billowing-feather-7733.cloudflareaccess.com`).
+2. Done 2026-12-21: GitHub login method and team `infra-admins`; both are
+   committed in the stack files (`accessIdentityProviderId`,
+   `accessGithubTeam`).
 3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml` when known,
    run `make state-backend-preview` (it must show only creates for the two new
    tokens and their env secrets) then `make state-backend-up`.

@@ -87,16 +87,21 @@ the network path only. Use another node's hostname if one node is down.
 
 ## Owner steps
 
-1. Zero Trust: create the organization on the Free plan (team domain).
-2. Add the GitHub login method (an OAuth app of `VilnaCRM-Org`). Create the
-   admin team. Commit its slug as `accessGithubTeam` (the slug, not the
-   display name) and the login method id as `accessIdentityProviderId` in both
-   stack files.
+1. Done 2026-12-21: Zero Trust organization on the Free plan, team domain
+   `billowing-feather-7733.cloudflareaccess.com` (account
+   `fb15399f7f93bedd6ccff4e5b0f27f43`).
+2. Done 2026-12-21: GitHub login method (an OAuth app of `VilnaCRM-Org`,
+   connection test passed) and the admin team `infra-admins`. Both stack files
+   carry `accessGithubTeam: infra-admins` (the slug, not the display name) and
+   `accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f`. None of
+   these values is secret.
 3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml`
    (`zoneIds.test`, `zoneIds.prod`) once #763 has made the zones active. Run
    `make state-backend-preview`: it must show only creates (two tokens and two
    environment secrets) and no change to an existing token. Then run
-   `make state-backend-up`.
+   `make state-backend-up`. Before #763 the zone ids are placeholders: the
+   tokens are then created without the DNS grant, and a second
+   `make state-backend-up` adds it once the ids are committed.
 4. Confirm that `contabo-test` requires the same reviewer as `contabo-prod`.
 5. In a reviewed PR set `zeroTrust.zoneId` and `zeroTrust.enabled: true`
    (rehearsal first), then `/pulumi test preview` and the approved `up`.

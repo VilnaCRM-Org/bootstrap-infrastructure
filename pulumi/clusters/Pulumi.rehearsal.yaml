@@ -22,13 +22,13 @@ config:
   contabo-clusters:sealingCertSha256: 9129d91f8e3a79bc30d496d7f8677cede2035b6b1fb7fdca8ca4607957e43084
   contabo-clusters:sshKeySecretIds: []
   # Cloudflare Tunnel and Access (issue 751, S38.3). Off until the zone is
-  # active (#763) and the owner set the ids; see docs/cloudflare-access.md.
+  # active (#763) and zoneId is set; see docs/cloudflare-access.md.
   contabo-clusters:zeroTrust:
     enabled: false
     zoneName: vilnacrmtest.com
     zoneId: REPLACE_WITH_ZONE_ID
-    accessIdentityProviderId: REPLACE_WITH_IDP_ID
-    accessGithubTeam: platform-admins
+    accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
+    accessGithubTeam: infra-admins
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
