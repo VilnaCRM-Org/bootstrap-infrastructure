@@ -134,25 +134,41 @@ the network path only. Use another node's hostname if one node is down.
 Use this when the admin hostnames do not answer, the Access login fails, or
 Cloudflare reports an incident.
 
+Nodes have no console password by design: the reinstall sends no
+`rootPassword` and cloud-init creates no login. The VNC console therefore
+reaches a shell only through the Contabo rescue system, which boots a
+temporary Linux on the server with a root password the owner sets in the
+panel at that moment. Nothing about it is stored in this repository.
+
 1. Sign in to the Contabo customer panel (owner account, with its second
    factor).
-2. Open the server (`main-N` or `rehearsal-1`) and start the VNC console
-   (Contabo panel, the server, VNC; the VNC password is set there and is never
-   stored in this repository).
-3. Log in on the console with the local account set at reinstall.
-4. Inspect: `systemctl status vilna-host-tunnel`,
-   `journalctl -u vilna-host-tunnel --since -1h`, `k3s kubectl get nodes`.
-5. If the host connector is the fault, `systemctl restart vilna-host-tunnel`.
-   Never restart `vilna-host-firewall` (use `reload`).
-6. Record the drill: date, node, who, time to the console prompt, outcome.
-7. Reset the VNC password afterwards.
+2. Open the server (`main-N` or `rehearsal-1`) and start its rescue system
+   (Contabo panel, the server, Rescue System), setting a one-time root
+   password there. This reboots the node: on `main`, do it on one node at a
+   time so etcd keeps quorum.
+3. Open the VNC console of the server and log in to the rescue system as root
+   with that password.
+4. Mount the node's root filesystem (for example `mount /dev/sda1 /mnt`; check
+   with `lsblk`) and inspect:
+   `journalctl -D /mnt/var/log/journal -u vilna-host-tunnel --since -2h`,
+   `-u k3s`, and `cat /mnt/etc/systemd/system/vilna-host-tunnel.service`.
+5. Repair on the mounted disk if needed (for example a corrected unit file),
+   unmount, and leave the rescue system from the panel so the node boots
+   normally. If the node cannot be repaired, reinstall it
+   (docs/k3s-node-bootstrap.md).
+6. Record the drill: date, node, who, time to the rescue shell prompt,
+   outcome.
 
-The drill passes when the console reaches a shell prompt on the node without
-any Cloudflare service.
+The drill passes when the VNC console reaches a root shell on the server and
+the node's disk is readable without any Cloudflare service. A console login
+on the running node itself (a reviewed `rootPassword` or user path) is a
+follow-up decision for the owner.
 
 ## Follow-ups
 
 - Admin kube credentials (kubeconfig issuance).
+- A console login on running nodes (reviewed `rootPassword` or user path).
+- A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
 - Edge hostnames on the ingress tunnel (S3.1).
 - Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.

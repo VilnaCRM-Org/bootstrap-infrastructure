@@ -52,3 +52,4 @@ the same briefs.
 
 | Round | fr-nfr-reviewer | code review (high) | Head |
 | --- | --- | --- | --- |
+| 1 | FAIL: F1 Zero Trust resources lacked `retainOnDelete` (guard would refuse `up`); F2 VNC runbook assumed a console login that does not exist; F3 probe risk (known); F4 empty log | not run (fr-nfr failed first) | 5dbe007 |

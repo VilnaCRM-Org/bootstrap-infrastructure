@@ -246,6 +246,7 @@ def test_everything_is_protected_and_has_no_secret_or_replace_order(
         for kwargs in rec.of(kind).values():
             opts = kwargs["opts"]
             assert opts["protect"] is True
+            assert opts["retain_on_delete"] is True
             assert "delete_before_replace" not in opts
             assert opts["provider"].__class__.__name__ == "Provider"
             assert "tunnel_secret" not in kwargs
@@ -299,3 +300,44 @@ def test_names_follow_the_stack_file_not_the_ci_alias(
     assert names == {f"{layout}-ingress", f"{layout}-host-n-1", f"{layout}-host-n-2"}
     policies = rec.of("ZeroTrustAccessPolicy")
     assert {k["name"] for k in policies.values()} == {f"{layout}-admins"}
+
+
+def test_declared_resources_pass_the_pre_apply_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Feed the options and DNS inputs the program emits into the guard."""
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    monkeypatch.syspath_prepend(scripts)
+    import contabo_preapply_guard as guard  # noqa: PLC0415
+
+    tokens = {
+        "ZeroTrustTunnelCloudflared": guard.ZT_TUNNEL_TYPE,
+        "ZeroTrustTunnelCloudflaredConfig": guard.ZT_TUNNEL_CONFIG_TYPE,
+        "ZeroTrustAccessPolicy": guard.ZT_ACCESS_POLICY_TYPE,
+        "ZeroTrustAccessApplication": guard.ZT_ACCESS_APPLICATION_TYPE,
+        "DnsRecord": guard.DNS_RECORD_TYPE,
+    }
+    rec = _run(monkeypatch, _settings())
+    steps = []
+    for kind, token in tokens.items():
+        for name, kwargs in rec.of(kind).items():
+            inputs = {
+                key: getattr(value, "value", value)
+                for key, value in kwargs.items()
+                if key in ("type", "proxied", "content")
+            }
+            steps.append(
+                {
+                    "op": "create",
+                    "urn": f"urn:pulumi:main::contabo-clusters::{token}::{name}",
+                    "newState": {
+                        "type": token,
+                        "protect": kwargs["opts"]["protect"],
+                        "retainOnDelete": kwargs["opts"]["retain_on_delete"],
+                        "inputs": inputs,
+                    },
+                }
+            )
+    assert len(steps) >= len(tokens)
+    result = guard.check_preview({"steps": steps})
+    assert result.ok, result.findings

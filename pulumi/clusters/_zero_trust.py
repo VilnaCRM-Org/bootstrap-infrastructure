@@ -56,8 +56,14 @@ def _is_set(value: Any) -> bool:
 
 
 def _protected(provider: Any, **extra: Any) -> Any:
-    """Return protected resource options on the stack's explicit provider."""
-    return pulumi.ResourceOptions(provider=provider, protect=True, **extra)
+    """Return protected, retained resource options on the explicit provider.
+
+    The pre-apply guard requires ``protect`` and ``retainOnDelete`` on every
+    Cloudflare create or update step.
+    """
+    return pulumi.ResourceOptions(
+        provider=provider, protect=True, retain_on_delete=True, **extra
+    )
 
 
 def _tunnel(
