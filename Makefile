@@ -96,6 +96,8 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-security-account-attestation report-production-dr-owner-evidence \
         state-backend-init state-backend-preview state-backend-up \
         state-backend-migrate state-backend-init-stacks \
+        cluster-secrets-generate cluster-secrets-argocd cluster-secrets-check \
+        cluster-secrets-verify-escrow \
         test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
@@ -284,6 +286,29 @@ state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (own
 
 state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
+
+comma := ,
+
+# Paths reach the helper as quoted shell variables, never as shell source.
+# Make expands a `$` in a command-line or environment value before export, so
+# such a path would change silently; refuse it instead.
+ifneq ($(findstring $$,$(value ESCROW_DIR)$(value KEY_FILE)),)
+$(error ESCROW_DIR and KEY_FILE must not contain a dollar sign)
+endif
+cluster-secrets-generate cluster-secrets-argocd cluster-secrets-verify-escrow: export ESCROW_DIR := $(ESCROW_DIR)
+cluster-secrets-generate cluster-secrets-argocd cluster-secrets-verify-escrow: export KEY_FILE := $(KEY_FILE)
+
+cluster-secrets-generate: ## Generate and store the k3s token, WireGuard and sealing keys of ENV=test|prod; ESCROW_DIR=, optional ROTATE=a,b (owner-run).
+	uv run python scripts/cluster_secrets.py generate --environment "$(ENV)" --escrow-dir "$${ESCROW_DIR}" $(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')
+
+cluster-secrets-argocd: ## Store the Argo CD GitHub App secrets of ENV=test|prod from APP_ID=, INSTALLATION_ID=, KEY_FILE= (owner-run).
+	uv run python scripts/cluster_secrets.py argocd --environment "$(ENV)" --app-id "$(APP_ID)" --installation-id "$(INSTALLATION_ID)" --private-key-file "$${KEY_FILE}" $(foreach r,$(subst $(comma), ,$(ROTATE)),--rotate '$(r)')
+
+cluster-secrets-check: ## Check secret names, scope and the reviewer rule (reviewers drawn from Kravalg and dmytrocraft) for ENV=test|prod|all (owner-run, names only).
+	uv run python scripts/cluster_secrets.py check --environment "$(or $(ENV),all)"
+
+cluster-secrets-verify-escrow: ## Decrypt the offline sealing-key copy of ENV in ESCROW_DIR and compare its fingerprint (owner-run).
+	uv run python scripts/cluster_secrets.py verify-escrow --environment "$(ENV)" --escrow-dir "$${ESCROW_DIR}"
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts
