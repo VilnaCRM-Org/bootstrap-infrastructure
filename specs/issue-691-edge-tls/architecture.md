@@ -10,8 +10,8 @@ Times are Asia/Tbilisi (UTC+4). Planning output for issue 691, story S36.9 of
 | AC1 `http://` gets a permanent redirect to HTTPS, no content (T36.9.1) | Cloudflare zone setting `always_use_https = on` | Code, gated off until the zone id is committed |
 | AC2 TLS 1.1 client to Cloudflare fails (T36.9.1) | Cloudflare zone setting `min_tls_version = 1.2`, plus `tls_1_3 = on` | Code, gated |
 | AC4 Free managed WAF on apex and `www` (T36.9.4) | Zone ruleset, phase `http_request_firewall_managed`, rule `execute` of the Cloudflare Free Managed Ruleset, expression on apex and `www` | Code, gated |
-| AC3 TLS 1.1 to the origin listener of the edge fails; ALPN `h2,http/1.1` (T36.9.2) | The edge (S3.1, #407), not yet in the repo | Contract handed to S3.1; not implementable here |
-| Invalid-header handling (title; PM-86 / US-P-20 `drop_invalid_header_fields`) | The edge listener (Traefik, S3.1/S3.2) | Contract handed to S3.1; Cloudflare has no zone setting for it |
+| AC3 TLS 1.1 to the origin listener of the edge fails; ALPN `h2,http/1.1` (T36.9.2) | The edge (S3.1, #407), not yet in the repo | Moved to S3.2 (#408) acceptance criteria in `epics.md` |
+| Invalid-header handling (title; PM-86 / US-P-20 `drop_invalid_header_fields`) | The edge listener (Traefik, S3.1/S3.2) | Moved to S3.2 (#408) acceptance criteria; Cloudflare has no zone setting for it |
 | T36.9.3 route tests and `testssl` | `scripts/edge_tls_probe.py` (read-only external probe), run by the owner or a later job after `up` | Code and unit tests |
 
 ## Decisions

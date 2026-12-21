@@ -93,10 +93,12 @@ def declare(
         return None
     zone = zero_trust or {}
     zone_id = zone.get("zoneId")
-    if not _is_set(zone_id):
+    zone_name = zone.get("zoneName")
+    if not (_is_set(zone_id) and _is_set(zone_name)):
         pulumi.log.warn(
-            "edgeTls is enabled but zeroTrust.zoneId is missing or still a "
-            "REPLACE_WITH_ placeholder; no zone setting or WAF ruleset is declared"
+            "edgeTls is enabled but zeroTrust.zoneId or zoneName is missing or "
+            "still a REPLACE_WITH_ placeholder; no zone setting or WAF ruleset "
+            "is declared"
         )
         return None
     for name, setting_id, value in ZONE_SETTINGS:
@@ -107,7 +109,7 @@ def declare(
             value=value,
             opts=_protected(provider),
         )
-    hosts = [zone["zoneName"], f"www.{zone['zoneName']}"]
+    hosts = [zone_name, f"www.{zone_name}"]
     _waf(stack, zone_id, hosts, provider)
     return {
         "zoneId": zone_id,

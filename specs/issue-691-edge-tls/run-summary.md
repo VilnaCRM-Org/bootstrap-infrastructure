@@ -32,6 +32,9 @@ See `architecture.md` D1-D8 and the security-gate table. Additions:
 | Probe TLS 1.1 attempt skips certificate checks and lowers OpenSSL security level | A certificate error or a local OpenSSL refusal must never pass as "server refused TLS 1.1" |
 | WAF probe opt-in (`WAF=1`), Log4Shell-shaped query to `probe.invalid` | T36.9.4 asks for one probe; the payload cannot resolve or execute anywhere |
 | CODEOWNERS gap for guard/workflow scripts left as follow-up | Pre-existing, outside this story; owner decision |
+| AC3 (origin TLS floor, ALPN) and invalid-header dropping moved to S3.2 (#408) in `epics.md`; PM-86 owners now S36.9, S36.12, S3.2 | Gate R1 F1: a deferral needs an owner in the canonical plan, not only in this spec |
+| Probe fails closed on a skipped TLS 1.1 check and raises network errors | Gate R1 F3: AC2 must never pass untested |
+| `testssl` replaced by the probe, documented with a manual `testssl.sh` command | Gate R1 F6: same three assertions, no container download in CI |
 
 ## Residual risks
 
@@ -47,3 +50,4 @@ See `architecture.md` D1-D8 and the security-gate table. Additions:
 
 | Round | fr-nfr-reviewer | code review (high) | Head |
 | --- | --- | --- | --- |
+| 1 | FAIL: F1 AC3/invalid-header deferral had no owner in epics (blocking); F2 tests break on owner steps; F3 skipped TLS 1.1 passed; F4 missing zoneName crashed; F5 body tolerance undocumented; F6 testssl substitution undocumented | PASS with residual risks: P2 import could narrow an existing WAF; P3 WAF 403 not proven Cloudflare; P3 zoneIds placeholder test (= F2) | b5a3d26 |

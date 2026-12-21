@@ -71,7 +71,7 @@ def test_tls11_refused_and_accepted_and_skipped() -> None:
     assert probe.check_tls11_refused(HOST, _shaker(tls11=None))["ok"] is True
     assert probe.check_tls11_refused(HOST, _shaker(tls11="h2"))["ok"] is False
     skipped = probe.check_tls11_refused(HOST, _shaker(tls11=ValueError("x")))
-    assert skipped["ok"] is True
+    assert skipped["ok"] is False  # fails closed: AC2 was never tested
     assert skipped["skipped"] == probe.SKIPPED_NO_TLS11
 
 
@@ -228,7 +228,7 @@ def test_handshake_success(
     assert probe.handshake(HOST, "TLSv1_2") == expected
 
 
-@pytest.mark.parametrize("error", [ssl.SSLError("x"), OSError("x")])
+@pytest.mark.parametrize("error", [ssl.SSLError("x")])
 def test_handshake_failure_returns_none(
     monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
@@ -236,9 +236,25 @@ def test_handshake_failure_returns_none(
     assert probe.handshake(HOST, "TLSv1_2") is None
 
 
-def test_handshake_connect_error_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_handshake_network_error_is_raised_not_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     _patch_network(monkeypatch, _Context(None), connect_error=True)
-    assert probe.handshake(HOST, "TLSv1_2") is None
+    with pytest.raises(OSError, match="refused"):
+        probe.handshake(HOST, "TLSv1_1")
+
+
+def test_handshake_socket_error_after_connect_is_raised(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch_network(monkeypatch, _Context(None, ConnectionResetError("reset")))
+    with pytest.raises(OSError, match="reset"):
+        probe.handshake(HOST, "TLSv1_1")
+
+
+def test_main_reports_a_tls11_network_error(capsys: pytest.CaptureFixture[str]) -> None:
+    assert probe.main(["--host", HOST], _getter(), _shaker(tls11=OSError("dns"))) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "OSError"
 
 
 @pytest.mark.parametrize("error", [ssl.SSLError("x"), ValueError("x")])
@@ -290,13 +306,17 @@ def test_handshake_server_protocol_alert_is_refused(
     assert probe.handshake(HOST, "TLSv1_1") is None
 
 
-def _waf_getter(status: int) -> Any:
+CLOUDFLARE_HEADERS = {"server": "cloudflare", "cf-ray": "1-TBS"}
+
+
+def _waf_getter(status: int, headers: dict[str, str] | None = None) -> Any:
     base = _getter()
+    found = CLOUDFLARE_HEADERS if headers is None else headers
 
     def get(host: str, path: str, secure: bool) -> Any:
         if path == probe.WAF_PROBE_PATH:
             assert secure is True
-            return status, {}, b""
+            return status, found, b""
         return base(host, path, secure)
 
     return get
@@ -308,7 +328,17 @@ def test_waf_probe_requires_a_block(status: int, ok: bool) -> None:
         "name": "waf-blocks",
         "ok": ok,
         "status": status,
+        "byCloudflare": True,
     }
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"server": "nginx", "cf-ray": "1"}, {"server": "cloudflare"}]
+)
+def test_waf_probe_needs_a_cloudflare_block(headers: dict[str, str]) -> None:
+    result = probe.check_waf_blocks(HOST, _waf_getter(403, headers))
+    assert result["ok"] is False
+    assert result["byCloudflare"] is False
 
 
 def test_waf_probe_is_opt_in(capsys: pytest.CaptureFixture[str]) -> None:

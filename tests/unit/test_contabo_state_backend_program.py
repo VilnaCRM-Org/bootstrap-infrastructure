@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import re
 import runpy
 import sys
 import types
@@ -660,7 +661,11 @@ def test_stack_config_sets_the_github_owner_and_no_secret() -> None:
     assert set(config["contabo-state-backend:zoneIds"]) == {"test", "prod"}
     zone_ids = config.pop("contabo-state-backend:zoneIds")
     assert all(isinstance(value, str) for value in config.values())
-    assert all(str(value).startswith("REPLACE_WITH_") for value in zone_ids.values())
+    # Placeholder until owner step 2 commits the real (non-secret) zone ids.
+    assert all(
+        str(value).startswith("REPLACE_WITH_") or re.fullmatch(r"[0-9a-f]{32}", value)
+        for value in zone_ids.values()
+    )
 
 
 def _zone_id(path: Path, key: str, nested: str) -> str:

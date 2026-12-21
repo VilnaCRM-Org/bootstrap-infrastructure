@@ -4,7 +4,8 @@ For one hostname it checks, with no credentials and no Cloudflare API call:
 
 * ``http://<host>/x`` answers 301 or 308 with ``Location: https://<host>/x``
   and an empty or tiny body;
-* a TLS 1.1 handshake fails (skipped when the local OpenSSL cannot offer it);
+* a TLS 1.1 handshake fails (not ok, marked skipped, when the local OpenSSL
+  cannot offer TLS 1.1: the check fails closed);
 * a TLS 1.2 handshake succeeds and ALPN negotiates ``h2``;
 * with ``--waf`` (apex and ``www`` only), one harmless Log4Shell-shaped query
   string (CVE-2021-44228, covered by the Cloudflare Free Managed Ruleset) is
@@ -27,6 +28,8 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+# AC1 says "no content": no page is served. Cloudflare's own 301 carries a
+# short HTML stub, so a body up to this size is accepted as "no content".
 MAX_BODY_BYTES = 512
 REDIRECT_STATUSES = (301, 308)
 TIMEOUT_SECONDS = 10
@@ -74,9 +77,12 @@ def _context(version: ssl.TLSVersion) -> ssl.SSLContext:
 
 
 def handshake(host: str, version_name: str) -> str | None:
-    """Return the negotiated ALPN protocol (or "") on success, None on failure.
+    """Return the negotiated ALPN protocol (or "") on success, None on refusal.
 
-    Raises ``ValueError`` when the local OpenSSL cannot offer the version.
+    Only a TLS-level failure (an ``ssl.SSLError`` from the server) counts as a
+    refusal. A network error (DNS, timeout, reset) is raised as ``OSError`` so
+    it can never pass as "TLS 1.1 refused". Raises ``ValueError`` when the
+    local OpenSSL cannot offer the version.
     """
     version = ssl.TLSVersion[version_name]
     try:
@@ -90,8 +96,6 @@ def handshake(host: str, version_name: str) -> str | None:
     except ssl.SSLError as error:
         if getattr(error, "reason", None) == LOCAL_NO_PROTOCOL:
             raise ValueError(SKIPPED_NO_TLS11) from error
-        return None
-    except OSError:
         return None
 
 
@@ -114,11 +118,15 @@ def check_redirect(host: str, getter: HttpGet) -> dict[str, Any]:
 
 
 def check_tls11_refused(host: str, shaker: Handshake) -> dict[str, Any]:
-    """Check that a TLS 1.1 handshake fails."""
+    """Check that a TLS 1.1 handshake fails.
+
+    Fails closed: when this client cannot offer TLS 1.1 the check is not ok,
+    because AC2 was never tested; run the probe from a client that can.
+    """
     try:
         result = shaker(host, "TLSv1_1")
     except ValueError:
-        return {"name": "tls11-refused", "ok": True, "skipped": SKIPPED_NO_TLS11}
+        return {"name": "tls11-refused", "ok": False, "skipped": SKIPPED_NO_TLS11}
     return {"name": "tls11-refused", "ok": result is None}
 
 
@@ -143,8 +151,14 @@ def hsts_info(host: str, getter: HttpGet) -> dict[str, Any]:
 
 def check_waf_blocks(host: str, getter: HttpGet) -> dict[str, Any]:
     """Check that the managed WAF blocks one known attack probe over HTTPS."""
-    status, _, _ = getter(host, WAF_PROBE_PATH, True)
-    return {"name": "waf-blocks", "ok": status == WAF_BLOCK_STATUS, "status": status}
+    status, headers, _ = getter(host, WAF_PROBE_PATH, True)
+    by_cloudflare = headers.get("server") == "cloudflare" and "cf-ray" in headers
+    return {
+        "name": "waf-blocks",
+        "ok": status == WAF_BLOCK_STATUS and by_cloudflare,
+        "status": status,
+        "byCloudflare": by_cloudflare,
+    }
 
 
 def run_probe(

@@ -67,7 +67,13 @@ def test_off_by_default(monkeypatch: pytest.MonkeyPatch, edge: Any) -> None:
 
 @pytest.mark.parametrize(
     "zero_trust",
-    [None, {}, _zone(zoneId="REPLACE_WITH_ZONE_ID"), _zone(zoneId=None)],
+    [
+        None,
+        {},
+        _zone(zoneId="REPLACE_WITH_ZONE_ID"),
+        _zone(zoneId=None),
+        _zone(zoneName=None),
+    ],
 )
 def test_missing_or_placeholder_zone_warns_and_declares_nothing(
     monkeypatch: pytest.MonkeyPatch, zero_trust: Any
@@ -140,7 +146,13 @@ def test_ruleset_name_follows_the_stack_file(
 def test_committed_stack_files_keep_edge_tls_off(file: str, zone: str) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
-    assert config["contabo-clusters:edgeTls"] == {"enabled": False}
+    edge = config["contabo-clusters:edgeTls"]
+    assert set(edge) == {"enabled"}
+    assert isinstance(edge["enabled"], bool)
+    zone_id = str(config["contabo-clusters:zeroTrust"]["zoneId"])
+    if zone_id.startswith("REPLACE_WITH_"):
+        # Owner step 4 turns it on only after the real zone id is committed.
+        assert edge["enabled"] is False
     assert config["contabo-clusters:zeroTrust"]["zoneName"] == zone
 
 

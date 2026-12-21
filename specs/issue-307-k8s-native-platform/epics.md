@@ -1282,8 +1282,10 @@ As a platform maintainer, I want certificates for origin hostnames issued by cer
 - **Given** an origin host, **When** a Certificate is requested, **Then** it issues by DNS-01 in test staging first
 - **Given** a plain HTTP request to a public host, **When** it reaches Cloudflare, **Then** it is answered with a permanent redirect to HTTPS and no content (S36.9)
 - **Given** the solver token, **When** its scope is read, **Then** it covers the zone only
+- **Given** a TLS 1.1 client on the HTTPS origin listener of the edge (Traefik `TLSOption` `minVersion: VersionTLS12`), **When** it connects, **Then** the handshake fails, and a TLS 1.2 client negotiates ALPN `h2` or `http/1.1` (moved from S36.9 AC3 on 2026-12-21: the edge had no HTTPS origin listener when S36.9 was built)
+- **Given** a request whose header field name is not `[-A-Za-z0-9]+`, **When** it reaches the edge, **Then** the header is dropped or the request is refused, matching ALB `drop_invalid_header_fields` (PM-86, US-P-20; moved from S36.9 on 2026-12-21)
 
-**Verification:** Staging issuance in test; route tests
+**Verification:** Staging issuance in test; route tests; conformance tests for the origin TLS floor, ALPN and invalid header names
 
 **Depends on:** S3.1, S4.11
 
@@ -6983,7 +6985,7 @@ serves port 80 and ACME uses DNS-01).
 
 - **Given** `http://app.<domain>/x`, **When** it is requested, **Then** Cloudflare answers a permanent redirect to the same path on HTTPS and no content
 - **Given** a TLS 1.1 client, **When** it connects to Cloudflare, **Then** the handshake fails
-- **Given** a TLS 1.1 client on the origin listener of the edge, **When** it connects, **Then** the handshake fails
+- **Given** a TLS 1.1 client on the origin listener of the edge, **When** it connects, **Then** the handshake fails (moved to S3.2 on 2026-12-21 with the invalid-header criterion; the edge had no HTTPS origin listener yet)
 - **Given** the Cloudflare Free managed ruleset on the apex and `www`,
   **When** a known attack probe is sent, **Then** Cloudflare blocks it, and
   with the ruleset off the check fails (the in-cluster Coraza WAF of S36.7

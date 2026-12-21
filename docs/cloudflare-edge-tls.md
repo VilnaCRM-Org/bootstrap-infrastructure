@@ -48,7 +48,15 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
    prod.
 
 If a zone entry-point ruleset for `http_request_firewall_managed` already
-exists, the create fails; import it in a reviewed PR.
+exists, the create fails. Before importing it, read its expression
+(`GET /zones/<zone id>/rulesets/phases/http_request_firewall_managed/entrypoint`,
+read-only). If it already runs the Free Managed Ruleset on all traffic, keep
+that wider coverage: change the program expression and the guard together in
+the reviewed import PR instead of narrowing the WAF to apex and `www`.
+
+Steps 2 and 4 change committed config that unit tests read. The tests accept a
+real 32-hex zone id in place of the placeholder, and `edgeTls.enabled: true`
+only once the stack's `zeroTrust.zoneId` is real.
 
 ## Probe
 
@@ -66,7 +74,17 @@ TLS 1.2 succeeds with ALPN `h2`. It also reports whether
 whose lookup target is `probe.invalid` (never resolves) and requires Cloudflare
 to answer 403. A TLS 1.1 certificate error never counts as a refused handshake:
 that attempt skips certificate checks and only asks whether the protocol is
-accepted. Exit code 0 means every non-skipped check passed.
+accepted. A TLS 1.1 check that this client cannot run is marked `skipped` and fails
+the probe (it never passes silently); a network error is reported as an error,
+never as a refused handshake. The WAF check needs a 403 that carries
+`server: cloudflare` and `cf-ray`. Cloudflare's own 301 carries a short HTML
+stub, so a body up to 512 bytes counts as "no content". Exit code 0 means every
+check passed.
+
+The story's verification names `testssl`; this probe covers the same three
+assertions (redirect, TLS 1.1 refused, TLS 1.2 with `h2`) without a container
+download. For a fuller report, `testssl.sh --protocols --server-defaults <host>`
+can be run by hand from any machine; it is not wired into CI.
 
 ## Rollback
 
