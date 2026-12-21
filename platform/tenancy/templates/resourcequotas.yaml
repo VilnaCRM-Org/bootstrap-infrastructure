@@ -13,15 +13,36 @@ spec:
     requests.cpu: {{ $s.cpu | quote }}
     requests.memory: {{ $s.memory | quote }}
     limits.memory: {{ $s.memoryLimit | quote }}
+    requests.storage: {{ $s.storage | quote }}
+    persistentvolumeclaims: {{ $s.pvcs | quote }}
+    requests.ephemeral-storage: {{ $s.ephemeral | quote }}
+    limits.ephemeral-storage: {{ $s.ephemeralLimit | quote }}
+    count/configmaps: {{ $s.configmaps | quote }}
+    count/secrets: {{ $s.secrets | quote }}
+    count/services: {{ $s.services | quote }}
+    count/jobs.batch: {{ $s.jobs | quote }}
     pods: {{ $s.pods | quote }}
     services.loadbalancers: "0"
     services.nodeports: "0"
-{{- if eq $env "test" }}
 ---
 apiVersion: v1
 kind: ResourceQuota
+{{- if eq $env "test" }}
 metadata:
-  name: deny-prod-priority
+  name: deny-other-priority
+  namespace: {{ $ns }}
+spec:
+  hard:
+    pods: "0"
+  scopeSelector:
+    matchExpressions:
+      - scopeName: PriorityClass
+        operator: NotIn
+        values:
+          - vilna-test
+{{- else }}
+metadata:
+  name: deny-platform-priority
   namespace: {{ $ns }}
 spec:
   hard:
@@ -31,6 +52,8 @@ spec:
       - scopeName: PriorityClass
         operator: In
         values:
-          - vilna-prod
+          - vilna-platform
+          - system-cluster-critical
+          - system-node-critical
 {{- end }}
 {{- end }}

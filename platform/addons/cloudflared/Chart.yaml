@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cloudflared
+description: In-cluster cloudflared connector for the Cloudflare Tunnel (issue 751, design D8). Local chart without an upstream; disabled until the tunnel token Secret exists.
+type: application
+version: 0.1.0
+appVersion: 2026.12.0

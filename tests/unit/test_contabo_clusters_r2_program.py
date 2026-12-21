@@ -66,6 +66,9 @@ def _modules(rec: Recorder) -> dict[str, types.ModuleType]:
 
         require_object = require
 
+        def get_object(self, key: str) -> Any:
+            return rec.config.get(key)
+
         def get_bool(self, key: str) -> Any:
             return rec.config.get(key)
 
@@ -108,6 +111,7 @@ def _run(
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.syspath_prepend(str(CLUSTERS_DIR))
     sys.modules.pop("_r2_layout", None)
+    sys.modules.pop("_zero_trust", None)
     runpy.run_path(str(CLUSTERS_DIR / "__main__.py"), run_name="__main__")
     return rec
 

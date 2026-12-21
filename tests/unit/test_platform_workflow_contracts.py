@@ -298,8 +298,10 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 3
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 4
     assert "scripts/platform_versions.py install-tools" in block
+    tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
+    assert block.count(tree) == 1
     install = (
         "--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm"
     )

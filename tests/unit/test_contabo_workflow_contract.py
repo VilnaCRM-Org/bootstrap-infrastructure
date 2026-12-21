@@ -96,7 +96,12 @@ CLOUDFLARE_TOKEN_BY_JOB = {
     "preview-run": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
     "apply-plan": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
     "idempotence": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
-    "apply-run": "${{ secrets.CLOUDFLARE_R2_ADMIN_TOKEN }}",
+    # Issue 751: the per-environment clusters admin token; the fallback to the
+    # old shared R2 admin token lasts until `make state-backend-up` has run.
+    "apply-run": (
+        "${{ secrets.CLOUDFLARE_CLUSTERS_ADMIN_TOKEN || "
+        "secrets.CLOUDFLARE_R2_ADMIN_TOKEN }}"
+    ),
 }
 
 
@@ -409,7 +414,13 @@ def test_pulumi_cloudflare_tokens_are_mapped_per_job_on_the_pulumi_step_only() -
         for job, step in _all_steps(PULUMI_JOBS)
         if "CLOUDFLARE_R2_" in yaml.safe_dump(step)
     }
-    # reinstall-run holds the bootstrap secrets but never a Cloudflare token.
+    # reinstall-run holds no R2 token; it gets the clusters admin token only,
+    # without any fallback (issue 751).
+    reinstall_env = _secret_step(REINSTALL_JOB)["env"]
+    assert reinstall_env["CLOUDFLARE_API_TOKEN"] == (
+        "${{ secrets.CLOUDFLARE_CLUSTERS_ADMIN_TOKEN }}"
+    )
+    assert PULUMI_TEXT.count("secrets.CLOUDFLARE_CLUSTERS_ADMIN_TOKEN") == 2
     assert holders == {step for step in SECRET_STEPS if step[0] != REINSTALL_JOB}
     assert "CLOUDFLARE" not in yaml.safe_dump(PULUMI.get("env", {}))
     for name, job in PULUMI_JOBS.items():

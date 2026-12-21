@@ -80,6 +80,17 @@ SIZE_KEYS = frozenset(
         "defaultMemory",
         "defaultMemoryLimit",
         "maxMemory",
+        "storage",
+        "pvcs",
+        "ephemeral",
+        "ephemeralLimit",
+        "configmaps",
+        "secrets",
+        "services",
+        "jobs",
+        "defaultEphemeral",
+        "defaultEphemeralLimit",
+        "maxEphemeral",
     }
 )
 RESERVED_NAMES = frozenset(
@@ -673,25 +684,44 @@ def _namespace_object(tenant: Mapping[str, Any], env: str) -> dict[str, Any]:
     return {"apiVersion": "v1", "kind": "Namespace", "metadata": meta}
 
 
+# D3 of issue 753: a test namespace admits only vilna-test pods; a prod namespace
+# refuses the platform and system classes. An unclassed pod has PriorityClass "".
+# The prod list is a deny-list: TN010 (_check_priority_deny) keeps it complete for
+# the classes of the argocd add-on file only. A class shipped by another add-on
+# must be added here in the same reviewed change.
+DENY_PRIORITY: dict[str, tuple[str, str, list[str]]] = {
+    "test": ("deny-other-priority", "NotIn", ["vilna-test"]),
+    "prod": (
+        "deny-platform-priority",
+        "In",
+        ["vilna-platform", "system-cluster-critical", "system-node-critical"],
+    ),
+}
+
+
 def _quota_objects(namespace: str, size: Mapping[str, Any], env: str) -> list[Any]:
     hard = {
         "requests.cpu": str(size["cpu"]),
         "requests.memory": str(size["memory"]),
         "limits.memory": str(size["memoryLimit"]),
+        "requests.storage": str(size["storage"]),
+        "persistentvolumeclaims": str(size["pvcs"]),
+        "requests.ephemeral-storage": str(size["ephemeral"]),
+        "limits.ephemeral-storage": str(size["ephemeralLimit"]),
+        "count/configmaps": str(size["configmaps"]),
+        "count/secrets": str(size["secrets"]),
+        "count/services": str(size["services"]),
+        "count/jobs.batch": str(size["jobs"]),
         "pods": str(size["pods"]),
         "services.loadbalancers": "0",
         "services.nodeports": "0",
     }
     meta = {"namespace": namespace}
     out = [_object("ResourceQuota", "tenancy", meta, {"hard": hard})]
-    if env == "test":
-        scope = {
-            "scopeName": "PriorityClass",
-            "operator": "In",
-            "values": ["vilna-prod"],
-        }
-        spec = {"hard": {"pods": "0"}, "scopeSelector": {"matchExpressions": [scope]}}
-        out.append(_object("ResourceQuota", "deny-prod-priority", meta, spec))
+    name, operator, values = DENY_PRIORITY[env]
+    scope = {"scopeName": "PriorityClass", "operator": operator, "values": values}
+    spec = {"hard": {"pods": "0"}, "scopeSelector": {"matchExpressions": [scope]}}
+    out.append(_object("ResourceQuota", name, meta, spec))
     return out
 
 
@@ -701,9 +731,16 @@ def _limit_object(namespace: str, size: Mapping[str, Any]) -> dict[str, Any]:
         "defaultRequest": {
             "cpu": str(size["defaultCpu"]),
             "memory": str(size["defaultMemory"]),
+            "ephemeral-storage": str(size["defaultEphemeral"]),
         },
-        "default": {"memory": str(size["defaultMemoryLimit"])},
-        "max": {"memory": str(size["maxMemory"])},
+        "default": {
+            "memory": str(size["defaultMemoryLimit"]),
+            "ephemeral-storage": str(size["defaultEphemeralLimit"]),
+        },
+        "max": {
+            "memory": str(size["maxMemory"]),
+            "ephemeral-storage": str(size["maxEphemeral"]),
+        },
     }
     return _object(
         "LimitRange", "tenancy", {"namespace": namespace}, {"limits": [limit]}
@@ -1081,6 +1118,41 @@ def _size_problems(values: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def _priority_values(ck: Collector) -> dict[str, Any] | None:
+    """Name to value of every PriorityClass of the add-on; TN010 when it is absent."""
+    path = ck.root / pt.PRIORITY_FILE
+    if not path.is_file():
+        ck.add("TN010", pt.PRIORITY_FILE, "", "file is missing")
+        return None
+    yaml = _yaml()
+    try:
+        docs = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        ck.add("TN014", pt.PRIORITY_FILE, "", f"cannot read YAML: {exc}")
+        return None
+    return {
+        str(pt._dig(doc, "metadata", "name")): doc.get("value")
+        for doc in docs
+        if isinstance(doc, dict)
+    }
+
+
+def _check_priority_deny(ck: Collector) -> None:
+    """TN010: no class above ``vilna-prod`` may escape the prod deny-list."""
+    values = _priority_values(ck) or {}
+    prod = values.get("vilna-prod")
+    if not isinstance(prod, int):
+        return
+    denied = DENY_PRIORITY["prod"][2]
+    for name, value in values.items():
+        if isinstance(value, int) and value > prod and name not in denied:
+            message = (
+                f"PriorityClass {name} (value {value}) is above vilna-prod "
+                f"({prod}) but not in the prod quota {DENY_PRIORITY['prod'][0]}"
+            )
+            ck.add("TN010", pt.PRIORITY_FILE, name, message)
+
+
 def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
     """TN007, TN008 and TN010 on values.yaml; True when the render is checkable."""
     if values.get("classes") != CLASSES:
@@ -1092,6 +1164,7 @@ def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
     problems = _size_problems(values)
     for message in problems:
         ck.add("TN010", VALUES_FILE, "sizes", message)
+    _check_priority_deny(ck)
     return not problems
 
 
@@ -1913,7 +1986,8 @@ NOT_PERMITTED = "resource {kind} is not permitted " + pt.IN_PROJECT
 ESCAPE_PREFIX = "fixture-escape"
 FIXTURE_REL = "tests/fixtures/platform/tenancy"
 CRD_NAME = "sealedsecrets.bitnami.com"
-PRIORITY_CLASSES = (("vilna-test", 1000), ("vilna-prod", 2000))
+TEST_PRIORITY = "vilna-test"
+PROD_ADMISSION_NAMESPACE = "website"
 TENANT_PROJECT_CASES = (
     ("t18.yaml", "fixture-t18", "probe-svc-test", DESTINATION_MISMATCH),
     (
@@ -2094,7 +2168,6 @@ class Standins:
     """Everything the e2e created and must remove."""
 
     namespaces: list[str] = field(default_factory=list)
-    priorities: list[str] = field(default_factory=list)
     crd: bool = False
     containers: list[str] = field(default_factory=list)
     network: str | None = None
@@ -2180,8 +2253,10 @@ def _container(image: str, script: str) -> dict[str, Any]:
     }
 
 
-def _pod_spec(image: str, script: str, restart: str) -> dict[str, Any]:
-    return {
+def _pod_spec(
+    image: str, script: str, restart: str, priority: str | None = None
+) -> dict[str, Any]:
+    spec: dict[str, Any] = {
         "restartPolicy": restart,
         "securityContext": {
             "runAsNonRoot": True,
@@ -2190,6 +2265,14 @@ def _pod_spec(image: str, script: str, restart: str) -> dict[str, Any]:
         },
         "containers": [_container(image, script)],
     }
+    if priority:
+        spec["priorityClassName"] = priority
+    return spec
+
+
+def _tenant_test_namespace(namespace: str) -> bool:
+    """True for a ``<tenant>-test`` namespace; stand-in data tiers are excluded."""
+    return namespace.endswith("-test") and namespace not in STANDIN_NAMESPACES
 
 
 def listen_script(ports: Sequence[int]) -> str:
@@ -2205,7 +2288,8 @@ def pod_object(pod: Pod, image: str, run: str) -> dict[str, Any]:
         "namespace": pod.ns,
         "labels": {**pod.labels, RUN_LABEL: run},
     }
-    spec = _pod_spec(image, listen_script(pod.ports), "Never")
+    priority = TEST_PRIORITY if _tenant_test_namespace(pod.ns) else None
+    spec = _pod_spec(image, listen_script(pod.ports), "Never", priority)
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
@@ -2227,7 +2311,7 @@ def job_object(case: tuple[str, ...], image: str, run: str, ip: str) -> dict[str
             "backoffLimit": 0,
             "template": {
                 "metadata": {"labels": pod_labels},
-                "spec": _pod_spec(image, script, "Never"),
+                "spec": _pod_spec(image, script, "Never", TEST_PRIORITY),
             },
         },
     }
@@ -2572,22 +2656,6 @@ def _relabel_case(session: Session) -> None:
 # --------------------------------------------------------------- admission (T13)
 
 
-def _ensure_priority_classes(session: Session) -> None:
-    for name, value in PRIORITY_CLASSES:
-        found = session.kube.run(
-            "get", "priorityclass", name, "--ignore-not-found", "-o", "name"
-        )
-        if not found.strip():
-            item = {
-                "apiVersion": "scheduling.k8s.io/v1",
-                "kind": "PriorityClass",
-                "metadata": {"name": name},
-                "value": value,
-            }
-            session.kube.run("create", "-f", "-", input_text=json.dumps(item))
-            session.made.priorities.append(name)
-
-
 def _admit(session: Session, obj: Mapping[str, Any]) -> str:
     """Create ``obj``; return the API error text ('' when it was admitted)."""
     try:
@@ -2597,10 +2665,16 @@ def _admit(session: Session, obj: Mapping[str, Any]) -> str:
     return ""
 
 
-def _admission_pod(session: Session, name: str, **extra: Any) -> dict[str, Any]:
+def _admission_pod(
+    session: Session,
+    name: str,
+    namespace: str = ADMISSION_NAMESPACE,
+    priority: str | None = TEST_PRIORITY,
+    **extra: Any,
+) -> dict[str, Any]:
     meta = {
         "name": name,
-        "namespace": ADMISSION_NAMESPACE,
+        "namespace": namespace,
         "labels": {RUN_LABEL: session.args.run},
     }
     container = {"name": "c", "image": session.image, "command": ["sleep", "600"]}
@@ -2613,6 +2687,8 @@ def _admission_pod(session: Session, name: str, **extra: Any) -> dict[str, Any]:
         },
         "containers": [{**container, "securityContext": secure}],
     }
+    if priority:
+        spec["priorityClassName"] = priority
     spec.update(extra)
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
@@ -2651,17 +2727,108 @@ def _check_defaults(session: Session) -> None:
     )
     resources = pt._dig(pod, "spec", "containers")[0].get("resources") or {}
     wanted = {
-        "requests": {"cpu": "50m", "memory": "64Mi"},
-        "limits": {"memory": "256Mi"},
+        "requests": {"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "64Mi"},
+        "limits": {"memory": "256Mi", "ephemeral-storage": "256Mi"},
     }
     if resources != wanted:
         raise E2EError(f"LimitRange defaults: {resources} != {wanted}")
     print("e2e: admission LimitRange defaults applied", flush=True)
 
 
+def _expected_priority_classes(root: Path) -> dict[str, Mapping[Any, Any]]:
+    """The four classes of the add-on template, the single source of the values."""
+    text = (root / pt.PRIORITY_FILE).read_text(encoding="utf-8")
+    docs = [d for d in pt._yaml().safe_load_all(text) if isinstance(d, dict)]
+    problems = pt.priority_problems(docs)
+    if problems:
+        raise E2EError(f"{pt.PRIORITY_FILE}: " + "; ".join(problems))
+    return {str(pt._dig(doc, "metadata", "name")): doc for doc in docs}
+
+
+def _assert_priority_classes(session: Session) -> None:
+    """E3: the live classes equal the add-on template; none is the default."""
+    wanted = _expected_priority_classes(session.args.root)
+    data = session.kube.json("get", "priorityclasses")
+    live = {
+        str(pt._dig(item, "metadata", "name")): item
+        for item in data.get("items") or []
+        if isinstance(item, dict)
+    }
+    problems = []
+    for name, want in wanted.items():
+        found = live.get(name)
+        if found is None:
+            problems.append(f"{name} is missing")
+            continue
+        for key, default in (
+            ("value", None),
+            ("preemptionPolicy", None),
+            ("globalDefault", False),
+        ):
+            if found.get(key, default) != want.get(key):
+                problems.append(f"{name}.{key}: {found.get(key, default)!r}")
+    if problems:
+        raise E2EError(
+            "live PriorityClasses differ from the chart: " + "; ".join(problems)
+        )
+    print("e2e: live PriorityClasses equal the add-on template", flush=True)
+
+
+def _prod_control_admission_only(session: Session) -> None:
+    """AC1, admission only: an over-quota test pod is rejected at admission.
+
+    The rejected pod never reaches the scheduler, so this cannot prove that
+    nothing is preempted. Preemption safety comes from ``vilna-test`` having
+    ``preemptionPolicy: Never`` and from the class order. The control only
+    shows that the rejection leaves an existing prod pod untouched.
+    """
+    namespace = PROD_ADMISSION_NAMESPACE
+    prod = _admission_pod(session, "np-t13-prod-ok", namespace, None)
+    _expect_admitted(session, prod, "prod pod without a priority class")
+    wait = ["--namespace", namespace, "wait", "--for=condition=Ready", "pod"]
+    session.kube.run(
+        *wait,
+        "np-t13-prod-ok",
+        f"--timeout={session.args.timeout}s",
+        wait=session.args.timeout,
+    )
+    before = session.kube.json("--namespace", namespace, "get", "pod", "np-t13-prod-ok")
+    over = _admission_pod(session, "np-t13-over")
+    resources = {
+        "requests": {"cpu": "2", "memory": "64Mi"},
+        "limits": {"memory": "128Mi"},
+    }
+    over["spec"]["containers"][0]["resources"] = resources
+    _expect_rejected(session, over, "exceeded quota: tenancy", "over-quota test pod")
+    after = session.kube.json("--namespace", namespace, "get", "pod", "np-t13-prod-ok")
+    same = pt._dig(before, "metadata", "uid") == pt._dig(after, "metadata", "uid")
+    running = pt._dig(after, "status", "phase") == "Running"
+    if not (same and running and not pt._dig(after, "metadata", "deletionTimestamp")):
+        raise E2EError("admission-only control: the prod pod was replaced or stopped")
+    print(
+        "e2e: admission-only control: the prod pod kept its UID and Running", flush=True
+    )
+
+
+def _priority_admission(session: Session) -> None:
+    """T13: the priority quotas, each rejection paired with an admitted control."""
+    high = _admission_pod(session, "np-t13-high", priority="vilna-prod")
+    _expect_rejected(
+        session, high, "deny-other-priority", "test pod with priority vilna-prod"
+    )
+    none = _admission_pod(session, "np-t13-none", priority=None)
+    _expect_rejected(session, none, "deny-other-priority", "unclassed test pod")
+    platform = _admission_pod(
+        session, "np-t13-plat", PROD_ADMISSION_NAMESPACE, "vilna-platform"
+    )
+    _expect_rejected(
+        session, platform, "deny-platform-priority", "prod pod with vilna-platform"
+    )
+    _prod_control_admission_only(session)
+
+
 def _admission(session: Session) -> None:
     """T13: PSA, quota and priority rejections, each with an admitted control."""
-    _ensure_priority_classes(session)
     ok = _admission_pod(session, "np-t13-ok")
     ok["spec"]["containers"][0].pop("resources", None)
     _expect_admitted(session, ok, "restricted pod without resources")
@@ -2675,12 +2842,7 @@ def _admission(session: Session) -> None:
     for kind, key in (("NodePort", "nodeports"), ("LoadBalancer", "loadbalancers")):
         service = _service(session, f"np-t13-{key}", kind)
         _expect_rejected(session, service, f"services.{key}", f"{kind} service")
-    low = _admission_pod(session, "np-t13-low", priorityClassName="vilna-test")
-    _expect_admitted(session, low, "pod with priority vilna-test")
-    high = _admission_pod(session, "np-t13-high", priorityClassName="vilna-prod")
-    _expect_rejected(
-        session, high, "deny-prod-priority", "pod with priority vilna-prod"
-    )
+    _priority_admission(session)
 
 
 # ------------------------------------------------------------ stand-ins (docker)
@@ -2979,7 +3141,6 @@ def _cleanup_objects(session: Session) -> list[tuple[str, Callable[[], Any]]]:
         )
     for kind, names in (
         ("namespace", made.namespaces),
-        ("priorityclass", made.priorities),
         ("crd", [CRD_NAME] if made.crd else []),
     ):
         if names:
@@ -3029,6 +3190,7 @@ def _body(session: Session) -> None:
     _check_identity(session)
     _ensure_namespaces(session)
     _project_cases(session)
+    _assert_priority_classes(session)
     _admission(session)
     if session.args.cluster != "k3d":
         print(SKIP_LINE, flush=True)

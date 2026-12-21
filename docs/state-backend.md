@@ -163,6 +163,34 @@ every `make state-backend-up`, export the stack and store it encrypted offline
 including the secret-name check and the first `/pulumi` runs, is in
 `docs/r2-buckets.md`.
 
+## 2b. Issue 751 additions (clusters admin tokens)
+
+The bootstrap project also creates two account-owned tokens,
+`contabo-clusters-test-admin` and `contabo-clusters-prod-admin`: Workers R2
+Storage Write, Cloudflare Tunnel Write and Access: Apps and Policies Write on
+the account, plus DNS Write, Zone Settings Write and Zone WAF Write (#691) on only that environment's zone. Each is stored as
+the environment secret `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` of `contabo-test` and
+`contabo-prod`. Existing tokens and secrets do not change, so the first
+preview must show only creates (two tokens, two environment secrets). Tokens
+created while `zoneIds` were placeholders are updated in place once the ids are
+committed.
+
+- New config `contabo-state-backend:zoneIds` with `test` and `prod` in
+  `pulumi/state-backend/Pulumi.state.yaml`, both `REPLACE_WITH_` placeholders
+  until the Cloudflare zones exist (#763). While one is a placeholder, that
+  token is declared without its zone policy (DNS, Zone Settings and Zone WAF
+  Write) and the preview warns; commit the
+  zone id and run `make state-backend-up` again to add it.
+- Permission groups are matched by name and scope
+  (`com.cloudflare.api.account` or `com.cloudflare.api.account.zone`), exactly
+  once each; a missing or duplicate match fails the run, including the two
+  #691 groups (Zone Settings Write, Zone WAF Write), so a wrong name blocks the
+  #751 token creates too. The exact names and scope strings are confirmed at
+  the first preview.
+- Residual risk: Tunnel and Access permissions are account-wide, so the test
+  token can change prod tunnels and Access objects. Keep the `contabo-test`
+  approval as strict as `contabo-prod`. Details in `docs/r2-buckets.md`.
+
 ## 3. Passphrases and salts
 
 - Two passphrases exist. The **state-backend passphrase** (keyring entry

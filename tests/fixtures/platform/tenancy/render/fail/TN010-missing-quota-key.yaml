@@ -1,0 +1,11 @@
+# the tenancy quota lacks a storage or object-count key (count/secrets)
+base: website
+patch:
+  - kind: ResourceQuota
+    namespace: website
+    name: tenancy
+    op: delete
+    path:
+      - spec
+      - hard
+      - count/secrets

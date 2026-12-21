@@ -1,0 +1,31 @@
+# Project of the add-on Application `cloudflared` (in-cluster tunnel connector,
+# issue 751). It may write only a Deployment, a PodDisruptionBudget and a
+# NetworkPolicy in the cloudflared namespace, which first boot creates. It has no
+# cluster-scoped kinds, and Argo CD's own objects are blacklisted so the add-on
+# cannot create projects or Applications and widen its own privileges.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-cloudflared
+  namespace: argocd
+spec:
+  description: Add-on cloudflared (platform/addons/cloudflared)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: cloudflared
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

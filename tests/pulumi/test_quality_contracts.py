@@ -83,6 +83,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "contabo_cloud_init",
         "contabo_drift",
         "contabo_network_check",
+        "edge_tls_probe",
         "contabo_preapply_guard",
         "contabo_reinstall",
         "contabo_stack",
