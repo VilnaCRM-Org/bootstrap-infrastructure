@@ -27,14 +27,16 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `zeroTrust` state | Declared |
 | --- | --- |
 | `enabled: false` (committed default) | nothing |
-| `enabled: true`, `zoneId` or `accessIdentityProviderId` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
+| `enabled: true`, `zoneId`, `accessIdentityProviderId` or `accessGithubTeam` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
 | `enabled: true`, everything set | tunnels, configs, the `<stack>-admins` Access policy, one Access application per admin hostname, and one proxied CNAME per hostname |
 
 - The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
   five Cloudflare types (tunnel, tunnel config, Access policy, Access
-  application, `DnsRecord`) only as create or update with `protect` and
-  `retainOnDelete`, refuses any delete or replace, and requires each
-  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`.
+  application, `DnsRecord`) only as create, update or import with `protect`
+  and `retainOnDelete`, refuses any delete or replace, and requires each
+  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`. Its
+  `zero-trust` check (below) also pins the contents of every such step and
+  refuses any input key the program does not set.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -54,9 +56,102 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
 | `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
 
-Residual risk: Tunnel and Access permissions are account-wide on the one Free
-account, so the test token can change prod tunnels and Access objects. Keep
-the `contabo-test` approval as strict as `contabo-prod`.
+### Test token reach and its mitigations
+
+What can and cannot be narrowed (Cloudflare API token model; confirm at the
+first `make state-backend-preview`):
+
+| Grant | Narrowed? | Why |
+| --- | --- | --- |
+| DNS, Zone Settings, Zone WAF Write | yes, to that environment's zone | zone-scoped policy |
+| Workers R2 Storage Write | no | bucket-scoped tokens cover only object read/write; the clusters stack creates buckets and lifecycle rules, which needs the account-level group |
+| Cloudflare Tunnel Write, Access: Apps and Policies Write | no | these groups exist only at account scope; Cloudflare has no per-tunnel or per-application token scope |
+
+So a run in `contabo-test` holds a token that could, by direct API calls,
+change prod tunnels, Access objects or R2 buckets. The controls that remain:
+
+- Every `/pulumi test up` replays a reviewed saved plan, and the pre-apply
+  guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) compares each
+  Zero Trust step with an expected set it builds from the committed
+  `Pulumi.<stack>.yaml` alone (account id, `zeroTrust`, the stack's nodes; not
+  from the program it checks):
+  - a step must be one of the expected (type, name) pairs: tunnels
+    `<stack>-ingress` and `<stack>-host-<node>`, their configs, policy
+    `<stack>-admins`, and per declared node one application and one DNS record
+    on `kube-<node>.<zone>`. `zeroTrust.enabled: false` expects nothing, and a
+    placeholder `zoneId`, identity provider or team expects tunnels and
+    configs only; a placeholder `cloudflareAccountId` or `zoneName` expects
+    nothing;
+  - it must be a top-level resource of project `contabo-clusters` in this
+    stack's URN segment (`main`/`prod`, `rehearsal`/`test`), appear once, and
+    not be a read or external resource;
+  - every create, update or import carries exactly the expected inputs, no
+    more and no fewer: an `allow` policy with only the `VilnaCRM-Org` /
+    team / identity-provider include, an application with the pinned settings
+    and one `{id, precedence: 1}` policy entry (no inline rules), the reviewed
+    ingress rules, a proxied CNAME on the committed zone, the committed
+    account id. Any other key (destination, origin request, session or
+    approval setting, comment, `tunnelSecret`) fails closed; snake/camel
+    twins are refused;
+  - the config `tunnelId`, the DNS content and the application's policy id
+    must be the real id of the paired expected resource, or the unknown
+    placeholder only on a create while that resource is created in the same
+    preview and the step's `propertyDependencies` entry for that input (else
+    its `dependencies`) lists the target. That shows only that the value
+    depends on the target, not that the applied value is the target's id: a
+    crafted computed value such as `tunnel.id.apply(lambda _: "<other id>")`
+    is caught by the apply approver's review of the program diff on
+    first-enable and add-node applies, and by the next
+    preview, which compares the `same` step with its literal ids. A unit test
+    lints, by `ast`, the three reference fields of
+    `pulumi/clusters/_zero_trust.py` (config `tunnel_id`, application
+    `policies[0].id`, DNS `content`) against accidental or careless changes: it
+    flags rebinding of `tunnel`, `policy` or `hosts`, extra `return`s in the
+    pinned functions, `.apply`, lambdas, some dynamic access, a
+    `pulumi.Output.<x>` call spelled through the module other than the one
+    `Output.format` the program uses, and Zero Trust or DNS constructors in
+    other `pulumi/clusters` modules. It
+    is a best-effort lint, not a security boundary: deliberate Python
+    indirection defeats it. The apply-time boundaries are the runtime
+    exact-match guard, `same`-step detection on the next preview and the
+    `contabo-<env>` environment approval of the apply (below);
+  - findings never print an input's actual value (the check runs on the raw
+    preview): they give the property path, the expected value from the
+    committed config and the actual value's type, and for references only
+    "is not the id of <target>";
+  - CI checks the redacted preview, so redaction keeps a secret- or
+    token-named key with the value `[redacted]` rather than dropping it.
+  `same` steps are compared like the rest (inputs from the new state, else
+  the old state; none is refused) with literal ids, so an out-of-band change
+  shows in the next preview. R2 steps are limited to the stack's own
+  bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
+  refused.
+- What the guard trusts. `/pulumi test|prod up` dispatches
+  `contabo-pulumi.yml` at the PR head ref, so plan and apply run the
+  unmerged PR-head program and the PR-head `Pulumi.<stack>.yaml`. The guard's
+  "committed config" is therefore the PR head's stack file: a PR can change
+  `zoneName`, `accessGithubTeam`, the nodes or the account id, and the guard
+  follows it. CODEOWNERS and branch protection are a merge gate only. The
+  apply-time boundaries are the runtime exact-match guard and the
+  `contabo-<env>` environment approval of the apply (required reviewer), which
+  is meaningful only if the approver reviews the PR diff including the
+  `Pulumi.<stack>.yaml` diff before approving. The guard itself
+  (`scripts/`) and the workflows (`.github/workflows/`) also run from the PR
+  head, so the approver must review changes there too; against a
+  write-access author the environment approval is the only boundary.
+- The token lives only in the `contabo-test` environment secret, read only by
+  jobs that need the environment's approval.
+- Owner decision, 2026-12-21 (applied live by the owner, not by this PR):
+  Kravalg is the sole required reviewer on both `contabo-test` and
+  `contabo-prod`; dmytrocraft was removed from `contabo-prod`. Both admin
+  tokens reach the whole Cloudflare account, so both environments hold the
+  same bar. "Prevent self-review" stays off by owner choice, because one
+  person runs every apply; administrator bypass stays on; no
+  deployment-branch policy is set. A `main`-only deployment-branch rule would
+  block every apply, because applies run from the PR head branch. To review:
+  Settings, Environments, `<env>`, "Required reviewers".
+- A separate Cloudflare account for test removes the cross-environment reach;
+  it is listed under follow-ups.
 
 Tunnel tokens are never stored in GitHub or git. `reinstall-run` fetches the
 node's host tunnel token (and, for the init node, the ingress token) from the
@@ -65,6 +160,14 @@ Cloudflare API during its environment check (finding `RI020` on failure;
 wipe, masks them, and puts them only into the per-node bootstrap object (deleted by
 first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
+
+Namespace: the add-on's Argo CD Application exists as soon as this merges, but
+every template is gated by `enabled`, so it renders and applies nothing. The
+`cloudflared` namespace is created by first boot on the init node together
+with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
+shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
+were enabled on a cluster without that namespace, the sync fails visibly in
+Argo CD rather than creating an empty namespace without the Secret.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
@@ -105,7 +208,7 @@ the network path only. Use another node's hostname if one node is down.
    `make state-backend-up`. If the tokens were already created while the ids
    were placeholders (no zone grants), this preview instead updates the two
    admin tokens in place to add the zone grants.
-4. Confirm that `contabo-test` requires the same reviewer as `contabo-prod`.
+4. Done 2026-12-21: the owner set Kravalg as the sole required reviewer on both environments (see "Test token reach and its mitigations").
 5. In a reviewed PR set `zeroTrust.enabled: true` (rehearsal first), then `/pulumi test preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.

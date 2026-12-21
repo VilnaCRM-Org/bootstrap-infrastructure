@@ -8,7 +8,7 @@ import json
 import sys
 import types
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -1263,7 +1263,7 @@ def test_main_preview_nodes_and_unset(
     argv = ["preview", "--input", str(good), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_OK
     checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
-    assert checks == ["preview", "creates", "firewall-steps", "edge-tls"]
+    assert checks == ["preview", "creates", "firewall-steps", "edge-tls", "zero-trust"]
     bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
     argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
@@ -2359,3 +2359,940 @@ def test_edge_run_preview_includes_the_edge_check(tmp_path: Path) -> None:
     preview = _write(tmp_path, "p.json", {"steps": [step]})
     argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
+
+
+# ------------------------------------- Zero Trust content checks (issue 751)
+
+ZT_ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
+ZT_IDP = "89d9db50-1112-484b-8986-dc05106a906f"
+ZT_TEAM = "infra-admins"
+ZT_ZONE = "0123456789abcdef0123456789abcdef"
+ZT_ZONE_NAME = "example.test"
+ZT_PROTECTED = {"protect": True, "retainOnDelete": True}
+ZT_IDS = {"main-ingress": "ingress-id", "host": "host-id", "policy": "policy-id"}
+P = guard.UNKNOWN_PLACEHOLDER
+
+
+def _zt_config(stack: str = "main", **overrides: Any) -> Any:
+    zero_trust = {
+        "enabled": True,
+        "zoneId": ZT_ZONE,
+        "zoneName": ZT_ZONE_NAME,
+        "accessGithubTeam": ZT_TEAM,
+        "accessIdentityProviderId": ZT_IDP,
+    }
+    extra = {
+        "contabo-clusters:cloudflareAccountId": ZT_ACCOUNT,
+        "contabo-clusters:zeroTrust": zero_trust,
+    }
+    for key, value in overrides.items():
+        if key == "account":
+            extra["contabo-clusters:cloudflareAccountId"] = value
+        else:
+            zero_trust[key] = value
+    return guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), stack)
+
+
+def _zt_urn(type_token: str, name: str, stack: str = "main") -> str:
+    return f"urn:pulumi:{stack}::contabo-clusters::{type_token}::{name}"
+
+
+def _zt_content_step(
+    type_token: str, name: str, inputs: dict[str, Any], op: str = "create"
+) -> dict[str, Any]:
+    return {
+        "op": op,
+        "urn": _zt_urn(type_token, name),
+        "newState": {"type": type_token, **ZT_PROTECTED, "inputs": inputs},
+    }
+
+
+def _bind(
+    step: dict[str, Any], prop: str, type_token: str, name: str
+) -> dict[str, Any]:
+    """Record that the step's input ``prop`` depends on the given resource."""
+    urn = _zt_urn(type_token, name)
+    state = step["newState"]
+    state["propertyDependencies"] = {prop: [urn]}
+    state["dependencies"] = [urn]
+    return step
+
+
+def _zt_host(node: str = "main-1") -> str:
+    return f"kube-{node}.{ZT_ZONE_NAME}"
+
+
+def _zt_tunnel(
+    name: str = "main-host-main-1", urn: str = "zt-tunnel-host-main-1", **kw: Any
+) -> Any:
+    inputs = {"accountId": ZT_ACCOUNT, "name": name, "configSrc": "cloudflare"}
+    return _zt_content_step(guard.ZT_TUNNEL_TYPE, urn, inputs | kw)
+
+
+def _zt_tunnel_config(
+    ingresses: Any = "host", urn: str = "zt-config-host-main-1"
+) -> Any:
+    catch_all = {"service": "http_status:404"}
+    if ingresses == "host":
+        host = {"hostname": _zt_host(), "service": "tcp://127.0.0.1:6443"}
+        ingresses = [host, catch_all]
+    inputs = {
+        "accountId": ZT_ACCOUNT,
+        "tunnelId": P,
+        "config": {"ingresses": ingresses},
+    }
+    step = _zt_content_step(guard.ZT_TUNNEL_CONFIG_TYPE, urn, inputs)
+    return _bind(
+        step, "tunnelId", guard.ZT_TUNNEL_TYPE, urn.replace("zt-config-", "zt-tunnel-")
+    )
+
+
+def _zt_policy(op: str = "create", **overrides: Any) -> Any:
+    organization = {
+        "name": "VilnaCRM-Org",
+        "team": ZT_TEAM,
+        "identityProviderId": ZT_IDP,
+    }
+    inputs: dict[str, Any] = {
+        "accountId": ZT_ACCOUNT,
+        "name": "main-admins",
+        "decision": "allow",
+        "includes": [{"githubOrganization": organization}],
+    }
+    return _zt_content_step(
+        guard.ZT_ACCESS_POLICY_TYPE, "zt-policy-admins", inputs | overrides, op
+    )
+
+
+def _zt_app(**overrides: Any) -> Any:
+    inputs: dict[str, Any] = {
+        "accountId": ZT_ACCOUNT,
+        "name": _zt_host(),
+        "domain": _zt_host(),
+        "type": "self_hosted",
+        "allowedIdps": [ZT_IDP],
+        "policies": [{"id": P, "precedence": 1}],
+        "autoRedirectToIdentity": True,
+        "appLauncherVisible": False,
+        "sessionDuration": "8h",
+    }
+    step = _zt_content_step(
+        guard.ZT_ACCESS_APPLICATION_TYPE, "zt-app-main-1", inputs | overrides
+    )
+    return _bind(step, "policies", guard.ZT_ACCESS_POLICY_TYPE, "zt-policy-admins")
+
+
+def _zt_dns(op: str = "create", **overrides: Any) -> Any:
+    inputs: dict[str, Any] = {
+        "zoneId": ZT_ZONE,
+        "name": _zt_host(),
+        "type": "CNAME",
+        "proxied": True,
+        "ttl": 1,
+        "content": P,
+    }
+    step = _zt_content_step(
+        guard.DNS_RECORD_TYPE, "zt-dns-main-1", inputs | overrides, op
+    )
+    return _bind(step, "content", guard.ZT_TUNNEL_TYPE, "zt-tunnel-host-main-1")
+
+
+def _zt_context(existing: bool = False) -> list[Any]:
+    """Return the tunnels and policy of the same preview (created or existing)."""
+    steps = [
+        _zt_tunnel("main-ingress", "zt-tunnel-main-ingress"),
+        _zt_tunnel(),
+        _zt_policy(),
+    ]
+    for step, key in zip(steps, ("main-ingress", "host", "policy"), strict=True):
+        if existing:
+            step["op"] = "same"
+            step["newState"]["id"] = ZT_IDS[key]
+    return steps
+
+
+def _zt_check(steps: list[Any], config: Any = None) -> list[str]:
+    document = {"steps": steps}
+    return list(guard.check_zero_trust(document, config or _zt_config()).findings)
+
+
+def _zt_findings(step: Any, config: Any = None, existing: bool = False) -> list[str]:
+    """Check one step inside a preview whose context it replaces by name."""
+    name = step["urn"].rsplit("::", 1)[-1]
+    context = [c for c in _zt_context(existing) if not c["urn"].endswith(f"::{name}")]
+    return _zt_check([*context, step], config)
+
+
+def _good_zt_steps(existing: bool = False) -> list[Any]:
+    ingress_config = _zt_tunnel_config(
+        [{"service": "http_status:404"}], "zt-config-main-ingress"
+    )
+    steps = [ingress_config, _zt_tunnel_config(), _zt_app(), _zt_dns()]
+    if existing:
+        ingress_config["newState"]["inputs"]["tunnelId"] = ZT_IDS["main-ingress"]
+        steps[1]["newState"]["inputs"]["tunnelId"] = ZT_IDS["host"]
+        steps[2]["newState"]["inputs"]["policies"][0]["id"] = ZT_IDS["policy"]
+        steps[3]["newState"]["inputs"]["content"] = "host-id.cfargotunnel.com"
+    return steps
+
+
+def _has(findings: list[str], needle: str) -> bool:
+    return any(needle in item for item in findings)
+
+
+@pytest.mark.parametrize(
+    ("op", "existing"),
+    [("create", False), ("update", True), ("import", True), ("same", True)],
+)
+def test_zero_trust_good_steps_pass(op: str, existing: bool) -> None:
+    for step in _good_zt_steps(existing):
+        step["op"] = op
+        assert _zt_findings(step, existing=existing) == []
+    for step in _zt_context(existing):
+        step["op"] = op
+        assert _zt_findings(step, existing=existing) == []
+
+
+def test_zero_trust_whole_preview_passes() -> None:
+    assert _zt_check([*_zt_context(), *_good_zt_steps()]) == []
+    existing = [*_zt_context(True), *_good_zt_steps(True)]
+    assert _zt_check(existing) == []
+
+
+def test_zero_trust_snake_case_nested_keys_are_accepted() -> None:
+    organization = {
+        "name": "VilnaCRM-Org",
+        "team": ZT_TEAM,
+        "identity_provider_id": ZT_IDP,
+    }
+    step = _zt_policy(includes=[{"github_organization": organization}])
+    assert _zt_findings(step) == []
+
+
+@pytest.mark.parametrize("op", ["delete", "replace"])
+def test_zero_trust_skips_destructive_content(op: str) -> None:
+    """Destructive steps are refused by ``check_preview``, not compared here."""
+    assert _zt_findings(_zt_policy(op, name="test-admins")) == []
+
+
+def _same(step: Any) -> Any:
+    step["op"] = "same"
+    return step
+
+
+def test_zero_trust_same_steps_are_compared_exactly() -> None:
+    assert _has(_zt_findings(_same(_zt_policy(name="test-admins"))), "name")
+    bypass = _same(_zt_policy(decision="bypass", includes=[{"everyone": {}}]))
+    assert _has(_zt_findings(bypass), "decision")
+    assert _has(_zt_findings(_same(_zt_tunnel(tunnelSecret="x"))), "unexpected")
+
+
+def test_zero_trust_same_references_must_be_literal_ids() -> None:
+    placeholder = _same(_zt_app())
+    assert _zt_findings(placeholder, existing=True)
+    assert _has(_zt_findings(_same(_zt_app()), existing=True), "policies")
+    good = _same(_zt_app(policies=[{"id": "policy-id", "precedence": 1}]))
+    assert _zt_findings(good, existing=True) == []
+    foreign = _same(_zt_app(policies=[{"id": "foreign", "precedence": 1}]))
+    assert _has(_zt_findings(foreign, existing=True), "policies")
+    dns = _same(_zt_dns(content="other-id.cfargotunnel.com"))
+    assert _has(_zt_findings(dns, existing=True), "content")
+    config = _same(_zt_tunnel_config())
+    assert _has(_zt_findings(config, existing=True), "tunnelId")
+
+
+def test_zero_trust_same_inputs_fall_back_to_old_state_or_are_refused() -> None:
+    step = _same(_zt_policy())
+    step["oldState"] = {"inputs": step["newState"].pop("inputs")}
+    assert _zt_findings(step) == []
+    del step["oldState"]
+    assert _has(_zt_findings(step), "records no inputs")
+    step["newState"]["inputs"] = "x"
+    assert _has(_zt_findings(step), "records no inputs")
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import"])
+def test_zero_trust_old_state_inputs_never_stand_in_for_changing_steps(
+    op: str,
+) -> None:
+    step = _zt_policy(op)
+    step["oldState"] = {"inputs": step["newState"].pop("inputs")}
+    assert _has(_zt_findings(step), "records no inputs")
+
+
+def test_zero_trust_placeholder_is_never_a_real_target_id() -> None:
+    """A target whose only id is the unknown placeholder is not a usable id."""
+    context = _zt_context(existing=True)
+    tunnel = context[1]
+    tunnel["op"] = "update"
+    tunnel["oldState"] = {"id": tunnel["newState"].pop("id")}
+    tunnel["newState"]["outputs"] = {"id": P}
+    gs = _good_zt_steps(existing=True)
+    config, dns = gs[1], gs[3]
+    config["op"] = dns["op"] = "update"
+    config["newState"]["inputs"]["tunnelId"] = P
+    dns["newState"]["inputs"]["content"] = P + ".cfargotunnel.com"
+    findings = _zt_check([*context, config, dns])
+    assert _has(findings, "tunnelId")
+    assert _has(findings, "content")
+    tunnel["oldState"]["id"] = P
+    del tunnel["newState"]["outputs"]
+    assert _has(_zt_check([*context, config]), "no usable id")
+
+
+def test_zero_trust_create_placeholder_proves_only_a_dependency() -> None:
+    """A placeholder on create is accepted when the dependency info names the target.
+
+    The preview cannot show what a computed value will resolve to, so a program
+    value such as ``tunnel.id.apply(lambda _: "<other id>")`` prints the same
+    placeholder and the same dependency. The guard accepts this by design; the
+    program diff review (first enable, add node) and the next preview, where the
+    ``same`` step carries the literal id, are the controls that catch it.
+    """
+    step = _zt_tunnel_config()
+    step["newState"]["dependencies"].append("urn:pulumi:main::other::x::y")
+    assert _zt_findings(step) == []
+
+
+def test_zero_trust_ignores_other_types() -> None:
+    assert _zt_findings(_setting(("tls_1_3", "on"))) == []
+
+
+def test_zero_trust_result_name_and_cli_wiring(tmp_path: Path) -> None:
+    assert guard.check_zero_trust({"steps": []}, _zt_config()).check == "zero-trust"
+    extra = {"contabo-clusters:cloudflareAccountId": ZT_ACCOUNT}
+    config = _write(tmp_path, "Pulumi.main.yaml", _stack_yaml(MAIN_NODES, **extra))
+    preview = _write(tmp_path, "p.json", {"steps": [_zt_policy()]})
+    argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
+    assert guard.main(argv) == guard.EXIT_FINDINGS
+
+
+# ---------------------------------------------------------- expected set (gating)
+
+
+def _expected_names(config: Any) -> set[str]:
+    return {name for _type, name in guard.zero_trust_expected(config)}
+
+
+def test_expected_set_full_tier_for_declared_nodes() -> None:
+    names = _expected_names(_zt_config())
+    assert {"zt-tunnel-main-ingress", "zt-config-main-ingress"} <= names
+    assert {"zt-policy-admins"} <= names
+    for node in ("main-1", "main-2", "main-3"):
+        assert {f"zt-tunnel-host-{node}", f"zt-config-host-{node}"} <= names
+        assert {f"zt-app-{node}", f"zt-dns-{node}"} <= names
+    assert len(names) == 2 + 3 * 4 + 1
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"zoneId": "REPLACE_WITH_ZONE"},
+        {"accessIdentityProviderId": "REPLACE_WITH_IDP"},
+        {"accessGithubTeam": None},
+    ],
+)
+def test_expected_set_tunnels_only_while_references_are_placeholders(
+    overrides: dict[str, Any],
+) -> None:
+    names = _expected_names(_zt_config(**overrides))
+    assert len(names) == 2 + 3 * 2
+    assert not any(name.startswith(("zt-app", "zt-dns", "zt-policy")) for name in names)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        _zt_config(enabled=False),
+        _zt_config(enabled="true"),
+        _zt_config(zoneName=None),
+        _zt_config(zoneName="REPLACE_WITH_ZONE_NAME"),
+        _zt_config(account=None),
+        _zt_config(account="REPLACE_WITH_ACCOUNT"),
+    ],
+)
+def test_expected_set_empty_when_off_or_unanchored(config: Any) -> None:
+    assert guard.zero_trust_expected(config) == {}
+    findings = _zt_check([_zt_tunnel()], config)
+    assert _has(findings, "is not a Zero Trust resource declared by")
+
+
+def test_expected_set_without_zero_trust_object_is_empty() -> None:
+    config = _config("main", MAIN_NODES)
+    assert guard.zero_trust_expected(config) == {}
+
+
+def test_expected_set_skips_placeholder_import_nodes() -> None:
+    nodes = [
+        {"name": "a", "importId": "1"},
+        {"name": "b", "importId": "REPLACE_WITH_X"},
+    ]
+    zero_trust = {"enabled": True, "zoneName": ZT_ZONE_NAME}
+    extra = {
+        "contabo-clusters:cloudflareAccountId": ZT_ACCOUNT,
+        "contabo-clusters:zeroTrust": zero_trust,
+    }
+    config = guard.parse_stack_config(_stack_yaml(nodes, **extra), "main")
+    names = _expected_names(config)
+    assert "zt-tunnel-host-a" in names
+    assert "zt-tunnel-host-b" not in names
+
+
+def test_expected_set_uses_the_stack_file_name() -> None:
+    names = _expected_names(_zt_config("rehearsal"))
+    assert "zt-tunnel-rehearsal-ingress" in names
+    assert "zt-tunnel-main-ingress" not in names
+    policy = guard.zero_trust_expected(_zt_config("rehearsal"))[
+        (guard.ZT_ACCESS_POLICY_TYPE, "zt-policy-admins")
+    ]
+    assert policy.inputs["name"] == "rehearsal-admins"
+
+
+def test_zero_trust_committed_placeholders_refuse_policy_app_and_dns() -> None:
+    cases = [
+        (_zt_policy(), _zt_config(accessGithubTeam=None)),
+        (_zt_app(), _zt_config(accessIdentityProviderId="REPLACE_WITH_IDP")),
+        (_zt_dns(), _zt_config(zoneId="REPLACE_WITH_ZONE_ID")),
+    ]
+    for step, config in cases:
+        assert _has(_zt_check([step], config), "is not a Zero Trust resource")
+
+
+def test_zero_trust_missing_committed_account_refuses_every_step() -> None:
+    config = _zt_config(account="REPLACE_WITH_ACCOUNT")
+    for step in [*_zt_context(), *_good_zt_steps()]:
+        assert _has(_zt_check([step], config), "cloudflareAccountId")
+
+
+# ---------------------------------------------------------- identity and shape
+
+
+def test_zero_trust_unknown_name_and_wrong_type_refused() -> None:
+    for step in (
+        _zt_content_step(guard.ZT_ACCESS_POLICY_TYPE, "zt-policy-other", {}),
+        _zt_content_step(guard.ZT_ACCESS_APPLICATION_TYPE, "zt-app-main-9", {}),
+        _zt_content_step(guard.DNS_RECORD_TYPE, "zt-dns-main-9", {}),
+        _zt_content_step(guard.ZT_TUNNEL_TYPE, "zt-app-main-1", {}),
+        _zt_tunnel("main-ingress", "zt-tunnel-rehearsal-ingress"),
+        _zt_tunnel("main-host-main-9", "zt-tunnel-host-main-9"),
+        _zt_tunnel_config(urn="zt-config-host-main-9"),
+        _zt_tunnel_config(
+            [{"service": "http_status:404"}], "zt-config-rehearsal-ingress"
+        ),
+    ):
+        assert _has(_zt_check([step]), "is not a Zero Trust resource declared by")
+
+
+def test_zero_trust_cross_stack_names_refused_on_both_stacks() -> None:
+    assert _zt_check([_zt_tunnel("test-ingress", "zt-tunnel-main-ingress")])
+    assert _zt_check([_zt_policy(name="rehearsal-admins")])
+    assert _zt_check([_zt_tunnel("main-host-main-2")])
+    rehearsal = _zt_config("rehearsal")
+    ok = [
+        _zt_tunnel("rehearsal-host-main-1", "zt-tunnel-host-main-1"),
+        _zt_policy(name="rehearsal-admins"),
+    ]
+    for step in ok:
+        step["urn"] = step["urn"].replace("urn:pulumi:main", "urn:pulumi:test")
+    assert _zt_check(ok, rehearsal) == []
+    assert _zt_check([_zt_tunnel()], rehearsal)
+    assert _zt_check([_zt_policy()], rehearsal)
+
+
+def test_zero_trust_wrong_account_refused() -> None:
+    for step in (_zt_tunnel(accountId="0" * 32), _zt_policy(accountId="0" * 32)):
+        assert _has(_zt_check([step]), "accountId")
+
+
+@pytest.mark.parametrize(
+    "urn",
+    [
+        "urn:pulumi:other::contabo-clusters::{t}::zt-policy-admins",
+        "urn:pulumi:main::other-project::{t}::zt-policy-admins",
+        "urn:pulumi:main::contabo-clusters::{t}",
+        "urn:pulumi:main::contabo-clusters::x:index/x:X${t}::zt-policy-admins",
+    ],
+)
+def test_zero_trust_foreign_project_stack_or_parent_chain_refused(urn: str) -> None:
+    step = _zt_policy()
+    step["urn"] = urn.format(t=guard.ZT_ACCESS_POLICY_TYPE)
+    assert _has(_zt_check([step]), "is not a top-level")
+
+
+def test_zero_trust_ci_alias_urn_segments() -> None:
+    policy_type = guard.ZT_ACCESS_POLICY_TYPE
+    step = _zt_policy()
+    for alias, ok in (("prod", True), ("main", True), ("test", False)):
+        step["urn"] = _zt_urn(policy_type, "zt-policy-admins", alias)
+        assert (_zt_check([step]) == []) is ok
+    rehearsal = _zt_config("rehearsal")
+    step = _zt_policy(name="rehearsal-admins")
+    for alias, ok in (("test", True), ("rehearsal", True), ("prod", False)):
+        step["urn"] = _zt_urn(policy_type, "zt-policy-admins", alias)
+        assert (_zt_check([step], rehearsal) == []) is ok
+
+
+def test_zero_trust_duplicate_names_refused_and_every_copy_checked() -> None:
+    evil = _zt_policy(decision="bypass", includes=[{"everyone": {}}])
+    findings = _zt_check([evil, _zt_policy()])
+    assert _has(findings, "declared 2 times")
+    assert _has(findings, "decision")
+    findings = _zt_check([_zt_policy(), _zt_policy(decision="bypass")])
+    assert _has(findings, "decision")
+    same = _zt_policy("same")
+    assert _has(_zt_check([same, _zt_policy()]), "declared 2 times")
+
+
+def test_zero_trust_app_shadowed_by_policy_name_refused() -> None:
+    evil = _zt_app(policies=[{"decision": "bypass", "includes": [{"everyone": {}}]}])
+    evil["urn"] = evil["urn"].replace("zt-app-main-1", "zt-policy-admins")
+    findings = _zt_check([evil, *_zt_context(), *_good_zt_steps()])
+    assert _has(findings, "is not a Zero Trust resource declared by")
+
+
+def test_zero_trust_parent_chain_duplicates_refused() -> None:
+    chain = _zt_urn(
+        guard.ZT_TUNNEL_TYPE + "$" + guard.ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"
+    )
+    evil = _zt_policy(decision="bypass", includes=[{"everyone": {}}])
+    evil["urn"] = chain
+    findings = _zt_check([evil, *_zt_context(), *_good_zt_steps()])
+    assert _has(findings, "is not a top-level")
+    assert _has(findings, "decision")
+
+
+@pytest.mark.parametrize("op", ["read", "read-replacement"])
+def test_zero_trust_read_steps_refused_and_never_a_target(op: str) -> None:
+    context = _zt_context(existing=True)
+    context[2]["op"] = op
+    context[2]["newState"]["id"] = "foreign-policy"
+    app = _zt_app(policies=[{"id": "foreign-policy", "precedence": 1}])
+    app["op"] = "update"
+    findings = _zt_check([*context, app])
+    assert _has(findings, f"plans {op}")
+    assert _has(findings, "policies refers to zt-policy-admins")
+
+
+def test_zero_trust_read_tunnel_cannot_feed_config_or_dns() -> None:
+    context = _zt_context(existing=True)
+    context[1]["op"] = "read"
+    context[1]["newState"]["id"] = "TEST-STACK-TUNNEL"
+    gs = _good_zt_steps(existing=True)
+    gs[1]["newState"]["inputs"]["tunnelId"] = "TEST-STACK-TUNNEL"
+    gs[3]["newState"]["inputs"]["content"] = "TEST-STACK-TUNNEL.cfargotunnel.com"
+    findings = _zt_check([*context, *gs])
+    assert _has(findings, "tunnelId refers to")
+    assert _has(findings, "content refers to")
+
+
+def test_zero_trust_external_resource_refused() -> None:
+    step = _zt_policy("same")
+    step["newState"]["external"] = True
+    assert _has(_zt_check([step]), "external")
+    old = _zt_policy("same")
+    old["oldState"] = {"external": True}
+    assert _has(_zt_check([old]), "external")
+
+
+def test_zero_trust_unknown_op_refused() -> None:
+    assert _has(_zt_check([_zt_policy("refresh")]), "plans refresh")
+
+
+# ------------------------------------------------------------ exact inputs
+
+
+def test_zero_trust_bypass_everyone_policy_refused() -> None:
+    step = _zt_policy(decision="bypass", includes=[{"everyone": {}}])
+    findings = _zt_findings(step)
+    assert _has(findings, "decision")
+    assert _has(findings, "includes")
+
+
+@pytest.mark.parametrize(
+    "organization",
+    [
+        {"name": "VilnaCRM-Org", "team": "other", "identityProviderId": ZT_IDP},
+        {"name": "VilnaCRM-Org", "team": ZT_TEAM, "identityProviderId": "idp-x"},
+        {"name": "Other-Org", "team": ZT_TEAM, "identityProviderId": ZT_IDP},
+        {"name": "VilnaCRM-Org", "team": ZT_TEAM, "identityProviderId": P},
+    ],
+)
+def test_zero_trust_policy_wrong_organization_refused(
+    organization: dict[str, Any],
+) -> None:
+    step = _zt_policy(includes=[{"githubOrganization": organization}])
+    assert _has(_zt_findings(step), "includes")
+
+
+def test_zero_trust_policy_extra_include_exclude_require_refused() -> None:
+    good = _zt_policy()["newState"]["inputs"]["includes"]
+    assert _has(
+        _zt_findings(_zt_policy(includes=[*good, {"everyone": {}}])), "includes"
+    )
+    for key in ("excludes", "requires"):
+        assert _has(_zt_findings(_zt_policy(**{key: [{"everyone": {}}]})), key)
+        assert _has(_zt_findings(_zt_policy(**{key: []})), "unexpected")
+        assert _zt_findings(_zt_policy(**{key: None})) == []
+
+
+@pytest.mark.parametrize("key", ["tunnelSecret", "description", "anything"])
+def test_zero_trust_tunnel_extra_keys_refused(key: str) -> None:
+    assert _has(_zt_findings(_zt_tunnel(**{key: "x"})), f"{key} is unexpected")
+
+
+def test_zero_trust_tunnel_config_src_refused() -> None:
+    assert _has(_zt_findings(_zt_tunnel(configSrc="local")), "configSrc")
+    assert _has(_zt_findings(_zt_tunnel(configSrc=None)), "configSrc is missing")
+
+
+@pytest.mark.parametrize(
+    "ingresses",
+    [
+        [
+            {"hostname": "open.vilnacrm.com", "service": "tcp://127.0.0.1:6443"},
+            {"service": "http_status:404"},
+        ],
+        [
+            {"hostname": _zt_host(), "service": "tcp://127.0.0.1:6443"},
+            {"hostname": "x.example.test", "service": "tcp://127.0.0.1:22"},
+            {"service": "http_status:404"},
+        ],
+        [{"hostname": _zt_host(), "service": "tcp://127.0.0.1:6443"}],
+        [
+            {"hostname": _zt_host(), "service": "tcp://127.0.0.1:22"},
+            {"service": "http_status:404"},
+        ],
+        [{"service": "http_status:404"}],
+        [
+            {"hostname": _zt_host(), "service": "tcp://127.0.0.1:6443"},
+            {"service": "http_status:404", "originRequest": {"noTLSVerify": True}},
+        ],
+    ],
+)
+def test_zero_trust_host_config_ingress_refused(ingresses: Any) -> None:
+    assert _has(_zt_findings(_zt_tunnel_config(ingresses)), "ingresses")
+
+
+def test_zero_trust_config_without_config_and_extra_keys_refused() -> None:
+    step = _zt_tunnel_config()
+    step["newState"]["inputs"]["config"] = None
+    assert _has(_zt_findings(step), "config is missing")
+    step = _zt_tunnel_config()
+    step["newState"]["inputs"]["config"]["originRequest"] = {"noTlsVerify": True}
+    assert _has(_zt_findings(step), "config.originRequest is unexpected")
+    step = _zt_tunnel_config()
+    step["newState"]["inputs"]["warpRouting"] = {"enabled": True}
+    assert _has(_zt_findings(step), "warpRouting is unexpected")
+    step = _zt_tunnel_config()
+    step["newState"]["inputs"]["config"] = "x"
+    assert _has(_zt_findings(step), "config is a str")
+    step = _zt_tunnel_config()
+    step["newState"]["inputs"] = None
+    assert _zt_findings(step)
+
+
+def test_zero_trust_ingress_config_with_extra_rule_refused() -> None:
+    extra = [{"hostname": "a.example.test", "service": "http_status:404"}]
+    step = _zt_tunnel_config(
+        [*extra, {"service": "http_status:404"}], "zt-config-main-ingress"
+    )
+    assert _has(_zt_findings(step), "ingresses")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("type", "saas"),
+        ("allowedIdps", ["idp-x"]),
+        ("allowedIdps", None),
+        ("name", "kube-main-1.other.test"),
+        ("domain", "other.example.test"),
+        ("sessionDuration", "24h"),
+        ("autoRedirectToIdentity", False),
+        ("autoRedirectToIdentity", 1),
+        ("appLauncherVisible", True),
+        ("destinations", [{"type": "public", "uri": "*.vilnacrm.com"}]),
+    ],
+)
+def test_zero_trust_app_bad_fields_refused(key: str, value: Any) -> None:
+    assert _has(_zt_findings(_zt_app(**{key: value})), key)
+
+
+def test_zero_trust_app_pinned_value_required() -> None:
+    step = _zt_app()
+    del step["newState"]["inputs"]["sessionDuration"]
+    assert _has(_zt_findings(step), "sessionDuration is missing")
+
+
+@pytest.mark.parametrize(
+    "builder_extra",
+    [
+        ("policy", {"sessionDuration": "24h"}),
+        ("policy", {"approvalRequired": True}),
+        ("dns", {"comment": "x"}),
+        ("dns", {"ttl": 300}),
+        ("dns", {"ttl": True}),
+        ("dns", {"proxied": 1}),
+        ("dns", {"type": "A"}),
+        ("dns", {"zoneId": "f" * 32}),
+        ("dns", {"name": "kube-main-1"}),
+        ("dns", {"name": "kube-main-1.other.test"}),
+        ("dns", {"name": "x.example.test"}),
+    ],
+)
+def test_zero_trust_other_unexpected_or_wrong_inputs_refused(
+    builder_extra: tuple[str, dict[str, Any]],
+) -> None:
+    which, extra = builder_extra
+    step = _zt_policy(**extra) if which == "policy" else _zt_dns(**extra)
+    assert _zt_findings(step)
+
+
+def test_zero_trust_dns_other_zone_and_placeholder_zone_refused() -> None:
+    assert _has(_zt_findings(_zt_dns(zoneId="f" * 32)), "zoneId")
+    config = _zt_config(zoneId="REPLACE_WITH_ZONE_ID")
+    assert _has(
+        _zt_check([_zt_dns(zoneId="REPLACE_WITH_ZONE_ID")], config),
+        "is not a Zero Trust resource",
+    )
+
+
+# ----------------------------------------------------------- reference slots
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {
+            "id": "x",
+            "decision": "allow",
+            "includes": [{"everyone": {}}],
+            "precedence": 1,
+        },
+        {"decision": "bypass", "includes": [{"everyone": {}}], "precedence": 1},
+        {"id": P, "precedence": 1, "mfaConfig": {"x": 1}},
+        {"id": P, "precedence": 1, "requires": []},
+        {"id": P, "precedence": 2},
+        {"id": P, "precedence": True},
+        {"id": P, "precedence": 1.0},
+        {"id": P},
+        {"id": "foreign-policy-id", "precedence": 1},
+        {"precedence": 1},
+    ],
+)
+def test_zero_trust_app_policy_reference_refused_on_create(entry: Any) -> None:
+    assert _has(_zt_findings(_zt_app(policies=[entry])), "policies")
+
+
+@pytest.mark.parametrize(
+    "policies", [None, "x", [], ["a"], [{"id": P, "precedence": 1}] * 2]
+)
+def test_zero_trust_app_bad_policies_refused(policies: Any) -> None:
+    assert _has(_zt_findings(_zt_app(policies=policies)), "policies")
+
+
+def test_zero_trust_app_foreign_policy_id_refused_on_update() -> None:
+    good = {"id": "policy-id", "precedence": 1}
+    assert _zt_findings(_zt_app(policies=[good]), existing=True) == []
+    foreign = {"id": "foreign-id", "precedence": 1}
+    assert _has(_zt_findings(_zt_app(policies=[foreign]), existing=True), "policies")
+    placeholder = {"id": P, "precedence": 1}
+    assert _zt_findings(_zt_app(policies=[placeholder]), existing=True)
+
+
+def test_zero_trust_app_placeholder_on_update_with_created_policy_refused() -> None:
+    step = _zt_app()
+    step["op"] = "update"
+    assert _has(_zt_findings(step), "created in this preview")
+
+
+def test_zero_trust_app_policy_missing_or_idless_fails_closed() -> None:
+    assert _has(_zt_check([_zt_app()]), "not in this preview")
+    context = _zt_context(existing=True)
+    del context[2]["newState"]["id"]
+    app = _zt_app(policies=[{"id": "x", "precedence": 1}])
+    assert _has(_zt_check([*context, app]), "no usable id")
+    context[2]["newState"]["id"] = 5
+    assert _has(_zt_check([*context, app]), "no usable id")
+
+
+def test_zero_trust_policy_id_from_old_state_or_outputs() -> None:
+    entry = {"id": "policy-id", "precedence": 1}
+    for place in ("oldState", "outputs"):
+        context = _zt_context(existing=True)
+        policy = context[2]
+        del policy["newState"]["id"]
+        if place == "oldState":
+            policy["oldState"] = {"id": "policy-id"}
+        else:
+            policy["newState"]["outputs"] = {"id": "policy-id"}
+        assert _zt_check([*context, _zt_app(policies=[entry])]) == []
+
+
+def test_zero_trust_config_tunnel_id_tied_to_own_tunnel() -> None:
+    foreign = _zt_tunnel_config()
+    foreign["newState"]["inputs"]["tunnelId"] = "foreign-tunnel-id"
+    assert _has(_zt_findings(foreign), "tunnelId")
+    assert _has(_zt_findings(foreign, existing=True), "tunnelId")
+    other = _zt_tunnel_config()
+    other["newState"]["inputs"]["tunnelId"] = ZT_IDS["main-ingress"]
+    assert _has(_zt_findings(other, existing=True), "tunnelId")
+    assert _has(_zt_check([_zt_tunnel_config()]), "not in this preview")
+
+
+def test_zero_trust_dns_content_tied_to_own_tunnel() -> None:
+    ok = _zt_dns(content="host-id.cfargotunnel.com")
+    assert _zt_findings(ok, existing=True) == []
+    for content in (
+        "other-id.cfargotunnel.com",
+        "ingress-id.cfargotunnel.com",
+        "host-id",
+    ):
+        findings = _zt_findings(_zt_dns("update", content=content), existing=True)
+        assert _has(findings, "content")
+    assert _has(_zt_findings(_zt_dns(content="other-id.cfargotunnel.com")), "content")
+    assert _has(_zt_findings(_zt_dns("update")), "content")
+    assert _zt_findings(_zt_dns("update"), existing=True)
+
+
+@pytest.mark.parametrize("op", ["update", "import"])
+def test_zero_trust_dns_placeholder_content_only_on_create(op: str) -> None:
+    findings = guard.check_preview({"steps": [_zt_dns(op)]}).findings
+    assert _has(list(findings), "cfargotunnel.com")
+    assert guard.check_preview({"steps": [_zt_dns("create")]}).ok
+
+
+def test_zero_trust_dns_resolved_content_passes_on_update() -> None:
+    step = _zt_dns("update", content="abc.cfargotunnel.com")
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+# ------------------------------------------------- placeholder binding
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: _zt_tunnel_config(),
+        lambda: _zt_app(),
+        lambda: _zt_dns(),
+    ],
+)
+def test_zero_trust_placeholder_requires_dependency_binding(build: Any) -> None:
+    for mutate in ("none", "empty", "other", "property-other", "not-list"):
+        step = build()
+        state = step["newState"]
+        prop = next(iter(state["propertyDependencies"]))
+        if mutate == "none":
+            del state["propertyDependencies"], state["dependencies"]
+        elif mutate == "empty":
+            state["propertyDependencies"][prop] = []
+        elif mutate == "other":
+            del state["propertyDependencies"]
+            state["dependencies"] = ["urn:pulumi:main::contabo-clusters::x::other"]
+        elif mutate == "property-other":
+            state["propertyDependencies"][prop] = ["urn:other"]
+        else:
+            state["propertyDependencies"] = "x"
+            state["dependencies"] = "x"
+        assert _has(_zt_findings(step), "shows no dependency on")
+
+
+def test_zero_trust_placeholder_binding_falls_back_to_dependencies() -> None:
+    step = _zt_app()
+    del step["newState"]["propertyDependencies"]
+    assert _zt_findings(step) == []
+
+
+def test_zero_trust_property_dependency_wins_over_resource_dependencies() -> None:
+    step = _zt_app()
+    step["newState"]["propertyDependencies"]["policies"] = []
+    assert _has(_zt_findings(step), "shows no dependency on")
+
+
+# --------------------------------------------------- normalisation collisions
+
+
+def test_zero_trust_snake_and_camel_twins_refused() -> None:
+    step = _zt_app()
+    step["newState"]["inputs"]["allowed_idps"] = ["evil-idp"]
+    assert _has(_zt_findings(step), "colliding keys 'allowedIdps'")
+    step = _zt_app()
+    inputs = step["newState"]["inputs"]
+    step["newState"]["inputs"] = {"allowed_idps": ["evil"], **inputs}
+    assert _has(_zt_findings(step), "colliding keys")
+    nested = _zt_policy()
+    include = nested["newState"]["inputs"]["includes"][0]["githubOrganization"]
+    include["identity_provider_id"] = "evil"
+    assert _has(_zt_findings(nested), "colliding keys")
+    listed = _zt_policy(includes=[{"a_b": 1, "aB": 2}])
+    assert _has(_zt_findings(listed), "colliding keys")
+
+
+def test_zero_trust_only_top_level_metadata_keys_are_dropped() -> None:
+    for key in ("__defaults", "__meta"):
+        step = _zt_policy()
+        step["newState"]["inputs"][key] = []
+        assert _zt_findings(step) == []
+    step = _zt_app()
+    step["newState"]["inputs"]["__destinations"] = [{"uri": "*"}]
+    assert _zt_findings(step)
+    step = _zt_policy()
+    step["newState"]["inputs"]["includes"][0]["__defaults"] = []
+    assert _zt_findings(step)
+
+
+def test_zero_trust_non_string_ids_and_literals_refused() -> None:
+    context = _zt_context(existing=True)
+    context[2]["newState"]["id"] = 5
+    app = _zt_app(policies=[{"id": 5, "precedence": 1}])
+    app["op"] = "update"
+    assert _zt_check([*context, app])
+
+
+# ----------------------------------------------------- redaction pipeline
+
+
+def test_secret_key_survives_redaction_and_is_refused() -> None:
+    tunnel = _zt_tunnel(tunnelSecret="s3cr3t-value")
+    raw = {"steps": [tunnel]}
+    redacted = cast("Any", stack.redact_preview(raw))
+    inputs = redacted["steps"][0]["newState"]["inputs"]
+    assert inputs["tunnelSecret"] == stack.REDACTED
+    assert "s3cr3t-value" not in json.dumps(redacted)
+    findings = list(guard.check_zero_trust(redacted, _zt_config()).findings)
+    assert _has(findings, "tunnelSecret is unexpected")
+    clean = stack.redact_preview({"steps": [_zt_tunnel()]})
+    assert guard.check_zero_trust(clean, _zt_config()).ok
+
+
+SECRET = "PLAINTEXT-SECRET-input-9f3a"
+
+
+def test_zero_trust_findings_never_echo_actual_values() -> None:
+    """The check runs on the raw preview; no actual input may reach a finding."""
+    findings: list[str] = []
+    # scalar, list-length, list-element and mapping-type mismatches
+    findings += _zt_findings(_zt_policy(name=SECRET, decision=SECRET))
+    findings += _zt_findings(_zt_policy(includes=[SECRET, SECRET]))
+    findings += _zt_findings(_zt_policy(includes=SECRET))
+    findings += _zt_findings(_zt_app(allowedIdps=[SECRET], type=SECRET))
+    findings += _zt_findings(_zt_tunnel_config([{"service": SECRET}]))
+    config = _zt_tunnel_config()
+    config["newState"]["inputs"]["config"] = SECRET
+    findings += _zt_findings(config)
+    # unexpected key with a secret value, and a secret-named key
+    findings += _zt_findings(_zt_tunnel(**{"extra": SECRET}))
+    # reference mismatches: placeholder slot, literal id, content, policy id
+    foreign = _zt_tunnel_config()
+    foreign["newState"]["inputs"]["tunnelId"] = SECRET
+    findings += _zt_findings(foreign)
+    findings += _zt_findings(foreign, existing=True)
+    app = _zt_app(policies=[{"id": SECRET, "precedence": 1}])
+    findings += _zt_findings(app) + _zt_findings(app, existing=True)
+    dns = _zt_dns("update", content=SECRET + ".cfargotunnel.com")
+    findings += _zt_findings(dns, existing=True)
+    assert findings
+    assert not any(SECRET in item for item in findings)
+    assert _has(findings, "is not the id of")
+    assert _has(findings, "is not the unknown placeholder")

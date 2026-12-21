@@ -187,9 +187,14 @@ committed.
   #691 groups (Zone Settings Write, Zone WAF Write), so a wrong name blocks the
   #751 token creates too. The exact names and scope strings are confirmed at
   the first preview.
-- Residual risk: Tunnel and Access permissions are account-wide, so the test
-  token can change prod tunnels and Access objects. Keep the `contabo-test`
-  approval as strict as `contabo-prod`. Details in `docs/r2-buckets.md`.
+- Residual risk: R2 Storage Write, Tunnel Write and Access Write cannot be
+  narrowed below the account, so the test token can reach prod tunnels,
+  Access objects and R2 buckets by direct API calls. Reviewed plans are held
+  to the stack's own resources by the pre-apply guard, which runs from the PR
+  head, so the environment approval of the apply, after reviewing the whole
+  diff, is the boundary against a write-access author. Mitigations and the
+  owner's environment settings: `docs/cloudflare-access.md`, "Test token reach
+  and its mitigations".
 
 ## 3. Passphrases and salts
 

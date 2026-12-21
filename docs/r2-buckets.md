@@ -193,10 +193,13 @@ Limits:
   later pg backups hold customer data, so before those buckets hold data enable
   k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
   S1.8 and follow-up #796).
-- R3 (issue 751): Tunnel and Access permissions are account-wide on one Free
-  account, so the test token (`contabo-clusters-test-admin`) can still change
-  prod tunnels and Access applications; only the zone grants (DNS, Zone Settings and Zone WAF
-  Write) are limited to one zone.
+- R3 (issue 751): R2 Storage Write, Tunnel Write and Access Write are
+  account-wide on one Free account, so the test token
+  (`contabo-clusters-test-admin`) can reach prod buckets, tunnels and Access
+  applications by direct API calls; only the zone grants (DNS, Zone Settings
+  and Zone WAF Write) are limited to one zone. The pre-apply guard holds every
+  reviewed plan to the stack's own resources (docs/cloudflare-access.md, "Test
+  token reach and its mitigations").
   Keep the `contabo-test` environment approval as strict as `contabo-prod`. The
   zone ids come from the state-backend config `zoneIds` (`test`, `prod`); while
   one is a `REPLACE_WITH_` placeholder that token is created without its zone

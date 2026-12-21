@@ -5,9 +5,9 @@ Gated by the committed non-secret stack config object ``zeroTrust`` (see
 the stack, so no API token enters Pulumi state.
 
 * ``enabled`` false (the default): nothing is declared.
-* ``enabled`` true with a ``REPLACE_WITH_`` ``zoneId`` or
-  ``accessIdentityProviderId``: only the tunnels and their configs, plus a
-  warning; no Access application and no DNS record.
+* ``enabled`` true with a ``REPLACE_WITH_`` ``zoneId``,
+  ``accessIdentityProviderId`` or ``accessGithubTeam``: only the tunnels and
+  their configs, plus a warning; no Access policy, application or DNS record.
 * everything set: tunnels, tunnel configs, one reusable Access policy, one
   Access application per admin hostname and one proxied CNAME per hostname.
 
@@ -176,14 +176,15 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
-    if not (
-        _is_set(settings.get("zoneId"))
-        and _is_set(settings.get("accessIdentityProviderId"))
+    if not all(
+        _is_set(settings.get(key))
+        for key in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
     ):
         pulumi.log.warn(
-            "zeroTrust is enabled but zoneId or accessIdentityProviderId is "
-            "still a REPLACE_WITH_ placeholder; only the tunnels and their "
-            "configs are declared, with no Access application or DNS record"
+            "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
+            "accessGithubTeam is still a REPLACE_WITH_ placeholder; only the "
+            "tunnels and their configs are declared, with no Access policy, "
+            "application or DNS record"
         )
         return tunnels
     policy = _access(stack, account_id, settings, provider)

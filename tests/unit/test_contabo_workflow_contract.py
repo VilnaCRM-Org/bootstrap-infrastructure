@@ -584,6 +584,11 @@ def test_pulumi_apply_is_split_into_plan_guard_and_run() -> None:
     )["run"]
     for command in (" pin ", " nodes", " firewall ", " preview ", " unset "):
         assert command in guard_run
+    assert (
+        '"${guard[@]}" preview --input "${preview}" --stack-config "${config}"'
+        in guard_run
+    )
+    assert 'preview="${out}/preview.redacted.json"' in guard_run
     assert "--skip-product" in guard_run
     assert guard_run.count("--operation up") == 2  # unset and check, both apply-only
     assert PULUMI_JOBS["apply-guard"]["env"]["PREVIEW_DIGEST"] == (

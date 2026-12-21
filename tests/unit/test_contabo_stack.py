@@ -444,6 +444,7 @@ def test_run_checks_passes_a_clean_up(tmp_path: Path) -> None:
         "creates",
         "firewall-steps",
         "edge-tls",
+        "zero-trust",
         "unset-import",
         "unset-product",
         "product",
@@ -928,6 +929,7 @@ def test_run_checks_omits_product_when_skipped(tmp_path: Path) -> None:
         "creates",
         "firewall-steps",
         "edge-tls",
+        "zero-trust",
         "unset-import",
         "unset-product",
     ]
@@ -1638,6 +1640,7 @@ RAW_PREVIEW = {
                     "sshKeys": [1],
                     "rootPassword": 5,
                     "apiToken": "t",
+                    "clientId": None,
                 },
                 "outputs": {"rootPassword": 5, "status": "running"},
             },
@@ -1648,7 +1651,7 @@ RAW_PREVIEW = {
 
 
 def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
-    """Fix 2: no secret-bearing key survives; guards and digest are unchanged."""
+    """Fix 2 / D2: no secret value survives, a set sensitive key keeps its name."""
     redacted = cast("Any", stack.redact_preview(RAW_PREVIEW, ["fake-r2-secret", ""]))
     text = json.dumps(redacted)
     assert "secretsProvider" not in text
@@ -1656,9 +1659,16 @@ def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
     assert "fake-r2-secret" not in text
     assert "[redacted]" in text
     step = redacted["steps"][0]
-    assert step["newState"]["inputs"] == {"displayName": "vmi-two"}
-    assert step["newState"]["outputs"] == {"status": "running"}
-    assert step["oldState"]["inputs"] == {}
+    marker = stack.REDACTED
+    assert step["newState"]["inputs"] == {
+        "displayName": "vmi-two",
+        "userData": marker,
+        "sshKeys": marker,
+        "rootPassword": marker,
+        "apiToken": marker,
+    }
+    assert step["newState"]["outputs"] == {"rootPassword": marker, "status": "running"}
+    assert step["oldState"]["inputs"] == {"userData": marker}
     # Only the diff's property-path names survive; they carry no value.
     assert set(step["detailedDiff"]) == {"userData", "sshKeys[0]"}
     assert stack.preview_digest(redacted) == stack.preview_digest(RAW_PREVIEW)
@@ -2143,3 +2153,24 @@ def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:
     assert stack.main(argv, environ=FAKE_ENV) == 0
     assert target.read_text("utf-8") == "null\n"
     assert "unreadable" in _reports_text(json.loads(target.read_text("utf-8")))
+
+
+def test_run_checks_reports_zero_trust_findings_in_preview_comments(
+    tmp_path: Path,
+) -> None:
+    """F2: a Zero Trust step the committed config does not declare is a finding."""
+    configs = stack.load_stack_configs(_root(tmp_path))
+    step = {
+        "op": "create",
+        "urn": f"urn:pulumi:prod::contabo-clusters::{guard.ZT_ACCESS_POLICY_TYPE}::x",
+        "newState": {
+            "type": guard.ZT_ACCESS_POLICY_TYPE,
+            "protect": True,
+            "retainOnDelete": True,
+            "inputs": {},
+        },
+    }
+    preview = {"steps": [*GOOD_PREVIEW["steps"], step]}
+    results = stack.run_checks(configs, "main", "preview", preview, LIVE)
+    zero_trust = next(item for item in results if item.check == "zero-trust")
+    assert not zero_trust.ok
