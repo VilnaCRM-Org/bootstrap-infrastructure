@@ -136,6 +136,13 @@ def test_init_config_has_cluster_init_and_no_server() -> None:
     assert "server" not in config
 
 
+def test_init_config_never_restores_an_etcd_snapshot() -> None:
+    """Issue 751: a rebuild init starts a fresh cluster; old snapshots stay unused."""
+    config = yaml.safe_load(ci.render_k3s_config(init_spec()))
+    assert not [key for key in config if key.startswith("cluster-reset")]
+    assert config["etcd-s3"] is True
+
+
 def test_join_config_has_server_and_no_cluster_init() -> None:
     """A1 edge: join renders server https://<peer>:6443 only."""
     config = yaml.safe_load(ci.render_k3s_config(spec()))
