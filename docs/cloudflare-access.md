@@ -177,3 +177,4 @@ follow-up decision for the owner.
 - SSH over Access with short-lived certificates.
 - Edge hostnames on the ingress tunnel (S3.1).
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.
+- Edge TLS settings and managed WAF: see [Cloudflare edge TLS](cloudflare-edge-tls.md).

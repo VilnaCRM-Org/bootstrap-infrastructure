@@ -87,6 +87,21 @@ ZT_ACCESS_APPLICATION_TYPE = (
     "cloudflare:index/zeroTrustAccessApplication:ZeroTrustAccessApplication"
 )
 DNS_RECORD_TYPE = "cloudflare:index/dnsRecord:DnsRecord"
+# Issue 691: edge TLS zone settings and the Free managed WAF ruleset of
+# ``pulumi/clusters/_edge_tls.py``. Only the exact values below may be applied,
+# so a PR cannot silently weaken TLS; every destructive step is refused.
+ZONE_SETTING_TYPE = "cloudflare:index/zoneSetting:ZoneSetting"
+RULESET_TYPE = "cloudflare:index/ruleset:Ruleset"
+EDGE_ZONE_SETTINGS = frozenset(
+    {
+        ("always_use_https", "on"),
+        ("min_tls_version", "1.2"),
+        ("tls_1_3", "on"),
+    }
+)
+FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
+WAF_PHASE = "http_request_firewall_managed"
+EDGE_TLS_TYPES = frozenset({ZONE_SETTING_TYPE, RULESET_TYPE})
 R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
 ZERO_TRUST_TYPES = frozenset(
     {
@@ -97,7 +112,7 @@ ZERO_TRUST_TYPES = frozenset(
         DNS_RECORD_TYPE,
     }
 )
-CLOUDFLARE_ALLOWED_TYPES = frozenset({*R2_TYPES, *ZERO_TRUST_TYPES})
+CLOUDFLARE_ALLOWED_TYPES = frozenset({*R2_TYPES, *ZERO_TRUST_TYPES, *EDGE_TLS_TYPES})
 CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
@@ -143,6 +158,7 @@ SEALING_FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 REINSTALL_ROLES = ("init", "join")
 REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
+ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
 ATTACH_STRINGS = ("true", "false")
@@ -820,6 +836,8 @@ class StackConfig:
     etcd_s3_bucket: str | None = None
     sealing_key_fingerprint: str | None = None
     ssh_key_secret_ids: tuple[int, ...] = ()
+    zone_id: str | None = None
+    zone_name: str | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1048,7 +1066,16 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         ssh_key_secret_ids=_parse_ssh_key_ids(config.get(SSH_KEYS_KEY), label),
         firewall_attach=config.get(ATTACH_KEY),
         legacy_source_key=LEGACY_SOURCE_KEY in config,
+        zone_id=_zone_value(config, "zoneId"),
+        zone_name=_zone_value(config, "zoneName"),
     )
+
+
+def _zone_value(config: Mapping[str, Any], key: str) -> str | None:
+    """Return a string of the committed ``zeroTrust`` object, else None."""
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    value = zero_trust.get(key) if isinstance(zero_trust, Mapping) else None
+    return value if isinstance(value, str) else None
 
 
 def load_stack_config(path: Path) -> StackConfig:
@@ -1381,6 +1408,59 @@ def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     return findings
 
 
+def _zone_setting_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Require one of the exact allowed (settingId, value) pairs."""
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    pair = (values.get("settingId"), values.get("value"))
+    if all(isinstance(item, str) for item in pair) and pair in EDGE_ZONE_SETTINGS:
+        return []
+    return [
+        f"{urn} zone setting {pair[0]!r} is {pair[1]!r}; only "
+        f"{sorted(EDGE_ZONE_SETTINGS)} may be applied"
+    ]
+
+
+def _ruleset_rule_findings(rules: object, urn: str) -> list[str]:
+    """Require exactly one enabled execute rule of the Free managed ruleset."""
+    if not (isinstance(rules, list) and len(rules) == 1):
+        return [f"{urn} ruleset must carry exactly one rule"]
+    rule = rules[0] if isinstance(rules[0], Mapping) else {}
+    params = rule.get("actionParameters")
+    managed_id = params.get("id") if isinstance(params, Mapping) else None
+    findings = []
+    if rule.get("action") != "execute":
+        findings.append(f"{urn} ruleset rule action must be 'execute'")
+    if managed_id != FREE_MANAGED_RULESET_ID:
+        findings.append(
+            f"{urn} ruleset rule must execute {FREE_MANAGED_RULESET_ID!r}, "
+            f"not {managed_id!r}"
+        )
+    if rule.get("enabled") is not True:
+        findings.append(f"{urn} ruleset rule must be enabled")
+    if isinstance(params, Mapping) and set(params) - {"id"}:
+        findings.append(
+            f"{urn} ruleset rule actionParameters may carry only id; an "
+            "override can turn the managed WAF off"
+        )
+    return findings
+
+
+def _ruleset_findings(step: Mapping[str, Any], urn: str) -> list[str]:
+    """Require a zone ruleset of the managed-WAF phase with the exact rule."""
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    findings = []
+    if values.get("kind") != "zone":
+        findings.append(f"{urn} ruleset kind must be 'zone'")
+    if values.get("phase") != WAF_PHASE:
+        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r}")
+    if values.get("accountId") is not None:
+        findings.append(f"{urn} ruleset must not set accountId; it is zone scoped")
+    findings.extend(_ruleset_rule_findings(values.get("rules"), urn))
+    return findings
+
+
 def _cloudflare_step_findings(step: Mapping[str, Any], type_token: str) -> list[str]:
     """Return the findings for one R2, Zero Trust, DNS record or zone step."""
     urn = step_urn(step)
@@ -1413,6 +1493,10 @@ def _type_specific_findings(
     findings.extend(_r2_layout_findings(step, type_token, urn))
     if type_token == DNS_RECORD_TYPE:
         findings.extend(_dns_record_findings(step, urn))
+    if type_token == ZONE_SETTING_TYPE:
+        findings.extend(_zone_setting_findings(step, urn))
+    if type_token == RULESET_TYPE:
+        findings.extend(_ruleset_findings(step, urn))
     inputs = step_state(step).get("inputs")
     if type_token == R2_LIFECYCLE_TYPE and _has_delete_transition(inputs):
         findings.append(
@@ -1444,6 +1528,53 @@ def check_preview(document: object) -> GuardResult:
         if cloudflare is not None:
             findings.extend(_cloudflare_step_findings(step, cloudflare))
     return GuardResult("preview", tuple(findings))
+
+
+def waf_expression(zone_name: str) -> str:
+    """Return the exact managed-WAF rule expression of a zone."""
+    return f'(http.host in {{"{zone_name}" "www.{zone_name}"}})'
+
+
+def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
+    """Tie one zone setting or ruleset step to the committed zone."""
+    urn = step_urn(step)
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    zone_id = config.zone_id
+    committed = bool(zone_id) and not str(zone_id).startswith("REPLACE_WITH_")
+    if not committed or values.get("zoneId") != zone_id:
+        return [
+            f"{urn} zoneId is {values.get('zoneId')!r}; it must equal the "
+            f"committed zeroTrust.zoneId of stack {config.stack}"
+        ]
+    if step_state(step).get("type") != RULESET_TYPE:
+        return []
+    rules = values.get("rules")
+    rule = rules[0] if isinstance(rules, list) and rules else None
+    expression = rule.get("expression") if isinstance(rule, Mapping) else None
+    if expression != waf_expression(str(config.zone_name)):
+        return [
+            f"{urn} ruleset expression is {expression!r}; it must be "
+            f"{waf_expression(str(config.zone_name))!r}"
+        ]
+    return []
+
+
+def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
+    """Require edge TLS steps to target the committed zone and WAF hosts.
+
+    Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
+    (create, update and import); destructive steps are refused by
+    ``check_preview``.
+    """
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if step_state(step).get("type") not in EDGE_TLS_TYPES:
+            continue
+        if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
+            continue
+        findings.extend(_edge_step_findings(step, config))
+    return GuardResult("edge-tls", tuple(findings))
 
 
 def _create_step_findings(
@@ -1645,6 +1776,7 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
         check_preview(document),
         check_creates(document, config),
         check_firewall_steps(document, config),
+        check_edge_tls(document, config),
     ]
 
 

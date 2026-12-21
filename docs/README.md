@@ -180,6 +180,10 @@ The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
 ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
 
+The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF
+ruleset and the read-only probe are in
+[Cloudflare edge TLS](cloudflare-edge-tls.md).
+
 ## CI Quality Gates
 
 Use the [CI quality gates guide](ci-quality-gates.md) for blocking thresholds,

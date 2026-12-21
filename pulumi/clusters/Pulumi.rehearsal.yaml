@@ -29,6 +29,11 @@ config:
     zoneId: REPLACE_WITH_ZONE_ID
     accessIdentityProviderId: REPLACE_WITH_IDP_ID
     accessGithubTeam: platform-admins
+  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
+  # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
+  # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
+  contabo-clusters:edgeTls:
+    enabled: false
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
