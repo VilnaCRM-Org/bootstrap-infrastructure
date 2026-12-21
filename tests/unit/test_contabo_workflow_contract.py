@@ -678,6 +678,7 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/backend.txt",
             f"{temp}/reinstall-plan.json",
             f"{temp}/reinstall-plan.json.sha256",
+            f"{temp}/done-reports.json",
         },
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/preview.redacted.json",
@@ -1228,6 +1229,12 @@ def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
         s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "analyse"
     )
     assert "--reinstall-plan" in analyse["run"]
+    assert 'if [ -f "${out}/done-reports.json" ]' in analyse["run"]
+    assert '--done-reports "${out}/done-reports.json"' in analyse["run"]
+    assert "${{" not in analyse["run"]
+    run = _secret_step("preview-run")["run"]
+    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
+    assert 'cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"' in run
 
 
 def test_apply_report_includes_the_reinstall_result() -> None:

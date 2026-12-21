@@ -149,6 +149,9 @@ Do the production step only after the matching test-stack step is verified.
   `"result": "ok"`. A later preview of the PR (or the next one) lists the node
   as verified and `Reinstall: none`.
 - Application `root` and `argocd` are Synced and Healthy on the init node.
+- Every `/pulumi … preview` comment lists the fetched done reports under
+  "First-boot reports:" (result, k3s version, shortened sealing fingerprint,
+  application states, no secret).
 
 ## Admin access
 

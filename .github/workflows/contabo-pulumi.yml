@@ -268,6 +268,10 @@ jobs:
               sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \
                 > "${out}/reinstall-plan.json.sha256"
             fi
+            # The done reports hold no secret; the preview comment shows them.
+            if [ -f "${out}/reinstall/done-reports.json" ]; then
+              cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"
+            fi
           fi
           if [ "${status}" -ne 0 ]; then
             exit "${status}"
@@ -287,6 +291,7 @@ jobs:
             ${{ runner.temp }}/contabo/backend.txt
             ${{ runner.temp }}/contabo/reinstall-plan.json
             ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
+            ${{ runner.temp }}/contabo/done-reports.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -368,6 +373,9 @@ jobs:
           plan_args=()
           if [ -f "${out}/reinstall-plan.json" ]; then
             plan_args=(--reinstall-plan "${out}/reinstall-plan.json")
+          fi
+          if [ -f "${out}/done-reports.json" ]; then
+            plan_args+=(--done-reports "${out}/done-reports.json")
           fi
           .venv/bin/python scripts/contabo_stack.py summarize \
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \

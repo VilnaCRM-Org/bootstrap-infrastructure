@@ -1806,3 +1806,96 @@ def test_main_summarize_reads_the_reinstall_plan(tmp_path: Path) -> None:
         argv += [f"--{key.replace('_', '-')}", value]
     assert stack.main([*argv, "--reinstall-plan", str(plan)], environ=FAKE_ENV) == 0
     assert "DESTRUCTIVE: reinstall wipes the disk" in output.read_text("utf-8")
+
+
+OK_REPORT = {
+    "generation": 1,
+    "result": "ok",
+    "failedCheck": None,
+    "k3sVersion": "v1.34.13+k3s1",
+    "sealingFingerprint": "9129aaaaaaaaaaaaaaaa3084",
+    "applications": {
+        "root": {"sync": "Synced", "health": "Healthy"},
+        "argocd": {"sync": "Synced", "health": "Healthy"},
+    },
+    "nonce": "secretish-unknown-key",
+}
+
+
+def _reports_text(reports: object) -> str:
+    return stack.summarize(GOOD_PREVIEW, [], HEADER, done_reports=reports)
+
+
+def test_summarize_renders_an_ok_done_report_sorted_and_whitelisted() -> None:
+    """An ok report renders one line; unknown keys are never echoed."""
+    text = _reports_text({"rehearsal-2": None, "rehearsal-1": OK_REPORT})
+    assert "First-boot reports:" in text
+    assert (
+        "- rehearsal-1 generation 1: result ok, k3s v1.34.13+k3s1, "
+        "sealing 9129…3084, applications argocd Synced/Healthy, "
+        "root Synced/Healthy"
+    ) in text
+    assert "- rehearsal-2: no report yet" in text
+    assert text.index("rehearsal-1") < text.index("rehearsal-2")
+    assert "secretish" not in text
+
+
+def test_summarize_renders_failed_check_of_a_failed_report() -> None:
+    """A failed report names its failed check."""
+    report = {**OK_REPORT, "result": "failed", "failedCheck": "argocd"}
+    text = _reports_text({"n": report})
+    assert "result failed, failed check argocd," in text
+
+
+def test_summarize_report_tolerates_odd_fields() -> None:
+    """Missing or short fields render placeholders and never crash."""
+    text = _reports_text(
+        {
+            "a": {"result": "ok", "sealingFingerprint": "abcd"},
+            "b": {"applications": {"x": 1}},
+        }
+    )
+    assert "sealing abcd, applications none" in text
+    assert "applications x None/None" in text
+    assert "sealing none" in text
+
+
+def test_summarize_report_escapes_and_caps_values() -> None:
+    """Markdown, pipe and backtick injections are escaped; long values capped."""
+    report = {**OK_REPORT, "result": "ok | `x` <b>@team</b>", "k3sVersion": "v" * 200}
+    text = _reports_text({"n|`": report})
+    line = next(line for line in text.splitlines() if line.startswith("- n"))
+    assert "<b>" not in line
+    assert "| " not in line
+    assert "`x`" not in line
+    assert "v" * 81 not in line
+    assert "…" in line
+
+
+def test_summarize_reports_unreadable_when_not_a_mapping() -> None:
+    """A non-mapping report document renders `unreadable`."""
+    for value in (["x"], None, "text"):
+        assert "First-boot reports: unreadable" in _reports_text(value)
+
+
+def test_summarize_renders_nothing_without_the_reports() -> None:
+    """Without the file there is no reports block."""
+    assert "First-boot reports" not in stack.summarize(GOOD_PREVIEW, [], HEADER)
+
+
+def test_main_summarize_reads_done_reports_and_survives_bad_json(
+    tmp_path: Path,
+) -> None:
+    """The CLI takes --done-reports; invalid JSON renders `unreadable`."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    good = _write(tmp_path / "done.json", {"n": OK_REPORT})
+    bad = tmp_path / "bad.json"
+    bad.write_text("{nope", encoding="utf-8")
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    assert stack.main([*argv, "--done-reports", str(good)], environ=FAKE_ENV) == 0
+    assert "- n generation 1: result ok" in output.read_text("utf-8")
+    assert stack.main([*argv, "--done-reports", str(bad)], environ=FAKE_ENV) == 0
+    assert "First-boot reports: unreadable" in output.read_text("utf-8")

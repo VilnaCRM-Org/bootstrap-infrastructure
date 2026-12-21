@@ -943,12 +943,76 @@ def _wipe_findings(plan: object) -> list[str]:
     return lines
 
 
+NO_REPORTS: Any = object()
+REPORT_VALUE_LIMIT = 80
+REPORTS_TITLE = "First-boot reports:"
+
+
+def _report_text(value: object) -> str:
+    """Escape and cap one whitelisted report value."""
+    text = escape_markdown(value)
+    if len(text) > REPORT_VALUE_LIMIT:
+        return text[: REPORT_VALUE_LIMIT - 1] + "…"
+    return text
+
+
+def _report_seal(value: object) -> str:
+    """Shorten a sealing fingerprint to its first and last four characters."""
+    if not isinstance(value, str) or not value:
+        return "none"
+    text = value if len(value) <= 8 else f"{value[:4]}…{value[-4:]}"
+    return _report_text(text)
+
+
+def _report_applications(value: object) -> str:
+    """Render ``name sync/health`` for each application, sorted by name."""
+    if not isinstance(value, Mapping) or not value:
+        return "none"
+    parts = []
+    for name in sorted(value, key=str):
+        state = value[name]
+        sync = state.get("sync") if isinstance(state, Mapping) else None
+        health = state.get("health") if isinstance(state, Mapping) else None
+        parts.append(
+            f"{_report_text(name)} {_report_text(sync)}/{_report_text(health)}"
+        )
+    return ", ".join(parts)
+
+
+def _report_line(node: object, report: object) -> str:
+    """Render one node's done report from whitelisted fields only."""
+    if not isinstance(report, Mapping):
+        return f"- {_report_text(node)}: no report yet"
+    fields = [
+        f"result {_report_text(report.get('result'))}",
+        f"k3s {_report_text(report.get('k3sVersion'))}",
+        f"sealing {_report_seal(report.get('sealingFingerprint'))}",
+        f"applications {_report_applications(report.get('applications'))}",
+    ]
+    if report.get("failedCheck"):
+        fields.insert(1, f"failed check {_report_text(report.get('failedCheck'))}")
+    generation = _report_text(report.get("generation"))
+    return f"- {_report_text(node)} generation {generation}: " + ", ".join(fields)
+
+
+def _report_lines(reports: object) -> list[str]:
+    """Render the first-boot reports block; nothing when the file is absent."""
+    if reports is NO_REPORTS:
+        return []
+    if not isinstance(reports, Mapping):
+        return [f"{REPORTS_TITLE} unreadable"]
+    lines = [REPORTS_TITLE]
+    lines.extend(_report_line(node, reports[node]) for node in sorted(reports, key=str))
+    return lines
+
+
 def summarize(
     preview: object,
     results: object,
     header: Mapping[str, str],
     secret_values: Iterable[str] = (),
     wipe_plan: object = None,
+    done_reports: object = NO_REPORTS,
 ) -> str:
     """Return the redacted Markdown PR comment for one preview."""
     head = {key: escape_markdown(value) for key, value in header.items()}
@@ -977,6 +1041,9 @@ def summarize(
         lines.extend(["", UNAVAILABLE_WIPE_LINE])
     else:
         lines.extend(["", *_wipe_lines(wipe_plan)])
+    report_lines = _report_lines(done_reports)
+    if report_lines:
+        lines.extend(["", *report_lines])
     lines.extend(["", "Guards:", *_result_lines(results)])
     hidden = tuple(secret_values)
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
@@ -1154,6 +1221,7 @@ def _build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--preview", type=Path, required=True)
     summary.add_argument("--results", type=Path)
     summary.add_argument("--reinstall-plan", type=Path)
+    summary.add_argument("--done-reports", type=Path)
     summary.add_argument("--output", type=Path, required=True)
     for key in ("environment", "action", "stack", "head-sha", "backend"):
         summary.add_argument(f"--{key}", required=True)
@@ -1249,6 +1317,16 @@ def _run_digest(args: argparse.Namespace, _context: Context) -> int:
     return EXIT_OK
 
 
+def _read_done_reports(path: Path | None) -> object:
+    """Read the done reports; an unreadable file is reported, never fatal."""
+    if path is None:
+        return NO_REPORTS
+    try:
+        return guard.read_json(path)
+    except guard.GuardInputError:
+        return None
+
+
 def _run_summarize(args: argparse.Namespace, context: Context) -> int:
     """Write the redacted PR comment of a preview."""
     results = None if args.results is None else guard.read_json(args.results)
@@ -1263,7 +1341,12 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
         None if args.reinstall_plan is None else guard.read_json(args.reinstall_plan)
     )
     text = summarize(
-        guard.read_json(args.preview), results, header, context.hidden, wipe_plan
+        guard.read_json(args.preview),
+        results,
+        header,
+        context.hidden,
+        wipe_plan,
+        _read_done_reports(args.done_reports),
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(text, encoding="utf-8")
