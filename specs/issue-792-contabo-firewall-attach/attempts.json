@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "entries": {
+    "issue-792|do-sdlc-plan|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "closed"},
+    "issue-792|do-sdlc-implement|caller|contabo-clusters|<no-environment>": {"count": 1, "status": "closed"},
+    "issue-792|final-gate|caller|contabo-clusters|<no-environment>": {"count": 2, "status": "closed"}
+  }
+}

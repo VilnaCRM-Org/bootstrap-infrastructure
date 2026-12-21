@@ -281,6 +281,15 @@ jobs:
               sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \
                 > "${out}/reinstall-plan.json.sha256"
             fi
+            # The done reports are node-written. Upload only the allowlisted,
+            # validated projection of them, never the raw file.
+            if [ -f "${out}/reinstall/done-reports.json" ]; then
+              .venv/bin/python scripts/contabo_stack.py project-reports \
+                --input "${out}/reinstall/done-reports.json" \
+                --output "${out}/done-reports.json"
+              sha256sum "${out}/done-reports.json" | cut -d ' ' -f1 \
+                > "${out}/done-reports.json.sha256"
+            fi
           fi
           if [ "${status}" -ne 0 ]; then
             exit "${status}"
@@ -302,6 +311,8 @@ jobs:
             ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
             ${{ runner.temp }}/contabo/backup-inventory.json
             ${{ runner.temp }}/contabo/backup-inventory.json.sha256
+            ${{ runner.temp }}/contabo/done-reports.json
+            ${{ runner.temp }}/contabo/done-reports.json.sha256
           if-no-files-found: ignore
           retention-days: 7
 
@@ -377,6 +388,12 @@ jobs:
             # the inventory as missing instead of aborting the job.
             rm -f "${out}/backup-inventory.json"
           fi
+          # The projected done reports exist only next to the plan.
+          if [ -f "${out}/done-reports.json" ]; then
+            sha256sum -c <(printf '%s  %s\n' \
+              "$(cat "${out}/done-reports.json.sha256")" \
+              "${out}/done-reports.json")
+          fi
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse
         run: |
@@ -394,6 +411,9 @@ jobs:
           plan_args=()
           if [ -f "${out}/reinstall-plan.json" ]; then
             plan_args=(--reinstall-plan "${out}/reinstall-plan.json")
+          fi
+          if [ -f "${out}/done-reports.json" ]; then
+            plan_args+=(--done-reports "${out}/done-reports.json")
           fi
           .venv/bin/python scripts/contabo_stack.py summarize \
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
@@ -660,12 +680,22 @@ jobs:
             --preview "${out}/preview.redacted.json" --skip-product \
             --output "${out}/check.json"
           mkdir -p "${out}/summary"
+          # Show the allowlisted projection of the fetched node reports, the
+          # same block the preview comment has. It is produced here, not
+          # downloaded, so it needs no artifact or digest.
+          reports_args=()
+          if [ -f "${out}/reinstall/done-reports.json" ]; then
+            .venv/bin/python scripts/contabo_stack.py project-reports \
+              --input "${out}/reinstall/done-reports.json" \
+              --output "${out}/done-reports.json"
+            reports_args=(--done-reports "${out}/done-reports.json")
+          fi
           .venv/bin/python scripts/contabo_stack.py summarize \
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
             --output "${out}/summary/summary.md" \
             --environment "${TARGET_ENVIRONMENT}" --action up \
             --stack "${STACK}" --head-sha "${HEAD_SHA}" --backend "durable (R2)" \
-            --reinstall-plan "${out}/reinstall-plan.json"
+            --reinstall-plan "${out}/reinstall-plan.json" "${reports_args[@]}"
           pending="$(jq -r '(.pending | length) > 0' "${out}/reinstall-plan.json")"
           echo "reinstall_pending=${pending}" >> "${GITHUB_OUTPUT}"
       - name: Post the re-preview summary and digest before the apply-run approval

@@ -683,7 +683,7 @@ def check_stack_firewall(config: StackConfig) -> GuardResult:
             f"Pulumi.{config.stack}.yaml {ATTACH_KEY} must be a boolean, "
             f"not {config.firewall_attach!r}"
         )
-    return GuardResult("firewall", tuple(findings))
+    return GuardResult("firewall-config", tuple(findings))
 
 
 # ----------------------------------------------------------------------- product

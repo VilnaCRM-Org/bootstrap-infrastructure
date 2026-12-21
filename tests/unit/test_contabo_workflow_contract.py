@@ -680,6 +680,8 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
             f"{temp}/reinstall-plan.json.sha256",
             f"{temp}/backup-inventory.json",
             f"{temp}/backup-inventory.json.sha256",
+            f"{temp}/done-reports.json",
+            f"{temp}/done-reports.json.sha256",
         },
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/preview.redacted.json",
@@ -1230,6 +1232,29 @@ def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
         s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "analyse"
     )
     assert "--reinstall-plan" in analyse["run"]
+    assert 'if [ -f "${out}/done-reports.json" ]' in analyse["run"]
+    assert '--done-reports "${out}/done-reports.json"' in analyse["run"]
+    assert "${{" not in analyse["run"]
+    download = next(
+        s for s in _steps(PULUMI_JOBS, "preview-check") if s.get("id") == "download"
+    )
+    assert 'if [ -f "${out}/done-reports.json" ]' in download["run"]
+    assert '"$(cat "${out}/done-reports.json.sha256")"' in download["run"]
+    assert "${{" not in download["run"]
+    run = _secret_step("preview-run")["run"]
+    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
+    assert "cp " not in run[run.index("contabo_reinstall.py fetch") :].split("fi\n")[0]
+    copy = run.index("contabo_stack.py project-reports")
+    assert '--input "${out}/reinstall/done-reports.json"' in run
+    assert '--output "${out}/done-reports.json"' in run
+    assert 'sha256sum "${out}/done-reports.json"' in run
+    assert '> "${out}/done-reports.json.sha256"' in run
+    assert "${{" not in run[copy - 400 : copy + 400]
+    assert run.index("contabo_reinstall.py fetch") < copy
+    assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then') < copy
+    assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then\n') < run.index(
+        "contabo_reinstall.py fetch"
+    )
 
 
 def test_apply_report_includes_the_reinstall_result() -> None:
@@ -1331,7 +1356,8 @@ def test_pulumi_preview_check_verifies_and_renders_the_backup_inventory() -> Non
     assert download.index("sha256sum -c") < download.index(
         'rm -f "${out}/backup-inventory.json"'
     )
-    assert download.count("sha256sum -c") == 3
+    # preview, reinstall plan, backup inventory and done reports (issue 389).
+    assert download.count("sha256sum -c") == 4
     analyse = next(s for s in steps if s.get("id") == "analyse")
     assert "secrets." not in yaml.safe_dump(analyse)
     run = analyse["run"]
@@ -1349,3 +1375,19 @@ def test_pulumi_preview_check_verifies_and_renders_the_backup_inventory() -> Non
     assert 'cat "${out}/backup-inventory.md" >> "${out}/summary/summary.md"' in run
     assert run.rstrip().endswith('exit "${status}"')
     assert run.index('summary.md"') < run.index('exit "${status}"')
+
+
+def test_apply_plan_summary_shows_projected_reports() -> None:
+    """The re-preview comment gets the reports block from a local projection."""
+    run = next(
+        s
+        for s in _steps(PULUMI_JOBS, "apply-plan")
+        if s.get("name")
+        == "Render the re-preview summary and digest without credentials"
+    )["run"]
+    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
+    assert "contabo_stack.py project-reports" in run
+    assert '--output "${out}/done-reports.json"' in run
+    assert '--done-reports "${out}/done-reports.json"' in run
+    assert "${{" not in run
+    assert run.index("project-reports") < run.index("contabo_stack.py summarize")
