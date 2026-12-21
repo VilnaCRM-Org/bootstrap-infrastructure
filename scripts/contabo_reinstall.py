@@ -10,10 +10,11 @@ Subcommands:
   nodes and the standard image list into ``--output-dir`` for the preview job.
 * ``plan`` computes the deterministic, secret-free ``reinstall-plan.json`` from
   the committed stack file, the redacted preview, the ``discover`` summary, the
-  ledger and the label acknowledgement. Findings RI001 to RI018 refuse an ``up``
+  ledger and the label acknowledgement. Findings RI001 to RI017 refuse an ``up``
   while a node is pending.
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
-  approved plan, checks the bootstrap inputs, then wipes at most one node:
+  approved plan, checks the bootstrap inputs (RI018: the Cloudflare tunnel
+  tokens of a Zero Trust stack), then wipes at most one node:
   two-phase ledger, bootstrap object, presigned URLs, user data scan and one
   Contabo ``PUT /v1/compute/instances/<id>``.
 

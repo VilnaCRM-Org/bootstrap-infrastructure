@@ -53,3 +53,8 @@ the same briefs.
 | Round | fr-nfr-reviewer | code review (high) | Head |
 | --- | --- | --- | --- |
 | 1 | FAIL: F1 Zero Trust resources lacked `retainOnDelete` (guard would refuse `up`); F2 VNC runbook assumed a console login that does not exist; F3 probe risk (known); F4 empty log | not run (fr-nfr failed first) | 5dbe007 |
+| 2 | PASS (static; F1/F2 fixed, F3 probe risk stays an owner pre-enable check) | PASS (1444 touched-suite tests run by the reviewer) | e5e4f80 |
+
+Round 2 is the final gate. The next commit changes only this log and one
+docstring line (RI018 belongs to `apply`, as the reviewer noted); CI must be
+green on that head before the PR is marked ready.
