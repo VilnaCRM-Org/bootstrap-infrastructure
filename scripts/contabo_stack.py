@@ -1455,11 +1455,14 @@ def _run_check(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
 
 
+def _run_secret_values(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """Return every run credential value that is set, for scrubbing."""
+    return tuple(environ[name] for name in PREVIEW_SCRUB_ENV if environ.get(name))
+
+
 def _run_redact_preview(args: argparse.Namespace, context: Context) -> int:
     """Write the redacted preview; nothing of the preview reaches the log."""
-    hidden = tuple(
-        context.environ[name] for name in PREVIEW_SCRUB_ENV if context.environ.get(name)
-    )
+    hidden = _run_secret_values(context.environ)
     _write_json(args.output, redact_preview(guard.read_json(args.input), hidden))
     print(f"wrote the redacted preview to {args.output}")
     return EXIT_OK
@@ -1515,7 +1518,11 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
 
 def _run_project_reports(args: argparse.Namespace, context: Context) -> int:
     """Write the allowlisted, redacted projection of the node-written done reports."""
-    projection = project_reports(_read_done_reports(args.input), context.hidden)
+    # Scrub the same run credentials as the preview: Contabo, R2, the Pulumi
+    # passphrase and the Cloudflare token.
+    projection = project_reports(
+        _read_done_reports(args.input), _run_secret_values(context.environ)
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(projection, sort_keys=True, separators=(",", ":")) + "\n",

@@ -2182,6 +2182,18 @@ def test_main_project_reports_redacts_the_credential_values(tmp_path: Path) -> N
         "health": "invalid",
     }
     assert "Healthy" not in target.read_text("utf-8")
+    # Every run credential is scrubbed, not only the Contabo values.
+    for name in (
+        "AWS_SECRET_ACCESS_KEY",
+        "PULUMI_CONFIG_PASSPHRASE",
+        "CLOUDFLARE_API_TOKEN",
+    ):
+        argv = ["project-reports", "--input", str(source), "--output", str(target)]
+        assert stack.main(argv, environ={**FAKE_ENV, name: "Synced"}) == 0
+        assert json.loads(target.read_text("utf-8"))["n"]["applications"]["root"] == {
+            "sync": "invalid",
+            "health": "Healthy",
+        }
 
 
 def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:

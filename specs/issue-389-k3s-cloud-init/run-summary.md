@@ -128,7 +128,8 @@ renders `missing` rather than `invalid`.
 A security review of merged #799 found that `project_reports` checked the
 node-written fields only against their allowlist patterns. Unlike
 `_report_field` on the summary path, it did not check them against the run
-credentials. #814 passes `context.hidden` into the projection. A field that
+credentials. #814 passes every run credential (the `PREVIEW_SCRUB_ENV` set:
+Contabo, R2, Pulumi passphrase, Cloudflare token) into the projection. A field that
 equals or contains a credential becomes `invalid`, and a node name that does
 is dropped. The apply re-preview now projects inside its credentialed step,
 after the plaintext plan is shredded.

@@ -253,9 +253,13 @@ VNC console. Follow the recovery table below, then bump the generation.
   `done-reports.json.sha256`, which `preview-check` verifies like the
   reinstall plan; the raw node-written file is never uploaded. The
   projection runs in the credentialed step of both the preview and the apply
-  re-preview: as in the comment, a projected value that equals or contains a
-  run credential is `invalid`, and a node name that does is left out of the
-  projection, so that node does not appear in the comment. In the Guards list,
+  re-preview. A projected value that equals or contains a run credential (the
+  Contabo OAuth2 values, the R2 keys, the Pulumi passphrase or the Cloudflare
+  token, the same set the redacted preview scrubs) is `invalid`. A node name
+  that does is left out of the projection, so that node does not appear in the
+  first-boot reports block. The reinstall-plan block (pending nodes and
+  Verified nodes) comes from the reviewed stack config and ledger and does not
+  apply this rule. In the Guards list,
   `firewall` is the preview rule check and `firewall-config` the committed
   stack-file check.
 
