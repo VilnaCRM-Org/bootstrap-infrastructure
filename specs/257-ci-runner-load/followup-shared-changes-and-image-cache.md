@@ -120,18 +120,23 @@ image under the key that a later, clean head computes; the clean head then
 runs required checks inside that image. Fixes:
 - Pull requests never write: `dev_image` runs only on `push`, and the prime
   step saves only for a `push` to `refs/heads/main`.
-- On `pull_request`, restore first queries
+- On `pull_request`, after the download and before any `docker load`, the
+  load step queries
   `GET /repos/{repo}/actions/caches?key=<key>&ref=refs/pull/<n>/merge`
   (`actions: read` at workflow level in `pr-checks.yml` and `pr-heavy.yml`).
-  It restores only when the count is zero, queries again after loading, and
-  removes the image if an entry appeared or the API failed. Every failure path
-  builds the image as before.
+  It loads only when the count is zero; otherwise, or if the API fails, it
+  loads nothing and `make start` builds as before. An entry the restore could
+  have used is still listed then, so one call per cache hit is enough. The
+  first version of this fix (b54a9bb) called the API before and after the
+  restore in every job; the local code review found that up to about 36 calls
+  per push spend the shared 1,000-per-hour `GITHUB_TOKEN` budget that the
+  deploy workflows also use, so it was cut to one call per hit.
 - Mutation no longer restores at all. It is the one required Docker check
   that Local Battery's fresh `make build` does not repeat.
 - F2: the key now holds the runner UID and GID (image build arguments), and
   the prefix moved to `v2` so no `v1` entry is ever read.
 - Residual, accepted: a PR author with push access could add a workflow that
-  deletes its own PR-scope entry in the seconds between restore and the second
+  deletes its own PR-scope entry in the seconds between the download and the
   check. That needs `actions: write` from a same-repository PR (fork tokens
   are read-only), and Local Battery still rebuilds the image from scratch and
   runs every non-mutation suite, so a faked per-job result does not hide a

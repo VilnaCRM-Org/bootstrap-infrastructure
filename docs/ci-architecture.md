@@ -150,12 +150,13 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
   reviewed `main` code.
 - A pull request run reads its own PR cache scope before `main`'s, and code in
   an earlier commit of the same PR could save a tampered image there under the
-  key a later head computes. So on `pull_request` the restore first asks the
-  cache API (`actions: read`) whether the PR scope holds an entry for the key.
-  It restores only when the answer is zero, checks again after loading, and
-  removes the image when an entry appeared or the API could not be read. In
-  each of those cases `make start` builds the image, so the cache can only
-  skip a build and never decide what a check runs.
+  key a later head computes. So on `pull_request`, after the download and
+  before any `docker load`, the restore asks the cache API (`actions: read`)
+  whether the PR scope holds an entry for the key. It loads the image only when
+  the answer is zero; when an entry exists or the API cannot be read, it loads
+  nothing and `make start` builds the image. An entry the restore could have
+  used is still listed at that point, so one call per cache hit is enough, and
+  it keeps the shared `GITHUB_TOKEN` rate limit free for the deploy workflows.
 - A loaded image must carry the expected tag. If load or inspect fails, the
   step removes the partial image, emits a warning and continues, so the cache
   can save time but never fail a job. `dev_image` is not a required check and

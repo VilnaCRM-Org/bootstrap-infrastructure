@@ -188,31 +188,26 @@ def test_dev_image_save_runs_only_for_pushes_to_main() -> None:
 def test_dev_image_restore_refuses_a_pull_request_scoped_entry() -> None:
     """An earlier commit of a PR can save a tampered image in the PR scope.
 
-    Security review F1 (#257): restore runs only when the PR scope holds no
-    entry for the key, checks again after loading, and fails closed (builds)
-    when the cache API cannot be read.
+    Security review F1 (#257): after the download and before any load, the
+    restore asks the cache API whether the PR scope holds an entry for the key
+    and loads nothing when it does or when the API cannot be read. One call per
+    cache hit keeps the shared GITHUB_TOKEN budget for the deploy workflows.
     """
-    names = [s.get("name") for s in _load(ACTION)["runs"]["steps"]]
     steps = {s.get("name"): s for s in _load(ACTION)["runs"]["steps"]}
-    scope = steps["Check pull request cache scope"]
-    assert names.index("Check pull request cache scope") < names.index(
-        "Restore dev image cache"
-    )
-    assert scope["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "Check pull request cache scope" not in steps
+    load = steps["Load cached dev image"]
+    assert load["env"]["GH_TOKEN"] == "${{ github.token }}"
     query = (
         'gh api -X GET "repos/${REPO}/actions/caches" -f key="${KEY}" '
         '-f ref="refs/pull/${PR_NUMBER}/merge"'
     )
-    assert query in scope["run"]
-    assert '[ "${count}" = "0" ]' in scope["run"]
-    assert 'echo "trusted=false"' in scope["run"]
-    assert steps["Restore dev image cache"]["if"] == (
-        "${{ inputs.mode == 'restore' && steps.scope.outputs.trusted == 'true' }}"
-    )
-    load = steps["Load cached dev image"]["run"]
-    assert query in load
-    assert load.index(query) > load.index("docker load")
-    assert load.count("docker image rm -f") == 2
+    script = load["run"]
+    assert script.count("gh api") == 1
+    assert script.index(query) < script.index("docker load")
+    assert '[ "${count}" != "0" ]' in script
+    assert "trusted=false" in script
+    assert '[ "${trusted}" = "true" ] && zstd -dc' in script
+    assert steps["Restore dev image cache"]["if"] == "${{ inputs.mode == 'restore' }}"
     for name in ("pr-checks.yml", "pr-heavy.yml"):
         assert _load(WORKFLOWS / name)["permissions"] == {
             "contents": "read",
