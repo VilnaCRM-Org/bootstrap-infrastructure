@@ -35,6 +35,7 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
 | --- | --- | --- |
 | 692d82e | 50707511720 | etcd `error: bad response` (parser too strict); pg `pending (bucket absent)`; `r2-lifecycle-backups-etcd-rehearsal` `same` |
 | 187e976 | 50714223446 | listing works: `rehearsal/` holds 0 objects, `EtcdSnapshotMissing` fires; rehearsal-1 was reinstalled 00:20–00:50 UTC and its first scheduled snapshot is due 06:00 UTC |
+| 4e0753f | 50741080716 | AC4 proven: etcd `ok`, newest `rehearsal/etcd-snapshot-rehearsal-1-1797829200`, 74 min old; pg `pending (bucket absent)`; lifecycle `same` |
 | d1946f0 | 50719932561 | etcd `firing EtcdSnapshotMissing` (0 objects, snapshot not yet due); pg `pending (bucket absent)` via Cloudflare code 10006; `r2-lifecycle-backups-etcd-rehearsal` `same` |
 
 ## Final gate (after CI green)
@@ -44,6 +45,6 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
 | 1 | 4148550 (CI 52/52 green) | FAIL: F1 missing source evaluates green, F2 AC label in docs, F3 block dropped when evaluate fails; nits N1-N3 | FAIL: 2 important (missing source green; any 404 = absent), 4 nits (mentions/autolinks, null last_modified, sha-less inventory aborts preview-check, AC label) | all, in the next commit |
 | 2 | d1946f0 (CI 52/52 green) | PASS, 0 new findings | PASS, 0 findings | docs nit (new error rows) in the logging commit |
 
-AC4 (newest rehearsal snapshot shown) stays pending-live until the first
-scheduled snapshot at 06:00 UTC; a read-only `/pulumi test preview` after it is
-the check.
+AC4 (newest rehearsal snapshot shown) passed live on 4e0753f, run 50741080716,
+after the 06:00 UTC snapshot. This closes the S1.5 check that etcd snapshots
+reach R2.
