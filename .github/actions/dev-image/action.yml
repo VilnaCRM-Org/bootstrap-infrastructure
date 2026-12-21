@@ -27,7 +27,7 @@ runs:
       id: key
       shell: bash
       env:
-        FILES_HASH: ${{ hashFiles('Dockerfile', '.dockerignore', 'pyproject.toml', 'uv.lock', 'docker-compose.yml') }}
+        FILES_HASH: ${{ hashFiles('Dockerfile', '.dockerignore', 'pyproject.toml', 'uv.lock', 'docker-compose*.yml', '.env.empty', 'scripts/prepare_docker_context.py') }}
       run: |
         set -euo pipefail
         digest="$(sed -n 's/^ARG BASE_IMAGE=.*@sha256:\([0-9a-f]\{64\}\).*$/\1/p' Dockerfile | head -n 1)"
@@ -59,6 +59,7 @@ runs:
         IMAGE: ${{ steps.key.outputs.image }}
         ARCHIVE: ${{ steps.key.outputs.path }}
         EVENT_NAME: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         REPO: ${{ github.repository }}
         KEY: ${{ steps.key.outputs.key }}
@@ -70,7 +71,11 @@ runs:
       # API call per cache hit keeps the shared GITHUB_TOKEN budget for deploys.
       run: |
         trusted=true
-        if [ "${EVENT_NAME}" = "pull_request" ]; then
+        if [ "${EVENT_NAME}" = "pull_request" ] && [ "${BASE_REF}" != "main" ]; then
+          # A non-main base scope can hold entries from PR-branch code.
+          trusted=false
+          echo "::warning::Pull request base is not main; make start will build the image."
+        elif [ "${EVENT_NAME}" = "pull_request" ]; then
           if ! count="$(gh api -X GET "repos/${REPO}/actions/caches" -f key="${KEY}" -f ref="refs/pull/${PR_NUMBER}/merge" --jq '.total_count')" || [ "${count}" != "0" ]; then
             trusted=false
             echo "::warning::Pull request cache scope holds a dev image entry or could not be checked; make start will build the image."

@@ -51,7 +51,7 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
 `docker compose up -d` finds the image and skips the build.
 - Local parity: `make start` and the Makefile are unchanged. Locally the image
   comes from the developer's Docker cache, exactly as before.
-- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base image digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`
+- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base image digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose*.yml, .env.empty, scripts/prepare_docker_context.py)>`
   (v2 and UID/GID added by F8).
   - The base digest is read from the pinned `ARG BASE_IMAGE` line in the
     Dockerfile and also listed in the key on its own.
@@ -73,9 +73,14 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
   rebuild a loaded image from scratch (a loaded image gives BuildKit no layer
   cache), so building in `make start` and reusing the warm cache is faster.
 - Not used for Mutation (F8).
-- Accepted limits: after each ISO-week rollover, or when a PR changes a key
-  input, PR jobs build as before until a main push primes the new key. Main
-  pushes happen many times a day, so this window is short.
+- Accepted limits:
+  - After each ISO-week rollover, PR jobs build as before until the next main
+    push primes the new key. Main pushes happen many times a day, so this
+    window is short.
+  - A PR that changes a key input (a dependency bump, a Dockerfile or Compose
+    change) builds the image in every restoring job for its whole life,
+    because pull requests never prime. That is the pre-#257 cost, not a
+    regression.
 - Not used for the Bats job: `COMPOSE_TARGET=test` with `run --build`
   rebuilds regardless.
 
@@ -109,9 +114,18 @@ The total moved less than the setup saving because the test steps got longer
 on the newer base. a004670 sits on a main with about 700 more unit tests, and
 runner variance adds to that. Local Battery, which has no cache step, went
 from 430 s to 593 s in its test step, and Unit from 332 s to 559 s. The
-setup rows isolate what this change controls. At equal test load, the expected
-saving is about 12.7 runner-minutes and 9 jobs per non-draft push, and about
-8 jobs per draft push.
+setup rows isolate what this change controls. At equal test load, a004670
+saved about 12.7 runner-minutes and 9 jobs per non-draft push.
+
+These a004670 numbers used the first cache design, where the PR primed its own
+PR-scoped entry. F8 removed that write path. Since then:
+- The job saving is 10 per non-draft push and about 8 per draft push, because
+  the prime job no longer runs on pull requests.
+- The setup saving cannot be measured on this PR. Only a push to main writes a
+  `dev-image-v2-*` entry, so every restore on this PR's heads misses and
+  `make start` builds as before. The runner-minute saving is measured after
+  merge, on the first PR that restores main's entry, and recorded in
+  issue #257.
 
 F8. **Security review F1/F2 fix (cache poisoning within one PR).** The security
 review of 0fabcb1 found that GitHub lets a PR run read its own PR cache scope
@@ -135,9 +149,14 @@ runs required checks inside that image. Fixes:
   that Local Battery's fresh `make build` does not repeat.
 - F2: the key now holds the runner UID and GID (image build arguments), and
   the prefix moved to `v2` so no `v1` entry is ever read.
-- Residual, accepted: a PR author with push access could add a workflow that
-  deletes its own PR-scope entry in the seconds between the download and the
-  check. That needs `actions: write` from a same-repository PR (fork tokens
+- Security re-review of 77360bc (R2, R3, fixed): restore is used only for pull
+  requests into `main`, because another base branch's scope can hold entries
+  saved by PR-branch code (for example a `contabo-pulumi.yml` dispatch on that
+  branch). The key adds `docker-compose*.yml` (override files), `.env.empty`
+  (the Compose env file in CI) and `scripts/prepare_docker_context.py`.
+- Residual, accepted (security re-review R1, Low): a PR author with push access
+  could add a workflow that deletes its own PR-scope entry in the seconds
+  between the download and the check. That needs `actions: write` from a same-repository PR (fork tokens
   are read-only), and Local Battery still rebuilds the image from scratch and
   runs every non-mutation suite, so a faked per-job result does not hide a
   failure from the required battery.

@@ -154,7 +154,8 @@ def test_dev_image_key_covers_inputs_digest_and_week() -> None:
     text = ACTION.read_text(encoding="utf-8")
     for needle in (
         "hashFiles('Dockerfile', '.dockerignore', 'pyproject.toml', "
-        "'uv.lock', 'docker-compose.yml')",
+        "'uv.lock', 'docker-compose*.yml', '.env.empty', "
+        "'scripts/prepare_docker_context.py')",
         "ARG BASE_IMAGE=",
         "date -u +%G-W%V",
         "COMPOSE_TARGET:-dev",
@@ -206,6 +207,9 @@ def test_dev_image_restore_refuses_a_pull_request_scoped_entry() -> None:
     assert script.index(query) < script.index("docker load")
     assert '[ "${count}" != "0" ]' in script
     assert "trusted=false" in script
+    # Only a main base scope is trusted (security re-review R2).
+    assert '[ "${BASE_REF}" != "main" ]' in script
+    assert script.index('"${BASE_REF}" != "main"') < script.index("gh api")
     assert '[ "${trusted}" = "true" ] && zstd -dc' in script
     assert steps["Restore dev image cache"]["if"] == "${{ inputs.mode == 'restore' }}"
     for name in ("pr-checks.yml", "pr-heavy.yml"):

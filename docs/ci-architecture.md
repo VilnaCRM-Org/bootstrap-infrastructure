@@ -91,7 +91,9 @@ still remain bounded.
 
 ### Minimal Permissions
 
-Validation workflows use `contents: read`. Release and synchronization workflows
+Validation workflows use `contents: read`. `pr-checks.yml` and `pr-heavy.yml`
+also hold read-only `actions: read` so the dev image restore can list the pull
+request cache scope (see "Dev image cache"). Release and synchronization workflows
 ask for broader access only where automation actually needs to write tags,
 releases, or pull requests.
 
@@ -139,7 +141,7 @@ Docker check that Local Battery's fresh build does not repeat, so it always
 builds its own image. `make start` and
 the Makefile are unchanged, so local runs use the developer's Docker cache.
 
-- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose*.yml, .env.empty, scripts/prepare_docker_context.py)>`.
   The runner UID and GID are build arguments of the image, so they are in the key.
   The digest comes from the pinned `ARG BASE_IMAGE` line. The ISO week forces a
   weekly rebuild so unpinned apt packages pick up security updates. Matching is
@@ -157,6 +159,8 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
   nothing and `make start` builds the image. An entry the restore could have
   used is still listed at that point, so one call per cache hit is enough, and
   it keeps the shared `GITHUB_TOKEN` rate limit free for the deploy workflows.
+- Only pull requests into `main` use the cache. Any other base branch's scope
+  can hold entries saved by PR-branch code, so those runs build the image.
 - A loaded image must carry the expected tag. If load or inspect fails, the
   step removes the partial image, emits a warning and continues, so the cache
   can save time but never fail a job. `dev_image` is not a required check and
