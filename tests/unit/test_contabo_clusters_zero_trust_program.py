@@ -935,7 +935,8 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
     best-effort lint against accidental or careless reference changes, not a
     security boundary: deliberate Python indirection defeats it. The boundaries
     are the runtime exact-match guard, ``same``-step detection on the next
-    preview and CODEOWNERS review of program changes.
+    preview and the ``contabo-<env>`` environment approval after review of the
+    whole diff (CODEOWNERS is a merge gate only).
     """
     source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
     assert reference_site_problems(source) == []
