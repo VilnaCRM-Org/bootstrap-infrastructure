@@ -151,11 +151,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
+      # No cached image here: make ci-pr runs make build, which would rebuild
+      # a loaded image from scratch; building in make start warms the layer cache.
       - name: Start development environment
         run: make start
 

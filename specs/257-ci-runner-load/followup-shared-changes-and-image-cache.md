@@ -67,6 +67,14 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
 - A loaded image must carry the expected tag. If the load fails, the step
   removes the partial image and `make start` builds as today, so the cache can
   only save time and never fails a job.
+- Not used for Local Battery: `make ci-pr` runs `make build`, which would
+  rebuild a loaded image from scratch (a loaded image gives BuildKit no layer
+  cache), so building in `make start` and reusing the warm cache is faster.
+- Accepted limits: the prime job shares PR Checks' `cancel-in-progress`
+  group, so rapid pushes can cancel a miss-time prime. After each ISO-week
+  rollover, same-repository PRs prime their own 300 MB PR-scoped copy until a
+  main push refreshes the shared scope. Main pushes happen many times a day,
+  so this window is short; at worst a job builds as it did before.
 - Not used for the Bats job: `COMPOSE_TARGET=test` with `run --build`
   rebuilds regardless.
 

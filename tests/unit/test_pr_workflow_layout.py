@@ -94,7 +94,10 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
                 if s.get("uses", "").startswith("actions/checkout@")
             )
             restore = steps[index - 1]
-            if key == "bats_tests":
+            # Bats rebuilds the test target; Local Battery's make ci-pr runs
+            # make build and the library chart builds the charts image: both
+            # need the BuildKit cache that only a real make start build warms.
+            if key in ("bats_tests", "local_battery", "lint-and-test"):
                 assert restore.get("uses") != "./.github/actions/dev-image"
                 continue
             assert restore == {

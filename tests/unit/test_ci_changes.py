@@ -343,9 +343,18 @@ def test_fast_checks_still_run_on_every_draft_push():
     assert triggers["pull_request"] is None
     jobs = workflow["jobs"]
     assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
-    text = (WORKFLOWS[0].parent / CHECKS).read_text()
-    assert "pull_request.draft" not in text
-    assert "ready_for_review" not in text
+    deferred = {HEAVY, "k8s-edge-spike.yml"}
+    per_push = []
+    for path in WORKFLOWS:
+        loaded = yaml.safe_load(path.read_text())
+        on = loaded.get("on", loaded.get(True))
+        if isinstance(on, dict) and "pull_request" in on and path.name not in deferred:
+            per_push.append(path.name)
+    assert {CHECKS, "well-architected-evidence.yml", "codeql.yml"} <= set(per_push)
+    for name in per_push:
+        text = (WORKFLOWS[0].parent / name).read_text()
+        assert "pull_request.draft" not in text, name
+        assert "ready_for_review" not in text, name
     # The fast jobs must never move into the draft-aware heavy workflow.
     heavy_keys = set(_workflow(HEAVY)["jobs"])
     assert heavy_keys == {

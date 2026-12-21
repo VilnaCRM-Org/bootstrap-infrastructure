@@ -414,8 +414,9 @@ def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() ->
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
-    assert steps(job)[1] == RESTORE_STEP
-    assert runs[2:4] == ["make start", "make test-library-chart"]
+    # No cached image: the charts build reuses the BuildKit cache from make start.
+    assert RESTORE_STEP not in steps(job)
+    assert runs[1:3] == ["make start", "make test-library-chart"]
     upload = steps(job)[-1]
     assert upload["uses"].startswith("actions/upload-artifact@")
     assert upload["if"] == "always()"

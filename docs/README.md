@@ -271,7 +271,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - `make pulumi-preview` to review planned resources before applying.
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
 - GitHub Actions mirrors `make ci-pr` through the `Local Battery` job of `pr-heavy.yml`, while mutation remains isolated in the `Mutation` job of `pr-heavy.yml`.
-- `Security Scans` exposes its focused Make entrypoints as dedicated CI checks.
+- The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
 
 ## Kubernetes Platform
 

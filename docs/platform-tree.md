@@ -157,7 +157,7 @@ catalog) with the pinned helm and applies rules TN001-TN014 to the catalog, the
 render, the tenant AppProjects and the `tenancy` ApplicationSet.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one
-catalog file plus one command. The `static` job of `Platform CI` runs both
+catalog file plus one command. The `static` job (`Platform tree checks`) of `PR Checks` runs both
 targets.
 
 | Rule | Fails when |

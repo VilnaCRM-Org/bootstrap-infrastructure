@@ -277,7 +277,7 @@ Do this for each tool bump.
 
 `install-tools` installs the tools named by `--only` (default
 `helm,kubeconform`); add `helm-unittest` to get the plugin. The `ci` command
-installs only `helm` and `kubeconform`, so the Platform Versions workflow never
+installs only `helm` and `kubeconform`, so the `Validate pins and render diff` job (PR Checks) never
 downloads the plugin. `make test-library-chart` installs `helm`, `kubeconform`
 and `helm-unittest`.
 Every requested download is sha256-verified before anything is written, so a

@@ -130,8 +130,11 @@ job that needs gating joins the matching workflow and adds `needs: changes`.
 Jobs that run `make start` first run the `./.github/actions/dev-image` local
 action in `restore` mode, which loads a zstd `docker save` tarball from
 `actions/cache/restore` (pinned to a full SHA) so `docker compose up -d` finds
-the image and skips the build. `Run Bats Tests` is excluded because
-`COMPOSE_TARGET=test` with `run --build` rebuilds regardless. `make start` and
+the image and skips the build. Three jobs are excluded because they build
+images themselves, and a loaded image gives BuildKit no layer cache:
+`Run Bats Tests` (`COMPOSE_TARGET=test` with `run --build`), `Local Battery`
+(`make ci-pr` runs `make build`) and `Lint and test library chart` (builds the
+separate `charts` image). `make start` and
 the Makefile are unchanged, so local runs use the developer's Docker cache.
 
 - Key: `dev-image-v1-<os>-<arch>-<target>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.

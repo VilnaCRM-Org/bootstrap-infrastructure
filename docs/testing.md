@@ -274,13 +274,14 @@ GitHub check, including the prerequisite check, Docker build, and mutation
 suite.
 
 GitHub Actions now runs either `make ci-pr` or `make ci-pr-unprivileged`
-through the `Pulumi Local Test Battery` workflow, while `Pulumi Mutation Tests`
-keeps mutation analysis isolated as a separate check.
-The `Pulumi Policy Tests` workflow runs the policy-pack coverage suite, and the
-`Python Quality Checks` workflow runs Ruff, Ty, maintainability, architecture,
-dependency-hygiene, and coverage gates. `Pulumi PR Guardrails` runs preview,
+through the `Local Battery` job of the `PR Heavy Suites` workflow
+(`pr-heavy.yml`), while its `Mutation` job keeps mutation analysis isolated as
+a separate check. In the `PR Checks` workflow (`pr-checks.yml`), the `Policy`
+job runs the policy-pack coverage suite, and the Ruff, Ty, Maintainability,
+Architecture, Dependency Hygiene and Coverage jobs run the Python quality
+gates. `Pulumi PR Guardrails` runs preview,
 destructive diff, the `make test-cost-proxy` gate, and IAM validation. The
-`Security Scans` workflow runs
+security jobs of `PR Checks` run
 Gitleaks, Bandit, dependency audit/review, workflow linting, YAML linting, and
 Hadolint. `Nightly Quality` publishes Wily, Vulture,
 docstring-coverage, and SBOM artifacts.

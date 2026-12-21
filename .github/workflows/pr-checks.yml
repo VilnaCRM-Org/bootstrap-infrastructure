@@ -107,11 +107,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
+      # No cached image here: make test-library-chart builds the separate
+      # charts image, which reuses the BuildKit cache warmed by make start.
       - name: Start development environment
         run: make start
 
