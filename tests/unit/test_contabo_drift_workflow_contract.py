@@ -111,7 +111,11 @@ def test_drift_workflow_permissions_and_concurrency() -> None:
     """Nothing is granted at the top; the group never cancels a running check."""
     assert DRIFT["permissions"] == {}
     assert DRIFT["concurrency"]["cancel-in-progress"] is False
-    assert "github.workflow" in DRIFT["concurrency"]["group"]
+    assert DRIFT["concurrency"]["group"] == "contabo-drift"
+    for name, job in DRIFT_JOBS.items():
+        assert "concurrency" not in job, name
+    assert "concurrency" not in PULUMI_JOBS["idempotence"]
+    assert "contabo-apply" not in yaml.safe_dump(PULUMI_JOBS["idempotence"])
     for name, job in DRIFT_JOBS.items():
         assert isinstance(job.get("timeout-minutes", 1), int), name
         assert job.get("secrets") is None, name
@@ -328,22 +332,27 @@ def test_apply_plan_blocks_prod_on_a_test_drift_issue_before_any_secret() -> Non
     assert drift.TEST_DRIFT_LABEL == "contabo-drift-test"
 
 
-def test_idempotence_job_is_read_only_ungated_and_after_apply_run() -> None:
-    """FR-6: read token, no environment, only after a successful apply."""
+def test_idempotence_job_is_read_only_ungated_and_after_reinstall_run() -> None:
+    """FR-6: read token, no environment, after apply-run and the reinstall."""
     job = PULUMI_JOBS["idempotence"]
     assert "environment" not in job
     assert job["permissions"] == {"contents": "read"}
-    assert job["needs"] == ["verify", "apply-plan", "apply-run"]
+    assert job["needs"] == [
+        "dispatch-guard",
+        "verify",
+        "apply-plan",
+        "apply-run",
+        "reinstall-run",
+    ]
+    assert "always()" in job["if"]
+    assert "needs.dispatch-guard.result == 'success'" in job["if"]
     assert "needs.apply-run.result == 'success'" in job["if"]
+    assert "needs.reinstall-run.result == 'success'" in job["if"]
+    assert "needs.reinstall-run.result == 'skipped'" in job["if"]
     assert RERUN in job["if"]
-    assert "always()" not in job["if"]
     assert isinstance(job["timeout-minutes"], int)
     keys = list(PULUMI_JOBS)
-    assert (
-        keys.index("apply-run")
-        < keys.index("idempotence")
-        < keys.index("reinstall-run")
-    )
+    assert keys.index("reinstall-run") < keys.index("idempotence")
     step = _step(PULUMI_JOBS, "idempotence", IDEMPOTENCE_STEP)
     assert step["env"] == CREDENTIALED_ENV
     assert set(step) <= {"name", "id", "env", "run"}
@@ -391,3 +400,45 @@ def test_apply_report_includes_the_idempotence_result() -> None:
     step = _steps(PULUMI_JOBS, "apply-report")[0]
     assert step["env"]["IDEMPOTENCE_RESULT"] == "${{ needs.idempotence.result }}"
     assert "idempotence=${IDEMPOTENCE_RESULT}" in step["run"]
+
+
+def test_drift_leg_writes_a_failed_placeholder_before_anything_else() -> None:
+    """A leg that dies early reports failed; the upload must find a file."""
+    steps = _steps(DRIFT_JOBS, "drift")
+    placeholder = steps[0]
+    assert placeholder["name"] == "Write a failed placeholder report"
+    assert "secrets." not in yaml.safe_dump(placeholder)
+    run = placeholder["run"]
+    assert '"${RUNNER_TEMP}/contabo-drift/${TARGET_ENVIRONMENT}.report.json"' in run
+    assert 'status: "failed"' in run
+    assert "pulumi_status: null" in run
+    checkout = next(i for i, s in enumerate(steps) if "checkout" in s.get("uses", ""))
+    secret = next(i for i, s in enumerate(steps) if _uses_secrets(s))
+    assert 0 < checkout < secret
+    upload = steps[-1]
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert upload["with"]["name"].endswith("-${{ github.run_attempt }}")
+
+
+def test_report_downloads_only_the_current_attempts_artifact_and_calls_matrix() -> None:
+    """No stale attempt is read, and a failed scope job still raises issues."""
+    run = _step(
+        DRIFT_JOBS,
+        "report",
+        "Open, update or close one issue per environment and for a gap",
+    )["run"]
+    assert '--name "contabo-drift-report-${environment}-${GITHUB_RUN_ATTEMPT}"' in run
+    assert "--pattern" not in run
+    assert "sort -V" not in run
+    assert '"${helper[@]}" matrix' in run
+    assert "needs.scope.outputs.matrix" not in DRIFT_TEXT.split("report:", 1)[1]
+    assert "contabo-drift-pending" in run
+    assert "Contabo state differs from main: stack ${environment}" in run
+    scope = "\n".join(s.get("run", "") for s in _steps(DRIFT_JOBS, "scope"))
+    assert 'matrix="$(.venv/bin/python scripts/contabo_drift.py matrix)"' in scope
+    assert DRIFT_JOBS["report"]["needs"] == [
+        "dispatch-guard",
+        "scope",
+        "gap",
+        "drift",
+    ]

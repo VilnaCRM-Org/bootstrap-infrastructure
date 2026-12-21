@@ -102,6 +102,8 @@ def test_clean_preview_is_clean(
         "status": "clean",
         "changes": [],
         "pulumi_status": 0,
+        "diagnostics_count": 0,
+        "diagnostics_urns": [],
     }
     assert "test is clean" in capsys.readouterr().out
 
@@ -136,6 +138,9 @@ def test_seeded_drift_is_named_without_any_value(
     assert code == drift.EXIT_FINDINGS
     assert report["status"] == "drift"
     by_urn = {change["urn"]: change for change in report["changes"]}
+    assert by_urn[firewall_urn]["kind"] == "pending"
+    assert by_urn[update["urn"]]["kind"] == "pending"
+    assert by_urn[refreshed["urn"]]["kind"] == "drift"
     assert by_urn[firewall_urn]["properties"] == ["rules"]
     assert by_urn[firewall_urn]["type"] == FIREWALL_TYPE
     assert by_urn[update["urn"]]["properties"] == ["displayName", "sshKeys"]
@@ -156,6 +161,7 @@ def test_refresh_reports_a_resource_that_vanishes_or_appears() -> None:
         "urn": "urn:x",
         "type": "t:a:b",
         "op": "refresh",
+        "kind": "drift",
         "properties": [],
     }
     assert drift.step_change(appeared) is not None
@@ -184,12 +190,97 @@ def test_pulumi_error_without_changes_is_failed(tmp_path: Path) -> None:
 
 
 def test_changes_win_over_a_pulumi_status(tmp_path: Path) -> None:
-    """--expect-no-changes exits non-zero on drift; the changes are the cause."""
-    _code, report = _analyse(
+    """--expect-no-changes exits non-zero on changes; the changes are the cause."""
+    code, report = _analyse(
         tmp_path, _preview(_step("main-1", "update", diffs=["region"])), status=2
     )
-    assert report["status"] == "drift"
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "pending"
     assert report["pulumi_status"] == 2
+
+
+def test_a_plan_step_after_a_refresh_change_of_the_same_urn_is_drift(
+    tmp_path: Path,
+) -> None:
+    """A URN whose refresh changed state is drift in every one of its steps."""
+    refreshed = _step("main-1", "refresh")
+    refreshed["oldState"] = {"outputs": {"status": "running"}}
+    refreshed["newState"] = {"outputs": {"status": "stopped"}}
+    update = _step("main-1", "update", diffs=["displayName"])
+    other = _step("main-2", "update", diffs=["displayName"])
+    _code, report = _analyse(tmp_path, _preview(refreshed, update, other))
+    assert report["status"] == "drift"
+    kinds = {(c["urn"], c["op"]): c["kind"] for c in report["changes"]}
+    assert kinds[(update["urn"], "update")] == "drift"
+    assert kinds[(update["urn"], "refresh")] == "drift"
+    assert kinds[(other["urn"], "update")] == "pending"
+
+
+def test_a_plan_only_difference_is_pending(tmp_path: Path) -> None:
+    """A plan step with no refresh change is pending and keeps the run red."""
+    code, report = _analyse(
+        tmp_path, _preview(_step("a", "update", diffs=["region"])), status=0
+    )
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
+
+
+def test_refresh_of_ignored_instance_properties_is_not_drift(tmp_path: Path) -> None:
+    """A reinstall property changed on an Instance by the refresh is clean."""
+    for name in drift.guard.IGNORED_PROPERTIES:
+        step = _step("main-1", "refresh")
+        step["oldState"] = {"type": INSTANCE_TYPE, "inputs": {name: "a"}}
+        step["newState"] = {
+            "type": INSTANCE_TYPE,
+            "inputs": {name: "b"},
+            "outputs": {name: "b"},
+        }
+        code, report = _analyse(tmp_path, _preview(step))
+        assert (code, report["status"]) == (drift.EXIT_OK, "clean"), name
+    other = _step("fw", "refresh")
+    other["oldState"] = {"type": FIREWALL_TYPE, "inputs": {"imageId": "a"}}
+    other["newState"] = {"type": FIREWALL_TYPE, "inputs": {"imageId": "b"}}
+    assert _analyse(tmp_path, _preview(other))[1]["status"] == "drift"
+    mixed = _step("main-1", "refresh")
+    mixed["oldState"] = {
+        "type": INSTANCE_TYPE,
+        "outputs": {"imageId": "a", "status": "x"},
+    }
+    mixed["newState"] = {
+        "type": INSTANCE_TYPE,
+        "outputs": {"imageId": "b", "status": "y"},
+    }
+    report = _analyse(tmp_path, _preview(mixed))[1]
+    assert report["changes"][0]["properties"] == ["status"]
+
+
+def test_diagnostics_are_logged_scrubbed_and_never_stored(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A diagnostics-only document is failed; messages reach only the log."""
+    monkeypatch.setenv("CNTB_OAUTH2_PASS", SECRET_VALUE)
+    diagnostics = [
+        {"severity": "error", "message": "boom @team | " + "x" * 700, "urn": "urn:a"},
+        {"severity": "error", "message": f"leaked {SECRET_VALUE}"},
+        {"severity": "warning", "message": "only a warning"},
+        "not a mapping",
+    ]
+    diagnostics += [{"severity": "error", "message": f"extra {n}"} for n in range(25)]
+    code, report = _analyse(tmp_path, {"diagnostics": diagnostics})
+    out = capsys.readouterr().out
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "failed"
+    assert report["diagnostics_count"] == 27
+    assert report["diagnostics_urns"] == ["urn:a"]
+    text = json.dumps(report)
+    assert "boom" not in text
+    assert SECRET_VALUE not in out
+    assert "only a warning" not in out
+    lines = [line for line in out.splitlines() if line.startswith("  ! ")]
+    assert len(lines) == drift.MAX_DIAGNOSTICS
+    assert "&#64;team" in lines[0]
+    assert len(lines[0]) <= len("  ! ") + drift.MAX_DIAGNOSTIC_CHARS
 
 
 @pytest.mark.parametrize("document", [None, "not-json", [], {"steps": "x"}])
@@ -282,9 +373,9 @@ def test_issue_body_escapes_every_value(tmp_path: Path) -> None:
     assert "a&#124;b" in body
     assert "<b>" not in body
     assert "\nnext" not in body
-    assert "| Resource | Type | Operation | Changed properties |" in body
+    assert "| Resource | Type | Operation | Kind | Changed properties |" in body
     row = next(line for line in body.splitlines() if "maintainer" in line)
-    assert row.count("|") == 5
+    assert row.count("|") == 6
     assert RUN_URL in body
     assert "Property names only" in body
 
@@ -296,6 +387,11 @@ def test_issue_body_failed_and_clean_texts(tmp_path: Path) -> None:
     assert "| Resource |" not in failed
     _code, clean, _err = _body(tmp_path, _report("clean"), "--run-url", RUN_URL)
     assert "No drift." in clean
+    placeholder = {**_report("failed"), "reason": "ended @early"}
+    _code, text, _err = _body(tmp_path, placeholder, "--run-url", RUN_URL)
+    assert "Reason: ended &#64;early" in text
+    _code, pending, _err = _body(tmp_path, _report("pending"), "--run-url", RUN_URL)
+    assert "does not block a prod up" in pending
 
 
 def test_issue_body_truncates_a_long_table(tmp_path: Path) -> None:
@@ -458,6 +554,27 @@ def test_an_old_previous_run_is_a_gap_and_the_limit_is_configurable(
     code, finding, _err = _gap(tmp_path, runs, extra=("--max-gap-hours", "72"))
     assert code == drift.EXIT_OK
     assert finding["max_gap_hours"] == 72
+
+
+def test_gap_age_is_measured_from_the_current_runs_created_at(tmp_path: Path) -> None:
+    """A late start of this run is not a gap; the wall clock is the fallback."""
+    runs = [
+        _run(98, "2026-12-20T01:43:00Z"),
+        _run(99, "2026-12-21T02:30:00Z", None),
+    ]
+    # 49 hours old against the wall clock NOW would be fine, but is measured
+    # from the current run: 24.8 hours.
+    code, finding, _err = _gap(tmp_path, runs, extra=("--max-gap-hours", "25"))
+    assert (code, finding["gap"]) == (drift.EXIT_OK, False)
+    code, finding, _err = _gap(tmp_path, runs, extra=("--max-gap-hours", "24"))
+    assert code == drift.EXIT_FINDINGS
+    assert "24.8 hours old" in finding["reasons"][0]
+    # Not in the response: --now is the reference (24.3 hours here).
+    code, finding, _err = _gap(
+        tmp_path, [_run(98, "2026-12-20T01:43:00Z")], extra=("--max-gap-hours", "24")
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert "24.3 hours old" in finding["reasons"][0]
 
 
 def test_a_run_can_be_both_cancelled_and_old(tmp_path: Path) -> None:

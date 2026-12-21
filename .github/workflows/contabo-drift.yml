@@ -11,8 +11,10 @@ name: Contabo Drift
 # Trust and privilege split (docs/contabo-provider.md, "Drift and
 # idempotence"):
 #
-# * Every job checks out the default branch only; the schedule never runs
-#   pull-request code.
+# * Every job checks out the default branch. Only the schedule is guaranteed
+#   to run default-branch code: a manual dispatch runs the workflow file of
+#   the chosen ref. The secrets are repository-level already, so that adds no
+#   exposure.
 # * The only credentialed job is `drift`: `contents: read`, no GitHub
 #   Environment, the same preview-only secrets as `preview-run` (the read
 #   Cloudflare token, never the admin token). It never runs `up`, a writing
@@ -32,8 +34,10 @@ on:
     - cron: '43 1 * * *'
   workflow_dispatch:
 
+# One fixed group: a dispatch never overlaps the schedule, so the issues are
+# not duplicated.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  group: contabo-drift
   cancel-in-progress: false
 
 permissions: {}
@@ -48,7 +52,7 @@ env:
   PULUMI_SHA256: 4297489a17a71981d212c0e47db2b3f59e67fbaf0fddf52226def8b71538d519
   UV_VERSION: 0.9.21
   PULUMI_SKIP_UPDATE_CHECK: 'true'
-  MAX_GAP_HOURS: '26'
+  MAX_GAP_HOURS: '30'
 
 jobs:
   dispatch-guard:
@@ -88,7 +92,8 @@ jobs:
         id: matrix
         run: |
           set -euo pipefail
-          echo "matrix=$(.venv/bin/python scripts/contabo_drift.py matrix)" >> "${GITHUB_OUTPUT}"
+          matrix="$(.venv/bin/python scripts/contabo_drift.py matrix)"
+          echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
 
   gap:
     name: Check the previous scheduled run (no credentials)
@@ -163,6 +168,18 @@ jobs:
       TARGET_ENVIRONMENT: ${{ matrix.environment }}
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
+      # First, before anything can fail: a failed placeholder report, so an
+      # early death of this leg is reported as failed, never as missing or
+      # stale. `contabo_drift.py analyse` overwrites it.
+      - name: Write a failed placeholder report
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/contabo-drift"
+          jq -n --arg environment "${TARGET_ENVIRONMENT}" --arg stack "${STACK}" \
+            '{environment: $environment, stack: $stack, status: "failed",
+              changes: [], pulumi_status: null, diagnostics_count: 0,
+              reason: "the drift leg ended before the analysis"}' \
+            > "${RUNNER_TEMP}/contabo-drift/${TARGET_ENVIRONMENT}.report.json"
       - name: Check out the default branch
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -240,7 +257,7 @@ jobs:
         with:
           name: contabo-drift-report-${{ matrix.environment }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/contabo-drift/${{ matrix.environment }}.report.json
-          if-no-files-found: ignore
+          if-no-files-found: error
           retention-days: 14
 
   report:
@@ -274,7 +291,6 @@ jobs:
       - name: Open, update or close one issue per environment and for a gap
         env:
           GH_TOKEN: ${{ github.token }}
-          MATRIX: ${{ needs.scope.outputs.matrix }}
           SCOPE_RESULT: ${{ needs.scope.result }}
           DRIFT_RESULT: ${{ needs.drift.result }}
           GAP_RESULT: ${{ needs.gap.result }}
@@ -319,32 +335,31 @@ jobs:
 
           ensure_label contabo-drift "Contabo drift check findings"
           ensure_label contabo-drift-gap "Contabo drift check did not run as scheduled"
+          ensure_label contabo-drift-pending "Contabo state differs from the default branch"
           bad=0
-          if [ -z "${MATRIX}" ] || [ "${SCOPE_RESULT}" != "success" ]; then
-            echo "::error::the scope job produced no matrix (${SCOPE_RESULT})"
-            exit 1
-          fi
-          environments="$(jq -r '.include[].environment' <<< "${MATRIX}")"
+          # The scope map comes from the helper here, not from the scope job,
+          # so a failed scope job still raises an issue for every environment.
+          matrix="$("${helper[@]}" matrix)"
+          environments="$(jq -r '.include[].environment' <<< "${matrix}")"
           while IFS= read -r environment <&3; do
             if ! [[ "${environment}" =~ ^[a-z][a-z0-9-]*$ ]]; then
               echo "::error::the scope map holds an unexpected environment name"
               exit 1
             fi
-            title="Contabo drift: stack ${environment}"
-            label="contabo-drift-${environment}"
-            ensure_label "${label}" "Contabo drift check findings for ${environment}"
+            drift_title="Contabo drift: stack ${environment}"
+            drift_label="contabo-drift-${environment}"
+            pending_title="Contabo state differs from main: stack ${environment}"
+            pending_label="contabo-drift-pending"
+            ensure_label "${drift_label}" "Contabo drift check findings for ${environment}"
             dir="${work}/${environment}"
             mkdir -p "${dir}"
-            report=""
-            if gh run download "${GITHUB_RUN_ID}" --repo "${repo}" \
-              --pattern "contabo-drift-report-${environment}-*" --dir "${dir}"; then
-              report="$(find "${dir}" -type f -name "${environment}.report.json" \
-                | sort -V | tail -n 1)"
-            fi
-            if [ -z "${report}" ]; then
-              # No report: the leg was skipped, cancelled or died before the
-              # analysis. An unreadable preview yields a failed report.
-              report="${dir}/missing.report.json"
+            report="${dir}/${environment}.report.json"
+            # Only this attempt's artifact counts; a stale one never does.
+            if ! gh run download "${GITHUB_RUN_ID}" --repo "${repo}" \
+              --name "contabo-drift-report-${environment}-${GITHUB_RUN_ATTEMPT}" \
+              --dir "${dir}" || [ ! -f "${report}" ]; then
+              # No report: the leg was skipped, cancelled or never uploaded.
+              # An unreadable preview yields a failed report.
               "${helper[@]}" analyse --preview "${dir}/absent.json" \
                 --environment "${environment}" --pulumi-status 1 \
                 --output "${report}" || true
@@ -352,14 +367,25 @@ jobs:
             state="$(jq -r '.status' "${report}")"
             case "${state}" in
               clean)
-                close_issue "${label}" "${title}" "Clean drift check; closing"
+                close_issue "${drift_label}" "${drift_title}" "Clean drift check; closing"
+                close_issue "${pending_label}" "${pending_title}" "Clean drift check; closing"
+                ;;
+              pending)
+                "${helper[@]}" issue-body --report "${report}" \
+                  --run-url "${run_url}" > "${dir}/body.md" \
+                  || printf 'The state of stack %s differs from main; see %s\n' \
+                    "${environment}" "${run_url}" > "${dir}/body.md"
+                raise_issue "${pending_title}" "${dir}/body.md" "${pending_label}"
+                close_issue "${drift_label}" "${drift_title}" "Now only pending; closing"
+                bad=1
                 ;;
               drift | failed)
                 "${helper[@]}" issue-body --report "${report}" \
                   --run-url "${run_url}" > "${dir}/body.md" \
                   || printf 'The drift check of stack %s did not pass; see %s\n' \
                     "${environment}" "${run_url}" > "${dir}/body.md"
-                raise_issue "${title}" "${dir}/body.md" "${label}"
+                raise_issue "${drift_title}" "${dir}/body.md" "${drift_label}"
+                close_issue "${pending_label}" "${pending_title}" "Now drift or failed; closing"
                 bad=1
                 ;;
               *)
@@ -387,7 +413,7 @@ jobs:
             close_issue contabo-drift-gap "${gap_title}" "No schedule gap; closing"
           fi
 
-          if [ "${DRIFT_RESULT}" != "success" ]; then
+          if [ "${SCOPE_RESULT}" != "success" ] || [ "${DRIFT_RESULT}" != "success" ]; then
             bad=1
           fi
           exit "${bad}"

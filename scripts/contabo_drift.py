@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
@@ -37,9 +38,15 @@ EXIT_REFUSED = stack.EXIT_REFUSED
 DESCRIPTION = "Drift and idempotence helpers for the Contabo cluster stacks."
 
 STATUS_CLEAN = "clean"
+STATUS_PENDING = "pending"
 STATUS_DRIFT = "drift"
 STATUS_FAILED = "failed"
-STATUSES = (STATUS_CLEAN, STATUS_DRIFT, STATUS_FAILED)
+STATUSES = (STATUS_CLEAN, STATUS_PENDING, STATUS_DRIFT, STATUS_FAILED)
+# A change is drift when a refresh step changed the URN's state (out-of-band);
+# it is pending when only a plan step differs: the checked-out code and the
+# state disagree, for example an applied but unmerged PR.
+KIND_DRIFT = "drift"
+KIND_PENDING = "pending"
 
 OP_SAME = "same"
 OP_REFRESH = "refresh"
@@ -55,6 +62,9 @@ GAP_CONCLUSIONS = frozenset({"cancelled", "skipped", "startup_failure", "stale"}
 DEFAULT_MAX_GAP_HOURS = 26.0
 SECONDS_PER_HOUR = 3600
 MAX_TABLE_ROWS = 200
+MAX_DIAGNOSTICS = 20
+MAX_DIAGNOSTIC_CHARS = 500
+SEVERITY_ERROR = "error"
 
 _ABSENT = object()
 
@@ -96,11 +106,18 @@ def refresh_properties(step: Mapping[str, Any]) -> list[str]:
     """
     old = step.get("oldState")
     new = step.get("newState")
+    ignored: set[str] = set()
+    if guard.is_contabo_type(guard.step_state(step).get("type"), "Instance"):
+        # Reinstall properties are never read back reliably and are ignored
+        # by the program (ignore_changes), so a refresh change is noise.
+        ignored = set(guard.IGNORED_PROPERTIES)
     names: set[str] = set()
     for section in ("inputs", "outputs"):
         before = _section(old, section)
         after = _section(new, section)
         for key in before.keys() | after.keys():
+            if key in ignored:
+                continue
             if before.get(key, _ABSENT) != after.get(key, _ABSENT):
                 names.add(str(key))
     return sorted(names)
@@ -129,6 +146,7 @@ def step_change(step: Mapping[str, Any]) -> dict[str, Any] | None:
         "urn": guard.step_urn(step),
         "type": str(guard.step_state(step).get("type") or UNKNOWN_TYPE),
         "op": op,
+        "kind": KIND_DRIFT if op == OP_REFRESH else KIND_PENDING,
         "properties": properties,
     }
 
@@ -140,7 +158,34 @@ def collect_changes(document: object) -> list[dict[str, Any]]:
         for change in (step_change(step) for step in guard.preview_steps(document))
         if change is not None
     ]
+    drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
+    for change in changes:
+        if change["urn"] in drifted:
+            change["kind"] = KIND_DRIFT
     return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
+
+
+def _diagnostics(document: object) -> list[Mapping[str, Any]]:
+    """Return the error-severity diagnostics of a preview document, if any."""
+    if not isinstance(document, Mapping):
+        return []
+    items = cast("Mapping[str, Any]", document).get("diagnostics")
+    if not isinstance(items, list):
+        return []
+    return [
+        cast("Mapping[str, Any]", item)
+        for item in items
+        if isinstance(item, Mapping) and item.get("severity") == SEVERITY_ERROR
+    ]
+
+
+def _status(changes: Sequence[Mapping[str, Any]], healthy: bool) -> str:
+    """Return the report status; failed beats drift beats pending beats clean."""
+    if not changes and not healthy:
+        return STATUS_FAILED
+    if any(change["kind"] == KIND_DRIFT for change in changes):
+        return STATUS_DRIFT
+    return STATUS_PENDING if changes else STATUS_CLEAN
 
 
 def build_report(
@@ -150,23 +195,27 @@ def build_report(
 ) -> dict[str, Any]:
     """Build the report; ``document`` is None when the preview was unreadable.
 
+    Status precedence is failed, then drift, then pending, then clean.
     ``failed`` means the check could not prove the stack matches its code:
-    the preview is unreadable, or Pulumi exited non-zero with no change that
-    explains it.
+    the preview has no steps, or Pulumi exited non-zero with no change that
+    explains it. The report keeps only the count and URNs of error
+    diagnostics, never their messages.
     """
-    changes = [] if document is None else collect_changes(document)
-    if changes:
-        status = STATUS_DRIFT
-    elif document is None or pulumi_status != 0:
-        status = STATUS_FAILED
-    else:
-        status = STATUS_CLEAN
+    try:
+        changes = [] if document is None else collect_changes(document)
+        readable = document is not None
+    except ValueError:
+        changes, readable = [], False
+    errors = _diagnostics(document)
+    status = _status(changes, readable and pulumi_status == 0)
     return {
         "environment": environment,
         "stack": stack.ENVIRONMENT_STACKS[environment],
         "status": status,
         "changes": changes,
         "pulumi_status": pulumi_status,
+        "diagnostics_count": len(errors),
+        "diagnostics_urns": sorted({str(e["urn"]) for e in errors if e.get("urn")}),
     }
 
 
@@ -184,24 +233,34 @@ def _change_line(change: Mapping[str, Any]) -> str:
     return (
         f"  - {stack.escape_markdown(change['urn'])} "
         f"({stack.escape_markdown(change['type'])}) "
+        f"{stack.escape_markdown(change['kind'])} "
         f"{stack.escape_markdown(change['op'])}" + (f": {names}" if names else "")
     )
 
 
+def _diagnostic_line(diagnostic: Mapping[str, Any]) -> str:
+    """Return one scrubbed, escaped, truncated log line of an error diagnostic."""
+    hidden = stack.credential_values(os.environ)
+    message = stack.redact_text(str(diagnostic.get("message", "")), hidden)
+    return "  ! " + stack.escape_markdown(message)[:MAX_DIAGNOSTIC_CHARS]
+
+
 def _run_analyse(args: argparse.Namespace) -> int:
     """Write the report of one preview and name every change in the log."""
-    document: object | None
+    document: object | None = None
     try:
         document = guard.read_json(args.preview)
         guard.preview_steps(document)
     except ValueError as error:
         print(f"contabo drift: the preview is not readable: {error}")
-        document = None
+    # An unreadable document may still carry the Pulumi failure diagnostics.
     report = build_report(args.environment, document, args.pulumi_status)
     _write_json(args.output, report)
     print(f"contabo drift: {args.environment} is {report['status']}")
     for change in report["changes"]:
         print(_change_line(change))
+    for diagnostic in _diagnostics(document)[:MAX_DIAGNOSTICS]:
+        print(_diagnostic_line(diagnostic))
     return EXIT_OK if report["status"] == STATUS_CLEAN else EXIT_FINDINGS
 
 
@@ -231,6 +290,7 @@ def _change_row(value: object) -> str:
         stack.escape_markdown(change.get("urn", "")),
         stack.escape_markdown(change.get("type", "")),
         stack.escape_markdown(change.get("op", "")),
+        stack.escape_markdown(change.get("kind", "")),
         names or "-",
     ]
     return "| " + " | ".join(cells) + " |"
@@ -241,6 +301,42 @@ def _check_run_url(run_url: str) -> str:
     if not run_url.startswith("https://"):
         raise DriftError("the run URL must start with https://")
     return stack.escape_markdown(run_url)
+
+
+def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
+    """Return the explanatory lines of a status."""
+    if status == STATUS_FAILED:
+        lines = [
+            "The check could not prove the stack matches its code: the preview "
+            "was missing or unreadable, or Pulumi failed with no change to "
+            "explain it. See the run log.",
+            "",
+        ]
+        if report.get("reason"):
+            lines += [f"Reason: {stack.escape_markdown(report['reason'])}", ""]
+        return lines
+    if status == STATUS_PENDING:
+        return [
+            "The state matches the infrastructure, but the checked-out code "
+            "differs from the state: an applied but unmerged pull request, or "
+            "a merged change not yet applied. This does not block a prod up.",
+            "",
+        ]
+    return ["No drift."] if status == STATUS_CLEAN else []
+
+
+def _changes_table(changes: Sequence[object]) -> list[str]:
+    """Render the change table, capped, with a note that values are omitted."""
+    if not changes:
+        return []
+    lines = [
+        "| Resource | Type | Operation | Kind | Changed properties |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    lines += [_change_row(change) for change in changes[:MAX_TABLE_ROWS]]
+    if len(changes) > MAX_TABLE_ROWS:
+        lines += ["", f"{len(changes) - MAX_TABLE_ROWS} more changes not shown."]
+    return [*lines, "", "Property names only; values are never printed."]
 
 
 def drift_body(report: Mapping[str, Any], run_url: str) -> str:
@@ -259,25 +355,9 @@ def drift_body(report: Mapping[str, Any], run_url: str) -> str:
         f"Run: {_check_run_url(run_url)}",
         f"Pulumi exit status: {stack.escape_markdown(report.get('pulumi_status'))}",
         "",
+        *_status_notes(report, status),
+        *_changes_table(changes),
     ]
-    if status == STATUS_FAILED:
-        lines += [
-            "The check could not prove the stack matches its code: the preview "
-            "was missing or unreadable, or Pulumi failed with no change to "
-            "explain it. See the run log.",
-            "",
-        ]
-    if status == STATUS_CLEAN:
-        lines.append("No drift.")
-    if changes:
-        lines += [
-            "| Resource | Type | Operation | Changed properties |",
-            "| --- | --- | --- | --- |",
-        ]
-        lines += [_change_row(change) for change in changes[:MAX_TABLE_ROWS]]
-        if len(changes) > MAX_TABLE_ROWS:
-            lines += ["", f"{len(changes) - MAX_TABLE_ROWS} more changes not shown."]
-        lines += ["", "Property names only; values are never printed."]
     return "\n".join(lines) + "\n"
 
 
@@ -341,13 +421,18 @@ def find_gap(
 ) -> dict[str, Any]:
     """Return the gap finding for the latest scheduled run before this one.
 
-    The first scheduled run ever (no earlier one) is not a gap.
+    The age is measured from the current run's own ``created_at`` when the
+    response lists it (a late start of this run is not the previous run's
+    fault), otherwise from ``now``. The first scheduled run ever (no earlier
+    one) is not a gap.
     """
-    earlier = [
-        (parse_timestamp(run.get("created_at"), "a run created_at"), run)
-        for run in _workflow_runs(document)
-        if str(run.get("id")) != current_run_id
-    ]
+    earlier = []
+    for run in _workflow_runs(document):
+        created_at = parse_timestamp(run.get("created_at"), "a run created_at")
+        if str(run.get("id")) == current_run_id:
+            now = created_at
+        else:
+            earlier.append((created_at, run))
     finding: dict[str, Any] = {
         "gap": False,
         "reasons": [],

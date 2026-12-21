@@ -12,14 +12,21 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
 - AC A1 (FR-1): `matrix` equals `contabo_stack.ENVIRONMENT_STACKS`.
 - AC A2 (FR-2, FR-4, FR-6): `analyse` reports every non-`same` step and every
   `refresh` step whose old and new inputs or outputs differ, as URN, type,
-  operation and sorted property names; a reordered firewall rule list is named;
-  no value is copied.
+  operation, kind and sorted property names; a reordered firewall rule list is
+  named; no value is copied. Refresh changes of the Instance reinstall
+  properties are ignored.
+- AC A2b (FR-4): kind `drift` (a refresh changed the URN's state) versus
+  `pending` (plan-only difference); status precedence failed, drift, pending,
+  clean; failed, drift and pending exit 1.
 - AC A3 (FR-3): a missing or malformed preview, or a non-zero Pulumi status
   with no change, gives status `failed`.
 - AC A4 (NFR-3): `issue-body` escapes every value (`|`, `@`, `<`, backticks).
 - AC A5 (FR-7): `gap` is no gap for the first scheduled run, a gap for a
   previous run older than the limit or ended cancelled, skipped,
-  startup_failure or stale; malformed timestamps exit 2.
+  startup_failure or stale, measured from the current run's `created_at` (else
+  `--now`); malformed timestamps exit 2.
+- AC A7 (FR-3): error diagnostics are printed scrubbed, escaped and truncated;
+  the report keeps only their count and URNs.
 - AC A6 (FR-5): `prod-block` exits 1 and names open issues labelled
   `contabo-drift-test`; malformed input exits 2.
 
@@ -31,8 +38,14 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
   reinstall.
 - AC B2 (FR-3): unset `vars.R2_ACCOUNT_ID`, login or stack-select failure and
   a missing report fail loudly and open or update the issue.
-- AC B3 (FR-4): one issue per environment (`contabo-drift`,
-  `contabo-drift-<environment>`), commented on repeat, closed by a clean run.
+- AC B3 (FR-4): drift or failed keeps one issue per environment
+  (`contabo-drift`, `contabo-drift-<environment>`); pending keeps a separate
+  issue (`contabo-drift-pending`); each run closes the issue that no longer
+  applies; a clean run closes both.
+- AC B6 (FR-3): a failed placeholder report is written first; the report job
+  downloads only the current attempt's artifact and builds its environment list
+  from `matrix`, so a failed scope job or leg still raises issues; one fixed
+  concurrency group.
 - AC B4 (FR-7): `gap` job and `contabo-drift-gap` issue.
 - AC B5 (NFR-1, NFR-2): `drift` has `contents: read`, no environment, the read
   Cloudflare token; `report` has `issues: write` and no secret; default-branch
@@ -41,11 +54,13 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
 ## Story C: prod block (`contabo-pulumi.yml`, `apply-plan`)
 
 - AC C1 (FR-5): a prod `up` is refused before any credentialed step while an
-  open `contabo-drift-test` issue exists; `test` is unaffected.
+  open `contabo-drift-test` issue exists; `test` is unaffected, and a pending
+  difference never blocks the promotion of the same PR.
 
 ## Story D: idempotence gate (`contabo-pulumi.yml`, `idempotence`)
 
-- AC D1 (FR-6): after `apply-run` succeeds, a second refreshing preview of the
+- AC D1 (FR-6): after `apply-run` succeeds and `reinstall-run` finished or was
+  skipped (no contabo-apply group), a second refreshing preview of the
   same commit with `--expect-no-changes` fails the job on any change and names
   each resource; read token, `contents: read`, no environment.
 - AC D2: `apply-report` adds the idempotence result to its comment.
