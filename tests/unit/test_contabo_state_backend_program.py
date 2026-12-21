@@ -43,10 +43,14 @@ DNS_GROUP = "DNS Write"
 SETTINGS_GROUP = "Zone Settings Write"
 WAF_GROUP = "Zone WAF Write"
 ZONE_GROUPS = (DNS_GROUP, SETTINGS_GROUP, WAF_GROUP)
+# Issue 751, edge drift read: the read-only groups of the edge tokens.
+EDGE_ACCOUNT_GROUPS = ("Cloudflare Tunnel Read", "Access: Apps and Policies Read")
+EDGE_ZONE_GROUPS = ("Zone Read", "DNS Read", "Zone Settings Read", "Zone WAF Read")
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 STATE_TOKEN = "pulumi-state-r2"
 CLUSTERS_TOKENS = {"contabo-clusters-test-admin", "contabo-clusters-prod-admin"}
+EDGE_TOKENS = {"contabo-clusters-test-edge-read", "contabo-clusters-prod-edge-read"}
 ZONES = {"test": "zone-test-id", "prod": "zone-prod-id"}
 # Name, scopes of the groups matched by name and scope (issue 751).
 SCOPED = (
@@ -55,9 +59,12 @@ SCOPED = (
     (DNS_GROUP, [ZONE_SCOPE]),
     (SETTINGS_GROUP, [ZONE_SCOPE]),
     (WAF_GROUP, [ZONE_SCOPE]),
+    *((name, [ACCOUNT_SCOPE]) for name in EDGE_ACCOUNT_GROUPS),
+    *((name, [ZONE_SCOPE]) for name in EDGE_ZONE_GROUPS),
 )
 EXPECTED_TOKENS = {
     *CLUSTERS_TOKENS,
+    *EDGE_TOKENS,
     STATE_TOKEN,
     "contabo-clusters-r2-read",
     "contabo-clusters-r2-admin",
@@ -229,6 +236,10 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
     github.ActionsOrganizationSecret = _resource_class(recorder, "OrgSecret")  # type: ignore[attr-defined]
     github.ActionsEnvironmentSecret = _resource_class(recorder, "EnvSecret")  # type: ignore[attr-defined]
     github.ActionsOrganizationVariable = _resource_class(recorder, "OrgVariable")  # type: ignore[attr-defined]
+    github.RepositoryEnvironment = _resource_class(recorder, "Environment")  # type: ignore[attr-defined]
+    github.RepositoryEnvironmentDeploymentPolicy = _resource_class(  # type: ignore[attr-defined]
+        recorder, "BranchPolicy"
+    )
 
     random = types.ModuleType("pulumi_random")
     random.RandomPassword = _resource_class(  # type: ignore[attr-defined]
@@ -379,10 +390,10 @@ def test_exports_are_unchanged_and_leak_no_new_value(
         assert f"{name}-id" not in text
 
 
-def test_program_declares_exactly_the_seven_protected_tokens(
+def test_program_declares_exactly_the_nine_protected_tokens(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """C1/FR-9: the account token set is exactly the seven expected names."""
+    """C1/FR-9: the account token set is exactly the nine expected names."""
     recorder = _run_program(monkeypatch)
     names = [n for k, n, _kw in recorder.resources if k == "AccountToken"]
     assert sorted(names) == sorted(EXPECTED_TOKENS)
@@ -396,7 +407,9 @@ def test_program_declares_exactly_the_seven_protected_tokens(
             assert token["opts"] == {"protect": True}
         assert token["account_id"] == ACCOUNT
         assert token["opts"]["protect"] is True
-        assert len(token["policies"]) == (2 if name in CLUSTERS_TOKENS else 1)
+        assert len(token["policies"]) == (
+            2 if name in CLUSTERS_TOKENS | EDGE_TOKENS else 1
+        )
 
 
 def test_account_tokens_are_scoped_by_group_and_resource(
@@ -486,14 +499,28 @@ def test_environment_secrets_table_and_values(
         ("contabo-test", "K3S_ETCD_S3_SECRET_ACCESS_KEY"): digest_of(
             "k3s-etcd-rehearsal"
         ),
+        (
+            "contabo-test-drift",
+            "CLOUDFLARE_EDGE_READ_TOKEN",
+        ): "fake-value-contabo-clusters-test-edge-read",
+        (
+            "contabo-prod-drift",
+            "CLOUDFLARE_EDGE_READ_TOKEN",
+        ): "fake-value-contabo-clusters-prod-edge-read",
     }
     assert all(v.secret for v in secrets.values())
     names = [n for k, n, _kw in recorder.resources if k == "EnvSecret"]
-    assert len(names) == len(set(names)) == 8
+    assert len(names) == len(set(names)) == 10
     assert "env-secret-contabo-prod-k3s-etcd-s3-access-key-id" in names
+    assert "env-secret-contabo-test-drift-cloudflare-edge-read-token" in names
     for kw in recorder.of_kind("EnvSecret"):
         assert kw["repository"] == "bootstrap-infrastructure"
-        assert kw["opts"] == {"protect": True}
+        if kw["environment"].endswith("-drift"):
+            assert kw["opts"]["protect"] is True
+            # The environment and its branch policy exist before the secret.
+            assert len(kw["opts"]["depends_on"]) == 2
+        else:
+            assert kw["opts"] == {"protect": True}
         assert "plaintext_value" not in kw
     (org,) = [
         kw
@@ -559,6 +586,120 @@ def test_read_token_carries_no_zone_group(monkeypatch: pytest.MonkeyPatch) -> No
     assert not ids & {f"scoped-{name}" for name in ZONE_GROUPS}
 
 
+def test_edge_read_tokens_hold_only_read_groups_on_their_account_and_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: Tunnel and Access Read on the account; zone reads on one zone."""
+    recorder = _run_program(monkeypatch)
+    account_key = f"com.cloudflare.api.account.{ACCOUNT}"
+    for key, zone in ZONES.items():
+        token = _token(recorder, f"contabo-clusters-{key}-edge-read")
+        assert token["name"] == f"contabo-clusters-{key}-edge-read"
+        assert token["opts"] == {"protect": True}
+        account_policy, zone_policy = token["policies"]
+        assert account_policy == {
+            "effect": "allow",
+            "permission_groups": [
+                {"id": f"scoped-{name}"} for name in sorted(EDGE_ACCOUNT_GROUPS)
+            ],
+            "resources": _resources(account_key),
+        }
+        assert zone_policy == {
+            "effect": "allow",
+            "permission_groups": [
+                {"id": f"scoped-{name}"} for name in sorted(EDGE_ZONE_GROUPS)
+            ],
+            "resources": _resources(f"com.cloudflare.api.account.zone.{zone}"),
+        }
+
+
+def test_edge_read_tokens_hold_no_write_and_no_r2_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: never Tunnel Write (it reads connector tokens), never R2."""
+    recorder = _run_program(monkeypatch)
+    write_ids = {f"scoped-{name}" for name in (TUNNEL_GROUP, ACCESS_GROUP)}
+    write_ids |= {f"scoped-{name}" for name in ZONE_GROUPS}
+    r2_ids = {"id-0", "id-1", "id-2", "id-3"}
+    allowed = {f"scoped-{n}" for n in (*EDGE_ACCOUNT_GROUPS, *EDGE_ZONE_GROUPS)}
+    for name in EDGE_TOKENS:
+        ids = {
+            group["id"]
+            for policy in _token(recorder, name)["policies"]
+            for group in policy["permission_groups"]
+        }
+        assert ids == allowed
+        assert not ids & (write_ids | r2_ids)
+        assert all(group.endswith(" Read") for group in EDGE_ACCOUNT_GROUPS)
+    for name in EXPECTED_TOKENS - EDGE_TOKENS:
+        ids = {
+            group["id"]
+            for policy in _token(recorder, name)["policies"]
+            for group in policy["permission_groups"]
+        }
+        assert not ids & allowed, name
+
+
+def test_drift_environments_admit_only_the_default_branch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: no reviewer, no admin bypass, one `main` branch policy each."""
+    recorder = _run_program(monkeypatch)
+    environments = recorder.of_kind("Environment")
+    assert sorted(kw["environment"] for kw in environments) == [
+        "contabo-prod-drift",
+        "contabo-test-drift",
+    ]
+    for kw in environments:
+        assert kw["repository"] == "bootstrap-infrastructure"
+        assert kw["can_admins_bypass"] is False
+        assert kw["deployment_branch_policy"] == {
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        }
+        assert "reviewers" not in kw
+        assert "wait_timer" not in kw
+        assert kw["opts"] == {"protect": True}
+    policies = recorder.of_kind("BranchPolicy")
+    assert sorted(kw["environment"] for kw in policies) == [
+        "contabo-prod-drift",
+        "contabo-test-drift",
+    ]
+    for kw in policies:
+        assert kw["repository"] == "bootstrap-infrastructure"
+        assert kw["branch_pattern"] == "main"
+        assert "tag_pattern" not in kw
+        assert kw["opts"]["protect"] is True
+        assert len(kw["opts"]["depends_on"]) == 1
+    names = [n for k, n, _kw in recorder.resources if k == "BranchPolicy"]
+    assert sorted(names) == [
+        "env-contabo-prod-drift-branch-main",
+        "env-contabo-test-drift-branch-main",
+    ]
+
+
+def test_edge_read_secret_lives_only_in_the_drift_environments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 751: the edge token is never an org secret or a contabo-<env> secret."""
+    recorder = _run_program(monkeypatch)
+    holders = sorted(
+        kw["environment"]
+        for kw in recorder.of_kind("EnvSecret")
+        if kw["secret_name"] == "CLOUDFLARE_EDGE_READ_TOKEN"
+    )
+    assert holders == ["contabo-prod-drift", "contabo-test-drift"]
+    assert "CLOUDFLARE_EDGE_READ_TOKEN" not in {
+        kw["secret_name"] for kw in recorder.of_kind("OrgSecret")
+    }
+    drift_secrets = [
+        kw
+        for kw in recorder.of_kind("EnvSecret")
+        if kw["environment"].endswith("-drift")
+    ]
+    assert {kw["secret_name"] for kw in drift_secrets} == {"CLOUDFLARE_EDGE_READ_TOKEN"}
+
+
 def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -569,9 +710,16 @@ def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
     )
     assert len(_token(recorder, "contabo-clusters-test-admin")["policies"]) == 1
     assert len(_token(recorder, "contabo-clusters-prod-admin")["policies"]) == 2
-    (warning,) = recorder.warnings
-    assert "zoneIds.test" in warning
-    assert "without its zone policy" in warning
+    assert len(_token(recorder, "contabo-clusters-test-edge-read")["policies"]) == 1
+    assert len(_token(recorder, "contabo-clusters-prod-edge-read")["policies"]) == 2
+    admin, edge = recorder.warnings
+    for warning, token in (
+        (admin, "contabo-clusters-test-admin"),
+        (edge, "contabo-clusters-test-edge-read"),
+    ):
+        assert "zoneIds.test" in warning
+        assert token in warning
+        assert "without its zone policy" in warning
 
 
 @pytest.mark.parametrize(
@@ -580,6 +728,8 @@ def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
         (TUNNEL_GROUP, [ZONE_SCOPE]),
         (ACCESS_GROUP, []),
         (DNS_GROUP, [ACCOUNT_SCOPE]),
+        ("Access: Apps and Policies Read", [ZONE_SCOPE]),
+        ("DNS Read", [ACCOUNT_SCOPE]),
     ],
 )
 def test_scoped_group_with_the_wrong_scope_is_refused(
@@ -606,7 +756,7 @@ def test_scoped_group_with_the_same_name_in_another_scope_is_ignored(
     recorder = _run_program(
         monkeypatch, scoped_groups=(*SCOPED, (DNS_GROUP, [ACCOUNT_SCOPE]))
     )
-    assert len(recorder.of_kind("AccountToken")) == 7
+    assert len(recorder.of_kind("AccountToken")) == 9
 
 
 def test_state_bucket_lifecycle_rules(monkeypatch: pytest.MonkeyPatch) -> None:

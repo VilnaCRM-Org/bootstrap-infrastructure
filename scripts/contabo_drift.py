@@ -12,7 +12,11 @@ Subcommands (exit 0 clean, 1 findings, 2 refused input):
 * ``analyse`` turns ``pulumi preview --refresh --json`` output into a report.
   A URN is drift when its refresh step's ``oldState`` differs from the
   ``oldState`` of its next step (inputs and outputs) or a ``create`` follows
-  the refresh; any other non-``same`` step is pending.
+  the refresh; any other non-``same`` step is pending. ``--preview`` and
+  ``--pulumi-status`` repeat in pairs: the nightly analyses its R2 pass and
+  its Cloudflare edge pass as one report.
+* ``refresh-excludes`` prints the edge URN patterns the R2 pass excludes, and
+  ``edge-targets`` prints the same patterns, which the edge pass targets.
 * ``issue-body`` renders a report (or a gap finding) as escaped Markdown.
 * ``gap`` checks the previous scheduled run of the nightly workflow.
 * ``prod-block`` refuses a prod ``up`` while a test-drift issue is open.
@@ -86,18 +90,35 @@ DEFAULT_MAX_GAP_HOURS = 26.0
 SECONDS_PER_HOUR = 3600
 MAX_TABLE_ROWS = 200
 MAX_DIAGNOSTICS = 20
-# The nightly drift preview holds only the R2 read token
-# (CLOUDFLARE_R2_READ_TOKEN), which by design never gains a Zone, DNS, Tunnel or
-# Access permission (docs/r2-buckets.md). A refresh of these Cloudflare types
-# would fail with that token, so the nightly leaves them out of the refresh and
-# of the plan (`pulumi preview --exclude`) and does not watch them. The
+# The Cloudflare edge types: Zero Trust (tunnels, tunnel configs, Access
+# policies and applications), DNS records, rulesets and zone settings. The R2
+# read token (CLOUDFLARE_R2_READ_TOKEN) by design never gains a Zone, DNS,
+# Tunnel or Access permission (docs/r2-buckets.md), so the nightly runs two
+# passes: the R2 pass excludes these types (`pulumi preview --exclude`), and
+# the edge pass targets only them (`--target`) with the read-only edge token
+# (CLOUDFLARE_EDGE_READ_TOKEN of the `contabo-<env>-drift` environment). The
 # post-apply idempotence preview has no refresh and must not use this list.
-REFRESH_EXCLUDED_URNS = (
+EDGE_URNS = (
     "**cloudflare:index/zeroTrust**",
     "**cloudflare:index/dnsRecord:DnsRecord::**",
     "**cloudflare:index/ruleset:Ruleset::**",
     "**cloudflare:index/zoneSetting:ZoneSetting::**",
 )
+REFRESH_EXCLUDED_URNS = EDGE_URNS
+# Connection-state outputs of a tunnel that Cloudflare changes on its own
+# whenever a connector (re)connects or stops; comparing them would report
+# drift after every reconnect. Connector health is not configuration drift.
+# A deleted tunnel still shows (``deletedAt``, or a create after the refresh).
+TUNNEL_TYPE = "cloudflare:index/zeroTrustTunnelCloudflared:ZeroTrustTunnelCloudflared"
+VOLATILE_PROPERTIES: dict[str, frozenset[str]] = {
+    TUNNEL_TYPE: frozenset(
+        {"connections", "connsActiveAt", "connsInactiveAt", "status"}
+    ),
+}
+# The edge token reaches the edge pass as CLOUDFLARE_API_TOKEN; this name holds
+# it in the analysis step only, so its value is scrubbed from the log too.
+EDGE_READ_ENV = "CLOUDFLARE_EDGE_READ_TOKEN"
+SCRUB_ENV = (*stack.PREVIEW_SCRUB_ENV, EDGE_READ_ENV)
 MAX_DIAGNOSTIC_CHARS = 500
 SEVERITY_ERROR = "error"
 
@@ -139,11 +160,14 @@ def state_diff(old: object, new: object, type_token: object) -> list[str]:
     Only the ``inputs`` and ``outputs`` sections are compared (timestamps and
     source positions differ between runs). The reinstall properties of a
     contabo Instance are skipped: the program ignores them and a reinstall
-    changes them, so a difference is not drift.
+    changes them, so a difference is not drift. So are the connection-state
+    properties of a Cloudflare tunnel (``VOLATILE_PROPERTIES``).
     """
     ignored: set[str] = set()
     if guard.is_contabo_type(type_token, "Instance"):
         ignored = set(guard.IGNORED_PROPERTIES)
+    if isinstance(type_token, str):
+        ignored |= VOLATILE_PROPERTIES.get(type_token, frozenset())
     names: set[str] = set()
     for section in ("inputs", "outputs"):
         before = _section(old, section)
@@ -214,6 +238,15 @@ def step_change(
     }
 
 
+def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mark every change of a drifted URN as drift; return them sorted."""
+    drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
+    for change in changes:
+        if change["urn"] in drifted:
+            change["kind"] = KIND_DRIFT
+    return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
+
+
 def collect_changes(document: object) -> list[dict[str, Any]]:
     """Return the sorted change records of a ``pulumi preview --json`` document."""
     steps = guard.preview_steps(document)
@@ -228,11 +261,7 @@ def collect_changes(document: object) -> list[dict[str, Any]]:
         )
         if change is not None
     ]
-    drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
-    for change in changes:
-        if change["urn"] in drifted:
-            change["kind"] = KIND_DRIFT
-    return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
+    return _mark_drifted(changes)
 
 
 def _diagnostics(document: object) -> list[Mapping[str, Any]]:
@@ -258,19 +287,10 @@ def _status(changes: Sequence[Mapping[str, Any]], failed: bool) -> str:
     return STATUS_PENDING if changes else STATUS_CLEAN
 
 
-def build_report(
-    environment: str,
-    document: object | None,
-    pulumi_status: int,
-) -> dict[str, Any]:
-    """Build the report; ``document`` is None when the preview was unreadable.
-
-    Status precedence is failed, then drift, then pending, then clean.
-    ``failed`` means the check could not prove the stack matches its code:
-    the preview has no steps, or Pulumi exited non-zero with no change that
-    explains it. The report keeps only the count and URNs of error
-    diagnostics, never their messages.
-    """
+def _part_findings(
+    document: object | None, pulumi_status: int
+) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]], bool]:
+    """Return the changes, error diagnostics and failed flag of one preview."""
     try:
         changes = [] if document is None else collect_changes(document)
         readable = document is not None
@@ -281,13 +301,38 @@ def build_report(
     # error diagnostic, or a bad exit that no change explains. The changes
     # found stay in the report.
     failed = not readable or bool(errors) or (not changes and pulumi_status != 0)
-    status = _status(changes, failed)
+    return changes, errors, failed
+
+
+def build_report(
+    environment: str,
+    parts: Sequence[tuple[object | None, int]],
+) -> dict[str, Any]:
+    """Build one report from (preview document, Pulumi exit status) pairs.
+
+    A document is None when its preview was unreadable. Status precedence is
+    failed, then drift, then pending, then clean, over all the parts:
+    ``failed`` means the check could not prove the stack matches its code,
+    that is a part has no steps, carries an error diagnostic, or exited
+    non-zero with no change that explains it. ``pulumi_status`` is the first
+    non-zero exit status, else 0. The report keeps only the count and URNs of
+    error diagnostics, never their messages.
+    """
+    changes: list[dict[str, Any]] = []
+    errors: list[Mapping[str, Any]] = []
+    failed = False
+    for document, pulumi_status in parts:
+        part_changes, part_errors, part_failed = _part_findings(document, pulumi_status)
+        changes += part_changes
+        errors += part_errors
+        failed = failed or part_failed
+    changes = _mark_drifted(changes)
     return {
         "environment": environment,
         "stack": stack.ENVIRONMENT_STACKS[environment],
-        "status": status,
+        "status": _status(changes, failed),
         "changes": changes,
-        "pulumi_status": pulumi_status,
+        "pulumi_status": next((code for _doc, code in parts if code != 0), 0),
         "diagnostics_count": len(errors),
         "diagnostics_urns": sorted({str(e["urn"]) for e in errors if e.get("urn")}),
     }
@@ -314,28 +359,40 @@ def _change_line(change: Mapping[str, Any]) -> str:
 
 def _diagnostic_line(diagnostic: Mapping[str, Any]) -> str:
     """Return one scrubbed, escaped, truncated log line of an error diagnostic."""
-    hidden = tuple(
-        os.environ[name] for name in stack.PREVIEW_SCRUB_ENV if os.environ.get(name)
-    )
+    hidden = tuple(os.environ[name] for name in SCRUB_ENV if os.environ.get(name))
     message = stack.redact_text(str(diagnostic.get("message", "")), hidden)
     return "  ! " + stack.escape_markdown(message)[:MAX_DIAGNOSTIC_CHARS]
 
 
-def _run_analyse(args: argparse.Namespace) -> int:
-    """Write the report of one preview and name every change in the log."""
+def _read_preview(path: Path) -> object | None:
+    """Return a preview document; log one that is not readable.
+
+    An unreadable mapping is still returned, because it may carry the Pulumi
+    failure diagnostics; any other unreadable input becomes None.
+    """
     document: object | None = None
     try:
-        document = guard.read_json(args.preview)
+        document = guard.read_json(path)
         guard.preview_steps(document)
     except ValueError as error:
-        print(f"contabo drift: the preview is not readable: {error}")
-    # An unreadable document may still carry the Pulumi failure diagnostics.
-    report = build_report(args.environment, document, args.pulumi_status)
+        print(f"contabo drift: the preview {path.name} is not readable: {error}")
+        return document if isinstance(document, Mapping) else None
+    return document
+
+
+def _run_analyse(args: argparse.Namespace) -> int:
+    """Write the report of one or more previews and name every change in the log."""
+    statuses = args.pulumi_status or [0] * len(args.preview)
+    if len(statuses) != len(args.preview):
+        raise DriftError("give one --pulumi-status per --preview")
+    documents = [_read_preview(path) for path in args.preview]
+    report = build_report(args.environment, list(zip(documents, statuses)))
     _write_json(args.output, report)
     print(f"contabo drift: {args.environment} is {report['status']}")
     for change in report["changes"]:
         print(_change_line(change))
-    for diagnostic in _diagnostics(document)[:MAX_DIAGNOSTICS]:
+    diagnostics = [item for document in documents for item in _diagnostics(document)]
+    for diagnostic in diagnostics[:MAX_DIAGNOSTICS]:
         print(_diagnostic_line(diagnostic))
     return EXIT_OK if report["status"] == STATUS_CLEAN else EXIT_FINDINGS
 
@@ -611,8 +668,14 @@ def _run_matrix(_args: argparse.Namespace) -> int:
 
 
 def _run_refresh_excludes(_args: argparse.Namespace) -> int:
-    """Print one ``--exclude`` URN pattern per line for the nightly drift preview."""
+    """Print one ``--exclude`` URN pattern per line for the nightly R2 pass."""
     print("\n".join(REFRESH_EXCLUDED_URNS))
+    return EXIT_OK
+
+
+def _run_edge_targets(_args: argparse.Namespace) -> int:
+    """Print one ``--target`` URN pattern per line for the nightly edge pass."""
+    print("\n".join(EDGE_URNS))
     return EXIT_OK
 
 
@@ -633,14 +696,17 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("matrix", help="print the nightly job matrix")
     commands.add_parser(
-        "refresh-excludes", help="print the URN patterns the previews exclude"
+        "refresh-excludes", help="print the URN patterns the R2 pass excludes"
     )
-    analyse = commands.add_parser("analyse", help="report drift in a preview")
-    analyse.add_argument("--preview", type=Path, required=True)
+    commands.add_parser(
+        "edge-targets", help="print the URN patterns the edge pass targets"
+    )
+    analyse = commands.add_parser("analyse", help="report drift in previews")
+    analyse.add_argument("--preview", type=Path, action="append", required=True)
     analyse.add_argument(
         "--environment", choices=sorted(stack.ENVIRONMENT_STACKS), required=True
     )
-    analyse.add_argument("--pulumi-status", type=int, default=0)
+    analyse.add_argument("--pulumi-status", type=int, action="append")
     analyse.add_argument("--output", type=Path, required=True)
     body = commands.add_parser("issue-body", help="render a report as Markdown")
     body.add_argument("--report", type=Path, required=True)
@@ -661,6 +727,7 @@ def _build_parser() -> argparse.ArgumentParser:
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "matrix": _run_matrix,
     "refresh-excludes": _run_refresh_excludes,
+    "edge-targets": _run_edge_targets,
     "analyse": _run_analyse,
     "issue-body": _run_issue_body,
     "gap": _run_gap,
