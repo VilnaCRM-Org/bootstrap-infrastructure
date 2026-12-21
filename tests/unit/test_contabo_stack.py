@@ -1982,6 +1982,32 @@ def test_summarize_renders_nothing_without_the_reports() -> None:
     assert "First-boot reports" not in stack.summarize(GOOD_PREVIEW, [], HEADER)
 
 
+def test_summarize_redacts_escapable_secrets_before_escaping() -> None:
+    """A credential holding | or & is redacted before escaping on every path."""
+    secret = "p|w&x[s]"
+    escaped = stack.escape_markdown(secret)
+    plan = {
+        "pending": [{**WIPE_PLAN["pending"][0], "joinServer": f"10.0.0.1 {secret}"}],
+        "findings": [{"code": "RI001", "node": "main-1", "message": f"bad {secret}"}],
+    }
+    results = [{"check": "nodes", "ok": False, "findings": [f"x {secret} y"]}]
+    header = {**HEADER, "backend": f"durable (R2) {secret}"}
+    text = stack.summarize(GOOD_PREVIEW, results, header, (secret,), wipe_plan=plan)
+    assert secret not in text
+    assert escaped not in text
+    assert "w&amp;x" not in text and "p&#124;w" not in text
+    assert stack.REDACTED in text
+    # With no plan pending, plan findings still go through the same path.
+    none = stack.summarize(
+        GOOD_PREVIEW,
+        [],
+        HEADER,
+        (secret,),
+        wipe_plan={"pending": [], "findings": plan["findings"]},
+    )
+    assert secret not in none and escaped not in none
+
+
 def test_main_summarize_scrubs_every_run_credential(tmp_path: Path) -> None:
     """The summary CLI scrubs the same run credentials as the projection."""
     preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)

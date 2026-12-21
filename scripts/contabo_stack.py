@@ -879,7 +879,17 @@ def escape_markdown(value: object) -> str:
     return text
 
 
-def _result_lines(results: Any) -> list[str]:
+def _safe(value: object, hidden: tuple[str, ...]) -> str:
+    """Redact a value against the run credentials, then escape it.
+
+    Redaction must come first: escaping changes characters such as ``|`` or
+    ``&``, and a credential containing one would no longer match afterwards.
+    """
+    text = redact_text(str(value), hidden)
+    return text if text == REDACTED else escape_markdown(text)
+
+
+def _result_lines(results: Any, hidden: tuple[str, ...] = ()) -> list[str]:
     """Render guard results from ``check --output`` JSON, every value escaped."""
     if not isinstance(results, list):
         return ["Guard results: not available."]
@@ -888,10 +898,10 @@ def _result_lines(results: Any) -> list[str]:
         if not isinstance(result, Mapping):
             continue
         state = "ok" if result.get("ok") is True else "FAILED"
-        lines.append(f"- `{escape_markdown(result.get('check'))}`: {state}")
+        lines.append(f"- `{_safe(result.get('check'), hidden)}`: {state}")
         findings = result.get("findings")
         for finding in findings if isinstance(findings, list) else []:
-            lines.append(f"  - {escape_markdown(finding)}")
+            lines.append(f"  - {_safe(finding, hidden)}")
     return lines or ["Guard results: none."]
 
 
@@ -901,7 +911,7 @@ UNAVAILABLE_WIPE_LINE = "Reinstall: unavailable (plan could not be computed)"
 DURABLE_BACKEND = "durable"
 
 
-def _wipe_lines(plan: object) -> list[str]:
+def _wipe_lines(plan: object, hidden: tuple[str, ...] = ()) -> list[str]:
     """Render the pending-wipe block of ``reinstall-plan.json``, every value escaped.
 
     A missing, unreadable or empty plan renders ``Reinstall: none`` (``summarize``
@@ -912,7 +922,7 @@ def _wipe_lines(plan: object) -> list[str]:
     pending = plan.get("pending") if isinstance(plan, Mapping) else None
     rows = [item for item in pending or [] if isinstance(item, Mapping)]
     if not rows:
-        return [NO_WIPE_LINE, *_wipe_findings(plan)]
+        return [NO_WIPE_LINE, *_wipe_findings(plan, hidden)]
     lines = [
         f"**{DESTRUCTIVE_HEADLINE}** on these nodes; the label "
         "`allow-destructive-infra-change` and a second approval are required:",
@@ -920,19 +930,19 @@ def _wipe_lines(plan: object) -> list[str]:
         "| node | instance | generation | role | join server |",
         "| --- | --- | --- | --- | --- |",
     ]
-    lines.extend(_wipe_row(row) for row in rows)
-    return lines + _wipe_findings(plan)
+    lines.extend(_wipe_row(row, hidden) for row in rows)
+    return lines + _wipe_findings(plan, hidden)
 
 
-def _wipe_row(row: Mapping[str, Any]) -> str:
-    """Render one pending node as a escaped table row."""
+def _wipe_row(row: Mapping[str, Any], hidden: tuple[str, ...]) -> str:
+    """Render one pending node as a redacted, escaped table row."""
     keys = ("node", "instanceId", "generation", "role", "joinServer")
-    cells = (escape_markdown(row.get(key) or "-") for key in keys)
+    cells = (_safe(row.get(key) or "-", hidden) for key in keys)
     return "| " + " | ".join(cells) + " |"
 
 
-def _wipe_findings(plan: object) -> list[str]:
-    """Render the plan findings as escaped bullet lines."""
+def _wipe_findings(plan: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the plan findings as redacted, escaped bullet lines."""
     findings = plan.get("findings") if isinstance(plan, Mapping) else None
     lines = []
     for item in findings if isinstance(findings, list) else []:
@@ -940,7 +950,7 @@ def _wipe_findings(plan: object) -> list[str]:
             text = (
                 f"{item.get('code')} {item.get('node') or '-'}: {item.get('message')}"
             )
-            lines.append(f"- {escape_markdown(text)}")
+            lines.append(f"- {_safe(text, hidden)}")
     return lines
 
 
@@ -1202,6 +1212,31 @@ def project_reports(reports: object, secret_values: Iterable[str] = ()) -> objec
     }
 
 
+def _digest_rows(preview: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the operation table rows, every cell redacted then escaped."""
+    rows = []
+    for op, type_token, urn, changed, import_id in digest_entries(preview):
+        cells = (
+            op,
+            type_token,
+            guard.resource_name(urn),
+            ", ".join(changed) or "-",
+            import_id or "-",
+        )
+        rows.append("| " + " | ".join(_safe(c, hidden) for c in cells) + " |")
+    return rows
+
+
+def _wipe_block(
+    plan: object, header: Mapping[str, str], hidden: tuple[str, ...]
+) -> list[str]:
+    """Render the reinstall block, or the unavailable line on a durable backend."""
+    if plan is None and header.get("backend", "").startswith(DURABLE_BACKEND):
+        # The durable backend always yields a plan; none means fetch or plan failed.
+        return [UNAVAILABLE_WIPE_LINE]
+    return _wipe_lines(plan, hidden)
+
+
 def summarize(
     preview: object,
     results: object,
@@ -1210,8 +1245,13 @@ def summarize(
     wipe_plan: object = None,
     done_reports: object = NO_REPORTS,
 ) -> str:
-    """Return the redacted Markdown PR comment for one preview."""
-    head = {key: escape_markdown(value) for key, value in header.items()}
+    """Return the redacted Markdown PR comment for one preview.
+
+    Every value is redacted before it is escaped (``_safe``); the final
+    line-level redaction is a second layer, not the only one.
+    """
+    hidden = tuple(item for item in secret_values if item)
+    head = {key: _safe(value, hidden) for key, value in header.items()}
     lines = [
         f"### Contabo `/pulumi {head['environment']} {head['action']}` "
         f"(stack `{head['stack']}`)",
@@ -1222,27 +1262,15 @@ def summarize(
         "",
         "| op | type | resource | changed properties | import id |",
         "| --- | --- | --- | --- | --- |",
+        *_digest_rows(preview, hidden),
+        "",
+        *_wipe_block(wipe_plan, header, hidden),
     ]
-    for op, type_token, urn, changed, import_id in digest_entries(preview):
-        cells = (
-            op,
-            type_token,
-            guard.resource_name(urn),
-            ", ".join(changed) or "-",
-            import_id or "-",
-        )
-        lines.append("| " + " | ".join(escape_markdown(c) for c in cells) + " |")
-    if wipe_plan is None and header.get("backend", "").startswith(DURABLE_BACKEND):
-        # The durable backend always yields a plan; none means fetch or plan failed.
-        lines.extend(["", UNAVAILABLE_WIPE_LINE])
-    else:
-        lines.extend(["", *_wipe_lines(wipe_plan)])
-    hidden = tuple(secret_values)
     lines.extend(_verified_lines(wipe_plan, hidden))
     report_lines = _report_lines(done_reports, hidden, _join_nodes(wipe_plan))
     if report_lines:
         lines.extend(["", *report_lines])
-    lines.extend(["", "Guards:", *_result_lines(results)])
+    lines.extend(["", "Guards:", *_result_lines(results, hidden)])
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
 
 
