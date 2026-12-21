@@ -69,5 +69,23 @@ Reviewers: `devops-sdlc:fr-nfr-reviewer` (Opus, read-only) and the
 | --- | --- | --- | --- | --- |
 | 1 | 408a32f / 44d5ca4 | CONDITIONAL: F1 Medium `vilna-prod` value not pinned; F2 Medium deferrals without tracked owners; F3-F6 Low (AC3 caveat, PT008 test name, stale rationale, FR-106 single-instance clause) | 1 important, judged no change needed (no service Application deploys to a test namespace before S8.1); 3 nits: 2 fixed in 44d5ca4, 1 skipped (T13 pod cleanup on the disposable cluster) | F1 exact values pinned in PT013; F2 phase 2 = #809, k6 window run = S9.9 #476; F3-F6 docs and test rename (next commit) |
 | 2 | 85f56cd / 4e2ace6 | PASS (static; runtime rows pending current-head CI). 2 Low: S9.9 not amended for the k6 window hand-over; PT013 docs omit the value pin | PASS, 0 findings (delta 44d5ca4..4e2ace6: exact value pin and its tests, test rename, docs) | both Lows fixed in the next commit (epics.md S9.9 and S38.5 amendments, PT013 docs) |
+| 3 | CI fix after 3fbc24e | not rerun: no requirement, test-intent or design change (refactor, type narrowing, pin digest, Makefile contract count) | PASS, 0 findings (coordinator, high, on the CI-fix delta: `priority_problems` split into two helpers with the same checks; `values or {}` narrowing; argocd chart digest from `platform_versions.py digest`; contract test counts the new PT013 `--helm` step) | - |
 
 CI: `Infrastructure Promotion Scope` fails with startup_failure on every open PR tonight (#751, #752, #707 too). It is not caused by this change and is not a required check.
+
+## CI fixes (head 3fbc24e: 46 pass, 6 fail)
+
+- Ty: `_check_priority_deny` iterated an Optional dict (narrowed with `or {}`).
+- Maintainability: xenon rank C on `priority_problems` (split into
+  `_priority_value_problems` and `_priority_doc_problems`; same checks).
+- Validate pins, Unit, Coverage: PV008, the argocd chart tree digest changed
+  with the new `templates/priorityclasses.yaml`; `platform/versions.yaml`
+  digest updated from `platform_versions.py digest` (version unchanged).
+- Unit, Coverage: the Makefile contract test counted three compose runs in
+  `test-platform-tenancy`; it now expects the fourth (PT013 `--helm`) and
+  asserts that step.
+- Local Battery: the same Ty failure.
+- Local evidence: 1643 platform tests passed, 100 % line and branch on
+  `platform_tree.py`, `platform_tenancy.py` and `platform_versions.py`;
+  xenon and ty clean except the pre-existing `deployment_controller.py`
+  warning.

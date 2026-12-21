@@ -1139,8 +1139,8 @@ def _priority_values(ck: Collector) -> dict[str, Any] | None:
 
 def _check_priority_deny(ck: Collector) -> None:
     """TN010: no class above ``vilna-prod`` may escape the prod deny-list."""
-    values = _priority_values(ck)
-    prod = (values or {}).get("vilna-prod")
+    values = _priority_values(ck) or {}
+    prod = values.get("vilna-prod")
     if not isinstance(prod, int):
         return
     denied = DENY_PRIORITY["prod"][2]

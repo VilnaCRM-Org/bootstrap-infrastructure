@@ -1052,6 +1052,14 @@ def priority_problems(docs: Sequence[Mapping[Any, Any]]) -> list[str]:
     if names != sorted(PRIORITY_ORDER):
         return [f"classes must be exactly {list(PRIORITY_ORDER)}, got {names}"]
     by_name = {str(_dig(doc, "metadata", "name")): doc for doc in docs}
+    problems = _priority_value_problems(by_name)
+    for name, doc in by_name.items():
+        problems += _priority_doc_problems(name, doc)
+    return problems
+
+
+def _priority_value_problems(by_name: Mapping[str, Mapping[Any, Any]]) -> list[str]:
+    """PT013: strictly descending integer values equal to the reviewed pins."""
     problems = []
     values = [by_name[name].get("value") for name in PRIORITY_ORDER]
     if any(type(value) is not int for value in values) or any(
@@ -1062,25 +1070,31 @@ def priority_problems(docs: Sequence[Mapping[Any, Any]]) -> list[str]:
         got = by_name[name].get("value")
         if got != want or type(got) is not int:
             problems.append(f"{name}: value must be the reviewed {want}, got {got!r}")
-    for name, doc in by_name.items():
-        want = "Never" if name in PRIORITY_NEVER else "PreemptLowerPriority"
-        checks = (
-            (doc.get("apiVersion"), "scheduling.k8s.io/v1", "apiVersion"),
-            (doc.get("kind"), "PriorityClass", "kind"),
-            (doc.get("preemptionPolicy"), want, "preemptionPolicy"),
-            (doc.get("globalDefault"), False, "globalDefault"),
-            (
-                _dig(doc, "metadata", "annotations", SYNC_OPTIONS_KEY),
-                "Delete=false",
-                "Delete=false annotation",
-            ),
-        )
-        for got, expected, label in checks:
-            if got != expected or type(got) is not type(expected):
-                problems.append(f"{name}: {label} must be {expected!r}, got {got!r}")
-        description = doc.get("description")
-        if not (isinstance(description, str) and description.strip()):
-            problems.append(f"{name}: description is required")
+    return problems
+
+
+def _priority_doc_problems(name: str, doc: Mapping[Any, Any]) -> list[str]:
+    """PT013: kind, preemption policy, no global default, annotation, description."""
+    want = "Never" if name in PRIORITY_NEVER else "PreemptLowerPriority"
+    checks = (
+        (doc.get("apiVersion"), "scheduling.k8s.io/v1", "apiVersion"),
+        (doc.get("kind"), "PriorityClass", "kind"),
+        (doc.get("preemptionPolicy"), want, "preemptionPolicy"),
+        (doc.get("globalDefault"), False, "globalDefault"),
+        (
+            _dig(doc, "metadata", "annotations", SYNC_OPTIONS_KEY),
+            "Delete=false",
+            "Delete=false annotation",
+        ),
+    )
+    problems = [
+        f"{name}: {label} must be {expected!r}, got {got!r}"
+        for got, expected, label in checks
+        if got != expected or type(got) is not type(expected)
+    ]
+    description = doc.get("description")
+    if not (isinstance(description, str) and description.strip()):
+        problems.append(f"{name}: description is required")
     return problems
 
 
