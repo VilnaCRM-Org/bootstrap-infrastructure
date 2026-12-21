@@ -220,9 +220,12 @@ the protected resource, never a Pulumi delete.
 - R2: tunnel path regex semantics (Go RE2 against the URL path, without the
   query) are from cloudflared docs, not proven live.
 - R4: the Cloudflare provider (Terraform bridge) may emit extra config keys in
-  the preview. The guard ignores keys whose value is null and the bridge
-  bookkeeping key `__defaults`, at config and rule level; any other non-null key
-  is refused. The first `/pulumi test preview` confirms what the provider emits.
+  the preview. At config level the guard ignores null values and the bridge
+  bookkeeping key `__defaults` and refuses any other key but `ingresses`. At
+  rule level it checks `hostname`, `service`, `path` and refuses a non-null
+  `originRequest`; other rule keys are not inspected (the 6.15.0 ingress schema
+  has no other field). The first `/pulumi test preview` with public hosts on
+  confirms what the provider emits.
 - R3: `importIds` requires exact input equality; an owner-made record with a
   comment or another TTL shows a diff in the preview, makes `up` fail and
   is not overwritten; fix it by hand first.

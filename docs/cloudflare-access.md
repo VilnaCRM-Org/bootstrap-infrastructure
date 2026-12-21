@@ -200,10 +200,11 @@ Enable order, per stack (rehearsal first, then main):
    one tunnel config update and four record creates or imports, no delete or
    replace), then the approved `up`.
 5. Check: `dig +short` returns Cloudflare addresses; `curl -sI
-   https://flags.<zone>/` gives 404. The apex, `www` and `app` answer from
+   https://flags.<zone>/` gives 404; `curl -s -o /dev/null -w '%{http_code}'
+   -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives 404 until the
+   relay route of S9.6 exists. The apex, `www` and `app` answer from
    the holding-page route. An external scan of the four names finds no Argo CD,
-   Grafana or kube API. The https edge form is removed from the allowlist: a
-   preview with an `https://` `edgeService` fails.
+   Grafana or kube API.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched. The pre-apply guard refuses
