@@ -29,6 +29,11 @@ config:
     zoneId: REPLACE_WITH_ZONE_ID
     accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
     accessGithubTeam: infra-admins
+  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
+  # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
+  # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
+  contabo-clusters:edgeTls:
+    enabled: false
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"

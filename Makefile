@@ -699,6 +699,12 @@ edge-spike-render: ## Validate edge harness pins and render its manifests.
 edge-spike-report: ## Recompute the verdict of a saved edge harness report.
 	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
 
+# Read-only external probe of Cloudflare edge TLS (issue 691): HOST=<hostname>.
+.PHONY: edge-tls-probe
+
+edge-tls-probe: ## Probe a hostname for HTTPS redirect, TLS 1.2 floor and h2 (HOST=example.com, WAF=1 adds the managed-WAF probe).
+	uv run python scripts/edge_tls_probe.py --host "$(HOST)"$(if $(WAF), --waf)
+
 test-battery:
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs
