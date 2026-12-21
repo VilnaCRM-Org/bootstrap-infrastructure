@@ -21,6 +21,12 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 | post-implementation review | PASSED | security audit: 4 bypasses; code review PASS with 6 low findings; automated review 2 findings; all fixed in `fix(#416): fail-closed, zone-aware guard rules for public hosts`: ingress entries and the 404 tail validated (G1), `originRequest` refused on public hosts (G2), unknown tunnel-config values fail closed (G3), per-stack zone map and exact DNS/hostname/content rules (G4), flags rule pinned to the OFREP path (G5), `publicHosts`/`importIds` type errors and an ignored-switch warning (G6), program-to-guard round trip on real stacks and zones with create/import/update (G7), one import-mismatch behaviour in the docs (G8) |
 | security recheck | PASSED | 3 findings fixed (config-level originRequest, unknown DNS content outside first create, originRequest on any rule); zoneId/tunnelId binding deferred until zone ids are committed (follow-up) |
 
+## Final gate
+
+| Round | FR/NFR review | Code review (high) | Notes |
+| --- | --- | --- | --- |
+| 1 | PASS (static; 6 non-blocking findings) | PASS (3 low findings) | fixes in `fix(#416): tolerate null provider keys and drop the unusable https edge form` |
+
 ## Decisions (made autonomously; each with its reason)
 
 | Decision | Reason |

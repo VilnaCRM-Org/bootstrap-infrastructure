@@ -32,9 +32,12 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 
 - The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
   five Cloudflare types (tunnel, tunnel config, Access policy, Access
-  application, `DnsRecord`) only as create or update with `protect` and
-  `retainOnDelete`, refuses any delete or replace, and requires each
-  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`.
+  application, `DnsRecord`) only as create, update or import with `protect`
+  and `retainOnDelete`, refuses any delete or replace, and requires each
+  `DnsRecord` to be a proxied CNAME of a zone-aware known name whose content is
+  strictly `<tunnel id>.cfargotunnel.com` (the unknown placeholder only on a
+  create alongside a tunnel create). It also checks the tunnel ingress rules;
+  see the public hosts section below.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -175,7 +178,7 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per host (apex, `www`, `app`, `flags`) to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId`. |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
-| `edgeService` | `http://traefik.edge.svc.cluster.local:80` or `https://traefik.edge.svc.cluster.local:443`. Any other value fails the preview. |
+| `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 | `importIds` | Existing record ids to adopt, keyed `apex`, `www`, `app`, `flags`. |
 
 The host list is fixed in code. The HTTPRoutes for these hosts belong to other
@@ -197,7 +200,10 @@ Enable order, per stack (rehearsal first, then main):
    one tunnel config update and four record creates or imports, no delete or
    replace), then the approved `up`.
 5. Check: `dig +short` returns Cloudflare addresses; `curl -sI
-   https://flags.<zone>/` gives 404.
+   https://flags.<zone>/` gives 404. The apex, `www` and `app` answer from
+   the holding-page route. An external scan of the four names finds no Argo CD,
+   Grafana or kube API. The https edge form is removed from the allowlist: a
+   preview with an `https://` `edgeService` fails.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched. The pre-apply guard refuses
@@ -219,6 +225,9 @@ exact OFREP path) with no `originRequest`, admin hosts only to
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
+- Bind `tunnel_id` and `zone_id` in the guard once the zone ids are committed.
+- Origin TLS to the edge (S3.2): the https edge form together with the guard's
+  `originRequest` allowance, in one reviewed change.
 - Edge installation and routes for the public hosts (S3.1, S7.8, S39.12).
 - Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.

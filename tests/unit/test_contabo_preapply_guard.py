@@ -2087,7 +2087,6 @@ GOOD_DNS = {
     "content": f"{TUNNEL_ID}.cfargotunnel.com",
 }
 EDGE = "http://traefik.edge.svc.cluster.local:80"
-EDGE_TLS = "https://traefik.edge.svc.cluster.local:443"
 CATCH = {"service": "http_status:404"}
 GOOD_CONFIG = {"ingresses": [{"hostname": "app.vilnacrm.com", "service": EDGE}, CATCH]}
 
@@ -2243,7 +2242,6 @@ ADMIN_RULE = {"hostname": "kube-n-1.vilnacrm.com", "service": "tcp://127.0.0.1:6
     [
         [CATCH],
         [{"hostname": "vilnacrm.com", "service": EDGE}, CATCH],
-        [{"hostname": "www.vilnacrm.com", "service": EDGE_TLS}, CATCH],
         [
             {
                 "hostname": "flags.vilnacrm.com",
@@ -2295,6 +2293,27 @@ def _full_config_findings(
     step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": config})
     step["urn"] = step["urn"].rsplit("::", 1)[0] + "::" + name
     return list(guard.check_preview({"steps": [step]}).findings)
+
+
+def test_zt_null_and_bridge_keys_are_ignored() -> None:
+    config = {
+        **GOOD_CONFIG,
+        "originRequest": None,
+        "origin_request": None,
+        "warpRouting": None,
+        "__defaults": [],
+    }
+    assert _full_config_findings(config) == []
+    rule = {
+        "hostname": "app.vilnacrm.com",
+        "service": EDGE,
+        "originRequest": None,
+        "origin_request": None,
+        "path": None,
+        "__defaults": [],
+    }
+    catch = {**CATCH, "originRequest": None, "__defaults": []}
+    assert _full_config_findings({"ingresses": [rule, catch]}) == []
 
 
 @pytest.mark.parametrize(
@@ -2358,6 +2377,7 @@ def test_zt_config_refuses_wildcards() -> None:
         "http://other.edge.svc.cluster.local:80",
         "tcp://127.0.0.1:6443",
         "https://kubernetes.default.svc:443",
+        "https://traefik.edge.svc.cluster.local:443",
         None,
     ],
 )

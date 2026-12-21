@@ -72,15 +72,19 @@ would allow a typo or an extra host (for example a platform UI) to go public.
 
 D3. **Edge Service in config, exact allowlist.** `publicHosts.edgeService`,
 committed as `http://traefik.edge.svc.cluster.local:80` in both stacks. The
-program full-matches the value against an allowlist of exactly two strings,
-`http://traefik.edge.svc.cluster.local:80` and
-`https://traefik.edge.svc.cluster.local:443` (the S3.2 form), with plain
+program full-matches the value against an allowlist of exactly one string,
+`http://traefik.edge.svc.cluster.local:80`, with plain
 string equality (no URL parsing, so `user@host`, paths, other ports such as
 the Traefik dashboard `:8080`/`:9000` and other `edge` Services are refused).
 Anything else raises, so the preview fails. Reason: the tunnel must never
 point a public host at the kube API, a dashboard or another namespace (second
 criterion of S3.10). S3.1 must name its Service `traefik` in `edge`; a
 different name needs a reviewed change of the allowlist (gate R1 finding 1).
+The `https://traefik.edge.svc.cluster.local:443` form is not allowed: origin
+TLS to a cluster-local name needs an `originRequest` setting
+(`originServerName` or `caPool`), which the guard refuses. S3.2 (the FR-22 gap)
+must add the https form and the guard's `originRequest` allowance together in
+one reviewed change.
 
 D4. **Ingress rules order** (ingress tunnel only; host tunnels unchanged):
 apex, `www`, `app` to the edge; `flags` with path
@@ -108,7 +112,9 @@ warning, `up` fails, and nothing is overwritten. Without an id, `up` creates; Cl
 conflicting A/AAAA/CNAME already exists at that name, so nothing is replaced
 silently. In practice a legacy record (an A record or a CNAME to an old target) never
 matches a tunnel CNAME, so it must be deleted by hand; `importIds` only adopts
-a record the owner already pointed at the tunnel. Mail records are never declared.
+a record the owner already pointed at the tunnel. Mail records are never declared. Creating the tunnel and importing a public
+record in the same preview is refused (the id is not known yet), so it is not a
+valid path.
 Owner step: look up the four names
 in each zone before enabling; delete or keep a conflicting record by hand
 (a live DNS change is the owner's decision).
@@ -150,7 +156,9 @@ until the zone ids are committed (follow-up).
 D7c. **Ownership with S3.7.** S3.7 (#413) reuses these resource names
 (`zt-dns-public-apex`, `-www`, `-app`, `-flags`) and adds only `api` and
 `shadow-api`; a second declaration of the same names would collide at
-Cloudflare (gate R1 finding 5).
+Cloudflare (gate R1 finding 5). S3.7 must extend the guard's DNS name allowlist
+with `api.` and `shadow-api.` in the same change; until then the guard refuses
+those names.
 
 D7d. **Requirement handed to S3.1 and S7.8.** Every HTTPRoute on the public
 Gateway lists explicit `hostnames`; cloudflared keeps the original Host, so a
@@ -211,6 +219,10 @@ the protected resource, never a Pulumi delete.
   flattening), not verified here; confirmed at the first `up`.
 - R2: tunnel path regex semantics (Go RE2 against the URL path, without the
   query) are from cloudflared docs, not proven live.
+- R4: the Cloudflare provider (Terraform bridge) may emit extra config keys in
+  the preview. The guard ignores keys whose value is null and the bridge
+  bookkeeping key `__defaults`, at config and rule level; any other non-null key
+  is refused. The first `/pulumi test preview` confirms what the provider emits.
 - R3: `importIds` requires exact input equality; an owner-made record with a
   comment or another TTL shows a diff in the preview, makes `up` fail and
   is not overwritten; fix it by hand first.

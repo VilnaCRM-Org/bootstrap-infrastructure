@@ -512,6 +512,7 @@ def test_unknown_import_id_key_raises(
         "http://other.edge.svc.cluster.local:80",
         "http://kubernetes.default.svc:443",
         "tcp://127.0.0.1:6443",
+        "https://traefik.edge.svc.cluster.local:443",
     ],
 )
 def test_bad_edge_service_raises_when_serving(
@@ -521,12 +522,9 @@ def test_bad_edge_service_raises_when_serving(
         _run(monkeypatch, _settings(publicHosts=_public(edgeService=service)))
 
 
-def test_tls_edge_service_is_allowed_and_not_checked_without_serve(
+def test_edge_service_is_not_checked_without_serve(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    tls = "https://traefik.edge.svc.cluster.local:443"
-    rec = _run(monkeypatch, _settings(publicHosts=_public(edgeService=tls)))
-    assert _ingress_config(rec)["ingresses"][0]["service"] == tls
     rec = _run(
         monkeypatch, _settings(publicHosts=_public(serve=False, edgeService="x"))
     )

@@ -107,7 +107,6 @@ TUNNEL_CNAME = re.compile(r"[0-9a-f-]{36}\.cfargotunnel\.com")
 EDGE_SERVICES = frozenset(
     {
         "http://traefik.edge.svc.cluster.local:80",
-        "https://traefik.edge.svc.cluster.local:443",
     }
 )
 CATCH_ALL_SERVICE = "http_status:404"
@@ -117,6 +116,8 @@ OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 PUBLIC_LABELS = ("", "www.", "app.", "flags.")
 FLAGS_LABEL = "flags."
 ORIGIN_REQUEST_KEYS = ("originRequest", "origin_request")
+# Terraform-bridge bookkeeping key; never a Cloudflare setting.
+BRIDGE_KEYS = frozenset({"__defaults"})
 NODE_LABEL = "[a-z0-9-]+"
 # Stack name (file name or CI alias) -> layout, as pulumi/clusters/_r2_layout.py
 # ``STACK_LAYOUTS``; the layout names the tunnels, its zone the public names. A
@@ -1475,7 +1476,7 @@ def _public_rule_findings(entry: Mapping[str, Any], host: str, urn: str) -> list
     findings = [
         f"{urn} public hostname {host!r} sets {key}; it must not"
         for key in ORIGIN_REQUEST_KEYS
-        if key in entry
+        if entry.get(key) is not None
     ]
     service = entry.get("service")
     if host.startswith(FLAGS_LABEL):
@@ -1541,7 +1542,11 @@ def _config_shape_findings(step: Mapping[str, Any], urn: str) -> list[str]:
         return [f"{urn} tunnel config must be a mapping with only ingresses"]
     return [
         f"{urn} tunnel config sets {key!r}; only ingresses is allowed"
-        for key in sorted(str(item) for item in set(config) - {"ingresses"})
+        for key in sorted(
+            str(item)
+            for item, value in config.items()
+            if item != "ingresses" and item not in BRIDGE_KEYS and value is not None
+        )
     ]
 
 
@@ -1552,7 +1557,7 @@ def _origin_request_findings(entries: Sequence[Any], urn: str) -> list[str]:
         for index, entry in enumerate(entries)
         if isinstance(entry, Mapping)
         for key in ORIGIN_REQUEST_KEYS
-        if key in entry
+        if entry.get(key) is not None
     ]
 
 

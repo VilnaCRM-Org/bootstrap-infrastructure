@@ -54,7 +54,6 @@ PUBLIC_LABELS = {"apex": None, "www": "www", "app": "app", "flags": "flags"}
 EDGE_SERVICES = frozenset(
     {
         "http://traefik.edge.svc.cluster.local:80",
-        "https://traefik.edge.svc.cluster.local:443",
     }
 )
 # OFREP bulk and single-flag evaluation; the first key character excludes
