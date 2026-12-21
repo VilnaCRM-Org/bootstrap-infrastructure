@@ -97,7 +97,9 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
             # Bats rebuilds the test target; Local Battery's make ci-pr runs
             # make build and the library chart builds the charts image: both
             # need the BuildKit cache that only a real make start build warms.
-            if key in ("bats_tests", "local_battery", "lint-and-test"):
+            # Mutation always builds: it is the one required Docker check that
+            # Local Battery's fresh build does not repeat.
+            if key in ("bats_tests", "local_battery", "lint-and-test", "mutation"):
                 assert restore.get("uses") != "./.github/actions/dev-image"
                 continue
             assert restore == {
@@ -121,6 +123,7 @@ def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
     jobs = _load(WORKFLOWS / "pr-checks.yml")["jobs"]
     job = jobs["dev_image"]
     assert job["name"] == "Prime dev image cache"
+    assert job["if"] == "${{ github.event_name == 'push' }}"
     assert job["timeout-minutes"] == 20
     assert job["permissions"] == {"contents": "read"}
     assert "needs" not in job
@@ -155,13 +158,13 @@ def test_dev_image_key_covers_inputs_digest_and_week() -> None:
         "ARG BASE_IMAGE=",
         "date -u +%G-W%V",
         "COMPOSE_TARGET:-dev",
-        "dev-image-v1-${RUNNER_OS}-${RUNNER_ARCH}-${target}-${digest}-${week}-"
-        "${FILES_HASH}",
+        "dev-image-v2-${RUNNER_OS}-${RUNNER_ARCH}-${target}-u$(id -u)-g$(id -g)-"
+        "${digest}-${week}-${FILES_HASH}",
     ):
         assert needle in text, needle
 
 
-def test_dev_image_save_is_guarded_against_forks_and_other_events() -> None:
+def test_dev_image_save_runs_only_for_pushes_to_main() -> None:
     steps = {s.get("name"): s for s in _load(ACTION)["runs"]["steps"]}
     save = steps["Save dev image cache"]
     assert save["uses"].startswith("actions/cache/save@")
@@ -174,12 +177,52 @@ def test_dev_image_save_is_guarded_against_forks_and_other_events() -> None:
     script = build["run"]
     assert '"${EVENT_NAME}" = "push"' in script
     assert '"${REF}" = "refs/heads/main"' in script
-    assert '"${EVENT_NAME}" = "pull_request"' in script
-    assert '"${HEAD_REPO}" = "${REPO}"' in script
+    # Pull requests, same-repository ones included, never write the cache.
+    assert "pull_request" not in script
+    assert "HEAD_REPO" not in script
     assert script.index("make build") > script.index('"${trusted}" != "true"')
     # Restore mode never reaches a save step.
     assert "inputs.mode == 'restore'" not in save["if"]
-    assert steps["Restore dev image cache"]["if"] == "${{ inputs.mode == 'restore' }}"
+
+
+def test_dev_image_restore_refuses_a_pull_request_scoped_entry() -> None:
+    """An earlier commit of a PR can save a tampered image in the PR scope.
+
+    Security review F1 (#257): restore runs only when the PR scope holds no
+    entry for the key, checks again after loading, and fails closed (builds)
+    when the cache API cannot be read.
+    """
+    names = [s.get("name") for s in _load(ACTION)["runs"]["steps"]]
+    steps = {s.get("name"): s for s in _load(ACTION)["runs"]["steps"]}
+    scope = steps["Check pull request cache scope"]
+    assert names.index("Check pull request cache scope") < names.index(
+        "Restore dev image cache"
+    )
+    assert scope["env"]["GH_TOKEN"] == "${{ github.token }}"
+    query = (
+        'gh api -X GET "repos/${REPO}/actions/caches" -f key="${KEY}" '
+        '-f ref="refs/pull/${PR_NUMBER}/merge"'
+    )
+    assert query in scope["run"]
+    assert '[ "${count}" = "0" ]' in scope["run"]
+    assert 'echo "trusted=false"' in scope["run"]
+    assert steps["Restore dev image cache"]["if"] == (
+        "${{ inputs.mode == 'restore' && steps.scope.outputs.trusted == 'true' }}"
+    )
+    load = steps["Load cached dev image"]["run"]
+    assert query in load
+    assert load.index(query) > load.index("docker load")
+    assert load.count("docker image rm -f") == 2
+    for name in ("pr-checks.yml", "pr-heavy.yml"):
+        assert _load(WORKFLOWS / name)["permissions"] == {
+            "contents": "read",
+            "actions": "read",
+        }, name
+
+
+def test_mutation_never_restores_the_cached_image() -> None:
+    steps = _load(WORKFLOWS / "pr-heavy.yml")["jobs"]["mutation"]["steps"]
+    assert all(s.get("uses") != "./.github/actions/dev-image" for s in steps)
 
 
 def test_dev_image_restore_failure_is_soft() -> None:

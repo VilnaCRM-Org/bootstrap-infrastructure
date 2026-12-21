@@ -134,19 +134,28 @@ the image and skips the build. Three jobs are excluded because they build
 images themselves, and a loaded image gives BuildKit no layer cache:
 `Run Bats Tests` (`COMPOSE_TARGET=test` with `run --build`), `Local Battery`
 (`make ci-pr` runs `make build`) and `Lint and test library chart` (builds the
-separate `charts` image). `make start` and
+separate `charts` image). `Mutation` is excluded too: it is the one required
+Docker check that Local Battery's fresh build does not repeat, so it always
+builds its own image. `make start` and
 the Makefile are unchanged, so local runs use the developer's Docker cache.
 
-- Key: `dev-image-v1-<os>-<arch>-<target>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+  The runner UID and GID are build arguments of the image, so they are in the key.
   The digest comes from the pinned `ARG BASE_IMAGE` line. The ISO week forces a
   weekly rebuild so unpinned apt packages pick up security updates. Matching is
   exact, with no `restore-keys`, so a stale image is never used.
 - Only the `dev_image` job in `pr-checks.yml` writes (`prime` mode). It runs
-  `make build` and saves only on a cache miss, and only for a `push` to `main`
-  or a pull request whose head repository is this repository. Fork pull
-  requests never write.
-- GitHub scopes caches by ref: a same-repository PR writes only to its own
-  scope and only `main` writes the shared scope. Consumers restore read-only.
+  only for a `push` to `main`, and it runs `make build` and saves only on a
+  cache miss. Pull requests never write, so every trusted entry was built from
+  reviewed `main` code.
+- A pull request run reads its own PR cache scope before `main`'s, and code in
+  an earlier commit of the same PR could save a tampered image there under the
+  key a later head computes. So on `pull_request` the restore first asks the
+  cache API (`actions: read`) whether the PR scope holds an entry for the key.
+  It restores only when the answer is zero, checks again after loading, and
+  removes the image when an entry appeared or the API could not be read. In
+  each of those cases `make start` builds the image, so the cache can only
+  skip a build and never decide what a check runs.
 - A loaded image must carry the expected tag. If load or inspect fails, the
   step removes the partial image, emits a warning and continues, so the cache
   can save time but never fail a job. `dev_image` is not a required check and

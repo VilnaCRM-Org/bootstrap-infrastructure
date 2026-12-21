@@ -20,8 +20,10 @@ defaults:
   run:
     shell: bash
 
+# actions: read lets the dev image restore check the pull request cache scope.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   changes:
@@ -71,11 +73,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
+      # No cached image here: Mutation is the one required Docker check that
+      # Local Battery's fresh build does not repeat, so it always builds.
       - name: Start development environment
         run: make start
 

@@ -23,6 +23,8 @@ RENOVATE = ROOT / ".github/renovate.json"
 MAKEFILE = ROOT / "Makefile"
 FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
+# Read-only: actions: read lets the dev image restore check the PR cache scope.
+PR_WORKFLOW_PERMISSIONS = {"contents": "read", "actions": "read"}
 
 
 def load_pr_checks() -> dict[Any, Any]:
@@ -50,7 +52,7 @@ def test_c50_triggers_are_pull_request_and_push_main_only() -> None:
 
 def test_c50_top_level_permissions_are_read_only() -> None:
     workflow = load_workflow()
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     concurrency = workflow["concurrency"]
     assert concurrency["cancel-in-progress"] is True
@@ -231,7 +233,7 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     assert triggers["pull_request"] == {
         "types": ["opened", "synchronize", "reopened", "ready_for_review"]
     }
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert workflow["concurrency"] == load_workflow()["concurrency"]
     text = PLATFORM_CI.read_text(encoding="utf-8")
@@ -386,7 +388,7 @@ def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
 
 def test_library_chart_permissions_shell_and_concurrency() -> None:
     workflow = load_library_workflow()
-    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert workflow["concurrency"] == {
         "group": (

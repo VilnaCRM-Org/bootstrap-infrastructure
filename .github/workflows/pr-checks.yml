@@ -18,8 +18,10 @@ defaults:
   run:
     shell: bash
 
+# actions: read lets the dev image restore check the pull request cache scope.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   changes:
@@ -614,6 +616,8 @@ jobs:
 
   dev_image:
     name: Prime dev image cache
+    # Only main pushes write the cache; pull requests only read it.
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

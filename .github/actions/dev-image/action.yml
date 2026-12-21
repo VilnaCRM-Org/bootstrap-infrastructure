@@ -2,8 +2,10 @@ name: Cached dev image
 description: >-
   Restores or primes the Docker dev image from an exact-match GitHub Actions
   cache so make start can skip the image build. Restore mode never fails the
-  job; prime mode writes the cache only on a miss for main pushes and
-  same-repository pull requests.
+  job. Prime mode writes the cache only on a miss for pushes to main, so every
+  entry comes from reviewed code. On pull requests, restore uses an entry only
+  when the pull request's own cache scope holds none for the key: an earlier
+  commit of the same pull request could have saved a tampered image there.
 inputs:
   mode:
     description: restore (load a cached image) or prime (build and save it on a miss).
@@ -37,14 +39,39 @@ runs:
         target="${COMPOSE_TARGET:-dev}"
         project="$(basename "${PWD}" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
         {
-          echo "key=dev-image-v1-${RUNNER_OS}-${RUNNER_ARCH}-${target}-${digest}-${week}-${FILES_HASH}"
+          echo "key=dev-image-v2-${RUNNER_OS}-${RUNNER_ARCH}-${target}-u$(id -u)-g$(id -g)-${digest}-${week}-${FILES_HASH}"
           echo "image=${project}-pulumi:latest"
           echo "path=${RUNNER_TEMP}/dev-image.tar.zst"
         } >> "${GITHUB_OUTPUT}"
 
+    # Issue #257: a pull request run reads its own cache scope before main's.
+    # Only main pushes save, so any entry in the pull request scope was written
+    # by code from that pull request: skip the cache instead of trusting it.
+    - name: Check pull request cache scope
+      id: scope
+      if: ${{ inputs.mode == 'restore' }}
+      shell: bash
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        KEY: ${{ steps.key.outputs.key }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [ "${EVENT_NAME}" != "pull_request" ]; then
+          echo "trusted=true" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+        if count="$(gh api -X GET "repos/${REPO}/actions/caches" -f key="${KEY}" -f ref="refs/pull/${PR_NUMBER}/merge" --jq '.total_count')" && [ "${count}" = "0" ]; then
+          echo "trusted=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "::warning::Pull request cache scope holds a dev image entry or could not be checked; make start will build the image."
+          echo "trusted=false" >> "${GITHUB_OUTPUT}"
+        fi
+
     - name: Restore dev image cache
       id: restore
-      if: ${{ inputs.mode == 'restore' }}
+      if: ${{ inputs.mode == 'restore' && steps.scope.outputs.trusted == 'true' }}
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: ${{ steps.key.outputs.path }}
@@ -56,6 +83,11 @@ runs:
       env:
         IMAGE: ${{ steps.key.outputs.image }}
         ARCHIVE: ${{ steps.key.outputs.path }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        KEY: ${{ steps.key.outputs.key }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         if zstd -dc "${ARCHIVE}" | docker load && docker image inspect "${IMAGE}" > /dev/null; then
           echo "Loaded cached dev image ${IMAGE}."
@@ -64,6 +96,13 @@ runs:
           echo "::warning::Cached dev image could not be loaded; make start will build it."
         fi
         rm -f "${ARCHIVE}"
+        # Check the scope again: an entry saved during the restore is not trusted.
+        if [ "${EVENT_NAME}" = "pull_request" ]; then
+          if ! count="$(gh api -X GET "repos/${REPO}/actions/caches" -f key="${KEY}" -f ref="refs/pull/${PR_NUMBER}/merge" --jq '.total_count')" || [ "${count}" != "0" ]; then
+            docker image rm -f "${IMAGE}" > /dev/null 2>&1 || true
+            echo "::warning::Pull request cache scope changed during restore; make start will build the image."
+          fi
+        fi
 
     - name: Look up dev image cache
       id: lookup
@@ -81,8 +120,6 @@ runs:
       env:
         EVENT_NAME: ${{ github.event_name }}
         REF: ${{ github.ref }}
-        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        REPO: ${{ github.repository }}
         IMAGE: ${{ steps.key.outputs.image }}
         ARCHIVE: ${{ steps.key.outputs.path }}
       run: |
@@ -90,11 +127,9 @@ runs:
         trusted=false
         if [ "${EVENT_NAME}" = "push" ] && [ "${REF}" = "refs/heads/main" ]; then
           trusted=true
-        elif [ "${EVENT_NAME}" = "pull_request" ] && [ "${HEAD_REPO}" = "${REPO}" ]; then
-          trusted=true
         fi
         if [ "${trusted}" != "true" ]; then
-          echo "Cache miss on an untrusted event; not saving."
+          echo "Cache miss outside a push to main; not saving."
           echo "save=false" >> "${GITHUB_OUTPUT}"
           exit 0
         fi

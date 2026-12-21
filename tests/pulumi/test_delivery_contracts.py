@@ -658,7 +658,12 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
 
         assert triggers["push"]["branches"] == ["main"]
         assert "pull_request" in triggers
-        assert workflow["permissions"] == {"contents": "read"}
+        # actions: read lets the dev image restore check the PR cache scope
+        # in the consolidated PR workflows (#257 security review F1).
+        expected = {"contents": "read"}
+        if workflow_name in ("pr-checks.yml", "pr-heavy.yml"):
+            expected = {"contents": "read", "actions": "read"}
+        assert workflow["permissions"] == expected
         assert workflow["defaults"]["run"]["shell"] == "bash"
         assert workflow["concurrency"]["cancel-in-progress"] is True
         assert "${{ github.workflow }}" in workflow["concurrency"]["group"]

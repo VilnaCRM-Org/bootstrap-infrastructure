@@ -51,19 +51,18 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
 `docker compose up -d` finds the image and skips the build.
 - Local parity: `make start` and the Makefile are unchanged. Locally the image
   comes from the developer's Docker cache, exactly as before.
-- Key: `dev-image-v1-<os>-<arch>-<target>-<base image digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`.
+- Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base image digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose.yml)>`
+  (v2 and UID/GID added by F8).
   - The base digest is read from the pinned `ARG BASE_IMAGE` line in the
     Dockerfile and also listed in the key on its own.
   - The ISO week forces a weekly rebuild, so unpinned apt packages pick up
     security updates.
   - Exact match only, with no `restore-keys`, so a stale image is never used.
-- Writes happen only in one `dev_image` job in PR Checks. It runs only on a
-  cache miss, and only on `push` to main or on a same-repository PR
-  (`github.event.pull_request.head.repo.full_name == github.repository`).
-  Fork PRs never write.
-- GitHub scopes caches by ref: a same-repository PR writes only to its own
-  PR scope, and only `main` runs write the shared scope.
-- Consumers restore read-only. On a miss they build as today.
+- Writes happen only in one `dev_image` job in PR Checks, only on `push` to
+  main, and only on a cache miss. Pull requests never write (F8 replaced the
+  first same-repository-PR write rule).
+- Consumers restore read-only, and on pull requests only when the PR cache
+  scope holds no entry for the key (F8). On a miss they build as today.
 - A loaded image must carry the expected tag. If the load fails, the step
   removes the partial image and `make start` builds as today, so the cache can
   only save time and never fails a job.
@@ -73,11 +72,10 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
 - Not used for Local Battery: `make ci-pr` runs `make build`, which would
   rebuild a loaded image from scratch (a loaded image gives BuildKit no layer
   cache), so building in `make start` and reusing the warm cache is faster.
-- Accepted limits: the prime job shares PR Checks' `cancel-in-progress`
-  group, so rapid pushes can cancel a miss-time prime. After each ISO-week
-  rollover, same-repository PRs prime their own 300 MB PR-scoped copy until a
-  main push refreshes the shared scope. Main pushes happen many times a day,
-  so this window is short; at worst a job builds as it did before.
+- Not used for Mutation (F8).
+- Accepted limits: after each ISO-week rollover, or when a PR changes a key
+  input, PR jobs build as before until a main push primes the new key. Main
+  pushes happen many times a day, so this window is short.
 - Not used for the Bats job: `COMPOSE_TARGET=test` with `run --build`
   rebuilds regardless.
 
@@ -114,3 +112,27 @@ from 430 s to 593 s in its test step, and Unit from 332 s to 559 s. The
 setup rows isolate what this change controls. At equal test load, the expected
 saving is about 12.7 runner-minutes and 9 jobs per non-draft push, and about
 8 jobs per draft push.
+
+F8. **Security review F1/F2 fix (cache poisoning within one PR).** The security
+review of 0fabcb1 found that GitHub lets a PR run read its own PR cache scope
+before `main`'s. Code in an earlier commit of the same PR can save a tampered
+image under the key that a later, clean head computes; the clean head then
+runs required checks inside that image. Fixes:
+- Pull requests never write: `dev_image` runs only on `push`, and the prime
+  step saves only for a `push` to `refs/heads/main`.
+- On `pull_request`, restore first queries
+  `GET /repos/{repo}/actions/caches?key=<key>&ref=refs/pull/<n>/merge`
+  (`actions: read` at workflow level in `pr-checks.yml` and `pr-heavy.yml`).
+  It restores only when the count is zero, queries again after loading, and
+  removes the image if an entry appeared or the API failed. Every failure path
+  builds the image as before.
+- Mutation no longer restores at all. It is the one required Docker check
+  that Local Battery's fresh `make build` does not repeat.
+- F2: the key now holds the runner UID and GID (image build arguments), and
+  the prefix moved to `v2` so no `v1` entry is ever read.
+- Residual, accepted: a PR author with push access could add a workflow that
+  deletes its own PR-scope entry in the seconds between restore and the second
+  check. That needs `actions: write` from a same-repository PR (fork tokens
+  are read-only), and Local Battery still rebuilds the image from scratch and
+  runs every non-mutation suite, so a faked per-job result does not hide a
+  failure from the required battery.
