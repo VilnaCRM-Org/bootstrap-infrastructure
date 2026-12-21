@@ -1,0 +1,118 @@
+{
+ "entries": {
+  "[\"issue-389\",\"do-sdlc-implement\",\"caller\",\"target-1\",\"<no-environment>\"]": {
+   "active": null,
+   "breaker": "clear",
+   "caller_stop": false,
+   "caller_stop_evidence": null,
+   "count": 1,
+   "history": [
+    {
+     "attempt": 1,
+     "evidence": "58c8c56: 9012 passed, 100% line+branch; CI 51/51 green",
+     "outcome": "PASSED",
+     "owner": "claude-session-389",
+     "phase": "completed"
+    }
+   ],
+   "observation_blocked": false,
+   "observations": [
+    {
+     "evidence": "caller verified at 2026-12-20T20:07:28Z: no stop, no breaker, no ralph run",
+     "ralph": "none"
+    }
+   ],
+   "ralph": "none",
+   "ralph_evidence": null
+  },
+  "[\"issue-389\",\"do-sdlc-issue\",\"caller\",\"target-1\",\"<no-environment>\"]": {
+   "active": null,
+   "breaker": "clear",
+   "caller_stop": false,
+   "caller_stop_evidence": null,
+   "count": 1,
+   "history": [
+    {
+     "attempt": 1,
+     "evidence": "issue #389 adopted; title/ACs match epics.md S1.8",
+     "outcome": "PASSED",
+     "owner": "claude-session-389"
+    }
+   ],
+   "observation_blocked": false,
+   "observations": [
+    {
+     "evidence": "caller verified at 2026-12-20T19:57:13Z: no stop, no breaker, no ralph run",
+     "ralph": "none"
+    }
+   ],
+   "ralph": "none",
+   "ralph_evidence": null
+  },
+  "[\"issue-389\",\"do-sdlc-plan\",\"caller\",\"target-1\",\"<no-environment>\"]": {
+   "active": null,
+   "breaker": "clear",
+   "caller_stop": false,
+   "caller_stop_evidence": null,
+   "count": 1,
+   "history": [
+    {
+     "attempt": 1,
+     "evidence": "gate R1 REVISE, R2 REVISE, R3 READY",
+     "outcome": "PASSED",
+     "owner": "claude-session-389",
+     "phase": "started"
+    }
+   ],
+   "observation_blocked": false,
+   "observations": [
+    {
+     "evidence": "caller verified at 2026-12-20T19:57:13Z: no stop, no breaker, no ralph run",
+     "ralph": "none"
+    }
+   ],
+   "ralph": "none",
+   "ralph_evidence": null
+  },
+  "[\"issue-389\",\"do-sdlc-review\",\"caller\",\"target-1\",\"<no-environment>\"]": {
+   "active": null,
+   "breaker": "clear",
+   "caller_stop": false,
+   "caller_stop_evidence": null,
+   "count": 3,
+   "history": [
+    {
+     "attempt": 1,
+     "evidence": "58c8c56: code review FAIL (M1 RI017 sticky membership, M2 ack bound to generation, L1, L2); FR/NFR CONDITIONAL (F1=L2, F2 NFR-389-4 deviation)",
+     "outcome": "FAILED",
+     "owner": "claude-session-389"
+    },
+    {
+     "attempt": 2,
+     "evidence": "f3d9d54: code review PASS (3 low), FR/NFR PASS (1 low); superseded: main merge (#793 S1.3, #788) changes head, PASS not reusable",
+     "outcome": "PASSED",
+     "owner": "claude-session-389",
+     "phase": "completed"
+    },
+    {
+     "attempt": 3,
+     "evidence": "f47648e: code review PASS (2 low), FR/NFR PASS (2 low); full unit 9210 passed 100%",
+     "outcome": "PASSED",
+     "owner": "claude-session-389",
+     "phase": "completed"
+    }
+   ],
+   "observation_blocked": false,
+   "observations": [
+    {
+     "evidence": "caller verified at 2026-12-20T21:55Z: no stop, no breaker, no ralph run",
+     "ralph": "none"
+    }
+   ],
+   "ralph": "none",
+   "ralph_evidence": null
+  }
+ },
+ "schema_version": 1,
+ "task_id": "issue-389"
+}

@@ -280,6 +280,9 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
+- [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
+  install through cloud-init and the reviewed per-node reinstall of the Contabo
+  nodes (prerequisites, rollout order, verification and recovery).
 
 ## SRE Operations
 

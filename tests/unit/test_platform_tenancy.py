@@ -595,9 +595,12 @@ def test_node_cidrs_are_excluded_from_the_external_class(tenancy: Path) -> None:
     stale = [f for f in run_rules(tenancy, {**PASS}) if "egress-external" in f]
     assert stale and all(f.startswith("TN008") for f in stale)
     text = re.sub(
-        r"^( +)- 100\.64\.0\.0/10\n", rf"\g<0>\1- {node}\n", probe, flags=re.MULTILINE
+        r"^( +)- 100\.64\.0\.0/10\n(?: +- \d+\.\d+\.\d+\.\d+/32\n)*",
+        rf"\1- 100.64.0.0/10\n\1- {node}\n",
+        probe,
+        flags=re.MULTILINE,
     )
-    assert text != probe
+    assert text != probe and node in text
     assert [
         f for f in run_rules(tenancy, {**PASS, "probe-svc": text}) if "TN" in f
     ] == []

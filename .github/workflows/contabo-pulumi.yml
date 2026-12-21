@@ -22,6 +22,12 @@ name: Contabo Pulumi
 # `up` still execute that program with the Contabo and R2 credentials in
 # one credentialed step; see the stack record at RECORD_PATH, "Workflow and
 # availability".
+#
+# Issue 389 (S1.8): a node reinstall (pinned k3s through cloud-init) is never
+# done by Pulumi. `preview-run` and `apply-plan` only compute a read-only
+# reinstall plan (`contabo_reinstall.py fetch` and `plan`); after `apply-run`
+# succeeded, the separate job `reinstall-run` (second environment approval, the
+# only job that reads the bootstrap secrets) wipes the one pending node.
 
 on:
   workflow_dispatch:
@@ -88,6 +94,7 @@ jobs:
       stack: ${{ steps.verify.outputs.stack }}
       action: ${{ steps.verify.outputs.action }}
       head_sha: ${{ steps.verify.outputs.head_sha }}
+      destructive_ack: ${{ steps.verify.outputs.destructive_ack }}
     steps:
       - name: Check out the exact dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -112,6 +119,7 @@ jobs:
           STACK_INPUT: ${{ inputs.stack }}
           DISPATCH_SHA: ${{ inputs.sha }}
           EVENT_SHA: ${{ github.sha }}
+          ACK_LABEL: allow-destructive-infra-change
         run: |
           set -euo pipefail
           pull_json="${RUNNER_TEMP}/pull.json"
@@ -121,6 +129,11 @@ jobs:
             --operation "${COMMAND}" --environment "${STACK_INPUT}" \
             --event-sha "${EVENT_SHA}" --dispatch-sha "${DISPATCH_SHA}" \
             >> "${GITHUB_OUTPUT}"
+          # The label is an acknowledgement of a pending reinstall, never an
+          # override: every reinstall guard still applies.
+          jq -r --arg label "${ACK_LABEL}" \
+            '"destructive_ack=" + (([.labels[]?.name] | index($label) != null) | tostring)' \
+            "${pull_json}" >> "${GITHUB_OUTPUT}"
 
   preview-run:
     name: Contabo preview (credentialed)
@@ -140,6 +153,7 @@ jobs:
       ACTION: ${{ needs.verify.outputs.action }}
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
       HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
+      DESTRUCTIVE_ACK: ${{ needs.verify.outputs.destructive_ack }}
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
       - name: Check out the exact dispatched commit
@@ -230,7 +244,38 @@ jobs:
             --preview "${out}/preview.raw.json" \
             --instances "${out}/instances.json" || status=$?
           shred -u "${out}/preview.raw.json"
-          exit "${status}"
+          # Read-only reinstall plan: GET requests to the ledger and the image
+          # list only. Without the durable R2 backend there is no ledger, so no
+          # plan is written and the summary says so through backend.txt.
+          reinstall_status=0
+          if [ -n "${R2_ACCOUNT_ID}" ]; then
+            .venv/bin/python scripts/contabo_reinstall.py fetch \
+              --root . --stack "${STACK}" --output-dir "${out}/reinstall" \
+              || reinstall_status=$?
+            if [ "${reinstall_status}" -eq 0 ]; then
+              .venv/bin/python scripts/contabo_reinstall.py plan \
+                --root . --stack "${STACK}" \
+                --preview "${out}/preview.redacted.json" \
+                --instances "${out}/instances.json" \
+                --ledger "${out}/reinstall/ledger.json" \
+                --done-reports "${out}/reinstall/done-reports.json" \
+                --images "${out}/reinstall/images.json" \
+                --destructive-ack "${DESTRUCTIVE_ACK}" \
+                --output "${out}/reinstall-plan.json" || reinstall_status=$?
+            fi
+            # A plan refusal (exit 2) may leave no file; keep that status.
+            if [ -f "${out}/reinstall-plan.json" ]; then
+              sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \
+                > "${out}/reinstall-plan.json.sha256"
+            fi
+          fi
+          if [ "${status}" -ne 0 ]; then
+            exit "${status}"
+          fi
+          # A preview only reports reinstall findings; an up refuses them.
+          if [ "${ACTION}" = "up" ] && [ "${reinstall_status}" -ne 0 ]; then
+            exit "${reinstall_status}"
+          fi
       - name: Upload the redacted preview and its SHA-256 only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -240,6 +285,8 @@ jobs:
             ${{ runner.temp }}/contabo/preview.redacted.json
             ${{ runner.temp }}/contabo/preview.redacted.json.sha256
             ${{ runner.temp }}/contabo/backend.txt
+            ${{ runner.temp }}/contabo/reinstall-plan.json
+            ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
           if-no-files-found: ignore
           retention-days: 7
 
@@ -259,6 +306,7 @@ jobs:
       actions: read
     outputs:
       digest: ${{ steps.analyse.outputs.digest }}
+      reinstall_plan_sha256: ${{ steps.download.outputs.reinstall_plan_sha256 }}
       summary_artifact: contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}
     env:
       GH_TOKEN: ${{ github.token }}
@@ -284,6 +332,7 @@ jobs:
       - name: Sync locked Python dependencies without credentials
         run: uv sync --frozen
       - name: Download and verify the preview artifact (no credentials)
+        id: download
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
@@ -294,6 +343,14 @@ jobs:
           sha256sum -c <(printf '%s  %s\n' \
             "$(cat "${out}/preview.redacted.json.sha256")" \
             "${out}/preview.redacted.json")
+          # The reinstall plan exists only with the durable R2 backend.
+          if [ -f "${out}/reinstall-plan.json" ]; then
+            sha256sum -c <(printf '%s  %s\n' \
+              "$(cat "${out}/reinstall-plan.json.sha256")" \
+              "${out}/reinstall-plan.json")
+            echo "reinstall_plan_sha256=$(cat "${out}/reinstall-plan.json.sha256")" \
+              >> "${GITHUB_OUTPUT}"
+          fi
       - name: Guard, digest and summarize the preview (no credentials)
         id: analyse
         run: |
@@ -308,12 +365,16 @@ jobs:
             --preview "${out}/preview.redacted.json")"
           echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
           mkdir -p "${out}/summary"
+          plan_args=()
+          if [ -f "${out}/reinstall-plan.json" ]; then
+            plan_args=(--reinstall-plan "${out}/reinstall-plan.json")
+          fi
           .venv/bin/python scripts/contabo_stack.py summarize \
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
             --output "${out}/summary/summary.md" \
             --environment "${TARGET_ENVIRONMENT}" --action "${ACTION}" \
             --stack "${STACK}" --head-sha "${HEAD_SHA}" \
-            --backend "$(cat "${out}/backend.txt")"
+            --backend "$(cat "${out}/backend.txt")" "${plan_args[@]}"
           exit "${status}"
       - name: Upload the redacted summary only
         if: always()
@@ -381,6 +442,7 @@ jobs:
     outputs:
       backend_url: ${{ steps.backend.outputs.backend_url }}
       plan_artifact: contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}
+      reinstall_pending: ${{ steps.summary.outputs.reinstall_pending }}
     env:
       STACK: ${{ needs.verify.outputs.stack }}
       TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
@@ -400,6 +462,19 @@ jobs:
             echo "::error::the PR is no longer open at the previewed head ${HEAD_SHA}"
             exit 1
           fi
+      - name: Read the destructive acknowledgement label
+        id: ack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+          ACK_LABEL: allow-destructive-infra-change
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
+            --jq '[.labels[]?.name]' > "${RUNNER_TEMP}/labels.json"
+          jq -r --arg label "${ACK_LABEL}" \
+            '"destructive_ack=" + ((index($label) != null) | tostring)' \
+            "${RUNNER_TEMP}/labels.json" >> "${GITHUB_OUTPUT}"
       - name: Check out the exact dispatched commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -448,6 +523,7 @@ jobs:
           git diff --exit-code -- "${PROJECT_DIR}/Pulumi.yaml"
       - name: Log in, re-preview, check and save the plan with credentials
         env:
+          DESTRUCTIVE_ACK: ${{ steps.ack.outputs.destructive_ack }}
           CNTB_OAUTH2_CLIENT_ID: ${{ secrets.CONTABO_CLIENT_ID }}
           CNTB_OAUTH2_CLIENT_SECRET: ${{ secrets.CONTABO_CLIENT_SECRET }}
           CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
@@ -489,6 +565,21 @@ jobs:
           .venv/bin/python scripts/contabo_stack.py redact-preview \
             --input "${out}/preview.raw.json" --output "${out}/preview.redacted.json"
           shred -u "${out}/preview.raw.json"
+          # Recompute the reinstall plan for this up (read-only GET requests).
+          # It exits 1 when a node is pending and any finding remains, for
+          # example a missing label, and that refuses the up below.
+          .venv/bin/python scripts/contabo_reinstall.py fetch \
+            --root . --stack "${STACK}" --output-dir "${out}/reinstall"
+          reinstall_status=0
+          .venv/bin/python scripts/contabo_reinstall.py plan \
+            --root . --stack "${STACK}" \
+            --preview "${out}/preview.redacted.json" \
+            --instances "${out}/instances.json" \
+            --ledger "${out}/reinstall/ledger.json" \
+            --done-reports "${out}/reinstall/done-reports.json" \
+            --images "${out}/reinstall/images.json" \
+            --destructive-ack "${DESTRUCTIVE_ACK}" \
+            --output "${out}/reinstall-plan.json" || reinstall_status=$?
           gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
             --output "${out}/plan.json.gpg" "${out}/plan.json" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
@@ -496,6 +587,12 @@ jobs:
           if [ "${status}" -ne 0 ]; then
             exit "${status}"
           fi
+          if [ "${reinstall_status}" -ne 0 ]; then
+            echo "::error::the reinstall plan has findings for a pending node; refusing the up"
+            exit "${reinstall_status}"
+          fi
+          sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1 \
+            > "${out}/reinstall-plan.json.sha256"
           sha256sum "${out}/preview.redacted.json" | cut -d ' ' -f1 \
             > "${out}/preview.redacted.json.sha256"
           sha256sum "${out}/plan.json.gpg" | cut -d ' ' -f1 \
@@ -514,7 +611,10 @@ jobs:
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
             --output "${out}/summary/summary.md" \
             --environment "${TARGET_ENVIRONMENT}" --action up \
-            --stack "${STACK}" --head-sha "${HEAD_SHA}" --backend "durable (R2)"
+            --stack "${STACK}" --head-sha "${HEAD_SHA}" --backend "durable (R2)" \
+            --reinstall-plan "${out}/reinstall-plan.json"
+          pending="$(jq -r '(.pending | length) > 0' "${out}/reinstall-plan.json")"
+          echo "reinstall_pending=${pending}" >> "${GITHUB_OUTPUT}"
       - name: Post the re-preview summary and digest before the apply-run approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -534,6 +634,8 @@ jobs:
             ${{ runner.temp }}/contabo/plan.json.gpg
             ${{ runner.temp }}/contabo/plan.json.gpg.sha256
             ${{ runner.temp }}/contabo/encryptionsalt.yaml
+            ${{ runner.temp }}/contabo/reinstall-plan.json
+            ${{ runner.temp }}/contabo/reinstall-plan.json.sha256
           if-no-files-found: ignore
           retention-days: 7
 
@@ -550,11 +652,13 @@ jobs:
       actions: read
     outputs:
       plan_sha256: ${{ steps.verify.outputs.plan_sha256 }}
+      reinstall_plan_sha256: ${{ steps.reinstall.outputs.reinstall_plan_sha256 }}
     env:
       GH_TOKEN: ${{ github.token }}
       STACK: ${{ needs.verify.outputs.stack }}
       HEAD_SHA: ${{ needs.verify.outputs.head_sha }}
       PREVIEW_DIGEST: ${{ needs.preview-check.outputs.digest }}
+      PREVIEW_REINSTALL_SHA256: ${{ needs.preview-check.outputs.reinstall_plan_sha256 }}
       PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
     steps:
       - name: Check out the exact dispatched commit
@@ -586,6 +690,20 @@ jobs:
           sha256sum -c <(printf '%s  %s\n' \
             "$(cat "${out}/plan.json.gpg.sha256")" "${out}/plan.json.gpg")
           echo "plan_sha256=$(cat "${out}/plan.json.gpg.sha256")" >> "${GITHUB_OUTPUT}"
+      - name: Require the same reinstall plan as the reviewed preview (no credentials)
+        id: reinstall
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/reinstall-plan.json.sha256")" \
+            "${out}/reinstall-plan.json")
+          applied="$(cat "${out}/reinstall-plan.json.sha256")"
+          if [ -z "${PREVIEW_REINSTALL_SHA256}" ] || [ "${applied}" != "${PREVIEW_REINSTALL_SHA256}" ]; then
+            echo "::error::the reinstall plan changed since the reviewed preview"
+            exit 1
+          fi
+          echo "reinstall_plan_sha256=${applied}" >> "${GITHUB_OUTPUT}"
       - name: Run the pre-apply guards and require the previewed digest
         run: |
           set -euo pipefail
@@ -782,9 +900,180 @@ jobs:
           shred -u "${out}/plan.json"
           exit "${status}"
 
+  reinstall-run:
+    name: Contabo node reinstall (credentialed, second approval)
+    needs: [verify, apply-plan, apply-guard, apply-run]
+    if: >-
+      needs.apply-run.result == 'success' &&
+      needs.apply-plan.outputs.reinstall_pending == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      repo_revision: ${{ steps.revision.outputs.repo_revision }}
+    # The only job that reads the bootstrap secrets (K3S_*, ARGOCD_*,
+    # CONTABO_WG_*). It is a second, destructive-specific approval: the
+    # reviewer approves the disk wipe after `pulumi up` finished. A plain up
+    # with no pending reinstall never reaches this job.
+    environment: contabo-${{ needs.verify.outputs.environment }}
+    concurrency:
+      group: contabo-apply
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    # No job-level GH_TOKEN: the helper runs in this job, so the GitHub token
+    # is mapped on credential-free steps only.
+    env:
+      STACK: ${{ needs.verify.outputs.stack }}
+      TARGET_ENVIRONMENT: ${{ needs.verify.outputs.environment }}
+      BACKEND_URL: ${{ needs.apply-plan.outputs.backend_url }}
+      REINSTALL_PLAN_SHA256: ${{ needs.apply-guard.outputs.reinstall_plan_sha256 }}
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      PLAN_ARTIFACT: ${{ needs.apply-plan.outputs.plan_artifact }}
+    steps:
+      - name: Verify environment protection without secrets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/environments/contabo-${TARGET_ENVIRONMENT}" \
+            > "${RUNNER_TEMP}/environment.json"
+          if ! jq -e '
+            ([.protection_rules[]? | select(.type == "required_reviewers")] | length == 1)
+            and ([.protection_rules[] | select(.type == "required_reviewers")
+                  | .reviewers[] | .reviewer.login]
+                 | length > 0 and all(. == "Kravalg" or . == "dmytrocraft"))
+          ' "${RUNNER_TEMP}/environment.json" > /dev/null; then
+            echo "::error::environment contabo-${TARGET_ENVIRONMENT} must require a reviewer drawn only from Kravalg and dmytrocraft"
+            exit 1
+          fi
+      - name: Check out the exact dispatched commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies without credentials
+        run: uv sync --frozen
+      - name: Re-verify the PR and the destructive acknowledgement label (no credentials)
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+          COMMAND: ${{ inputs.command }}
+          STACK_INPUT: ${{ inputs.stack }}
+          DISPATCH_SHA: ${{ inputs.sha }}
+          EVENT_SHA: ${{ github.sha }}
+          ACK_LABEL: allow-destructive-infra-change
+        run: |
+          set -euo pipefail
+          pull_json="${RUNNER_TEMP}/pull.json"
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${pull_json}"
+          decision="${RUNNER_TEMP}/reinstall-verify.env"
+          .venv/bin/python scripts/contabo_stack.py verify-dispatch \
+            --pull-request "${pull_json}" --repository "${GITHUB_REPOSITORY}" \
+            --operation "${COMMAND}" --environment "${STACK_INPUT}" \
+            --event-sha "${EVENT_SHA}" --dispatch-sha "${DISPATCH_SHA}" \
+            > "${decision}"
+          if ! grep -qx 'authorized=true' "${decision}"; then
+            echo "::error::the PR is no longer open, same-repository and at the dispatched head; refusing to reinstall"
+            cat "${decision}" >&2
+            exit 1
+          fi
+          if ! jq -e --arg label "${ACK_LABEL}" \
+            '[.labels[]?.name] | index($label) != null' "${pull_json}" > /dev/null; then
+            echo "::error::the label ${ACK_LABEL} is no longer on the PR; refusing to reinstall"
+            exit 1
+          fi
+          echo "destructive_ack=true" >> "${GITHUB_OUTPUT}"
+      - name: Resolve the current main commit for the first boot checkout (no credentials)
+        id: revision
+        run: |
+          set -euo pipefail
+          revision="$(git ls-remote \
+            https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git \
+            refs/heads/main | cut -f1)"
+          if ! printf '%s' "${revision}" | grep -Eqx '[0-9a-f]{40}'; then
+            echo "::error::could not resolve a 40-hex main commit"
+            exit 1
+          fi
+          echo "first boot checks out main at ${revision}"
+          echo "repo_revision=${revision}" >> "${GITHUB_OUTPUT}"
+      - name: Download the approved reinstall plan and re-verify its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          mkdir -p "${out}"
+          gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+            --name "${PLAN_ARTIFACT}" \
+            --dir "${out}"
+          sha256sum -c <(printf '%s  %s\n' \
+            "$(cat "${out}/preview.redacted.json.sha256")" \
+            "${out}/preview.redacted.json")
+          actual="$(sha256sum "${out}/reinstall-plan.json" | cut -d ' ' -f1)"
+          if [ -z "${REINSTALL_PLAN_SHA256}" ] || [ "${actual}" != "${REINSTALL_PLAN_SHA256}" ]; then
+            echo "::error::the approved reinstall plan's SHA-256 no longer matches the guarded value"
+            exit 1
+          fi
+          # The planned backend must still be the authorized one.
+          if [ -z "${R2_ACCOUNT_ID}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID is no longer set; refusing to reinstall"
+            exit 1
+          fi
+          current_url="$(.venv/bin/python scripts/contabo_stack.py \
+            backend-url --account-id "${R2_ACCOUNT_ID}")"
+          if [ "${current_url}" != "${BACKEND_URL}" ]; then
+            echo "::error::vars.R2_ACCOUNT_ID changed since the saved plan; refusing to reinstall"
+            exit 1
+          fi
+      - name: Reinstall the approved pending node with the bootstrap secrets
+        env:
+          DESTRUCTIVE_ACK: ${{ steps.recheck.outputs.destructive_ack }}
+          REPO_REVISION: ${{ steps.revision.outputs.repo_revision }}
+          CNTB_OAUTH2_CLIENT_ID: ${{ secrets.CONTABO_CLIENT_ID }}
+          CNTB_OAUTH2_CLIENT_SECRET: ${{ secrets.CONTABO_CLIENT_SECRET }}
+          CNTB_OAUTH2_USER: ${{ secrets.CONTABO_API_USER }}
+          CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          K3S_CLUSTER_TOKEN: ${{ secrets.K3S_CLUSTER_TOKEN }}
+          K3S_ETCD_S3_ACCESS_KEY_ID: ${{ secrets.K3S_ETCD_S3_ACCESS_KEY_ID }}
+          K3S_ETCD_S3_SECRET_ACCESS_KEY: ${{ secrets.K3S_ETCD_S3_SECRET_ACCESS_KEY }}
+          K3S_SEALING_CERT_PEM: ${{ secrets.K3S_SEALING_CERT_PEM }}
+          K3S_SEALING_KEY_PEM: ${{ secrets.K3S_SEALING_KEY_PEM }}
+          ARGOCD_GITHUB_APP_ID: ${{ secrets.ARGOCD_GITHUB_APP_ID }}
+          ARGOCD_GITHUB_APP_INSTALLATION_ID: ${{ secrets.ARGOCD_GITHUB_APP_INSTALLATION_ID }}
+          ARGOCD_GITHUB_APP_PRIVATE_KEY: ${{ secrets.ARGOCD_GITHUB_APP_PRIVATE_KEY }}
+          CONTABO_WG_PRIVATE_KEY_MAIN_1: ${{ secrets.CONTABO_WG_PRIVATE_KEY_MAIN_1 }}
+          CONTABO_WG_PRIVATE_KEY_MAIN_2: ${{ secrets.CONTABO_WG_PRIVATE_KEY_MAIN_2 }}
+          CONTABO_WG_PRIVATE_KEY_MAIN_3: ${{ secrets.CONTABO_WG_PRIVATE_KEY_MAIN_3 }}
+          CONTABO_WG_PRIVATE_KEY_REHEARSAL_1: ${{ secrets.CONTABO_WG_PRIVATE_KEY_REHEARSAL_1 }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/contabo"
+          # Exit codes of the helper: 0 done or nothing pending, 1 failed or
+          # outcome unknown after a write (the ledger may hold intent or
+          # failed), 2 refused before any write.
+          .venv/bin/python scripts/contabo_reinstall.py apply \
+            --root . --stack "${STACK}" \
+            --preview "${out}/preview.redacted.json" \
+            --destructive-ack "${DESTRUCTIVE_ACK}" \
+            --repo-revision "${REPO_REVISION}" \
+            --approved-plan "${out}/reinstall-plan.json"
+
   apply-report:
     name: Comment the apply result
-    needs: [dispatch-guard, verify, apply-plan, apply-guard, apply-run]
+    needs: [dispatch-guard, verify, apply-plan, apply-guard, apply-run, reinstall-run]
     if: >-
       always() &&
       needs.dispatch-guard.result == 'success' &&
@@ -805,7 +1094,9 @@ jobs:
           PLAN_RESULT: ${{ needs.apply-plan.result }}
           GUARD_RESULT: ${{ needs.apply-guard.result }}
           APPLY_RESULT: ${{ needs.apply-run.result }}
+          REINSTALL_RESULT: ${{ needs.reinstall-run.result }}
+          REPO_REVISION: ${{ needs.reinstall-run.outputs.repo_revision }}
         run: |
           set -euo pipefail
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
-            "Contabo up of stack ${STACK} at ${HEAD_SHA}: plan=${PLAN_RESULT} guard=${GUARD_RESULT} apply=${APPLY_RESULT} (run ${GITHUB_RUN_ID})."
+            "Contabo up of stack ${STACK} at ${HEAD_SHA}: plan=${PLAN_RESULT} guard=${GUARD_RESULT} apply=${APPLY_RESULT} reinstall=${REINSTALL_RESULT} revision=${REPO_REVISION:-none} (run ${GITHUB_RUN_ID})."

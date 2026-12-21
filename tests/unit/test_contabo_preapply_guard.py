@@ -1463,6 +1463,274 @@ def test_preview_steps_rejects_malformed_step_entries(steps: list[Any]) -> None:
     assert guard.preview_steps({"steps": []}) == []
 
 
+# ------------------------------------------------- reinstall config keys (S1.8)
+
+WG_KEY = "A" * 43 + "="
+FINGERPRINT = "ab" * 32
+
+
+def _reinstall_config(**extra: Any) -> str:
+    """Return a stack file text with the issue 389 keys and overrides."""
+    document = json.loads(_stack_yaml([{"name": "a"}]))
+    document["config"].update(extra)
+    return json.dumps(document)
+
+
+def test_parse_stack_config_reads_the_reinstall_keys() -> None:
+    """Valid node and stack keys are parsed into typed fields."""
+    node = {
+        "name": "main-1",
+        "wireguardIp": "10.89.0.1",
+        "wireguardPublicKey": WG_KEY,
+        "reinstall": {"generation": 2, "role": "join"},
+    }
+    placeholder = {
+        "name": "main-2",
+        "wireguardIp": "10.89.0.2",
+        "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY",
+    }
+    document = json.loads(_stack_yaml([node, placeholder]))
+    document["config"].update(
+        {
+            "contabo-clusters:image": "ubuntu-24.04",
+            "contabo-clusters:etcdS3Bucket": "backups-etcd",
+            "contabo-clusters:sealingCertSha256": FINGERPRINT,
+            "contabo-clusters:sshKeySecretIds": [12, 34],
+        }
+    )
+    config = guard.parse_stack_config(json.dumps(document), "main")
+    first, second = config.nodes
+    assert (first.wireguard_ip, first.wireguard_public_key) == ("10.89.0.1", WG_KEY)
+    assert (first.reinstall_generation, first.reinstall_role) == (2, "join")
+    assert (second.reinstall_generation, second.reinstall_role) == (None, None)
+    assert second.wireguard_public_key == "REPLACE_WITH_WG_PUBLIC_KEY"
+    assert config.image == "ubuntu-24.04"
+    assert config.etcd_s3_bucket == "backups-etcd"
+    assert config.sealing_key_fingerprint == FINGERPRINT
+    assert config.ssh_key_secret_ids == (12, 34)
+
+
+def test_parse_stack_config_reads_previous_member_removed() -> None:
+    """The reviewed acknowledgement is an optional integer inside reinstall."""
+    for value, expected in ((2, 2), (7, 7), (None, None)):
+        reinstall: dict[str, Any] = {"generation": 2, "role": "join"}
+        if value is not None:
+            reinstall["previousMemberRemoved"] = value
+        document = json.loads(_stack_yaml([{"name": "a", "reinstall": reinstall}]))
+        node = guard.parse_stack_config(json.dumps(document), "main").nodes[0]
+        assert node.previous_member_removed is expected
+    assert (
+        guard.parse_stack_config(_reinstall_config(), "main")
+        .nodes[0]
+        .previous_member_removed
+        is None
+    )
+
+
+def test_parse_stack_config_refuses_previous_member_removed_outside_reinstall() -> None:
+    """The key is not a node key of its own."""
+    document = json.loads(_stack_yaml([{"name": "a", "previousMemberRemoved": 1}]))
+    with pytest.raises(guard.GuardInputError, match="unsupported keys"):
+        guard.parse_stack_config(json.dumps(document), "main")
+
+
+def test_parse_stack_config_defaults_the_reinstall_keys_to_unset() -> None:
+    """An older stack file without the keys still parses."""
+    config = guard.parse_stack_config(_reinstall_config(), "main")
+    assert config.image is None and config.sealing_key_fingerprint is None
+    assert config.etcd_s3_bucket is None and config.ssh_key_secret_ids == ()
+    assert config.nodes[0].wireguard_ip is None
+
+
+def test_parse_stack_config_accepts_placeholders_for_stack_keys() -> None:
+    """A REPLACE_WITH_ fingerprint is valid in a preview."""
+    text = _reinstall_config(
+        **{"contabo-clusters:sealingCertSha256": "REPLACE_WITH_SEALING_KEY_SHA256"}
+    )
+    config = guard.parse_stack_config(text, "main")
+    assert guard.is_placeholder(config.sealing_key_fingerprint)
+
+
+@pytest.mark.parametrize(
+    ("node", "fragment"),
+    [
+        ({"wireguardIp": "10.90.0.1"}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": "not-an-ip"}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": 3}, "wireguardIp must be an IPv4"),
+        ({"wireguardIp": "fd00::1"}, "wireguardIp must be an IPv4"),
+        ({"wireguardPublicKey": "short="}, "wireguardPublicKey must be"),
+        ({"wireguardPublicKey": "A" * 44}, "wireguardPublicKey must be"),
+        ({"wireguardPublicKey": 5}, "wireguardPublicKey must be"),
+        ({"reinstall": 1}, "reinstall must be a mapping"),
+        ({"reinstall": {"generation": 1}}, "exactly generation and role"),
+        (
+            {"reinstall": {"generation": 1, "role": "init", "x": 1}},
+            "exactly generation and role",
+        ),
+        ({"reinstall": {"generation": 0, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": 1001, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": True, "role": "init"}}, "generation must be"),
+        ({"reinstall": {"generation": "1", "role": "init"}}, "generation must be"),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": True,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": False,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": 0,
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        (
+            {
+                "reinstall": {
+                    "generation": 2,
+                    "role": "join",
+                    "previousMemberRemoved": "2",
+                }
+            },
+            "previousMemberRemoved must be an integer",
+        ),
+        ({"reinstall": {"generation": 1, "role": "leader"}}, "role must be one of"),
+        ({"reinstall": {"generation": 1, "role": None}}, "role must be one of"),
+    ],
+)
+def test_parse_stack_config_refuses_malformed_node_keys(
+    node: dict[str, Any], fragment: str
+) -> None:
+    """Negative: malformed wireguard or reinstall node keys are input errors."""
+    with pytest.raises(guard.GuardInputError, match=fragment):
+        guard.parse_stack_config(_stack_yaml([{"name": "a", **node}]), "main")
+
+
+def test_parse_stack_config_still_refuses_unknown_node_keys() -> None:
+    """Unknown keys stay refused next to the newly accepted ones."""
+    node = {"name": "a", "wireguardIp": "10.89.0.1", "size": 3}
+    with pytest.raises(guard.GuardInputError, match="unsupported keys"):
+        guard.parse_stack_config(_stack_yaml([node]), "main")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("image", "Ubuntu 24"),
+        ("image", ""),
+        ("image", 3),
+        ("etcdS3Bucket", "X"),
+        ("etcdS3Bucket", "-bad-"),
+        ("sealingCertSha256", "AB" * 32),
+        ("sealingCertSha256", "ab" * 31),
+        ("sshKeySecretIds", "12"),
+        ("sshKeySecretIds", ["12"]),
+        ("sshKeySecretIds", [True]),
+        ("sshKeySecretIds", [0]),
+    ],
+)
+def test_parse_stack_config_refuses_malformed_stack_keys(key: str, value: Any) -> None:
+    """Negative: malformed image, bucket, fingerprint or ssh key ids are refused."""
+    with pytest.raises(guard.GuardInputError):
+        guard.parse_stack_config(
+            _reinstall_config(**{f"contabo-clusters:{key}": value}), "main"
+        )
+
+
+def test_check_nodes_refuses_a_wireguard_address_used_twice() -> None:
+    """Negative: one wireguardIp on two nodes (also across stacks) is a finding."""
+    main = _config(
+        "main",
+        [
+            {"name": "main-1", "wireguardIp": "10.89.0.1"},
+            {"name": "main-2", "wireguardIp": "10.89.0.2"},
+            {"name": "main-3"},
+        ],
+    )
+    rehearsal = _config("rehearsal", [{"name": "r-1", "wireguardIp": "10.89.0.1"}])
+    assert guard.check_nodes([main, rehearsal]).findings == (
+        "rehearsal/r-1 uses wireguardIp 10.89.0.1 already used by main/main-1",
+    )
+    unique = _config("rehearsal", [{"name": "r-1", "wireguardIp": "10.89.1.1"}])
+    assert guard.check_nodes([main, unique]).ok
+
+
+def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
+    """The committed files hold the agreed addresses, public keys and no trigger."""
+    configs = stack.load_stack_configs(ROOT)
+    main, rehearsal = configs["main"], configs["rehearsal"]
+    assert [n.wireguard_ip for n in main.nodes] == [
+        "10.89.0.1",
+        "10.89.0.2",
+        "10.89.0.3",
+    ]
+    assert [n.wireguard_ip for n in rehearsal.nodes] == ["10.89.1.1"]
+    assert (main.etcd_s3_bucket, rehearsal.etcd_s3_bucket) == (
+        "backups-etcd",
+        "backups-etcd-rehearsal",
+    )
+    for config in configs.values():
+        assert config.image == "ubuntu-24.04"
+        assert config.ssh_key_secret_ids == ()
+        assert not guard.is_placeholder(config.sealing_key_fingerprint)
+        assert not any(
+            guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
+        )
+        assert all(n.reinstall_generation is None for n in config.nodes)
+    # Public values from the S1.4/S1.9 generator; each stack has its own.
+    assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
+
+
+def test_check_nodes_refuses_a_public_key_used_twice() -> None:
+    """Review 5: one wireguardPublicKey on two nodes (across stacks) is a finding."""
+    main = _config(
+        "main",
+        [
+            {"name": "main-1", "wireguardPublicKey": WG_KEY},
+            {"name": "main-2", "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY"},
+            {"name": "main-3", "wireguardPublicKey": "REPLACE_WITH_WG_PUBLIC_KEY"},
+        ],
+    )
+    rehearsal = _config("rehearsal", [{"name": "r-1", "wireguardPublicKey": WG_KEY}])
+    assert guard.check_nodes([main, rehearsal]).findings == (
+        "rehearsal/r-1 reuses the wireguardPublicKey of main/main-1",
+    )
+    other = _config(
+        "rehearsal", [{"name": "r-1", "wireguardPublicKey": "C" * 43 + "="}]
+    )
+    assert guard.check_nodes([main, other]).ok
+
+
+@pytest.mark.parametrize("address", ["10.89.0.0", "10.89.1.255", "10.89.255.255"])
+def test_check_nodes_refuses_network_and_broadcast_looking_addresses(
+    address: str,
+) -> None:
+    """Review 5: a wireguardIp ending .0 or .255 is a finding."""
+    main = _config("main", [{"name": "main-1", "wireguardIp": address}])
+    rehearsal = _config("rehearsal", [{"name": "r-1"}])
+    findings = guard.check_nodes([main, rehearsal]).findings
+    assert findings == (
+        f"main/main-1 wireguardIp {address} looks like a network or broadcast address",
+    )
+
+
 # ------------------------------------------------------- Cloudflare R2 (issue 386)
 
 R2_TYPES = (

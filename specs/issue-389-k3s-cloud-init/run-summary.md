@@ -1,0 +1,109 @@
+# Run summary: S1.8 (#389), PR #794
+
+Times are Asia/Tbilisi (UTC+4). Counter authority: `attempts.json` (same
+directory); this file copies its observations.
+
+## Identity
+
+- Task: `issue-389`, target `contabo-clusters` (`pulumi/clusters`), stacks
+  `rehearsal` (contabo-test) and `main` (contabo-prod).
+- Branch `claude/389-k3s-cloud-init-4d0901`, base `origin/main`; main merged
+  in at 82ff4bd (brings S1.3 #793 and #788).
+- PR: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/794.
+- Rollout PR (stacked, draft):
+  https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/797
+  (`reinstall: {generation: 1, role: init}` on rehearsal-1).
+- Plugin flow: devops-sdlc (`/do-sdlc`). Roles: plan, review and gates by
+  Opus; implementation by Sonnet builders.
+
+## Stages
+
+| Stage | Attempt | Status | Evidence |
+| --- | --- | --- | --- |
+| issue | 1/5 | PASSED | #389 adopted; title and ACs match S1.8 |
+| plan | 1/5 | PASSED | `research.md`, `brief.md`, `prd.md`, `architecture.md`, `epics-stories.md`; readiness gate R1 REVISE, R2 REVISE, R3 READY (`readiness.md`) |
+| implement | 1/5 | PASSED | commits 1b16162, 0e1d201 |
+| review (final gate) | 3/5 | PASSED | see the final gate log |
+
+## Pre-gate review rounds
+
+- Security review rounds 1 to 3 (13, 5 and 3 findings) and one high-effort
+  code review (2 medium, 5 low): all fixed in 1b16162, 0e1d201 and 58c8c56.
+- CI fixes: ty `invalid-return-type`, xenon rank C (5 functions), and a
+  gitleaks private-key literal in a test (replaced by a runtime marker,
+  history squashed before review).
+
+## QA evidence
+
+- Unit suite with coverage at f47648e: 9210 passed, 3 skipped, TOTAL 21130
+  statements / 5878 branches, 100% line and branch, exit 0.
+- Real S1.3 seam integration test at f47648e: the WireGuard key, ruleset,
+  firewall unit and drop-ins go into the bootstrap object only; the user-data
+  scanner passes.
+- Live read-only previews at 2bb7311 (posted on #794, 2026-12-21 00:48 and
+  00:51): `/pulumi test preview` (stack `rehearsal`) and
+  `/pulumi prod preview` (stack `main`): all resources `same`,
+  `Reinstall: none`, all guards ok.
+- Not yet observed: the live rehearsal rebuild. It needs the merge
+  prerequisites below and the owner's apply on #797.
+
+## Final gate log
+
+### Iteration 1/5 (head 58c8c56, CI 51/51 green): FAILED
+
+- code-review high: FAIL. M1 RI017 used only the latest ledger status; M2
+  the rejoin acknowledgement was a sticky boolean; L1 token-refresh transport
+  error after a 401 left the bootstrap object; L2 preview summary showed
+  `Reinstall: none` when no plan was computed.
+- fr-nfr-reviewer: CONDITIONAL. F1 = L2; F2 NFR-389-4 deviation not recorded.
+- Fixed in f3d9d54 (sticky `memberGeneration`, integer acknowledgement equal
+  to the generation, definite rejection on refresh failure,
+  `Reinstall: unavailable`, recorded deviation).
+
+### Iteration 2/5 (head f3d9d54): PASSED, superseded
+
+- code-review high: PASS (3 low). fr-nfr-reviewer: PASS (1 low).
+- #794 then conflicted with main (S1.3 #793 merged), so the head changed.
+
+### Iteration 3/5 (head f47648e, CI 51/51 green): PASSED
+
+- Merge 82ff4bd: both sides kept; the retired `firewallSourceIpv4` and its
+  parser dropped. f47648e: real-seam test, definite rejections settle
+  `failed` without marking membership, `memberGeneration` validated,
+  findings shown under `Reinstall: none`.
+- code-review high: PASS (merge re-checked with `git merge-file`; no guard
+  check lost or duplicated; 1487 targeted tests passed). 2 low.
+- fr-nfr-reviewer: PASS. 2 low.
+- Final gate closed at 3/5. The next commit only records this round.
+
+## Follow-ups (low, non-blocking)
+
+- `tests/unit/test_contabo_reinstall.py` stack fixture still writes the
+  retired `firewallSourceIpv4`; add `firewallAttach: false` and a plan test
+  on the committed stack files.
+- Feed the real seam output through `FirstBoot` network parsing in a test.
+- A failure before the Contabo PUT (R2 upload, first token fetch) keeps
+  `intent`, so a never-joined node then needs the rejoin acknowledgement;
+  settle `failed` from the pre-intent entry instead.
+- NFR-389-4: hash-pin the apt packages and k3s system images.
+
+## Owner steps
+
+Merge prerequisites for the rollout (none block merging #794):
+
+1. S1.4/S1.9 secrets in `contabo-test`/`contabo-prod`, including
+   `CONTABO_WG_PRIVATE_KEY_<NODE>`.
+2. The real `sealingCertSha256` and every node's `wireguardPublicKey`
+   in the stack files.
+3. S1.5 buckets and the 1-day expiry rule on `contabo-bootstrap-objects/`.
+
+Rollout, rehearsal first (#797), then main-1 init, main-2 join, main-3 join,
+one node per PR:
+
+1. `/pulumi test preview`; check the DESTRUCTIVE block names only
+   rehearsal-1.
+2. Add the `allow-destructive-infra-change` label.
+3. `/pulumi test up`; approve the apply-plan job, then the reinstall-run job.
+
+The first `up` after this merge also shows an in-place `cluster-fw` rules
+update: #793's rules were never applied live.
