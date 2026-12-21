@@ -1577,11 +1577,6 @@ def waf_expression(zone_name: str) -> str:
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Tie one zone setting or ruleset step to the committed zone."""
     urn = step_urn(step)
-    if not config.edge_tls_enabled:
-        return [
-            f"{urn} changes an edge TLS resource while edgeTls.enabled is not "
-            f"true in the committed config of stack {config.stack}"
-        ]
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     zone_id = config.zone_id
@@ -1616,6 +1611,13 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
         if step_state(step).get("type") not in EDGE_TLS_TYPES:
             continue
         if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
+            continue
+        if not config.edge_tls_enabled:
+            findings.append(
+                f"{step_urn(step)} changes an edge TLS resource while "
+                f"edgeTls.enabled is not true in the committed config of stack "
+                f"{config.stack}"
+            )
             continue
         findings.extend(_edge_step_findings(step, config))
     return GuardResult("edge-tls", tuple(findings))
