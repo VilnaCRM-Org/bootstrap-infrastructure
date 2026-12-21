@@ -1,0 +1,183 @@
+{
+ "changeSummary": {
+  "same": 3
+ },
+ "steps": [
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+   },
+   "op": "refresh",
+   "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+  },
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "a",
+    "inputs": {
+     "name": "a",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "a",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "a",
+    "inputs": {
+     "name": "a",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "a",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+   },
+   "op": "refresh",
+   "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+  },
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "b",
+    "inputs": {
+     "name": "b",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "b",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "b",
+    "inputs": {
+     "name": "b",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "b",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+   },
+   "op": "refresh",
+   "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+  },
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::driftexp::pulumi:pulumi:Stack::driftexp-dev"
+  },
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "inputs": {
+     "name": "b",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "b",
+    "inputs": {
+     "name": "b",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "b",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::b"
+  },
+  {
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "inputs": {
+     "name": "a",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "a",
+    "inputs": {
+     "name": "a",
+     "size": 1
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "name": "a",
+     "size": 1,
+     "status": "running"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::driftexp::pulumi-python:dynamic:Resource::a"
+  }
+ ]
+}
