@@ -26,7 +26,13 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 | Round | FR/NFR review | Code review (high) | Notes |
 | --- | --- | --- | --- |
 | 1 | PASS (static; 6 non-blocking findings) | PASS (3 low findings) | fixes in `fix(#416): tolerate null provider keys and drop the unusable https edge form` |
-| 2 | PASS (static; 4 non-blocking: R4 wording, run-summary evidence, follow-up issue, flags POST check) | PASS (2 informational) | doc fixes in `docs(#416): final gate round 2 log and doc corrections`; at ed9967b the builder ran 1009 tests, 100% line+branch on the guard, `_zero_trust.py`, `__main__.py`; `/pulumi test preview` at efee37f succeeded (run 50809675384, no change expected with every switch off) |
+| 2 | PASS (static; 4 non-blocking: R4 wording, run-summary evidence, follow-up issue, flags POST check) | PASS (2 informational) | doc fixes in `docs(#416): final gate round 2 log and doc corrections`; at ed9967b the builder ran 1009 tests, 100% line+branch on the guard, `_zero_trust.py`, `__main__.py`; the `/pulumi test preview` at efee37f was refused fail-closed (`head-sha-mismatch`: a push landed before its verify step, run 50809675384) |
+
+## Previews and CI
+
+| Head | Evidence |
+| --- | --- |
+| 6b7f753 | CI 52/52 green. `/pulumi test preview` run 50811975478 and `/pulumi prod preview` run 50812464714 succeeded: every resource `same`, no Zero Trust or DNS step (all switches off). The rehearsal summary also listed a stale reinstall block (RI001) from an older `main`; `main` (d5d77ac, #817) was merged in after this. |
 
 ## Decisions (made autonomously; each with its reason)
 
