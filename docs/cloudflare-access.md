@@ -135,7 +135,10 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
   apply-time boundaries are the runtime exact-match guard and the
   `contabo-<env>` environment approval of the apply (required reviewer), which
   is meaningful only if the approver reviews the PR diff including the
-  `Pulumi.<stack>.yaml` diff before approving.
+  `Pulumi.<stack>.yaml` diff before approving. The guard itself
+  (`scripts/`) and the workflows (`.github/workflows/`) also run from the PR
+  head, so the approver must review changes there too; against a
+  write-access author the environment approval is the only boundary.
 - The token lives only in the `contabo-test` environment secret, read only by
   jobs that need the environment's approval.
 - Owner recommendation only; this PR neither changes nor enforces these

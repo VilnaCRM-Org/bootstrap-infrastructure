@@ -190,7 +190,9 @@ committed.
 - Residual risk: R2 Storage Write, Tunnel Write and Access Write cannot be
   narrowed below the account, so the test token can reach prod tunnels,
   Access objects and R2 buckets by direct API calls. Reviewed plans are held
-  to the stack's own resources by the pre-apply guard. Mitigations and the
+  to the stack's own resources by the pre-apply guard, which runs from the PR
+  head, so the environment approval of the apply, after reviewing the whole
+  diff, is the boundary against a write-access author. Mitigations and the
   owner's environment settings: `docs/cloudflare-access.md`, "Test token reach
   and its mitigations".
 
