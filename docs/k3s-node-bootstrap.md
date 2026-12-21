@@ -166,7 +166,8 @@ first rebuild and a higher number for each restart. The stack file parser
 refuses the key in any other stack, so `rehearsal` keeps its rules.
 
 An `intent` or `accepted` ledger write made while N is set records
-`rebuildMember: N` on that node's entry. Like `memberGeneration`, the value
+`rebuildMember: N` on that node's entry (without the flag, a join records the
+marker of its join server, if it has one). Like `memberGeneration`, the value
 is sticky, and a `failed` write never changes it. The plan entry carries
 `rebuild: N`, so the marker is part of the reviewed plan hash. While N is
 set:
@@ -204,8 +205,11 @@ Its verification is still void, so a join can never be sent to the old
 cluster.
 
 After the rebuild, every node is marked N. With nothing pending, the flag
-then has no effect. Remove it in a later reviewed PR. After removal, never
-set the same number again; always use a higher one.
+then has no effect, and removing it is an optional cleanup. Without the flag,
+a `join` inherits the marker of its join server, so a node that joins the
+rebuilt cluster later is marked N as well. Re-adding the same number
+therefore cannot waive RI017 for a real member. Start any new rebuild with a
+higher number.
 
 ### What first boot does during a rebuild
 

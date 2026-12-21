@@ -1322,7 +1322,8 @@ def _entry_for(
         for peer in config.nodes
         if peer.name in verified and peer.name != node.name
     }
-    join_server = peers[min(peers)] if node.reinstall_role == "join" and peers else None
+    peer = min(peers) if node.reinstall_role == "join" and peers else None
+    join_server = None if peer is None else peers[peer]
     ips = _live_ips(inputs.instances)
     entry: dict[str, Any] = {
         "node": node.name,
@@ -1334,10 +1335,23 @@ def _entry_for(
         "k3sVersion": _k3s_version(inputs.root),
         "publicIpv4": _node_ip(node, ips),
     }
-    rebuild = _rebuild(inputs)
+    rebuild = _entry_rebuild(inputs, peer)
     if rebuild is not None:
         entry["rebuild"] = rebuild
     return entry
+
+
+def _entry_rebuild(inputs: PlanInputs, peer: str | None) -> int | None:
+    """Return the rebuild the pending node may join, recorded as ``rebuildMember``.
+
+    It is ``clusterRebuild`` while that is set. Without it, a join inherits the
+    marker of its join server, so a node that joins a rebuilt cluster later is
+    marked as its member too, and re-adding the same number cannot waive RI017.
+    """
+    rebuild = _rebuild(inputs)
+    if rebuild is None and peer is not None:
+        rebuild = rebuild_member(inputs.ledger.nodes[peer])
+    return rebuild
 
 
 def build_plan(inputs: PlanInputs) -> dict[str, Any]:

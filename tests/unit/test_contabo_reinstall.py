@@ -4022,6 +4022,30 @@ class TestClusterRebuild:
         plan = rebuild_plan(tmp_path / "m3", new_init, (2, 3, 2), 2, init="main-2")
         assert plan["findings"] == []
 
+    def test_a_join_without_the_flag_inherits_the_marker(self, tmp_path: Path) -> None:
+        """Audit P3: a later join is marked; re-adding the same number keeps RI017."""
+        current = state(
+            entry("main-1", 2, rebuilt=1),
+            entry("main-2", 2, rebuilt=1),
+            entry("main-3", 1),
+        )
+        acked = configured(2, 2, 2)
+        acked["main_reinstall"]["main-3"]["previousMemberRemoved"] = 2
+        ledger, reports = current
+        plan = _plan(tmp_path, ledger=ledger, reports=reports, **acked)
+        assert plan["findings"] == []
+        assert plan["pending"][0]["rebuild"] == 1
+        joined = state(
+            entry("main-1", 2, rebuilt=1),
+            entry("main-2", 2, rebuilt=1),
+            entry("main-3", 2, rebuilt=1),
+            unverified=("main-3",),
+        )
+        assert codes(rebuild_plan(tmp_path / "again", joined, (2, 2, 3))) == ["RI017"]
+        old, old_reports = old_cluster()
+        plan = _plan(tmp_path / "old", ledger=old, reports=old_reports, **acked)
+        assert "rebuild" not in plan["pending"][0]
+
     def test_rehearsal_keeps_its_rules(self, tmp_path: Path) -> None:
         """The rehearsal stack file refuses the key."""
         with pytest.raises(stack.guard.GuardInputError, match="allowed only on main"):
