@@ -89,7 +89,6 @@ class Lab:
             "limits": {"memory": "256Mi", "ephemeral-storage": "256Mi"},
         }
         self.classes: list[Any] | None = None
-        self.argocd_priorities: list[Any] = [1000000, 1000000]
         self.prod_reads = 0
         self.prod_replaced = False
         self.prod_phase = "Running"
@@ -161,7 +160,6 @@ class Lab:
             ("get namespace ", self.namespace),
             ("get crd ", self.crd),
             ("get priorityclasses", self.priority),
-            ("--namespace argocd get pods", self.argocd_pods),
             ("get pod np-t13-prod-ok", self.prod_pod),
             ("get configmaps,", self.escapes),
             ("get pods --all-namespaces", self.pods),
@@ -302,13 +300,6 @@ class Lab:
         for item in items:
             item.pop("description")
             item.pop("globalDefault")
-        return reply(0, json.dumps({"items": items}))
-
-    def argocd_pods(self, _joined: str) -> Any:
-        items = [
-            {"metadata": {"name": f"argocd-{i}"}, "spec": {"priority": value}}
-            for i, value in enumerate(self.argocd_priorities)
-        ]
         return reply(0, json.dumps({"items": items}))
 
     def prod_pod(self, _joined: str) -> Any:
@@ -1000,13 +991,14 @@ def test_admission_pairs_each_priority_rejection_with_a_control(env: Env) -> Non
         lambda lab: setattr(lab, "prod_deleting", True),
     ],
 )
-def test_prod_control_pod_must_survive_the_over_quota_rejection(
+def test_admission_only_control_must_leave_the_prod_pod_untouched(
     env: Env, capsys: Any, change: Any
 ) -> None:
     change(env.lab)
     assert env.run("kind") == 1
     assert (
-        "prod control pod was replaced, evicted or stopped" in capsys.readouterr().err
+        "admission-only control: the prod pod was replaced or stopped"
+        in capsys.readouterr().err
     )
 
 
@@ -1080,15 +1072,6 @@ def test_live_priority_classes_without_global_default_pass(env: Env) -> None:
         item.pop("globalDefault")
     env.lab.classes = live
     assert env.run() == 0
-
-
-@pytest.mark.parametrize("priorities", [[], [1000000, 0], [1000000, None]])
-def test_every_argocd_pod_must_run_at_platform_priority(
-    env: Env, capsys: Any, priorities: list[Any]
-) -> None:
-    env.lab.argocd_priorities = priorities
-    assert env.run("kind") == 1
-    assert "Argo CD pods must run at priority 1000000" in capsys.readouterr().err
 
 
 def test_the_class_template_is_the_single_source_and_must_be_valid(

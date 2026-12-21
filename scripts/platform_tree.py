@@ -169,7 +169,6 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("repoServer", "replicas"): 1,
     ("applicationSet", "replicas"): 1,
     ("global", "networkPolicy", "create"): True,
-    ("global", "priorityClassName"): "vilna-platform",
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
     ("crds", "keep"): True,
@@ -1080,23 +1079,39 @@ def _check_priority_classes(ck: Checker) -> None:
         ck.add("PT013", PRIORITY_FILE, "", message)
 
 
-def rendered_priority_problems(rendered: str) -> list[str]:
-    """Why a rendered Argo CD pod template does not name ``vilna-platform``."""
-    seen = 0
-    problems = []
+PRIORITY_FIELDS = ("value", "preemptionPolicy", "globalDefault")
+
+
+def _priority_summary(doc: Mapping[Any, Any]) -> tuple[Any, ...]:
+    return tuple(
+        doc.get(key, False if key == "globalDefault" else None)
+        for key in PRIORITY_FIELDS
+    )
+
+
+def rendered_priority_problems(
+    rendered: str, reviewed: Sequence[Mapping[Any, Any]]
+) -> list[str]:
+    """Why the PriorityClasses of the rendered chart differ from the reviewed four."""
+    got: dict[str, list[tuple[Any, ...]]] = {}
     for doc in _yaml().safe_load_all(rendered):
-        kind = _dig(doc, "kind")
-        if kind not in POD_TEMPLATE_KINDS:
-            continue
-        seen += 1
-        got = _dig(doc, "spec", "template", "spec", "priorityClassName")
-        if got != PLATFORM_PRIORITY:
-            who = f"{kind}/{_dig(doc, 'metadata', 'name')}"
+        if _dig(doc, "kind") == "PriorityClass":
+            name = str(_dig(doc, "metadata", "name"))
+            got.setdefault(name, []).append(_priority_summary(doc))
+    want = {
+        str(_dig(doc, "metadata", "name")): _priority_summary(doc) for doc in reviewed
+    }
+    problems = []
+    for name in sorted(got.keys() - want.keys()):
+        problems.append(f"{name}: PriorityClass is not one of the reviewed four")
+    for name in sorted(want.keys() - got.keys()):
+        problems.append(f"{name}: reviewed PriorityClass is missing from the render")
+    for name in sorted(got.keys() & want.keys()):
+        if got[name] != [want[name]]:
             problems.append(
-                f"{who}: priorityClassName must be {PLATFORM_PRIORITY!r}, got {got!r}"
+                f"{name}: {list(PRIORITY_FIELDS)} must be {list(want[name])}, "
+                f"got {[list(item) for item in got[name]]}"
             )
-    if not seen:
-        problems.append("the render holds no Deployment, StatefulSet or Job")
     return problems
 
 
@@ -2312,11 +2327,13 @@ def run_e2e(cfg: E2EConfig, deps: Deps) -> None:
 
 
 def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT013: every Argo CD pod template of every environment render is classed."""
+    """PT013: every environment render holds exactly the reviewed four classes."""
+    text = (root / PRIORITY_FILE).read_text(encoding="utf-8")
+    reviewed = [doc for doc in _yaml().safe_load_all(text) if isinstance(doc, dict)]
     findings = []
     for env in ENVIRONMENTS:
         rendered = render_argocd(root, env, helm, runner)
-        for message in rendered_priority_problems(rendered):
+        for message in rendered_priority_problems(rendered, reviewed):
             where = f"render[{env}]"
             findings.append(
                 Finding("PT013", f"{ADDONS_DIR}/{SELF_ADDON}", where, message)

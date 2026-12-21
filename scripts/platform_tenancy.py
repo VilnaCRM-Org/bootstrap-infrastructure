@@ -1115,6 +1115,41 @@ def _size_problems(values: Mapping[str, Any]) -> list[str]:
     return out
 
 
+def _priority_values(ck: Collector) -> dict[str, Any] | None:
+    """Name to value of every PriorityClass of the add-on; TN010 when it is absent."""
+    path = ck.root / pt.PRIORITY_FILE
+    if not path.is_file():
+        ck.add("TN010", pt.PRIORITY_FILE, "", "file is missing")
+        return None
+    yaml = _yaml()
+    try:
+        docs = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        ck.add("TN014", pt.PRIORITY_FILE, "", f"cannot read YAML: {exc}")
+        return None
+    return {
+        str(pt._dig(doc, "metadata", "name")): doc.get("value")
+        for doc in docs
+        if isinstance(doc, dict)
+    }
+
+
+def _check_priority_deny(ck: Collector) -> None:
+    """TN010: no class above ``vilna-prod`` may escape the prod deny-list."""
+    values = _priority_values(ck)
+    prod = (values or {}).get("vilna-prod")
+    if not isinstance(prod, int):
+        return
+    denied = DENY_PRIORITY["prod"][2]
+    for name, value in values.items():
+        if isinstance(value, int) and value > prod and name not in denied:
+            message = (
+                f"PriorityClass {name} (value {value}) is above vilna-prod "
+                f"({prod}) but not in the prod quota {DENY_PRIORITY['prod'][0]}"
+            )
+            ck.add("TN010", pt.PRIORITY_FILE, name, message)
+
+
 def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
     """TN007, TN008 and TN010 on values.yaml; True when the render is checkable."""
     if values.get("classes") != CLASSES:
@@ -1126,6 +1161,7 @@ def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
     problems = _size_problems(values)
     for message in problems:
         ck.add("TN010", VALUES_FILE, "sizes", message)
+    _check_priority_deny(ck)
     return not problems
 
 
@@ -1949,7 +1985,6 @@ FIXTURE_REL = "tests/fixtures/platform/tenancy"
 CRD_NAME = "sealedsecrets.bitnami.com"
 TEST_PRIORITY = "vilna-test"
 PROD_ADMISSION_NAMESPACE = "website"
-PLATFORM_PODS_PRIORITY = 1000000
 TENANT_PROJECT_CASES = (
     ("t18.yaml", "fixture-t18", "probe-svc-test", DESTINATION_MISMATCH),
     (
@@ -2736,25 +2771,14 @@ def _assert_priority_classes(session: Session) -> None:
     print("e2e: live PriorityClasses equal the add-on template", flush=True)
 
 
-def _assert_argocd_priority(session: Session) -> None:
-    """E4: every live Argo CD pod runs at the platform priority."""
-    data = session.kube.json("--namespace", pt.ARGOCD_NAMESPACE, "get", "pods")
-    pods = [item for item in data.get("items") or [] if isinstance(item, dict)]
-    stray = {
-        str(pt._dig(item, "metadata", "name")): pt._dig(item, "spec", "priority")
-        for item in pods
-        if pt._dig(item, "spec", "priority") != PLATFORM_PODS_PRIORITY
-    }
-    if not pods or stray:
-        raise E2EError(
-            f"Argo CD pods must run at priority {PLATFORM_PODS_PRIORITY}: "
-            f"{len(pods)} pods, off-priority {stray}"
-        )
-    print(f"e2e: {len(pods)} Argo CD pods run at vilna-platform priority", flush=True)
+def _prod_control_admission_only(session: Session) -> None:
+    """AC1, admission only: an over-quota test pod is rejected at admission.
 
-
-def _prod_control_survives(session: Session) -> None:
-    """AC1: an over-quota test pod is rejected and a prod pod is left alone."""
+    The rejected pod never reaches the scheduler, so this cannot prove that
+    nothing is preempted. Preemption safety comes from ``vilna-test`` having
+    ``preemptionPolicy: Never`` and from the class order. The control only
+    shows that the rejection leaves an existing prod pod untouched.
+    """
     namespace = PROD_ADMISSION_NAMESPACE
     prod = _admission_pod(session, "np-t13-prod-ok", namespace, None)
     _expect_admitted(session, prod, "prod pod without a priority class")
@@ -2777,8 +2801,10 @@ def _prod_control_survives(session: Session) -> None:
     same = pt._dig(before, "metadata", "uid") == pt._dig(after, "metadata", "uid")
     running = pt._dig(after, "status", "phase") == "Running"
     if not (same and running and not pt._dig(after, "metadata", "deletionTimestamp")):
-        raise E2EError("the prod control pod was replaced, evicted or stopped")
-    print("e2e: the prod control pod kept its UID and kept Running", flush=True)
+        raise E2EError("admission-only control: the prod pod was replaced or stopped")
+    print(
+        "e2e: admission-only control: the prod pod kept its UID and Running", flush=True
+    )
 
 
 def _priority_admission(session: Session) -> None:
@@ -2795,7 +2821,7 @@ def _priority_admission(session: Session) -> None:
     _expect_rejected(
         session, platform, "deny-platform-priority", "prod pod with vilna-platform"
     )
-    _prod_control_survives(session)
+    _prod_control_admission_only(session)
 
 
 def _admission(session: Session) -> None:
@@ -3162,7 +3188,6 @@ def _body(session: Session) -> None:
     _ensure_namespaces(session)
     _project_cases(session)
     _assert_priority_classes(session)
-    _assert_argocd_priority(session)
     _admission(session)
     if session.args.cluster != "k3d":
         print(SKIP_LINE, flush=True)

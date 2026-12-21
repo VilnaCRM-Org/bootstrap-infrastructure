@@ -2,16 +2,15 @@
 
 ## Decisions
 
-### D1 PriorityClasses ship with the Argo CD add-on
+### D1 PriorityClasses ship with the Argo CD add-on (phase 1)
 
 `platform/addons/argocd/templates/priorityclasses.yaml` holds four static
 `scheduling.k8s.io/v1` PriorityClass objects (no template actions). Reason:
 `scripts/platform_tree.py bootstrap` applies the argocd render server-side at
-first boot, so the classes exist in the same apply as the Argo CD workloads
-that name them. Helm orders PriorityClass first; a ReplicaSet retries pod
-creation if a race occurs. Afterwards the Application `argocd` self-manages
-them. Any other home (root project, a new add-on) is synced by Argo CD itself,
-so Argo CD could not name its own class without a first-boot deadlock.
+first boot, and afterwards the Application `argocd` self-manages the classes as
+plain Sync-phase resources (no hook dependency). Any other home (root project,
+a new add-on) is synced by Argo CD itself, so Argo CD could not name its own
+class without a first-boot deadlock. In phase 1 no Argo CD pod names a class.
 
 `addon-argocd` gains `scheduling.k8s.io/PriorityClass` in its
 `clusterResourceWhitelist`, and `ADDON_CLUSTER_KINDS["argocd"]` in
@@ -22,7 +21,7 @@ value needs a new class name.
 
 | Class | value | preemptionPolicy | Used by |
 | --- | --- | --- | --- |
-| `vilna-platform` | 1000000 | PreemptLowerPriority | Argo CD now; platform add-ons and data tier opt in |
+| `vilna-platform` | 1000000 | PreemptLowerPriority | platform add-ons and data tier opt in; Argo CD in phase 2 |
 | `vilna-prod` | 0 | PreemptLowerPriority | prod services |
 | `vilna-batch` | -1000 | Never | prod batch Jobs |
 | `vilna-test` | -10000 | Never | every pod in a test namespace |
@@ -35,11 +34,19 @@ are negative and `Never`: they cannot preempt anything, and the kubelet ranks
 them first for eviction under memory pressure (after usage above requests).
 k3s CoreDNS and metrics-server keep `system-cluster-critical`.
 
-### D2 Argo CD at `vilna-platform`
+### D2 Argo CD at `vilna-platform` (phase 2, separate PR)
 
-`argo-cd.global.priorityClassName: vilna-platform` in
-`platform/addons/argocd/values.yaml`; PT009 (`ARGOCD_VALUES`) pins it so an
-overlay cannot drop it.
+Not in this PR. Setting `argo-cd.global.priorityClassName: vilna-platform` on a
+cluster where Argo CD already runs also classes the upstream `redis-secret-init`
+Job, a Helm pre-install/pre-upgrade hook that Argo CD runs as PreSync, before
+the Sync-phase PriorityClasses exist: the Job would wait on a missing class and
+deadlock the upgrade. Phase 2 lands after Argo CD has synced the classes on
+every cluster. It adds the value to `platform/addons/argocd/values.yaml`, pins
+it in PT009 (`ARGOCD_VALUES`), requires every Argo CD pod template to name
+`vilna-platform` in PT013 (`--helm`) and asserts in the e2e that live Argo CD
+pods have priority 1000000. Phase 2 is a separate follow-up pull request,
+opened only after this one is merged and synced; it also needs a PT013 render
+fixture that contains Argo CD workloads.
 
 ### D3 Priority enforcement in tenant namespaces
 
@@ -93,8 +100,8 @@ UTC daily, at `vilna-test` priority. Recorded in `docs/platform-tenancy.md`.
 - All new quotas and policies live only in catalog tenant namespaces
   (`website`, `website-test` today). `argocd`, `kube-system`, `sealed-secrets`
   and other platform namespaces get no quota and no NetworkPolicy here.
-- Argo CD is the only pod that names a new class, and the class ships in the
-  same apply as Argo CD.
+- In phase 1 no pod outside tenant namespaces names a new class; phase 2 moves
+  Argo CD to `vilna-platform` only after the classes are synced everywhere.
 - No class is `globalDefault`; unclassed platform pods keep priority 0, which
   is not below any service class.
 
@@ -102,15 +109,16 @@ UTC daily, at `vilna-test` priority. Recorded in `docs/platform-tenancy.md`.
 
 | Case | Kind | Proves |
 | --- | --- | --- |
-| U1 | unit (platform_tree) | PT008 accepts PriorityClass for `addon-argocd` only; PT009 pins `global.priorityClassName` |
+| U1 | unit (platform_tree) | PT008 accepts PriorityClass for `addon-argocd` only (PT009 pin of `global.priorityClassName` moves to phase 2) |
 | U2 | unit (platform_tenancy) | expected objects: new quota keys, new priority quotas, LimitRange ephemeral; TN010 fixtures for a missing key and a missing priority quota |
 | U3 | unit | the four classes: values strictly ordered platform > prod > batch > test, test and batch `Never`, none `globalDefault` |
 | U4 | chart unit | `priorityClassName` rendered when set, rejected outside the enum |
-| E1 | e2e T13 (k3d, CI) | test pod without class rejected by `deny-other-priority`; `vilna-prod` in test rejected; `vilna-platform` in prod rejected; over-quota test pod rejected while a prod control pod keeps its UID and phase Running |
-| U5 | unit (platform_tree) | every Deployment, StatefulSet and Job pod template of `render_argocd` output names `vilna-platform` (fails if `global.priorityClassName` is dropped or a component ignores it) |
+| E1 | e2e T13 (k3d, CI) | test pod without class rejected by `deny-other-priority`; `vilna-prod` in test rejected; `vilna-platform` in prod rejected; over-quota test pod rejected (admission-only control: a prod pod keeps its UID and phase Running; preemption safety comes from `vilna-test` `Never` and the class order, not from this check) |
+| U5 | unit (platform_tree) | the PriorityClass set of the `render_argocd` output equals the reviewed four (PT013 `--helm`); an extra, missing or changed class fails (the pod-template check moves to phase 2) |
+| U6 | unit (platform_tenancy) | TN010: a class above `vilna-prod` that is not in `DENY_PRIORITY["prod"]` fails |
 | E2 | e2e matrix (existing) | `T6 none (test) -> prod-a` blocked |
 | E3 | e2e (k3d, CI) | the four classes exist live with the chart values, preemptionPolicy and `globalDefault: false`; the e2e no longer creates stand-in classes (`PRIORITY_CLASSES` fixture removed), so a missing or changed chart class fails the run |
-| E4 | e2e (k3d, CI) | every live Argo CD core pod has `.spec.priority == 1000000` |
+| E4 | phase 2 | every live Argo CD core pod has `.spec.priority == 1000000` (removed from this PR) |
 
 e2e adjustments forced by D3 and D4 (gate review, round 1):
 
@@ -127,5 +135,6 @@ e2e adjustments forced by D3 and D4 (gate review, round 1):
   by priority. A prod pod above its requests can go before a test pod within
   its requests; "test first" holds inside each group. Services keep requests
   honest (LimitRange defaults, S4.9 sizing).
-- `vilna-platform` (PreemptLowerPriority) may preempt prod pods when a node is
-  full, notably on the one-node rehearsal cluster. Intended: Argo CD must run.
+- `vilna-platform` (PreemptLowerPriority) may preempt prod pods and unclassed
+  platform pods (Sealed Secrets, data tier until opt-in); platform add-ons
+  should opt into `vilna-platform`. Notable on the one-node rehearsal cluster.

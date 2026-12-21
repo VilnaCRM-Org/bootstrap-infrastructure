@@ -1750,16 +1750,6 @@ def test_pt013_class_policy(tree: Path, change: Any, needle: str) -> None:
     assert any(needle in item for item in found)
 
 
-def test_pt013_pt009_pins_the_argocd_priority_class(tree: Path) -> None:
-    set_value(
-        tree, f"{ADDON}/values-prod.yaml", ("global", "priorityClassName"), "vilna-prod"
-    )
-    assert findings(tree, "PT009") == [
-        f"PT009 {ADDON}/values-prod.yaml argo-cd.global.priorityClassName: "
-        "must be 'vilna-platform', got 'vilna-prod'"
-    ]
-
-
 def test_pt008_argocd_project_may_not_drop_priority_class(tree: Path) -> None:
     edit(
         tree,
@@ -1780,48 +1770,6 @@ def test_pt008_argocd_project_may_not_drop_priority_class(tree: Path) -> None:
     assert len(findings(tree, "PT008")) == 1
 
 
-def workload(kind: str, name: str, priority: Any = "vilna-platform") -> dict[str, Any]:
-    spec: dict[str, Any] = {}
-    if priority is not None:
-        spec["priorityClassName"] = priority
-    return {
-        "kind": kind,
-        "metadata": {"name": name},
-        "spec": {"template": {"spec": spec}},
-    }
-
-
-def rendered(*docs: Any) -> str:
-    return yaml.safe_dump_all(docs, sort_keys=False)
-
-
-def test_rendered_priority_accepts_classed_pod_templates() -> None:
-    text = rendered(
-        workload("Deployment", "a"),
-        workload("StatefulSet", "b"),
-        workload("Job", "c"),
-        {"kind": "ConfigMap", "metadata": {"name": "ignored"}},
-    )
-    assert pt.rendered_priority_problems(text) == []
-
-
-@pytest.mark.parametrize("kind", ["Deployment", "StatefulSet", "Job"])
-@pytest.mark.parametrize("priority", [None, "vilna-prod", ""])
-def test_rendered_priority_rejects_other_classes(kind: str, priority: Any) -> None:
-    text = rendered(workload("Deployment", "ok"), workload(kind, "bad", priority))
-    problems = pt.rendered_priority_problems(text)
-    assert problems == [
-        f"{kind}/bad: priorityClassName must be 'vilna-platform', got {priority!r}"
-    ]
-
-
-def test_rendered_priority_needs_a_workload() -> None:
-    text = rendered({"kind": "ConfigMap"})
-    assert pt.rendered_priority_problems(text) == [
-        "the render holds no Deployment, StatefulSet or Job"
-    ]
-
-
 def fake_helm(text: str) -> Any:
     seen: list[list[str]] = []
 
@@ -1833,18 +1781,56 @@ def fake_helm(text: str) -> Any:
     return runner
 
 
+def class_render(*extra: Any, drop: str | None = None) -> str:
+    docs = [d for d in class_docs() if d["metadata"]["name"] != drop]
+    return yaml.safe_dump_all([*docs, *extra], sort_keys=False)
+
+
+def test_rendered_classes_accept_the_reviewed_four() -> None:
+    other = {"kind": "ConfigMap", "metadata": {"name": "ignored"}}
+    text = class_render(other)
+    assert pt.rendered_priority_problems(text, class_docs()) == []
+    stripped = [
+        {k: v for k, v in d.items() if k != "globalDefault"} for d in class_docs()
+    ]
+    text = yaml.safe_dump_all(stripped, sort_keys=False)
+    assert pt.rendered_priority_problems(text, class_docs()) == []
+
+
+def test_rendered_classes_reject_an_extra_class() -> None:
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    assert pt.rendered_priority_problems(class_render(extra), class_docs()) == [
+        "vilna-extra: PriorityClass is not one of the reviewed four"
+    ]
+
+
+def test_rendered_classes_reject_a_missing_class() -> None:
+    assert pt.rendered_priority_problems(
+        class_render(drop="vilna-test"), class_docs()
+    ) == ["vilna-test: reviewed PriorityClass is missing from the render"]
+
+
+def test_rendered_classes_reject_changed_or_repeated_classes() -> None:
+    changed = dict(class_docs()[1], value=7, globalDefault=True)
+    text = class_render(changed)
+    problems = pt.rendered_priority_problems(text, class_docs())
+    assert len(problems) == 1 and problems[0].startswith("vilna-prod: ")
+    assert "7" in problems[0] and "True" in problems[0]
+
+
 def test_cli_check_helm_renders_every_environment(
     tree: Path, tmp_path: Path, capsys: Any
 ) -> None:
     helm = write(tmp_path, "helm", "#!/bin/sh\n")
-    runner = fake_helm(rendered(workload("Deployment", "a")))
+    runner = fake_helm(class_render())
     argv = ["check", "--root", str(tree), "--helm", str(helm)]
     assert pt.main(argv, pt.Deps(runner=runner)) == 0
     assert len(runner.seen) == len(pt.ENVIRONMENTS)
-    bad = fake_helm(rendered(workload("Deployment", "a", None)))
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    bad = fake_helm(class_render(extra))
     assert pt.main(argv, pt.Deps(runner=bad)) == 1
     err = capsys.readouterr().err
-    assert f"PT013 {ADDON} render[prod]: Deployment/a: priorityClassName" in err
+    assert f"PT013 {ADDON} render[prod]: vilna-extra: PriorityClass" in err
 
 
 def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:

@@ -78,7 +78,6 @@ argo-cd:
     annotations:
       argocd.argoproj.io/sync-options: Delete=false
   global:
-    priorityClassName: vilna-platform
     networkPolicy:
       create: true
     image:
