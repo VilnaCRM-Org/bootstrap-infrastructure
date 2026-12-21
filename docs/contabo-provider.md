@@ -162,10 +162,10 @@ Attaching (issue 792): `firewallAttach: true` in `Pulumi.rehearsal.yaml`
 attaches the firewall to the rehearsal node. This is the statefulness canary:
 Contabo does not document whether replies to outbound connections pass, so the
 first attach is on a disposable one-node stack. That stack has no accept rule,
-so all inbound traffic is dropped. `Pulumi.main.yaml` stays `false`. `main`
-attaches in its own later one-line PR, after main-1, main-2 and main-3 are
-verified and the rehearsal generation 2 reinstall under the attached firewall
-passed. The reinstall plan enforces the order: RI018 refuses an attach in the
+so all inbound traffic is dropped. `Pulumi.main.yaml` sets
+`firewallAttach: true` in its own PR, after main-1, main-2 and main-3 are
+verified; apply it with `/pulumi prod up` only after the rehearsal generation 2
+reinstall under the attached firewall passed. The reinstall plan enforces the order: RI018 refuses an attach in the
 same apply as a pending reinstall, and RI019 refuses an attach while a
 configured node is not verified. Both block an `up` even when no node is
 pending. The order, the live checks and the recovery are in
@@ -202,10 +202,9 @@ Contabo VNC console of the server.
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |
 | Firewall rules replaced | In-place update of the firewall; on `rehearsal` it is attached and has no accept rule | None while the change adds no accept rule for an admin port |
-| `firewallAttach` stays false on `main` | No `main` instance is filtered | None |
 | Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
 | `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 or VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
-| Later `firewallAttach: true` on `main` | Everything except UDP 51820 from peers is dropped | Same; RI019 refuses it until all main nodes are verified |
+| `firewallAttach: true` on `main` (issue 792) | Everything except UDP 51820 from the main peers is dropped | SSH from the internet stops; needs S38.3 or VNC. RI019 refuses it until all main nodes are verified. Undo: reviewed revert plus `/pulumi prod up` (API only) |
 
 S1.8 consumes the policy through
 `scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
@@ -482,5 +481,5 @@ on every `pulumi preview` and `pulumi up`.
   `main-1`).
 - Firewall source: resolved by S1.3 (#384). `main` accepts only UDP 51820
   from the main peers (derived from the instance addresses), `rehearsal` has
-  no rule. The firewall is attached on `rehearsal` only (issue 792); the
-  `main` attach is a later PR after the joins (RI019).
+  no rule. Both stacks attach the firewall (issue 792): `rehearsal` first as
+  the canary, `main` after its joins (RI019).

@@ -386,6 +386,36 @@ def test_account_tokens_are_scoped_by_group_and_resource(
         }
 
 
+def test_bucket_tokens_each_cover_exactly_one_bucket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FR-6/AC1: a bucket token names one bucket, so it cannot reach another.
+
+    Cloudflare denies every bucket that is not a key in the policy
+    ``resources``, so the deny of ``backups-pg*`` for the etcd tokens follows
+    from the single resource. The main token holds only the main bucket and
+    the rehearsal token only the rehearsal bucket.
+    """
+    recorder = _run_program(monkeypatch)
+    bucket_prefix = "com.cloudflare.edge.r2.bucket."
+    bucket_keys: dict[str, list[str]] = {}
+    for kind, name, kwargs in recorder.resources:
+        if kind != "AccountToken":
+            continue
+        for policy in kwargs["policies"]:
+            keys = list(json.loads(policy["resources"]))
+            if any(key.startswith(bucket_prefix) for key in keys):
+                bucket_keys[name] = keys
+    assert set(bucket_keys) >= {"k3s-etcd-main", "k3s-etcd-rehearsal"}
+    for name, keys in bucket_keys.items():
+        assert len(keys) == 1, name
+    prefix = f"{bucket_prefix}{ACCOUNT}_default_"
+    assert bucket_keys["k3s-etcd-main"] == [f"{prefix}backups-etcd"]
+    assert bucket_keys["k3s-etcd-rehearsal"] == [f"{prefix}backups-etcd-rehearsal"]
+    for name in ("k3s-etcd-main", "k3s-etcd-rehearsal"):
+        assert "backups-pg" not in json.dumps(_token(recorder, name)["policies"])
+
+
 def test_environment_secrets_table_and_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
