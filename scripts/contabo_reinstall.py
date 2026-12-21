@@ -14,7 +14,7 @@ Subcommands:
   while a node is pending. RI018 and RI019 refuse a firewall attach and also
   refuse it when no node is pending (issue 792).
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
-  approved plan, checks the bootstrap inputs (RI018: the Cloudflare tunnel
+  approved plan, checks the bootstrap inputs (RI020: the Cloudflare tunnel
   tokens of a Zero Trust stack), then wipes at most one node:
   two-phase ledger, bootstrap object, presigned URLs, user data scan and one
   Contabo ``PUT /v1/compute/instances/<id>``.
@@ -1449,7 +1449,7 @@ def tunnel_tokens(tunnels: Mapping[str, Mapping[str, str | None]]) -> tuple[str,
 def tunnel_findings(
     ctx: ApplyContext, inputs: PlanInputs, entry: Mapping[str, Any]
 ) -> list[Finding]:
-    """RI018: fetch the node's tunnel tokens when Zero Trust is enabled.
+    """RI020: fetch the node's tunnel tokens when Zero Trust is enabled.
 
     Missing credentials are RI008 (names only). A fetched token is masked at
     once and stored in ``ctx.tunnels``; nothing is written to R2 or Contabo.
@@ -1472,7 +1472,7 @@ def tunnel_findings(
     except ReinstallError as error:
         # Tokens fetched before the failure stay hidden for later output.
         ctx.tunnels[node] = section
-        return [("RI018", node, str(error))]
+        return [("RI020", node, str(error))]
     ctx.tunnels[node] = section
     return []
 

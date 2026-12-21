@@ -55,6 +55,13 @@ the same briefs.
 | 1 | FAIL: F1 Zero Trust resources lacked `retainOnDelete` (guard would refuse `up`); F2 VNC runbook assumed a console login that does not exist; F3 probe risk (known); F4 empty log | not run (fr-nfr failed first) | 5dbe007 |
 | 2 | PASS (static; F1/F2 fixed, F3 probe risk stays an owner pre-enable check) | PASS (1444 touched-suite tests run by the reviewer) | e5e4f80 |
 
-Round 2 is the final gate. The next commit changes only this log and one
-docstring line (RI018 belongs to `apply`, as the reviewer noted); CI must be
-green on that head before the PR is marked ready.
+| 3 | FAIL: F1 RI018 reused (main's #792 attach code); F2 #792 attach still listed as follow-up, no 7844/443 check under the firewall; F3 two docs claim Access works today | FAIL: same RI018 clash (953 tests pass) | 8e6254c (merge of #804/#817) |
+
+Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
+Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
+docs/cloudflare-access.md proves the host connector under the attached
+rehearsal firewall (record QUIC or http2); the rehearsal stack comment and
+docs/k3s-node-bootstrap.md now say Access applies only after zeroTrust is
+enabled and the node is reinstalled. A generic one-code-one-meaning test was
+not added: codes are plain string literals, and the reviewers' grep is the
+cheaper check (decision: keep scope small).

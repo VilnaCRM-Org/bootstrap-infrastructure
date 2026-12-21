@@ -158,8 +158,9 @@ that.
 Order, one change per apply:
 
 1. `rehearsal` attaches first (`/pulumi test up`). Preconditions: rehearsal-1
-   is verified (RI019 enforces it), the S38.3 tunnel reaches it and the VNC
-   console works.
+   is verified (RI019 enforces it) and the VNC console works. The S38.3
+   tunnel did not exist at attach time; its check under the attached
+   firewall is an owner step in docs/cloudflare-access.md.
 2. The `main` rollout continues detached: main-1 init, then main-2 and main-3
    join over WireGuard, each in its own apply.
 3. Rehearsal-1 generation 2 reinstall under the attached firewall. A done
@@ -195,7 +196,7 @@ Live checks:
 
 | Check | How | When | Proves |
 | --- | --- | --- | --- |
-| Statefulness, normal traffic | After `/pulumi test up`: rehearsal-1 keeps its Cloudflare tunnel (S38.3) connected and Argo CD keeps syncing from GitHub | Right after the rehearsal attach | Replies to outbound TCP, QUIC/UDP and DNS pass |
+| Statefulness, normal traffic | After `/pulumi test up`: Argo CD keeps syncing from GitHub; the Cloudflare tunnel (S38.3) check follows once zeroTrust is enabled (docs/cloudflare-access.md) | Right after the rehearsal attach | Replies to outbound TCP, QUIC/UDP and DNS pass |
 | Statefulness, first boot | Rehearsal-1 generation 2 reinstall with the firewall attached; done report `"result": "ok"` | Before the `main` attach | First boot (R2, GitHub, apt, DNS, NTP) survives the firewall |
 | External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
 | Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
@@ -262,13 +263,13 @@ VNC console. Follow the recovery table below, then bump the generation.
 
 Only when `contabo-clusters:zeroTrust.enabled` is `true` for the stack.
 
-- Finding RI018 (apply, environment check): before any ledger write, R2 write
+- Finding RI020 (apply, environment check): before any ledger write, R2 write
   or Contabo call, `contabo_reinstall.py apply` reads the connector token of the
   tunnel `<stack>-host-<node>` (and, for role `init`, of `<stack>-ingress`) with
   `CLOUDFLARE_API_TOKEN` and `R2_ACCOUNT_ID`: `GET .../cfd_tunnel?name=<name>&is_deleted=false`
   must return exactly one tunnel, then `GET .../cfd_tunnel/<id>/token`. Any
   other answer (zero or several tunnels, a non-200 status, a transport error)
-  refuses the apply with RI018 and nothing is written. Errors carry a status
+  refuses the apply with RI020 and nothing is written. Errors carry a status
   or an exception class only, never a response body. `CLOUDFLARE_API_TOKEN`
   (the `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` environment secret) is required only
   when enabled; its absence is RI008. Every fetched token and the API token

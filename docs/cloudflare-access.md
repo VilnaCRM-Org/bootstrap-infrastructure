@@ -60,7 +60,7 @@ the `contabo-test` approval as strict as `contabo-prod`.
 
 Tunnel tokens are never stored in GitHub or git. `reinstall-run` fetches the
 node's host tunnel token (and, for the init node, the ingress token) from the
-Cloudflare API during its environment check (finding `RI018` on failure;
+Cloudflare API during its environment check (finding `RI020` on failure;
 `RI008` when `CLOUDFLARE_API_TOKEN` is missing), before any ledger write or
 wipe, masks them, and puts them only into the per-node bootstrap object (deleted by
 first boot, expires within 24 hours). The init node stores the ingress token
@@ -103,7 +103,12 @@ the network path only. Use another node's hostname if one node is down.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.
 6. Reinstall the node (docs/k3s-node-bootstrap.md) to install the host
-   connector. For the ingress connector, set `enabled: true` in
+   connector. The rehearsal Contabo firewall is attached (#792), so first
+   prove the connector under it: on rehearsal-1, `cloudflared tunnel info`
+   (or the dashboard) must show connected edge connections; record the
+   protocol (QUIC on UDP 7844, or http2 on TCP 7844/443). If QUIC fails, note
+   it in the issue and keep the add-on disabled until it is understood.
+   For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
    Secret.
 7. Run the three checks below and record the results in the issue.
@@ -171,5 +176,4 @@ follow-up decision for the owner.
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
 - Edge hostnames on the ingress tunnel (S3.1).
-- Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.

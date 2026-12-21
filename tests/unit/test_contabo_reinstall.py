@@ -3652,7 +3652,7 @@ def test_lookup_failures_are_ri018_and_write_nothing(
     fake.lookups["main-host-main-1"] = lookup
     rig, _ = zt_rig(tmp_path, cloud, fake)
     assert rig.run() == 2
-    assert "RI018 main-1: " in rig.text and message in rig.text
+    assert "RI020 main-1: " in rig.text and message in rig.text
     assert rig.world.events == [] and rig.world.objects.keys() <= {
         ri.ledger_key("main")
     }
@@ -3679,7 +3679,7 @@ def test_failing_token_fetch_never_prints_the_token(
     fake.token_answers["id-host-1"] = answer
     rig, _ = zt_rig(tmp_path, cloud, fake)
     assert rig.run() == 2
-    assert "RI018 main-1: tunnel main-host-main-1 token fetch failed" in rig.text
+    assert "RI020 main-1: tunnel main-host-main-1 token fetch failed" in rig.text
     assert S_HOST_TOKEN not in rig.text
     assert rig.world.events == []
 
