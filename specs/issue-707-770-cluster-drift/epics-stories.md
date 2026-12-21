@@ -67,8 +67,8 @@ clean, 1 findings, 2 refused input; 100% line and branch coverage in
 ## Story D: idempotence gate (`contabo-pulumi.yml`, `idempotence`)
 
 - AC D1 (FR-6): after `apply-run` succeeds and `reinstall-run` finished or was
-  skipped (no contabo-apply group), a second refreshing preview of the
-  same commit with `--expect-no-changes` fails the job on any change and names
+  skipped (no contabo-apply group), a second preview of the
+  same commit with `--expect-no-changes`, no refresh and no exclude, fails the job on any change and names
   each resource; read token, `contents: read`, no environment.
 - AC D2: `apply-report` adds the idempotence result to its comment.
 

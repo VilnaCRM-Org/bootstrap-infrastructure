@@ -86,11 +86,12 @@ DEFAULT_MAX_GAP_HOURS = 26.0
 SECONDS_PER_HOUR = 3600
 MAX_TABLE_ROWS = 200
 MAX_DIAGNOSTICS = 20
-# The drift and idempotence previews hold only the R2 read token
+# The nightly drift preview holds only the R2 read token
 # (CLOUDFLARE_R2_READ_TOKEN), which by design never gains a Zone, DNS, Tunnel or
 # Access permission (docs/r2-buckets.md). A refresh of these Cloudflare types
-# would fail with that token, so both previews leave them out of the refresh
-# and of the plan (`pulumi preview --exclude`); the nightly does not watch them.
+# would fail with that token, so the nightly leaves them out of the refresh and
+# of the plan (`pulumi preview --exclude`) and does not watch them. The
+# post-apply idempotence preview has no refresh and must not use this list.
 REFRESH_EXCLUDED_URNS = (
     "**cloudflare:index/zeroTrust**",
     "**cloudflare:index/dnsRecord:DnsRecord::**",
@@ -610,7 +611,7 @@ def _run_matrix(_args: argparse.Namespace) -> int:
 
 
 def _run_refresh_excludes(_args: argparse.Namespace) -> int:
-    """Print one ``--exclude`` URN pattern per line for the read-token previews."""
+    """Print one ``--exclude`` URN pattern per line for the nightly drift preview."""
     print("\n".join(REFRESH_EXCLUDED_URNS))
     return EXIT_OK
 
