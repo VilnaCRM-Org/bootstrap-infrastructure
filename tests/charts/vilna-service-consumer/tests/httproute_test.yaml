@@ -522,3 +522,16 @@ tests:
       - lengthEqual:
           path: spec.parentRefs
           count: 2
+  - it: rejects a header value with a line break
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+          responseHeaders:
+            set:
+              - name: X-Robots-Tag
+                value: "noindex\r\nSet-Cookie: x=1"
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/rules/0/responseHeaders/set/0/value'"

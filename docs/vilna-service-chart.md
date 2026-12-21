@@ -91,7 +91,7 @@ typo such as `replica` fails and names the key.
 | `httpRoute.rules` | array | yes | Up to 16 items, at least 1 when `enabled`. |
 | `httpRoute.rules[].port` | string | yes | A `ports[].name` with protocol TCP. Rule VS10. |
 | `httpRoute.rules[].matches` | array | no | Up to 8 items of `{path: {type, value}}`. `type` is `PathPrefix` or `Exact`; `value` is an absolute path of at most 1024 characters with the probe-path pattern (no `..`, `//`, `?`, `#`, `%` or `:`). Empty means one `PathPrefix /` match. |
-| `httpRoute.rules[].requestHeaders`, `.responseHeaders` | object | no | Header modifier: `set` and `add` are up to 16 `{name, value}` items, `remove` up to 16 names. Names are HTTP tokens, ``^[A-Za-z0-9!#$%&'*+\-.^_`\|~]+$`` (at most 256 characters); values are 1 to 4096 characters. Rule VS11. |
+| `httpRoute.rules[].requestHeaders`, `.responseHeaders` | object | no | Header modifier: `set` and `add` are up to 16 `{name, value}` items, `remove` up to 16 names. Names are HTTP tokens, ``^[A-Za-z0-9!#$%&'*+\-.^_`\|~]+$`` (at most 256 characters); values are 1 to 4096 characters with no CR, LF or NUL. Rule VS11. |
 
 CPU quantities match `^([1-9][0-9]{0,5}m|[1-9][0-9]{0,2}(\.[0-9]{1,3})?|0\.[0-9]{1,3})$`.
 Memory quantities match `^[1-9][0-9]{0,5}(Ki|Mi|Gi)$`.
@@ -374,7 +374,9 @@ With `runtimeConfig.enabled: true` the Rollout gets one init container named
   `RUNTIME_CONFIG_TARGET_DIR` to that path. The main container mounts the same
   volume read-only at the same path. Both keep `/tmp`.
 - Its env is `RUNTIME_CONFIG_TARGET_DIR` first, then `runtimeConfig.env` sorted
-  by key. These values reach only the init container (D3). `config` still
+  by key. Kubernetes expands `$(NAME)` references in these values (and in
+  `command`) against earlier entries, and `$$` becomes `$`; write `$$(` for a
+  literal `$(`. These values reach only the init container (D3). `config` still
   reaches both containers through `envFrom` and rolls the pods through its
   checksum annotation.
 - It has its own `runtimeConfig.resources` and the same security context as the

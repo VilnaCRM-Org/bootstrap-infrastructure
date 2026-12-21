@@ -404,7 +404,20 @@ def _assert_pod(smoke: Smoke, pod: dict[str, Any], names: tuple[str, str]) -> No
 
 
 def run_pod(smoke: Smoke, pod: dict[str, Any]) -> None:
-    """Create the smoke Pod and assert its result."""
+    """Create the smoke Pod and assert its result.
+
+    The namespace's ``default`` ServiceAccount appears asynchronously, and the
+    Pod (which has no serviceAccountName) is refused until it exists.
+    """
+    deadline = smoke.deps.monotonic() + smoke.args.timeout
+    smoke.kube.retry(
+        "wait",
+        "--for=create",
+        "serviceaccount/default",
+        "--namespace",
+        smoke.args.namespace,
+        deadline=deadline,
+    )
     smoke.kube.run("create", "-f", "-", input_text=json.dumps(pod))
     spec = pod["spec"]
     names = (

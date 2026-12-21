@@ -341,3 +341,31 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'vilna-service: name "runtime-config" is the init container name; choose another name or disable runtimeConfig'
+  - it: rejects a system directory as the mount path (it would hide image files)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /usr
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: rejects a mount path under a system directory
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /etc/nginx/html
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/runtimeConfig/mountPath'"
+  - it: accepts a dedicated directory that only starts like a system one
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.runtimeConfig.mountPath: /usrdata/site
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1].name
+          value: runtime-config

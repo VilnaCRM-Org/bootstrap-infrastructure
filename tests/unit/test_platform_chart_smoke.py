@@ -280,6 +280,17 @@ def test_smoke_passes_and_keeps_the_template(tmp_path: Path) -> None:
     assert spec["restartPolicy"] == "Never"
     assert "serviceAccountName" not in spec
     assert pod["metadata"]["labels"][pt.E2E_LABEL] == RUN
+    joined = [" ".join(call) for call in cluster.calls]
+    sa_wait = next(
+        i for i, c in enumerate(joined) if "--for=create serviceaccount/default" in c
+    )
+    pod_create = next(
+        i
+        for i, (c, text) in enumerate(zip(joined, cluster.inputs, strict=True))
+        if "create -f -" in c and text and '"kind": "Pod"' in text
+    )
+    assert f"--namespace {NAMESPACE}" in joined[sa_wait]
+    assert sa_wait < pod_create
     namespace = created(cluster, "Namespace")
     labels = namespace["metadata"]["labels"]
     assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
