@@ -73,7 +73,7 @@ def test_tls11_refused_and_accepted_and_skipped() -> None:
     assert probe.check_tls11_refused(HOST, _shaker(tls11="h2"))["ok"] is False
     skipped = probe.check_tls11_refused(HOST, _shaker(tls11=ValueError("x")))
     assert skipped["ok"] is False  # fails closed: AC2 was never tested
-    assert skipped["skipped"] == probe.SKIPPED_NO_TLS11
+    assert skipped["skipped"] == "x"
 
 
 @pytest.mark.parametrize(
@@ -275,10 +275,33 @@ def test_openssl_argv_is_fixed_and_tls11_only() -> None:
 
 @pytest.mark.parametrize(
     ("code", "output", "expected"),
-    [(0, ACCEPTED, ""), (1, REFUSED, None), (0, "CONNECTION ESTABLISHED", None)],
+    [
+        (0, ACCEPTED, ""),
+        (1, REFUSED, None),
+        (1, "error:0A000102:SSL routines::unsupported protocol", None),
+        (1, "ssl3_get_record:wrong version number", None),
+        (1, "sslv3 alert handshake failure", None),
+    ],
 )
 def test_classify_tls11(code: int, output: str, expected: str | None) -> None:
     assert probe.classify_tls11(code, output) == expected
+
+
+@pytest.mark.parametrize(
+    ("code", "output"),
+    [
+        (1, "s_client: Unknown option: -tls1_1"),
+        (1, "error: no ciphers available"),
+        (1, "write:errno=104"),
+        (1, "read:errno=110"),
+        (127, "error while loading shared libraries: libssl.so.3"),
+        (0, "CONNECTION ESTABLISHED"),
+        (0, REFUSED),
+    ],
+)
+def test_classify_tls11_unproven_fails_closed(code: int, output: str) -> None:
+    with pytest.raises(ValueError, match="not proven"):
+        probe.classify_tls11(code, output)
 
 
 def test_classify_tls11_local_inability_is_skipped() -> None:

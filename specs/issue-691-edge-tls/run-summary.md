@@ -53,3 +53,4 @@ See `architecture.md` D1-D8 and the security-gate table. Additions:
 | Round | fr-nfr-reviewer | code review (high) | Head |
 | --- | --- | --- | --- |
 | 1 | FAIL: F1 AC3/invalid-header deferral had no owner in epics (blocking); F2 tests break on owner steps; F3 skipped TLS 1.1 passed; F4 missing zoneName crashed; F5 body tolerance undocumented; F6 testssl substitution undocumented | PASS with residual risks: P2 import could narrow an existing WAF; P3 WAF 403 not proven Cloudflare; P3 zoneIds placeholder test (= F2) | b5a3d26 |
+| 2 | FAIL: R2-1 TLS 1.1 classifier treated unknown output as refused (blocking); R2-2 S36.9 tasks still named moved work; R2-3 docs wording; R2-4 S19.12 does not name HSTS (pre-existing, follow-up); R2-5 no live WAF negative control | FAIL: same as R2-1 (unknown option, no ciphers, reset after connect counted as refused) | d28ff29 |

@@ -38,6 +38,14 @@ TIMEOUT_SECONDS = 10
 WAF_PROBE_PATH = "/?q=%24%7Bjndi%3Aldap%3A%2F%2Fprobe.invalid%2Fa%7D"
 WAF_BLOCK_STATUS = 403
 SKIPPED_NO_TLS11 = "skipped: client cannot offer TLS 1.1"
+UNPROVEN_TLS11 = "skipped: TLS 1.1 refusal not proven"
+# Only these TLS-level messages prove that the server refused TLS 1.1.
+REFUSAL_MARKERS = (
+    "alert protocol version",
+    "unsupported protocol",
+    "wrong version number",
+    "alert handshake failure",
+)
 # Output of ``openssl s_client`` that means the network, not TLS, failed.
 NETWORK_MARKERS = (
     "connect:errno",
@@ -124,7 +132,11 @@ def classify_tls11(returncode: int, output: str) -> str | None:
         raise OSError(f"network error during the TLS 1.1 attempt: {output[:120]}")
     if returncode == 0 and "protocol version: tlsv1.1" in lowered:
         return ""
-    return None
+    if returncode != 0 and any(marker in lowered for marker in REFUSAL_MARKERS):
+        return None
+    # Unknown option, no ciphers, a reset after connect, a broken binary: TLS
+    # 1.1 was never proven refused, so fail closed instead of passing.
+    raise ValueError(f"{UNPROVEN_TLS11}: {output.strip()[:120]}")
 
 
 def tls11_handshake(host: str, runner: Runner = subprocess.run) -> str | None:
@@ -178,8 +190,8 @@ def check_tls11_refused(host: str, shaker: Handshake) -> dict[str, Any]:
     """
     try:
         result = shaker(host, "TLSv1_1")
-    except ValueError:
-        return {"name": "tls11-refused", "ok": False, "skipped": SKIPPED_NO_TLS11}
+    except ValueError as error:
+        return {"name": "tls11-refused", "ok": False, "skipped": str(error)}
     return {"name": "tls11-refused", "ok": result is None}
 
 

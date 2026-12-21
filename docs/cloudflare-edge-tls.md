@@ -65,21 +65,31 @@ make edge-tls-probe HOST=vilnacrmtest.com WAF=1
 ```
 
 `scripts/edge_tls_probe.py` is read-only, uses no credentials and no
-Cloudflare API, and contacts only the given host. It checks that `http://`
-returns 301 or 308 to the same path over HTTPS with a tiny body, that a TLS 1.1
-handshake fails (skipped when the local OpenSSL cannot offer it), and that
-TLS 1.2 succeeds with ALPN `h2`. It also reports whether
-`Strict-Transport-Security` is present, as information only. With `WAF=1`
-(apex and `www` only) it also sends one harmless Log4Shell-shaped query string
-whose lookup target is `probe.invalid` (never resolves) and requires Cloudflare
-to answer 403. The TLS 1.1 attempt runs in the system `openssl s_client -tls1_1`
-(fixed argv, no shell, no request sent); the probe itself never builds a TLS
-1.1 context. Only a TLS alert counts as a refusal; a network error is an error. A TLS 1.1 check that this client cannot run is marked `skipped` and fails
-the probe (it never passes silently); a network error is reported as an error,
-never as a refused handshake. The WAF check needs a 403 that carries
-`server: cloudflare` and `cf-ray`. Cloudflare's own 301 carries a short HTML
-stub, so a body up to 512 bytes counts as "no content". Exit code 0 means every
-check passed.
+Cloudflare API, and contacts only the given host. It checks:
+
+- `http://` returns 301 or 308 to the same path over HTTPS. Cloudflare's own
+  301 carries a short HTML stub, so a body up to 512 bytes counts as "no
+  content".
+- A TLS 1.1 handshake is refused. The attempt runs in the system
+  `openssl s_client -tls1_1` (fixed argv, no shell, no request sent); the probe
+  never builds a TLS 1.1 context itself. Only a TLS-level refusal (protocol
+  version alert, unsupported protocol, wrong version number, handshake failure)
+  passes. Any other result (an `openssl` that cannot offer TLS 1.1, unknown
+  output) is marked `skipped` and fails the probe; a network error fails it as
+  an error.
+- TLS 1.2 succeeds with certificate verification and ALPN `h2`.
+- `Strict-Transport-Security` presence, as information only.
+- With `WAF=1` (apex and `www` only): one harmless Log4Shell-shaped query
+  string whose lookup target is `probe.invalid` (never resolves) must get a 403
+  that carries `server: cloudflare` and `cf-ray`.
+
+Exit code 0 means every check passed.
+
+Negative control for the WAF (AC4): before the first `up` with
+`edgeTls.enabled: true`, run `make edge-tls-probe HOST=<apex> WAF=1` and keep
+the output; the `waf-blocks` check must fail. After `up` the same command must
+pass. Also run it once against a public host of the zone outside the apex and
+`www` expression (for example `app.<zone>`): `waf-blocks` must fail there.
 
 The story's verification names `testssl`; this probe covers the same three
 assertions (redirect, TLS 1.1 refused, TLS 1.2 with `h2`) without a container

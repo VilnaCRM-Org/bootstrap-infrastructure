@@ -6994,14 +6994,14 @@ serves port 80 and ACME uses DNS-01).
 **Tasks:**
 
 - **T36.9.1** Set Always Use HTTPS and the minimum TLS at Cloudflare through Pulumi
-- **T36.9.2** Set the TLS minimum and ALPN
-- **T36.9.3** Test the three cases (redirect, Cloudflare floor, origin floor)
+- **T36.9.2** Set the TLS minimum and ALPN (the origin listener part moved to S3.2 on 2026-12-21; at Cloudflare HTTP/2 is always on)
+- **T36.9.3** Test the three cases (redirect, Cloudflare floor, origin floor; the origin floor test moved to S3.2 on 2026-12-21)
 - **T36.9.4** Enable the Cloudflare Free managed ruleset for the apex and
   `www` through Pulumi and test it with one probe
 
 **Verification:** Route tests; `testssl` run in test
 
-**Depends on:** S3.1, S3.2
+**Depends on:** S3.1, S3.2 (the Cloudflare part shipped first, on 2026-12-21, gated off until the zone ids are committed)
 
 **Traces:** FR-82, FR-24
 
