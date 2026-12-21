@@ -27,3 +27,9 @@ Times in Asia/Tbilisi. Base origin/main 0b73331. Branch claude/451-init-containe
 - Live CI on 68da944: Argo CD e2e passed on k3d and kind, and the chart smoke passed live (CRD Established, route admitted, duplicate parentRefs rejected by CEL, PSA restricted admitted the pod, EROFS on the mount and on /).
 - Fixed: deptry first-party entries, F6 (argument, order and failure tests), F7 tests, F8 (`kubectl wait --for=create serviceaccount/default` before the Pod), header values reject CR/LF/NUL (RE2 `\x00`), docs on `$(VAR)` expansion.
 - Accepted as residual (P4/nit): F9 source SHA in the evidence (the job log has it), SIGKILL on a parent timeout (disposable cluster), the hand-written smoke fixture (the live job covers drift), the retry label, the temp path in the evidence reason.
+
+### Iteration 3 (head 02c0b4a): gate PASS
+- FR/NFR (devops-sdlc:fr-nfr-reviewer): PASS, 0 new findings. F6, F7 and F8 are closed; F9 is an accepted residual. The live smoke at this head is pending CI.
+- Code review (claude-router:audit, Opus, high): PASS, 0 important. The reviewer ran deptry, ruff, xenon (B/B/A), lint-imports, bandit, the PLATFORM_TREE_TESTS suites (736 passed, 100% line and branch) and the library-chart helper plus contract tests (143 passed).
+- Nits accepted as residual: the smoke's worst-case slow-failure path can exceed the parent's `timeout*4` budget, and that path only drops evidence on a stalled disposable cluster. Header values still accept C0 control characters other than CR, LF and NUL; injection is blocked, and the Gateway rejects the rest at runtime.
+- Before ready: CI must be green on the head that carries this log, including the live k3d and kind smoke.
