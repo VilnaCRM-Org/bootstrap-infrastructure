@@ -75,8 +75,8 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
 14. (Issue 691) Permission groups ``Zone Settings Write`` and ``Zone WAF Write``
     are expected to have scope ``com.cloudflare.api.account.zone`` and each
     matches exactly once by name and scope (the names and scope strings are NOT
-    verified). The two existing admin tokens change in place to carry them in
-    the zone policy next to ``DNS Write``.
+    verified). They sit in the admin tokens' zone policy next to ``DNS Write``:
+    created with them, or updated in place if the tokens already exist.
 """
 
 from __future__ import annotations
@@ -345,10 +345,11 @@ r2_read_secret = github.ActionsOrganizationSecret(
 )
 
 # Issue 751: one account-owned token per environment for the clusters stack
-# (R2 write, Tunnel write, Access apps and policies write, and DNS write on
-# only that environment's zone). Tunnel and Access permissions are account-wide
-# on one Free account, so the test token can still change prod tunnels and
-# Access objects; keep the contabo-test approval as strict as contabo-prod.
+# (R2 write, Tunnel write, Access apps and policies write, and DNS write,
+# Zone Settings write and Zone WAF write on only that environment's zone).
+# Tunnel and Access permissions are account-wide on one Free account, so the
+# test token can still change prod tunnels and Access objects; keep the
+# contabo-test approval as strict as contabo-prod.
 zone_ids = config.require_object("zoneIds")
 
 
@@ -360,7 +361,7 @@ def clusters_admin_token(environment_key: str) -> Any:
         pulumi.log.warn(
             f"zoneIds.{environment_key} is still {zone_id}; the "
             f"contabo-clusters-{environment_key}-admin token is declared "
-            "without its DNS Write policy until the zone id is committed"
+            "without its zone policy until the zone id is committed"
         )
     else:
         zone_policies = (scoped_policy(ZONE_WRITE_GROUPS, zone_resource_key(zone_id)),)

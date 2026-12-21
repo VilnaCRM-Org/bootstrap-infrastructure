@@ -571,7 +571,7 @@ def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
     assert len(_token(recorder, "contabo-clusters-prod-admin")["policies"]) == 2
     (warning,) = recorder.warnings
     assert "zoneIds.test" in warning
-    assert "without its DNS Write policy" in warning
+    assert "without its zone policy" in warning
 
 
 @pytest.mark.parametrize(

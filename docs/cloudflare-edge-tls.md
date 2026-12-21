@@ -35,14 +35,16 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
 
 ## Owner steps
 
-1. Merge the Zero Trust PR (#808), then this PR.
+1. Merge PR #808 (it delivers #751 and this story together).
 2. Commit the zone ids (Cloudflare dashboard, zone Overview, "Zone ID"; not
    secret): `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml` and
    `Pulumi.main.yaml`, and `zoneIds.test` / `zoneIds.prod` in
    `pulumi/state-backend/Pulumi.state.yaml`. A unit test requires them to match.
-3. `make state-backend-preview`, then `make state-backend-up`. This updates the
-   two per-environment admin tokens in place with `Zone Settings Write` and
-   `Zone WAF Write` next to `DNS Write`, on that environment's zone only.
+3. `make state-backend-preview`, then `make state-backend-up`. This creates
+   the two per-environment admin tokens with `Zone Settings Write` and
+   `Zone WAF Write` next to `DNS Write`, on that environment's zone only, or
+   updates them in place if they already exist (docs/cloudflare-access.md
+   owner step 3 is the same step).
 4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file, then
    `/pulumi test preview` and `/pulumi test up`; run the probe; repeat for
    prod.

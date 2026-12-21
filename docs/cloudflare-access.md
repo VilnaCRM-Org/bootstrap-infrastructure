@@ -52,7 +52,7 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | Token | Holder | Scope | Used by |
 | --- | --- | --- | --- |
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
-| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
 
 Residual risk: Tunnel and Access permissions are account-wide on the one Free
 account, so the test token can change prod tunnels and Access objects. Keep
@@ -95,16 +95,18 @@ the network path only. Use another node's hostname if one node is down.
    carry `accessGithubTeam: infra-admins` (the slug, not the display name) and
    `accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f`. None of
    these values is secret.
-3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml`
-   (`zoneIds.test`, `zoneIds.prod`) once #763 has made the zones active. Run
-   `make state-backend-preview`: it must show only creates (two tokens and two
-   environment secrets) and no change to an existing token. Then run
-   `make state-backend-up`. Before #763 the zone ids are placeholders: the
-   tokens are then created without the DNS grant, and a second
-   `make state-backend-up` adds it once the ids are committed.
+3. Once #763 has made the zones active, commit the zone ids in one reviewed
+   PR, in both places a unit test requires to match: `zoneIds.test` /
+   `zoneIds.prod` in `pulumi/state-backend/Pulumi.state.yaml` and
+   `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml` /
+   `Pulumi.main.yaml` (keep `enabled: false`). Then run
+   `make state-backend-preview`: the first run shows only creates (two tokens
+   and two environment secrets) and no change to an existing token. Then run
+   `make state-backend-up`. If the tokens were already created while the ids
+   were placeholders (no zone grants), this preview instead updates the two
+   admin tokens in place to add the zone grants.
 4. Confirm that `contabo-test` requires the same reviewer as `contabo-prod`.
-5. In a reviewed PR set `zeroTrust.zoneId` and `zeroTrust.enabled: true`
-   (rehearsal first), then `/pulumi test preview` and the approved `up`.
+5. In a reviewed PR set `zeroTrust.enabled: true` (rehearsal first), then `/pulumi test preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.
 6. Reinstall the node (docs/k3s-node-bootstrap.md) to install the host

@@ -197,14 +197,15 @@ and `docs/platform-tree.md` if it lists add-ons.
 2. Done 2026-12-21: GitHub login method and team `infra-admins`; both are
    committed in the stack files (`accessIdentityProviderId`,
    `accessGithubTeam`).
-3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml` when known,
-   run `make state-backend-preview` (it must show only creates for the two new
-   tokens and their env secrets) then `make state-backend-up`.
+3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml` and
+   `zeroTrust.zoneId` in both clusters stack files in one PR (a unit test
+   requires them to match; `enabled` stays false), run
+   `make state-backend-preview` (only creates for the two new tokens and their
+   env secrets on the first run) then `make state-backend-up`.
 3a. Confirm the GitHub team slug (not display name) matches
    `accessGithubTeam`, and that `contabo-test` needs the same reviewer
    approval as `contabo-prod`.
-4. After #763 makes a zone active, commit its `zoneId` and set
-   `zeroTrust.enabled: true` (test first), `/pulumi test preview`, `up`.
+4. In a later PR set `zeroTrust.enabled: true` (test first), `/pulumi test preview`, `up`.
    Note: with `enabled: true`, every reinstall is refused until `up` has
    created the tunnels.
 5. Reinstall a node to install the host connector; flip the cloudflared add-on

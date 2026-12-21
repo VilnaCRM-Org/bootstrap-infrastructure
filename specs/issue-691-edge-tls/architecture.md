@@ -34,8 +34,9 @@ Times are Asia/Tbilisi (UTC+4). Planning output for issue 691, story S36.9 of
    (vilnacrmtest.com) and `Pulumi.main.yaml` (vilnacrm.com), and `zoneIds.test` /
    `zoneIds.prod` in `pulumi/state-backend/Pulumi.state.yaml`
    (Cloudflare dashboard, zone Overview, "Zone ID"; not secret).
-3. `make state-backend-preview`, then `make state-backend-up`: updates the two
-   per-environment admin tokens in place with Zone Settings Write and Zone WAF Write.
+3. `make state-backend-preview`, then `make state-backend-up`: creates the two
+   per-environment admin tokens with Zone Settings Write and Zone WAF Write (or
+   updates them in place if they already exist).
 4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file;
    `/pulumi test preview`, `/pulumi test up`; run the probe; then the same for prod.
 
