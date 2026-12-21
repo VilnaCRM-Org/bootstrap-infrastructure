@@ -25,11 +25,11 @@ Times are Asia/Tbilisi (UTC+4). Planning output for issue 691, story S36.9 of
 | D5 | No `http2` zone setting | HTTP/2 is always on at the Cloudflare edge and is not editable on the Free plan; the probe checks ALPN `h2`. HTTP/3 off belongs to S3.2. |
 | D6 | WAF expression covers apex and `www` only | Story text; other hosts follow S36.7 (in-cluster Coraza). |
 | D7 | Every resource `protect` + `retainOnDelete`; the pre-apply guard allows only `ZoneSetting` with the three exact `(settingId, value)` pairs and `Ruleset` with the exact phase, kind, action and managed ruleset id; any destructive step is refused | Matches the R2 / Zero Trust guard model; a PR cannot silently weaken TLS. |
-| D8 | Branch stacked on #808 (base `claude/751-cloudflare-tunnel-62d68e`), retargeted to `main` after #808 merges | The per-environment token and the `zeroTrust` zone config exist only in #808; an off-`main` copy would duplicate and conflict with them. |
+| D8 | Branch stacked on #808 (base `claude/751-cloudflare-tunnel-62d68e`), retargeted to `main` after #808 merges (superseded: the owner merged #820 into the #808 branch as b319c65, so #808 delivers both) | The per-environment token and the `zeroTrust` zone config exist only in #808; an off-`main` copy would duplicate and conflict with them. |
 
 ## Owner steps (exact)
 
-1. Merge #808, then this PR.
+1. Merge #808 (it carries #820 as b319c65).
 2. Commit the zone ids: `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml`
    (vilnacrmtest.com) and `Pulumi.main.yaml` (vilnacrm.com), and `zoneIds.test` /
    `zoneIds.prod` in `pulumi/state-backend/Pulumi.state.yaml`
