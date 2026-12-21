@@ -101,15 +101,14 @@ ingress rules are declared, plus a warning.
 D6. **Existing records: import, never replace.** Optional map
 `publicHosts.importIds` (`<label>: <record id>`). When a label has an id, the
 record is declared with `import_=<zoneId>/<recordId>`; an `importIds` key
-outside the four labels raises. Pulumi imports only
-when the live record matches the declared inputs exactly; any difference
-fails the preview, so a hand-made record is never overwritten in the same
-step. Without an id, `up` creates; Cloudflare refuses a create when a
+outside the four labels raises, as does a wrongly typed `publicHosts` or
+`importIds`. Pulumi imports only when the live record matches the declared
+inputs exactly. Import mismatch, one behaviour: the preview shows the diff or
+warning, `up` fails, and nothing is overwritten. Without an id, `up` creates; Cloudflare refuses a create when a
 conflicting A/AAAA/CNAME already exists at that name, so nothing is replaced
 silently. In practice a legacy record (an A record or a CNAME to an old target) never
 matches a tunnel CNAME, so it must be deleted by hand; `importIds` only adopts
-a record the owner already pointed at the tunnel. An import mismatch shows in
-the preview as a diff and fails at `up`. Mail records are never declared.
+a record the owner already pointed at the tunnel. Mail records are never declared.
 Owner step: look up the four names
 in each zone before enabling; delete or keep a conflicting record by hand
 (a live DNS change is the owner's decision).
@@ -118,18 +117,28 @@ D7. **Zone ids stay owner steps.** Zone ids are not credentials, but this
 session cannot read them (no Cloudflare token), and #808 already defines
 `zeroTrust.zoneId` as the owner's commit. No new zone-id key is added.
 
-D7b. **Guard rules (gate R1 finding 2).** `scripts/contabo_preapply_guard.py`
-also checks every create/update/import of a `ZeroTrustTunnelCloudflaredConfig`:
-the last ingress entry is `http_status:404` with no hostname; no hostname
-contains `*`; a hostname that is the zone apex or starts with `www.`, `app.`
-or `flags.` has a service that is `http_status:404` or one of the two
-allowlisted edge services; a `kube-<node>.` hostname has service
-`tcp://127.0.0.1:6443` and appears only in a tunnel config whose URN name is
-`zt-config-host-<node>`; any other hostname is refused; no public hostname
-uses `tcp://` or port 6443. Every `DnsRecord` name must be the zone apex or
-start with `www.`, `app.`, `flags.` or `kube-` (the zone suffix is not known
-to the guard, so the check is on the first label; the apex is recognised as a
-name with exactly one dot). Unknown (preview placeholder) values pass.
+D7b. **Guard rules (gate R1 finding 2; zone-aware and fail-closed after the
+post-implementation review).** `scripts/contabo_preapply_guard.py` maps the
+stack in the resource URN (`main`/`prod` to `vilnacrm.com`, `rehearsal`/`test`
+to `vilnacrmtest.com`, in step with `_r2_layout.STACK_LAYOUTS` and the committed
+`zoneName`; a unit test keeps both in sync); an unknown stack is a finding.
+Every create/update/import of a `ZeroTrustTunnelCloudflaredConfig` is checked:
+every entry but the last has a non-empty string hostname; the last is exactly
+`http_status:404` with no hostname and no path; a non-mapping entry is refused.
+Public hostnames are the exact names of the stack zone (apex, `www.`, `app.`,
+`flags.`) and are allowed only in `zt-config-<stack file name>-ingress`; their
+service is `http_status:404` or one of the two edge services, with no path and
+no `originRequest`/`origin_request` key (so no `bastionMode`, `httpHostHeader`
+or `originServerName`). The `flags.` rule is either the 404 or an edge service
+whose `path` equals `OFREP_PATH` exactly (mirrored from `_zero_trust.py`; a
+test keeps them equal). A `kube-<node>.<zone>` hostname (`<node>` is
+`[a-z0-9-]+`) has service `tcp://127.0.0.1:6443` and appears only in
+`zt-config-host-<node>`; wildcards and any other hostname are refused. Unknown
+(preview placeholder) config, ingresses, hostname, service or path values are
+findings: the guard fails closed. A `DnsRecord` name must be exactly the zone,
+`www.`, `app.`, `flags.` or `kube-<node>.` of the stack zone, and its content
+must match `<36 hex-or-dash characters>.cfargotunnel.com`; only the content
+(the tunnel id) may be the unknown placeholder.
 
 D7c. **Ownership with S3.7.** S3.7 (#413) reuses these resource names
 (`zt-dns-public-apex`, `-www`, `-app`, `-flags`) and adds only `api` and
@@ -196,4 +205,5 @@ the protected resource, never a Pulumi delete.
 - R2: tunnel path regex semantics (Go RE2 against the URL path, without the
   query) are from cloudflared docs, not proven live.
 - R3: `importIds` requires exact input equality; an owner-made record with a
-  comment or another TTL fails the preview and must be fixed by hand first.
+  comment or another TTL shows a diff in the preview, makes `up` fail and
+  is not overwritten; fix it by hand first.

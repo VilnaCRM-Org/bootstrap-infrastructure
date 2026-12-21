@@ -101,7 +101,7 @@ CLOUDFLARE_ALLOWED_TYPES = frozenset({*R2_TYPES, *ZERO_TRUST_TYPES})
 CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
-TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
+TUNNEL_CNAME = re.compile(r"[0-9a-f-]{36}\.cfargotunnel\.com")
 # Mirrors pulumi/clusters/_zero_trust.py (EDGE_SERVICES, API_SERVICE, CATCH_ALL);
 # a unit test feeds the program's own resources through this guard.
 EDGE_SERVICES = frozenset(
@@ -112,8 +112,22 @@ EDGE_SERVICES = frozenset(
 )
 CATCH_ALL_SERVICE = "http_status:404"
 ADMIN_API_SERVICE = "tcp://127.0.0.1:6443"
-PUBLIC_LABEL_PREFIXES = ("www.", "app.", "flags.")
-ADMIN_HOST = re.compile(r"kube-([a-z][a-z0-9-]*)\..+")
+# Mirrors _zero_trust.OFREP_PATH; a unit test keeps the two equal.
+OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
+PUBLIC_LABELS = ("", "www.", "app.", "flags.")
+FLAGS_LABEL = "flags."
+ORIGIN_REQUEST_KEYS = ("originRequest", "origin_request")
+NODE_LABEL = "[a-z0-9-]+"
+# Stack name (file name or CI alias) -> layout, as pulumi/clusters/_r2_layout.py
+# ``STACK_LAYOUTS``; the layout names the tunnels, its zone the public names. A
+# unit test keeps both in sync with the committed stack files.
+STACK_LAYOUTS = {
+    "prod": "main",
+    "main": "main",
+    "test": "rehearsal",
+    "rehearsal": "rehearsal",
+}
+LAYOUT_ZONES = {"main": "vilnacrm.com", "rehearsal": "vilnacrmtest.com"}
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6788-b8d2-436e-b188-3c8cd8e3f7e4"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
@@ -1371,11 +1385,36 @@ def _r2_layout_findings(
     return findings
 
 
+def _stack_zone(urn: str) -> tuple[str, str] | None:
+    """Return the layout and zone of the stack in a URN, None if unknown."""
+    match = re.match(r"urn:pulumi:([^:]*)::", urn)
+    layout = STACK_LAYOUTS.get(match[1]) if match else None
+    return None if layout is None else (layout, LAYOUT_ZONES[layout])
+
+
+def _dns_name_ok(name: object, zone: str) -> bool:
+    """Return True for the zone, a public host or ``kube-<node>`` of the zone."""
+    if not isinstance(name, str):
+        return False
+    publics = {f"{label}{zone}" for label in PUBLIC_LABELS}
+    return name in publics or bool(
+        re.fullmatch(f"kube-{NODE_LABEL}\\.{re.escape(zone)}", name)
+    )
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    """Require a proxied CNAME of a known name that targets a tunnel id host."""
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
-    findings = _dns_name_findings(values, urn)
+    findings = []
+    stack = _stack_zone(urn)
+    if stack is None:
+        findings.append(f"{urn} is a DNS record of an unknown stack")
+    elif not _dns_name_ok(values.get("name"), stack[1]):
+        findings.append(
+            f"{urn} DNS record name is {values.get('name')!r}; it must be the "
+            f"zone {stack[1]!r}, www., app., flags. or kube-<node>. of it"
+        )
     if values.get("type") != "CNAME":
         findings.append(
             f"{urn} DNS record type is {values.get('type')!r}; it must be CNAME"
@@ -1384,94 +1423,125 @@ def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
         findings.append(f"{urn} DNS record is not proxied; proxied must be true")
     content = values.get("content")
     if content != UNKNOWN_PLACEHOLDER and not (
-        isinstance(content, str) and content.endswith(TUNNEL_CNAME_SUFFIX)
+        isinstance(content, str) and TUNNEL_CNAME.fullmatch(content)
     ):
         findings.append(
-            f"{urn} DNS record content is {content!r}; it must end with "
-            f"{TUNNEL_CNAME_SUFFIX!r}"
+            f"{urn} DNS record content is {content!r}; it must be "
+            "<tunnel id>.cfargotunnel.com"
         )
     return findings
 
 
-def _is_public_name(name: str) -> bool:
-    """Return True for the zone apex (one dot) or a public first label."""
-    return name.count(".") == 1 or name.startswith(PUBLIC_LABEL_PREFIXES)
-
-
-def _dns_name_findings(values: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a DNS record name that is the apex or a known first label."""
-    name = values.get("name")
-    if name == UNKNOWN_PLACEHOLDER:
-        return []
-    if isinstance(name, str) and (_is_public_name(name) or name.startswith("kube-")):
-        return []
-    return [
-        f"{urn} DNS record name is {name!r}; it must be the zone apex or start "
-        "with www., app., flags. or kube-"
-    ]
-
-
-def _ingress_entries(step: Mapping[str, Any]) -> list[Any] | None:
-    """Return the ingress entries of a tunnel config step, None if unknown."""
+def _ingress_entries(step: Mapping[str, Any]) -> list[Any]:
+    """Return the ingress entries of a tunnel config step; unknown yields none."""
     inputs = step_state(step).get("inputs")
     config = inputs.get("config") if isinstance(inputs, Mapping) else None
-    if config == UNKNOWN_PLACEHOLDER:
-        return None
     ingresses = config.get("ingresses") if isinstance(config, Mapping) else None
-    if ingresses == UNKNOWN_PLACEHOLDER:
-        return None
     return ingresses if isinstance(ingresses, list) else []
 
 
+def _last_rule_findings(entry: object, urn: str) -> list[str]:
+    """Require the last rule to be a host-less, path-less ``http_status:404``."""
+    ok = (
+        isinstance(entry, Mapping)
+        and entry.get("hostname") is None
+        and entry.get("path") is None
+        and entry.get("service") == CATCH_ALL_SERVICE
+    )
+    return (
+        []
+        if ok
+        else [
+            f"{urn} the last ingress rule must be exactly {CATCH_ALL_SERVICE!r} "
+            "without a hostname or path"
+        ]
+    )
+
+
+def _flags_rule_ok(entry: Mapping[str, Any]) -> bool:
+    """Return True for the flags rule: the 404, or the edge on the OFREP path."""
+    if entry.get("service") == CATCH_ALL_SERVICE:
+        return entry.get("path") is None
+    return entry.get("service") in EDGE_SERVICES and entry.get("path") == OFREP_PATH
+
+
+def _public_rule_findings(entry: Mapping[str, Any], host: str, urn: str) -> list[str]:
+    """Return the findings of a rule for a public host."""
+    findings = [
+        f"{urn} public hostname {host!r} sets {key}; it must not"
+        for key in ORIGIN_REQUEST_KEYS
+        if key in entry
+    ]
+    service = entry.get("service")
+    if host.startswith(FLAGS_LABEL):
+        if not _flags_rule_ok(entry):
+            findings.append(
+                f"{urn} flags hostname {host!r} must route {CATCH_ALL_SERVICE!r} "
+                "or an edge Service on exactly the OFREP path"
+            )
+    elif entry.get("path") is not None or not (
+        service == CATCH_ALL_SERVICE or service in EDGE_SERVICES
+    ):
+        findings.append(
+            f"{urn} public hostname {host!r} routes to {service!r} with path "
+            f"{entry.get('path')!r}; it must be {CATCH_ALL_SERVICE!r} or an "
+            "allowed edge Service, without a path"
+        )
+    return findings
+
+
 def _ingress_host_findings(
-    entry: Mapping[str, Any], config_name: str, urn: str
+    entry: Mapping[str, Any], names: tuple[str, str], urn: str, zone: str
 ) -> list[str]:
-    """Return the findings of one ingress entry that has a hostname."""
-    host, service = entry["hostname"], entry.get("service")
-    if not isinstance(host, str) or UNKNOWN_PLACEHOLDER in (host, service):
-        return []
+    """Return the findings of one ingress entry that has a string hostname."""
+    host, config_name = entry["hostname"], names[0]
     if "*" in host:
         return [f"{urn} ingress hostname {host!r} contains a wildcard"]
-    admin = ADMIN_HOST.fullmatch(host)
-    if admin:
-        ok = (
-            service == ADMIN_API_SERVICE and config_name == f"zt-config-host-{admin[1]}"
-        )
-        return (
-            []
-            if ok
-            else [
-                f"{urn} admin hostname {host!r} must route to {ADMIN_API_SERVICE} "
-                f"inside zt-config-host-{admin[1]}"
+    if host in {f"{label}{zone}" for label in PUBLIC_LABELS}:
+        if config_name != f"zt-config-{names[1]}-ingress":
+            return [
+                f"{urn} public hostname {host!r} is only allowed in "
+                f"zt-config-{names[1]}-ingress"
             ]
-        )
-    if _is_public_name(host):
-        if service == CATCH_ALL_SERVICE or service in EDGE_SERVICES:
-            return []
-        return [
-            f"{urn} public hostname {host!r} routes to {service!r}; it must be "
-            f"{CATCH_ALL_SERVICE!r} or an allowed edge Service"
-        ]
-    return [f"{urn} ingress hostname {host!r} is not a known public or admin host"]
+        return _public_rule_findings(entry, host, urn)
+    admin = re.fullmatch(f"kube-({NODE_LABEL})\\.{re.escape(zone)}", host)
+    if admin is None:
+        return [f"{urn} ingress hostname {host!r} is not a known public or admin host"]
+    ok = entry.get("service") == ADMIN_API_SERVICE and (
+        config_name == f"zt-config-host-{admin[1]}"
+    )
+    if ok:
+        return []
+    return [
+        f"{urn} admin hostname {host!r} must route to {ADMIN_API_SERVICE} "
+        f"inside zt-config-host-{admin[1]}"
+    ]
+
+
+def _ingress_entry_findings(
+    entry: object, names: tuple[str, str], urn: str, zone: str
+) -> list[str]:
+    """Return the findings of one non-last ingress entry."""
+    host = entry.get("hostname") if isinstance(entry, Mapping) else None
+    if not isinstance(host, str) or not host:
+        return [f"{urn} every ingress rule but the last needs a hostname string"]
+    return _ingress_host_findings(cast("Mapping[str, Any]", entry), names, urn, zone)
 
 
 def _tunnel_config_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Check the ingress rules of a tunnel config (issue 416, S3.10)."""
+    """Check the ingress rules of a tunnel config (issue 416, S3.10).
+
+    Fails closed: an unknown config, rule list, hostname, service or path is a
+    finding, and so is any entry that is not a mapping.
+    """
+    stack = _stack_zone(urn)
+    if stack is None:
+        return [f"{urn} is a tunnel config of an unknown stack"]
     entries = _ingress_entries(step)
-    if entries is None:
-        return []
-    mappings = [entry for entry in entries if isinstance(entry, Mapping)]
-    findings = []
-    last = mappings[-1] if mappings and entries[-1] is mappings[-1] else {}
-    if last.get("hostname") or last.get("service") != CATCH_ALL_SERVICE:
-        findings.append(
-            f"{urn} the last ingress rule must be {CATCH_ALL_SERVICE!r} without "
-            "a hostname"
-        )
-    config_name = resource_name(urn)
-    for entry in mappings:
-        if entry.get("hostname"):
-            findings.extend(_ingress_host_findings(entry, config_name, urn))
+    findings = _last_rule_findings(entries[-1] if entries else None, urn)
+    names = (resource_name(urn), stack[0])
+    for entry in entries[:-1]:
+        findings.extend(_ingress_entry_findings(entry, names, urn, stack[1]))
     return findings
 
 

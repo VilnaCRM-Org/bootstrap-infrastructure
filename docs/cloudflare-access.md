@@ -189,7 +189,8 @@ Enable order, per stack (rehearsal first, then main):
 3. In the Cloudflare dashboard, look up the four names. Delete a conflicting
    A, AAAA or CNAME record by hand, or commit the id of a record that already
    points at this tunnel in `importIds`. The import succeeds only when the
-   live record matches the declared one exactly. Do not touch MX or TXT
+   live record matches the declared one exactly; on a mismatch the preview
+   shows the diff or warning, `up` fails and nothing is overwritten. Do not touch MX or TXT
    records, and check that no MX target or SPF `a` mechanism uses one of the
    four names (proxying changes their A and AAAA answers).
 4. Set `enabled: true` and `serve: true`, run `/pulumi <env> preview` (expect
@@ -202,10 +203,15 @@ Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched. The pre-apply guard refuses
 every DNS delete, so removing a record is a manual dashboard step followed by
 `pulumi state delete` of the protected resource. The guard also checks each
-tunnel config (last rule is a hostless 404, no wildcard, public hosts route
-only to 404 or the edge Service, admin hosts only to `tcp://127.0.0.1:6443`
-in their own host config) and requires every DNS name to be the apex or start
-with `www.`, `app.`, `flags.` or `kube-`.
+tunnel config and fails closed on anything unknown. Names are checked against
+the stack zone (`vilnacrm.com` for main/prod, `vilnacrmtest.com` for
+rehearsal/test): every rule but the last has a hostname, the last is exactly a
+hostless, pathless `http_status:404`, public hosts appear only in the stack's
+ingress config and route to 404 or the edge Service (flags: the 404, or the
+exact OFREP path) with no `originRequest`, admin hosts only to
+`tcp://127.0.0.1:6443` in their own host config. A DNS record must be the zone,
+`www.`, `app.`, `flags.` or `kube-<node>.` of the zone and point at
+`<tunnel id>.cfargotunnel.com`.
 
 ## Follow-ups
 

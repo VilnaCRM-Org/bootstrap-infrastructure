@@ -20,6 +20,7 @@ import pytest
 CLUSTERS_DIR = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
 ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
 EDGE = "http://traefik.edge.svc.cluster.local:80"
+REAL_ID = "0123abcd-0123-4abc-8abc-0123456789ab"
 ZERO_TRUST_KINDS = (
     "ZeroTrustTunnelCloudflared",
     "ZeroTrustTunnelCloudflaredConfig",
@@ -314,9 +315,23 @@ def test_names_follow_the_stack_file_not_the_ci_alias(
     assert {k["name"] for k in policies.values()} == {f"{layout}-admins"}
 
 
+@pytest.mark.parametrize("op", ["create", "import", "update"])
+@pytest.mark.parametrize(
+    ("stack", "zone"),
+    [
+        ("main", "vilnacrm.com"),
+        ("prod", "vilnacrm.com"),
+        ("rehearsal", "vilnacrmtest.com"),
+        ("test", "vilnacrmtest.com"),
+    ],
+)
 @pytest.mark.parametrize("public", [None, "on", "records-only"])
 def test_declared_resources_pass_the_pre_apply_guard(
-    monkeypatch: pytest.MonkeyPatch, public: str | None
+    monkeypatch: pytest.MonkeyPatch,
+    public: str | None,
+    stack: str,
+    zone: str,
+    op: str,
 ) -> None:
     """Feed the options and DNS inputs the program emits into the guard."""
     scripts = str(Path(__file__).resolve().parents[2] / "scripts")
@@ -331,7 +346,7 @@ def test_declared_resources_pass_the_pre_apply_guard(
         "DnsRecord": guard.DNS_RECORD_TYPE,
     }
     extra = {} if public is None else {"publicHosts": _public(serve=public == "on")}
-    rec = _run(monkeypatch, _settings(**extra))
+    rec = _run(monkeypatch, _settings(zoneName=zone, **extra), stack=stack)
     steps = []
     for kind, token in tokens.items():
         for name, kwargs in rec.of(kind).items():
@@ -340,10 +355,14 @@ def test_declared_resources_pass_the_pre_apply_guard(
                 for key, value in kwargs.items()
                 if key in ("name", "type", "proxied", "content", "config")
             }
+            if "content" in inputs:  # a real tunnel id instead of the fake one
+                inputs["content"] = re.sub(
+                    r"^.*(?=\.cfargotunnel)", REAL_ID, inputs["content"]
+                )
             steps.append(
                 {
-                    "op": "create",
-                    "urn": f"urn:pulumi:main::contabo-clusters::{token}::{name}",
+                    "op": op,
+                    "urn": f"urn:pulumi:{stack}::contabo-clusters::{token}::{name}",
                     "newState": {
                         "type": token,
                         "protect": kwargs["opts"]["protect"],
@@ -587,3 +606,50 @@ def test_flags_not_found_rule_precedes_the_catch_all(
     rules = _ingress_config(rec)["ingresses"]
     assert rules[-2] == {"hostname": "flags.example.test", "service": "http_status:404"}
     assert rules[-1] == {"service": "http_status:404"}
+
+
+def test_guard_ofrep_path_matches_the_program() -> None:
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    sys.path.insert(0, scripts)
+    sys.path.insert(0, str(CLUSTERS_DIR))
+    try:
+        import _zero_trust  # noqa: PLC0415
+        import contabo_preapply_guard as guard  # noqa: PLC0415
+    finally:
+        sys.path.remove(scripts)
+        sys.path.remove(str(CLUSTERS_DIR))
+    assert guard.OFREP_PATH == _zero_trust.OFREP_PATH == OFREP
+    assert guard.EDGE_SERVICES == _zero_trust.EDGE_SERVICES
+
+
+@pytest.mark.parametrize(
+    ("public", "needle"),
+    [
+        ("on", "publicHosts must be an object"),
+        (["x"], "publicHosts must be an object"),
+        (7, "publicHosts must be an object"),
+        (_public(importIds="x"), "importIds must be an object"),
+        (_public(importIds=["www"]), "importIds must be an object"),
+    ],
+)
+def test_wrong_typed_public_hosts_settings_raise(
+    monkeypatch: pytest.MonkeyPatch, public: Any, needle: str
+) -> None:
+    with pytest.raises(ValueError, match=needle):
+        _run(monkeypatch, _settings(publicHosts=public))
+
+
+@pytest.mark.parametrize("zero_trust", [None, {}, {"enabled": False}])
+def test_public_hosts_enabled_without_zero_trust_warns_and_declares_nothing(
+    monkeypatch: pytest.MonkeyPatch, zero_trust: Any
+) -> None:
+    settings = {**(zero_trust or {}), "publicHosts": _public()}
+    rec = _run(monkeypatch, settings)
+    assert rec.of("ZeroTrustTunnelCloudflared") == {}
+    (warning,) = rec.warnings
+    assert "publicHosts is ignored" in warning
+
+
+def test_no_warning_when_both_are_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    for zero_trust in (None, {"publicHosts": {"enabled": False}}, {"publicHosts": "x"}):
+        assert _run(monkeypatch, zero_trust).warnings == []

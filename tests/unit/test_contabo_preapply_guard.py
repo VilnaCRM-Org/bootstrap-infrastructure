@@ -2079,16 +2079,17 @@ ZT_TYPES = (
     guard.ZT_ACCESS_APPLICATION_TYPE,
     guard.DNS_RECORD_TYPE,
 )
+TUNNEL_ID = "0123abcd-0123-4abc-8abc-0123456789ab"
 GOOD_DNS = {
-    "name": "www.example.test",
+    "name": "www.vilnacrm.com",
     "type": "CNAME",
     "proxied": True,
-    "content": "abc.cfargotunnel.com",
+    "content": f"{TUNNEL_ID}.cfargotunnel.com",
 }
 EDGE = "http://traefik.edge.svc.cluster.local:80"
 EDGE_TLS = "https://traefik.edge.svc.cluster.local:443"
 CATCH = {"service": "http_status:404"}
-GOOD_CONFIG = {"ingresses": [{"hostname": "app.example.test", "service": EDGE}, CATCH]}
+GOOD_CONFIG = {"ingresses": [{"hostname": "app.vilnacrm.com", "service": EDGE}, CATCH]}
 
 
 def _zt_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
@@ -2098,6 +2099,8 @@ def _zt_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any
         state["inputs"] = {"config": GOOD_CONFIG}
     step = _cf_step(type_token, op, **state)
     step["newState"]["inputs"] = state.get("inputs", {})
+    if type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
+        step["urn"] = step["urn"].removesuffix("::res") + "::zt-config-main-ingress"
     return step
 
 
@@ -2157,12 +2160,11 @@ def test_zt_dns_record_unknown_content_placeholder_passes() -> None:
 @pytest.mark.parametrize(
     "name",
     [
-        "example.test",
-        "www.example.test",
-        "app.example.test",
-        "flags.example.test",
-        "kube-main-1.example.test",
-        guard.UNKNOWN_PLACEHOLDER,
+        "vilnacrm.com",
+        "www.vilnacrm.com",
+        "app.vilnacrm.com",
+        "flags.vilnacrm.com",
+        "kube-main-1.vilnacrm.com",
     ],
 )
 def test_zt_dns_record_allowed_names_pass(name: str) -> None:
@@ -2171,7 +2173,21 @@ def test_zt_dns_record_allowed_names_pass(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["admin.example.test", "argocd.example.test", "a.b.example.test", None, 7]
+    "name",
+    [
+        "admin.vilnacrm.com",
+        "argocd.vilnacrm.com",
+        "a.b.vilnacrm.com",
+        "www.vilnacrmtest.com",
+        "vilnacrm.com.evil.test",
+        "kube-.vilnacrm.com",
+        "kube-A.vilnacrm.com",
+        "kube-x.y.vilnacrm.com",
+        "wwwx.vilnacrm.com",
+        guard.UNKNOWN_PLACEHOLDER,
+        None,
+        7,
+    ],
 )
 def test_zt_dns_record_other_names_refused(name: Any) -> None:
     step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, "name": name})
@@ -2195,22 +2211,24 @@ def _config_findings(ingresses: Any, name: str = "zt-config-main-ingress") -> li
     )
 
 
-ADMIN_RULE = {"hostname": "kube-n-1.example.test", "service": "tcp://127.0.0.1:6443"}
+ADMIN_RULE = {"hostname": "kube-n-1.vilnacrm.com", "service": "tcp://127.0.0.1:6443"}
 
 
 @pytest.mark.parametrize(
     "ingresses",
     [
         [CATCH],
-        [{"hostname": "example.test", "service": EDGE}, CATCH],
-        [{"hostname": "www.example.test", "service": EDGE_TLS}, CATCH],
-        [{"hostname": "flags.example.test", "path": "^/x$", "service": EDGE}, CATCH],
-        [{"hostname": "flags.example.test", **CATCH}, CATCH],
+        [{"hostname": "vilnacrm.com", "service": EDGE}, CATCH],
+        [{"hostname": "www.vilnacrm.com", "service": EDGE_TLS}, CATCH],
         [
-            {"hostname": "app.example.test", "service": guard.UNKNOWN_PLACEHOLDER},
-            {"hostname": guard.UNKNOWN_PLACEHOLDER, "service": "tcp://x:1"},
+            {
+                "hostname": "flags.vilnacrm.com",
+                "path": guard.OFREP_PATH,
+                "service": EDGE,
+            },
             CATCH,
         ],
+        [{"hostname": "flags.vilnacrm.com", **CATCH}, CATCH],
     ],
 )
 def test_zt_config_public_rules_pass(ingresses: Any) -> None:
@@ -2224,9 +2242,12 @@ def test_zt_config_admin_rule_passes_in_its_own_host_config() -> None:
 @pytest.mark.parametrize(
     "config", [guard.UNKNOWN_PLACEHOLDER, {"ingresses": guard.UNKNOWN_PLACEHOLDER}]
 )
-def test_zt_config_unknown_values_pass(config: Any) -> None:
+def test_zt_config_unknown_values_are_refused(config: Any) -> None:
     step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": config})
-    assert guard.check_preview({"steps": [step]}).ok
+    assert any(
+        "last ingress rule" in f
+        for f in guard.check_preview({"steps": [step]}).findings
+    )
 
 
 @pytest.mark.parametrize(
@@ -2234,9 +2255,9 @@ def test_zt_config_unknown_values_pass(config: Any) -> None:
     [
         [],
         "nope",
-        [CATCH, {"hostname": "app.example.test", "service": EDGE}],
-        [{"hostname": "app.example.test", "service": EDGE}],
-        [{"hostname": "x.example.test", **CATCH}],
+        [CATCH, {"hostname": "app.vilnacrm.com", "service": EDGE}],
+        [{"hostname": "app.vilnacrm.com", "service": EDGE}],
+        [{"hostname": "x.vilnacrm.com", **CATCH}],
         ["junk"],
     ],
 )
@@ -2254,7 +2275,7 @@ def test_zt_config_without_inputs_is_refused() -> None:
 
 def test_zt_config_refuses_wildcards() -> None:
     findings = _config_findings(
-        [{"hostname": "*.example.test", "service": EDGE}, CATCH]
+        [{"hostname": "*.vilnacrm.com", "service": EDGE}, CATCH]
     )
     assert any("wildcard" in finding for finding in findings)
 
@@ -2273,11 +2294,14 @@ def test_zt_config_refuses_wildcards() -> None:
 )
 @pytest.mark.parametrize(
     "host",
-    ["example.test", "www.example.test", "app.example.test", "flags.example.test"],
+    ["vilnacrm.com", "www.vilnacrm.com", "app.vilnacrm.com", "flags.vilnacrm.com"],
 )
 def test_zt_config_public_host_needs_catch_all_or_edge(host: str, service: Any) -> None:
     findings = _config_findings([{"hostname": host, "service": service}, CATCH])
-    assert any("public hostname" in finding for finding in findings)
+    assert any(
+        "public hostname" in finding or "flags hostname" in finding
+        for finding in findings
+    )
 
 
 def test_zt_config_admin_rule_refused_outside_its_host_config() -> None:
@@ -2294,7 +2318,7 @@ def test_zt_config_admin_rule_needs_the_api_service() -> None:
 
 def test_zt_config_refuses_unknown_hostnames() -> None:
     findings = _config_findings(
-        [{"hostname": "argocd.a.example.test", "service": EDGE}, CATCH]
+        [{"hostname": "argocd.a.vilnacrm.com", "service": EDGE}, CATCH]
     )
     assert any("not a known" in finding for finding in findings)
 
@@ -2305,3 +2329,196 @@ def test_firewall_guards_have_distinct_result_names() -> None:
     config = guard.check_stack_firewall(_config("main", MAIN_NODES))
     assert rules.check == "firewall"
     assert config.check == "firewall-config"
+
+
+# ------------------------- fail-closed, zone-aware rules (issue 416 review G1-G5)
+
+PUBLIC_HOST = "www.vilnacrm.com"
+FLAGS_RULE = {
+    "hostname": "flags.vilnacrm.com",
+    "path": guard.OFREP_PATH,
+    "service": EDGE,
+}
+
+
+@pytest.mark.parametrize(
+    "ingresses",
+    [
+        [{"service": EDGE}, CATCH],
+        [{"hostname": "", "service": EDGE}, CATCH],
+        [{"hostname": None, "service": EDGE}, CATCH],
+        [{"hostname": 7, "service": EDGE}, CATCH],
+        ["junk", CATCH],
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, "junk"],
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, {**CATCH, "hostname": ""}],
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, {**CATCH, "path": "/x"}],
+        [
+            {"hostname": PUBLIC_HOST, "service": EDGE},
+            {**CATCH, "hostname": PUBLIC_HOST},
+        ],
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, {"service": EDGE}],
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, {"service": "http_status:200"}],
+    ],
+)
+def test_g1_every_rule_but_the_last_has_a_hostname_and_the_last_is_the_404(
+    ingresses: Any,
+) -> None:
+    findings = _config_findings(ingresses)
+    assert any("last ingress rule" in f or "needs a hostname" in f for f in findings), (
+        findings
+    )
+
+
+@pytest.mark.parametrize("key", ["originRequest", "origin_request"])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"bastionMode": True},
+        {"httpHostHeader": "kube-main-1.vilnacrm.com"},
+        {"originServerName": "evil.test"},
+        {},
+    ],
+)
+def test_g2_public_hosts_refuse_origin_request(key: str, extra: dict[str, Any]) -> None:
+    rule = {"hostname": PUBLIC_HOST, "service": EDGE, key: extra}
+    assert any("sets " + key in f for f in _config_findings([rule, CATCH]))
+
+
+@pytest.mark.parametrize(
+    "ingresses",
+    [
+        [guard.UNKNOWN_PLACEHOLDER],
+        [{"hostname": guard.UNKNOWN_PLACEHOLDER, "service": EDGE}, CATCH],
+        [{"hostname": PUBLIC_HOST, "service": guard.UNKNOWN_PLACEHOLDER}, CATCH],
+        [
+            {
+                "hostname": "flags.vilnacrm.com",
+                "path": guard.UNKNOWN_PLACEHOLDER,
+                "service": EDGE,
+            },
+            CATCH,
+        ],
+        [
+            {
+                "hostname": PUBLIC_HOST,
+                "path": guard.UNKNOWN_PLACEHOLDER,
+                "service": EDGE,
+            },
+            CATCH,
+        ],
+    ],
+)
+def test_g3_unknown_values_fail_closed(ingresses: Any) -> None:
+    assert _config_findings(ingresses)
+
+
+def test_g3_missing_config_fails_closed() -> None:
+    step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": None})
+    assert guard.check_preview({"steps": [step]}).findings
+
+
+@pytest.mark.parametrize(
+    ("stack_name", "zone", "layout"),
+    [
+        ("prod", "vilnacrm.com", "main"),
+        ("main", "vilnacrm.com", "main"),
+        ("test", "vilnacrmtest.com", "rehearsal"),
+        ("rehearsal", "vilnacrmtest.com", "rehearsal"),
+    ],
+)
+def test_g4_names_are_checked_against_the_stack_zone(
+    stack_name: str, zone: str, layout: str
+) -> None:
+    def config(rules: Any, name: str) -> list[str]:
+        step = _config_step(rules, name)
+        step["urn"] = step["urn"].replace(
+            "urn:pulumi:prod::", f"urn:pulumi:{stack_name}::"
+        )
+        return list(guard.check_preview({"steps": [step]}).findings)
+
+    ingress = f"zt-config-{layout}-ingress"
+    assert config([{"hostname": f"www.{zone}", "service": EDGE}, CATCH], ingress) == []
+    other = "vilnacrmtest.com" if zone == "vilnacrm.com" else "vilnacrm.com"
+    assert config([{"hostname": f"www.{other}", "service": EDGE}, CATCH], ingress)
+    host_rule = {"hostname": f"kube-n-1.{zone}", "service": "tcp://127.0.0.1:6443"}
+    assert config([host_rule, CATCH], "zt-config-host-n-1") == []
+    other_stack = "rehearsal" if layout == "main" else "main"
+    assert config(
+        [{"hostname": f"www.{zone}", "service": EDGE}, CATCH],
+        f"zt-config-{other_stack}-ingress",
+    )
+    dns = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, "name": f"flags.{zone}"})
+    dns["urn"] = dns["urn"].replace("urn:pulumi:prod::", f"urn:pulumi:{stack_name}::")
+    assert guard.check_preview({"steps": [dns]}).ok
+
+
+@pytest.mark.parametrize("name", ["zt-config-host-n-1", "zt-config-other", "res"])
+def test_g4_public_hosts_only_in_the_stack_ingress_config(name: str) -> None:
+    findings = _config_findings(
+        [{"hostname": PUBLIC_HOST, "service": EDGE}, CATCH], name
+    )
+    assert any("only allowed in zt-config-main-ingress" in f for f in findings)
+
+
+def test_g4_unknown_stack_is_refused() -> None:
+    for step in (
+        _config_step([CATCH]),
+        _zt_step(guard.DNS_RECORD_TYPE),
+    ):
+        step["urn"] = step["urn"].replace("urn:pulumi:prod::", "urn:pulumi:x::")
+        findings = guard.check_preview({"steps": [step]}).findings
+        assert any("unknown stack" in f for f in findings)
+
+
+def test_g4_urn_without_a_stack_is_an_unknown_stack() -> None:
+    assert guard._stack_zone("not-a-urn") is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"{TUNNEL_ID}.cfargotunnel.com.evil.test",
+        f"x{TUNNEL_ID}.cfargotunnel.com",
+        "ABCDEFAB-0123-4abc-8abc-0123456789ab.cfargotunnel.com",
+        "short.cfargotunnel.com",
+        ".cfargotunnel.com",
+    ],
+)
+def test_g4_dns_content_must_be_a_tunnel_id_host(content: str) -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, "content": content})
+    assert any(
+        "tunnel id" in f for f in guard.check_preview({"steps": [step]}).findings
+    )
+
+
+def test_g4_zone_map_matches_the_stack_layouts_and_stack_files() -> None:
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    sys.path.insert(0, str(root))
+    try:
+        import _r2_layout  # noqa: PLC0415
+    finally:
+        sys.path.remove(str(root))
+    assert guard.STACK_LAYOUTS == _r2_layout.STACK_LAYOUTS
+    for layout, zone in guard.LAYOUT_ZONES.items():
+        text = (root / f"Pulumi.{layout}.yaml").read_text(encoding="utf-8")
+        config = yaml.safe_load(text)["config"]
+        assert config["contabo-clusters:zeroTrust"]["zoneName"] == zone
+    assert set(guard.LAYOUT_ZONES) == set(guard.STACK_LAYOUTS.values())
+
+
+def test_g5_flags_rule_needs_the_exact_ofrep_path_or_the_404() -> None:
+    ok = [FLAGS_RULE, {"hostname": "flags.vilnacrm.com", **CATCH}, CATCH]
+    assert _config_findings(ok) == []
+    for bad in (
+        {**FLAGS_RULE, "path": "^/x$"},
+        {**FLAGS_RULE, "path": None},
+        {"hostname": "flags.vilnacrm.com", "service": EDGE},
+        {**FLAGS_RULE, "service": "tcp://127.0.0.1:6443"},
+        {"hostname": "flags.vilnacrm.com", "path": "^/x$", **CATCH},
+    ):
+        assert any("flags hostname" in f for f in _config_findings([bad, CATCH]))
+
+
+def test_g5_other_public_hosts_take_no_path() -> None:
+    rule = {"hostname": PUBLIC_HOST, "path": "^/x$", "service": EDGE}
+    assert any("without a path" in f for f in _config_findings([rule, CATCH]))

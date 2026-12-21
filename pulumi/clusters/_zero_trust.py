@@ -161,9 +161,21 @@ def _hostname(node: str, settings: dict[str, Any]) -> str:
     return f"kube-{node}.{settings['zoneName']}"
 
 
+def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the ``publicHosts`` object after the type checks, None if unset."""
+    raw = settings.get("publicHosts")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("zeroTrust.publicHosts must be an object")
+    if raw.get("importIds") is not None and not isinstance(raw["importIds"], dict):
+        raise ValueError("zeroTrust.publicHosts.importIds must be an object")
+    return raw
+
+
 def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
     """Return the validated ``publicHosts`` object, or None when it is off."""
-    raw = settings.get("publicHosts") or {}
+    raw = _public_object(settings) or {}
     enabled = raw.get("enabled") is True
     if raw.get("serve") is True and not enabled:
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
@@ -243,6 +255,16 @@ def _public_records(
     return names
 
 
+def _warn_ignored_public_hosts(settings: dict[str, Any] | None) -> None:
+    """Warn when ``publicHosts`` is enabled but zeroTrust itself is off."""
+    public = (settings or {}).get("publicHosts")
+    if isinstance(public, dict) and public.get("enabled") is True:
+        pulumi.log.warn(
+            "zeroTrust.publicHosts.enabled is true but zeroTrust.enabled is "
+            "not; publicHosts is ignored and nothing is declared"
+        )
+
+
 def declare(
     provider: Any,
     account_id: str,
@@ -255,6 +277,7 @@ def declare(
     Return the tunnel ids and the declared public host names, or None if off.
     """
     if not settings or settings.get("enabled") is not True:
+        _warn_ignored_public_hosts(settings)
         return None
     public = _public_settings(settings)
     ingress, ingress_config = _tunnel(
