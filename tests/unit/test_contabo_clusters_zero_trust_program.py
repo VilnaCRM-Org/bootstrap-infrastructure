@@ -12,6 +12,7 @@ import json
 import runpy
 import sys
 import types
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -668,23 +669,161 @@ def _declare_problems(tree: ast.Module) -> list[str]:
     return problems
 
 
+TRACKED_NAMES = frozenset(
+    {"tunnel", "policy", "hosts", "cloudflare", "pulumi", "TUNNEL_DOMAIN"}
+)
+# (scope, name, kind, fingerprint) of every binding of a tracked name that
+# ``_zero_trust.py`` may contain; anything else is a rebinding.
+ALLOWED_BINDINGS = sorted(
+    [
+        ("<module>", "cloudflare", "alias", "pulumi_cloudflare"),
+        ("<module>", "pulumi", "alias", "pulumi"),
+        ("<module>", "TUNNEL_DOMAIN", "Assign", "'cfargotunnel.com'"),
+        ("_tunnel", "tunnel", "Assign", "cloudflare.ZeroTrustTunnelCloudflared"),
+        ("_admin_hostname", "tunnel", "arg", ""),
+        ("_admin_hostname", "policy", "arg", ""),
+        ("declare", "hosts", "Assign", "{}"),
+        ("declare", "policy", "Assign", "_access"),
+        ("declare", "tunnel", "For", "hosts.items()"),
+    ]
+)
+FORBIDDEN_NAMES = frozenset(
+    {
+        "getattr", "setattr", "delattr", "exec", "eval", "compile", "importlib",
+        "__import__", "__getitem__", "__dict__", "__setattr__", "__getattribute__",
+        "globals", "locals", "vars", "type", "super",
+    }
+)  # fmt: skip
+ALLOWED_PULUMI_ATTRIBUTES = frozenset({"ResourceOptions", "Output", "log"})
+PINNED_CONSTRUCTORS = frozenset(
+    {
+        "ZeroTrustTunnelCloudflared",
+        "ZeroTrustTunnelCloudflaredConfig",
+        "ZeroTrustAccessPolicy",
+        "ZeroTrustAccessApplication",
+        "DnsRecord",
+    }
+)
+PROTECTED_MODULES = frozenset({"_zero_trust", "cloudflare"})
+
+
+def _parents(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    return {
+        child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+    }
+
+
+def _fingerprint(node: ast.AST) -> str:
+    """Return what a binding is bound to: a call's callee or the expression."""
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+        return ast.unparse(node.value.func)
+    if isinstance(node, ast.Assign):
+        return ast.unparse(node.value)
+    if isinstance(node, (ast.For, ast.AsyncFor)):
+        return ast.unparse(node.iter)
+    return ""
+
+
+def _name_binding(
+    node: ast.Name, parents: Mapping[ast.AST, ast.AST]
+) -> tuple[str, str]:
+    """Return the kind and fingerprint of a Name that is stored or deleted."""
+    current: ast.AST = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, (ast.NamedExpr, ast.comprehension, ast.stmt)):
+            return type(current).__name__, _fingerprint(current)
+    return "Name", ""
+
+
+def _bound_names(scope: ast.AST) -> list[tuple[str, str, str]]:
+    """Return (name, kind, fingerprint) of every binding of a tracked name."""
+    parents = _parents(scope)
+    found: list[tuple[str, str, str]] = []
+    for node in ast.walk(scope):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            found.append((node.id, *_name_binding(node, parents)))
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            found.extend((name, "Global", "") for name in node.names)
+        elif isinstance(node, ast.arg):
+            found.append((node.arg, "arg", ""))
+        elif isinstance(node, ast.alias):
+            found.append(((node.asname or node.name).split(".")[0], "alias", node.name))
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef, ast.ExceptHandler)):
+            found.append((str(node.name), type(node).__name__, ""))
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)):
+            found.append((str(node.name), "Match", ""))
+        elif isinstance(node, ast.MatchMapping):
+            found.append((str(node.rest), "Match", ""))
+    return [item for item in found if item[0] in TRACKED_NAMES]
+
+
+def _binding_problems(tree: ast.Module) -> list[str]:
+    """Refuse any binding of a tracked name beyond the pinned ones."""
+    actual = [
+        ("<module>", *item)
+        for statement in tree.body
+        if not isinstance(statement, ast.FunctionDef)
+        for item in _bound_names(statement)
+    ]
+    for function in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+        actual.extend((function.name, *item) for item in _bound_names(function))
+    if sorted(actual) == ALLOWED_BINDINGS:
+        return []
+    return [
+        f"bindings of tracked names are {sorted(actual)}; expected {ALLOWED_BINDINGS}"
+    ]
+
+
+def _forbidden_problems(tree: ast.Module) -> list[str]:
+    """Refuse dynamic access and any ``pulumi`` use beyond the pinned ones."""
+    problems = []
+    for node in ast.walk(tree):
+        name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+        if name in FORBIDDEN_NAMES:
+            problems.append(f"{name} is not allowed")
+        if isinstance(node, ast.Lambda):
+            problems.append("a lambda is not allowed")
+        if isinstance(node, ast.Attribute) and str(name).startswith("apply"):
+            problems.append("an apply transform is not allowed")
+        if (
+            isinstance(node, ast.Attribute)
+            and ast.unparse(node.value) == "pulumi.Output"
+            and node.attr != "format"
+        ):
+            problems.append("only pulumi.Output.format is allowed")
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "pulumi"
+            and node.attr not in ALLOWED_PULUMI_ATTRIBUTES | {"Output"}
+        ):
+            problems.append(f"pulumi.{node.attr} is not allowed")
+    formats = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and ast.unparse(n.func) == "pulumi.Output.format"
+    ]
+    if len(formats) != 1:
+        problems.append(f"expected one pulumi.Output.format call, found {len(formats)}")
+    return problems
+
+
 def reference_site_problems(source: str) -> list[str]:
     """Check every cross-resource reference of the program source.
 
     Config ``tunnel_id``, application ``policies[0].id`` and DNS ``content``
     must be the direct ``.id`` of a tunnel or policy of the same function (no
-    ``.apply``, literal, f-string or other call), and the number of sites must
-    not change. This is review-time protection: changing it is a visible diff.
+    ``.apply``, literal, f-string or other call), the number of sites must not
+    change, no tracked name (``tunnel``, ``policy``, ``hosts``, ``pulumi``,
+    ``cloudflare``, ``TUNNEL_DOMAIN``) may be rebound beyond the pinned
+    bindings, and no dynamic access or other ``pulumi.Output`` call may appear.
+    This is review-time protection, not a runtime boundary.
     """
     tree = ast.parse(source)
     problems = _declare_problems(tree)
-    if any(isinstance(n, ast.Lambda) for n in ast.walk(tree)):
-        problems.append("a lambda is not allowed")
-    if any(
-        isinstance(n, ast.Attribute) and n.attr.startswith("apply")
-        for n in ast.walk(tree)
-    ):
-        problems.append("an apply transform is not allowed")
+    problems.extend(_binding_problems(tree))
+    problems.extend(_forbidden_problems(tree))
     sites = dict.fromkeys(EXPECTED_SITES, 0)
     for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
         tunnel, policy = _function_vars(function)
@@ -696,6 +835,50 @@ def reference_site_problems(source: str) -> list[str]:
     if sites != EXPECTED_SITES:
         problems.append(f"reference sites are {sites}; expected {EXPECTED_SITES}")
     return problems
+
+
+def sibling_module_problems(source: str) -> list[str]:
+    """Refuse Zero Trust constructors and module tampering outside the program.
+
+    No other module of ``pulumi/clusters`` may name a Zero Trust or DNS
+    constructor, import ``_zero_trust`` other than as plain ``import
+    _zero_trust``, or assign to / ``setattr`` an attribute of ``_zero_trust`` or
+    ``cloudflare``.
+    """
+    problems = []
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+        if isinstance(node, ast.alias):
+            name = node.name.split(".")[-1]
+        if name in PINNED_CONSTRUCTORS:
+            problems.append(f"{name} is declared outside _zero_trust.py")
+        problems.extend(_tampering(node))
+    return problems
+
+
+def _tampering(node: ast.AST) -> list[str]:
+    """Return the problems of one node that rewrites a protected module."""
+    targets: list[ast.AST] = []
+    if isinstance(node, ast.Assign):
+        targets = list(node.targets)
+    elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+        targets = [node.target]
+    elif isinstance(node, ast.Delete):
+        targets = list(node.targets)
+    found = [
+        f"assigns to {ast.unparse(t)}"
+        for target in targets
+        for t in ast.walk(target)
+        if isinstance(t, ast.Attribute) and ast.unparse(t.value) in PROTECTED_MODULES
+    ]
+    if isinstance(node, ast.Call) and ast.unparse(node.func) in {"setattr", "delattr"}:
+        found.append("setattr/delattr is not allowed")
+    if isinstance(node, ast.ImportFrom) and node.module == "_zero_trust":
+        found.append("from _zero_trust import is not allowed")
+    if isinstance(node, ast.alias) and node.name == "_zero_trust" and node.asname:
+        found.append("_zero_trust must be imported without an alias")
+    return found
 
 
 def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
@@ -755,3 +938,120 @@ def test_program_reference_site_count_change_is_refused() -> None:
         "    )\n"
     )
     assert any("expected" in p for p in reference_site_problems(source + extra))
+
+
+DOC = '    """Declare the Access application, then the DNS record of one hostname."""\n'
+
+
+@pytest.mark.parametrize(
+    "insert",
+    [
+        'tunnel = ns(id=pulumi.Output.format("{1}", tunnel.id, "P"))',
+        'policy = ns(id=getattr(policy.id, "app" + "ly")(f))',
+        'policy = ns(id=pulumi.Output.all(policy.id, "P").__getitem__(1))',
+        "tunnel: Any = other",
+        "tunnel += other",
+        "(tunnel := other)",
+        "global tunnel",
+        "nonlocal policy",
+        "del policy",
+        "for tunnel in others: pass",
+        "with ctx() as policy: pass",
+        "_ = [1 for tunnel in others]",
+        "import other as tunnel",
+        "def policy(): pass",
+        "class tunnel: pass",
+        "pulumi = other",
+        "cloudflare = other",
+        "hosts = other",
+        "TUNNEL_DOMAIN = 'x'",
+        "x = pulumi.Output.all(policy.id)",
+        "x = pulumi.runtime",
+        "x = vars(tunnel)",
+        "x = tunnel.__dict__",
+        "x = eval('1')",
+        "x = importlib.import_module('x')",
+        "setattr(tunnel, 'id', 1)",
+        "x = exec",
+    ],
+)
+def test_program_rebinding_and_dynamic_access_are_refused(insert: str) -> None:
+    """Round 4: rebinding a tracked name or dynamic access cannot slip past."""
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    assert DOC in source
+    mutated = source.replace(DOC, DOC + f"    {insert}\n", 1)
+    assert reference_site_problems(mutated)
+
+
+def test_program_rebinding_after_the_constructor_and_in_try_is_refused() -> None:
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    old = "    return tunnel\n"
+    assert old in source
+    after = source.replace(old, "    tunnel = other\n" + old, 1)
+    assert reference_site_problems(after)
+    handler = source.replace(
+        old,
+        "    try:\n        pass\n    except Exception as tunnel:\n        pass\n" + old,
+        1,
+    )
+    assert reference_site_problems(handler)
+    matched = source.replace(
+        old, "    match 1:\n        case _ as tunnel:\n            pass\n" + old, 1
+    )
+    assert reference_site_problems(matched)
+    star = source.replace(
+        old, "    match 1:\n        case [*tunnel]:\n            pass\n" + old, 1
+    )
+    assert reference_site_problems(star)
+    rest = source.replace(
+        old, "    match 1:\n        case {**policy}:\n            pass\n" + old, 1
+    )
+    assert reference_site_problems(rest)
+
+
+def test_program_second_output_format_is_refused() -> None:
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    mutated = source.replace(DOC, DOC + '    x = pulumi.Output.format("{0}", 1)\n', 1)
+    assert any(
+        "one pulumi.Output.format" in p for p in reference_site_problems(mutated)
+    )
+
+
+CLUSTER_MODULES = sorted(
+    path for path in CLUSTERS_DIR.glob("*.py") if path.name != "_zero_trust.py"
+)
+
+
+@pytest.mark.parametrize("path", CLUSTER_MODULES, ids=lambda path: path.name)
+def test_no_other_cluster_module_declares_zero_trust_or_dns_resources(
+    path: Path,
+) -> None:
+    """Existing sites are pinned by count: none outside ``_zero_trust.py``."""
+    assert sibling_module_problems(path.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "x = cloudflare.DnsRecord('a')",
+        "x = cloudflare.ZeroTrustAccessPolicy('a')",
+        "x = cloudflare.ZeroTrustAccessApplication('a')",
+        "x = cloudflare.ZeroTrustTunnelCloudflared('a')",
+        "x = cloudflare.ZeroTrustTunnelCloudflaredConfig('a')",
+        "from pulumi_cloudflare import DnsRecord",
+        "x = DnsRecord('a')",
+        "_zero_trust.declare = other",
+        "_zero_trust._access = other",
+        "cloudflare.DnsRecord = other",
+        "_zero_trust.declare += 1",
+        "_zero_trust.declare: Any = other",
+        "del _zero_trust.declare",
+        "setattr(_zero_trust, 'declare', other)",
+        "delattr(cloudflare, 'X')",
+        "from _zero_trust import declare",
+        "import _zero_trust as zt",
+    ],
+)
+def test_sibling_module_mutations_are_refused(line: str) -> None:
+    source = (CLUSTERS_DIR / "__main__.py").read_text(encoding="utf-8")
+    assert sibling_module_problems(source + "\n" + line + "\n")

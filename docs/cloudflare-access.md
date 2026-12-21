@@ -79,8 +79,9 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     `<stack>-ingress` and `<stack>-host-<node>`, their configs, policy
     `<stack>-admins`, and per declared node one application and one DNS record
     on `kube-<node>.<zone>`. `zeroTrust.enabled: false` expects nothing, and a
-    placeholder zone, identity provider or team expects tunnels and configs
-    only;
+    placeholder `zoneId`, identity provider or team expects tunnels and
+    configs only; a placeholder `cloudflareAccountId` or `zoneName` expects
+    nothing;
   - it must be a top-level resource of project `contabo-clusters` in this
     stack's URN segment (`main`/`prod`, `rehearsal`/`test`), appear once, and
     not be a read or external resource;
@@ -101,10 +102,18 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     as `tunnel.id.apply(lambda _: "<other id>")` is caught by review of the
     program diff on first-enable and add-node applies, and by the next
     preview, which compares the `same` step with its literal ids. A unit test
-    pins the three reference fields of `pulumi/clusters/_zero_trust.py` to the
-    direct `.id` of the stack's own tunnel or policy (no `apply`, literal or
-    other transform); that is review-time protection (changing it is a visible
-    CODEOWNERS-reviewed diff), not a runtime boundary;
+    pins, by `ast`, the three reference fields of
+    `pulumi/clusters/_zero_trust.py` (config `tunnel_id`, application
+    `policies[0].id`, DNS `content`) to the direct `.id` of the stack's own
+    tunnel or policy, and fails on any rebinding of `tunnel`, `policy`,
+    `hosts`, `pulumi`, `cloudflare` or `TUNNEL_DOMAIN`, on `.apply`, lambdas,
+    dynamic access (`getattr`, `setattr`, `__getitem__`, `eval`, ...), on any
+    `pulumi.Output` call other than the one pinned `Output.format`, on a
+    change in the number of reference sites, and on any Zero Trust or DNS
+    constructor in another `pulumi/clusters` module or a rewrite of the
+    `_zero_trust` or `cloudflare` module attributes. It is review-time
+    protection, not a runtime boundary: an author can still change the test,
+    which is a visible CODEOWNERS-reviewed diff;
   - CI checks the redacted preview, so redaction keeps a secret- or
     token-named key with the value `[redacted]` rather than dropping it.
   `same` steps are compared like the rest (inputs from the new state, else

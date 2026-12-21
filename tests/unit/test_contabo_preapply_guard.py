@@ -2611,6 +2611,35 @@ def test_zero_trust_same_inputs_fall_back_to_old_state_or_are_refused() -> None:
     assert _has(_zt_findings(step), "records no inputs")
 
 
+@pytest.mark.parametrize("op", ["create", "update", "import"])
+def test_zero_trust_old_state_inputs_never_stand_in_for_changing_steps(
+    op: str,
+) -> None:
+    step = _zt_policy(op)
+    step["oldState"] = {"inputs": step["newState"].pop("inputs")}
+    assert _has(_zt_findings(step), "records no inputs")
+
+
+def test_zero_trust_placeholder_is_never_a_real_target_id() -> None:
+    """A target whose only id is the unknown placeholder is not a usable id."""
+    context = _zt_context(existing=True)
+    tunnel = context[1]
+    tunnel["op"] = "update"
+    tunnel["oldState"] = {"id": tunnel["newState"].pop("id")}
+    tunnel["newState"]["outputs"] = {"id": P}
+    gs = _good_zt_steps(existing=True)
+    config, dns = gs[1], gs[3]
+    config["op"] = dns["op"] = "update"
+    config["newState"]["inputs"]["tunnelId"] = P
+    dns["newState"]["inputs"]["content"] = P + ".cfargotunnel.com"
+    findings = _zt_check([*context, config, dns])
+    assert _has(findings, "tunnelId")
+    assert _has(findings, "content")
+    tunnel["oldState"]["id"] = P
+    del tunnel["newState"]["outputs"]
+    assert _has(_zt_check([*context, config]), "no usable id")
+
+
 def test_zero_trust_create_placeholder_proves_only_a_dependency() -> None:
     """A placeholder on create is accepted when the dependency info names the target.
 

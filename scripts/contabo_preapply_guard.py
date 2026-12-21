@@ -1811,10 +1811,11 @@ def _key_collisions(value: object) -> list[str]:
 def _zt_inputs(step: Mapping[str, Any]) -> Any:
     """Return the raw inputs without the top-level bridge metadata keys.
 
-    The new state's inputs are used, else the old state's (a ``same`` step may
-    only record them there); None when neither carries inputs.
+    The new state's inputs are used; only a ``same`` step may fall back to the
+    old state's (it may record them only there). None when none is available.
     """
-    for key in ("newState", "oldState"):
+    keys = ("newState", "oldState") if step.get("op") == "same" else ("newState",)
+    for key in keys:
         state = step.get(key)
         inputs = state.get("inputs") if isinstance(state, Mapping) else None
         if isinstance(inputs, Mapping):
@@ -1890,7 +1891,11 @@ def _step_id(step: Mapping[str, Any]) -> str | None:
         outputs = state.get("outputs")
         nested = outputs.get("id") if isinstance(outputs, Mapping) else None
         for candidate in (state.get("id"), nested):
-            if isinstance(candidate, str) and candidate:
+            # The unknown placeholder is never a real id.
+            if isinstance(candidate, str) and candidate not in (
+                "",
+                UNKNOWN_PLACEHOLDER,
+            ):
                 return candidate
     return None
 
