@@ -180,7 +180,9 @@ Plan checks (`contabo_reinstall.py plan`):
 
 Both refuse an `up` even when no node is pending, and they show in the preview
 comment under `Reinstall: none`. Other findings keep the rule that they block
-only while a node is pending. A detach is never refused.
+only while a node is pending. A detach is never refused. The `apply-plan` job
+log then says `the reinstall plan has findings for a pending node`; read the
+RI018 or RI019 lines printed above it, because no node needs to be pending.
 
 Live checks:
 
@@ -191,7 +193,7 @@ Live checks:
 | External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
 | Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
 | Host layer | `nft list table inet vilna_host` through Cloudflare Access | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
-| WireGuard only (R63) | `tcpdump -ni eth0 not udp port 51820` on main-2 during a pod-to-pod request to main-3 shows no inter-node packet | After the `main` joins | Node-to-node traffic is only WireGuard |
+| WireGuard only (R63) | `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` on main-2 during a pod-to-pod request to main-3 captures no packet | After the `main` joins | Node-to-node traffic is only WireGuard |
 
 `make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
 from `platform/tenancy/values.yaml` (or repeated `ADDRESS` values), makes one
