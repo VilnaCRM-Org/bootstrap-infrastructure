@@ -45,3 +45,10 @@ config:
       importId: "203859932"
       wireguardIp: 10.89.0.3
       wireguardPublicKey: bgsokWapBOUrydj/vIaKvf6sTeNX7xrdOvJW/V0YNhs=
+      # Rollout step 4 (docs/k3s-node-bootstrap.md): reinstall main-3 and join
+      # it to main-1. DESTRUCTIVE: wipes the disk. Needs a verified main-1 done
+      # report (RI016), the label allow-destructive-infra-change and the
+      # reinstall-run approval.
+      reinstall:
+        generation: 1
+        role: join
