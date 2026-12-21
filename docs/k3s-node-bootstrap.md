@@ -166,11 +166,11 @@ Do the production step only after the matching test-stack step is verified.
   sealing fingerprint, root and argocd states; no secret; invalid values show
   as `invalid`). The block can also read `First-boot reports: unreadable` (the
   file is not valid JSON), `First-boot reports: none` (no accepted node),
-  and per node `no report yet` or `unreadable`. The 7-day preview artifact holds only an
-  allowlisted projection of the reports (`done-reports.json`, written by
-  `contabo_stack.py project-reports`) with its `done-reports.json.sha256`,
-  which `preview-check` verifies like the reinstall plan; the raw node-written
-  file is never uploaded. In the Guards list, `firewall` is the preview rule
+  and per node `no report yet` or `unreadable`. The 7-day preview artifact
+  holds only an allowlisted projection of the reports (`done-reports.json`,
+  written by `contabo_stack.py project-reports`) with its
+  `done-reports.json.sha256`, which `preview-check` verifies like the
+  reinstall plan; the raw node-written file is never uploaded. In the Guards list, `firewall` is the preview rule
   check and `firewall-config` the committed stack-file check.
 
 ## Admin access
