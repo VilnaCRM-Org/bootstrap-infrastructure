@@ -51,6 +51,10 @@ OBJECT_COPY = f"{STATE_DIR}/bootstrap-object.json"
 K3S_BIN = "/usr/local/bin/k3s"
 HELM_BIN = "/usr/local/bin/helm"
 KUBECTL_BIN = "/usr/local/bin/kubectl"
+CLOUDFLARED_BIN = "/usr/local/bin/cloudflared"
+CLOUDFLARED_CREDENTIAL = "/etc/vilna/cloudflared/host.token"
+CLOUDFLARED_UNIT = "/etc/systemd/system/vilna-host-tunnel.service"
+CLOUDFLARED_UNIT_NAME = "vilna-host-tunnel.service"
 K3S_UNIT = "/etc/systemd/system/k3s.service"
 K3S_SECRETS = "/etc/rancher/k3s/config.yaml.d/10-secrets.yaml"
 KUBECONFIG = "/etc/rancher/k3s/k3s.yaml"
@@ -106,6 +110,32 @@ ExecStartPre=-/sbin/modprobe br_netfilter
 ExecStartPre=-/sbin/modprobe overlay
 ExecStart=/usr/local/bin/k3s server
 """
+HOST_TUNNEL_EXEC = (
+    "/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 "
+    "run --token-file ${CREDENTIALS_DIRECTORY}/token"
+)
+HOST_TUNNEL_UNIT_TEXT = f"""[Unit]
+Description=Cloudflare host tunnel for the kube API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=token:/etc/vilna/cloudflared/host.token
+ExecStart={HOST_TUNNEL_EXEC}
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target
+"""
+TOKEN_RE = re.compile(r"[\x21-\x7e]+")
 
 
 class FirstBootError(Exception):
@@ -186,6 +216,7 @@ class Config:
     k3s: Pin
     helm: Pin
     kubectl: Pin
+    cloudflared: Pin
     repo_url: str
     repo_revision: str
     sealing_fingerprint: str
@@ -267,6 +298,7 @@ def load_config(host: Host, path: str) -> Config:
             k3s=Pin(**raw["k3s"]),
             helm=Pin(**raw["helm"]),
             kubectl=Pin(**raw["kubectl"]),
+            cloudflared=Pin(**raw["cloudflared"]),
             repo_url=str(raw["repoUrl"]),
             repo_revision=str(raw["repoRevision"]),
             sealing_fingerprint=str(raw["sealingFingerprint"]),
@@ -418,9 +450,11 @@ class FirstBoot:
         steps: list[tuple[str, Callable[[], None]]] = [
             ("fetch", self.step_fetch),
             ("network", self.step_network),
+            ("host_tunnel", self.step_host_tunnel),
             ("secrets", self.step_secrets),
             ("k3s", self.step_k3s),
             ("sealing", self.step_sealing),
+            ("tunnel_secret", self.step_tunnel_secret),
             ("argocd", self.step_argocd),
             ("cleanup", self.step_cleanup),
         ]
@@ -585,6 +619,79 @@ class FirstBoot:
         )
         pattern = rf"\binet {re.escape(self.cfg.wireguard_ip)}/"
         return result.returncode == 0 and re.search(pattern, result.stdout) is not None
+
+    # -------------------------------------------------------------- host tunnel
+
+    def cloudflared_section(self) -> dict[str, Any] | None:
+        """Return the bootstrap ``cloudflared`` section, or None when disabled."""
+        value = self.load_object().get("cloudflared")
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise FirstBootError(
+                EXIT_FAILURE, "bootstrap cloudflared section is invalid"
+            )
+        return value
+
+    @staticmethod
+    def tunnel_token(section: dict[str, Any], key: str) -> str:
+        """Return a tunnel token that is one printable word, else fail."""
+        token = section.get(key)
+        if not (isinstance(token, str) and TOKEN_RE.fullmatch(token)):
+            raise FirstBootError(
+                EXIT_FAILURE, f"bootstrap cloudflared {key} is missing or invalid"
+            )
+        return token
+
+    def step_host_tunnel(self) -> None:
+        """Install cloudflared and run the host tunnel unit (skipped if disabled)."""
+        section = self.cloudflared_section()
+        if section is None:
+            self.log("host tunnel disabled")
+            return
+        token = self.tunnel_token(section, "hostToken")
+        binary = self.host.path(CLOUDFLARED_BIN)
+        if not (
+            binary.is_file()
+            and hashlib.sha256(binary.read_bytes()).hexdigest()
+            == self.cfg.cloudflared.sha256
+        ):
+            data = self.download(self.cfg.cloudflared, "cloudflared")
+            self.write_file(CLOUDFLARED_BIN, data, 0o755)
+        self.write_file(CLOUDFLARED_CREDENTIAL, token.encode("ascii"), 0o600)
+        if self.write_file(CLOUDFLARED_UNIT, HOST_TUNNEL_UNIT_TEXT.encode(), 0o644):
+            self.run_cmd(["systemctl", "daemon-reload"], "systemctl daemon-reload")
+        self.run_cmd(
+            ["systemctl", "enable", "--now", CLOUDFLARED_UNIT_NAME],
+            "systemctl enable host tunnel",
+        )
+
+    def step_tunnel_secret(self) -> None:
+        """Init only: apply namespace cloudflared and Secret tunnel-token."""
+        if self.cfg.role != "init":
+            return
+        section = self.cloudflared_section()
+        if section is None:
+            return
+        token = self.tunnel_token(section, "ingressToken")
+        self.apply(
+            {
+                "apiVersion": "v1",
+                "kind": "Namespace",
+                "metadata": {"name": "cloudflared"},
+            },
+            "apply namespace cloudflared",
+        )
+        self.apply(
+            {
+                "apiVersion": "v1",
+                "kind": "Secret",
+                "type": "Opaque",
+                "metadata": {"name": "tunnel-token", "namespace": "cloudflared"},
+                "stringData": {"token": token},
+            },
+            "apply tunnel token",
+        )
 
     # ------------------------------------------------------------------ secrets
 

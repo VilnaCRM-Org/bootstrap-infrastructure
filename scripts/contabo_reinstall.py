@@ -14,7 +14,8 @@ Subcommands:
   while a node is pending. RI018 and RI019 refuse a firewall attach and also
   refuse it when no node is pending (issue 792).
 * ``apply`` recomputes the plan from live reads, requires the same SHA-256 as the
-  approved plan, checks the bootstrap inputs, then wipes at most one node:
+  approved plan, checks the bootstrap inputs (RI020: the Cloudflare tunnel
+  tokens of a Zero Trust stack), then wipes at most one node:
   two-phase ledger, bootstrap object, presigned URLs, user data scan and one
   Contabo ``PUT /v1/compute/instances/<id>``.
 
@@ -46,7 +47,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -122,6 +123,12 @@ R2_ENV = (
     ("R2_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
 )
 WG_ENV_PREFIX = "CONTABO_WG_PRIVATE_KEY_"
+# Cloudflare Zero Trust (issue 751): the tunnel tokens are fetched at apply time.
+CLOUDFLARE_ENV = "CLOUDFLARE_API_TOKEN"
+CLOUDFLARE_API = "https://api.cloudflare.com/client/v4"
+ZERO_TRUST_KEY = "contabo-clusters:zeroTrust"
+TUNNEL_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
+TUNNEL_TOKEN = re.compile(r"[\x21-\x7e]{1,4096}")
 REVISION = re.compile(r"[0-9a-f]{40}")
 SEAM_MODULE = "contabo_node_network"
 SEAM_KEYS = ("files", "units", "mask", "interface")
@@ -1369,6 +1376,107 @@ def seam_output(
     return output, []
 
 
+def zero_trust_enabled(root: Path, stack: str) -> bool:
+    """Return whether the committed stack file enables Zero Trust (default off)."""
+    path = stack_helpers.stack_config_path(root, stack)
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    settings = (document.get("config") or {}).get(ZERO_TRUST_KEY) or {}
+    return settings.get("enabled") is True
+
+
+def _cloudflare_get(opener: Opener, url: str, api_token: str) -> tuple[int, Any]:
+    """GET one Cloudflare API URL; return the status and the decoded JSON body.
+
+    A transport failure raises with its class name only. No response body is
+    ever returned in an error message: a token response holds the secret.
+    """
+    request = urllib.request.Request(  # nosec B310 - fixed https base URL
+        url,
+        method="GET",
+        headers={"Authorization": f"Bearer {api_token}", "Accept": "application/json"},
+    )
+    try:
+        status, body, _headers = _http(opener, request)
+    except OSError as error:
+        raise ReinstallError(
+            f"the Cloudflare request failed: {type(error).__name__}"
+        ) from None
+    return status, _json_body(body)
+
+
+def _payload_result(payload: Any) -> Any:
+    """Return the ``result`` member of a Cloudflare JSON envelope, or None."""
+    return payload.get("result") if isinstance(payload, dict) else None
+
+
+def _lookup_tunnel_id(opener: Opener, base: str, api_token: str, name: str) -> str:
+    """Return the id of the one live tunnel named ``name``."""
+    query = urllib.parse.urlencode({"name": name, "is_deleted": "false"})
+    status, payload = _cloudflare_get(opener, f"{base}/cfd_tunnel?{query}", api_token)
+    result = _payload_result(payload)
+    if status != 200 or not isinstance(result, list):
+        raise ReinstallError(f"tunnel {name} lookup failed: HTTP {status}")
+    if len(result) != 1:
+        raise ReinstallError(f"tunnel {name} lookup found {len(result)} tunnels")
+    tunnel_id = result[0].get("id") if isinstance(result[0], dict) else None
+    if not isinstance(tunnel_id, str) or not TUNNEL_ID.fullmatch(tunnel_id):
+        raise ReinstallError(f"tunnel {name} lookup returned no usable id")
+    return tunnel_id
+
+
+def fetch_tunnel_token(
+    opener: Opener, account_id: str, api_token: str, name: str
+) -> str:
+    """Return the connector token of the one live tunnel named ``name``."""
+    base = f"{CLOUDFLARE_API}/accounts/{urllib.parse.quote(account_id, safe='')}"
+    tunnel_id = _lookup_tunnel_id(opener, base, api_token, name)
+    status, payload = _cloudflare_get(
+        opener, f"{base}/cfd_tunnel/{tunnel_id}/token", api_token
+    )
+    token = _payload_result(payload)
+    if status != 200 or not (isinstance(token, str) and TUNNEL_TOKEN.fullmatch(token)):
+        raise ReinstallError(f"tunnel {name} token fetch failed: HTTP {status}")
+    return token
+
+
+def tunnel_tokens(tunnels: Mapping[str, Mapping[str, str | None]]) -> tuple[str, ...]:
+    """Return every fetched tunnel token held in a tunnels mapping."""
+    return tuple(
+        token for section in tunnels.values() for token in section.values() if token
+    )
+
+
+def tunnel_findings(
+    ctx: ApplyContext, inputs: PlanInputs, entry: Mapping[str, Any]
+) -> list[Finding]:
+    """RI020: fetch the node's tunnel tokens when Zero Trust is enabled.
+
+    Missing credentials are RI008 (names only). A fetched token is masked at
+    once and stored in ``ctx.tunnels``; nothing is written to R2 or Contabo.
+    """
+    node = str(entry["node"])
+    if not zero_trust_enabled(inputs.root, inputs.stack):
+        return []
+    api_token = ctx.environ.get(CLOUDFLARE_ENV, "")
+    if not api_token:
+        return [("RI008", node, f"missing variables: {CLOUDFLARE_ENV}")]
+    account = ctx.environ["R2_ACCOUNT_ID"]
+    section: dict[str, str | None] = {"hostToken": None, "ingressToken": None}
+    wanted = {"hostToken": f"{inputs.stack}-host-{node}"}
+    if entry["role"] == "init":
+        wanted["ingressToken"] = f"{inputs.stack}-ingress"
+    try:
+        for key, name in wanted.items():
+            section[key] = fetch_tunnel_token(ctx.opener, account, api_token, name)
+            ctx.out(f"::add-mask::{section[key]}")
+    except ReinstallError as error:
+        # Tokens fetched before the failure stay hidden for later output.
+        ctx.tunnels[node] = section
+        return [("RI020", node, str(error))]
+    ctx.tunnels[node] = section
+    return []
+
+
 def apply_env_findings(
     inputs: PlanInputs,
     entry: Mapping[str, Any],
@@ -1438,6 +1546,7 @@ def bootstrap_object(
     stack: str,
     network: Mapping[str, Any],
     environ: Mapping[str, str],
+    cloudflared: Mapping[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Return the bootstrap object document (the only holder of secret values)."""
     init = entry["role"] == "init"
@@ -1470,6 +1579,7 @@ def bootstrap_object(
             else None
         ),
         "network": dict(network),
+        "cloudflared": None if cloudflared is None else dict(cloudflared),
     }
 
 
@@ -1492,6 +1602,12 @@ class ApplyContext:
     hidden: tuple[str, ...]
     out: Callable[[str], None]
     repo_revision: str
+    opener: Opener = field(default_factory=default_opener)
+    tunnels: dict[str, dict[str, str | None]] = field(default_factory=dict)
+
+    def secrets_now(self) -> tuple[str, ...]:
+        """Return the startup secrets plus every tunnel token fetched so far."""
+        return (*self.hidden, *tunnel_tokens(self.tunnels))
 
 
 def _entry_record(
@@ -1528,7 +1644,7 @@ def _node_spec(
     """Return the renderer spec of a pending node."""
     config = inputs.configs[inputs.stack]
     node = next(n for n in config.nodes if n.name == entry["node"])
-    k3s, helm, kubectl = cloud_init.load_pins(inputs.root)
+    k3s, helm, kubectl, cloudflared = cloud_init.load_pins(inputs.root)
     return cloud_init.NodeSpec(
         stack=inputs.stack,
         env=ENV_BY_STACK[inputs.stack],
@@ -1540,6 +1656,7 @@ def _node_spec(
         k3s=k3s,
         helm=helm,
         kubectl=kubectl,
+        cloudflared=cloudflared,
         etcd_s3_endpoint=R2_ETCD_ENDPOINT.format(account=account_id),
         etcd_s3_bucket=str(config.etcd_s3_bucket),
         sealing_fingerprint=str(config.sealing_key_fingerprint),
@@ -1584,7 +1701,9 @@ def _prepare(
     stack = inputs.stack
     nonce = secrets.token_hex(16)
     key = f"{BOOTSTRAP_OBJECT_PREFIX}/{stack}/{entry['node']}/{nonce}.json"
-    document = bootstrap_object(entry, stack, network, ctx.environ)
+    document = bootstrap_object(
+        entry, stack, network, ctx.environ, ctx.tunnels.get(str(entry["node"]))
+    )
     payload = canonical_json(document).encode("utf-8")
     urls = cloud_init.BootstrapUrls(
         get_url=ctx.r2.presign("GET", key, GET_EXPIRY),
@@ -1596,7 +1715,7 @@ def _prepare(
     account_id = ctx.environ["R2_ACCOUNT_ID"]
     spec = _node_spec(inputs, entry, account_id, repo_revision)
     user_data = cloud_init.render_user_data(spec, urls)
-    problems = cloud_init.scan_user_data(user_data, ctx.hidden)
+    problems = cloud_init.scan_user_data(user_data, ctx.secrets_now())
     if problems:
         raise ReinstallError(
             f"the user data scan refused {len(problems)} problem(s); nothing written"
@@ -1767,6 +1886,10 @@ def apply_plan(
     approved: Mapping[str, Any],
 ) -> int:
     """Check the approved plan against the live one, then wipe each pending node."""
+    if ctx.environ.get(CLOUDFLARE_ENV) and zero_trust_enabled(
+        inputs.root, inputs.stack
+    ):
+        ctx.out(f"::add-mask::{ctx.environ[CLOUDFLARE_ENV]}")
     plan = build_plan(inputs)
     early = _plan_gate(ctx, inputs, plan, approved)
     if early is not None:
@@ -1793,6 +1916,7 @@ def _check_environment(
     findings: list[Finding] = []
     for entry in plan["pending"]:
         network, found = apply_env_findings(inputs, entry, ctx.environ)
+        found += tunnel_findings(ctx, inputs, entry)
         findings += found
         if network is not None and not found:
             prepared.append((entry, network))
@@ -1862,6 +1986,7 @@ def _hidden(environ: Mapping[str, str]) -> tuple[str, ...]:
         *INIT_ENV,
         *stack_helpers.CREDENTIAL_ENV,
         *(name for pair in R2_ENV for name in pair),
+        CLOUDFLARE_ENV,
         *(name for name in environ if name.startswith(WG_ENV_PREFIX)),
     ]
     return secret_values(environ, names)
@@ -1987,7 +2112,15 @@ def _run_apply(args: argparse.Namespace, ctx: dict[str, Any]) -> int:
     instances = {"data": [stack_helpers.instance_summary(item) for item in live]}
     inputs = _inputs(args, configs, ledger, reports, images, instances)
     run = ApplyContext(
-        r2, contabo, environ, clock, scan_secrets(environ), print, args.repo_revision
+        r2,
+        contabo,
+        environ,
+        clock,
+        scan_secrets(environ),
+        print,
+        args.repo_revision,
+        opener,
+        ctx["tunnels"],
     )
     return apply_plan(run, inputs, approved)
 
@@ -2014,7 +2147,12 @@ def main(
     """Run one subcommand; HTTP and the clock are injectable so tests stay offline."""
     args = _build_parser().parse_args(argv)
     env = dict(os.environ if environ is None else environ)
-    ctx = {"environ": env, "opener": opener or default_opener(), "clock": clock}
+    ctx = {
+        "environ": env,
+        "opener": opener or default_opener(),
+        "clock": clock,
+        "tunnels": {},
+    }
     try:
         return COMMANDS[args.command](args, ctx)
     except (
@@ -2024,7 +2162,8 @@ def main(
         OSError,
         ValueError,
     ) as error:
-        message = stack_helpers.redact_text(str(error), _hidden(env))
+        hidden = (*_hidden(env), *tunnel_tokens(ctx["tunnels"]))
+        message = stack_helpers.redact_text(str(error), hidden)
         print(f"contabo reinstall refused: {message}", file=sys.stderr)
         return EXIT_REFUSED
     except Exception as error:  # noqa: BLE001 - last resort; class name only

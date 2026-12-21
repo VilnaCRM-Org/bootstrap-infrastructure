@@ -8,6 +8,7 @@ import http.client
 import importlib
 import io
 import os
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
@@ -1694,6 +1695,240 @@ def test_pt010_unparsable_catalog_file(tenancy: Path) -> None:
         if item.startswith("PT010 platform/tenancy/tenants/bad.yaml")
     ]
     assert findings(tenancy, "PT010")
+
+
+# ------------------------------------------- local chart without an upstream
+
+LOCAL = "platform/addons/local"
+ARGO_MSG = "argoproj.io objects are not allowed here"
+LOCAL_IMAGE = {
+    "name": "docker.io/example/local",
+    "tag": "1.2.3",
+    "digest": "sha256:" + "f" * 64,
+}
+
+
+def add_local_addon(tree: Path) -> None:
+    """Add a valid add-on ``local`` whose chart has no upstream (upstream: false)."""
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            local={
+                "chart": {
+                    "name": "local",
+                    "source": "local",
+                    "path": LOCAL,
+                    "upstream": False,
+                    "version": "0.1.0",
+                },
+                "images": [dict(LOCAL_IMAGE)],
+            }
+        ),
+    )
+    write(
+        tree,
+        f"{LOCAL}/Chart.yaml",
+        {"apiVersion": "v2", "name": "local", "version": "0.1.0"},
+    )
+    values = {
+        "enabled": False,
+        "image": {
+            "repository": LOCAL_IMAGE["name"],
+            "tag": LOCAL_IMAGE["tag"],
+            "digest": LOCAL_IMAGE["digest"],
+        },
+    }
+    write(tree, f"{LOCAL}/values.yaml", values)
+    for env in ("local", "test", "prod"):
+        write(tree, f"{LOCAL}/values-{env}.yaml", {"enabled": False})
+    write(tree, f"{LOCAL}/templates/deployment.yaml", "kind: Deployment\n{{ x }}\n")
+    other = load(tree, "platform/projects/addon-argocd.yaml")
+    other["metadata"]["name"] = "addon-local"
+    other["spec"]["clusterResourceWhitelist"] = []
+    other["spec"]["destinations"] = [{**pt.ROOT_DESTINATIONS[0], "namespace": "local"}]
+    write(tree, "platform/projects/addon-local.yaml", other)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-local.yaml"),
+    )
+
+
+def local_rules(tree: Path) -> list[str]:
+    return [item.render() for item in pt.run_check(tree)]
+
+
+def test_local_chart_without_upstream_passes(tree: Path) -> None:
+    add_local_addon(tree)
+    assert local_rules(tree) == []
+
+
+@pytest.mark.parametrize(("key", "value"), [("name", "other"), ("version", "0.2.0")])
+def test_pt003_local_chart_name_and_version_equal_the_pin(
+    tree: Path, key: str, value: str
+) -> None:
+    add_local_addon(tree)
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update({key: value}))
+    assert local_rules(tree) == [
+        f"PT003 {LOCAL}/Chart.yaml {key}: {key} {value!r} differs from pin "
+        f"{'local' if key == 'name' else '0.1.0'!r}"
+    ]
+
+
+def test_pt003_local_chart_has_no_dependencies(tree: Path) -> None:
+    add_local_addon(tree)
+    dep = [{"name": "x", "version": "1.0.0", "repository": "https://x"}]
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update(dependencies=dep))
+    assert local_rules(tree) == [
+        f"PT003 {LOCAL}/Chart.yaml dependencies: "
+        "a local chart without upstream has no dependencies"
+    ]
+
+
+def test_pt003_the_argocd_addon_cannot_opt_out_of_its_upstream(tree: Path) -> None:
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["argocd"]["chart"].update(upstream=False),
+    )
+    assert (
+        "PT003 platform/versions.yaml addons.argocd.chart.upstream: not allowed here"
+        in findings(tree, "PT003")
+    )
+
+
+def test_pt004_local_chart_has_no_upstream_annotation_or_charts_dir(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    annotation = {pt.UPSTREAM_ANNOTATION: "a" * 64}
+    edit(tree, f"{LOCAL}/Chart.yaml", lambda data: data.update(annotations=annotation))
+    write(tree, f"{LOCAL}/charts/x.tgz", b"x")
+    assert findings(tree, "PT004") == [
+        f"PT004 {LOCAL}/Chart.yaml annotations.{pt.UPSTREAM_ANNOTATION}: "
+        "a local chart without upstream has no upstream annotation",
+        f"PT004 {LOCAL}/charts : a local chart without upstream vendors nothing",
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda image: image.update(tag="9.9.9"),
+        lambda image: image.update(digest="sha256:" + "0" * 64),
+        lambda image: image.update(repository="docker.io/example/other"),
+        lambda image: image.clear(),
+    ],
+)
+def test_pt009_local_chart_values_equal_the_pinned_image(
+    tree: Path, change: Any
+) -> None:
+    add_local_addon(tree)
+    edit(tree, f"{LOCAL}/values.yaml", lambda data: change(data["image"]))
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/{name}.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+        for name in ("values", *(f"values-{env}" for env in pt.ENVIRONMENTS))
+    ]
+
+
+def test_pt009_local_chart_base_image_checked_even_when_overlays_mask_it(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    good = load(tree, f"{LOCAL}/values.yaml")["image"]
+    edit(tree, f"{LOCAL}/values.yaml", lambda data: data["image"].update(tag="9.9.9"))
+    for env in pt.ENVIRONMENTS:
+        write(tree, f"{LOCAL}/values-{env}.yaml", {"image": good})
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/values.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+    ]
+
+
+def test_pt009_local_chart_environment_values_cannot_drift(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/values-prod.yaml", {"image": {"tag": "9.9.9"}})
+    assert findings(tree, "PT009") == [
+        f"PT009 {LOCAL}/values-prod.yaml image: "
+        "image repository, tag and digest must equal a pinned image"
+    ]
+
+
+def test_pt009_local_chart_without_base_values_skips_the_image_check(
+    tree: Path,
+) -> None:
+    add_local_addon(tree)
+    (tree / LOCAL / "values.yaml").unlink()
+    assert local_rules(tree) == [
+        f"PT005 {LOCAL}/values.yaml : values file is missing",
+        f"PT010 {LOCAL}/values.yaml : file is missing",
+    ]
+
+
+def test_pt009_local_chart_without_a_pinned_image_list(tree: Path) -> None:
+    add_local_addon(tree)
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["local"].update(images="bad"),
+    )
+    assert len(findings(tree, "PT009")) == 4
+
+
+def test_pt012_local_templates_are_not_parsed_as_yaml(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/sub/x.yaml", "{{- if .Values.enabled }}\n")
+    assert pt012(tree) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "kind: Application\n",
+        "kind: AppProject\n",
+        "{{- /* ApplicationSet */ -}}\n",
+    ],
+)
+def test_pt012_local_templates_refuse_argo_cd_objects(tree: Path, text: str) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/sub/app.yaml", text)
+    assert pt012(tree) == [f"PT012 {LOCAL}/templates/sub/app.yaml : {ARGO_MSG}"]
+
+
+def test_pt012_local_template_helpers_are_scanned_too(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/_helpers.tpl", "argoproj.io\n")
+    assert pt012(tree) == [f"PT012 {LOCAL}/templates/_helpers.tpl : {ARGO_MSG}"]
+
+
+def test_pt012_unreadable_local_template(tree: Path) -> None:
+    add_local_addon(tree)
+    write(tree, f"{LOCAL}/templates/bin.tpl", b"\xff\xfe")
+    assert pt012(tree) == [
+        f"PT012 {LOCAL}/templates/bin.tpl : template is not readable text"
+    ]
+
+
+def test_pt012_a_directory_in_templates_is_skipped(tree: Path) -> None:
+    add_local_addon(tree)
+    (tree / LOCAL / "templates/empty").mkdir()
+    assert pt012(tree) == []
+
+
+def test_pt012_the_argocd_templates_are_not_text_scanned_but_parsed(
+    tree: Path,
+) -> None:
+    write(tree, "platform/addons/argocd/templates/x.tpl", "argoproj.io\n")
+    assert pt012(tree) == []
+
+
+def test_pt012_an_addon_without_templates_is_skipped(tree: Path) -> None:
+    add_local_addon(tree)
+    shutil.rmtree(tree / LOCAL / "templates")
+    assert pt012(tree) == []
 
 
 # ------------------------------------------------------------------- PT013

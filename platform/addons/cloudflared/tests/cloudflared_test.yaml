@@ -1,0 +1,145 @@
+suite: cloudflared connector
+templates:
+  - templates/deployment.yaml
+  - templates/poddisruptionbudget.yaml
+  - templates/networkpolicy.yaml
+tests:
+  - it: renders nothing with the committed values of every environment
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders nothing with the committed prod values
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders nothing with the committed test values
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: renders nothing with the committed local values
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: prod enabled runs two replicas with required anti-affinity
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - equal: {path: spec.strategy.rollingUpdate.maxUnavailable, value: 0}
+      - equal: {path: spec.strategy.rollingUpdate.maxSurge, value: 1}
+  - it: prod enabled has a PodDisruptionBudget with minAvailable 1
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - isKind: {of: PodDisruptionBudget}
+      - equal: {path: spec.minAvailable, value: 1}
+  - it: the pod is hardened
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.enableServiceLinks, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.runAsGroup, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.runAsNonRoot", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.runAsUser", value: 65532}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.capabilities.drop", value: [ALL]}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.seccompProfile.type", value: RuntimeDefault}
+  - it: the image is the pinned tag and digest
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  - it: the connector reads its token from a file and serves probes on the pod IP
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [tunnel, --no-autoupdate, --metrics, "$(POD_IP):2000", run, --token-file, /etc/cloudflared/token]
+      - equal: {path: "spec.template.spec.containers[0].env[0].valueFrom.fieldRef.fieldPath", value: status.podIP}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet.path", value: /ready}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet.port", value: 2000}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet.path", value: /ready}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet.port", value: 2000}
+  - it: the token Secret is mounted read-only with mode 0440
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.volumes[0].secret.secretName", value: tunnel-token}
+      - equal: {path: "spec.template.spec.volumes[0].secret.defaultMode", value: 288}
+      - equal: {path: "spec.template.spec.volumes[0].secret.items", value: [{key: token, path: token}]}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[0].mountPath", value: /etc/cloudflared}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[0].readOnly", value: true}
+
+  - it: test enabled runs one replica without required anti-affinity
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - notExists: {path: spec.template.spec.affinity}
+  - it: test enabled has no PodDisruptionBudget
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a PodDisruptionBudget with one replica fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, podDisruptionBudget: {enabled: true}}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - failedTemplate: {errorMessage: podDisruptionBudget.enabled requires replicas >= 2}
+  - it: a malformed image digest fails the render
+    values: [../values.yaml]
+    set: {enabled: true, image: {digest: "sha256:ABC"}}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "image.digest must match ^sha256:[0-9a-f]{64}$"}
+
+  - it: the NetworkPolicy allows no ingress and only DNS and tunnel egress
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - equal:
+          path: spec.egress[0].to[0]
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+            podSelector: {matchLabels: {k8s-app: kube-dns}}
+      - equal:
+          path: spec.egress[0].ports
+          value: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+      - equal:
+          path: spec.egress[1].to[0].ipBlock
+          value:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+      - equal:
+          path: spec.egress[1].ports
+          value: [{protocol: TCP, port: 7844}, {protocol: UDP, port: 7844}, {protocol: TCP, port: 443}]
+      - lengthEqual: {path: spec.egress, count: 2}

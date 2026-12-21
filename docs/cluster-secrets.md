@@ -20,6 +20,7 @@ every value must differ per environment (the generator makes fresh values per ru
 | `K3S_ETCD_S3_ACCESS_KEY_ID` | environment: test (rehearsal token), prod (main token) | state-backend | reinstall-run, every node | bootstrap project, see `docs/r2-buckets.md`; no manual `gh secret set` |
 | `K3S_ETCD_S3_SECRET_ACCESS_KEY` | environment: test, prod | state-backend | reinstall-run, every node | as above |
 | `CLOUDFLARE_R2_ADMIN_TOKEN` | environment: test, prod | state-backend | `contabo-pulumi.yml` apply-run `up --plan` step | as above |
+| `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` | environment: test, prod | state-backend | `contabo-pulumi.yml` apply-run `up --plan` step (falls back to `CLOUDFLARE_R2_ADMIN_TOKEN` until the owner runs `make state-backend-up`) and the reinstall-run step (no fallback) | as above |
 | `K3S_SEALING_CERT_PEM` | environment: test, prod | generated | reinstall-run, init node | `make cluster-secrets-generate ENV=<env> ESCROW_DIR=<dir> ROTATE=sealing` (the pair), then re-seal every SealedSecret |
 | `K3S_SEALING_KEY_PEM` | environment: test, prod | generated | reinstall-run, init node | as above (`ROTATE=sealing`, the pair) |
 | `ARGOCD_GITHUB_APP_ID` | environment: test, prod | owner | reinstall-run, init node | `make cluster-secrets-argocd ENV=<env> APP_ID=<digits> INSTALLATION_ID=<digits> KEY_FILE=<pem> ROTATE=argocd` |
@@ -106,10 +107,21 @@ hardening follow-up, not a requirement of `check`. Run
 ## etcd S3 key and R2 tokens (bootstrap project)
 
 The bootstrap project (`pulumi/state-backend`) writes `K3S_ETCD_S3_ACCESS_KEY_ID`,
-`K3S_ETCD_S3_SECRET_ACCESS_KEY` and `CLOUDFLARE_R2_ADMIN_TOKEN` into the
-environments and the organization secret `CLOUDFLARE_R2_READ_TOKEN`; see
+`K3S_ETCD_S3_SECRET_ACCESS_KEY`, `CLOUDFLARE_R2_ADMIN_TOKEN` and
+`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` into the environments and the organization secret `CLOUDFLARE_R2_READ_TOKEN`; see
 `docs/r2-buckets.md`. The owner sets nothing by hand. After that apply,
 `make cluster-secrets-check ENV=all` confirms the names are present.
+
+## Values fetched at reinstall time
+
+The Cloudflare Tunnel connector tokens are not GitHub secrets and are not in
+this contract. When the stack's `zeroTrust.enabled` is true, the reinstall
+helper fetches them from the Cloudflare API with
+`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`: the node's host tunnel token, and for an
+`init` node also the ingress tunnel token. They go only into the per-node
+bootstrap object. Rotation: refresh the tunnel token in Cloudflare, then
+reinstall the node (host token) or the init node (ingress token); see
+`docs/cloudflare-access.md`.
 
 ## Argo CD GitHub App (owner step)
 

@@ -42,6 +42,8 @@ SENTINELS = {
     "key": "SENTINEL-SEALING-KEY-4",
     "app": "SENTINEL-APP-KEY-5",
     "wg": "SENTINEL-WG-PRIVATE-6",
+    "host": "SENTINEL-HOST-TUNNEL-7",
+    "ingress": "SENTINEL-INGRESS-TUNNEL-8",
 }
 GET_URL = "https://r2.test/bucket/contabo-bootstrap-objects/main/main-1/n1.json?sig=get"
 DELETE_URL = (
@@ -51,6 +53,7 @@ DONE_URL = "https://r2.test/bucket/contabo-bootstrap/main/main-1/n1.done.json?si
 K3S_URL = "https://dl.test/k3s"
 HELM_URL = "https://dl.test/helm.tgz"
 KUBECTL_URL = "https://dl.test/kubectl"
+CLOUDFLARED_URL = "https://dl.test/cloudflared"
 CONFIG_PATH = "/etc/vilna/first-boot.json"
 KUBECTL_PREFIX = [fb.K3S_BIN, "kubectl", "--kubeconfig", fb.KUBECONFIG_WG]
 WRITE_VERBS = {"apply", "enable", "mask", "daemon-reload", "stop", "clone", "bootstrap"}
@@ -71,9 +74,20 @@ def helm_tarball(member: str = "linux-amd64/helm", body: bytes = b"HELM-BIN") ->
     return buffer.getvalue()
 
 
+def tunnel_section(**changes: Any) -> dict[str, Any]:
+    """Return an enabled bootstrap cloudflared section."""
+    section: dict[str, Any] = {
+        "hostToken": SENTINELS["host"],
+        "ingressToken": SENTINELS["ingress"],
+    }
+    section.update(changes)
+    return section
+
+
 def object_document(role: str, node: str = NODE, **changes: Any) -> dict[str, Any]:
     """Return a bootstrap object."""
     document: dict[str, Any] = {
+        "cloudflared": None,
         "schema": 1,
         "stack": "main",
         "node": node,
@@ -128,7 +142,13 @@ class FakeClock:
 class Node:
     """A fake node: filesystem under tmp_path, commands, HTTP and cluster."""
 
-    def __init__(self, tmp_path: Path, role: str = "init", node: str = NODE) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        role: str = "init",
+        node: str = NODE,
+        tunnel: bool = False,
+    ) -> None:
         """Create the config file and the default healthy world."""
         self.root = tmp_path
         self.role = role
@@ -149,7 +169,10 @@ class Node:
         self.nodes = {node: VERSION}
         self.secrets: list[str] = [] if role == "init" else [CERT_PEM]
         self.apps_ok = True
-        self.object_body = json.dumps(object_document(role, node)).encode()
+        cloudflared = tunnel_section() if tunnel else None
+        self.object_body = json.dumps(
+            object_document(role, node, cloudflared=cloudflared)
+        ).encode()
         self.object_status = 200
         self.delete_status = 204
         self.put_status = 200
@@ -157,6 +180,7 @@ class Node:
         self.k3s_bin = b"K3S-BIN"
         self.helm_tar = helm_tarball()
         self.kubectl_bin = b"KUBECTL-BIN"
+        self.cloudflared_bin = b"CLOUDFLARED-BIN"
         self.write_config()
 
     def write_config(self, **changes: Any) -> None:
@@ -181,6 +205,11 @@ class Node:
                 "version": "v1.34.13",
                 "url": KUBECTL_URL,
                 "sha256": sha(self.kubectl_bin),
+            },
+            "cloudflared": {
+                "version": "2026.12.0",
+                "url": CLOUDFLARED_URL,
+                "sha256": sha(self.cloudflared_bin),
             },
             "repoUrl": "https://github.com/Example-Org/bootstrap-infrastructure.git",
             "repoRevision": REVISION,
@@ -340,6 +369,7 @@ class Node:
             K3S_URL: self.k3s_bin,
             HELM_URL: self.helm_tar,
             KUBECTL_URL: self.kubectl_bin,
+            CLOUDFLARED_URL: self.cloudflared_bin,
         }
         return fb.HttpResponse(200, downloads[url])
 
@@ -1379,3 +1409,213 @@ def test_config_requires_a_full_lowercase_revision(
     node.write_config(repoRevision=revision)
     with pytest.raises(fb.FirstBootError, match="config is invalid"):
         fb.load_config(node.host, CONFIG_PATH)
+
+
+# ------------------------------------------------------------ host tunnel
+
+
+def first_index(calls: list[list[str]], argv: list[str]) -> int:
+    """Return the index of the first call equal to ``argv``."""
+    return calls.index(argv)
+
+
+def test_disabled_tunnel_skips_host_tunnel_and_secret(tmp_path: Path) -> None:
+    """A null cloudflared section installs nothing and applies no Secret."""
+    node = Node(tmp_path)
+    assert node.main() == 0
+    assert (node.root / "var/lib/vilna/first-boot/g1/host_tunnel.done").exists()
+    assert not (node.root / fb.CLOUDFLARED_BIN.lstrip("/")).exists()
+    assert not (node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")).exists()
+    assert not (node.root / fb.CLOUDFLARED_UNIT.lstrip("/")).exists()
+    assert CLOUDFLARED_URL not in [url for _, url in node.requests]
+    assert all("vilna-host-tunnel.service" not in " ".join(c) for c in node.calls)
+    assert [m["metadata"]["name"] for m in node.applied] == [
+        "sealing-key-bootstrap",
+        "argocd",
+        "repo-creds",
+    ]
+    assert "first-boot: host tunnel disabled" in node.out
+
+
+def test_missing_cloudflared_key_counts_as_disabled(tmp_path: Path) -> None:
+    """An object without the key (an older object) skips the step."""
+    node = Node(tmp_path)
+    document = json.loads(node.object_body)
+    del document["cloudflared"]
+    node.object_body = json.dumps(document).encode()
+    node.write_config(
+        bootstrap={
+            "getUrl": GET_URL,
+            "deleteUrl": DELETE_URL,
+            "doneUrl": DONE_URL,
+            "sha256": sha(node.object_body),
+            "nonce": "n1",
+        }
+    )
+    assert node.main() == 0
+    assert not (node.root / fb.CLOUDFLARED_UNIT.lstrip("/")).exists()
+
+
+def test_init_node_installs_host_tunnel_and_applies_ingress_secret(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D7: binary, 0600 token, hardened unit, then the init-only Secret."""
+    node = Node(tmp_path, tunnel=True)
+    assert node.main() == 0
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    leaked = node.transcript(captured.out)
+    assert SENTINELS["host"] not in leaked
+    assert SENTINELS["ingress"] not in leaked
+    binary = node.root / fb.CLOUDFLARED_BIN.lstrip("/")
+    assert binary.read_bytes() == b"CLOUDFLARED-BIN"
+    assert binary.stat().st_mode & 0o777 == 0o755
+    token = node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")
+    assert token.read_text() == SENTINELS["host"]
+    assert token.stat().st_mode & 0o777 == 0o600
+    unit = node.root / fb.CLOUDFLARED_UNIT.lstrip("/")
+    assert unit.stat().st_mode & 0o777 == 0o644
+    text = unit.read_text()
+    for line in (
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "DynamicUser=yes",
+        "LoadCredential=token:/etc/vilna/cloudflared/host.token",
+        "ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate "
+        "--metrics 127.0.0.1:20241 run --token-file ${CREDENTIALS_DIRECTORY}/token",
+        "Restart=always",
+        "RestartSec=5",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "ProtectHome=yes",
+        "PrivateTmp=yes",
+        "CapabilityBoundingSet=",
+        "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK",
+        "WantedBy=multi-user.target",
+    ):
+        assert line in text.splitlines()
+    assert SENTINELS["host"] not in text
+    calls = node.calls
+    reload_at = first_index(calls, ["systemctl", "daemon-reload"])
+    enable = ["systemctl", "enable", "--now", "vilna-host-tunnel.service"]
+    k3s_enable = ["systemctl", "enable", "--now", "k3s"]
+    wg_enable = [
+        "systemctl",
+        "enable",
+        "--now",
+        "--",
+        "vilna-host-firewall",
+        "wg-quick@wg0",
+    ]
+    assert (
+        first_index(calls, wg_enable)
+        < first_index(calls, enable)
+        < first_index(calls, k3s_enable)
+    )
+    assert reload_at < first_index(calls, enable)
+    names = [m["metadata"]["name"] for m in node.applied]
+    assert names == [
+        "sealing-key-bootstrap",
+        "cloudflared",
+        "tunnel-token",
+        "argocd",
+        "repo-creds",
+    ]
+    namespace, secret = node.applied[1], node.applied[2]
+    assert namespace["kind"] == "Namespace"
+    assert secret["type"] == "Opaque"
+    assert secret["metadata"]["namespace"] == "cloudflared"
+    assert secret["stringData"] == {"token": SENTINELS["ingress"]}
+    assert not (node.root / fb.OBJECT_COPY.lstrip("/")).exists()
+
+
+def test_join_node_gets_host_tunnel_but_no_ingress_secret(tmp_path: Path) -> None:
+    """Only the init node applies the ingress Secret."""
+    node = Node(tmp_path, role="join", node="main-2", tunnel=True)
+    assert node.main() == 0
+    assert (node.root / fb.CLOUDFLARED_CREDENTIAL.lstrip("/")).read_text() == SENTINELS[
+        "host"
+    ]
+    assert node.applied == []
+
+
+def test_host_tunnel_rerun_is_idempotent(tmp_path: Path) -> None:
+    """A present, matching binary and unchanged files cause no work."""
+    node = Node(tmp_path, tunnel=True)
+    assert node.main() == 0
+    marker = node.root / "var/lib/vilna/first-boot/g1/host_tunnel.done"
+    marker.unlink()
+    (node.root / "var/lib/vilna/first-boot/generation-1.done").unlink()
+    node.calls.clear()
+    node.requests.clear()
+    (node.root / fb.OBJECT_COPY.lstrip("/")).parent.mkdir(parents=True, exist_ok=True)
+    (node.root / fb.OBJECT_COPY.lstrip("/")).write_bytes(node.object_body)
+    host = node.host
+    fb.FirstBoot(host, fb.load_config(host, CONFIG_PATH)).step_host_tunnel()
+    assert CLOUDFLARED_URL not in [url for _, url in node.requests]
+    assert ["systemctl", "daemon-reload"] not in node.calls
+    assert ["systemctl", "enable", "--now", "vilna-host-tunnel.service"] in node.calls
+
+
+@pytest.mark.parametrize(
+    ("section", "reason"),
+    [
+        ("text", "bootstrap cloudflared section is invalid"),
+        ({}, "bootstrap cloudflared hostToken is missing or invalid"),
+        ({"hostToken": 5}, "bootstrap cloudflared hostToken is missing or invalid"),
+        (
+            {"hostToken": "has space"},
+            "bootstrap cloudflared hostToken is missing or invalid",
+        ),
+        (
+            {"hostToken": "line\nbreak"},
+            "bootstrap cloudflared hostToken is missing or invalid",
+        ),
+        (
+            {"hostToken": SENTINELS["host"]},
+            "bootstrap cloudflared ingressToken is missing or invalid",
+        ),
+    ],
+)
+def test_invalid_cloudflared_sections_fail_without_leaking(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    section: Any,
+    reason: str,
+) -> None:
+    """Malformed sections stop first boot with a fixed reason, no secret."""
+    node = Node(tmp_path)
+    document = json.loads(node.object_body)
+    document["cloudflared"] = section
+    node.object_body = json.dumps(document).encode()
+    node.write_config(
+        bootstrap={
+            "getUrl": GET_URL,
+            "deleteUrl": DELETE_URL,
+            "doneUrl": DONE_URL,
+            "sha256": sha(node.object_body),
+            "nonce": "n1",
+        }
+    )
+    assert node.main() == 1
+    err = capsys.readouterr().err
+    assert err == f"first-boot: {reason}\n"
+    assert SENTINELS["host"] not in err
+    assert [m["metadata"]["name"] for m in node.applied] != ["tunnel-token"]
+
+
+def test_cloudflared_checksum_mismatch_and_unit_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bad download is never installed; a failing enable stops the boot."""
+    node = Node(tmp_path, tunnel=True)
+    config = json.loads((tmp_path / CONFIG_PATH.lstrip("/")).read_text())
+    config["cloudflared"]["sha256"] = "f" * 64
+    node.write_config(cloudflared=config["cloudflared"])
+    assert node.main() == 1
+    assert capsys.readouterr().err == "first-boot: cloudflared checksum mismatch\n"
+    assert not (node.root / fb.CLOUDFLARED_BIN.lstrip("/")).exists()
+    other = Node(tmp_path / "b", tunnel=True)
+    other.fail[("systemctl", "enable", "--now", "vilna-host-tunnel.service")] = 1
+    assert other.main() == 1
+    assert "systemctl enable host tunnel failed (exit 1)" in capsys.readouterr().err

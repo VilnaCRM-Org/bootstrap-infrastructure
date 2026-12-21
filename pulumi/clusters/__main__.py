@@ -25,6 +25,16 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   ``api_token``: the Terraform provider reads ``CLOUDFLARE_API_TOKEN`` from the
   environment, so the token never enters Pulumi state.
 
+* Cloudflare Tunnel, Access and DNS resources (issue 751, S38.3; module
+  ``_zero_trust.py``), declared only when the committed ``zeroTrust`` object has
+  ``enabled: true``. The tunnel ids (not secret) are then exported as
+  ``tunnelIds``.
+
+* Cloudflare edge TLS settings and the Free managed WAF ruleset (issue 691,
+  S36.9; module ``_edge_tls.py``), declared only when the committed ``edgeTls``
+  object has ``enabled: true`` and ``zeroTrust.zoneId`` is set. They are then
+  exported as ``edgeTls``.
+
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
 this module against fake SDK modules (no provider, no network).
@@ -34,6 +44,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import _edge_tls
+import _zero_trust
 import cluster_network
 import pulumi_cloudflare as cloudflare
 import pulumi_contabo as contabo
@@ -42,6 +54,7 @@ from _r2_layout import (
     LOCATION,
     BucketSpec,
     buckets_for_stack,
+    layout_key,
     lifecycle_rules,
 )
 
@@ -169,10 +182,27 @@ def main() -> None:
     # Resolve the layout first: an unknown stack declares no R2 resource.
     specs = buckets_for_stack(pulumi.get_stack())
     provider = cloudflare.Provider("cloudflare")
-    pulumi.export(
-        "r2Buckets",
-        _r2_buckets(config.require("cloudflareAccountId"), specs, provider),
+    account_id = config.require("cloudflareAccountId")
+    pulumi.export("r2Buckets", _r2_buckets(account_id, specs, provider))
+    # Name tunnels and Access objects by the stack file (main / rehearsal), the
+    # name the reinstall helper uses, not by the CI stack alias (prod / test).
+    tunnel_ids = _zero_trust.declare(
+        provider,
+        account_id,
+        layout_key(pulumi.get_stack()),
+        [item["name"] for item in nodes if not _is_placeholder_import(item)],
+        config.get_object("zeroTrust"),
     )
+    if tunnel_ids is not None:
+        pulumi.export("tunnelIds", tunnel_ids)
+    edge_tls = _edge_tls.declare(
+        provider,
+        layout_key(pulumi.get_stack()),
+        config.get_object("edgeTls"),
+        config.get_object("zeroTrust"),
+    )
+    if edge_tls is not None:
+        pulumi.export("edgeTls", edge_tls)
 
 
 main()

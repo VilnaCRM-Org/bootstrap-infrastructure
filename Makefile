@@ -240,9 +240,11 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT013) and run its
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test the cloudflared add-on chart with helm-unittest.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
-		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm
+		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
+	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest platform/addons/cloudflared
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
@@ -698,6 +700,12 @@ edge-spike-render: ## Validate edge harness pins and render its manifests.
 
 edge-spike-report: ## Recompute the verdict of a saved edge harness report.
 	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
+
+# Read-only external probe of Cloudflare edge TLS (issue 691): HOST=<hostname>.
+.PHONY: edge-tls-probe
+
+edge-tls-probe: ## Probe a hostname for HTTPS redirect, TLS 1.2 floor and h2 (HOST=example.com, WAF=1 adds the managed-WAF probe).
+	uv run python scripts/edge_tls_probe.py --host "$(HOST)"$(if $(WAF), --waf)
 
 test-battery:
 	$(MAKE) test-pulumi

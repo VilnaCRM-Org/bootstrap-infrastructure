@@ -254,6 +254,8 @@ DIAGNOSTICS = (
 _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 _TEARDOWN_SIGNALS = (*_EXIT_SIGNALS, signal.SIGINT)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
+# Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
+_ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -483,6 +485,9 @@ def _check_chart(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
     chart = ck.doc(rel)
     if chart is None:
         return
+    if _dig(pin, "chart", "upstream") is False:
+        _check_local_only_chart(ck, name, pin, chart)
+        return
     deps = chart.get("dependencies")
     if not (isinstance(deps, list) and len(deps) == 1 and isinstance(deps[0], dict)):
         ck.add("PT003", rel, "dependencies", "expected exactly one dependency")
@@ -499,6 +504,66 @@ def _check_chart(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
         ck.add("PT003", rel, "dependencies[0].repository", message)
     annotation = _dig(chart, "annotations", UPSTREAM_ANNOTATION)
     _check_vendored(ck, name, f"{want[0]}-{want[1]}.tgz", annotation)
+
+
+def _check_local_only_chart(
+    ck: Checker, name: str, pin: Mapping[Any, Any], chart: Mapping[Any, Any]
+) -> None:
+    """PT003 and PT004 for a local chart without upstream (``chart.upstream: false``).
+
+    The chart is the add-on: its name and version equal the pin, it has no
+    dependencies, no upstream annotation and no vendored ``charts/`` directory.
+    The argocd add-on is an umbrella over a vendored chart and cannot opt in.
+    """
+    rel = f"{ADDONS_DIR}/{name}/Chart.yaml"
+    if name == SELF_ADDON:
+        ck.add("PT003", PINS_PATH, f"addons.{name}.chart.upstream", "not allowed here")
+    want = (_dig(pin, "chart", "name"), str(_dig(pin, "chart", "version")))
+    for key, value in zip(("name", "version"), want):
+        if str(chart.get(key)) != str(value):
+            message = f"{key} {chart.get(key)!r} differs from pin {value!r}"
+            ck.add("PT003", rel, key, message)
+    if chart.get("dependencies"):
+        message = "a local chart without upstream has no dependencies"
+        ck.add("PT003", rel, "dependencies", message)
+    if UPSTREAM_ANNOTATION in (_dig(chart, "annotations") or {}):
+        message = "a local chart without upstream has no upstream annotation"
+        ck.add("PT004", rel, f"annotations.{UPSTREAM_ANNOTATION}", message)
+    if (ck.root / ADDONS_DIR / name / "charts").exists():
+        message = "a local chart without upstream vendors nothing"
+        ck.add("PT004", f"{ADDONS_DIR}/{name}/charts", "", message)
+
+
+def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
+    """Why a values ``image`` is not one pinned image (repository, tag, digest)."""
+    got = (_dig(image, "repository"), _dig(image, "tag"), _dig(image, "digest"))
+    pinned = {
+        (item.get("name"), str(item.get("tag")), item.get("digest"))
+        for item in images
+        if isinstance(item, dict)
+    }
+    if (got[0], str(got[1]), got[2]) not in pinned:
+        return "image repository, tag and digest must equal a pinned image"
+    return None
+
+
+def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
+    """PT009: a local chart's values keep its image equal to the pin in every env."""
+    base = ck.doc(f"{ADDONS_DIR}/{name}/values.yaml")
+    if base is None:
+        return
+    images = pin.get("images")
+    images = images if isinstance(images, list) else []
+    message = _local_image_problem(_dig(base, "image"), images)
+    if message:
+        ck.add("PT009", f"{ADDONS_DIR}/{name}/values.yaml", "image", message)
+    for env in ENVIRONMENTS:
+        rel = f"{ADDONS_DIR}/{name}/values-{env}.yaml"
+        overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
+        merged = _merge(base, overlay or {})
+        message = _local_image_problem(_dig(merged, "image"), images)
+        if message:
+            ck.add("PT009", rel, "image", message)
 
 
 def _check_vendored(ck: Checker, name: str, expected: str, annotation: Any) -> None:
@@ -963,19 +1028,41 @@ def _stray_candidates(ck: Checker) -> list[str]:
 def _chart_internal(rel: str) -> bool:
     """Whether ``rel`` is chart-internal and not parsed as a manifest.
 
-    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts) and
-    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render).
-    Add-on ``templates/`` is not exempt: bootstrap applies the argocd render
-    directly.
+    Chart-internal are ``platform/addons/<dir>/charts/`` (vendored subcharts),
+    ``platform/tenancy/templates/`` (Helm templates; TN002 checks their render) and
+    ``platform/addons/<dir>/templates/`` for every add-on but argocd (Helm
+    templates; ``_check_local_templates`` scans them as text). The argocd
+    ``templates/`` is not exempt: bootstrap applies the argocd render directly.
     """
     parts = rel.split("/")
     base = ADDONS_DIR.split("/")
-    vendored = (
-        parts[: len(base)] == base
-        and len(parts) > len(base) + 2
-        and parts[len(base) + 1] == "charts"
-    )
-    return vendored or rel.startswith(f"{TENANCY_DIR}/templates/")
+    below = len(parts) > len(base) + 2 and parts[: len(base)] == base
+    vendored = below and parts[len(base) + 1] == "charts"
+    templates = below and parts[len(base) + 1] == "templates"
+    templates = templates and parts[len(base)] != SELF_ADDON
+    return vendored or templates or rel.startswith(f"{TENANCY_DIR}/templates/")
+
+
+def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
+    """PT012: add-on templates (not argocd) never mention Argo CD objects.
+
+    These templates are Helm text, so they are scanned as text instead of parsed.
+    """
+    for name in dirs:
+        base = ck.root / ADDONS_DIR / name / "templates"
+        if name == SELF_ADDON or not base.is_dir():
+            continue
+        for item in sorted(base.rglob("*")):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(ck.root).as_posix()
+            try:
+                text = item.read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                ck.add("PT012", rel, "", "template is not readable text")
+                continue
+            if _ARGO_TEXT.search(text):
+                ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
@@ -1159,6 +1246,8 @@ def run_check(root: Path) -> list[Finding]:
         pin = pins.get(name)
         if isinstance(pin, dict):
             _check_chart(ck, name, pin)
+            if _dig(pin, "chart", "upstream") is False:
+                _check_local_values(ck, name, pin)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
         _check_argocd_values(ck, pins[SELF_ADDON])
     if SELF_ADDON in dirs:
@@ -1168,6 +1257,7 @@ def run_check(root: Path) -> list[Finding]:
     _check_projects(ck, projects)
     _check_applicationsets(ck)
     _check_structure(ck)
+    _check_local_templates(ck, dirs)
     return list(dict.fromkeys(ck.findings))
 
 

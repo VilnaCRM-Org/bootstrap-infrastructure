@@ -941,7 +941,11 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_ADMIN_TOKEN }}
+          # Issue 751: the per-environment clusters admin token (R2, Tunnel,
+          # Access, DNS). The fallback to the old shared R2 admin token lasts
+          # only until the owner runs `make state-backend-up`; a follow-up
+          # retires it.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CLUSTERS_ADMIN_TOKEN || secrets.CLOUDFLARE_R2_ADMIN_TOKEN }}
         run: |
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
@@ -1129,6 +1133,9 @@ jobs:
           CNTB_OAUTH2_PASS: ${{ secrets.CONTABO_API_PASSWORD }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          # Issue 751: reads the host and ingress tunnel tokens at reinstall
+          # time; no fallback to the shared R2 admin token.
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_CLUSTERS_ADMIN_TOKEN }}
           K3S_CLUSTER_TOKEN: ${{ secrets.K3S_CLUSTER_TOKEN }}
           K3S_ETCD_S3_ACCESS_KEY_ID: ${{ secrets.K3S_ETCD_S3_ACCESS_KEY_ID }}
           K3S_ETCD_S3_SECRET_ACCESS_KEY: ${{ secrets.K3S_ETCD_S3_SECRET_ACCESS_KEY }}
