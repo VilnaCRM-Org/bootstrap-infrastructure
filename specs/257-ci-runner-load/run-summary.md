@@ -39,3 +39,27 @@
 | Loop | Head | fr-nfr-reviewer | code review (high) | Notes |
 |---|---|---|---|---|
 | 1 | 97bd98c | FAIL (5: D8 cited a removed consumer; queue time not quantified; 2-day sample labelled as 7 days; FR3 not traced; tree changed mid-review) | 5 nits (misleading platform-ci comment; `always()` upload after the stub; fast-check list incomplete; assert lacks name; platform re-run cost not counted) | All fixed in the next head: decisions D8/D11, queue estimate, sample labels; workflow comment, upload guard, derived fast-check list |
+| 2 | b35be42 | PASS, new_findings=0 (advisory: add ready-path run IDs; D8 call-path wording) | PASS, no findings | Gate passed |
+
+## Security review
+
+| Head | Reviewer | Verdict | Date |
+|---|---|---|---|
+| b35be427c30afb948c46471673dbb18edb88b1f0 | devops-sdlc:security-reviewer (fresh context) | PASS | 2026-12-21 |
+
+- Required-check bypass: none. On a non-draft head, a passing Mutation,
+  Integration or Local Battery check can only come from the real suite on that
+  SHA; drafts always report failure. Checked: ready without push,
+  ready-draft-ready, a draft run landing after the ready run, reopen, re-runs,
+  fork PRs, and a PR editing its own workflow (pre-existing, not widened).
+- Trust boundary: unchanged (`contents: read`, no `pull_request_target` or
+  `workflow_run`, no secrets, OIDC or environments, no expressions in new
+  `run:` blocks).
+- Admission and deploy gates (`reviewed_source_admission.py`,
+  `pulumi_command_preflight.py`, `deployment_promotion_scope.py`,
+  `contabo-pr-commands.yml`, `governance-promotion.yml`): unaffected.
+- INFO, accepted: a draft-event stub that lands last on a SHA keeps the check
+  red until ready, re-run or push. It fails closed; documented in
+  `docs/ci-architecture.md`.
+
+The commit after b35be42 only adds this log (`specs/257-ci-runner-load/run-summary.md`).
