@@ -1869,6 +1869,11 @@ def test_summarize_report_tolerates_odd_fields() -> None:
     assert "sealing invalid" in text
     assert "applications root invalid/invalid, argocd invalid/invalid" in text
     assert "applications root missing, argocd missing" in text
+    assert "argocd invalid/invalid" in _reports_text(
+        {"e": {"applications": {"argocd": [1]}}}
+    )
+    assert stack._public_application([1]) == {"sync": "invalid", "health": "invalid"}
+    assert stack._public_application(None) is None
     assert "sealing none" in text
     assert "root Synced/invalid, argocd missing" in text
     assert "generation invalid" in text
@@ -2043,15 +2048,6 @@ def test_summarize_report_version_secret_suffix_is_never_shown() -> None:
     assert "k3s invalid" in _reports_text(
         {"n": {**OK_REPORT, "k3sVersion": "v1.1.1+k3s1234"}}
     )
-
-
-def test_summarize_reports_too_large_marker() -> None:
-    """Only the exact marker shape renders the too-large line."""
-    text = _reports_text({"tooLarge": True})
-    assert "First-boot reports: too large (not shown)" in text
-    assert stack.REPORTS_TITLE not in text
-    assert "too large" not in _reports_text({"tooLarge": 1})
-    assert "too large" not in _reports_text({"tooLarge": True, "n": None})
 
 
 def test_check_names_in_one_run_are_unique(tmp_path: Path) -> None:

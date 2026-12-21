@@ -627,12 +627,22 @@ jobs:
             --preview "${out}/preview.redacted.json" --skip-product \
             --output "${out}/check.json"
           mkdir -p "${out}/summary"
+          # Show the allowlisted projection of the fetched node reports, the
+          # same block the preview comment has. It is produced here, not
+          # downloaded, so it needs no artifact or digest.
+          reports_args=()
+          if [ -f "${out}/reinstall/done-reports.json" ]; then
+            .venv/bin/python scripts/contabo_stack.py project-reports \
+              --input "${out}/reinstall/done-reports.json" \
+              --output "${out}/done-reports.json"
+            reports_args=(--done-reports "${out}/done-reports.json")
+          fi
           .venv/bin/python scripts/contabo_stack.py summarize \
             --preview "${out}/preview.redacted.json" --results "${out}/check.json" \
             --output "${out}/summary/summary.md" \
             --environment "${TARGET_ENVIRONMENT}" --action up \
             --stack "${STACK}" --head-sha "${HEAD_SHA}" --backend "durable (R2)" \
-            --reinstall-plan "${out}/reinstall-plan.json"
+            --reinstall-plan "${out}/reinstall-plan.json" "${reports_args[@]}"
           pending="$(jq -r '(.pending | length) > 0' "${out}/reinstall-plan.json")"
           echo "reinstall_pending=${pending}" >> "${GITHUB_OUTPUT}"
       - name: Post the re-preview summary and digest before the apply-run approval

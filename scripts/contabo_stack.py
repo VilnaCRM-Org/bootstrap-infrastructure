@@ -947,8 +947,6 @@ NO_REPORTS: Any = object()
 REPORT_VALUE_LIMIT = 80
 REPORT_NODE_LIMIT = 10
 REPORT_INVALID = "invalid"
-# The workflow writes {"tooLarge": true} when the node reports exceed its bound.
-REPORT_TOO_LARGE_KEY = "tooLarge"
 # Same names as contabo_reinstall.REPORT_APPLICATIONS (a test pins them equal;
 # contabo_reinstall imports this module, so it cannot be imported here).
 REPORT_APPLICATIONS = ("root", "argocd")
@@ -1048,8 +1046,6 @@ def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
         return ["First-boot reports: unreadable"]
     if not reports:
         return ["First-boot reports: none"]
-    if len(reports) == 1 and reports.get(REPORT_TOO_LARGE_KEY) is True:
-        return ["First-boot reports: too large (not shown)"]
     nodes = sorted(reports, key=str)
     lines = [REPORTS_TITLE]
     lines.extend(
@@ -1085,8 +1081,10 @@ def _public_text(value: object, pattern: re.Pattern[str]) -> str | None:
 
 def _public_application(value: object) -> dict[str, str | None] | None:
     """Project one application state to its sync and health words."""
-    if not isinstance(value, Mapping):
+    if value is None:
         return None
+    if not isinstance(value, Mapping):
+        return {"sync": REPORT_INVALID, "health": REPORT_INVALID}
     return {
         "sync": _public_text(value.get("sync"), _REPORT_STATE),
         "health": _public_text(value.get("health"), _REPORT_STATE),
