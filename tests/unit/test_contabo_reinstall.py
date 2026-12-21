@@ -1113,6 +1113,7 @@ def test_main_init_plan_has_the_documented_shape(
         "findings": [],
         "nodeCidrs": sorted(CIDRS),
         "verified": [],
+        "joinNodes": [],
     }
     assert set(plan) == {
         "schema",
@@ -1121,6 +1122,7 @@ def test_main_init_plan_has_the_documented_shape(
         "findings",
         "nodeCidrs",
         "verified",
+        "joinNodes",
     }
 
 
@@ -3768,3 +3770,5 @@ def test_plan_lists_the_verified_nodes_sorted(tmp_path: Path) -> None:
         )
     )
     assert plan["verified"] == ["main-1"]
+    # The join roles come from the ledger, whatever the done report says.
+    assert plan["joinNodes"] == ["main-2"]

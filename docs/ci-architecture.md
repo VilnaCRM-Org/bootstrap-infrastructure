@@ -139,6 +139,32 @@ Rules:
   job reads a path outside the existing groups, add the path to the table
   before relying on the skip.
 
+### Draft PRs
+
+Draft pull requests do not run the heavy suites (issue #257). Their workflows
+also listen for `ready_for_review`, so marking the PR ready runs the full set
+on the same head SHA. To get the full run, mark the PR ready for review.
+
+- The required `Mutation`, `Integration` and `Local Battery` jobs run only a
+  stub step on a draft. The step fails at once with "Draft PR: ... runs when
+  the PR is marked ready for review". A skipped job would report as passing,
+  and after `ready` that stale result would satisfy branch protection until
+  the real job is created, which can take minutes under runner contention. A
+  failed check cannot let a merge through, and the real run replaces it. The
+  `Detect changes` job in these workflows is skipped on drafts.
+- The informational `Argo CD e2e (k3d)`, `Argo CD e2e (kind)` and `Edge Spike`
+  jobs are not required checks, so drafts skip them with
+  `!github.event.pull_request.draft` in their `if:`.
+- On a draft PR, CI is "green" when every check passes except those three
+  stubs. A PR-finishing flow therefore runs to fast-check green on the draft,
+  marks the PR ready, and then waits for the full required set on the same
+  head before its final review gate.
+- "Re-run jobs" replays the original event, so re-running a stub that ran for
+  a draft event fails again. To clear it, mark the PR ready (or toggle draft
+  and ready) or push a new commit. Fast checks (unit, structural, policy, Python quality including
+  coverage, security scans, CodeQL, Bats, platform tree checks) still run on
+  every push, and `push` to `main` is unaffected.
+
 ## Local Parity
 
 The repository intentionally avoids workflow-only logic for the core validation

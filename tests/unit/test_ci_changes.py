@@ -281,3 +281,73 @@ def test_never_skipped_security_jobs_are_not_gated():
         assert "changes" not in security["jobs"][key].get("needs", [])
     codeql = yaml.safe_load((WORKFLOWS[0].parent / "codeql.yml").read_text())
     assert "changes" not in codeql["jobs"]
+
+
+PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+DRAFT_GUARD = "!github.event.pull_request.draft"
+# Required checks: on drafts they must fail, never skip (issue #257).
+REQUIRED_DEFERRED = {
+    "pulumi-mutation.yml": ("mutation", "Mutation"),
+    "pulumi-integration.yml": ("integration", "Integration"),
+    "pulumi-local.yml": ("local_battery", "Local Battery"),
+}
+# Informational jobs: drafts may skip them.
+OPTIONAL_DEFERRED = {
+    "platform-ci.yml": "cluster",
+    "k8s-edge-spike.yml": "k8s_edge_spike",
+}
+
+
+def _workflow(name):
+    return yaml.safe_load((WORKFLOWS[0].parent / name).read_text())
+
+
+def _pr_types(workflow):
+    return workflow.get("on", workflow.get(True))["pull_request"]["types"]
+
+
+def test_required_heavy_checks_fail_on_drafts_and_run_when_ready():
+    """A draft can never leave a passing required heavy check behind."""
+    for name, (key, check) in REQUIRED_DEFERRED.items():
+        workflow = _workflow(name)
+        assert _pr_types(workflow) == PR_TYPES, name
+        changes_if = workflow["jobs"]["changes"]["if"]
+        assert changes_if == "${{ " + DRAFT_GUARD + " }}", name
+        job = workflow["jobs"][key]
+        assert job["name"] == check
+        # No draft guard on the job: a skipped job would report as passing.
+        assert "draft" not in job["if"], name
+        assert job["if"].startswith("${{ !cancelled() && (needs.changes.result"), name
+        stub = job["steps"][0]
+        assert stub["if"] == "${{ github.event.pull_request.draft }}", name
+        assert stub["run"].rstrip().endswith("exit 1"), name
+        assert job["steps"][1]["uses"].startswith("actions/checkout@"), name
+
+
+def test_informational_heavy_jobs_skip_on_drafts():
+    for name, key in OPTIONAL_DEFERRED.items():
+        workflow = _workflow(name)
+        assert _pr_types(workflow) == PR_TYPES, name
+        assert DRAFT_GUARD in workflow["jobs"][key]["if"], name
+    platform = _workflow("platform-ci.yml")["jobs"]
+    assert "if" not in platform["changes"]
+    assert DRAFT_GUARD not in platform["static"]["if"]
+
+
+def _per_push_pr_workflows():
+    deferred = set(REQUIRED_DEFERRED) | set(OPTIONAL_DEFERRED)
+    for path in WORKFLOWS:
+        workflow = yaml.safe_load(path.read_text())
+        triggers = workflow.get("on", workflow.get(True))
+        if isinstance(triggers, dict) and "pull_request" in triggers:
+            if path.name not in deferred:
+                yield path.name
+
+
+def test_fast_checks_still_run_on_every_draft_push():
+    names = list(_per_push_pr_workflows())
+    assert {"pulumi-unit.yml", "python-quality.yml", "security-scans.yml"} <= set(names)
+    for name in names:
+        text = (WORKFLOWS[0].parent / name).read_text()
+        assert "pull_request.draft" not in text, name
+        assert "ready_for_review" not in text, name

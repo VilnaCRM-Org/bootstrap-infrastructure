@@ -1268,6 +1268,14 @@ def build_plan(inputs: PlanInputs) -> dict[str, Any]:
         # Shown in the preview comment. A change of this set between the reviewed
         # preview and the apply changes the plan hash and refuses the apply.
         "verified": sorted(verified),
+        # Nodes the ledger records with role join. A join node never reports
+        # Argo CD applications, so the comment shows them as n/a. The role
+        # comes from the reviewed ledger, never from a node-written report.
+        "joinNodes": sorted(
+            name
+            for name, entry in inputs.ledger.nodes.items()
+            if entry["role"] == "join"
+        ),
     }
 
 
