@@ -81,6 +81,7 @@ known_first_party = [
     "deployment_contract_io",
     "contabo_cloud_init",
     "contabo_drift",
+    "contabo_network_check",
     "contabo_preapply_guard",
     "contabo_reinstall",
     "contabo_stack",

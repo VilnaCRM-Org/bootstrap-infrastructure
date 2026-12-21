@@ -95,7 +95,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         report-dependabot-exception report-alert-route-observation \
         report-security-account-attestation report-production-dr-owner-evidence \
         state-backend-init state-backend-preview state-backend-up \
-        state-backend-migrate state-backend-init-stacks \
+        state-backend-migrate state-backend-init-stacks contabo-network-check \
         cluster-secrets-generate cluster-secrets-argocd cluster-secrets-check \
         cluster-secrets-verify-escrow \
         test-quality test-ruff test-ty test-maintainability \
@@ -286,6 +286,19 @@ state-backend-migrate: ## Move the bootstrap stack state into the R2 bucket (own
 
 state-backend-init-stacks: ## Create the Contabo test and prod stacks on the R2 backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init-stacks $(if $(STACK),--stack $(STACK))
+
+# ADDRESS and OUTPUT reach the helper as quoted shell variables, never as
+# shell source; a dollar sign in them is refused (see the note below).
+ifneq ($(findstring $$,$(value ADDRESS)$(value OUTPUT)),)
+$(error ADDRESS and OUTPUT must not contain a dollar sign)
+endif
+contabo-network-check: export CHECK_ADDRESS := $(ADDRESS)
+contabo-network-check: export CHECK_OUTPUT := $(OUTPUT)
+contabo-network-check: ## Probe the public node addresses from nodeCidrs with TCP connects; set ADDRESS (space-separated) or OUTPUT (JSON file) if needed (run from a non-peer host).
+	set -f; set --; \
+	for item in $$CHECK_ADDRESS; do set -- "$$@" --address "$$item"; done; \
+	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
+	uv run python scripts/contabo_network_check.py "$$@"
 
 comma := ,
 
