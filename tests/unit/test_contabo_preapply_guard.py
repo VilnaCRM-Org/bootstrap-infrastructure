@@ -1701,7 +1701,7 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         (1, "join"),
     ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
-        (1, "init")
+        (2, "init")
     ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
