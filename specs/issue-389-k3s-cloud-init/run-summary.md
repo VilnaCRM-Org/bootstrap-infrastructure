@@ -161,6 +161,41 @@ Follow-ups (low, not blocking):
 - `result` and `generation` take only fixed values and are not checked
   against credentials. The risk is negligible.
 
+## Follow-up PR #816: n/a for join-node applications
+
+The rollout is complete. #802 merged at 12:40:45Z (16:40 Tbilisi), and the
+#802 preview shows `Verified nodes: main-1, main-2, main-3`. A join node checks
+no Argo CD Applications, so the main-2 report read `root missing, argocd
+missing`, which looks like a failure. #816 adds `joinNodes` (the ledger's
+join-role nodes) to the hashed reinstall plan. The summary shows
+`applications n/a (join)` for such a node when its report names no
+application. The role comes from the reviewed ledger, never from the node. A
+malformed applications value is now projected as `invalid/invalid`, never
+n/a.
+
+| Iteration | Head | FR/NFR reviewer | Code review (high) | Fixed next |
+| --- | --- | --- | --- | --- |
+| 1/5 | 99f8eca | PASS (low: malformed value read as n/a; docs on hashing) | PASS (low: tests not tied to their node line) | 766cc69 |
+| 2/5 | 766cc69 | PASS | PASS | none |
+
+Local evidence at 766cc69: 795 tests passed in the four contabo unit files,
+with `contabo_stack.py` and `contabo_reinstall.py` at 100% line and branch
+coverage. The wider `-k` set passed 2077. ruff and xenon B/B/A are clean.
+
+Decisions:
+- The role comes from the ledger through the plan, not from the committed
+  stack config. The ledger records the role applied for the generation that
+  reported.
+- The first `up` after this merges needs a fresh preview, because the plan hash
+  now includes `joinNodes`. No reinstall is pending.
+
+Follow-ups (low):
+- A raw, unprojected report with a non-mapping applications value still
+  renders `missing` in `summarize`. CI always passes the projection, so the
+  comment is not affected.
+- The main-cluster firewall attach (#806 step 5) is unblocked, because all
+  three main nodes are verified.
+
 ## Owner steps
 
 Merge prerequisites for the rollout (none block merging #794):
