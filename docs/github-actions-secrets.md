@@ -100,6 +100,15 @@ fetch, inside the same Pulumi step. The environment secret `CLOUDFLARE_R2_ADMIN_
 same two environments and are not read by any workflow yet. The bootstrap
 project writes all of them; see `docs/r2-buckets.md`.
 
+Issue 751 adds the read-only Cloudflare edge token `CLOUDFLARE_EDGE_READ_TOKEN`
+(Tunnel, Access, Zone, DNS, Zone Settings and Zone WAF Read; no write and no
+R2 group). It is an environment secret of `contabo-test-drift` and
+`contabo-prod-drift` only: environments with no required reviewer whose only
+deployment branch policy is `main`, so only default-branch code reads it. Its
+one consumer is the edge pass of the nightly `drift` job of
+`contabo-drift.yml`, which checks that branch policy before reading it. See
+`docs/cloudflare-access.md`, "Tokens".
+
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
 risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
