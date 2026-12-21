@@ -113,7 +113,9 @@ can be run by hand from any machine; it is not wired into CI.
 Every resource has `protect` and `retainOnDelete`, so setting `enabled: false`
 does not revert anything; the live settings stay. To change a setting, change it
 in a reviewed PR. The pre-apply guard allows only the strict values above, so
-loosening a value also needs a guard change in the same review.
+loosening a value also needs a guard change in the same review. The guard also refuses
+any zone setting or WAF ruleset change while the committed `edgeTls.enabled`
+is not `true`, so the switch gates the apply as well as the program.
 
 ## Residual risks
 

@@ -2163,10 +2163,19 @@ GOOD_PAIRS = [
 ]
 
 
-def _edge_config(zone_id: Any = EDGE_ZONE, zone_name: Any = "example.test") -> Any:
+def _edge_config(
+    zone_id: Any = EDGE_ZONE, zone_name: Any = "example.test", enabled: Any = True
+) -> Any:
     zero_trust = {"zoneId": zone_id, "zoneName": zone_name}
     return guard.parse_stack_config(
-        _stack_yaml(MAIN_NODES, **{"contabo-clusters:zeroTrust": zero_trust}), "main"
+        _stack_yaml(
+            MAIN_NODES,
+            **{
+                "contabo-clusters:zeroTrust": zero_trust,
+                "contabo-clusters:edgeTls": {"enabled": enabled},
+            },
+        ),
+        "main",
     )
 
 
@@ -3296,3 +3305,16 @@ def test_zero_trust_findings_never_echo_actual_values() -> None:
     assert not any(SECRET in item for item in findings)
     assert _has(findings, "is not the id of")
     assert _has(findings, "is not the unknown placeholder")
+
+
+@pytest.mark.parametrize("enabled", [False, "true", None])
+def test_edge_tls_steps_refused_while_switch_is_off(enabled: Any) -> None:
+    document = {"steps": [_setting(GOOD_PAIRS[0])]}
+    findings = guard.check_edge_tls(document, _edge_config(enabled=enabled)).findings
+    assert len(findings) == 1
+    assert "edgeTls.enabled is not true" in findings[0]
+
+
+def test_edge_tls_switch_absent_parses_as_off() -> None:
+    config = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
+    assert config.edge_tls_enabled is False
