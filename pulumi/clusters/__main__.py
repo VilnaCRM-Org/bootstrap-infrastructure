@@ -15,7 +15,8 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   read from the instance outputs by ``cluster_network``; a one-node stack has
   no rule. It is attached to the instances only when the committed boolean
   ``firewallAttach`` is true (default false); attaching is a reviewed change
-  made after the admin path through Cloudflare Access works.
+  (issue 792). ``rehearsal`` attaches first as the statefulness canary and
+  ``main`` attaches later, after its nodes are verified.
 
 * the R2 buckets of the stack (issue 386, S1.5; layout in ``_r2_layout.py``),
   each with a lifecycle that only aborts stale multipart uploads (a follow-up
