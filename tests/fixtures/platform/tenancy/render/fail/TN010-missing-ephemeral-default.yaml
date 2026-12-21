@@ -1,0 +1,13 @@
+# the LimitRange lacks the ephemeral-storage default limit
+base: website
+patch:
+  - kind: LimitRange
+    namespace: website-test
+    name: tenancy
+    op: delete
+    path:
+      - spec
+      - limits
+      - 0
+      - default
+      - ephemeral-storage

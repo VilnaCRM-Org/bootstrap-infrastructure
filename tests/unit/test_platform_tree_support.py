@@ -136,7 +136,8 @@ ADDON_PROJECT: dict[str, Any] = {
         "sourceRepos": [CANONICAL],
         "destinations": [DESTINATION],
         "clusterResourceWhitelist": [
-            {"group": "apiextensions.k8s.io", "kind": "CustomResourceDefinition"}
+            {"group": "apiextensions.k8s.io", "kind": "CustomResourceDefinition"},
+            {"group": "scheduling.k8s.io", "kind": "PriorityClass"},
         ],
         "namespaceResourceBlacklist": BLACKLIST,
     },
@@ -254,6 +255,8 @@ def make_tree(root: Path) -> Path:
     write(root, f"{addon}/Chart.yaml", copy.deepcopy(CHART))
     write(root, f"{addon}/charts/argo-cd-10.20.2.tgz", CHART_BYTES)
     write(root, f"{addon}/values.yaml", VALUES_TEXT)
+    classes = ROOT / addon / "templates/priorityclasses.yaml"
+    write(root, f"{addon}/templates/priorityclasses.yaml", classes.read_bytes())
     for env in ("local", "test", "prod"):
         write(root, f"{addon}/values-{env}.yaml", "argo-cd: {}\n")
         write(root, f"platform/root/{env}.yaml", root_app(env))

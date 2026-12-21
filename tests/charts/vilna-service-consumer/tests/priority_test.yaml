@@ -1,0 +1,73 @@
+suite: priorityClassName
+templates:
+  - templates/all.yaml
+tests:
+  - it: sets no priorityClassName by default (issue 753)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.priorityClassName
+  - it: renders vilna-prod into the pod template (issue 753)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: vilna-prod
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: vilna-prod
+  - it: renders vilna-batch into the pod template (issue 753)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: vilna-batch
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: vilna-batch
+  - it: renders vilna-test into the pod template (issue 753)
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: vilna-test
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: vilna-test
+  - it: rejects the platform class (issue 753)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: vilna-platform
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/priorityClassName': value must be one of"
+  - it: rejects a system class (issue 753)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: system-cluster-critical
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/priorityClassName': value must be one of"
+  - it: rejects a non-string value (issue 753)
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.priorityClassName: 5
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/priorityClassName'"
