@@ -24,3 +24,12 @@ No `.claude/devops-sdlc.json` profile exists; target-1 is the repository
   owner-run only.
 - The inventory never gates `up`. Reason: a stale backup must not block the
   deploy that may fix it.
+- Daily check at 06:41 UTC (was 05:41). Reason: it runs 41 minutes after the
+  06:00 UTC k3s snapshot, so it sees a fresh one.
+
+## Live evidence (read-only `/pulumi test preview`)
+
+| Head | Run | Result |
+| --- | --- | --- |
+| 692d82e | 50707511720 | etcd `error: bad response` (parser too strict); pg `pending (bucket absent)`; `r2-lifecycle-backups-etcd-rehearsal` `same` |
+| 187e976 | 50714223446 | listing works: `rehearsal/` holds 0 objects, `EtcdSnapshotMissing` fires; rehearsal-1 was reinstalled 00:20–00:50 UTC and its first scheduled snapshot is due 06:00 UTC |

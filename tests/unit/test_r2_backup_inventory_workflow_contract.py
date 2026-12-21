@@ -38,7 +38,7 @@ def test_runs_daily_and_behind_the_dispatch_guard() -> None:
     """A daily schedule plus a guarded workflow_dispatch, nothing else."""
     triggers = _triggers()
     assert set(triggers) == {"schedule", "workflow_dispatch"}
-    assert triggers["schedule"] == [{"cron": "41 5 * * *"}]
+    assert triggers["schedule"] == [{"cron": "41 6 * * *"}]
     guard = JOBS["dispatch-guard"]
     assert guard["uses"] == "./.github/workflows/dispatch-guard.yml"
     assert guard["with"]["allowlist"] == "Kravalg,dmytrocraft"

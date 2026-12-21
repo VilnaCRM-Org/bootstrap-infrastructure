@@ -48,7 +48,7 @@
      durable backend but no inventory file, append `error: inventory missing`. No exit code
      from the inventory reaches the job result.
 3. `.github/workflows/r2-backup-inventory.yml` (new): daily cron
-   `41 5 * * *` UTC plus `workflow_dispatch`, `permissions: {}`, dispatch
+   `41 6 * * *` UTC plus `workflow_dispatch`, `permissions: {}`, dispatch
    guard (Kravalg, dmytrocraft), concurrency group, `fail-fast: false`,
    refuse an empty `vars.R2_ACCOUNT_ID`, matrix `[main, rehearsal]`, job permission
    `contents: read`, `CLOUDFLARE_API_TOKEN` from

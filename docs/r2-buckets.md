@@ -128,9 +128,13 @@ Where it shows:
 - The PR preview comment has a `Backup inventory` block. The block never
   changes the preview result. Without the durable R2 backend there is no block.
   With it but no inventory file the block says `error: inventory missing`.
-- The daily `R2 Backup Inventory` workflow (cron `41 5 * * *`, plus a guarded
+- The daily `R2 Backup Inventory` workflow (cron `41 6 * * *`, plus a guarded
   manual dispatch) runs for `main` and `rehearsal`. An alert fails the run and
-  the block goes to the run summary. It uploads no artifact.
+  the block goes to the run summary. It uploads no artifact. It runs 41
+  minutes after the 06:00 UTC k3s snapshot, so a healthy cluster shows a fresh
+  snapshot. A node reinstalled less than 13 hours ago may fire
+  `EtcdSnapshotMissing` until its first scheduled snapshot (every 6 hours from
+  00:00 UTC).
 
 Limits:
 
