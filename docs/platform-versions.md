@@ -6,7 +6,7 @@ used to validate them (`helm`, `kubeconform` and the `helm-unittest` plugin),
 for the cluster tools used by the local and CI clusters (`kubectl`, `k3d`,
 `kind` and their node images),
 and for the tools and images of the reusable image-publish workflow (`syft`,
-`buildx` and `build_images`; see [service-publish.md](service-publish.md)).
+`buildx`, `cosign` and `build_images`; see [service-publish.md](service-publish.md)).
 Every pin is exact, carries a content digest or checksum, and records when it
 was released and when it was adopted.
 
@@ -31,10 +31,10 @@ the images `quay.io/argoproj/argocd:v3.6.3` and
 the tree digest of the add-on directory (`digest` subcommand). See
 `docs/platform-tree.md` for the platform tree and "Refresh the tool pins" below.
 
-The optional `syft` and `buildx` tools and the `build_images` block (adopted
-2026-12-17) feed the image-publish workflow. The `netpol-probe` entry (`alpine` 3.22.x)
-also serves the platform e2e network-policy probe. See "Refresh the publish
-pins" below.
+The optional `syft`, `buildx` and `cosign` tools and the `build_images` block
+(adopted 2026-12-17; `cosign` 2026-12-20) feed the image-publish workflow. The
+`netpol-probe` entry (`alpine` 3.22.x) also serves the platform e2e
+network-policy probe. See "Refresh the publish pins" below.
 
 ## File layout
 
@@ -114,6 +114,13 @@ tools:
     sha256:
       linux-amd64: <64 hex>
       linux-arm64: <64 hex>
+  cosign:                     # single binary per architecture, signs and attests the images
+    version: 3.x.y
+    released: 2026-01-01
+    adopted: 2026-01-20
+    sha256:
+      linux-amd64: <64 hex>
+      linux-arm64: <64 hex>
 # Optional images used by service-publish.yml.
 build_images:
   buildkit:                   # also: buildkit-syft-scanner, registry, netpol-probe
@@ -148,8 +155,9 @@ from standalone-strict (CRDs) validate non-strictly against the
 non-standalone schema: types and required fields are checked, unknown fields
 are not. Every other kind still validates with `-strict`.
 
-All six cluster and render tools are required in the real pin file; `syft`
-and `buildx` are optional. `k3d` and `kind` must carry a
+All six cluster and render tools are required in the real pin file; `syft`,
+`buildx` and `cosign` are optional in the schema (the workflow pin check PV014
+requires `cosign` in the real file). `k3d` and `kind` must carry a
 `node_image` with exactly `name`, `tag`, `digest`, `released` and `adopted`;
 other tools must not. The node image tag is an exact `v1.MINOR.PATCH` with an
 optional suffix such as `-k3s1`, its Kubernetes minor must equal the minor of
@@ -177,7 +185,8 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV011 | Duplicate add-on, image or YAML key. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
-| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
+| PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `COSIGN_VERSION`, `COSIGN_SHA256`, `HELM_VERSION`, `HELM_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
+| PV015 | The signing public key is inconsistent: `platform/signing/cosign.pub` is missing while `COSIGN_PUBLIC_KEY` in the workflow `env:` is set, the file is not exactly one PEM public key, contains `PRIVATE KEY`, or differs from the workflow copy (compared without surrounding whitespace). Both absent and empty is valid until the owner publishes the key. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
@@ -296,10 +305,11 @@ not show `unittest`.
 
 ## Refresh the publish pins
 
-Do this for `syft`, `buildx` and each `build_images` entry.
+Do this for `syft`, `buildx`, `cosign` and each `build_images` entry. The
+workflow also copies the `helm` version and linux-amd64 checksum.
 
 1. Pick a release that is at least 14 days old.
-2. For `syft` and `buildx`, take the `linux-amd64` and `linux-arm64` sha256 values
+2. For `syft`, `buildx` and `cosign`, take the `linux-amd64` and `linux-arm64` sha256 values
    from the official release checksum files. For an image, record the digest of the
    multi-platform index for the exact tag, and the `released` date of that digest.
 3. Record `released` and `adopted` (today, UTC).

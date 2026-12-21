@@ -24,7 +24,7 @@ plc = importlib.import_module("platform_library_chart")
 pv = importlib.import_module("platform_versions")
 crd = importlib.import_module("platform_library_chart_crd")
 
-TODAY = dt.date(2026, 12, 18)
+TODAY = dt.date(2026, 12, 20)
 VALUES = ROOT / plc.CONSUMER / "values"
 VALID = sorted(path.name for path in (VALUES / "valid").glob("*.yaml"))
 INVALID = sorted(path.name for path in (VALUES / "invalid").glob("*.yaml"))
