@@ -54,9 +54,41 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
 | `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
 
-Residual risk: Tunnel and Access permissions are account-wide on the one Free
-account, so the test token can change prod tunnels and Access objects. Keep
-the `contabo-test` approval as strict as `contabo-prod`.
+### Test token reach and its mitigations
+
+What can and cannot be narrowed (Cloudflare API token model; confirm at the
+first `make state-backend-preview`):
+
+| Grant | Narrowed? | Why |
+| --- | --- | --- |
+| DNS, Zone Settings, Zone WAF Write | yes, to that environment's zone | zone-scoped policy |
+| Workers R2 Storage Write | no | bucket-scoped tokens cover only object read/write; the clusters stack creates buckets and lifecycle rules, which needs the account-level group |
+| Cloudflare Tunnel Write, Access: Apps and Policies Write | no | these groups exist only at account scope; Cloudflare has no per-tunnel or per-application token scope |
+
+So a run in `contabo-test` holds a token that could, by direct API calls,
+change prod tunnels, Access objects or R2 buckets. The controls that remain:
+
+- Every `/pulumi test up` replays a reviewed saved plan, and the pre-apply
+  guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) refuses any
+  Zero Trust step that is not named for that stack: tunnels `<stack>-ingress`
+  and `<stack>-host-<node>`, policy `<stack>-admins`, hostnames
+  `kube-<node>.<zone>` of the stack's own nodes and zone id, the committed
+  account id, an `allow` policy with only the `VilnaCRM-Org` /
+  `accessGithubTeam` include, exactly one policy per application, and the
+  reviewed ingress rules. R2 steps are limited to the stack's own bucket
+  (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is refused.
+- The token lives only in the `contabo-test` environment secret, read only by
+  jobs that need the environment's approval.
+- Owner recommendation: make both environments equally strict. In GitHub,
+  repository Settings, Environments, `contabo-test`: under "Deployment
+  protection rules" tick "Required reviewers" with the same reviewer as
+  `contabo-prod`; under "Deployment branches and tags" choose "Selected
+  branches and tags", "Add deployment branch or tag rule", type `main`, save.
+  Do the same for `contabo-prod` (today neither environment has a branch
+  rule). Before saving, confirm in a recent `apply-run` log that the job runs
+  on `refs/heads/main`, or the rule would block the apply.
+- A separate Cloudflare account for test removes the cross-environment reach;
+  it is listed under follow-ups.
 
 Tunnel tokens are never stored in GitHub or git. `reinstall-run` fetches the
 node's host tunnel token (and, for the init node, the ingress token) from the
@@ -65,6 +97,14 @@ Cloudflare API during its environment check (finding `RI020` on failure;
 wipe, masks them, and puts them only into the per-node bootstrap object (deleted by
 first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
+
+Namespace: the add-on's Argo CD Application exists as soon as this merges, but
+every template is gated by `enabled`, so it renders and applies nothing. The
+`cloudflared` namespace is created by first boot on the init node together
+with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
+shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
+were enabled on a cluster without that namespace, the sync fails visibly in
+Argo CD rather than creating an empty namespace without the Secret.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host

@@ -347,9 +347,12 @@ r2_read_secret = github.ActionsOrganizationSecret(
 # Issue 751: one account-owned token per environment for the clusters stack
 # (R2 write, Tunnel write, Access apps and policies write, and DNS write,
 # Zone Settings write and Zone WAF write on only that environment's zone).
-# Tunnel and Access permissions are account-wide on one Free account, so the
-# test token can still change prod tunnels and Access objects; keep the
-# contabo-test approval as strict as contabo-prod.
+# R2 Storage Write, Tunnel Write and Access Write have no narrower token scope
+# that still lets the stack create buckets, tunnels and Access objects, so the
+# test token can reach prod by direct API calls. The pre-apply guard limits
+# every reviewed plan to resources named for its own stack, and the
+# contabo-test approval should be as strict as contabo-prod (see
+# docs/cloudflare-access.md, "Test token reach and its mitigations").
 zone_ids = config.require_object("zoneIds")
 
 

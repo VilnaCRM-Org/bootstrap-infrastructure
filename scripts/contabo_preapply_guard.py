@@ -5,6 +5,13 @@ output and Contabo API JSON from local files only. They never call the network
 and they only report property names, resource URNs, ids and network values,
 never credential values. No guard can be overridden from the command line.
 
+The ``preview`` command also runs ``check_zero_trust`` (issue 751): every
+create, update or import of a Cloudflare Zero Trust tunnel, tunnel config,
+Access policy, Access application or tunnel DNS record must match the
+committed ``Pulumi.<stack>.yaml`` (account id, ``zeroTrust`` zone, GitHub team
+and identity provider, declared nodes) and carry only this stack's names, so a
+preview of one stack cannot touch the other stack's resources.
+
 Exit codes: 0 when every check passes, 1 when the check produced findings and 3
 when an input file is missing or malformed. Argparse usage errors exit with 2.
 """
@@ -159,6 +166,7 @@ REINSTALL_ROLES = ("init", "join")
 REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
+ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
 ATTACH_STRINGS = ("true", "false")
@@ -838,6 +846,9 @@ class StackConfig:
     ssh_key_secret_ids: tuple[int, ...] = ()
     zone_id: str | None = None
     zone_name: str | None = None
+    account_id: str | None = None
+    access_github_team: str | None = None
+    access_idp_id: str | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1068,7 +1079,15 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         legacy_source_key=LEGACY_SOURCE_KEY in config,
         zone_id=_zone_value(config, "zoneId"),
         zone_name=_zone_value(config, "zoneName"),
+        account_id=_optional_string(config.get(ACCOUNT_ID_KEY)),
+        access_github_team=_zone_value(config, "accessGithubTeam"),
+        access_idp_id=_zone_value(config, "accessIdentityProviderId"),
     )
+
+
+def _optional_string(value: object) -> str | None:
+    """Return the value when it is a string, else None."""
+    return value if isinstance(value, str) else None
 
 
 def _zone_value(config: Mapping[str, Any], key: str) -> str | None:
@@ -1398,7 +1417,10 @@ def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     if values.get("proxied") is not True:
         findings.append(f"{urn} DNS record is not proxied; proxied must be true")
     content = values.get("content")
-    if content != UNKNOWN_PLACEHOLDER and not (
+    # The tunnel id behind the content is unknown only while the record is
+    # created; an update or import must carry the resolved ``<id>.cfargotunnel.com``.
+    unknown_ok = content == UNKNOWN_PLACEHOLDER and step.get("op") == "create"
+    if not unknown_ok and not (
         isinstance(content, str) and content.endswith(TUNNEL_CNAME_SUFFIX)
     ):
         findings.append(
@@ -1575,6 +1597,254 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
             continue
         findings.extend(_edge_step_findings(step, config))
     return GuardResult("edge-tls", tuple(findings))
+
+
+# ------------------------------------------------- Zero Trust content (issue 751)
+
+ZT_GITHUB_ORGANIZATION = "VilnaCRM-Org"
+ZT_API_SERVICE = "tcp://127.0.0.1:6443"
+ZT_CATCH_ALL = {"service": "http_status:404"}
+# Committed config values each Zero Trust type needs before it can be checked,
+# besides the account id every type needs. A tunnel needs nothing more: the
+# program declares tunnels while the zone or identity provider is a placeholder.
+ZT_REQUIRED = {
+    ZT_TUNNEL_TYPE: (),
+    ZT_TUNNEL_CONFIG_TYPE: ("zone_name",),
+    ZT_ACCESS_POLICY_TYPE: ("access_github_team", "access_idp_id"),
+    ZT_ACCESS_APPLICATION_TYPE: ("zone_name", "access_idp_id"),
+    DNS_RECORD_TYPE: ("zone_id", "zone_name"),
+}
+ZT_CONFIG_LABELS = {
+    "account_id": "contabo-clusters:cloudflareAccountId",
+    "zone_id": "zeroTrust.zoneId",
+    "zone_name": "zeroTrust.zoneName",
+    "access_github_team": "zeroTrust.accessGithubTeam",
+    "access_idp_id": "zeroTrust.accessIdentityProviderId",
+}
+
+
+def _is_committed(value: object) -> bool:
+    """Return True for a non-empty string that is not a placeholder."""
+    return isinstance(value, str) and bool(value) and not is_placeholder(value)
+
+
+def _normalized(value: object) -> Any:
+    """Return the value with every mapping key in camelCase and nulls dropped.
+
+    Pulumi prints preview inputs in camelCase at every level, but this guard
+    cannot prove from a live run that nested keys of the provider's object
+    inputs (``githubOrganization.identityProviderId``) are never snake_case, so
+    both spellings compare equal rather than guess.
+    """
+    if isinstance(value, Mapping):
+        return {
+            _camel(str(key)): _normalized(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_normalized(item) for item in value]
+    return value
+
+
+def _expect(urn: str, label: str, actual: object, expected: object) -> list[str]:
+    """Return one finding unless the actual value equals the expected one."""
+    if actual == expected:
+        return []
+    return [f"{urn} {label} is {actual!r}; it must be {expected!r}"]
+
+
+def _zt_hostname(node: str, config: StackConfig) -> str:
+    """Return the admin hostname of a declared node."""
+    return f"kube-{node}.{config.zone_name}"
+
+
+def _zt_node(urn: str, prefix: str, config: StackConfig) -> str | None:
+    """Return the declared node a ``<prefix><node>`` resource name refers to."""
+    name = resource_name(urn)
+    node = name.removeprefix(prefix) if name.startswith(prefix) else None
+    return node if node in {item.name for item in config.nodes} else None
+
+
+def _zt_unscoped(urn: str, what: str, config: StackConfig) -> list[str]:
+    """Return the finding for a resource that this stack does not declare."""
+    return [
+        f"{urn} is not a {what} declared by stack {config.stack}; Zero Trust "
+        "resources of another stack or an unknown node are refused"
+    ]
+
+
+def _zt_committed_findings(urn: str, type_token: str, config: StackConfig) -> list[str]:
+    """Refuse a step whose committed reference values are missing."""
+    attributes = ("account_id", *ZT_REQUIRED[type_token])
+    return [
+        f"{urn} cannot be checked: committed {ZT_CONFIG_LABELS[attribute]} of "
+        f"stack {config.stack} is missing or a REPLACE_WITH_ placeholder"
+        for attribute in attributes
+        if not _is_committed(getattr(config, attribute))
+    ]
+
+
+def _zt_tunnel_findings(
+    urn: str, values: Mapping[str, Any], config: StackConfig
+) -> list[str]:
+    """Require a remotely managed tunnel named for this stack, with no secret."""
+    stack = config.stack
+    names = {f"zt-tunnel-{stack}-ingress": f"{stack}-ingress"}
+    names.update(
+        {
+            f"zt-tunnel-host-{node.name}": f"{stack}-host-{node.name}"
+            for node in config.nodes
+        }
+    )
+    expected = names.get(resource_name(urn))
+    if expected is None:
+        return _zt_unscoped(urn, "tunnel", config)
+    findings = _expect(urn, "tunnel name", values.get("name"), expected)
+    findings.extend(_expect(urn, "configSrc", values.get("configSrc"), "cloudflare"))
+    if values.get("tunnelSecret") is not None:
+        findings.append(
+            f"{urn} sets tunnelSecret; Cloudflare generates the secret and it "
+            "must never be set"
+        )
+    return findings
+
+
+def _zt_ingresses(urn: str, config: StackConfig) -> list[dict[str, str]] | None:
+    """Return the only ingress list the tunnel config of this URN may carry."""
+    name = resource_name(urn)
+    if name == f"zt-config-{config.stack}-ingress":
+        return [dict(ZT_CATCH_ALL)]
+    node = _zt_node(urn, "zt-config-host-", config)
+    if node is None:
+        return None
+    rule = {"hostname": _zt_hostname(node, config), "service": ZT_API_SERVICE}
+    return [rule, dict(ZT_CATCH_ALL)]
+
+
+def _zt_config_findings(
+    urn: str, values: Mapping[str, Any], config: StackConfig
+) -> list[str]:
+    """Allow only the hostname rule for the API and the 404 catch-all."""
+    expected = _zt_ingresses(urn, config)
+    if expected is None:
+        return _zt_unscoped(urn, "tunnel config", config)
+    body = _normalized(values.get("config"))
+    ingresses = body.get("ingresses") if isinstance(body, dict) else None
+    return _expect(urn, "ingresses", ingresses, expected)
+
+
+def _zt_policy_findings(
+    urn: str, values: Mapping[str, Any], config: StackConfig
+) -> list[str]:
+    """Allow only the GitHub team of this stack's identity provider."""
+    if resource_name(urn) != "zt-policy-admins":
+        return _zt_unscoped(urn, "Access policy", config)
+    organization = {
+        "name": ZT_GITHUB_ORGANIZATION,
+        "team": config.access_github_team,
+        "identityProviderId": config.access_idp_id,
+    }
+    findings = _expect(urn, "name", values.get("name"), f"{config.stack}-admins")
+    findings.extend(_expect(urn, "decision", values.get("decision"), "allow"))
+    findings.extend(
+        _expect(
+            urn,
+            "includes",
+            _normalized(values.get("includes")),
+            [{"githubOrganization": organization}],
+        )
+    )
+    for key in ("excludes", "requires"):
+        findings.extend(_expect(urn, key, _normalized(values.get(key)) or [], []))
+    return findings
+
+
+def _zt_app_findings(
+    urn: str, values: Mapping[str, Any], config: StackConfig
+) -> list[str]:
+    """Tie the Access application to a declared node's hostname and one policy."""
+    node = _zt_node(urn, "zt-app-", config)
+    if node is None:
+        return _zt_unscoped(urn, "Access application", config)
+    hostname = _zt_hostname(node, config)
+    findings = _expect(urn, "name", values.get("name"), hostname)
+    findings.extend(_expect(urn, "domain", values.get("domain"), hostname))
+    findings.extend(_expect(urn, "type", values.get("type"), "self_hosted"))
+    findings.extend(
+        _expect(urn, "allowedIdps", values.get("allowedIdps"), [config.access_idp_id])
+    )
+    policies = values.get("policies")
+    if not (
+        isinstance(policies, list)
+        and len(policies) == 1
+        and isinstance(policies[0], Mapping)
+    ):
+        findings.append(
+            f"{urn} policies are {policies!r}; they must be exactly one policy "
+            "reference (its id may still be unknown)"
+        )
+    return findings
+
+
+def _zt_dns_findings(
+    urn: str, values: Mapping[str, Any], config: StackConfig
+) -> list[str]:
+    """Tie the DNS record to the committed zone and a declared node's hostname."""
+    node = _zt_node(urn, "zt-dns-", config)
+    if node is None:
+        return _zt_unscoped(urn, "DNS record", config)
+    findings = _expect(urn, "zoneId", values.get("zoneId"), config.zone_id)
+    findings.extend(
+        _expect(urn, "name", values.get("name"), _zt_hostname(node, config))
+    )
+    return findings
+
+
+ZT_CHECKS: dict[str, Callable[[str, Mapping[str, Any], StackConfig], list[str]]] = {
+    ZT_TUNNEL_TYPE: _zt_tunnel_findings,
+    ZT_TUNNEL_CONFIG_TYPE: _zt_config_findings,
+    ZT_ACCESS_POLICY_TYPE: _zt_policy_findings,
+    ZT_ACCESS_APPLICATION_TYPE: _zt_app_findings,
+    DNS_RECORD_TYPE: _zt_dns_findings,
+}
+
+
+def _zt_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
+    """Return the content findings of one Zero Trust create/update/import step."""
+    urn = step_urn(step)
+    type_token = str(step_state(step).get("type"))
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    findings = _zt_committed_findings(urn, type_token, config)
+    if findings:
+        return findings
+    if type_token != DNS_RECORD_TYPE:
+        findings.extend(
+            _expect(urn, "accountId", values.get("accountId"), config.account_id)
+        )
+    findings.extend(ZT_CHECKS[type_token](urn, values, config))
+    return findings
+
+
+def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
+    """Require every Zero Trust step to match what this stack's program declares.
+
+    Applies to every create, update and import step of a tunnel, tunnel config,
+    Access policy, Access application or DNS record; destructive steps are
+    refused by ``check_preview``. The account id, names, hostnames, ingress
+    rules, policy rules, identity provider and zone must equal the committed
+    ``Pulumi.<stack>.yaml`` values, and resources of the other stack (the
+    Cloudflare token is account-wide) or of an undeclared node are refused.
+    """
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if step_state(step).get("type") not in ZERO_TRUST_TYPES:
+            continue
+        if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
+            continue
+        findings.extend(_zt_step_findings(step, config))
+    return GuardResult("zero-trust", tuple(findings))
 
 
 def _create_step_findings(
@@ -1777,6 +2047,7 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
         check_creates(document, config),
         check_firewall_steps(document, config),
         check_edge_tls(document, config),
+        check_zero_trust(document, config),
     ]
 
 

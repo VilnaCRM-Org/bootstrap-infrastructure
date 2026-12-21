@@ -7,6 +7,7 @@ every declared resource. No provider, network or credential is involved.
 
 from __future__ import annotations
 
+import json
 import runpy
 import sys
 import types
@@ -340,4 +341,82 @@ def test_declared_resources_pass_the_pre_apply_guard(
             )
     assert len(steps) >= len(tokens)
     result = guard.check_preview({"steps": steps})
+    assert result.ok, result.findings
+
+
+def _camel_inputs(value: Any) -> Any:
+    """Return program kwargs as Pulumi prints them: camelCase, resolved."""
+    value = getattr(value, "value", value)
+    if isinstance(value, dict):
+        return {
+            _to_camel(key): _camel_inputs(item)
+            for key, item in value.items()
+            if key != "opts"
+        }
+    if isinstance(value, list):
+        return [_camel_inputs(item) for item in value]
+    return value
+
+
+def _to_camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(part.capitalize() for part in rest)
+
+
+@pytest.mark.parametrize(
+    ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
+)
+def test_declared_resources_pass_the_zero_trust_content_check(
+    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str
+) -> None:
+    """The program inputs satisfy ``check_zero_trust`` with committed values."""
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    monkeypatch.syspath_prepend(scripts)
+    import contabo_preapply_guard as guard  # noqa: PLC0415
+
+    settings = _settings(
+        zoneId="0123456789abcdef0123456789abcdef",
+        accessIdentityProviderId="89d9db50-1112-484b-8986-dc05106a906f",
+        accessGithubTeam="infra-admins",
+    )
+    rec = _run(monkeypatch, settings, stack=ci_stack)
+    stack_config = guard.parse_stack_config(
+        json.dumps(
+            {
+                "config": {
+                    "contabo-clusters:region": "EU",
+                    "contabo-clusters:productId": "V167",
+                    "contabo-clusters:nodes": [{"name": "n-1"}, {"name": "n-2"}],
+                    "contabo-clusters:cloudflareAccountId": ACCOUNT,
+                    "contabo-clusters:zeroTrust": settings,
+                }
+            }
+        ),
+        layout,
+    )
+    tokens = {
+        "ZeroTrustTunnelCloudflared": guard.ZT_TUNNEL_TYPE,
+        "ZeroTrustTunnelCloudflaredConfig": guard.ZT_TUNNEL_CONFIG_TYPE,
+        "ZeroTrustAccessPolicy": guard.ZT_ACCESS_POLICY_TYPE,
+        "ZeroTrustAccessApplication": guard.ZT_ACCESS_APPLICATION_TYPE,
+        "DnsRecord": guard.DNS_RECORD_TYPE,
+    }
+    steps = []
+    for kind, token in tokens.items():
+        for name, kwargs in rec.of(kind).items():
+            inputs = _camel_inputs(kwargs)
+            if kind == "DnsRecord":
+                inputs["content"] = guard.UNKNOWN_PLACEHOLDER
+            if kind == "ZeroTrustAccessApplication":
+                for policy in inputs["policies"]:
+                    policy["id"] = guard.UNKNOWN_PLACEHOLDER
+            steps.append(
+                {
+                    "op": "create",
+                    "urn": f"urn:pulumi:{ci_stack}::contabo-clusters::{token}::{name}",
+                    "newState": {"type": token, "inputs": inputs},
+                }
+            )
+    assert len(steps) == 3 + 3 + 1 + 2 + 2
+    result = guard.check_zero_trust({"steps": steps}, stack_config)
     assert result.ok, result.findings
