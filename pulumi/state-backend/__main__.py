@@ -442,8 +442,8 @@ def edge_read_token(environment_key: str) -> Any:
     )
 
 
-def drift_environment(environment: str) -> Any:
-    """Return the protected drift environment that admits only the default branch.
+def drift_environment(environment: str) -> list[Any]:
+    """Return the protected drift environment and its default-branch policy.
 
     It has no required reviewer, so the nightly drift job runs unattended,
     and its only deployment branch policy is the default branch, so no PR
@@ -461,14 +461,14 @@ def drift_environment(environment: str) -> Any:
         },
         opts=pulumi.ResourceOptions(protect=True),
     )
-    github.RepositoryEnvironmentDeploymentPolicy(
+    policy = github.RepositoryEnvironmentDeploymentPolicy(
         f"env-{name}-branch-{DEFAULT_BRANCH}",
         repository=REPOSITORY,
         environment=name,
         branch_pattern=DEFAULT_BRANCH,
         opts=pulumi.ResourceOptions(protect=True, depends_on=[created]),
     )
-    return created
+    return [created, policy]
 
 
 clusters_admin_secrets = [
@@ -493,7 +493,7 @@ edge_read_secrets = [
         f"{environment}-drift",
         EDGE_READ_ENV_NAME,
         edge_read_token(key).value,
-        depends_on=[drift_environment(environment)],
+        depends_on=drift_environment(environment),
     )
     for environment, key in (
         (TEST_ENVIRONMENT, "test"),

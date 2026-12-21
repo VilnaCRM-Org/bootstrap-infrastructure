@@ -517,7 +517,8 @@ def test_environment_secrets_table_and_values(
         assert kw["repository"] == "bootstrap-infrastructure"
         if kw["environment"].endswith("-drift"):
             assert kw["opts"]["protect"] is True
-            assert len(kw["opts"]["depends_on"]) == 1
+            # The environment and its branch policy exist before the secret.
+            assert len(kw["opts"]["depends_on"]) == 2
         else:
             assert kw["opts"] == {"protect": True}
         assert "plaintext_value" not in kw

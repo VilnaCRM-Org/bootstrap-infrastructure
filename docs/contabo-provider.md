@@ -464,8 +464,10 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   edge token `CLOUDFLARE_EDGE_READ_TOKEN`, with `contents: read` and
   `actions: read`. The edge token is an environment secret of
   `contabo-<env>-drift` (issue 751), an environment with no required reviewer
-  whose only deployment branch policy is the default branch; the job first
-  checks that policy through the API and fails otherwise. It never uses
+  whose only deployment branch policy is the default branch, with
+  administrator bypass off. GitHub enforces that policy before the job
+  starts; the job's own API check of both settings only detects a
+  misconfigured environment on a default-branch run. It never uses
   `contabo-test`/`contabo-prod`, whose approval would hold every nightly run.
   Only the schedule is guaranteed to run default-branch code; a manual
   dispatch runs the workflow file of the chosen ref, and the branch policy
@@ -584,6 +586,14 @@ that environment's zone. It never holds Tunnel Write, which can read connector
 tokens, nor any R2 group. Tunnel Read and Access Read exist only at account
 scope, so the test edge token can also read prod tunnels and Access objects
 (read only; no connector token).
+
+A tunnel's connection-state outputs (`connections`, `connsActiveAt`,
+`connsInactiveAt`, `status`) change whenever a connector reconnects, so the
+analyser does not count them as drift (`contabo_drift.VOLATILE_PROPERTIES`).
+Consequence: a rogue connector run elsewhere with a leaked tunnel token is not
+reported by the nightly. The nightly also refreshes only managed objects, so a
+new, unmanaged DNS record, Access application or bypass policy in the zone or
+account is not reported either.
 
 ## Cost
 

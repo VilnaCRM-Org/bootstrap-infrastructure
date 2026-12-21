@@ -59,13 +59,18 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 
 The two `-drift` environments have no required reviewer, so the nightly runs
 unattended, and their only deployment branch policy is the default branch
-(`main`), with administrator bypass off; the drift job checks both through the
-API before it reads the token. A pull request branch, or a dispatch of
-`contabo-drift.yml` from any other ref, cannot read the edge token. The
+(`main`), with administrator bypass off. GitHub enforces that policy before a
+job starts, so a pull request branch, or a dispatch of `contabo-drift.yml` from
+any other ref, cannot read the edge token; that is the control. The drift job
+also checks both settings through the API before it reads the token, but that
+step runs from the workflow file of the run's own ref, so it only detects a
+misconfigured environment on a default-branch run. The
 `contabo-test`/`contabo-prod` environments are not used for it: their
 required reviewer would hold every nightly run. Tunnel Read and Access Read
 exist only at account scope, so the test edge token can also read (never
 change) prod tunnels and Access objects; it cannot fetch a connector token.
+Zone Read is held at the owner's request; no refreshed type is known to need
+it, so it may be dropped if the first live nightly passes without it.
 
 ### Test token reach and its mitigations
 
@@ -324,7 +329,10 @@ second option) delete only the link
 and boot normally; the unit stays installed but does not start. The
 hostnames keep their Access applications, so nothing becomes reachable; they
 answer with a Cloudflare tunnel error. Connector state is not drift (the
-nightly ignores a tunnel's connection outputs). Re-create the link
+nightly ignores a tunnel's connection outputs). The same rule means the
+nightly does not notice a rogue connector run elsewhere with a leaked tunnel
+token; that residual risk is watched only in the dashboard (the tunnel's
+connector origins) and closed by rotating the tunnel secret. Re-create the link
 (pointing to `/etc/systemd/system/vilna-host-tunnel.service`) the same way
 to resume.
 
@@ -374,8 +382,12 @@ to resume.
    tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
    deleted only without an active connector, hence step 2 first). Deleting
    the DNS record first means no hostname resolves while Access is being
-   removed. To keep an object, skip it here; it is then unmanaged and the
-   nightly no longer watches it.
+   removed. To keep objects, keep a dependency-closed set and record it in the
+   issue: never delete an Access application while its DNS record is kept
+   (the hostname would route to the tunnel without the Access gate), and keep
+   a tunnel only after rotating its secret (Rotation, above), because the old
+   token still sits on node disks and in etcd snapshots. A kept object is
+   unmanaged and the nightly no longer watches it.
 5. **Revert PR.** Merge the reviewed PR that sets `zeroTrust.enabled: false`
    in `pulumi/clusters/Pulumi.<stack>.yaml`. `/pulumi <env> preview` on it
    must show no Cloudflare Zero Trust or DNS step. If the Pulumi state step

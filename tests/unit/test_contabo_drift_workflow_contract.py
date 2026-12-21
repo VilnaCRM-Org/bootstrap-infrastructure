@@ -128,17 +128,19 @@ def test_drift_uses_only_its_own_default_branch_environment() -> None:
     """NFR-1 as amended by issue 751: only the drift job, only contabo-<env>-drift.
 
     `contabo-test`/`contabo-prod` are never used (their approval would hold
-    every nightly), and no deployment record is written.
+    every nightly). The plain string form is the one actionlint accepts.
     """
     for name, job in DRIFT_JOBS.items():
         if name != "drift":
             assert "environment" not in job, name
-    assert DRIFT_JOBS["drift"]["environment"] == {
-        "name": "contabo-${{ matrix.environment }}-drift",
-        "deployment": False,
-    }
+    assert DRIFT_JOBS["drift"]["environment"] == (
+        "contabo-${{ matrix.environment }}-drift"
+    )
     assert len(re.findall(r"^\s*environment:", DRIFT_TEXT, re.M)) == 1
-    assert "environment: contabo-" not in DRIFT_TEXT
+    code = "\n".join(
+        line for line in DRIFT_TEXT.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert not re.search(r"contabo-(test|prod)\b(?!-drift)", code)
 
 
 def test_drift_verifies_the_environment_branch_policy_before_any_secret() -> None:
@@ -156,6 +158,7 @@ def test_drift_verifies_the_environment_branch_policy_before_any_secret() -> Non
         'environments/${name}"',
         "environments/${name}/deployment-branch-policies",
         '"protected_branches": false, "custom_branch_policies": true',
+        ".can_admins_bypass == false",
         '[{name: $branch, type: "branch"}]',
         "::error::",
         "exit 1",

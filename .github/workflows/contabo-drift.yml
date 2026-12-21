@@ -166,11 +166,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Issue 751: the edge read token is an environment secret of
-    # contabo-<env>-drift (no reviewer, default branch only; created by
-    # pulumi/state-backend). No deployment record is written.
-    environment:
-      name: contabo-${{ matrix.environment }}-drift
-      deployment: false
+    # contabo-<env>-drift (no reviewer, default branch only, no admin
+    # bypass; created by pulumi/state-backend). GitHub enforces the branch
+    # policy before the job starts; the check step below only detects a
+    # misconfigured environment on a default-branch run.
+    environment: contabo-${{ matrix.environment }}-drift
     permissions:
       actions: read
       contents: read
@@ -225,12 +225,13 @@ jobs:
             > "${RUNNER_TEMP}/drift-environment.json"
           gh api "repos/${GITHUB_REPOSITORY}/environments/${name}/deployment-branch-policies" \
             > "${RUNNER_TEMP}/drift-branch-policies.json"
-          if ! jq -e '.deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \
+          if ! jq -e '.can_admins_bypass == false
+              and .deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \
             "${RUNNER_TEMP}/drift-environment.json" > /dev/null \
             || ! jq -e --arg branch "${DEFAULT_BRANCH}" \
               '[.branch_policies[] | {name, type: (.type // "branch")}] == [{name: $branch, type: "branch"}]' \
               "${RUNNER_TEMP}/drift-branch-policies.json" > /dev/null; then
-            echo "::error::environment ${name} must admit only the default branch (run make state-backend-up)"
+            echo "::error::environment ${name} must admit only the default branch, without admin bypass (run make state-backend-up)"
             exit 1
           fi
       - name: Install pinned Pulumi CLI with checksum verification
