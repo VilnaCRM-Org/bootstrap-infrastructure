@@ -21,28 +21,28 @@ UV_LOCKFILE = PROJECT_ROOT / "uv.lock"
 RELEASE_WORKFLOWS = ("autorelease.yml",)
 TEMPLATE_SYNC_WORKFLOWS = ("template-sync-app.yml", "template-sync-pat.yml")
 PULL_REQUEST_WORKFLOW_TIMEOUTS = {
-    "bats-tests.yml": {"bats_tests": 15},
-    "pulumi-integration.yml": {"integration": 20},
-    "pulumi-local.yml": {"local_battery": 30},
-    "pulumi-mutation.yml": {"mutation": 45},
-    "pulumi-policy.yml": {"policy": 15},
-    "pulumi-structural.yml": {"structural": 15},
-    "pulumi-unit.yml": {"unit": 45},
-    "python-quality.yml": {
+    "pr-checks.yml": {
+        "bats_tests": 15,
+        "policy": 15,
+        "structural": 15,
+        "unit": 45,
         "ruff": 15,
         "ty": 15,
         "maintainability": 15,
         "architecture": 15,
         "dependency_hygiene": 15,
         "coverage": 30,
-    },
-    "security-scans.yml": {
         "secrets": 10,
         "dependency_audit": 15,
         "bandit": 10,
         "actionlint": 10,
         "yamllint": 10,
         "hadolint": 10,
+    },
+    "pr-heavy.yml": {
+        "integration": 20,
+        "local_battery": 30,
+        "mutation": 45,
     },
 }
 DOCS_INDEX = PROJECT_ROOT / "docs" / "README.md"
@@ -567,7 +567,7 @@ def test_bats_suite_covers_every_public_make_target() -> None:
 def test_local_battery_workflow_avoids_duplicate_mutation_runs() -> None:
     """Ensure GitHub Actions keeps mutation isolated to the dedicated workflow."""
     workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "pulumi-local.yml").read_text(encoding="utf-8")
+        (WORKFLOWS_DIR / "pr-heavy.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
     steps = workflow["jobs"]["local_battery"]["steps"]
@@ -604,47 +604,46 @@ def test_makefile_secret_and_guardrail_targets_stay_developer_safe() -> None:
 def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
     """Keep each PR validation workflow wired to its corresponding make target."""
     expected_runs = {
-        "bats-tests.yml": ["make test-cli"],
-        "pulumi-integration.yml": ["make test-integration"],
-        "pulumi-local.yml": ["make ci-pr"],
-        "pulumi-mutation.yml": ["make test-mutation"],
-        "pulumi-policy.yml": ["make test-policy"],
-        "pulumi-structural.yml": [
-            "make test-pulumi",
-            "make test-repository-catalogs",
-        ],
-        "pulumi-unit.yml": ["make test-unit"],
-        "python-quality.yml": [
-            "make test-ruff",
-            "make test-ty",
-            "make test-maintainability",
-            "make test-architecture",
-            "make test-dependency-hygiene",
-            "make test-coverage",
-        ],
-        "security-scans.yml": [
-            "make test-secrets",
-            "make test-deps-security",
-            "make test-bandit",
-            "make test-actionlint",
-            "make test-yaml",
-            "make test-dockerfile",
-        ],
+        "pr-checks.yml": {
+            "bats_tests": ["make test-cli"],
+            "policy": ["make test-policy"],
+            "structural": [
+                "make test-pulumi",
+                "make test-repository-catalogs",
+            ],
+            "unit": ["make test-unit"],
+            "ruff": ["make test-ruff"],
+            "ty": ["make test-ty"],
+            "maintainability": ["make test-maintainability"],
+            "architecture": ["make test-architecture"],
+            "dependency_hygiene": ["make test-dependency-hygiene"],
+            "coverage": ["make test-coverage"],
+            "secrets": ["make test-secrets"],
+            "dependency_audit": ["make test-deps-security"],
+            "bandit": ["make test-bandit"],
+            "actionlint": ["make test-actionlint"],
+            "yamllint": ["make test-yaml"],
+            "hadolint": ["make test-dockerfile"],
+        },
+        "pr-heavy.yml": {
+            "integration": ["make test-integration"],
+            "local_battery": ["make ci-pr"],
+            "mutation": ["make test-mutation"],
+        },
     }
 
-    for workflow_name, commands in expected_runs.items():
+    for workflow_name, jobs in expected_runs.items():
         workflow = yaml.safe_load(
             (WORKFLOWS_DIR / workflow_name).read_text(encoding="utf-8")
         )
-        steps = [
-            step for job in workflow["jobs"].values() for step in job.get("steps", [])
-        ]
-        run_lines = _run_lines(steps)
 
-        for command in commands:
-            assert any(command in line for line in run_lines), (
-                f"{workflow_name} is missing `{command}`"
-            )
+        for job_name, commands in jobs.items():
+            run_lines = _run_lines(workflow["jobs"][job_name]["steps"])
+
+            for command in commands:
+                assert any(command in line for line in run_lines), (
+                    f"{workflow_name}:{job_name} is missing `{command}`"
+                )
 
 
 def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
@@ -659,7 +658,12 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
 
         assert triggers["push"]["branches"] == ["main"]
         assert "pull_request" in triggers
-        assert workflow["permissions"] == {"contents": "read"}
+        # actions: read lets the dev image restore check the PR cache scope
+        # in the consolidated PR workflows (#257 security review F1).
+        expected = {"contents": "read"}
+        if workflow_name in ("pr-checks.yml", "pr-heavy.yml"):
+            expected = {"contents": "read", "actions": "read"}
+        assert workflow["permissions"] == expected
         assert workflow["defaults"]["run"]["shell"] == "bash"
         assert workflow["concurrency"]["cancel-in-progress"] is True
         assert "${{ github.workflow }}" in workflow["concurrency"]["group"]
@@ -884,7 +888,7 @@ def test_template_sync_workflows_keep_guardrails() -> None:
 def test_bats_workflow_runs_on_push_and_pull_request() -> None:
     """Keep the CLI regression suite aligned with other local-only checks."""
     workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "bats-tests.yml").read_text(encoding="utf-8")
+        (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
 
@@ -895,13 +899,13 @@ def test_bats_workflow_runs_on_push_and_pull_request() -> None:
 def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
     """Keep the blocking Python quality gates wired into CI."""
     workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "python-quality.yml").read_text(encoding="utf-8")
+        (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
     jobs = workflow.get("jobs", {})
 
-    assert "ruff" in jobs, "python-quality.yml missing 'ruff' job"
-    assert "ty" in jobs, "python-quality.yml missing 'ty' job"
+    assert "ruff" in jobs, "pr-checks.yml missing 'ruff' job"
+    assert "ty" in jobs, "pr-checks.yml missing 'ty' job"
     assert "maintainability" in jobs
     assert "architecture" in jobs
     assert "dependency_hygiene" in jobs
@@ -943,7 +947,7 @@ def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
 def test_policy_workflow_runs_on_push_and_pull_request() -> None:
     """Keep Pulumi policy validation wired into the PR check surface."""
     workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "pulumi-policy.yml").read_text(encoding="utf-8")
+        (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
     steps = workflow["jobs"]["policy"]["steps"]

@@ -484,7 +484,7 @@ OQ-1 of the website epic is answered: the library chart expresses the
 test-only response header and the per-probe paths, and the runtime config is
 written by an init container from the same image into an `emptyDir`.
 
-The cluster smoke (D8) runs in the Platform CI disposable-cluster e2e
+The cluster smoke (D8) runs in the PR Heavy Suites disposable-cluster e2e
 (`make test-platform-cluster`, k3d and kind) after the tenancy phase, through
 `scripts/platform_chart_smoke.py`:
 
@@ -683,7 +683,7 @@ Everything goes to `.artifacts/platform-library-chart/`:
 | `tools/` | Pinned `helm`, `kubeconform` and the `helm-unittest` plugin. |
 | `helm-home/` | Isolated Helm cache, config and data. |
 
-The `Platform Library Chart` workflow runs the same target on pull requests and
+The `Lint and test library chart` job of `PR Checks` runs the same target on pull requests and
 on pushes to `main`. It uploads `report.json` as an artifact.
 
 ### Rules
