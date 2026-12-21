@@ -210,7 +210,7 @@ the network path only. Use another node's hostname if one node is down.
    were placeholders (no zone grants), this preview instead updates the two
    admin tokens in place to add the zone grants.
 4. Done 2026-12-21: the owner set Kravalg as the sole required reviewer on both environments (see "Test token reach and its mitigations").
-5. In a reviewed PR set `zeroTrust.enabled: true` (rehearsal first), then `/pulumi test preview` and the approved `up`.
+5. Rehearsal done 2026-12-22 (#824). Prod: in a reviewed PR set `zeroTrust.enabled: true` in `Pulumi.main.yaml`, then `/pulumi prod preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.
 6. Reinstall the node (docs/k3s-node-bootstrap.md) to install the host
