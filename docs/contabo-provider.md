@@ -598,13 +598,21 @@ account is not reported either.
 The first nightly with the edge pass (run 50919380569) also showed three kinds
 of refresh noise, which the analyser now ignores, each by its narrowest path:
 
-- a Contabo firewall's `instancesStatuses`, the per-node apply status Contabo
-  reports after an attach. `instanceIds` (the attachment) and `rules` are
-  still compared, so a detach or a live rule change stays drift;
-- the entries of those volatile properties in `__pulumi_raw_state_delta`
-  (`obj.ps.<name>` and `obj.renamed.<name>`), the raw Terraform shape
-  bookkeeping of the bridged providers. Any other entry of the delta is still
-  compared;
+- a Contabo firewall's `instancesStatuses` changing between two healthy
+  lists, the per-node apply status Contabo reports after an attach (the
+  provider stores `[]` until it first reads the firewall). A list is healthy
+  when it is empty, or when every entry has only `instanceId`, `status` and
+  `errorMessage`, status `active` and no error message, and its instance ids
+  are exactly the firewall's `instanceIds`. A failed, pending, partial or
+  foreign status, or an unknown entry shape, is still drift (names only, never
+  the message). `instanceIds` and `rules` are always compared; the provider's
+  read (`terraform-provider-contabo` v0.1.44, `AddFirewallToData`) sets both
+  from the live firewall, so a detach or a live rule change stays drift;
+- the entries (`obj.ps.<name>` and `obj.renamed.<name>`) in
+  `__pulumi_raw_state_delta`, the raw Terraform shape bookkeeping of the
+  bridged providers, of the tunnel's volatile properties and of firewall
+  statuses that are healthy on both sides. Any other entry of the delta is
+  still compared;
 - a letter-case-only difference of an R2 bucket's `location`: the program
   sets the lower-case hint `weur`, the Cloudflare API reports locations in
   upper case, and the provider plans no change for it. Another location is

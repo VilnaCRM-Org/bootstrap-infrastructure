@@ -1094,7 +1094,9 @@ def _firewall_state(
 
 
 ACCEPT = {"protocol": "udp", "destPorts": ["51820"], "action": "accept"}
-REPORTED = [{"instanceId": 1, "status": "active", "errorMessage": ""}]
+REPORTED = [
+    {"instanceId": node, "status": "active", "errorMessage": ""} for node in (3, 1, 2)
+]
 
 
 def test_r2_location_hint_case_is_not_drift_but_another_location_is(
@@ -1145,10 +1147,65 @@ def test_firewall_rules_and_attachment_changes_stay_drift(tmp_path: Path) -> Non
         ("refresh", "drift", [drift.RAW_STATE_DELTA, "rules"]),
         ("update", "drift", ["rules"]),
     ]
-    detached = _firewall_state(REPORTED, [ACCEPT])
+    detached = _firewall_state([], [ACCEPT])
     detached["inputs"]["instanceIds"] = []
     detached["outputs"]["instanceIds"] = []
     assert drift.state_diff(old, detached, drift.FIREWALL_TYPE) == ["instanceIds"]
+    stale = _firewall_state(REPORTED, [ACCEPT])
+    stale["outputs"]["instanceIds"] = []
+    healthy = _firewall_state(REPORTED, [ACCEPT])
+    assert drift.state_diff(healthy, stale, drift.FIREWALL_TYPE) == [
+        "instanceIds",
+        "instancesStatuses",
+    ]
+
+
+def _status_drift(statuses: list[Any]) -> list[str]:
+    """Return the drifted names when the statuses replace a healthy list."""
+    return drift.state_diff(
+        _firewall_state(REPORTED, [ACCEPT]),
+        _firewall_state(statuses, [ACCEPT]),
+        drift.FIREWALL_TYPE,
+    )
+
+
+def test_a_failed_or_pending_firewall_apply_is_drift(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node whose firewall failed or is pending stays drift, names only."""
+    failed = [dict(REPORTED[0], status="error", errorMessage=SECRET_VALUE)]
+    failed += REPORTED[1:]
+    expected = [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    assert _status_drift(failed) == ["instancesStatuses"]
+    pending = [dict(entry, status="pending") for entry in REPORTED]
+    assert _status_drift(pending) == ["instancesStatuses"]
+    old = _firewall_state([], [ACCEPT])
+    steps = _refreshed(old, _firewall_state(failed, [ACCEPT]), drift.FIREWALL_TYPE)
+    code, report = _analyse(tmp_path, _preview(*steps))
+    assert code == drift.EXIT_FINDINGS
+    assert report["changes"][0]["properties"] == expected
+    assert SECRET_VALUE not in json.dumps(report)
+    assert SECRET_VALUE not in capsys.readouterr().out
+
+
+def test_partial_foreign_or_unknown_firewall_statuses_are_drift() -> None:
+    """Statuses must cover exactly instanceIds, in the known entry shape."""
+    assert _status_drift(REPORTED[:2]) == [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    foreign = [*REPORTED[:2], dict(REPORTED[2], instanceId=9)]
+    assert _status_drift(foreign) == ["instancesStatuses"]
+    extra_key = [dict(REPORTED[0], note="x"), *REPORTED[1:]]
+    assert _status_drift(extra_key) == ["instancesStatuses"]
+    assert _status_drift(["active", *REPORTED[1:]]) == ["instancesStatuses"]
+    no_ids = _firewall_state(REPORTED, [ACCEPT])
+    no_ids["outputs"]["instanceIds"] = None
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), no_ids, drift.FIREWALL_TYPE
+    ) == [drift.RAW_STATE_DELTA, "instanceIds", "instancesStatuses"]
+    shapeless = _firewall_state([], [ACCEPT])
+    shapeless["outputs"]["instancesStatuses"] = None
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), shapeless, drift.FIREWALL_TYPE
+    ) == ["instancesStatuses"]
 
 
 def test_tunnel_connection_delta_is_not_drift_but_other_delta_entries_are(
