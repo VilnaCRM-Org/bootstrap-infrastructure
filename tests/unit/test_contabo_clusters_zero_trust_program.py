@@ -775,6 +775,51 @@ def _binding_problems(tree: ast.Module) -> list[str]:
     ]
 
 
+EXPECTED_RETURNS = {
+    "_is_set": 1,
+    "_protected": 1,
+    "_tunnel": 1,
+    "_access": 1,
+    "_admin_hostname": 0,
+    "_hostname": 1,
+    "declare": 3,
+}
+ALLOWED_STORES = [("declare", "hosts[node]", "_tunnel")]
+
+
+def _store_base(node: ast.AST) -> str | None:
+    """Return the Name an attribute or subscript chain is rooted at."""
+    while isinstance(node, (ast.Attribute, ast.Subscript)):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _shape_problems(tree: ast.Module) -> list[str]:
+    """Pin the number of returns per function and stores through tracked names."""
+    functions = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+    returns = {
+        f.name: sum(isinstance(n, ast.Return) for n in ast.walk(f)) for f in functions
+    }
+    problems = []
+    if returns != EXPECTED_RETURNS:
+        problems.append(f"return counts are {returns}; expected {EXPECTED_RETURNS}")
+    stores = []
+    for function in functions:
+        for node in ast.walk(function):
+            targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
+            if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+                stores.extend(
+                    (function.name, ast.unparse(t), _fingerprint(node))
+                    for target in targets
+                    for t in ast.walk(target)
+                    if isinstance(t, (ast.Attribute, ast.Subscript))
+                    and _store_base(t) in TRACKED_NAMES
+                )
+    if stores != ALLOWED_STORES:
+        problems.append(f"stores through tracked names are {stores}")
+    return problems
+
+
 def _forbidden_problems(tree: ast.Module) -> list[str]:
     """Refuse dynamic access and any ``pulumi`` use beyond the pinned ones."""
     problems = []
@@ -818,11 +863,12 @@ def reference_site_problems(source: str) -> list[str]:
     change, no tracked name (``tunnel``, ``policy``, ``hosts``, ``pulumi``,
     ``cloudflare``, ``TUNNEL_DOMAIN``) may be rebound beyond the pinned
     bindings, and no dynamic access or other ``pulumi.Output`` call may appear.
-    This is review-time protection, not a runtime boundary.
+    This is a best-effort lint, not a security boundary.
     """
     tree = ast.parse(source)
     problems = _declare_problems(tree)
     problems.extend(_binding_problems(tree))
+    problems.extend(_shape_problems(tree))
     problems.extend(_forbidden_problems(tree))
     sites = dict.fromkeys(EXPECTED_SITES, 0)
     for function in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
@@ -838,7 +884,7 @@ def reference_site_problems(source: str) -> list[str]:
 
 
 def sibling_module_problems(source: str) -> list[str]:
-    """Refuse Zero Trust constructors and module tampering outside the program.
+    """Flag Zero Trust constructors and module tampering outside the program.
 
     No other module of ``pulumi/clusters`` may name a Zero Trust or DNS
     constructor, import ``_zero_trust`` other than as plain ``import
@@ -882,12 +928,14 @@ def _tampering(node: ast.AST) -> list[str]:
 
 
 def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
-    """Pin the exact shape of every reference the guard's placeholder trusts.
+    """Lint the program's three reference fields against careless changes.
 
     The guard accepts the unknown placeholder on create when the dependency
-    info names the target, which cannot prove the applied value. This test is
-    that review-time protection: a program change must edit this test, which is
-    a visible CODEOWNERS-reviewed diff. It is not a runtime boundary.
+    info names the target, which cannot prove the applied value. This test is a
+    best-effort lint against accidental or careless reference changes, not a
+    security boundary: deliberate Python indirection defeats it. The boundaries
+    are the runtime exact-match guard, ``same``-step detection on the next
+    preview and CODEOWNERS review of program changes.
     """
     source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
     assert reference_site_problems(source) == []
@@ -1055,3 +1103,21 @@ def test_no_other_cluster_module_declares_zero_trust_or_dns_resources(
 def test_sibling_module_mutations_are_refused(line: str) -> None:
     source = (CLUSTERS_DIR / "__main__.py").read_text(encoding="utf-8")
     assert sibling_module_problems(source + "\n" + line + "\n")
+
+
+def test_program_store_through_tracked_name_and_early_return_are_refused() -> None:
+    source = ZERO_TRUST_SOURCE.read_text(encoding="utf-8")
+    old = "    return tunnel\n"
+    assert old in source
+    store = source.replace(
+        old, "    hosts[node] = types.SimpleNamespace(id='x')\n" + old, 1
+    )
+    assert any("stores through" in p for p in reference_site_problems(store))
+    attribute = source.replace(old, "    tunnel.id = 'x'\n" + old, 1)
+    assert any("stores through" in p for p in reference_site_problems(attribute))
+    early = source.replace(old, "    if node:\n        return other\n" + old, 1)
+    assert any("return counts" in p for p in reference_site_problems(early))
+    augmented = source.replace(old, "    hosts[node] += 1\n" + old, 1)
+    assert reference_site_problems(augmented)
+    deleted = source.replace(old, "    del hosts[node]\n" + old, 1)
+    assert reference_site_problems(deleted)

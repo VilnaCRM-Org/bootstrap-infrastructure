@@ -1735,9 +1735,10 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
 def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return every Zero Trust resource the committed config lets a stack declare.
 
-    Disabled, or without a committed account id and zone name: nothing. While
-    the zone, identity provider or GitHub team is still a placeholder: the
-    tunnels and their configs only. Otherwise also the policy and, per node, an
+    Disabled, or without a committed account id and zone name (a placeholder
+    ``cloudflareAccountId`` or ``zoneName``): nothing. While ``zoneId``, the
+    identity provider or the GitHub team is still a placeholder: the tunnels
+    and their configs only. Otherwise also the policy and, per node, an
     Access application and a DNS record. Nodes with a placeholder import are
     not declared.
     """

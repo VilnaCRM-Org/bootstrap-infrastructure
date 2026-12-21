@@ -102,18 +102,18 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     as `tunnel.id.apply(lambda _: "<other id>")` is caught by review of the
     program diff on first-enable and add-node applies, and by the next
     preview, which compares the `same` step with its literal ids. A unit test
-    pins, by `ast`, the three reference fields of
+    lints, by `ast`, the three reference fields of
     `pulumi/clusters/_zero_trust.py` (config `tunnel_id`, application
-    `policies[0].id`, DNS `content`) to the direct `.id` of the stack's own
-    tunnel or policy, and fails on any rebinding of `tunnel`, `policy`,
-    `hosts`, `pulumi`, `cloudflare` or `TUNNEL_DOMAIN`, on `.apply`, lambdas,
-    dynamic access (`getattr`, `setattr`, `__getitem__`, `eval`, ...), on any
-    `pulumi.Output` call other than the one pinned `Output.format`, on a
-    change in the number of reference sites, and on any Zero Trust or DNS
-    constructor in another `pulumi/clusters` module or a rewrite of the
-    `_zero_trust` or `cloudflare` module attributes. It is review-time
-    protection, not a runtime boundary: an author can still change the test,
-    which is a visible CODEOWNERS-reviewed diff;
+    `policies[0].id`, DNS `content`) against accidental or careless changes: it
+    flags rebinding of `tunnel`, `policy` or `hosts`, extra `return`s in the
+    pinned functions, `.apply`, lambdas, some dynamic access, a
+    `pulumi.Output.<x>` call spelled through the module other than the one
+    `Output.format` the program uses, and Zero Trust or DNS constructors in
+    other `pulumi/clusters` modules. It
+    is a best-effort lint, not a security boundary: deliberate Python
+    indirection defeats it. The boundaries are the runtime exact-match guard,
+    `same`-step detection on the next preview and CODEOWNERS review of program
+    changes;
   - CI checks the redacted preview, so redaction keeps a secret- or
     token-named key with the value `[redacted]` rather than dropping it.
   `same` steps are compared like the rest (inputs from the new state, else
