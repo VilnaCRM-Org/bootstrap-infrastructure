@@ -1462,6 +1462,7 @@ def test_lc011_backend_refs_that_resolve_pass(
         ({"name": "website", "namespace": "other", "port": 8080}, "website:8080"),
         ({"name": "website"}, "website:None"),
         ({"name": "website", "port": "8080"}, "website:8080"),
+        ({"name": "website", "port": True}, "website:True"),
     ],
 )
 def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(

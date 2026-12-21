@@ -81,13 +81,13 @@ typo such as `replica` fails and names the key.
 | `runtimeConfig.enabled` | boolean | yes | Default `false`. |
 | `runtimeConfig.command` | array of strings | yes | Up to 32 non-empty strings. At least 1 when `enabled` (schema `if`/`then`). Default empty. |
 | `runtimeConfig.env` | object | yes | Up to 50 keys matching `^[A-Z_][A-Z0-9_]{0,127}$`; the key `RUNTIME_CONFIG_TARGET_DIR` is rejected because the chart sets it. String values of at most 4096 characters. Default empty. |
-| `runtimeConfig.mountPath` | string | yes | Absolute path of at most 256 characters, `^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$` (no `/`, no `..`, no trailing `/`), and not `/tmp` or under it. Default `/srv/runtime-config`. |
+| `runtimeConfig.mountPath` | string | yes | Absolute path of at most 256 characters, `^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$` (no `/`, no `..`, no trailing `/`), and not `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`, or under one of them: the `emptyDir` would hide those image files. Pick a dedicated empty directory. Default `/srv/runtime-config`. |
 | `runtimeConfig.sizeLimit` | string | yes | Memory quantity. Default `64Mi`. |
 | `runtimeConfig.resources` | object | yes | Same shape as `resources`. Default requests `50m` and `64Mi`, memory limit `128Mi`. |
 | `httpRoute` | object | yes | `enabled`, `parentRefs`, `hostnames` and `rules` are required once set (all defaulted). |
 | `httpRoute.enabled` | boolean | yes | Default `false`. |
 | `httpRoute.parentRefs` | array | yes | Up to 4 items, at least 1 when `enabled`. Each is `{name, namespace, sectionName}`: `name` (required) and `namespace` are DNS-1123 labels; `sectionName` is a DNS-1123 subdomain. The kind is always `Gateway`. |
-| `httpRoute.hostnames` | array | yes | Up to 16 unique items, at least 1 when `enabled`. Lower-case RFC 1123 hostnames with an optional leading `*.`, at most 253 characters, no port. |
+| `httpRoute.hostnames` | array | yes | Up to 16 unique items, at least 1 when `enabled`. Lower-case RFC 1123 hostnames with an optional leading `*.`, at most 253 characters, no port, and not an IPv4 literal (Gateway API forbids IP hostnames). |
 | `httpRoute.rules` | array | yes | Up to 16 items, at least 1 when `enabled`. |
 | `httpRoute.rules[].port` | string | yes | A `ports[].name` with protocol TCP. Rule VS10. |
 | `httpRoute.rules[].matches` | array | no | Up to 8 items of `{path: {type, value}}`. `type` is `PathPrefix` or `Exact`; `value` is an absolute path of at most 1024 characters with the probe-path pattern (no `..`, `//`, `?`, `#`, `%` or `:`). Empty means one `PathPrefix /` match. |
@@ -301,9 +301,10 @@ word. The effective container port is `containerPort`, or `port` when
 | VS07 | Each probe `port` names a `ports[]` entry with protocol TCP. Checked in the order startup, readiness, liveness. | `probes.%s.port %q must name a TCP entry of ports` |
 | VS08 | `terminationGracePeriodSeconds` is greater than `lifecycle.preStop.seconds + drainSeconds`. | `terminationGracePeriodSeconds (%d) must be greater than lifecycle.preStop.seconds + drainSeconds (%d)` |
 | VS09 | With `autoscaling.enabled`, `maxReplicas` is at least `replicas`. | `autoscaling.maxReplicas (%d) must be at least replicas (%d)` |
-| VS10 | Each `httpRoute.rules[].port` names a `ports[]` entry with protocol TCP. The metrics port cannot be routed. | `httpRoute.rules[%d].port %q must name a TCP entry of ports` |
-| VS11 | Within one `set`, `add` or `remove` list of a rule's `requestHeaders` or `responseHeaders`, each header name is unique, compared without regard to case. | `httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive` |
+| VS10 | When `httpRoute.enabled`, each `httpRoute.rules[].port` names a `ports[]` entry with protocol TCP. The metrics port cannot be routed. | `httpRoute.rules[%d].port %q must name a TCP entry of ports` |
+| VS11 | When `httpRoute.enabled`, within one `set`, `add` or `remove` list of a rule's `requestHeaders` or `responseHeaders`, each header name is unique, compared without regard to case. | `httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive` |
 | VS12 | With `runtimeConfig.enabled`, `name` is not `runtime-config`, the init container name. | `name "runtime-config" is the init container name; choose another name or disable runtimeConfig` |
+| VS13 | When `httpRoute.enabled`, each `parentRefs` entry is unique by namespace, name and `sectionName`, and a Gateway referenced more than once needs a `sectionName` on every reference. The Gateway API CRD enforces this with CEL, which kubeconform cannot evaluate. | `httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique` or `httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -427,7 +428,7 @@ vilna-service:
     liveness: {path: /, port: http, periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3}
   runtimeConfig:
     enabled: true
-    command: [node, scripts/render-runtime-config.mjs, out, /srv/runtime-config]
+    command: [node, scripts/render-runtime-config.mjs, out, "$(RUNTIME_CONFIG_TARGET_DIR)"]
     env:
       RUNTIME_GRAPHQL_API_URL: https://api.vilnacrmtest.com/graphql
   httpRoute:

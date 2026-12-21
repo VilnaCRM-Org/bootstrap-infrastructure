@@ -47,7 +47,7 @@ tests:
             - node
             - scripts/render-runtime-config.mjs
             - out
-            - /srv/runtime-config
+            - $(RUNTIME_CONFIG_TARGET_DIR)
   - it: writes into the emptyDir while every root filesystem stays read-only (AC1)
     documentSelector:
       path: kind

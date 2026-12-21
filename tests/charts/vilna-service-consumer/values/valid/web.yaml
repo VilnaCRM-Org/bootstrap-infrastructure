@@ -36,7 +36,7 @@ vilna-service:
       - node
       - scripts/render-runtime-config.mjs
       - out
-      - /srv/runtime-config
+      - $(RUNTIME_CONFIG_TARGET_DIR)
     env:
       RUNTIME_GRAPHQL_API_URL: https://api.vilnacrmtest.com/graphql
   httpRoute:

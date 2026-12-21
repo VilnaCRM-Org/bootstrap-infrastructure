@@ -429,7 +429,7 @@ def _route_findings(path: Path) -> list[Finding]:
         route = _mapping(doc.get("metadata")).get("name", "")
         for namespace, name, port in _route_backends(doc):
             known = services.get((namespace, name), set())
-            if not isinstance(port, int) or port not in known:
+            if type(port) is not int or port not in known:
                 message = (
                     f"HTTPRoute {route} backendRef {name}:{port} "
                     "has no matching Service port"

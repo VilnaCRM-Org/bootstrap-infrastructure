@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS12). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS13). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -62,6 +62,22 @@ failure stops the render. Every message names the key path and the values.
 {{- if and $v.autoscaling.enabled (lt (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
 {{- fail (printf "vilna-service: autoscaling.maxReplicas (%d) must be at least replicas (%d)" (int $v.autoscaling.maxReplicas) (int $v.replicas)) -}}
 {{- end -}}
+{{- if $v.httpRoute.enabled -}}
+{{- $parents := dict -}}
+{{- range $i, $ref := $v.httpRoute.parentRefs -}}
+{{- $key := printf "%s/%s/%s" (default "" $ref.namespace) $ref.name (default "" $ref.sectionName) -}}
+{{- if hasKey $parents $key -}}
+{{- fail (printf "vilna-service: httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique" $i $key) -}}
+{{- end -}}
+{{- $_ := set $parents $key true -}}
+{{- end -}}
+{{- range $i, $ref := $v.httpRoute.parentRefs -}}
+{{- range $j, $other := $v.httpRoute.parentRefs -}}
+{{- if and (ne $i $j) (eq (default "" $ref.namespace) (default "" $other.namespace)) (eq $ref.name $other.name) (not $ref.sectionName) -}}
+{{- fail (printf "vilna-service: httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once" $i $ref.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- range $i, $rule := $v.httpRoute.rules -}}
 {{- if not (hasKey $tcp $rule.port) -}}
 {{- fail (printf "vilna-service: httpRoute.rules[%d].port %q must name a TCP entry of ports" $i $rule.port) -}}
@@ -79,6 +95,7 @@ failure stops the render. Every message names the key path and the values.
 {{- fail (printf "vilna-service: httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive" $i $field $op $j $header) -}}
 {{- end -}}
 {{- $_ := set $seen (lower $header) true -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

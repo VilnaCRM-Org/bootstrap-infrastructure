@@ -458,3 +458,67 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "missing property 'httpRoute'"
+  - it: rejects an IPv4 literal as a hostname (Gateway API forbids IP hostnames)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.hostnames:
+        - 10.0.0.5
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/httpRoute/hostnames/0'"
+  - it: skips the route rules (VS10) when the route is disabled
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.enabled: false
+      vilna-service.httpRoute.rules:
+        - port: web
+    asserts:
+      - hasDocuments:
+          count: 4
+  - it: rejects a repeated parentRef (VS13)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+          namespace: edge
+          sectionName: http
+        - name: edge
+          namespace: edge
+          sectionName: http
+    asserts:
+      - failedTemplate:
+          errorPattern: "httpRoute.parentRefs\\[1\\] repeats the Gateway \"edge/edge/http\""
+  - it: needs a sectionName when one Gateway is referenced twice (VS13)
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+          namespace: edge
+        - name: edge
+          namespace: edge
+          sectionName: http
+    asserts:
+      - failedTemplate:
+          errorPattern: "httpRoute.parentRefs\\[0\\] needs a sectionName"
+  - it: accepts two listeners of one Gateway
+    values:
+      - ../values/valid/web.yaml
+    set:
+      vilna-service.httpRoute.parentRefs:
+        - name: edge
+          namespace: edge
+          sectionName: http
+        - name: edge
+          namespace: edge
+          sectionName: https
+    documentSelector:
+      path: kind
+      value: HTTPRoute
+    asserts:
+      - lengthEqual:
+          path: spec.parentRefs
+          count: 2
