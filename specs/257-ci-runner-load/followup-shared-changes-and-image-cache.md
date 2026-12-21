@@ -67,6 +67,9 @@ pinned to v6.1.0 `55cc8345863c7cc4c66a329aec7e433d2d1c52a9`, with a zstd
 - A loaded image must carry the expected tag. If the load fails, the step
   removes the partial image and `make start` builds as today, so the cache can
   only save time and never fails a job.
+- Not used for `Lint and test library chart`: it builds the separate
+  `charts` image, which needs the BuildKit cache that a real `make start`
+  build warms.
 - Not used for Local Battery: `make ci-pr` runs `make build`, which would
   rebuild a loaded image from scratch (a loaded image gives BuildKit no layer
   cache), so building in `make start` and reusing the warm cache is faster.
@@ -91,9 +94,23 @@ composite action are also unclassified. That file is a reviewed governance
 mapping and is not edited here; a follow-up should add explicit
 validation-only entries for the CI workflow files.
 
-F7. **Expected effect per non-draft push:**
-- About 10 fewer `Detect changes` jobs, each about 0.3 runner-minutes plus a
-  runner slot.
-- About 30 s saved on each of about 21 `make start` jobs on a cache hit,
-  which is about 10 runner-minutes.
-- Measured on the PR itself, against #822's last head (ec668fa).
+F7. **Measured effect per non-draft push (PR #825 head a004670 against #822
+head ec668fa).** Both heads had all change groups enabled. Edge Spike is left
+out of the "before" figures because this PR does not trigger it.
+
+| Metric | Before (ec668fa) | After (a004670) |
+|---|---|---|
+| Runner jobs per push | 48 | 39 (-9) |
+| `Detect changes` jobs | 14 | 4 (+1 prime job) |
+| `make start` setup per job | 59 s mean, 22 jobs | 13 s mean, plus a 15 s cache restore in 19 jobs |
+| Setup runner-minutes per push (`make start` + restore + detect + prime) | 22.9 | 10.2 (-12.7, -55 %) |
+| Cache result | none | 17 of 17 PR Checks restores hit; prime job hit in 6 s |
+| Total runner-minutes per push | 74.5 | 72.3 |
+
+The total moved less than the setup saving because the test steps got longer
+on the newer base. a004670 sits on a main with about 700 more unit tests, and
+runner variance adds to that. Local Battery, which has no cache step, went
+from 430 s to 593 s in its test step, and Unit from 332 s to 559 s. The
+setup rows isolate what this change controls. At equal test load, the expected
+saving is about 12.7 runner-minutes and 9 jobs per non-draft push, and about
+8 jobs per draft push.
