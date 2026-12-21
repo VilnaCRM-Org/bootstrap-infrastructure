@@ -41,12 +41,12 @@ config:
       importId: "203859965"
       wireguardIp: 10.89.1.1
       wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=
-      # Generation 2 (issue 792, firewall attach step 3): reinstall rehearsal-1
-      # under the attached cluster firewall. A done report "ok" proves that
-      # first boot (R2, GitHub, apt, DNS, NTP) survives the firewall. Apply
-      # only after the rehearsal attach is applied; RI018 refuses both in one
-      # apply. DESTRUCTIVE: wipes the disk. Needs the label
+      # Generation 3 (issue 751, Zero Trust owner step 6): reinstall rehearsal-1
+      # to install the host cloudflared connector for the tunnel created by
+      # the zeroTrust apply. RI020 refuses it until that tunnel exists.
+      # Generation 2 (issue 792) proved first boot under the cluster firewall.
+      # DESTRUCTIVE: wipes the disk. Needs the label
       # allow-destructive-infra-change and the reinstall-run approval.
       reinstall:
-        generation: 2
+        generation: 3
         role: init
