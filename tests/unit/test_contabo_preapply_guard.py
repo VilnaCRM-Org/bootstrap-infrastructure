@@ -890,7 +890,9 @@ def test_committed_stack_files_respect_the_node_cap() -> None:
     assert guard.check_nodes(list(configs.values())).ok
     for config in configs.values():
         assert guard.check_stack_firewall(config).ok
-        assert config.firewall_attach is False
+    # Issue 792: only rehearsal attaches now; main attaches after its joins.
+    assert configs["main"].firewall_attach is False
+    assert configs["rehearsal"].firewall_attach is True
 
 
 # ---------------------------------------------------------------- placeholders
@@ -1693,7 +1695,11 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
         assert not any(
             guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
         )
-    assert all(n.reinstall_generation is None for n in main.nodes)
+    assert [(n.reinstall_generation, n.reinstall_role) for n in main.nodes] == [
+        (1, "init"),
+        (1, "join"),
+        (1, "join"),
+    ]
     assert [(n.reinstall_generation, n.reinstall_role) for n in rehearsal.nodes] == [
         (1, "init")
     ]
