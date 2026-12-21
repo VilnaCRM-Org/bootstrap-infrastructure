@@ -166,7 +166,12 @@ Do the production step only after the matching test-stack step is verified.
   sealing fingerprint, root and argocd states; no secret; invalid values show
   as `invalid`). The block can also read `First-boot reports: unreadable` (the
   file is not valid JSON), `First-boot reports: none` (no accepted node),
-  and per node `no report yet` or `unreadable`. The 7-day preview artifact
+  and per node `no report yet` or `unreadable`. A join node checks no Argo CD
+  Applications, so its report has none; when the reviewed ledger records the
+  node with role `join`, the block shows `applications n/a (join)` instead of
+  `missing`. The role comes from the plan's `joinNodes` (ledger roles), never
+  from the node-written report; an init node without applications still shows
+  `missing`. The 7-day preview artifact
   holds only an allowlisted projection of the reports (`done-reports.json`,
   written by `contabo_stack.py project-reports`) with its
   `done-reports.json.sha256`, which `preview-check` verifies like the

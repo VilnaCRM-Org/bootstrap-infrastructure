@@ -1018,8 +1018,23 @@ def _report_applications(value: object, hidden: tuple[str, ...]) -> str:
     return ", ".join(parts)
 
 
-def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
-    """Render one node's done report from allowlisted fields only."""
+def _no_applications(value: object) -> bool:
+    """Return True when a report names none of the reviewed applications."""
+    if value is None:
+        return True
+    return isinstance(value, Mapping) and all(
+        value.get(name) is None for name in REPORT_APPLICATIONS
+    )
+
+
+def _report_line(
+    node: object, report: object, hidden: tuple[str, ...], join: bool = False
+) -> str:
+    """Render one node's done report from allowlisted fields only.
+
+    ``join`` comes from the plan's ledger roles. A join node never reports
+    applications, so their absence reads ``n/a (join)``, not ``missing``.
+    """
     name = _report_field(node, _REPORT_NODE, hidden)
     if report is None:
         return f"- {name}: no report yet"
@@ -1031,6 +1046,8 @@ def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
         f"sealing {_report_seal(report.get('sealingFingerprint'), hidden)}",
         f"applications {_report_applications(report.get('applications'), hidden)}",
     ]
+    if join and _no_applications(report.get("applications")):
+        fields[-1] = "applications n/a (join)"
     failed = report.get("failedCheck")
     if failed not in (None, ""):
         fields.insert(1, f"failed check {_report_field(failed, _REPORT_CHECK, hidden)}")
@@ -1038,7 +1055,21 @@ def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
     return f"- {name} generation {generation}: " + ", ".join(fields)
 
 
-def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
+def _join_nodes(plan: object) -> frozenset[str]:
+    """Return the plan's join-role node names; empty without a valid list."""
+    names = plan.get("joinNodes") if isinstance(plan, Mapping) else None
+    if not isinstance(names, list):
+        return frozenset()
+    return frozenset(
+        name for name in names if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+    )
+
+
+def _report_lines(
+    reports: object,
+    hidden: tuple[str, ...] = (),
+    join_nodes: frozenset[str] = frozenset(),
+) -> list[str]:
     """Render the first-boot reports block; nothing when the file is absent."""
     if reports is NO_REPORTS:
         return []
@@ -1049,7 +1080,8 @@ def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
     nodes = sorted(reports, key=str)
     lines = [REPORTS_TITLE]
     lines.extend(
-        _report_line(node, reports[node], hidden) for node in nodes[:REPORT_NODE_LIMIT]
+        _report_line(node, reports[node], hidden, node in join_nodes)
+        for node in nodes[:REPORT_NODE_LIMIT]
     )
     if len(nodes) > REPORT_NODE_LIMIT:
         lines.append(f"- … {len(nodes) - REPORT_NODE_LIMIT} more")
@@ -1197,7 +1229,7 @@ def summarize(
         lines.extend(["", *_wipe_lines(wipe_plan)])
     hidden = tuple(secret_values)
     lines.extend(_verified_lines(wipe_plan, hidden))
-    report_lines = _report_lines(done_reports, hidden)
+    report_lines = _report_lines(done_reports, hidden, _join_nodes(wipe_plan))
     if report_lines:
         lines.extend(["", *report_lines])
     lines.extend(["", "Guards:", *_result_lines(results)])
