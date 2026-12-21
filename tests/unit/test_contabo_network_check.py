@@ -113,7 +113,8 @@ def test_the_committed_values_file_gives_public_addresses() -> None:
         (ConnectionRefusedError(), "closed"),
         (ConnectionResetError(), "closed"),
         (TimeoutError(), "filtered"),
-        (OSError("Network is unreachable"), "filtered"),
+        (OSError("Network is unreachable"), "error"),
+        (PermissionError(), "error"),
     ],
 )
 def test_classify_maps_errors_to_states(error: Exception | None, state: str) -> None:
@@ -177,8 +178,8 @@ def test_summary_and_report_shape() -> None:
         {"address": A2, "port": 22, "state": "filtered"},
     ]
     assert nc.summary_lines(results) == [
-        f"{A1}: filtered 22; open 80; closed 443",
-        f"{A2}: filtered 22; open none; closed none",
+        f"{A1}: filtered 22; open 80; closed 443; error none",
+        f"{A2}: filtered 22; open none; closed none; error none",
     ]
     document = nc.report(results)
     assert document["schema"] == nc.SCHEMA
@@ -205,10 +206,8 @@ def test_main_all_filtered_exits_zero_and_writes_json(
     )
     assert code == 0
     lines = capsys.readouterr().out.splitlines()
-    assert (
-        lines[0]
-        == f"{A1}: filtered {','.join(map(str, PORTS))}; open none; closed none"
-    )
+    ports = ",".join(map(str, PORTS))
+    assert lines[0] == f"{A1}: filtered {ports}; open none; closed none; error none"
     assert len(lines) == 2
     document = json.loads(out.read_text(encoding="utf-8"))
     assert document["allFiltered"] is True
@@ -256,3 +255,29 @@ def test_tcp_connect_uses_a_timeout_and_closes(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(socket, "create_connection", create)
     nc.tcp_connect(A1, 22, 3.0)
     assert calls == [((A1, 22), 3.0), "close"]
+
+
+def test_exit_code_prefers_an_answer_then_an_error() -> None:
+    """An answer exits 1, an error alone exits 2, all filtered exits 0."""
+
+    def row(state: str) -> dict[str, Any]:
+        return {"address": A1, "port": 22, "state": state}
+
+    assert nc.exit_code([row("filtered")]) == 0
+    assert nc.exit_code([row("filtered"), row("error")]) == 2
+    assert nc.exit_code([row("error"), row("closed")]) == 1
+    assert nc.exit_code([row("open")]) == 1
+
+
+def test_main_local_errors_are_inconclusive(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No route on the probing host never looks like a filtered port."""
+
+    def no_route(address: str, port: int, timeout: float) -> None:
+        raise OSError("Network is unreachable")
+
+    assert nc.main(["--address", A1], connector=no_route) == 2
+    captured = capsys.readouterr()
+    assert "inconclusive" in captured.err
+    assert "error 22," in captured.out

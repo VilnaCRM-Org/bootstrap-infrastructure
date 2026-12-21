@@ -74,6 +74,7 @@ PLAN_SCHEMA = 1
 ATTACH_CODES = frozenset({"RI018", "RI019"})
 # Only these firewall steps can change the attachment; ``same`` never does.
 ATTACH_OPS = ("create", "update")
+UNKNOWN_IDS = "<unknown>"
 
 # ----------------------------------------------------------------- R2 and Contabo
 R2_REGION = "auto"
@@ -1122,9 +1123,17 @@ def _ledger_findings(inputs: PlanInputs) -> list[Finding]:
 
 
 def _id_list(value: object) -> tuple[str, ...]:
-    """Return the sorted instance ids of a value; anything but a list is empty."""
-    items = value if isinstance(value, list) else []
-    return tuple(sorted(str(item) for item in items))
+    """Return the sorted instance ids of a value.
+
+    ``None`` and an empty value have no id. Any other value that is not a list,
+    such as Pulumi's unknown-value string, is one unknown id, so an unknown
+    attachment fails closed and counts as a change.
+    """
+    if value is None or value in ("", [], ()):
+        return ()
+    if not isinstance(value, list):
+        return (UNKNOWN_IDS,)
+    return tuple(sorted(str(item) for item in value))
 
 
 def _step_ids(state: object) -> list[tuple[str, ...]]:
@@ -1900,7 +1909,10 @@ def _inputs(
 
 
 def _run_plan(args: argparse.Namespace, ctx: dict[str, Any]) -> int:
-    """Write the plan; exit 1 when it has pending nodes and findings."""
+    """Write the plan; exit 1 when ``blocking`` refuses it.
+
+    That is any RI018 or RI019 finding, or a pending node with any finding.
+    """
     configs = stack_helpers.load_stack_configs(args.root)
     document = _read_optional(args.ledger)
     reports = _read_optional(args.done_reports) or {}

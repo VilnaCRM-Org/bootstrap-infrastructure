@@ -6,7 +6,9 @@ a WireGuard peer of the cluster. Every probe ends in one state:
 
 * ``open``: the connection succeeded.
 * ``closed``: the host refused or reset the connection.
-* ``filtered``: no answer in time, or the network was unreachable.
+* ``filtered``: no answer in time (a silent drop, the only proof of a filter).
+* ``error``: any other local or network error, such as no route or a local
+  egress block. It proves nothing, so the check is inconclusive.
 
 The addresses come from ``cluster.nodeCidrs`` in ``platform/tenancy/values.yaml``
 (each entry must be a public IPv4 ``/32``) or from repeated ``--address``
@@ -15,8 +17,9 @@ exporter and kube-proxy ports, and the kubelet port. At most eight connections
 run at the same time.
 
 The exit code is 0 when every probe is ``filtered``, 1 when any probe is open
-or closed, and 2 when an input is not valid. UDP 51820 cannot be probed from
-outside, because WireGuard never answers an unauthenticated packet.
+or closed, and 2 when an input is not valid or any probe ended in ``error``.
+UDP 51820 cannot be probed from outside, because WireGuard never answers an
+unauthenticated packet.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ DEFAULT_TIMEOUT = 3.0
 MAX_WORKERS = 8
 DEFAULT_VALUES = Path(__file__).resolve().parents[1] / "platform/tenancy/values.yaml"
 DESCRIPTION = "Probe the public Contabo node addresses with TCP connects."
-STATES = ("filtered", "open", "closed")
+STATES = ("filtered", "open", "closed", "error")
 
 Connector = Callable[[str, int, float], None]
 
@@ -93,8 +96,10 @@ def classify(
         connector(address, port, timeout)
     except (ConnectionRefusedError, ConnectionResetError):
         state = "closed"
-    except OSError:
+    except TimeoutError:
         state = "filtered"
+    except OSError:
+        state = "error"
     else:
         state = "open"
     return {"address": address, "port": port, "state": state}
@@ -186,7 +191,25 @@ def main(
         print(f"contabo network check refused: {error}", file=sys.stderr)
         return EXIT_INPUT
     print("\n".join(summary_lines(results)))
-    return EXIT_ALL_FILTERED if document["allFiltered"] else EXIT_REACHABLE
+    return exit_code(results)
+
+
+def exit_code(results: Sequence[Mapping[str, Any]]) -> int:
+    """Return 1 when a port answered, else 2 on any error, else 0.
+
+    An ``open`` or ``closed`` port is a definite exposure, so it wins over an
+    ``error``. An ``error`` without an answer makes the check inconclusive.
+    """
+    states = {item["state"] for item in results}
+    if states & {"open", "closed"}:
+        return EXIT_REACHABLE
+    if "error" in states:
+        print(
+            "contabo network check inconclusive: a probe failed locally",
+            file=sys.stderr,
+        )
+        return EXIT_INPUT
+    return EXIT_ALL_FILTERED
 
 
 if __name__ == "__main__":  # pragma: no cover

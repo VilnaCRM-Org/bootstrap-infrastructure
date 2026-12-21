@@ -44,8 +44,9 @@ packet capture, dropped 6443/10250) were never run.
 - FR-5: a read-only, credential-free network check
   (`scripts/contabo_network_check.py`, `make contabo-network-check`) probes
   the public node addresses from `cluster.nodeCidrs` with TCP connects and
-  reports per port `open`, `closed` or `filtered`. Exit 0 only when every
-  probe is `filtered`.
+  reports per port `open`, `closed`, `filtered` (timeout only) or `error`
+  (any other local failure). Exit 0 only when every probe is `filtered`;
+  exit 2 when any probe is `error` and nothing answered.
 - FR-6: docs record the order (rehearsal attach now; main attach after the
   joins), the preconditions, the live checks, what each proves, and the
   recovery path.

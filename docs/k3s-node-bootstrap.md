@@ -146,7 +146,10 @@ stack file (issue 792). The host `nftables` policy is already in force on every
 reinstalled node, so the provider layer is a second layer. Contabo documents a
 permanent inbound drop and open outbound traffic, but not whether replies to
 outbound connections pass. The order below proves this on a disposable node
-first.
+first. First boot fetches from R2, GitHub, the Ubuntu archive and the k3s
+release assets; it never calls the Contabo API. Only the `reinstall-run` job,
+on a GitHub runner, calls the Contabo API, and the firewall does not filter
+that.
 
 Order, one change per apply:
 
@@ -198,8 +201,13 @@ Live checks:
 `make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
 from `platform/tenancy/values.yaml` (or repeated `ADDRESS` values), makes one
 TCP connect per port (22, 80, 443, 2379, 2380, 6443, 9100, 10249, 10250), and
-prints `open`, `closed` or `filtered` per address. Exit 0 means every probe is
-`filtered`. Exit 1 means something answered. Exit 2 means an input error. Set
+prints `open`, `closed`, `filtered` or `error` per address. Only a timeout
+counts as `filtered`; a local failure such as no route or an egress block is
+`error`, because it proves nothing. Exit 0 means every probe is `filtered`.
+Exit 1 means something answered. Exit 2 means an input error or an `error`
+probe (inconclusive). While the host policy already drops these ports, an
+outside probe cannot tell the two layers apart. The preview after `up` proves
+the provider layer, and `nft list table` proves the host layer. Set
 `OUTPUT=<file>` for a JSON report. UDP 51820 cannot be proven from outside,
 because WireGuard never answers an unauthenticated packet. The reviewed rule
 set in the preview and the pre-apply firewall guard prove it. The check probes

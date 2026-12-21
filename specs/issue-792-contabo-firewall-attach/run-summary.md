@@ -49,6 +49,27 @@ Times are Asia/Tbilisi (UTC+4). Counter authority: `attempts.json`.
   The host layer alone already drops every probed port on the reinstalled
   node. The old-OS main nodes answer SSH until their reinstall.
 
+## Pre-gate review
+
+- code-review high at 95e4f00 parent: 4 nits. Fixed: R63 capture filter,
+  Makefile inputs passed as quoted shell variables, refusal message
+  documented. Accepted by design: drift between old inputs and outputs reads
+  as a re-target (fails closed).
+- qlty: float equality in tests, empty `with` block, `not >` operator.
+  Fixed in 5b2ed7b. The file-level complexity note on `contabo_reinstall.py`
+  is pre-existing size, not a new hotspot (xenon B passes).
+
 ## Final gate log
 
-(filled in after CI is green)
+### Iteration 1/5 (head 5b2ed7b, before CI finished): FAILED
+
+- fr-nfr-reviewer: FAIL. B1 the probe counted local `OSError` (no route,
+  EPERM) as `filtered`, so a probe that never left the host could exit 0.
+  Minor: M1 unknown ids not treated as an attach; M2 stale `_run_plan`
+  docstring; M3 Contabo API first-boot item; M4 stale table row; M5 PRD
+  capture filter; M6 PR body closed #792 although live items remain;
+  no CLI test for RI019 exit 1.
+- Fixed: `filtered` is timeout only, new `error` state exits 2 (inconclusive);
+  unknown ids count as an attach; docstring; docs say first boot never calls
+  the Contabo API and that an outside probe cannot split the two layers;
+  table row; PRD filter; PR body now says "Part of #792"; CLI test added.

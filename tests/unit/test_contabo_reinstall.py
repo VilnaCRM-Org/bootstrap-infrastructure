@@ -1192,7 +1192,9 @@ def test_attach_change_compares_the_new_ids_with_the_old_state() -> None:
         (firewall_preview(old={"outputs": {"instance_ids": ["101"]}}), False),
         (firewall_preview(old={"inputs": "x", "outputs": None}), True),
         (firewall_preview(new_ids=[], old={"inputs": {"instanceIds": ["1"]}}), False),
-        (firewall_preview(new_ids="101", old=None), False),
+        (firewall_preview(new_ids="101", old=None), True),
+        (firewall_preview(new_ids="", old=None), False),
+        (firewall_preview(new_ids=None, old={"inputs": {"instanceIds": "u"}}), True),
         (
             firewall_preview(
                 old={"inputs": {"instanceIds": ["101"]}}, key="instance_ids"
@@ -2749,6 +2751,34 @@ def test_cli_plan_writes_canonical_json_and_exit_codes(
     labelled[labelled.index("--destructive-ack") + 1] = "false"
     assert ri.main(labelled, environ={}) == 1
     assert "RI011" in capsys.readouterr().out
+
+
+def test_cli_plan_exits_1_for_ri019_without_a_pending_node(
+    tmp_path: Path,
+    cloud: FakeCloudInit,
+    seam: FakeSeam,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """plan: an attach while nodes are unverified exits 1 with nothing pending."""
+    write_stack_files(tmp_path)
+    instances = _write(tmp_path / "in" / "instances.json", discover_doc())
+    output = tmp_path / "out" / "reinstall-plan.json"
+    argv = [
+        *_cli_args(tmp_path, "plan"),
+        "--instances",
+        str(instances),
+        "--output",
+        str(output),
+    ]
+    _write(
+        tmp_path / "in" / "preview.json",
+        with_nodes(firewall_preview(old=None, op="create")),
+    )
+    capsys.readouterr()
+    assert ri.main(argv, environ={}) == 1
+    out = capsys.readouterr().out
+    assert "0 pending" in out and "RI019 main-1" in out
+    assert json.loads(output.read_text(encoding="utf-8"))["pending"] == []
 
 
 def test_cli_plan_refuses_missing_inputs(

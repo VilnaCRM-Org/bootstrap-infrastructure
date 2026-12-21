@@ -28,8 +28,10 @@ Why after the joins, not before:
 ## RI018 and RI019 (scripts/contabo_reinstall.py)
 
 `attach_change(preview)`: true when a non-delete `Firewall` step of the
-redacted preview has a non-empty `instanceIds`/`instance_ids` input that
-differs from the old value (absent or empty old value counts as different).
+redacted preview (`create` or `update` only; `same` never counts) has a
+non-empty `instanceIds`/`instance_ids` input that differs from the old value
+(absent or empty old value counts as different). A non-list value, such as an
+unknown, counts as an unknown id, so the check fails closed.
 
 - RI018 (node ""): `attach_change` and any pending reinstall in the stack.
 - RI019 (per node): `attach_change` and a configured node of the stack that
@@ -46,9 +48,10 @@ so no workflow change is needed. The plan hash still binds the apply.
   equal to the live `/32` set), or repeated `--address`.
 - Ports: 22, 80, 443, 2379, 2380, 6443, 9100, 10249, 10250.
 - Result per probe: `open` (connected), `closed` (refused/reset),
-  `filtered` (timeout or unreachable). Output: one line per address and a
+  `filtered` (timeout only), `error` (any other `OSError`, inconclusive). Output: one line per address and a
   JSON report with `--output`.
-- Exit 0 when all are `filtered`, 1 otherwise, 2 on input error.
+- Exit 0 when all are `filtered`; 1 when any port answered; 2 on input
+  error or when an `error` probe leaves the result inconclusive.
 
 ## Risks
 
