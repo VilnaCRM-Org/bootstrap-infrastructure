@@ -1238,6 +1238,8 @@ def test_reinstall_plan_is_computed_read_only_and_hash_compared() -> None:
     copy = run.index('cp "${out}/reinstall/done-reports.json"')
     assert 'wc -c < "${out}/reinstall/done-reports.json"' in run
     assert "-le 65536" in run
+    assert "printf '%s\\n' '{\"tooLarge\": true}' > \"${out}/done-reports.json\"" in run
+    assert copy < run.index("else\n", copy) < run.index('"tooLarge"')
     assert "${{" not in run[copy - 400 : copy]
     assert run.index("contabo_reinstall.py fetch") < copy
     assert run.index('if [ -n "${R2_ACCOUNT_ID}" ]; then') < copy

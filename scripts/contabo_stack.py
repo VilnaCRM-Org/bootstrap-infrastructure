@@ -947,13 +947,15 @@ NO_REPORTS: Any = object()
 REPORT_VALUE_LIMIT = 80
 REPORT_NODE_LIMIT = 10
 REPORT_INVALID = "invalid"
+# The workflow writes {"tooLarge": true} when the node reports exceed its bound.
+REPORT_TOO_LARGE_KEY = "tooLarge"
 # Same names as contabo_reinstall.REPORT_APPLICATIONS (a test pins them equal;
 # contabo_reinstall imports this module, so it cannot be imported here).
 REPORT_APPLICATIONS = ("root", "argocd")
 REPORTS_TITLE = (
     "First-boot reports (as reported by the node; the plan decides verification):"
 )
-_REPORT_VERSION = re.compile(r"v\d+\.\d+\.\d+\+k3s\d+")
+_REPORT_VERSION = re.compile(r"v[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\+k3s[0-9]{1,3}")
 _REPORT_CHECK = re.compile(r"[a-z0-9-]{1,40}")
 _REPORT_NODE = re.compile(r"[a-z0-9-]{1,40}")
 _REPORT_STATE = re.compile(r"[A-Za-z]{1,20}")
@@ -966,8 +968,10 @@ def _report_field(
     """Return a node-sourced string only if it matches its allowlist."""
     if not isinstance(value, str):
         return REPORT_INVALID
-    # Cap the raw value, redact the whole of it, then validate and escape.
-    text = redact_text(value[:REPORT_VALUE_LIMIT], hidden)
+    # An over-long value is invalid outright; never slice it before checking.
+    if len(value) > REPORT_VALUE_LIMIT:
+        return REPORT_INVALID
+    text = redact_text(value, hidden)
     if not pattern.fullmatch(text):
         return REPORT_INVALID
     return escape_markdown(text)
@@ -1044,6 +1048,8 @@ def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
         return ["First-boot reports: unreadable"]
     if not reports:
         return ["First-boot reports: none"]
+    if len(reports) == 1 and reports.get(REPORT_TOO_LARGE_KEY) is True:
+        return ["First-boot reports: too large (not shown)"]
     nodes = sorted(reports, key=str)
     lines = [REPORTS_TITLE]
     lines.extend(

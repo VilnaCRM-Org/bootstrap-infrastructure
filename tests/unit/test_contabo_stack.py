@@ -10,6 +10,7 @@ import ast
 import email.message
 import io
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -1995,3 +1996,59 @@ def test_main_summarize_reads_done_reports_and_survives_bad_json(
     binary.write_bytes(b"\xff\xfe")
     assert stack.main([*argv, "--done-reports", str(binary)], environ=FAKE_ENV) == 0
     assert "First-boot reports: unreadable" in output.read_text("utf-8")
+
+
+def test_summarize_report_over_limit_values_are_invalid_not_truncated() -> None:
+    """A long value with a valid prefix is never shown as valid."""
+    long_version = "v1.2.3+k3s" + "1" * 70 + "@everyone"
+    text = _reports_text({"n": {**OK_REPORT, "k3sVersion": long_version}})
+    assert "k3s invalid" in text
+    assert "@everyone" not in text
+    secret = "a" * 100
+    text = stack.summarize(
+        GOOD_PREVIEW,
+        [],
+        HEADER,
+        (secret,),
+        done_reports={"n": {**OK_REPORT, "failedCheck": secret}},
+    )
+    assert "failed check invalid," in text
+    assert "a" * 20 not in text
+
+
+def test_summarize_report_value_exactly_at_the_limit_is_validated() -> None:
+    """An 80-character value is still checked; 81 is invalid."""
+    at_limit = "a" * stack.REPORT_VALUE_LIMIT
+    pattern = re.compile(r"a+")
+    assert stack._report_field(at_limit, pattern, ()) == at_limit
+    assert stack._report_field(at_limit + "a", pattern, ()) == "invalid"
+
+
+def test_summarize_report_rejects_non_ascii_digits() -> None:
+    """Arabic-Indic digits are not accepted in a version."""
+    digit = chr(0x0661)
+    version = f"v{digit}.{digit}.{digit}+k3s{digit}"
+    assert "k3s invalid" in _reports_text({"n": {**OK_REPORT, "k3sVersion": version}})
+
+
+def test_summarize_report_version_secret_suffix_is_never_shown() -> None:
+    """A hidden value glued to a version is invalid and not echoed."""
+    secret = "9" * 100
+    report = {**OK_REPORT, "k3sVersion": "v1.1.1+k3s" + secret}
+    text = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, (secret,), done_reports={"n": report}
+    )
+    assert "9" * 20 not in text
+    assert "k3s invalid" in text
+    assert "k3s invalid" in _reports_text(
+        {"n": {**OK_REPORT, "k3sVersion": "v1.1.1+k3s1234"}}
+    )
+
+
+def test_summarize_reports_too_large_marker() -> None:
+    """Only the exact marker shape renders the too-large line."""
+    text = _reports_text({"tooLarge": True})
+    assert "First-boot reports: too large (not shown)" in text
+    assert stack.REPORTS_TITLE not in text
+    assert "too large" not in _reports_text({"tooLarge": 1})
+    assert "too large" not in _reports_text({"tooLarge": True, "n": None})

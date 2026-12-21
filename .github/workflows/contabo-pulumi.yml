@@ -270,9 +270,12 @@ jobs:
             fi
             # The done reports hold no secret; the preview comment shows them.
             # Copy only a bounded file; the summary renders just a few fields.
-            if [ -f "${out}/reinstall/done-reports.json" ] \
-              && [ "$(wc -c < "${out}/reinstall/done-reports.json")" -le 65536 ]; then
-              cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"
+            if [ -f "${out}/reinstall/done-reports.json" ]; then
+              if [ "$(wc -c < "${out}/reinstall/done-reports.json")" -le 65536 ]; then
+                cp "${out}/reinstall/done-reports.json" "${out}/done-reports.json"
+              else
+                printf '%s\n' '{"tooLarge": true}' > "${out}/done-reports.json"
+              fi
             fi
           fi
           if [ "${status}" -ne 0 ]; then
