@@ -595,29 +595,47 @@ reported by the nightly. The nightly also refreshes only managed objects, so a
 new, unmanaged DNS record, Access application or bypass policy in the zone or
 account is not reported either.
 
-The first nightly with the edge pass (run 50919380569) also showed three kinds
+The first nightly with the edge pass (run 50919380569) also showed four kinds
 of refresh noise, which the analyser now ignores, each by its narrowest path:
 
 - a Contabo firewall's `instancesStatuses` changing between two healthy
   lists, the per-node apply status Contabo reports after an attach (the
   provider stores `[]` until it first reads the firewall). A list is healthy
   when every entry has only `instanceId`, `status` and `errorMessage`, status
-  `active` and no error message, and its instance ids are exactly the
-  firewall's `instanceIds`. An empty list is healthy in the stored state, but
-  in the refreshed state only when no instance is attached. A failed, pending, partial or
-  foreign status, or an unknown entry shape, is still drift (names only, never
-  the message). `instanceIds` and `rules` are always compared; the provider's
-  read (`terraform-provider-contabo` v0.1.44, `AddFirewallToData`) sets both
-  from the live firewall, so a detach or a live rule change stays drift;
+  `ok` (the API enum: `ok`, `processing`, `deleting`, `error_processing`,
+  `error_deleting`) and no error message, and its instance ids are exactly
+  the firewall's `instanceIds`. An empty list is healthy in the stored state,
+  but in the refreshed state only when no instance is attached. A failed,
+  processing, partial or foreign status, or an unknown entry shape, is still
+  drift (names only, never the message). `instanceIds` is always compared;
+  the provider's read (`terraform-provider-contabo` v0.1.44,
+  `AddFirewallToData`) sets it and `rules` from the live firewall, so a
+  detach stays drift;
+- Contabo's own default inbound rule after the reviewed rules. Contabo reads
+  back a trailing rule "Block all traffic" (action `drop`, protocol any, port
+  any, source any; its panel states that all inbound traffic is blocked by
+  default), so the live prod `rules` were the reviewed UDP 51820 rule plus
+  that rule (confirmed read-only in the panel on 2026-12-22). The refreshed
+  `rules` are compared without exactly one such trailing rule, and the
+  `update` of `rules` the provider then plans is ignored when the live rules
+  are the program's plus exactly that rule. Port and source lists are sets
+  in the provider schema, so they compare sorted, and an empty source list
+  equals an absent one. Any other extra, missing, reordered or changed rule,
+  a second default rule, a default rule that is not trailing, or a vanished
+  default rule in the stored state is still drift;
 - the entries (`obj.ps.<name>` and `obj.renamed.<name>`) in
   `__pulumi_raw_state_delta`, the raw Terraform shape bookkeeping of the
   bridged providers, of the tunnel's volatile properties and of firewall
-  statuses that are healthy on both sides. Any other entry of the delta is
-  still compared;
+  statuses and rules whose normalised values are equal. Any other entry of
+  the delta is still compared;
 - a letter-case-only difference of an R2 bucket's `location`: the program
   sets the lower-case hint `weur`, the Cloudflare API reports locations in
   upper case, and the provider plans no change for it. Another location is
   still drift.
+
+A default-rule `update` still makes `pulumi preview --expect-no-changes` exit
+non-zero; the analyser counts that exit as explained, so the report is clean
+rather than failed. Any other non-zero exit without a change is still failed.
 
 A `/pulumi <env> up` previews without `--refresh`, so it plans against the
 state, not the live object: it does not undo a live change the nightly found

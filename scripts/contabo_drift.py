@@ -56,6 +56,7 @@ KIND_PENDING = "pending"
 OP_SAME = "same"
 OP_REFRESH = "refresh"
 OP_CREATE = "create"
+OP_UPDATE = "update"
 # Every step operation Pulumi documents; an operation outside this set is
 # treated as drift (fail closed) rather than as a code-only difference.
 KNOWN_OPS = frozenset(
@@ -63,7 +64,7 @@ KNOWN_OPS = frozenset(
         OP_SAME,
         OP_REFRESH,
         OP_CREATE,
-        "update",
+        OP_UPDATE,
         "delete",
         "replace",
         "create-replacement",
@@ -116,19 +117,38 @@ VOLATILE_PROPERTIES: dict[str, frozenset[str]] = {
     ),
 }
 # A Contabo firewall's ``instancesStatuses`` output is the per-node apply
-# status Contabo reports once the firewall is attached; the provider stores
-# ``[]`` until its first read. A status list counts as healthy when every entry
-# has exactly the known keys, status ``active`` and no error message, and its
-# instance ids are exactly the firewall's ``instanceIds``. An empty list is
-# healthy in the stored (pre-refresh) state, but in the refreshed state only
-# when no instance is attached. Two healthy lists compare equal; any failed, pending,
-# partial, foreign or unknown-shaped list is compared as it is, so a change to
-# it is drift. ``instanceIds`` and ``rules`` are always compared (the provider
-# reads both back from the live firewall).
+# status Contabo reports once the firewall is attached (API enum ``ok``,
+# ``processing``, ``deleting``, ``error_processing``, ``error_deleting``); the
+# provider stores ``[]`` until its first read. A status list counts as healthy
+# when every entry has exactly the known keys, status ``ok`` and no error
+# message, and its instance ids are exactly the firewall's ``instanceIds``. An
+# empty list is healthy in the stored (pre-refresh) state, but in the
+# refreshed state only when no instance is attached. Two healthy lists compare
+# equal; any other list is compared as it is, so a change to it is drift.
 FIREWALL_TYPE = "contabo:index/firewall:Firewall"
 FIREWALL_STATUSES = "instancesStatuses"
 FIREWALL_STATUS_KEYS = frozenset({"instanceId", "status", "errorMessage"})
-FIREWALL_STATUS_HEALTHY = "active"
+FIREWALL_STATUS_HEALTHY = "ok"
+# Contabo reads back its own default inbound rule ("Block all traffic": drop,
+# any protocol, any port, any source) after the rules a firewall was given;
+# its panel states that all inbound traffic is blocked by default. A live
+# ``rules`` list is compared without exactly one such trailing rule, so the
+# reviewed rules plus that rule equal the reviewed rules. Any other extra,
+# missing, reordered or changed rule is still drift. The port and source
+# lists are sets in the provider schema, so they compare sorted, and an empty
+# source list equals an absent one.
+FIREWALL_RULES = "rules"
+FIREWALL_INBOUNDS = "inbounds"
+FIREWALL_SET_KEYS = ("destPorts",)
+FIREWALL_CIDR_KEYS = ("ipv4s", "ipv6s")
+FIREWALL_DEFAULT_RULE: dict[str, Any] = {
+    "action": "drop",
+    "protocol": "",
+    "destPorts": [],
+    "srcCidrs": [{}],
+    "status": "active",
+}
+FIREWALL_DEFAULT_RULE_NAME = "Block all traffic"
 _HEALTHY = object()
 # The bridged Terraform providers keep ``__pulumi_raw_state_delta``, the shape
 # of each output as raw Terraform state (array lengths, renamed keys). It is
@@ -248,6 +268,73 @@ def _statuses_cover(statuses: list[Any], ids: object) -> bool:
     return reported == sorted(str(i) for i in ids)
 
 
+def _sorted_set(value: object) -> object:
+    """Return a list of strings sorted (a provider set); any other value as is."""
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return sorted(value)
+    return value
+
+
+def _canonical_cidr(cidr: object) -> object:
+    """Return a source entry with sorted address sets and no empty set."""
+    if not isinstance(cidr, Mapping):
+        return cidr
+    entry = cast("Mapping[str, Any]", cidr)
+    return {
+        key: _sorted_set(value) if key in FIREWALL_CIDR_KEYS else value
+        for key, value in entry.items()
+        if not (key in FIREWALL_CIDR_KEYS and value == [])
+    }
+
+
+def _canonical_rule(rule: object) -> object:
+    """Return an inbound rule with its port and source sets in sorted order."""
+    if not isinstance(rule, Mapping):
+        return rule
+    canonical = {
+        key: _sorted_set(value) if key in FIREWALL_SET_KEYS else value
+        for key, value in cast("Mapping[str, Any]", rule).items()
+    }
+    sources = canonical.get("srcCidrs")
+    if isinstance(sources, list):
+        canonical["srcCidrs"] = [_canonical_cidr(cidr) for cidr in sources]
+    return canonical
+
+
+def _is_default_rule(rule: object) -> bool:
+    """Return True for Contabo's own default rule in its canonical form."""
+    if not isinstance(rule, Mapping):
+        return False
+    fields = dict(cast("Mapping[str, Any]", rule))
+    if fields.pop("displayName", FIREWALL_DEFAULT_RULE_NAME) != (
+        FIREWALL_DEFAULT_RULE_NAME
+    ):
+        return False
+    return fields == FIREWALL_DEFAULT_RULE
+
+
+def _firewall_rules(value: object, live: bool) -> object:
+    """Return firewall rules in canonical form; an unknown shape as is.
+
+    ``live`` is True for rules read from the live firewall: exactly one
+    trailing Contabo default rule is then left out.
+    """
+    if not isinstance(value, list):
+        return value
+    groups = []
+    for group in value:
+        inbounds = group.get(FIREWALL_INBOUNDS) if isinstance(group, Mapping) else None
+        if not isinstance(inbounds, list):
+            return value
+        rules = [_canonical_rule(rule) for rule in inbounds]
+        groups.append({**group, FIREWALL_INBOUNDS: rules})
+    if live and len(groups) == 1:
+        rules = groups[0][FIREWALL_INBOUNDS]
+        if rules and _is_default_rule(rules[-1]):
+            groups[0] = {**groups[0], FIREWALL_INBOUNDS: rules[:-1]}
+    return groups
+
+
 def _comparable(
     key: str,
     value: object,
@@ -258,6 +345,8 @@ def _comparable(
     """Return the value of one property as the drift comparison sees it."""
     if type_token == FIREWALL_TYPE and key == FIREWALL_STATUSES:
         return _firewall_statuses(value, section, stored)
+    if type_token == FIREWALL_TYPE and key == FIREWALL_RULES:
+        return _firewall_rules(value, live=not stored)
     if (
         isinstance(type_token, str)
         and key in CASE_INSENSITIVE_PROPERTIES.get(type_token, frozenset())
@@ -298,15 +387,18 @@ def _quiet_names(
 ) -> frozenset[str]:
     """Return the names whose raw-delta entries are left out of a comparison.
 
-    Always those of a volatile property, and the firewall status entries only
-    while both status lists are healthy.
+    Always those of a volatile property, and the firewall status and rules
+    entries only while their normalised values are equal.
     """
     quiet: set[str] = set()
     if isinstance(type_token, str):
         quiet |= VOLATILE_PROPERTIES.get(type_token, frozenset())
-    healthy = (was.get(FIREWALL_STATUSES), now.get(FIREWALL_STATUSES))
-    if type_token == FIREWALL_TYPE and healthy == (_HEALTHY, _HEALTHY):
-        quiet.add(FIREWALL_STATUSES)
+    if type_token == FIREWALL_TYPE:
+        quiet |= {
+            name
+            for name in (FIREWALL_STATUSES, FIREWALL_RULES)
+            if name in was and was[name] == now.get(name, _ABSENT)
+        }
     return frozenset(quiet)
 
 
@@ -385,6 +477,8 @@ def step_change(
         kind = KIND_DRIFT
     else:
         properties = sorted(guard.changed_properties(step))
+        if default_rule_update(step):
+            return None
     return {
         "urn": guard.step_urn(step),
         "type": str(guard.step_state(step).get("type") or UNKNOWN_TYPE),
@@ -392,6 +486,28 @@ def step_change(
         "kind": kind,
         "properties": properties,
     }
+
+
+def default_rule_update(step: Mapping[str, Any]) -> bool:
+    """Return True for a firewall update planned only for the default rule.
+
+    After a refresh the provider plans to replace the live ``rules`` (the
+    oldState outputs, read from Contabo) with the program's (the newState
+    inputs). When the update changes nothing but ``rules`` and the live rules
+    are the program's plus exactly one trailing Contabo default rule, the
+    update would rewrite an equivalent rule set: it is refresh noise.
+    """
+    if _step_op(step) != OP_UPDATE or guard.changed_properties(step) != {
+        FIREWALL_RULES
+    }:
+        return False
+    if guard.step_state(step).get("type") != FIREWALL_TYPE:
+        return False
+    live = _section(step.get("oldState"), "outputs").get(FIREWALL_RULES)
+    desired = _section(step.get("newState"), "inputs").get(FIREWALL_RULES)
+    if not isinstance(live, list) or not isinstance(desired, list):
+        return False
+    return _firewall_rules(live, live=True) == _firewall_rules(desired, live=False)
 
 
 def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -449,14 +565,19 @@ def _part_findings(
     """Return the changes, error diagnostics and failed flag of one preview."""
     try:
         changes = [] if document is None else collect_changes(document)
+        explained = document is not None and any(
+            default_rule_update(step) for step in guard.preview_steps(document)
+        )
         readable = document is not None
     except ValueError:
-        changes, readable = [], False
+        changes, explained, readable = [], False, False
     errors = _diagnostics(document)
     # Failed whenever the check is incomplete: an unreadable preview, any
-    # error diagnostic, or a bad exit that no change explains. The changes
-    # found stay in the report.
-    failed = not readable or bool(errors) or (not changes and pulumi_status != 0)
+    # error diagnostic, or a bad exit that no change explains. A default-rule
+    # update explains the exit of ``--expect-no-changes``. The changes found
+    # stay in the report.
+    unexplained = not changes and not explained and pulumi_status != 0
+    failed = not readable or bool(errors) or unexplained
     return changes, errors, failed
 
 
