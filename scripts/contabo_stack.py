@@ -181,23 +181,35 @@ def _scrub(value: str, hidden: tuple[str, ...]) -> str:
     return REDACTED if any(item in value for item in hidden) else value
 
 
-def _redact(value: object, hidden: tuple[str, ...]) -> object:
+def _redact(value: object, hidden: tuple[str, ...], keep: bool = False) -> object:
     """Recursively drop sensitive keys and scrub secret-bearing strings.
 
     A known credential value is scrubbed wherever it appears, including as a
-    mapping key (not only as a value), at every nesting level.
+    mapping key (not only as a value), at every nesting level. With ``keep`` a
+    sensitive key stays with the fixed marker as its value (a null value is
+    dropped), so a guard still sees that the key was set; the value never
+    survives.
     """
     if isinstance(value, Mapping):
         return {
-            _scrub(str(key), hidden): _redact(item, hidden)
+            _scrub(str(key), hidden): _redact_item(key, item, hidden, keep)
             for key, item in value.items()
-            if not _is_sensitive(str(key))
+            if keep and item is not None or not _is_sensitive(str(key))
         }
     if isinstance(value, (list, tuple)):
-        return [_redact(item, hidden) for item in value]
+        return [_redact(item, hidden, keep) for item in value]
     if isinstance(value, str):
         return _scrub(value, hidden)
     return value
+
+
+def _redact_item(
+    key: object, item: object, hidden: tuple[str, ...], keep: bool
+) -> object:
+    """Return the redacted value of one mapping entry."""
+    if keep and _is_sensitive(str(key)):
+        return REDACTED
+    return _redact(item, hidden, keep)
 
 
 def redact(value: object, secret_values: Iterable[str] = ()) -> object:
@@ -223,7 +235,7 @@ def _redact_step(step: object, hidden: tuple[str, ...]) -> object:
                 for path, diff in value.items()
             }
         elif not _is_sensitive(name):
-            redacted[_scrub(name, hidden)] = _redact(value, hidden)
+            redacted[_scrub(name, hidden)] = _redact(value, hidden, keep=True)
     return redacted
 
 
@@ -231,10 +243,12 @@ def redact_preview(document: object, secret_values: Iterable[str] = ()) -> objec
     """Return the trusted redacted copy of ``pulumi preview --json`` output.
 
     Sensitive keys (``userData``, ``sshKeys``, ``rootPassword`` and any key
-    matching secret/token/password) are dropped from every resource state;
-    strings holding a known credential value are scrubbed. Only the
-    ``detailedDiff`` property-path names are kept, because the guards and the
-    digest need them and they carry no value.
+    matching secret/token/password) keep their name inside every resource
+    state but their value becomes ``[redacted]`` (D2: the Zero Trust guard must
+    still see that a program set ``tunnelSecret``); strings holding a known
+    credential value are scrubbed. Only the ``detailedDiff`` property-path
+    names are kept, because the guards and the digest need them and they carry
+    no value.
     """
     steps = guard.preview_steps(document)
     mapping = cast("Mapping[str, Any]", document)

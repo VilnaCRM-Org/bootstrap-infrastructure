@@ -1638,6 +1638,7 @@ RAW_PREVIEW = {
                     "sshKeys": [1],
                     "rootPassword": 5,
                     "apiToken": "t",
+                    "clientId": None,
                 },
                 "outputs": {"rootPassword": 5, "status": "running"},
             },
@@ -1648,7 +1649,7 @@ RAW_PREVIEW = {
 
 
 def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
-    """Fix 2: no secret-bearing key survives; guards and digest are unchanged."""
+    """Fix 2 / D2: no secret value survives, a set sensitive key keeps its name."""
     redacted = cast("Any", stack.redact_preview(RAW_PREVIEW, ["fake-r2-secret", ""]))
     text = json.dumps(redacted)
     assert "secretsProvider" not in text
@@ -1656,9 +1657,16 @@ def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
     assert "fake-r2-secret" not in text
     assert "[redacted]" in text
     step = redacted["steps"][0]
-    assert step["newState"]["inputs"] == {"displayName": "vmi-two"}
-    assert step["newState"]["outputs"] == {"status": "running"}
-    assert step["oldState"]["inputs"] == {}
+    marker = stack.REDACTED
+    assert step["newState"]["inputs"] == {
+        "displayName": "vmi-two",
+        "userData": marker,
+        "sshKeys": marker,
+        "rootPassword": marker,
+        "apiToken": marker,
+    }
+    assert step["newState"]["outputs"] == {"rootPassword": marker, "status": "running"}
+    assert step["oldState"]["inputs"] == {"userData": marker}
     # Only the diff's property-path names survive; they carry no value.
     assert set(step["detailedDiff"]) == {"userData", "sshKeys[0]"}
     assert stack.preview_digest(redacted) == stack.preview_digest(RAW_PREVIEW)

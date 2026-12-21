@@ -363,6 +363,140 @@ def _to_camel(name: str) -> str:
     return head + "".join(part.capitalize() for part in rest)
 
 
+def _guard(monkeypatch: pytest.MonkeyPatch) -> Any:
+    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
+    monkeypatch.syspath_prepend(scripts)
+    import contabo_preapply_guard as guard  # noqa: PLC0415
+
+    return guard
+
+
+def _tokens(guard: Any) -> dict[str, str]:
+    return {
+        "ZeroTrustTunnelCloudflared": guard.ZT_TUNNEL_TYPE,
+        "ZeroTrustTunnelCloudflaredConfig": guard.ZT_TUNNEL_CONFIG_TYPE,
+        "ZeroTrustAccessPolicy": guard.ZT_ACCESS_POLICY_TYPE,
+        "ZeroTrustAccessApplication": guard.ZT_ACCESS_APPLICATION_TYPE,
+        "DnsRecord": guard.DNS_RECORD_TYPE,
+    }
+
+
+REAL_SETTINGS = {
+    "zoneId": "0123456789abcdef0123456789abcdef",
+    "accessIdentityProviderId": "89d9db50-1112-484b-8986-dc05106a906f",
+    "accessGithubTeam": "infra-admins",
+}
+
+
+def _guard_config(
+    guard: Any, layout: str, settings: Any, nodes: list[dict[str, Any]] | None = None
+) -> Any:
+    config: dict[str, Any] = {
+        "contabo-clusters:region": "EU",
+        "contabo-clusters:productId": "V167",
+        "contabo-clusters:nodes": nodes or [{"name": "n-1"}, {"name": "n-2"}],
+        "contabo-clusters:cloudflareAccountId": ACCOUNT,
+    }
+    if settings is not None:
+        config["contabo-clusters:zeroTrust"] = settings
+    return guard.parse_stack_config(json.dumps({"config": config}), layout)
+
+
+# Reference slots of the program: (input path, dependency property).
+def _slot_value(kind: str, inputs: dict[str, Any]) -> tuple[Any, str, str] | None:
+    """Return (value, property, suffix to strip) of a kind's reference slot."""
+    if kind == "ZeroTrustTunnelCloudflaredConfig":
+        return inputs["tunnelId"], "tunnelId", ""
+    if kind == "ZeroTrustAccessApplication":
+        return inputs["policies"][0]["id"], "policies", ""
+    if kind == "DnsRecord":
+        return inputs["content"], "content", ".cfargotunnel.com"
+    return None
+
+
+def _set_slot(kind: str, inputs: dict[str, Any], value: Any) -> None:
+    if kind == "ZeroTrustTunnelCloudflaredConfig":
+        inputs["tunnelId"] = value
+    elif kind == "ZeroTrustAccessApplication":
+        inputs["policies"][0]["id"] = value
+    elif kind == "DnsRecord":
+        inputs["content"] = value
+
+
+def _declared(rec: Recorder, guard: Any) -> dict[tuple[str, str], dict[str, Any]]:
+    """Return the program's declared resources keyed like the guard's set."""
+    return {
+        (token, name): _camel_inputs(kwargs)
+        for kind, token in _tokens(guard).items()
+        for name, kwargs in rec.of(kind).items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("settings", "nodes"),
+    [
+        (_settings(**REAL_SETTINGS), None),
+        (_settings(**REAL_SETTINGS), [{"name": "n-1", "importId": "1"}]),
+        (
+            _settings(**REAL_SETTINGS),
+            [
+                {"name": "n-1", "importId": "1"},
+                {"name": "p", "importId": "REPLACE_WITH_X"},
+            ],
+        ),
+        (_settings(**{**REAL_SETTINGS, "zoneId": "REPLACE_WITH_ZONE_ID"}), None),
+        (
+            _settings(
+                **{**REAL_SETTINGS, "accessIdentityProviderId": "REPLACE_WITH_I"}
+            ),
+            None,
+        ),
+        (_settings(enabled=False, **REAL_SETTINGS), None),
+        (None, None),
+    ],
+)
+@pytest.mark.parametrize(
+    ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
+)
+def test_guard_expected_set_equals_the_programs_declared_resources(
+    monkeypatch: pytest.MonkeyPatch,
+    ci_stack: str,
+    layout: str,
+    settings: Any,
+    nodes: Any,
+) -> None:
+    """Parity: the guard's independent builder and the program agree exactly."""
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, nodes, stack=ci_stack)
+    expected = guard.zero_trust_expected(_guard_config(guard, layout, settings, nodes))
+    declared = {}
+    for kind, token in _tokens(guard).items():
+        for name, kwargs in rec.of(kind).items():
+            inputs = _camel_inputs(kwargs)
+            if _slot_value(kind, inputs) is not None:
+                _set_slot(kind, inputs, guard.ZT_SLOT)
+            declared[(token, name)] = inputs
+    assert declared == {key: value.inputs for key, value in expected.items()}
+
+
+def _depend(
+    rec: Recorder, guard: Any, kind: str, kwargs: dict[str, Any], urn_of: Any
+) -> dict[str, Any]:
+    """Return the dependency info the real program yields for one resource."""
+    tokens = _tokens(guard)
+    by_name = {n: t for k, t in tokens.items() for n in rec.of(k)}
+    names = [getattr(item, "name") for item in kwargs["opts"].get("depends_on", [])]
+    slot = _slot_value(kind, _camel_inputs(kwargs))
+    info: dict[str, Any] = {}
+    if slot is not None:
+        value, prop, suffix = slot
+        target = value.removesuffix(suffix).removesuffix("-id")
+        info["propertyDependencies"] = {prop: [urn_of(by_name[target], target)]}
+        names.append(target)
+    info["dependencies"] = [urn_of(by_name[n], n) for n in dict.fromkeys(names)]
+    return info
+
+
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize(
     ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
@@ -370,40 +504,17 @@ def _to_camel(name: str) -> str:
 def test_declared_resources_pass_the_zero_trust_content_check(
     monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str, existing: bool
 ) -> None:
-    """The program inputs satisfy ``check_zero_trust`` with committed values."""
-    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
-    monkeypatch.syspath_prepend(scripts)
-    import contabo_preapply_guard as guard  # noqa: PLC0415
-
-    settings = _settings(
-        zoneId="0123456789abcdef0123456789abcdef",
-        accessIdentityProviderId="89d9db50-1112-484b-8986-dc05106a906f",
-        accessGithubTeam="infra-admins",
-    )
+    """The program's inputs and dependencies satisfy ``check_zero_trust``."""
+    guard = _guard(monkeypatch)
+    settings = _settings(**REAL_SETTINGS)
     rec = _run(monkeypatch, settings, stack=ci_stack)
-    stack_config = guard.parse_stack_config(
-        json.dumps(
-            {
-                "config": {
-                    "contabo-clusters:region": "EU",
-                    "contabo-clusters:productId": "V167",
-                    "contabo-clusters:nodes": [{"name": "n-1"}, {"name": "n-2"}],
-                    "contabo-clusters:cloudflareAccountId": ACCOUNT,
-                    "contabo-clusters:zeroTrust": settings,
-                }
-            }
-        ),
-        layout,
-    )
-    tokens = {
-        "ZeroTrustTunnelCloudflared": guard.ZT_TUNNEL_TYPE,
-        "ZeroTrustTunnelCloudflaredConfig": guard.ZT_TUNNEL_CONFIG_TYPE,
-        "ZeroTrustAccessPolicy": guard.ZT_ACCESS_POLICY_TYPE,
-        "ZeroTrustAccessApplication": guard.ZT_ACCESS_APPLICATION_TYPE,
-        "DnsRecord": guard.DNS_RECORD_TYPE,
-    }
+    config = _guard_config(guard, layout, settings)
+
+    def urn_of(token: str, name: str) -> str:
+        return f"urn:pulumi:{ci_stack}::contabo-clusters::{token}::{name}"
+
     steps = []
-    for kind, token in tokens.items():
+    for kind, token in _tokens(guard).items():
         for name, kwargs in rec.of(kind).items():
             inputs = _camel_inputs(kwargs)
             state: dict[str, Any] = {"type": token, "inputs": inputs}
@@ -416,26 +527,10 @@ def test_declared_resources_pass_the_zero_trust_content_check(
                     op = "same"
                     state["id"] = f"{name}-id"
             else:
-                _unknown_references(guard, kind, inputs)
-            steps.append(
-                {
-                    "op": op,
-                    "urn": f"urn:pulumi:{ci_stack}::contabo-clusters::{token}::{name}",
-                    "newState": state,
-                }
-            )
+                if _slot_value(kind, inputs) is not None:
+                    _set_slot(kind, inputs, guard.UNKNOWN_PLACEHOLDER)
+                state.update(_depend(rec, guard, kind, kwargs, urn_of))
+            steps.append({"op": op, "urn": urn_of(token, name), "newState": state})
     assert len(steps) == 3 + 3 + 1 + 2 + 2
-    result = guard.check_zero_trust({"steps": steps}, stack_config)
+    result = guard.check_zero_trust({"steps": steps}, config)
     assert result.ok, result.findings
-
-
-def _unknown_references(guard: Any, kind: str, inputs: dict[str, Any]) -> None:
-    """Make the ids the preview cannot know yet print as the unknown placeholder."""
-    unknown = guard.UNKNOWN_PLACEHOLDER
-    if kind == "DnsRecord":
-        inputs["content"] = unknown
-    if kind == "ZeroTrustTunnelCloudflaredConfig":
-        inputs["tunnelId"] = unknown
-    if kind == "ZeroTrustAccessApplication":
-        for policy in inputs["policies"]:
-            policy["id"] = unknown

@@ -849,6 +849,7 @@ class StackConfig:
     account_id: str | None = None
     access_github_team: str | None = None
     access_idp_id: str | None = None
+    zero_trust_enabled: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1082,7 +1083,14 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         account_id=_optional_string(config.get(ACCOUNT_ID_KEY)),
         access_github_team=_zone_value(config, "accessGithubTeam"),
         access_idp_id=_zone_value(config, "accessIdentityProviderId"),
+        zero_trust_enabled=_zero_trust_enabled(config),
     )
+
+
+def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
+    """Return True only for ``zeroTrust.enabled: true`` (the program's gate)."""
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    return isinstance(zero_trust, Mapping) and zero_trust.get("enabled") is True
 
 
 def _optional_string(value: object) -> str | None:
@@ -1600,53 +1608,171 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
 
 
 # ------------------------------------------------- Zero Trust content (issue 751)
+#
+# Exact-match model. From the committed stack config alone (account id, the
+# ``zeroTrust`` object, the declared nodes and the stack-file name) the guard
+# builds the complete set of Zero Trust resources the program may declare and
+# the full canonical input mapping of each. It is an independent copy of the
+# rules of ``pulumi/clusters/_zero_trust.py``: the guard must not import or
+# trust the program it checks, and a parity unit test keeps the two in sync.
 
+ZT_PROJECT = "contabo-clusters"
 ZT_GITHUB_ORGANIZATION = "VilnaCRM-Org"
 ZT_API_SERVICE = "tcp://127.0.0.1:6443"
 ZT_CATCH_ALL = {"service": "http_status:404"}
-# Committed config values each Zero Trust type needs before it can be checked,
-# besides the account id every type needs. A tunnel needs nothing more: the
-# program declares tunnels while the zone or identity provider is a placeholder.
-ZT_REQUIRED = {
-    ZT_TUNNEL_TYPE: (),
-    ZT_TUNNEL_CONFIG_TYPE: ("zone_name",),
-    ZT_ACCESS_POLICY_TYPE: ("access_github_team", "access_idp_id"),
-    ZT_ACCESS_APPLICATION_TYPE: ("zone_name", "access_idp_id"),
-    DNS_RECORD_TYPE: ("zone_id", "zone_name"),
+# Stack-file name -> the stack names its previews may carry in a URN (the CI
+# aliases ``prod`` and ``test`` map to the files ``main`` and ``rehearsal``).
+ZT_STACK_SEGMENTS = {
+    "main": frozenset({"main", "prod"}),
+    "rehearsal": frozenset({"rehearsal", "test"}),
 }
-ZT_TUNNEL_KEYS = frozenset({"accountId", "name", "configSrc"})
-ZT_CONFIG_KEYS = frozenset({"accountId", "tunnelId", "config"})
-ZT_POLICY_KEYS = frozenset({"accountId", "name", "decision", "includes"})
-ZT_POLICY_REF_KEYS = frozenset({"id", "precedence"})
-ZT_APP_PINNED = {
-    "autoRedirectToIdentity": True,
-    "appLauncherVisible": False,
-    "sessionDuration": "8h",
-}
-ZT_APP_KEYS = frozenset(
-    {
-        "accountId",
-        "name",
-        "domain",
-        "type",
-        "allowedIdps",
-        "policies",
-        *ZT_APP_PINNED,
-    }
+ZT_STEP_OPS = frozenset({"create", "update", "import", "same"})
+ZT_ID_OPS = frozenset({"same", "update", "import"})
+# Bridge metadata of a step's inputs, dropped at the top level only.
+ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
+ZT_SLOT = "<reference slot>"
+ZT_NOT_DECLARED = (
+    "is not a Zero Trust resource declared by the committed config of stack "
+    "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
+    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, accessGithubTeam "
+    "and the declared nodes)"
 )
-ZT_DNS_KEYS = frozenset({"zoneId", "name", "type", "ttl", "proxied", "content"})
-ZT_CONFIG_LABELS = {
-    "account_id": "contabo-clusters:cloudflareAccountId",
-    "zone_id": "zeroTrust.zoneId",
-    "zone_name": "zeroTrust.zoneName",
-    "access_github_team": "zeroTrust.accessGithubTeam",
-    "access_idp_id": "zeroTrust.accessIdentityProviderId",
-}
 
 
 def _is_committed(value: object) -> bool:
     """Return True for a non-empty string that is not a placeholder."""
     return isinstance(value, str) and bool(value) and not is_placeholder(value)
+
+
+@dataclass(frozen=True)
+class _Ref:
+    """The one reference slot of a resource: an id of another resource."""
+
+    prop: str
+    target: tuple[str, str]
+    template: str = "{}"
+
+
+@dataclass(frozen=True)
+class _Expected:
+    """The canonical inputs of one expected resource."""
+
+    inputs: dict[str, Any]
+    ref: _Ref | None = None
+
+
+def _zt_tunnel_expected(
+    config: StackConfig, key: str, name: str, ingresses: Any
+) -> Any:
+    """Return the expected tunnel and tunnel config entries of one tunnel."""
+    account = config.account_id
+    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{key}")
+    return {
+        tunnel: _Expected(
+            {"accountId": account, "name": name, "configSrc": "cloudflare"}
+        ),
+        (ZT_TUNNEL_CONFIG_TYPE, f"zt-config-{key}"): _Expected(
+            {
+                "accountId": account,
+                "tunnelId": ZT_SLOT,
+                "config": {"ingresses": ingresses},
+            },
+            _Ref("tunnelId", tunnel),
+        ),
+    }
+
+
+def _zt_access_expected(config: StackConfig, node: str) -> dict[Any, _Expected]:
+    """Return the expected Access application and DNS record of one node."""
+    host = f"kube-{node}.{config.zone_name}"
+    policy = (ZT_ACCESS_POLICY_TYPE, "zt-policy-admins")
+    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-host-{node}")
+    application = {
+        "accountId": config.account_id,
+        "name": host,
+        "domain": host,
+        "type": "self_hosted",
+        "allowedIdps": [config.access_idp_id],
+        "autoRedirectToIdentity": True,
+        "appLauncherVisible": False,
+        "sessionDuration": "8h",
+        "policies": [{"id": ZT_SLOT, "precedence": 1}],
+    }
+    record = {
+        "zoneId": config.zone_id,
+        "name": host,
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": ZT_SLOT,
+    }
+    return {
+        (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{node}"): _Expected(
+            application, _Ref("policies", policy)
+        ),
+        (DNS_RECORD_TYPE, f"zt-dns-{node}"): _Expected(
+            record, _Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX)
+        ),
+    }
+
+
+def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the expected reusable allow policy of the stack."""
+    organization = {
+        "name": ZT_GITHUB_ORGANIZATION,
+        "team": config.access_github_team,
+        "identityProviderId": config.access_idp_id,
+    }
+    inputs = {
+        "accountId": config.account_id,
+        "name": f"{config.stack}-admins",
+        "decision": "allow",
+        "includes": [{"githubOrganization": organization}],
+    }
+    return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
+
+
+def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return every Zero Trust resource the committed config lets a stack declare.
+
+    Disabled, or without a committed account id and zone name: nothing. While
+    the zone, identity provider or GitHub team is still a placeholder: the
+    tunnels and their configs only. Otherwise also the policy and, per node, an
+    Access application and a DNS record. Nodes with a placeholder import are
+    not declared.
+    """
+    if not (
+        config.zero_trust_enabled
+        and _is_committed(config.account_id)
+        and _is_committed(config.zone_name)
+    ):
+        return {}
+    stack = config.stack
+    nodes = [node.name for node in config.nodes if not node.import_unset]
+    expected = _zt_tunnel_expected(
+        config, f"{stack}-ingress", f"{stack}-ingress", [dict(ZT_CATCH_ALL)]
+    )
+    for node in nodes:
+        rule = {
+            "hostname": f"kube-{node}.{config.zone_name}",
+            "service": ZT_API_SERVICE,
+        }
+        expected.update(
+            _zt_tunnel_expected(
+                config,
+                f"host-{node}",
+                f"{stack}-host-{node}",
+                [rule, dict(ZT_CATCH_ALL)],
+            )
+        )
+    if all(
+        _is_committed(item)
+        for item in (config.zone_id, config.access_idp_id, config.access_github_team)
+    ):
+        expected.update(_zt_policy_expected(config))
+        for node in nodes:
+            expected.update(_zt_access_expected(config, node))
+    return expected
 
 
 def _normalized(value: object) -> Any:
@@ -1655,49 +1781,98 @@ def _normalized(value: object) -> Any:
     Pulumi prints preview inputs in camelCase at every level, but this guard
     cannot prove from a live run that nested keys of the provider's object
     inputs (``githubOrganization.identityProviderId``) are never snake_case, so
-    both spellings compare equal rather than guess. Keys starting with ``__``
-    (the Python SDK's ``__defaults`` bookkeeping, not a provider input) are
-    dropped.
+    both spellings compare equal rather than guess. ``_key_collisions`` refuses
+    two raw keys that normalise to the same name.
     """
     if isinstance(value, Mapping):
         return {
             _camel(str(key)): _normalized(item)
             for key, item in value.items()
-            if item is not None and not str(key).startswith("__")
+            if item is not None
         }
     if isinstance(value, list):
         return [_normalized(item) for item in value]
     return value
 
 
-def _expect(urn: str, label: str, actual: object, expected: object) -> list[str]:
-    """Return one finding unless the actual value equals the expected one."""
-    if actual == expected:
+def _key_collisions(value: object) -> list[str]:
+    """Return the normalised names that two raw keys of one mapping share."""
+    if isinstance(value, list):
+        return [name for item in value for name in _key_collisions(item)]
+    if not isinstance(value, Mapping):
         return []
-    return [f"{urn} {label} is {actual!r}; it must be {expected!r}"]
+    names = [_camel(str(key)) for key in value]
+    found = sorted({name for name in names if names.count(name) > 1})
+    for item in value.values():
+        found.extend(_key_collisions(item))
+    return found
 
 
-def _only_keys(
-    urn: str, label: str, value: object, allowed: frozenset[str]
+def _zt_inputs(state: Mapping[str, Any]) -> Any:
+    """Return the raw inputs without the top-level bridge metadata keys."""
+    inputs = state.get("inputs")
+    if not isinstance(inputs, Mapping):
+        return {}
+    return {key: item for key, item in inputs.items() if key not in ZT_METADATA_KEYS}
+
+
+def _zt_mismatch(path: str, actual: object, expected: object) -> str:
+    """Return the finding text of one differing value."""
+    return f"{path} is {actual!r}; it must be {expected!r}"
+
+
+def _zt_diff_mapping(
+    path: str, actual: object, expected: dict[str, Any], slots: list[Any]
 ) -> list[str]:
-    """Refuse any key of a mapping outside the keys the program sets."""
-    extra = sorted(set(value) - allowed) if isinstance(value, Mapping) else []
-    if not extra:
+    """Compare two mappings key by key; extra and missing keys differ."""
+    if not isinstance(actual, dict):
+        return [_zt_mismatch(path or "inputs", actual, expected)]
+    found: list[str] = []
+    for key in sorted(set(actual) | set(expected)):
+        sub = f"{path}.{key}" if path else key
+        if key not in expected:
+            found.append(f"{sub} is unexpected; the program does not set it")
+        elif key not in actual:
+            found.append(f"{sub} is missing; it must be {expected[key]!r}")
+        else:
+            found.extend(_zt_diff(sub, actual[key], expected[key], slots))
+    return found
+
+
+def _zt_diff(
+    path: str, actual: object, expected: object, slots: list[Any]
+) -> list[str]:
+    """Return how the actual value differs from the expected one, exactly.
+
+    A reference slot matches anything and records the actual value. Scalars
+    compare by type too, so ``True`` never equals ``1``.
+    """
+    if expected == ZT_SLOT:
+        slots.append(actual)
         return []
-    return [
-        f"{urn} sets unexpected {label} {extra}; only {sorted(allowed)} are allowed"
-    ]
+    if isinstance(expected, dict):
+        return _zt_diff_mapping(path, actual, expected, slots)
+    if isinstance(expected, list):
+        if not (isinstance(actual, list) and len(actual) == len(expected)):
+            return [_zt_mismatch(path, actual, expected)]
+        return [
+            item
+            for index, (a, e) in enumerate(zip(actual, expected, strict=True))
+            for item in _zt_diff(f"{path}[{index}]", a, e, slots)
+        ]
+    if actual == expected and type(actual) is type(expected):
+        return []
+    return [_zt_mismatch(path, actual, expected)]
 
 
 @dataclass(frozen=True)
 class _ZtStep:
-    """One Zero Trust step with the preview it is part of."""
+    """One Zero Trust step with the expected steps of its preview."""
 
     urn: str
     op: object
-    values: dict[str, Any]
-    config: StackConfig
-    steps: Mapping[str, Mapping[str, Any]]
+    state: Mapping[str, Any]
+    steps: Mapping[tuple[str, str], Mapping[str, Any]]
 
 
 def _step_id(step: Mapping[str, Any]) -> str | None:
@@ -1714,258 +1889,178 @@ def _step_id(step: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _zt_ref_findings(
-    ctx: _ZtStep, label: str, actual: object, target: str, *, template: str = "{}"
-) -> list[str]:
-    """Tie a reference to the id of the resource ``target`` of this preview.
+def _zt_bound(ctx: _ZtStep, prop: str, target: Mapping[str, Any]) -> bool:
+    """Return True when the step's dependency info names the target's URN.
+
+    Pulumi records the resources an input was computed from in the state's
+    ``propertyDependencies`` and the union with ``depends_on`` in
+    ``dependencies``. The input's own entry is used when present, else the
+    resource-wide list. Missing information fails closed.
+    """
+    by_property = ctx.state.get("propertyDependencies")
+    found = by_property.get(prop) if isinstance(by_property, Mapping) else None
+    if found is None:
+        found = ctx.state.get("dependencies")
+    return isinstance(found, list) and step_urn(target) in found
+
+
+def _zt_ref_findings(ctx: _ZtStep, ref: _Ref, actual: object) -> list[str]:
+    """Tie the reference slot to the id of its paired expected resource.
 
     The unknown placeholder is valid only while the target is created in the
-    same preview (and the referring step is a create); otherwise the value must
-    be the real id of the target. A missing target or id fails closed.
+    same preview, the referring step is a create and the step's dependency info
+    binds the input to the target; otherwise the value must be the real id of a
+    target that is ``same``, updated or imported (never read). A missing target
+    or id fails closed.
     """
-    step = ctx.steps.get(target)
+    label, name = ref.prop, ref.target[1]
+    step = ctx.steps.get(ref.target)
     if step is None:
-        return [f"{ctx.urn} {label} refers to {target}, which is not in this preview"]
-    if step.get("op") == "create":
-        if ctx.op == "create":
-            return _expect(ctx.urn, label, actual, UNKNOWN_PLACEHOLDER)
-        return [
-            f"{ctx.urn} {label} refers to {target}, which is created in this preview"
-        ]
+        return [f"{ctx.urn} {label} refers to {name}, which is not in this preview"]
+    op = step.get("op")
+    if op == "create":
+        if ctx.op != "create":
+            return [f"{ctx.urn} {label} refers to {name}, created in this preview"]
+        findings = _expect_value(ctx.urn, label, actual, UNKNOWN_PLACEHOLDER)
+        if not _zt_bound(ctx, label, step):
+            findings.append(f"{ctx.urn} {label} is not bound by dependencies to {name}")
+        return findings
     resource_id = _step_id(step)
-    if resource_id is None:
-        return [
-            f"{ctx.urn} {label} refers to {target}, which has no id in this preview"
-        ]
-    return _expect(ctx.urn, label, actual, template.format(resource_id))
+    if op not in ZT_ID_OPS or resource_id is None:
+        return [f"{ctx.urn} {label} refers to {name}, which has no usable id"]
+    return _expect_value(ctx.urn, label, actual, ref.template.format(resource_id))
 
 
-def _zt_hostname(node: str, config: StackConfig) -> str:
-    """Return the admin hostname of a declared node."""
-    return f"kube-{node}.{config.zone_name}"
+def _expect_value(urn: str, label: str, actual: object, expected: object) -> list[str]:
+    """Return one finding unless the actual value equals the expected one."""
+    if actual == expected and type(actual) is type(expected):
+        return []
+    return [f"{urn} {_zt_mismatch(label, actual, expected)}"]
 
 
-def _zt_node(urn: str, prefix: str, config: StackConfig) -> str | None:
-    """Return the declared node a ``<prefix><node>`` resource name refers to."""
-    name = resource_name(urn)
-    node = name.removeprefix(prefix) if name.startswith(prefix) else None
-    return node if node in {item.name for item in config.nodes} else None
-
-
-def _zt_unscoped(urn: str, what: str, config: StackConfig) -> list[str]:
-    """Return the finding for a resource that this stack does not declare."""
-    return [
-        f"{urn} is not a {what} declared by stack {config.stack}; Zero Trust "
-        "resources of another stack or an unknown node are refused"
+def _zt_content_findings(
+    step: Mapping[str, Any],
+    expected: _Expected,
+    index: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> list[str]:
+    """Compare a create/update/import step exactly with its expected inputs."""
+    urn = step_urn(step)
+    state = step_state(step)
+    raw = _zt_inputs(state)
+    findings = [
+        f"{urn} inputs have colliding keys {name!r}" for name in _key_collisions(raw)
     ]
-
-
-def _zt_committed_findings(urn: str, type_token: str, config: StackConfig) -> list[str]:
-    """Refuse a step whose committed reference values are missing."""
-    attributes = ("account_id", *ZT_REQUIRED[type_token])
-    return [
-        f"{urn} cannot be checked: committed {ZT_CONFIG_LABELS[attribute]} of "
-        f"stack {config.stack} is missing or a REPLACE_WITH_ placeholder"
-        for attribute in attributes
-        if not _is_committed(getattr(config, attribute))
-    ]
-
-
-def _zt_tunnel_findings(ctx: _ZtStep) -> list[str]:
-    """Require a remotely managed tunnel named for this stack, with no secret."""
-    stack = ctx.config.stack
-    names = {f"zt-tunnel-{stack}-ingress": f"{stack}-ingress"}
-    names.update(
-        {
-            f"zt-tunnel-host-{node.name}": f"{stack}-host-{node.name}"
-            for node in ctx.config.nodes
-        }
-    )
-    expected = names.get(resource_name(ctx.urn))
-    if expected is None:
-        return _zt_unscoped(ctx.urn, "tunnel", ctx.config)
-    findings = _only_keys(ctx.urn, "inputs", ctx.values, ZT_TUNNEL_KEYS)
-    findings.extend(_expect(ctx.urn, "tunnel name", ctx.values.get("name"), expected))
+    slots: list[Any] = []
     findings.extend(
-        _expect(ctx.urn, "configSrc", ctx.values.get("configSrc"), "cloudflare")
+        f"{urn} {item}"
+        for item in _zt_diff("", _normalized(raw), expected.inputs, slots)
     )
-    return findings
-
-
-def _zt_ingresses(urn: str, config: StackConfig) -> list[dict[str, str]] | None:
-    """Return the only ingress list the tunnel config of this URN may carry."""
-    name = resource_name(urn)
-    if name == f"zt-config-{config.stack}-ingress":
-        return [dict(ZT_CATCH_ALL)]
-    node = _zt_node(urn, "zt-config-host-", config)
-    if node is None:
-        return None
-    rule = {"hostname": _zt_hostname(node, config), "service": ZT_API_SERVICE}
-    return [rule, dict(ZT_CATCH_ALL)]
-
-
-def _zt_config_findings(ctx: _ZtStep) -> list[str]:
-    """Allow only the hostname rule for the API and the 404 catch-all."""
-    expected = _zt_ingresses(ctx.urn, ctx.config)
-    if expected is None:
-        return _zt_unscoped(ctx.urn, "tunnel config", ctx.config)
-    body = ctx.values.get("config")
-    ingresses = body.get("ingresses") if isinstance(body, dict) else None
-    findings = _only_keys(ctx.urn, "inputs", ctx.values, ZT_CONFIG_KEYS)
-    findings.extend(_only_keys(ctx.urn, "config keys", body, frozenset({"ingresses"})))
-    findings.extend(_expect(ctx.urn, "ingresses", ingresses, expected))
-    target = resource_name(ctx.urn).replace("zt-config-", "zt-tunnel-", 1)
-    findings.extend(
-        _zt_ref_findings(ctx, "tunnelId", ctx.values.get("tunnelId"), target)
-    )
-    return findings
-
-
-def _zt_policy_findings(ctx: _ZtStep) -> list[str]:
-    """Allow only the GitHub team of this stack's identity provider."""
-    urn, values, config = ctx.urn, ctx.values, ctx.config
-    if resource_name(urn) != "zt-policy-admins":
-        return _zt_unscoped(urn, "Access policy", config)
-    organization = {
-        "name": ZT_GITHUB_ORGANIZATION,
-        "team": config.access_github_team,
-        "identityProviderId": config.access_idp_id,
-    }
-    findings = _only_keys(urn, "inputs", values, ZT_POLICY_KEYS)
-    findings.extend(_expect(urn, "name", values.get("name"), f"{config.stack}-admins"))
-    findings.extend(_expect(urn, "decision", values.get("decision"), "allow"))
-    findings.extend(
-        _expect(
-            urn,
-            "includes",
-            values.get("includes"),
-            [{"githubOrganization": organization}],
+    if expected.ref is not None:
+        ctx = _ZtStep(urn, step.get("op"), state, index)
+        findings.extend(
+            _zt_ref_findings(ctx, expected.ref, slots[0] if slots else None)
         )
-    )
     return findings
 
 
-def _zt_policy_ref_findings(ctx: _ZtStep) -> list[str]:
-    """Require exactly one reference to this stack's policy, with no inline rule."""
-    policies = ctx.values.get("policies")
-    if not (isinstance(policies, list) and len(policies) == 1):
-        return [
-            f"{ctx.urn} policies are {policies!r}; they must be exactly one "
-            "reference to the stack's zt-policy-admins"
-        ]
-    entry = policies[0]
-    if not isinstance(entry, dict):
-        return [f"{ctx.urn} policies entry is {entry!r}; it must be a mapping"]
-    findings = _only_keys(ctx.urn, "policy reference keys", entry, ZT_POLICY_REF_KEYS)
-    findings.extend(_expect(ctx.urn, "policy precedence", entry.get("precedence"), 1))
-    findings.extend(
-        _zt_ref_findings(ctx, "policy id", entry.get("id"), "zt-policy-admins")
-    )
-    return findings
-
-
-def _zt_app_findings(ctx: _ZtStep) -> list[str]:
-    """Tie the Access application to a declared node's hostname and its policy."""
-    urn, values, config = ctx.urn, ctx.values, ctx.config
-    node = _zt_node(urn, "zt-app-", config)
-    if node is None:
-        return _zt_unscoped(urn, "Access application", config)
-    hostname = _zt_hostname(node, config)
-    findings = _only_keys(urn, "inputs", values, ZT_APP_KEYS)
-    for key, expected in (
-        ("name", hostname),
-        ("domain", hostname),
-        ("type", "self_hosted"),
-        ("allowedIdps", [config.access_idp_id]),
-        *ZT_APP_PINNED.items(),
+def _zt_urn_findings(urn: str, type_token: str, config: StackConfig) -> list[str]:
+    """Require a top-level resource of this project and of this stack's names."""
+    parts = urn.split("::")
+    segments = ZT_STACK_SEGMENTS.get(config.stack, frozenset({config.stack}))
+    allowed = {f"urn:pulumi:{item}" for item in segments}
+    if (
+        len(parts) == 4
+        and parts[0] in allowed
+        and parts[1:3] == [ZT_PROJECT, type_token]
     ):
-        findings.extend(_expect(urn, key, values.get(key), expected))
-    findings.extend(_zt_policy_ref_findings(ctx))
-    return findings
+        return []
+    return [
+        f"{urn} is not a top-level {type_token} resource of project {ZT_PROJECT} "
+        f"in stack {sorted(segments)}"
+    ]
 
 
-def _zt_dns_findings(ctx: _ZtStep) -> list[str]:
-    """Tie the DNS record to the committed zone and its own host's tunnel."""
-    urn, values, config = ctx.urn, ctx.values, ctx.config
-    node = _zt_node(urn, "zt-dns-", config)
-    if node is None:
-        return _zt_unscoped(urn, "DNS record", config)
-    findings = _only_keys(urn, "inputs", values, ZT_DNS_KEYS)
-    findings.extend(_expect(urn, "zoneId", values.get("zoneId"), config.zone_id))
-    findings.extend(
-        _expect(urn, "name", values.get("name"), _zt_hostname(node, config))
-    )
-    findings.extend(_expect(urn, "ttl", values.get("ttl"), 1))
-    findings.extend(
-        _zt_ref_findings(
-            ctx,
-            "content",
-            values.get("content"),
-            f"zt-tunnel-host-{node}",
-            template="{}" + TUNNEL_CNAME_SUFFIX,
+def _zt_identity_findings(
+    step: Mapping[str, Any],
+    key: tuple[str, str],
+    config: StackConfig,
+    counts: Mapping[tuple[str, str], int],
+) -> list[str]:
+    """Return the findings that do not depend on the step's inputs."""
+    urn, state, op = step_urn(step), step_state(step), step.get("op")
+    findings = _zt_urn_findings(urn, key[0], config)
+    if op not in ZT_STEP_OPS:
+        findings.append(
+            f"{urn} plans {op}; only create, update, import or same are allowed"
         )
-    )
+    if state.get("external") is True or _old_external(step):
+        findings.append(f"{urn} is an external (read) resource; it is refused")
+    if counts[key] > 1:
+        findings.append(f"{urn} is declared {counts[key]} times in this preview")
     return findings
 
 
-ZT_CHECKS: dict[str, Callable[[_ZtStep], list[str]]] = {
-    ZT_TUNNEL_TYPE: _zt_tunnel_findings,
-    ZT_TUNNEL_CONFIG_TYPE: _zt_config_findings,
-    ZT_ACCESS_POLICY_TYPE: _zt_policy_findings,
-    ZT_ACCESS_APPLICATION_TYPE: _zt_app_findings,
-    DNS_RECORD_TYPE: _zt_dns_findings,
-}
+def _old_external(step: Mapping[str, Any]) -> bool:
+    """Return True when the old state of a step is an external resource."""
+    old = step.get("oldState")
+    return isinstance(old, Mapping) and old.get("external") is True
 
 
 def _zt_step_findings(
     step: Mapping[str, Any],
     config: StackConfig,
-    steps: Mapping[str, Mapping[str, Any]],
+    expected: Mapping[tuple[str, str], _Expected],
+    counts: Mapping[tuple[str, str], int],
+    index: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> list[str]:
-    """Return the content findings of one Zero Trust create/update/import step."""
-    urn = step_urn(step)
-    type_token = str(step_state(step).get("type"))
-    inputs = _normalized(step_state(step).get("inputs"))
-    values = inputs if isinstance(inputs, dict) else {}
-    findings = _zt_committed_findings(urn, type_token, config)
-    if findings:
-        return findings
-    if type_token != DNS_RECORD_TYPE:
-        findings.extend(
-            _expect(urn, "accountId", values.get("accountId"), config.account_id)
+    """Return the findings of one Zero Trust step."""
+    op = step.get("op")
+    if op in DESTRUCTIVE_OPS:
+        return []
+    key = (str(step_state(step).get("type")), resource_name(step_urn(step)))
+    findings = _zt_identity_findings(step, key, config, counts)
+    if key not in expected:
+        findings.append(
+            f"{step_urn(step)} {ZT_NOT_DECLARED.format(stack=config.stack)}"
         )
-    ctx = _ZtStep(urn, step.get("op"), values, config, steps)
-    findings.extend(ZT_CHECKS[type_token](ctx))
+    elif op in ("create", "update", "import"):
+        findings.extend(_zt_content_findings(step, expected[key], index))
     return findings
 
 
 def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
-    """Require every Zero Trust step to match what this stack's program declares.
+    """Require every Zero Trust step to be exactly what the committed config declares.
 
-    Applies to every create, update and import step of a tunnel, tunnel config,
-    Access policy, Access application or DNS record; destructive steps are
-    refused by ``check_preview``. The account id, names, hostnames, ingress
-    rules, policy rules, identity provider and zone must equal the committed
-    ``Pulumi.<stack>.yaml`` values, and resources of the other stack (the
-    Cloudflare token is account-wide) or of an undeclared node are refused.
-    Any input key the program does not set is refused, so an inline policy rule
-    in an application, an extra destination or an origin request cannot pass.
-    The references between resources are tied inside the preview: a config
-    targets its own tunnel, a DNS record its own host tunnel and an application
-    this stack's policy, by the real id of that resource, or by the unknown
-    placeholder only while that resource is created in the same preview.
+    ``zero_trust_expected`` is the complete set of resources (type, top-level
+    name, canonical inputs) the stack may declare. Every Zero Trust-typed step
+    must be one of them, be a top-level resource of this project and this
+    stack's names, appear once, and not be a read or external resource. Each
+    create, update or import must carry exactly the expected inputs after one
+    canonical normalisation (camelCase keys, nulls dropped, top-level
+    ``__defaults``/``__meta`` dropped); an extra, missing or colliding key is a
+    finding, so an inline rule, destination, origin request or secret cannot
+    pass. ``same`` steps are not compared but count as duplicates and as
+    reference targets. The three reference slots (tunnel id of a config, policy
+    id of an application, tunnel id in DNS content) must be the real id of the
+    paired expected resource, or the unknown placeholder only while that
+    resource is created in the same preview and the step's dependency info
+    names it. Destructive steps are refused by ``check_preview``.
     """
-    all_steps = preview_steps(document)
-    by_name = {
-        resource_name(step_urn(step)): step
-        for step in all_steps
+    expected = zero_trust_expected(config)
+    steps = [
+        step
+        for step in preview_steps(document)
         if step_state(step).get("type") in ZERO_TRUST_TYPES
-    }
+    ]
+    keys = [(str(step_state(s).get("type")), resource_name(step_urn(s))) for s in steps]
+    counts = {key: keys.count(key) for key in keys}
+    index: dict[tuple[str, str], Mapping[str, Any]] = {}
+    for step, key in zip(steps, keys, strict=True):
+        if key in expected and step.get("op") in ZT_STEP_OPS:
+            index.setdefault(key, step)
     findings: list[str] = []
-    for step in by_name.values():
-        if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
-            continue
-        findings.extend(_zt_step_findings(step, config, by_name))
+    for step in steps:
+        findings.extend(_zt_step_findings(step, config, expected, counts, index))
     return GuardResult("zero-trust", tuple(findings))
 
 

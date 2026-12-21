@@ -71,30 +71,36 @@ So a run in `contabo-test` holds a token that could, by direct API calls,
 change prod tunnels, Access objects or R2 buckets. The controls that remain:
 
 - Every `/pulumi test up` replays a reviewed saved plan, and the pre-apply
-  guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) refuses any
-  create, update or import of a Zero Trust step that is not exactly what the
-  stack's program declares:
-  - names belong to the stack: tunnels `<stack>-ingress` and
-    `<stack>-host-<node>`, policy `<stack>-admins`, hostnames
-    `kube-<node>.<zone>` of the stack's own declared nodes, the committed
-    zone id and account id;
-  - an `allow` policy with only the `VilnaCRM-Org` / `accessGithubTeam`
-    include on the committed identity provider, and no exclude or require;
-  - an application whose only policy entry is `{id, precedence: 1}` with the
-    id of this stack's `zt-policy-admins` (taken from that step in the same
-    preview, or the unknown placeholder only while the policy is created
-    there); inline rules are refused, as are a missing or id-less policy step;
-  - a tunnel config whose `tunnelId` is its own tunnel's id and a DNS record
-    whose content is `<own host tunnel id>.cfargotunnel.com`, by the same
-    rule (placeholder only on create with the tunnel created in the preview);
-  - exactly the reviewed ingress rules, and the pinned application settings
-    (`autoRedirectToIdentity`, `appLauncherVisible`, `sessionDuration`, DNS
-    `ttl`);
-  - any other input key (a destination, origin request, session or approval
-    setting, comment, `tunnelSecret`) fails closed. Keys starting with `__`
-    are ignored.
-  R2 steps are limited to the stack's own bucket (`R2_STACK_BUCKETS`), and
-  every destructive Cloudflare step is refused.
+  guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) compares each
+  Zero Trust step with an expected set it builds from the committed
+  `Pulumi.<stack>.yaml` alone (account id, `zeroTrust`, the stack's nodes; not
+  from the program it checks):
+  - a step must be one of the expected (type, name) pairs: tunnels
+    `<stack>-ingress` and `<stack>-host-<node>`, their configs, policy
+    `<stack>-admins`, and per declared node one application and one DNS record
+    on `kube-<node>.<zone>`. `zeroTrust.enabled: false` expects nothing, and a
+    placeholder zone, identity provider or team expects tunnels and configs
+    only;
+  - it must be a top-level resource of project `contabo-clusters` in this
+    stack's URN segment (`main`/`prod`, `rehearsal`/`test`), appear once, and
+    not be a read or external resource;
+  - every create, update or import carries exactly the expected inputs, no
+    more and no fewer: an `allow` policy with only the `VilnaCRM-Org` /
+    team / identity-provider include, an application with the pinned settings
+    and one `{id, precedence: 1}` policy entry (no inline rules), the reviewed
+    ingress rules, a proxied CNAME on the committed zone, the committed
+    account id. Any other key (destination, origin request, session or
+    approval setting, comment, `tunnelSecret`) fails closed; snake/camel
+    twins are refused;
+  - the config `tunnelId`, the DNS content and the application's policy id
+    must be the real id of the paired expected resource, or the unknown
+    placeholder only while that resource is created in the same preview and
+    the step's `propertyDependencies` (else `dependencies`) name it;
+  - CI checks the redacted preview, so redaction keeps a secret- or
+    token-named key with the value `[redacted]` rather than dropping it.
+  `same` steps are not compared. R2 steps are limited to the stack's own
+  bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
+  refused.
 - The token lives only in the `contabo-test` environment secret, read only by
   jobs that need the environment's approval.
 - Owner recommendation: make both environments equally strict. In GitHub,
