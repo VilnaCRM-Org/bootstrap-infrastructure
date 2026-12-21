@@ -164,12 +164,55 @@ the node's disk is readable without any Cloudflare service. A console login
 on the running node itself (a reviewed `rootPassword` or user path) is a
 follow-up decision for the owner.
 
+## Public hosts (S3.10)
+
+Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
+`www`, `app` and `flags` of each zone can resolve to Cloudflare and reach the
+edge Service through the ingress tunnel. Everything is off until the owner
+enables it. The object is `zeroTrust.publicHosts` in the stack file:
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | Declares one proxied CNAME per host (apex, `www`, `app`, `flags`) to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId`. |
+| `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
+| `edgeService` | `http://traefik.edge.svc.cluster.local:80` or `https://traefik.edge.svc.cluster.local:443`. Any other value fails the preview. |
+| `importIds` | Existing record ids to adopt, keyed `apex`, `www`, `app`, `flags`. |
+
+The host list is fixed in code. The HTTPRoutes for these hosts belong to other
+stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
+
+Enable order, per stack (rehearsal first, then main):
+
+1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
+2. Install the edge Service (S3.1) and a route that answers the apex, `www`
+   and `app`.
+3. In the Cloudflare dashboard, look up the four names. Delete a conflicting
+   A, AAAA or CNAME record by hand, or commit the id of a record that already
+   points at this tunnel in `importIds`. The import succeeds only when the
+   live record matches the declared one exactly. Do not touch MX or TXT
+   records, and check that no MX target or SPF `a` mechanism uses one of the
+   four names (proxying changes their A and AAAA answers).
+4. Set `enabled: true` and `serve: true`, run `/pulumi <env> preview` (expect
+   one tunnel config update and four record creates or imports, no delete or
+   replace), then the approved `up`.
+5. Check: `dig +short` returns Cloudflare addresses; `curl -sI
+   https://flags.<zone>/` gives 404.
+
+Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
+answers 404 for every host and DNS is untouched. The pre-apply guard refuses
+every DNS delete, so removing a record is a manual dashboard step followed by
+`pulumi state delete` of the protected resource. The guard also checks each
+tunnel config (last rule is a hostless 404, no wildcard, public hosts route
+only to 404 or the edge Service, admin hosts only to `tcp://127.0.0.1:6443`
+in their own host config) and requires every DNS name to be the apex or start
+with `www.`, `app.`, `flags.` or `kube-`.
+
 ## Follow-ups
 
 - Admin kube credentials (kubeconfig issuance).
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
-- Edge hostnames on the ingress tunnel (S3.1).
+- Edge installation and routes for the public hosts (S3.1, S7.8, S39.12).
 - Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.

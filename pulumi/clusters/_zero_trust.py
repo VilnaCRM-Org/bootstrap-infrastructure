@@ -48,6 +48,18 @@ API_SERVICE = "tcp://127.0.0.1:6443"
 CATCH_ALL = {"service": "http_status:404"}
 SESSION_DURATION = "8h"
 TUNNEL_DOMAIN = "cfargotunnel.com"
+# Public hosts (issue 416): fixed list, not configurable. Keys double as the
+# ``importIds`` keys and the ``zt-dns-public-<key>`` resource names.
+PUBLIC_LABELS = {"apex": None, "www": "www", "app": "app", "flags": "flags"}
+EDGE_SERVICES = frozenset(
+    {
+        "http://traefik.edge.svc.cluster.local:80",
+        "https://traefik.edge.svc.cluster.local:443",
+    }
+)
+# OFREP bulk and single-flag evaluation; the first key character excludes
+# ``.`` and ``..`` segments.
+OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 
 
 def _is_set(value: Any) -> bool:
@@ -68,8 +80,8 @@ def _protected(provider: Any, **extra: Any) -> Any:
 
 def _tunnel(
     key: str, name: str, account_id: str, ingresses: list[dict[str, str]], provider: Any
-) -> Any:
-    """Declare one remotely managed tunnel and its ingress configuration."""
+) -> tuple[Any, Any]:
+    """Declare one remotely managed tunnel; return it and its configuration."""
     tunnel = cloudflare.ZeroTrustTunnelCloudflared(
         f"zt-tunnel-{key}",
         account_id=account_id,
@@ -77,14 +89,14 @@ def _tunnel(
         config_src="cloudflare",
         opts=_protected(provider),
     )
-    cloudflare.ZeroTrustTunnelCloudflaredConfig(
+    config = cloudflare.ZeroTrustTunnelCloudflaredConfig(
         f"zt-config-{key}",
         account_id=account_id,
         tunnel_id=tunnel.id,
         config={"ingresses": ingresses},
         opts=_protected(provider, depends_on=[tunnel]),
     )
-    return tunnel
+    return tunnel, config
 
 
 def _access(
@@ -149,23 +161,113 @@ def _hostname(node: str, settings: dict[str, Any]) -> str:
     return f"kube-{node}.{settings['zoneName']}"
 
 
+def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the validated ``publicHosts`` object, or None when it is off."""
+    raw = settings.get("publicHosts") or {}
+    enabled = raw.get("enabled") is True
+    if raw.get("serve") is True and not enabled:
+        raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
+    if not enabled:
+        return None
+    unknown = sorted(set(raw.get("importIds") or {}) - set(PUBLIC_LABELS))
+    if unknown:
+        raise ValueError(f"zeroTrust.publicHosts.importIds has unknown keys {unknown}")
+    if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
+        raise ValueError(
+            f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
+        )
+    return raw
+
+
+def _public_fqdn(key: str, settings: dict[str, Any]) -> str:
+    """Return the name of a public host; the apex is the zone name."""
+    label = PUBLIC_LABELS[key]
+    zone = settings["zoneName"]
+    return zone if label is None else f"{label}.{zone}"
+
+
+def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]:
+    """Return the ingress rules of the public hosts, in match order."""
+    edge = public["edgeService"]
+    rules: list[dict[str, str]] = [
+        {"hostname": _public_fqdn(key, settings), "service": edge}
+        for key in ("apex", "www", "app")
+    ]
+    flags = _public_fqdn("flags", settings)
+    rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
+    rules.append({"hostname": flags, **CATCH_ALL})
+    return rules
+
+
+def _ingress_rules(
+    settings: dict[str, Any], public: dict[str, Any] | None
+) -> list[Any]:
+    """Return the ingress tunnel rules: public rules when serving, then 404."""
+    if public is None or public.get("serve") is not True:
+        return [CATCH_ALL]
+    return [*_public_rules(public, settings), CATCH_ALL]
+
+
+def _public_records(
+    tunnel: Any,
+    config: Any,
+    public: dict[str, Any],
+    settings: dict[str, Any],
+    provider: Any,
+) -> list[str]:
+    """Declare one proxied CNAME per public host; return the names."""
+    if not _is_set(settings.get("zoneId")):
+        pulumi.log.warn(
+            "zeroTrust.publicHosts is enabled but zoneId is still a "
+            "REPLACE_WITH_ placeholder; no public DNS record is declared"
+        )
+        return []
+    names = []
+    for key in PUBLIC_LABELS:
+        name = _public_fqdn(key, settings)
+        extra: dict[str, Any] = {"depends_on": [config]}
+        record_id = (public.get("importIds") or {}).get(key)
+        if record_id:
+            extra["import_"] = f"{settings['zoneId']}/{record_id}"
+        cloudflare.DnsRecord(
+            f"zt-dns-public-{key}",
+            zone_id=settings["zoneId"],
+            name=name,
+            type="CNAME",
+            ttl=1,
+            proxied=True,
+            content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
+            opts=_protected(provider, **extra),
+        )
+        names.append(name)
+    return names
+
+
 def declare(
     provider: Any,
     account_id: str,
     stack: str,
     node_names: list[str],
     settings: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Declare the Zero Trust resources; return the tunnel ids, or None if off."""
+) -> tuple[dict[str, Any], list[str]] | None:
+    """Declare the Zero Trust resources.
+
+    Return the tunnel ids and the declared public host names, or None if off.
+    """
     if not settings or settings.get("enabled") is not True:
         return None
-    ingress = _tunnel(
-        f"{stack}-ingress", f"{stack}-ingress", account_id, [CATCH_ALL], provider
+    public = _public_settings(settings)
+    ingress, ingress_config = _tunnel(
+        f"{stack}-ingress",
+        f"{stack}-ingress",
+        account_id,
+        _ingress_rules(settings, public),
+        provider,
     )
     tunnels = {"ingress": ingress.id}
     hosts = {}
     for node in node_names:
-        hosts[node] = _tunnel(
+        hosts[node], _config = _tunnel(
             f"host-{node}",
             f"{stack}-host-{node}",
             account_id,
@@ -176,6 +278,11 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
+    names = (
+        _public_records(ingress, ingress_config, public, settings, provider)
+        if public is not None
+        else []
+    )
     if not (
         _is_set(settings.get("zoneId"))
         and _is_set(settings.get("accessIdentityProviderId"))
@@ -185,8 +292,8 @@ def declare(
             "still a REPLACE_WITH_ placeholder; only the tunnels and their "
             "configs are declared, with no Access application or DNS record"
         )
-        return tunnels
+        return tunnels, names
     policy = _access(stack, account_id, settings, provider)
     for node, tunnel in hosts.items():
         _admin_hostname(node, tunnel, policy, account_id, settings, provider)
-    return tunnels
+    return tunnels, names

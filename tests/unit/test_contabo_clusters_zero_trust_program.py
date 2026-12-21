@@ -7,6 +7,7 @@ every declared resource. No provider, network or credential is involved.
 
 from __future__ import annotations
 
+import re
 import runpy
 import sys
 import types
@@ -18,6 +19,7 @@ import pytest
 
 CLUSTERS_DIR = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
 ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
+EDGE = "http://traefik.edge.svc.cluster.local:80"
 ZERO_TRUST_KINDS = (
     "ZeroTrustTunnelCloudflared",
     "ZeroTrustTunnelCloudflaredConfig",
@@ -108,6 +110,16 @@ def _settings(**overrides: Any) -> dict[str, Any]:
         "zoneId": "zone-1",
         "accessIdentityProviderId": "idp-1",
         "accessGithubTeam": "platform-admins",
+    }
+    return base | overrides
+
+
+def _public(**overrides: Any) -> dict[str, Any]:
+    base = {
+        "enabled": True,
+        "serve": True,
+        "edgeService": EDGE,
+        "importIds": {},
     }
     return base | overrides
 
@@ -302,8 +314,9 @@ def test_names_follow_the_stack_file_not_the_ci_alias(
     assert {k["name"] for k in policies.values()} == {f"{layout}-admins"}
 
 
+@pytest.mark.parametrize("public", [None, "on", "records-only"])
 def test_declared_resources_pass_the_pre_apply_guard(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, public: str | None
 ) -> None:
     """Feed the options and DNS inputs the program emits into the guard."""
     scripts = str(Path(__file__).resolve().parents[2] / "scripts")
@@ -317,14 +330,15 @@ def test_declared_resources_pass_the_pre_apply_guard(
         "ZeroTrustAccessApplication": guard.ZT_ACCESS_APPLICATION_TYPE,
         "DnsRecord": guard.DNS_RECORD_TYPE,
     }
-    rec = _run(monkeypatch, _settings())
+    extra = {} if public is None else {"publicHosts": _public(serve=public == "on")}
+    rec = _run(monkeypatch, _settings(**extra))
     steps = []
     for kind, token in tokens.items():
         for name, kwargs in rec.of(kind).items():
             inputs = {
                 key: getattr(value, "value", value)
                 for key, value in kwargs.items()
-                if key in ("type", "proxied", "content")
+                if key in ("name", "type", "proxied", "content", "config")
             }
             steps.append(
                 {
@@ -339,5 +353,237 @@ def test_declared_resources_pass_the_pre_apply_guard(
                 }
             )
     assert len(steps) >= len(tokens)
+    assert bool(rec.of("DnsRecord").get("zt-dns-public-flags")) is (public is not None)
     result = guard.check_preview({"steps": steps})
     assert result.ok, result.findings
+
+
+# ------------------------------------------------ public hosts (issue 416, S3.10)
+
+PUBLIC_NAMES = [
+    "example.test",
+    "www.example.test",
+    "app.example.test",
+    "flags.example.test",
+]
+OFREP = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
+
+
+def _ingress_config(rec: Recorder) -> dict[str, Any]:
+    configs = {
+        k["tunnel_id"].value: k["config"]
+        for k in rec.of("ZeroTrustTunnelCloudflaredConfig").values()
+    }
+    return configs["zt-tunnel-main-ingress-id"]
+
+
+@pytest.mark.parametrize(
+    "public",
+    [
+        None,
+        {},
+        {"enabled": False},
+        {"enabled": False, "serve": False},
+        {"enabled": "true"},
+    ],
+)
+def test_public_hosts_off_keeps_the_catch_all_and_exports_nothing(
+    monkeypatch: pytest.MonkeyPatch, public: Any
+) -> None:
+    extra = {} if public is None else {"publicHosts": public}
+    rec = _run(monkeypatch, _settings(**extra))
+    assert _ingress_config(rec) == {"ingresses": [{"service": "http_status:404"}]}
+    assert not [n for n in rec.of("DnsRecord") if n.startswith("zt-dns-public")]
+    assert "publicHosts" not in rec.exports
+
+
+def test_enabled_and_serving_declares_rules_in_order_and_four_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public()))
+    catch = {"service": "http_status:404"}
+    assert _ingress_config(rec) == {
+        "ingresses": [
+            {"hostname": "example.test", "service": EDGE},
+            {"hostname": "www.example.test", "service": EDGE},
+            {"hostname": "app.example.test", "service": EDGE},
+            {"hostname": "flags.example.test", "path": OFREP, "service": EDGE},
+            {"hostname": "flags.example.test", **catch},
+            catch,
+        ]
+    }
+    records = rec.of("DnsRecord")
+    keys = ["apex", "www", "app", "flags"]
+    assert [records[f"zt-dns-public-{k}"]["name"] for k in keys] == PUBLIC_NAMES
+    config_name = "zt-config-main-ingress"
+    for key in keys:
+        record = records[f"zt-dns-public-{key}"]
+        assert record["type"] == "CNAME"
+        assert record["ttl"] == 1
+        assert record["proxied"] is True
+        assert record["zone_id"] == "zone-1"
+        assert record["content"].value == "zt-tunnel-main-ingress-id.cfargotunnel.com"
+        assert record["opts"]["protect"] is True
+        assert record["opts"]["retain_on_delete"] is True
+        assert "import_" not in record["opts"]
+        (dependency,) = record["opts"]["depends_on"]
+        assert dependency.name == config_name
+    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+    assert not any(h.startswith("kube-") for h in PUBLIC_NAMES)
+    assert rec.warnings == []
+
+
+def test_no_public_rule_targets_the_api_or_a_host_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public()))
+    for rule in _ingress_config(rec)["ingresses"]:
+        assert "6443" not in rule["service"]
+        assert not rule.get("hostname", "").startswith("kube-")
+    for kwargs in rec.of("ZeroTrustTunnelCloudflaredConfig").values():
+        if kwargs["tunnel_id"].value != "zt-tunnel-main-ingress-id":
+            hostnames = [r.get("hostname", "") for r in kwargs["config"]["ingresses"]]
+            assert not set(hostnames) & set(PUBLIC_NAMES)
+
+
+def test_serve_false_keeps_records_and_the_catch_all_only_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public(serve=False)))
+    assert _ingress_config(rec) == {"ingresses": [{"service": "http_status:404"}]}
+    assert len([n for n in rec.of("DnsRecord") if n.startswith("zt-dns-public")]) == 4
+    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+
+
+def test_serve_without_enabled_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="requires enabled"):
+        _run(monkeypatch, _settings(publicHosts=_public(enabled=False)))
+
+
+def test_import_ids_set_import_option_for_those_labels_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ids = {"www": "rec-w", "flags": "rec-f"}
+    rec = _run(monkeypatch, _settings(publicHosts=_public(importIds=ids)))
+    records = rec.of("DnsRecord")
+    assert records["zt-dns-public-www"]["opts"]["import_"] == "zone-1/rec-w"
+    assert records["zt-dns-public-flags"]["opts"]["import_"] == "zone-1/rec-f"
+    assert "import_" not in records["zt-dns-public-app"]["opts"]
+    assert "import_" not in records["zt-dns-public-apex"]["opts"]
+
+
+@pytest.mark.parametrize("key", ["api", "@", "kube-n-1"])
+def test_unknown_import_id_key_raises(
+    monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    with pytest.raises(ValueError, match="unknown keys"):
+        _run(monkeypatch, _settings(publicHosts=_public(importIds={key: "x"})))
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        None,
+        "",
+        "http://traefik.edge.svc.cluster.local:8080",
+        "http://traefik.edge.svc.cluster.local:9000",
+        "http://traefik.edge.svc.cluster.local:80/",
+        "http://user@traefik.edge.svc.cluster.local:80",
+        "http://traefik.other.svc.cluster.local:80",
+        "http://other.edge.svc.cluster.local:80",
+        "http://kubernetes.default.svc:443",
+        "tcp://127.0.0.1:6443",
+    ],
+)
+def test_bad_edge_service_raises_when_serving(
+    monkeypatch: pytest.MonkeyPatch, service: Any
+) -> None:
+    with pytest.raises(ValueError, match="edgeService"):
+        _run(monkeypatch, _settings(publicHosts=_public(edgeService=service)))
+
+
+def test_tls_edge_service_is_allowed_and_not_checked_without_serve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tls = "https://traefik.edge.svc.cluster.local:443"
+    rec = _run(monkeypatch, _settings(publicHosts=_public(edgeService=tls)))
+    assert _ingress_config(rec)["ingresses"][0]["service"] == tls
+    rec = _run(
+        monkeypatch, _settings(publicHosts=_public(serve=False, edgeService="x"))
+    )
+    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+
+
+def test_placeholder_zone_declares_rules_only_and_warns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(
+        monkeypatch,
+        _settings(zoneId="REPLACE_WITH_ZONE_ID", publicHosts=_public()),
+    )
+    assert len(_ingress_config(rec)["ingresses"]) == 6
+    assert rec.of("DnsRecord") == {}
+    assert "publicHosts" not in rec.exports
+    assert any("publicHosts" in w for w in rec.warnings)
+    assert len(rec.warnings) == 2
+
+
+def test_public_records_need_only_the_zone_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = _run(
+        monkeypatch,
+        _settings(
+            accessIdentityProviderId="REPLACE_WITH_IDP_ID", publicHosts=_public()
+        ),
+    )
+    assert set(rec.of("DnsRecord")) == {
+        f"zt-dns-public-{k}" for k in ("apex", "www", "app", "flags")
+    }
+    assert rec.of("ZeroTrustAccessApplication") == {}
+    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/ofrep/v1/evaluate/flags",
+        "/ofrep/v1/evaluate/flags/new-checkout",
+        "/ofrep/v1/evaluate/flags/a.b_c-1",
+    ],
+)
+def test_flags_regex_accepts_ofrep_paths(path: str) -> None:
+    assert re.fullmatch(OFREP, path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/",
+        "/ofrep/v1/evaluate/flags/..",
+        "/ofrep/v1/evaluate/flags/.",
+        "/ofrep/v1/flags",
+        "/admin",
+        "//ofrep/v1/evaluate/flags",
+        "/OFREP/v1/evaluate/flags",
+        "/ofrep/v1/evaluate/flags/",
+        "/ofrep/v1/evaluate/flags/a/b",
+        "/ofrep/v1/evaluate/flags\n/x",
+    ],
+)
+def test_flags_regex_rejects_other_paths(path: str) -> None:
+    assert not re.fullmatch(OFREP, path)
+    assert not re.search(OFREP, path)
+
+
+def test_program_regex_is_the_tested_regex(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public()))
+    paths = [r["path"] for r in _ingress_config(rec)["ingresses"] if "path" in r]
+    assert paths == [OFREP]
+
+
+def test_flags_not_found_rule_precedes_the_catch_all(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public()))
+    rules = _ingress_config(rec)["ingresses"]
+    assert rules[-2] == {"hostname": "flags.example.test", "service": "http_status:404"}
+    assert rules[-1] == {"service": "http_status:404"}

@@ -2073,12 +2073,23 @@ ZT_TYPES = (
     guard.ZT_ACCESS_APPLICATION_TYPE,
     guard.DNS_RECORD_TYPE,
 )
-GOOD_DNS = {"type": "CNAME", "proxied": True, "content": "abc.cfargotunnel.com"}
+GOOD_DNS = {
+    "name": "www.example.test",
+    "type": "CNAME",
+    "proxied": True,
+    "content": "abc.cfargotunnel.com",
+}
+EDGE = "http://traefik.edge.svc.cluster.local:80"
+EDGE_TLS = "https://traefik.edge.svc.cluster.local:443"
+CATCH = {"service": "http_status:404"}
+GOOD_CONFIG = {"ingresses": [{"hostname": "app.example.test", "service": EDGE}, CATCH]}
 
 
 def _zt_step(type_token: str, op: str = "create", **state: Any) -> dict[str, Any]:
     if type_token == guard.DNS_RECORD_TYPE and "inputs" not in state:
         state["inputs"] = dict(GOOD_DNS)
+    if type_token == guard.ZT_TUNNEL_CONFIG_TYPE and "inputs" not in state:
+        state["inputs"] = {"config": GOOD_CONFIG}
     step = _cf_step(type_token, op, **state)
     step["newState"]["inputs"] = state.get("inputs", {})
     return step
@@ -2128,10 +2139,155 @@ def test_zt_dns_record_bad_inputs_refused(
 
 def test_zt_dns_record_without_inputs_refused() -> None:
     step = _zt_step(guard.DNS_RECORD_TYPE, inputs=None)
-    assert len(guard.check_preview({"steps": [step]}).findings) == 3
+    assert len(guard.check_preview({"steps": [step]}).findings) == 4
 
 
 def test_zt_dns_record_unknown_content_placeholder_passes() -> None:
     inputs = {**GOOD_DNS, "content": guard.UNKNOWN_PLACEHOLDER}
     step = _zt_step(guard.DNS_RECORD_TYPE, inputs=inputs)
     assert guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "example.test",
+        "www.example.test",
+        "app.example.test",
+        "flags.example.test",
+        "kube-main-1.example.test",
+        guard.UNKNOWN_PLACEHOLDER,
+    ],
+)
+def test_zt_dns_record_allowed_names_pass(name: str) -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, "name": name})
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize(
+    "name", ["admin.example.test", "argocd.example.test", "a.b.example.test", None, 7]
+)
+def test_zt_dns_record_other_names_refused(name: Any) -> None:
+    step = _zt_step(guard.DNS_RECORD_TYPE, inputs={**GOOD_DNS, "name": name})
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("DNS record name" in finding for finding in findings)
+
+
+def _config_step(
+    ingresses: Any, name: str = "zt-config-main-ingress"
+) -> dict[str, Any]:
+    step = _zt_step(
+        guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": {"ingresses": ingresses}}
+    )
+    step["urn"] = step["urn"].rsplit("::", 1)[0] + f"::{name}"
+    return step
+
+
+def _config_findings(ingresses: Any, name: str = "zt-config-main-ingress") -> list[str]:
+    return list(
+        guard.check_preview({"steps": [_config_step(ingresses, name)]}).findings
+    )
+
+
+ADMIN_RULE = {"hostname": "kube-n-1.example.test", "service": "tcp://127.0.0.1:6443"}
+
+
+@pytest.mark.parametrize(
+    "ingresses",
+    [
+        [CATCH],
+        [{"hostname": "example.test", "service": EDGE}, CATCH],
+        [{"hostname": "www.example.test", "service": EDGE_TLS}, CATCH],
+        [{"hostname": "flags.example.test", "path": "^/x$", "service": EDGE}, CATCH],
+        [{"hostname": "flags.example.test", **CATCH}, CATCH],
+        [
+            {"hostname": "app.example.test", "service": guard.UNKNOWN_PLACEHOLDER},
+            {"hostname": guard.UNKNOWN_PLACEHOLDER, "service": "tcp://x:1"},
+            CATCH,
+        ],
+    ],
+)
+def test_zt_config_public_rules_pass(ingresses: Any) -> None:
+    assert _config_findings(ingresses) == []
+
+
+def test_zt_config_admin_rule_passes_in_its_own_host_config() -> None:
+    assert _config_findings([ADMIN_RULE, CATCH], "zt-config-host-n-1") == []
+
+
+@pytest.mark.parametrize(
+    "config", [guard.UNKNOWN_PLACEHOLDER, {"ingresses": guard.UNKNOWN_PLACEHOLDER}]
+)
+def test_zt_config_unknown_values_pass(config: Any) -> None:
+    step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs={"config": config})
+    assert guard.check_preview({"steps": [step]}).ok
+
+
+@pytest.mark.parametrize(
+    "ingresses",
+    [
+        [],
+        "nope",
+        [CATCH, {"hostname": "app.example.test", "service": EDGE}],
+        [{"hostname": "app.example.test", "service": EDGE}],
+        [{"hostname": "x.example.test", **CATCH}],
+        ["junk"],
+    ],
+)
+def test_zt_config_needs_a_hostless_catch_all_last(ingresses: Any) -> None:
+    assert any("last ingress rule" in f for f in _config_findings(ingresses))
+
+
+def test_zt_config_without_inputs_is_refused() -> None:
+    step = _zt_step(guard.ZT_TUNNEL_CONFIG_TYPE, inputs=None)
+    assert any(
+        "last ingress rule" in f
+        for f in guard.check_preview({"steps": [step]}).findings
+    )
+
+
+def test_zt_config_refuses_wildcards() -> None:
+    findings = _config_findings(
+        [{"hostname": "*.example.test", "service": EDGE}, CATCH]
+    )
+    assert any("wildcard" in finding for finding in findings)
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        "http://traefik.edge.svc.cluster.local:8080",
+        "http://traefik.edge.svc.cluster.local:80/x",
+        "http://u@traefik.edge.svc.cluster.local:80",
+        "http://other.edge.svc.cluster.local:80",
+        "tcp://127.0.0.1:6443",
+        "https://kubernetes.default.svc:443",
+        None,
+    ],
+)
+@pytest.mark.parametrize(
+    "host",
+    ["example.test", "www.example.test", "app.example.test", "flags.example.test"],
+)
+def test_zt_config_public_host_needs_catch_all_or_edge(host: str, service: Any) -> None:
+    findings = _config_findings([{"hostname": host, "service": service}, CATCH])
+    assert any("public hostname" in finding for finding in findings)
+
+
+def test_zt_config_admin_rule_refused_outside_its_host_config() -> None:
+    for name in ("zt-config-main-ingress", "zt-config-host-n-2"):
+        findings = _config_findings([ADMIN_RULE, CATCH], name)
+        assert any("admin hostname" in finding for finding in findings)
+
+
+def test_zt_config_admin_rule_needs_the_api_service() -> None:
+    rule = {**ADMIN_RULE, "service": EDGE}
+    findings = _config_findings([rule, CATCH], "zt-config-host-n-1")
+    assert any("admin hostname" in finding for finding in findings)
+
+
+def test_zt_config_refuses_unknown_hostnames() -> None:
+    findings = _config_findings(
+        [{"hostname": "argocd.a.example.test", "service": EDGE}, CATCH]
+    )
+    assert any("not a known" in finding for finding in findings)

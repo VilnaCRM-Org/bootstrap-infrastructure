@@ -27,6 +27,14 @@ config:
     zoneId: REPLACE_WITH_ZONE_ID
     accessIdentityProviderId: REPLACE_WITH_IDP_ID
     accessGithubTeam: platform-admins
+    # Public hosts (issue 416, S3.10): apex, www, app and flags. Off until the
+    # owner enables them; see docs/cloudflare-access.md. importIds keys are
+    # apex, www, app, flags; values are existing Cloudflare record ids.
+    publicHosts:
+      enabled: false
+      serve: false
+      edgeService: http://traefik.edge.svc.cluster.local:80
+      importIds: {}
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"
