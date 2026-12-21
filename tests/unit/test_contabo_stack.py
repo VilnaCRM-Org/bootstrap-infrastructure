@@ -1884,8 +1884,11 @@ def test_summarize_report_tolerates_odd_fields() -> None:
     assert "argocd invalid/invalid" in _reports_text(
         {"e": {"applications": {"argocd": [1]}}}
     )
-    assert stack._public_application([1]) == {"sync": "invalid", "health": "invalid"}
-    assert stack._public_application(None) is None
+    assert stack._public_application([1], ()) == {
+        "sync": "invalid",
+        "health": "invalid",
+    }
+    assert stack._public_application(None, ()) is None
     assert "sealing none" in text
     assert "root Synced/invalid, argocd missing" in text
     assert "generation invalid" in text
@@ -1989,6 +1992,48 @@ def test_summarize_renders_nothing_without_the_reports() -> None:
     assert "First-boot reports" not in stack.summarize(GOOD_PREVIEW, [], HEADER)
 
 
+def test_summarize_redacts_escapable_secrets_before_escaping() -> None:
+    """A credential holding | or & is redacted before escaping on every path."""
+    secret = "p|w&x[s]"
+    escaped = stack.escape_markdown(secret)
+    plan = {
+        "pending": [{**WIPE_PLAN["pending"][0], "joinServer": f"10.0.0.1 {secret}"}],
+        "findings": [{"code": "RI001", "node": "main-1", "message": f"bad {secret}"}],
+    }
+    results = [{"check": "nodes", "ok": False, "findings": [f"x {secret} y"]}]
+    header = {**HEADER, "backend": f"durable (R2) {secret}"}
+    text = stack.summarize(GOOD_PREVIEW, results, header, (secret,), wipe_plan=plan)
+    assert secret not in text
+    assert escaped not in text
+    assert "w&amp;x" not in text and "p&#124;w" not in text
+    assert stack.REDACTED in text
+    # With no plan pending, plan findings still go through the same path.
+    none = stack.summarize(
+        GOOD_PREVIEW,
+        [],
+        HEADER,
+        (secret,),
+        wipe_plan={"pending": [], "findings": plan["findings"]},
+    )
+    assert secret not in none and escaped not in none
+
+
+def test_main_summarize_scrubs_every_run_credential(tmp_path: Path) -> None:
+    """The summary CLI scrubs the same run credentials as the projection."""
+    preview = _write(tmp_path / "preview.json", GOOD_PREVIEW)
+    good = _write(tmp_path / "done.json", {"n": OK_REPORT})
+    output = tmp_path / "summary.md"
+    argv = ["summarize", "--preview", str(preview), "--output", str(output)]
+    for key, value in HEADER.items():
+        argv += [f"--{key.replace('_', '-')}", value]
+    for name in stack.PREVIEW_SCRUB_ENV:
+        environ = {**FAKE_ENV, name: "Synced"}
+        assert stack.main([*argv, "--done-reports", str(good)], environ=environ) == 0
+        text = output.read_text("utf-8")
+        assert "root invalid/Healthy, argocd invalid/Healthy" in text
+        assert "Synced" not in text
+
+
 def test_main_summarize_reads_done_reports_and_survives_bad_json(
     tmp_path: Path,
 ) -> None:
@@ -2073,6 +2118,59 @@ def test_check_names_in_one_run_are_unique(tmp_path: Path) -> None:
     assert {"firewall", "firewall-config"} <= set(names)
 
 
+def _report_line_of(text: str, node: str) -> str:
+    """Return the one first-boot report line of a node."""
+    (line,) = [row for row in text.splitlines() if row.startswith(f"- {node} ")]
+    return line
+
+
+def test_summarize_shows_join_node_applications_as_not_applicable() -> None:
+    """A ledger join node without applications reads n/a; an init node stays missing."""
+    reports = stack.project_reports(
+        {
+            "main-1": {**OK_REPORT, "applications": {}},
+            "main-2": {**OK_REPORT, "applications": {}},
+            "main-3": {**OK_REPORT, "applications": "nope"},
+        }
+    )
+    plan = {
+        "verified": ["main-1", "main-2"],
+        "joinNodes": ["main-2", "main-3", "bad name!", 3],
+    }
+    text = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, wipe_plan=plan, done_reports=reports
+    )
+    assert _report_line_of(text, "main-2").endswith(
+        ": result ok, k3s v1.34.13+k3s1, sealing 9129…3084, applications n/a (join)"
+    )
+    assert _report_line_of(text, "main-1").endswith(
+        "applications root missing, argocd missing"
+    )
+    # A malformed applications value is invalid, never n/a, even on a join node.
+    assert _report_line_of(text, "main-3").endswith(
+        "applications root invalid/invalid, argocd invalid/invalid"
+    )
+    # A join node that does report applications shows them as reported.
+    synced = stack.project_reports({"main-2": OK_REPORT})
+    shown = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, wipe_plan=plan, done_reports=synced
+    )
+    assert _report_line_of(shown, "main-2").endswith(
+        "root Synced/Healthy, argocd Synced/Healthy"
+    )
+    # No role list, or a malformed one, never marks a node as join.
+    for other in (None, {"joinNodes": "main-2"}, {"pending": []}):
+        assert "n/a (join)" not in stack.summarize(
+            GOOD_PREVIEW, [], HEADER, wipe_plan=other, done_reports=reports
+        )
+    # A raw report with applications null still reads n/a on a join node.
+    raw = {"main-2": {**OK_REPORT, "applications": None}}
+    out = stack.summarize(
+        GOOD_PREVIEW, [], HEADER, wipe_plan={"joinNodes": ["main-2"]}, done_reports=raw
+    )
+    assert _report_line_of(out, "main-2").endswith("applications n/a (join)")
+
+
 def test_summarize_renders_verified_nodes_from_the_plan() -> None:
     """The verified line is escaped, allowlisted, bounded and absent without a list."""
     plan = {"pending": [], "findings": [], "verified": ["rehearsal-1", "bad name!"]}
@@ -2132,11 +2230,76 @@ def test_project_reports_keeps_only_allowlisted_validated_keys() -> None:
     assert out["main-4"]["failedCheck"] == "ok-check"
     assert out["main-4"]["k3sVersion"] is None
     assert out["main-5"]["generation"] == "invalid"
-    assert out["main-5"]["applications"] == {"root": None, "argocd": None}
+    invalid = {"sync": "invalid", "health": "invalid"}
+    assert out["main-5"]["applications"] == {"root": invalid, "argocd": invalid}
+    absent = stack.project_reports({"n": {**OK_REPORT, "applications": None}})
+    assert absent["n"]["applications"] == {"root": None, "argocd": None}
     long_value = {"n": {**OK_REPORT, "k3sVersion": "v1.34.13+k3s1" + "1" * 90}}
     assert stack.project_reports(long_value)["n"]["k3sVersion"] == "invalid"
     assert stack.project_reports(["x"]) is None
     assert "secret" not in json.dumps(out)
+
+
+def test_project_reports_invalidates_values_holding_a_hidden_secret() -> None:
+    """A field equal to or containing a secret is invalid, as in the summary."""
+    raw = {
+        "main-1": {
+            **OK_REPORT,
+            "result": "failed",
+            "failedCheck": "probe-leak7-x",
+            "applications": {
+                "root": {"sync": "Synced", "health": "Healthy"},
+                "argocd": {"sync": "Synced", "health": "OutOfSync"},
+            },
+        },
+        "leak7-node": OK_REPORT,
+        "main-2": OK_REPORT,
+    }
+    secrets = ("", "Synced", "k3s1", "aaaa", "leak7")
+    out = stack.project_reports(raw, secrets)
+    assert isinstance(out, dict)
+    assert list(out) == ["main-1", "main-2"]
+    first = out["main-1"]
+    assert first["result"] == "failed" and first["generation"] == 1
+    assert first["failedCheck"] == "invalid"
+    assert first["k3sVersion"] == "invalid"
+    assert first["sealingFingerprint"] == "invalid"
+    assert first["applications"] == {
+        "root": {"sync": "invalid", "health": "Healthy"},
+        "argocd": {"sync": "invalid", "health": "OutOfSync"},
+    }
+    text = json.dumps(out)
+    assert all(secret not in text for secret in secrets if secret)
+    # An empty secret value never invalidates anything.
+    odd = stack.project_reports({"a": {"failedCheck": 0}, "b": {"failedCheck": ""}})
+    assert odd["a"]["failedCheck"] == "invalid"
+    assert odd["b"]["failedCheck"] is None
+    assert stack.project_reports({"n": OK_REPORT}, ("",))["n"]["k3sVersion"] == (
+        "v1.34.13+k3s1"
+    )
+
+
+def test_main_project_reports_redacts_the_credential_values(tmp_path: Path) -> None:
+    """The CLI passes the run's credential values into the projection."""
+    source = _write(tmp_path / "in.json", {"n": OK_REPORT})
+    target = tmp_path / "done-reports.json"
+    environ = {**FAKE_ENV, "CNTB_OAUTH2_PASS": "Healthy"}
+    argv = ["project-reports", "--input", str(source), "--output", str(target)]
+    assert stack.main(argv, environ=environ) == 0
+    written = json.loads(target.read_text("utf-8"))
+    assert written["n"]["applications"]["root"] == {
+        "sync": "Synced",
+        "health": "invalid",
+    }
+    assert "Healthy" not in target.read_text("utf-8")
+    # Every run credential is scrubbed, not only the Contabo values.
+    for name in stack.PREVIEW_SCRUB_ENV:
+        argv = ["project-reports", "--input", str(source), "--output", str(target)]
+        assert stack.main(argv, environ={**FAKE_ENV, name: "Synced"}) == 0
+        assert json.loads(target.read_text("utf-8"))["n"]["applications"]["root"] == {
+            "sync": "invalid",
+            "health": "Healthy",
+        }
 
 
 def test_main_project_reports_writes_the_projection(tmp_path: Path) -> None:

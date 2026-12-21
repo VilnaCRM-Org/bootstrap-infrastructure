@@ -1421,9 +1421,16 @@ def test_apply_plan_summary_shows_projected_reports() -> None:
         if s.get("name")
         == "Render the re-preview summary and digest without credentials"
     )["run"]
-    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
-    assert "contabo_stack.py project-reports" in run
-    assert '--output "${out}/done-reports.json"' in run
+    # The projection runs with the credentials, so their values are redacted.
+    assert "project-reports" not in run
+    assert 'if [ -f "${out}/done-reports.json" ]' in run
     assert '--done-reports "${out}/done-reports.json"' in run
     assert "${{" not in run
-    assert run.index("project-reports") < run.index("contabo_stack.py summarize")
+    secret = _secret_step("apply-plan")
+    assert "CNTB_OAUTH2_PASS" in secret["env"]
+    project = secret["run"].index("contabo_stack.py project-reports")
+    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in secret["run"]
+    assert '--output "${out}/done-reports.json"' in secret["run"][project:]
+    assert secret["run"].index("contabo_reinstall.py plan") < project
+    # The plaintext plan is encrypted and shredded before the projection runs.
+    assert secret["run"].index('shred -u "${out}/plan.json"') < project
