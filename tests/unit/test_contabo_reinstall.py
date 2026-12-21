@@ -1103,8 +1103,16 @@ def test_main_init_plan_has_the_documented_shape(
         ],
         "findings": [],
         "nodeCidrs": sorted(CIDRS),
+        "verified": [],
     }
-    assert set(plan) == {"schema", "stack", "pending", "findings", "nodeCidrs"}
+    assert set(plan) == {
+        "schema",
+        "stack",
+        "pending",
+        "findings",
+        "nodeCidrs",
+        "verified",
+    }
 
 
 def test_rehearsal_init_plan_passes(
@@ -3241,3 +3249,19 @@ def test_the_seam_receives_only_its_own_key(
     assert rig.run() == 0
     assert seam.calls[0][2] == {"CONTABO_WG_PRIVATE_KEY_MAIN_1": S_WG}
     assert ri.seam_env("main-1", {}) == {}
+
+
+@pytest.mark.usefixtures("cloud", "seam")
+def test_plan_lists_the_verified_nodes_sorted(tmp_path: Path) -> None:
+    """Accepted nodes with a passing done report appear in the plan's verified."""
+    e1, e2 = ledger_entry("main-1"), ledger_entry("main-2", role="join")
+    reports = {
+        "main-1": done_report("main-1", e1),
+        "main-2": done_report("main-2", e2, result="failed"),
+    }
+    plan = ri.build_plan(
+        build_inputs(
+            tmp_path, ledger=make_ledger(main_1=e1, main_2=e2), reports=reports
+        )
+    )
+    assert plan["verified"] == ["main-1"]
