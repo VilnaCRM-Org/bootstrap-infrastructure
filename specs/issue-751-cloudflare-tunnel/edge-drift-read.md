@@ -18,8 +18,10 @@ Prerequisite of `docs/contabo-provider.md` ("Drift and idempotence") before
 - Stored as `CLOUDFLARE_EDGE_READ_TOKEN` in new environments
   `contabo-<env>-drift` (no reviewer, admin bypass off, deployment branch
   policy `main` only), not in `contabo-test`/`contabo-prod`: their required
-  reviewer would hold every nightly run, since a GitHub environment's required
-  reviewers apply even with `deployment: false`.
+  reviewer would hold every nightly run (required reviewers apply to every job
+  that references the environment). The job uses the plain
+  `environment: contabo-<env>-drift` form, so GitHub enforces the branch
+  policy before the job starts and records a deployment per run.
 - The nightly runs two previews: the R2 pass (R2 read token, `--exclude` of
   the edge types) and the edge pass (edge token, `--target` of the same
   patterns). Pulumi v3.223.0 scopes the refresh to both flags (real captures
