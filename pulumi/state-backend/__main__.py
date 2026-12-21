@@ -72,6 +72,11 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
     ``com.cloudflare.api.account.zone.<zone id>``. The new tokens
     ``contabo-clusters-test-admin``/``-prod-admin`` and the environment secrets
     ``CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`` appear only as creates in the preview.
+14. (Issue 691) Permission groups ``Zone Settings Write`` and ``Zone WAF Write``
+    are expected to have scope ``com.cloudflare.api.account.zone`` and each
+    matches exactly once by name and scope (the names and scope strings are NOT
+    verified). The two existing admin tokens change in place to carry them in
+    the zone policy next to ``DNS Write``.
 """
 
 from __future__ import annotations
@@ -110,6 +115,9 @@ ALL_GROUP_NAMES = (
 TUNNEL_WRITE_GROUP = "Cloudflare Tunnel Write"
 ACCESS_WRITE_GROUP = "Access: Apps and Policies Write"
 DNS_WRITE_GROUP = "DNS Write"
+ZONE_SETTINGS_WRITE_GROUP = "Zone Settings Write"
+ZONE_WAF_WRITE_GROUP = "Zone WAF Write"
+ZONE_WRITE_GROUPS = (DNS_WRITE_GROUP, ZONE_SETTINGS_WRITE_GROUP, ZONE_WAF_WRITE_GROUP)
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 # Groups matched by name AND scope (a name can exist under several scopes).
@@ -117,6 +125,8 @@ SCOPED_GROUPS = (
     (TUNNEL_WRITE_GROUP, ACCOUNT_SCOPE),
     (ACCESS_WRITE_GROUP, ACCOUNT_SCOPE),
     (DNS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_SETTINGS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_WAF_WRITE_GROUP, ZONE_SCOPE),
 )
 REPOSITORY = "bootstrap-infrastructure"
 TEST_ENVIRONMENT = "contabo-test"
@@ -353,7 +363,7 @@ def clusters_admin_token(environment_key: str) -> Any:
             "without its DNS Write policy until the zone id is committed"
         )
     else:
-        zone_policies = (scoped_policy((DNS_WRITE_GROUP,), zone_resource_key(zone_id)),)
+        zone_policies = (scoped_policy(ZONE_WRITE_GROUPS, zone_resource_key(zone_id)),)
     return account_token(
         f"contabo-clusters-{environment_key}-admin",
         (ACCOUNT_WRITE_GROUP, TUNNEL_WRITE_GROUP, ACCESS_WRITE_GROUP),

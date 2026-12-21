@@ -1,0 +1,86 @@
+# Cloudflare edge TLS and managed WAF (issue 691, S36.9)
+
+Pulumi (`pulumi/clusters/_edge_tls.py`) manages three zone settings and one
+managed WAF ruleset for the zone of each environment (`rehearsal` is
+`vilnacrmtest.com`, `main` is `vilnacrm.com`). Everything is off until the
+owner steps below are done.
+
+## What is set
+
+| Resource | Setting | Value |
+| --- | --- | --- |
+| `edge-always-use-https` | `always_use_https` | `on` |
+| `edge-min-tls-version` | `min_tls_version` | `1.2` |
+| `edge-tls-1-3` | `tls_1_3` | `on` |
+| `edge-waf-managed` | zone ruleset, phase `http_request_firewall_managed` | executes the Cloudflare Free Managed Ruleset (`77454fe2d30c4220b5701f6fdfb893ba`) for `<zone>` and `www.<zone>` |
+
+Plain `http://` requests get a permanent redirect to HTTPS, and a TLS 1.1
+client cannot connect to Cloudflare. The zone id and name come from the
+`zeroTrust` stack config object; `edgeTls.enabled` is a separate switch.
+
+Not managed, on purpose:
+
+- HSTS. S36.9 does not specify it. HSTS with preload belongs to the site
+  header baseline (S19.4, S19.12); two sources would drift and a preload
+  mistake is hard to undo.
+- `http2`. HTTP/2 is always on at the Cloudflare edge and is not editable on
+  the Free plan; the probe checks that ALPN negotiates `h2`.
+- SSL/TLS mode (`ssl`). The tunnel origin ignores it, and the pre-apply guard
+  refuses any `ssl` zone setting.
+
+The origin listener (TLS floor, ALPN, invalid-header dropping) belongs to the
+edge stories S3.1 (#407) and S3.2: the edge is Traefik, reached through the
+tunnel over plain HTTP until S3.2 adds the HTTPS origin listener. The hand-over
+contract is in `specs/issue-691-edge-tls/architecture.md`.
+
+## Owner steps
+
+1. Merge the Zero Trust PR (#808), then this PR.
+2. Commit the zone ids (Cloudflare dashboard, zone Overview, "Zone ID"; not
+   secret): `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml` and
+   `Pulumi.main.yaml`, and `zoneIds.test` / `zoneIds.prod` in
+   `pulumi/state-backend/Pulumi.state.yaml`. A unit test requires them to match.
+3. `make state-backend-preview`, then `make state-backend-up`. This updates the
+   two per-environment admin tokens in place with `Zone Settings Write` and
+   `Zone WAF Write` next to `DNS Write`, on that environment's zone only.
+4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file, then
+   `/pulumi test preview` and `/pulumi test up`; run the probe; repeat for
+   prod.
+
+If a zone entry-point ruleset for `http_request_firewall_managed` already
+exists, the create fails; import it in a reviewed PR.
+
+## Probe
+
+```bash
+make edge-tls-probe HOST=vilnacrmtest.com WAF=1
+```
+
+`scripts/edge_tls_probe.py` is read-only, uses no credentials and no
+Cloudflare API, and contacts only the given host. It checks that `http://`
+returns 301 or 308 to the same path over HTTPS with a tiny body, that a TLS 1.1
+handshake fails (skipped when the local OpenSSL cannot offer it), and that
+TLS 1.2 succeeds with ALPN `h2`. It also reports whether
+`Strict-Transport-Security` is present, as information only. With `WAF=1`
+(apex and `www` only) it also sends one harmless Log4Shell-shaped query string
+whose lookup target is `probe.invalid` (never resolves) and requires Cloudflare
+to answer 403. A TLS 1.1 certificate error never counts as a refused handshake:
+that attempt skips certificate checks and only asks whether the protocol is
+accepted. Exit code 0 means every non-skipped check passed.
+
+## Rollback
+
+Every resource has `protect` and `retainOnDelete`, so setting `enabled: false`
+does not revert anything; the live settings stay. To change a setting, change it
+in a reviewed PR. The pre-apply guard allows only the strict values above, so
+loosening a value also needs a guard change in the same review.
+
+## Residual risks
+
+- The guard constrains only declared resources. Apply-job PR-head code holds
+  the environment token, so `Zone Settings Write` and `Zone WAF Write` on that
+  zone could be used directly. The control is review plus environment approval.
+- The WAF covers the apex and `www` only; other hosts follow S36.7.
+- Names and scopes of the two permission groups, the Free Managed Ruleset id
+  and the absence of an existing entry-point ruleset are not verified against
+  Cloudflare; confirm them at the first apply.

@@ -39,6 +39,7 @@ assert_help_target() {
     down
     edge-spike-render
     edge-spike-report
+    edge-tls-probe
     help
     nightly-quality
     publish-pulumi-preview-summary
@@ -349,6 +350,19 @@ EOF
   [[ "$output" == *"uv run python scripts/k8s_edge_spike.py run --report-dir .artifacts/edge-spike"* ]]
   [[ "$output" == *'--commit-sha "${EDGE_SPIKE_COMMIT_SHA:-$(git rev-parse HEAD)}"'* ]]
   [[ "$output" != *"docker compose"* ]]
+}
+
+@test "make edge-tls-probe runs the read-only probe for HOST" {
+  run make -n edge-tls-probe HOST=example.test
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'uv run python scripts/edge_tls_probe.py --host "example.test"'* ]]
+  [[ "$output" != *'--waf'* ]]
+}
+
+@test "make edge-tls-probe WAF=1 adds the managed-WAF probe" {
+  run make -n edge-tls-probe HOST=example.test WAF=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'--host "example.test" --waf'* ]]
 }
 
 @test "make edge-spike helpers render manifests and recompute the report" {

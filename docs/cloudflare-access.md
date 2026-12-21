@@ -173,3 +173,4 @@ follow-up decision for the owner.
 - Edge hostnames on the ingress tunnel (S3.1).
 - Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.
+- Edge TLS settings and managed WAF: see [Cloudflare edge TLS](cloudflare-edge-tls.md).

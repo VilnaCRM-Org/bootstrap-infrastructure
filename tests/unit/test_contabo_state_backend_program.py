@@ -39,6 +39,9 @@ ACCOUNT_WRITE_GROUP = "Workers R2 Storage Write"
 TUNNEL_GROUP = "Cloudflare Tunnel Write"
 ACCESS_GROUP = "Access: Apps and Policies Write"
 DNS_GROUP = "DNS Write"
+SETTINGS_GROUP = "Zone Settings Write"
+WAF_GROUP = "Zone WAF Write"
+ZONE_GROUPS = (DNS_GROUP, SETTINGS_GROUP, WAF_GROUP)
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 STATE_TOKEN = "pulumi-state-r2"
@@ -49,6 +52,8 @@ SCOPED = (
     (TUNNEL_GROUP, [ACCOUNT_SCOPE]),
     (ACCESS_GROUP, [ACCOUNT_SCOPE]),
     (DNS_GROUP, [ZONE_SCOPE]),
+    (SETTINGS_GROUP, [ZONE_SCOPE]),
+    (WAF_GROUP, [ZONE_SCOPE]),
 )
 EXPECTED_TOKENS = {
     *CLUSTERS_TOKENS,
@@ -492,10 +497,35 @@ def test_clusters_admin_tokens_scope_account_and_only_their_zone(
         }
         assert zone_policy == {
             "effect": "allow",
-            "permission_groups": [{"id": f"scoped-{DNS_GROUP}"}],
+            "permission_groups": [
+                {"id": f"scoped-{name}"} for name in sorted(ZONE_GROUPS)
+            ],
             "resources": _resources(f"com.cloudflare.api.account.zone.{zone}"),
         }
     assert recorder.warnings == []
+
+
+def test_zone_policy_holds_only_the_three_zone_groups_on_its_own_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue 691: no other group and no other resource key in a zone policy."""
+    recorder = _run_program(monkeypatch)
+    allowed = {f"scoped-{name}" for name in ZONE_GROUPS}
+    for key, zone in ZONES.items():
+        token = _token(recorder, f"contabo-clusters-{key}-admin")
+        zone_policy = token["policies"][1]
+        assert {g["id"] for g in zone_policy["permission_groups"]} == allowed
+        assert json.loads(zone_policy["resources"]) == {
+            f"com.cloudflare.api.account.zone.{zone}": "*"
+        }
+
+
+def test_read_token_carries_no_zone_group(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue 691: the read token used by previews is not widened."""
+    recorder = _run_program(monkeypatch)
+    token = _token(recorder, "contabo-clusters-r2-read")
+    ids = {g["id"] for p in token["policies"] for g in p["permission_groups"]}
+    assert not ids & {f"scoped-{name}" for name in ZONE_GROUPS}
 
 
 def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
@@ -631,6 +661,32 @@ def test_stack_config_sets_the_github_owner_and_no_secret() -> None:
     zone_ids = config.pop("contabo-state-backend:zoneIds")
     assert all(isinstance(value, str) for value in config.values())
     assert all(str(value).startswith("REPLACE_WITH_") for value in zone_ids.values())
+
+
+def _zone_id(path: Path, key: str, nested: str) -> str:
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
+    return str(config[key][nested])
+
+
+@pytest.mark.parametrize(
+    ("environment", "stack_file"), [("test", "rehearsal"), ("prod", "main")]
+)
+def test_committed_zone_ids_match_the_clusters_zone(
+    environment: str, stack_file: str
+) -> None:
+    """Issue 691: the token's zone id and the clusters zone id are one value."""
+    backend = _zone_id(
+        PROGRAM_DIR / "Pulumi.state.yaml",
+        "contabo-state-backend:zoneIds",
+        environment,
+    )
+    clusters = _zone_id(
+        _REPO_ROOT / "pulumi" / "clusters" / f"Pulumi.{stack_file}.yaml",
+        "contabo-clusters:zeroTrust",
+        "zoneId",
+    )
+    both_placeholders = all(v.startswith("REPLACE_WITH_") for v in (backend, clusters))
+    assert backend == clusters or both_placeholders
 
 
 def test_requirements_pin_an_exact_pulumi_cloudflare_6x_release() -> None:
