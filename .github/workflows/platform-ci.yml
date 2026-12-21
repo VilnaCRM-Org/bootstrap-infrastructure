@@ -4,7 +4,13 @@ on:
   push:
     branches:
       - main
+  # Issue #257: draft PRs skip the informational Argo CD e2e (k3d, kind) jobs.
+  # They are not required checks. A required job must never skip on drafts (a
+  # stale skip passes protection after `ready`); it uses the failing stub in
+  # pulumi-mutation.yml instead. `ready_for_review` runs the e2e on the same
+  # head SHA. Detect changes and Platform tree checks still run on every push.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -67,7 +73,7 @@ jobs:
 
   cluster:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
     name: Argo CD e2e (${{ matrix.cluster }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
