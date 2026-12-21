@@ -539,6 +539,14 @@ job counts that leg as failed (fail closed: a test leg would then block prod).
 A future `Resource.get` in `pulumi/clusters` would show as a `read` step, which
 the analyser counts as pending; revisit the classification before adding one.
 
+Both previews hold only the R2 read token, which never gains a Zone, DNS,
+Tunnel or Access permission (`docs/r2-buckets.md`). They therefore pass
+`--exclude` for the Cloudflare Zero Trust, DNS record, ruleset and zone
+setting resources (`contabo_drift.py refresh-excludes`); those resources are
+neither refreshed nor planned, so the nightly does not watch them. A unit test
+fails when `pulumi/clusters` adds a Cloudflare type that is neither R2 nor
+excluded. Watching them needs a separate read-only token (follow-up).
+
 ## Cost
 
 - Existing servers are kept. The benchmark VPS and the UK VPS are already

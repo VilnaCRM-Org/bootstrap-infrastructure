@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import fnmatch
 import io
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -780,3 +782,61 @@ def test_prod_block_refuses_a_missing_file(tmp_path: Path) -> None:
 def test_label_constant_matches_the_workflow_contract() -> None:
     """The label the workflow applies is the label the block reads."""
     assert drift.TEST_DRIFT_LABEL == "contabo-drift-test"
+
+
+def test_refresh_excludes_prints_one_pattern_per_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The read-token previews exclude exactly the documented URN patterns."""
+    assert drift.main(["refresh-excludes"]) == drift.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == list(drift.REFRESH_EXCLUDED_URNS)
+    assert all(line.startswith("**cloudflare:index/") for line in lines)
+
+
+def _cloudflare_type_token(class_name: str) -> str:
+    """Return the Pulumi type token of a ``pulumi_cloudflare`` resource class."""
+    module = class_name[0].lower() + class_name[1:]
+    return f"cloudflare:index/{module}:{class_name}"
+
+
+def _urn_matches(pattern: str, urn: str) -> bool:
+    """Match a Pulumi ``--exclude`` wildcard (``**`` any text) against a URN."""
+
+    return fnmatch.fnmatchcase(urn, pattern.replace("**", "*"))
+
+
+# Cloudflare types the R2 read token can refresh (R2 read on the account).
+R2_READABLE_TYPES = frozenset({"Provider", "R2Bucket", "R2BucketLifecycle"})
+
+
+def test_every_cloudflare_type_is_r2_readable_or_excluded() -> None:
+    """A new Cloudflare type in pulumi/clusters must be readable or excluded.
+
+    The drift and idempotence previews refresh with the R2 read token only; a
+    type it cannot read would make every nightly fail and block prod.
+    """
+
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    classes = {
+        match.group(1)
+        for path in root.glob("*.py")
+        for match in re.finditer(r"cloudflare\.([A-Z]\w*)\(", path.read_text())
+    }
+    assert {"R2Bucket", "ZeroTrustTunnelCloudflared"} <= classes
+    for class_name in sorted(classes - R2_READABLE_TYPES):
+        urn = (
+            "urn:pulumi:test::contabo-clusters::"
+            f"{_cloudflare_type_token(class_name)}::example"
+        )
+        assert any(
+            _urn_matches(pattern, urn) for pattern in drift.REFRESH_EXCLUDED_URNS
+        ), class_name
+    for class_name in R2_READABLE_TYPES - {"Provider"}:
+        urn = (
+            "urn:pulumi:test::contabo-clusters::"
+            f"{_cloudflare_type_token(class_name)}::example"
+        )
+        assert not any(
+            _urn_matches(pattern, urn) for pattern in drift.REFRESH_EXCLUDED_URNS
+        ), class_name

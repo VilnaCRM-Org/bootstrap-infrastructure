@@ -238,10 +238,20 @@ jobs:
           pulumi -C "${PROJECT_DIR}" --non-interactive \
             stack select "${TARGET_ENVIRONMENT}"
           pulumi_status=0
+          # The read token cannot read Zone, DNS, Tunnel or Access objects;
+          # leave them out of the refresh (contabo_drift.py refresh-excludes).
+          excludes=()
+          while IFS= read -r pattern; do
+            excludes+=(--exclude "${pattern}")
+          done < <(.venv/bin/python scripts/contabo_drift.py refresh-excludes)
+          if [ "${#excludes[@]}" -eq 0 ]; then
+            echo "::error::the refresh exclude list is empty"
+            exit 1
+          fi
           pulumi -C "${PROJECT_DIR}" --non-interactive preview \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
-            --refresh --expect-no-changes --json --show-sames \
+            --refresh --expect-no-changes --json --show-sames "${excludes[@]}" \
             > "${out}/preview.raw.json" || pulumi_status=$?
           analyse_status=0
           .venv/bin/python scripts/contabo_drift.py analyse \

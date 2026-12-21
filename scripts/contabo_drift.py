@@ -86,6 +86,17 @@ DEFAULT_MAX_GAP_HOURS = 26.0
 SECONDS_PER_HOUR = 3600
 MAX_TABLE_ROWS = 200
 MAX_DIAGNOSTICS = 20
+# The drift and idempotence previews hold only the R2 read token
+# (CLOUDFLARE_R2_READ_TOKEN), which by design never gains a Zone, DNS, Tunnel or
+# Access permission (docs/r2-buckets.md). A refresh of these Cloudflare types
+# would fail with that token, so both previews leave them out of the refresh
+# and of the plan (`pulumi preview --exclude`); the nightly does not watch them.
+REFRESH_EXCLUDED_URNS = (
+    "**cloudflare:index/zeroTrust**",
+    "**cloudflare:index/dnsRecord:DnsRecord::**",
+    "**cloudflare:index/ruleset:Ruleset::**",
+    "**cloudflare:index/zoneSetting:ZoneSetting::**",
+)
 MAX_DIAGNOSTIC_CHARS = 500
 SEVERITY_ERROR = "error"
 
@@ -598,6 +609,12 @@ def _run_matrix(_args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_refresh_excludes(_args: argparse.Namespace) -> int:
+    """Print one ``--exclude`` URN pattern per line for the read-token previews."""
+    print("\n".join(REFRESH_EXCLUDED_URNS))
+    return EXIT_OK
+
+
 def _positive_hours(text: str) -> float:
     """Parse a positive number of hours for argparse."""
     try:
@@ -614,6 +631,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=DESCRIPTION)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("matrix", help="print the nightly job matrix")
+    commands.add_parser(
+        "refresh-excludes", help="print the URN patterns the previews exclude"
+    )
     analyse = commands.add_parser("analyse", help="report drift in a preview")
     analyse.add_argument("--preview", type=Path, required=True)
     analyse.add_argument(
@@ -639,6 +659,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 COMMANDS: dict[str, Callable[[argparse.Namespace], int]] = {
     "matrix": _run_matrix,
+    "refresh-excludes": _run_refresh_excludes,
     "analyse": _run_analyse,
     "issue-body": _run_issue_body,
     "gap": _run_gap,

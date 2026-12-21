@@ -460,3 +460,20 @@ def test_report_job_keeps_going_after_one_failed_environment() -> None:
     assert run.count("|| return 1") >= 10
     assert run.rstrip().endswith('exit "${bad}"')
     assert run.index("handle_gap;") > run.index("done 3<<<")
+
+
+def test_read_token_previews_exclude_unreadable_cloudflare_types() -> None:
+    """Drift and idempotence previews pass the helper's exclude patterns."""
+    runs = [
+        _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"],
+        next(
+            step["run"]
+            for step in _steps(PULUMI_JOBS, "idempotence")
+            if "pulumi -C" in step.get("run", "") and "preview" in step["run"]
+        ),
+    ]
+    for run in runs:
+        assert "scripts/contabo_drift.py refresh-excludes" in run
+        assert '--show-sames "${excludes[@]}"' in run
+        assert 'if [ "${#excludes[@]}" -eq 0 ]; then' in run
+        assert run.index("refresh-excludes") < run.index("--refresh")

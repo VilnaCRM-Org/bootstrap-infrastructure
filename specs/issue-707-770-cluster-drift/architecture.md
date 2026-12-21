@@ -38,6 +38,9 @@ Subcommands, all pure file-in/file-out, exit 0 clean, 1 findings, 2 refused
   scheduled run ever (no earlier one) is not a gap. A gap is an earlier run
   older than the limit or concluded `cancelled`, `skipped`, `startup_failure`
   or `stale`.
+- `refresh-excludes`: prints the `--exclude` URN patterns (Cloudflare Zero
+  Trust, DNS record, ruleset, zone setting) that both read-token previews pass,
+  because the R2 read token cannot read those types (merge of #808).
 - `prod-block --issues ISSUES`: exit 1 when any open issue carries
   `contabo-drift-test`.
 
