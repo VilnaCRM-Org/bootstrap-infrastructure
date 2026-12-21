@@ -9,11 +9,12 @@ config:
   contabo-clusters:cloudflareAccountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-clusters:region: EU
   contabo-clusters:productId: V167
-  # The firewall stays detached for now. Attach it in its own later PR, after
-  # main-1, main-2 and main-3 are verified and the rehearsal generation 2
-  # reinstall under the attached firewall passed. The plan check RI019 refuses
-  # an earlier attach (issue 792, docs/k3s-node-bootstrap.md).
-  contabo-clusters:firewallAttach: false
+  # Attached (issue 792): only UDP 51820 from the main peers' public /32
+  # addresses is accepted. Apply after main-1, main-2 and main-3 are verified
+  # and the rehearsal generation 2 reinstall under the attached firewall
+  # passed; RI019 refuses the up while a main node is unverified. Undo: a
+  # reviewed revert plus `/pulumi prod up` (API only, no node access).
+  contabo-clusters:firewallAttach: true
   # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry per
   # node is added only by a reviewed rollout PR (docs/k3s-node-bootstrap.md).
   contabo-clusters:image: ubuntu-24.04
