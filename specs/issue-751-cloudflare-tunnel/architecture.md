@@ -187,7 +187,8 @@ and `docs/platform-tree.md` if it lists add-ons.
   tunnel and Access gate the network path only.
 - SSH over Access with short-lived certificates.
 - Edge hostnames on the ingress tunnel (S3.1) and attaching the Contabo
-  firewall (#792).
+  firewall (#792). Note: #792 has since attached the rehearsal firewall; owner
+  step 6 in docs/cloudflare-access.md checks the connector under it.
 
 ## Owner steps (after merge)
 

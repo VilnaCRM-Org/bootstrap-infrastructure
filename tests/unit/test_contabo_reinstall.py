@@ -3640,7 +3640,7 @@ def test_missing_cloudflare_credential_is_ri008_names_only(
         (urllib.error.URLError("boom " + S_HOST_TOKEN), "failed: URLError"),
     ],
 )
-def test_lookup_failures_are_ri018_and_write_nothing(
+def test_lookup_failures_are_ri020_and_write_nothing(
     tmp_path: Path,
     cloud: FakeCloudInit,
     seam: FakeSeam,

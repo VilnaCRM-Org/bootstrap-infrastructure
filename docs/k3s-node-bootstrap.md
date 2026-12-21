@@ -200,7 +200,7 @@ Live checks:
 | Statefulness, first boot | Rehearsal-1 generation 2 reinstall with the firewall attached; done report `"result": "ok"` | Before the `main` attach | First boot (R2, GitHub, apt, DNS, NTP) survives the firewall |
 | External scan | `make contabo-network-check` from a non-peer host | Baseline now; again after each attach | Nothing answers TCP from a non-peer, including 6443 and 10250 |
 | Provider layer | Preview after `up` shows `cluster-fw` `same` with the instance ids | After each attach | The Contabo firewall is attached with the reviewed rules |
-| Host layer | `nft list table inet vilna_host` through Cloudflare Access | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
+| Host layer | `nft list table inet vilna_host` through Cloudflare Access once `zeroTrust` is enabled; before that from the rescue system (docs/cloudflare-access.md) | After each reinstall | `nftables` drops 6443 and 10250 from non-peers on its own |
 | WireGuard only (R63) | `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` on main-2 during a pod-to-pod request to main-3 captures no packet | After the `main` joins | Node-to-node traffic is only WireGuard |
 
 `make contabo-network-check` needs no credential. It reads `cluster.nodeCidrs`
@@ -297,9 +297,11 @@ Only when `contabo-clusters:zeroTrust.enabled` is `true` for the stack.
 
 ## Admin access
 
-There is no SSH. After a reinstall, access the node through Cloudflare Access
-(S38.3) or the Contabo VNC console. `sshKeySecretIds` only supports the
-console and rescue path.
+There is no SSH. Cloudflare Access (S38.3) reaches a node only after
+`zeroTrust.enabled` is true and the node is reinstalled. Until then, and as
+break-glass, use the Contabo rescue system plus the VNC console: nodes have no
+console login (docs/cloudflare-access.md). `sshKeySecretIds` only supports the
+rescue path.
 
 ## Recovery
 
