@@ -890,7 +890,9 @@ def test_committed_stack_files_respect_the_node_cap() -> None:
     assert guard.check_nodes(list(configs.values())).ok
     for config in configs.values():
         assert guard.check_stack_firewall(config).ok
-        assert config.firewall_attach is False
+    # Issue 792: only rehearsal attaches now; main attaches after its joins.
+    assert configs["main"].firewall_attach is False
+    assert configs["rehearsal"].firewall_attach is True
 
 
 # ---------------------------------------------------------------- placeholders
@@ -2066,3 +2068,11 @@ def test_preview_command_runs_the_firewall_steps_check(tmp_path: Path) -> None:
     )
     argv = ["preview", "--input", str(preview), "--stack-config", str(config)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
+
+
+def test_firewall_guards_have_distinct_result_names() -> None:
+    """The preview-rule guard and the committed-config guard differ in name."""
+    rules = guard.check_firewall({"rules": []})
+    config = guard.check_stack_firewall(_config("main", MAIN_NODES))
+    assert rules.check == "firewall"
+    assert config.check == "firewall-config"
