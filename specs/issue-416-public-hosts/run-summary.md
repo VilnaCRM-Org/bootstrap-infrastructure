@@ -1,0 +1,39 @@
+# Run summary: S3.10 (#416), public hosts
+
+Times are Asia/Tbilisi (UTC+4). Plugin flow: devops-sdlc roles. Plan and
+gates by Opus, implementation by a Sonnet builder (`claude-router:builder`;
+the devops-sdlc implementer needs a host-policy attestation, as in #808).
+
+## Identity
+
+- Task `issue-416`, target `pulumi/clusters` (stacks rehearsal = test zone
+  `vilnacrmtest.com`, main = prod zone `vilnacrm.com`) and the pre-apply guard.
+- Branch `claude/416-public-hosts-4d23dd`, based on PR #808 head `49110ad`
+  (S38.3 tunnel, unmerged). Rebase onto `main` after #808 merges.
+
+## Stages
+
+| Stage | Status | Evidence |
+| --- | --- | --- |
+| plan | PASSED | `architecture.md` |
+| design security gate R1 | REVISE, 8 findings folded in | exact edgeService allowlist; guard rules for tunnel ingress and DNS names; `serve` switch for rollback; MX/SPF owner pre-check; S3.7 reuses the record names; explicit HTTPRoute hostnames handed to S3.1/S7.8; import limits stated; regex edge tests |
+| implement | PASSED | 0e678ec; 555 targeted tests, 735 contract tests; `_zero_trust.py`, `__main__.py`, guard 100% line+branch; ruff, bandit, xenon clean |
+
+## Decisions (made autonomously; each with its reason)
+
+| Decision | Reason |
+| --- | --- |
+| Base on #808, not `main` | the ingress tunnel exists only there |
+| Separate `publicHosts.enabled` and `serve` switches under `zeroTrust` | admin tunnels can go live before the edge exists; `serve: false` is a one-step take-down while the guard refuses DNS deletes |
+| Fixed host list in code | a config list could publish a platform UI by typo |
+| Edge Service exact allowlist, `traefik.edge` | no dashboard port, no other namespace, no kube API |
+| Flags restricted at the tunnel to OFREP evaluate paths | defence in depth; the POST-only, CORS and rate-limit HTTPRoute waits for S9.6 (second part of S3.10) |
+| HTTPRoutes not in this PR | S7.8 (#451) owns the website route, S39.12 the holding page, S3.1 the Gateway |
+| Zone ids not committed | not secret, but unreadable here without a token; #808 already lists them as an owner step |
+| `importIds` keyed `apex/www/app/flags` | `@` needs YAML quoting; keys equal resource names |
+
+## Not verified
+
+- Nothing ran against Cloudflare. Apex CNAME next to MX/TXT, the path regex
+  at cloudflared and import behaviour are confirmed at the first rehearsal
+  `up`.
