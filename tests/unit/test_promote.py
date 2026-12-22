@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import asdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +67,8 @@ class FakeGitHub:
         self.artifacts: list[dict[str, Any]] = []
         self.runs: dict[int, dict[str, Any]] = {}
         self.own = [OLDER, OWN]
-        self.deployed_at = "1970-01-01T00:00:00Z"
+        # Commits of deploy/prod with the verdict "healthy".
+        self.healthy = [self.commit("deploy/prod", 0)]
 
     @staticmethod
     def commit(branch: str, index: int) -> str:
@@ -100,8 +100,11 @@ class FakeGitHub:
         if tail.startswith("compare/"):
             line = [*self.source, self.commit("main", 0)]
             return self._compare(line, tail)
-        if tail == f"commits/{self.commit('deploy/prod', 0)}":
-            return {"commit": {"committer": {"date": self.deployed_at}}}
+        if tail.startswith("git/matching-refs/tags/prod/?"):
+            name = "refs/tags/prod/healthy-"
+            return [
+                {"ref": f"{name}{sha}", "object": {"sha": sha}} for sha in self.healthy
+            ]
         head = tail.removeprefix("commits?sha=").partition("&")[0]
         assert tail == f"commits?sha={head}&path={rr.RELEASE_PATH}&per_page=30"
         branch = "main" if head == self.commit("main", 0) else "deploy/prod"
@@ -213,13 +216,13 @@ class World:
     def chosen(self) -> str | None:
         promote = (self.root / "output").read_text(encoding="utf-8")
         plan = self.root / "plan.json"
-        # The catalog of this repository does not deploy the website to prod yet.
-        watch = "watch=false\n" if plan.exists() else ""
-        assert promote == f"promote={json.dumps(plan.exists())}\n{watch}"
+        assert promote == f"promote={json.dumps(plan.exists())}\n"
         if not plan.exists():
             assert "nothing to promote: " in self.text
             return None
-        return json.loads(plan.read_text(encoding="utf-8"))["record"]["source_sha"]
+        return json.loads(plan.read_text(encoding="utf-8"))["plan"]["record"][
+            "source_sha"
+        ]
 
     def release(self, *commits: str) -> None:
         """Let ``main`` name one release after another."""
@@ -246,8 +249,8 @@ def test_the_release_of_main_is_chosen_after_the_whole_soak(
     assert origins == [] and world.verifier.calls == []
     assert world.serve(C3) == C3
     plan = json.loads((world.root / "plan.json").read_text(encoding="utf-8"))
-    assert plan.pop("made") == world.now
-    assert plan == {"record": asdict(record(C3)), "prod": None, "run": "77.1"}
+    want = {"record": asdict(record(C3)), "prod": None}
+    assert plan == {"run": "77.1", "made": world.now, "plan": want}
     assert origins == [C3]
     assert world.verifier.calls == [
         (
@@ -431,33 +434,24 @@ def test_both_environments_must_analyse_the_canary(
     assert f"the canary analysis is off in {env}" in world.text
 
 
-def test_nothing_is_promoted_while_the_last_deployment_is_watched(
-    world: World,
-) -> None:
+def test_nothing_replaces_a_deployment_without_a_verdict(world: World) -> None:
+    # The watch was cancelled, crashed or still runs: time alone changes nothing.
     world.github.history["deploy/prod"] = [record(C1).render()]
-    done = world.now + 9 * 900 + 1
-    world.github.deployed_at = (
-        datetime.fromtimestamp(done - pm.WATCHED, UTC)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
+    world.github.healthy = []
     world.serve(C2)
-    assert world.serve(C3, runs=8) is None
-    assert "the last deployment is still being watched" in world.text
+    assert world.serve(C3, runs=100) is None
+    assert "on deploy/prod has no verdict; the job `watch` looks at prod" in world.text
+    assert "start `service-rollback.yml`" in world.text
+    world.github.healthy = [world.github.commit("deploy/prod", 0)]
     assert world.serve(C3) == C3
 
 
-def test_only_a_deployed_service_is_watched(tmp_path: Path) -> None:
-    path = tmp_path / pm.TENANTS_DIR / "website.yaml"
-    path.parent.mkdir(parents=True)
-    for text, watched in (
-        ("tenant: {name: website}", False),
-        ("tenant: {deploy: {test: true, prod: false}}", False),
-        ('tenant: {deploy: {test: true, prod: "true"}}', False),
-        ("tenant: {deploy: {test: true, prod: true}}", True),
-    ):
-        path.write_text(text, encoding="utf-8")
-        assert pm._is_deployed(tmp_path, "website") is watched
+def test_a_rollback_needs_no_verdict(world: World) -> None:
+    texts = [record(item).render() for item in (C1, C2, C1)]
+    world.github.history["deploy/prod"] = texts
+    world.github.healthy = []
+    world.serve(C2)
+    assert world.serve(C3, runs=9) == C3
 
 
 def test_the_soak_is_never_shorter_than_an_hour() -> None:

@@ -9,24 +9,33 @@ commit too; it repeats the record of an earlier tag.
 An open ``hold-prod`` issue stops every promotion, up to the moment before the write. It
 never stops a rollback.
 
+Every commit of the branch has one state, which can be read from the branch and its
+protected tags alone (S8.8). Only a head with a known state may be replaced by a
+promotion; a rollback may replace any.
+
+* ``healthy``: the tag ``prod/healthy-<commit>`` exists;
+* ``failed``: the tag ``prod/failed-<commit>`` exists. There was nothing to go back to;
+* ``rolled back``: the commit repeats an earlier record;
+* unknown: anything else. ``prod_watch.py`` watches such a head until it has a verdict.
+
 Standard library only: the job that holds the App token installs nothing.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from _release_history import Releases
 from _release_http import GitHub, HttpError, default_opener
+from _run_plan import PlanError, unseal
 from release_pr import RefusedError, descends, main_commit
 from release_record import RELEASE_PATH, SERVICE_RE, RecordError, ReleaseRecord
 
@@ -34,7 +43,11 @@ PROD_BRANCH = "deploy/prod"
 HOLD_LABEL = "hold-prod"
 TAG_RE = re.compile(r"refs/tags/prod/([0-9]{8})\.([1-9][0-9]*)")
 PAGE = 100
-MAX_AGE = 20 * 60
+HEALTHY, FAILED, ROLLED_BACK = "healthy", "failed", "rolled back"
+
+
+class NothingOlderError(RefusedError):
+    """There is no release that a rollback could take."""
 
 
 def open_holds(github: GitHub, repo: str) -> list[int]:
@@ -47,40 +60,17 @@ def open_holds(github: GitHub, repo: str) -> list[int]:
     return [item["number"] for item in issues]
 
 
-def run_name(env: Mapping[str, str]) -> str:
-    """Return the run and the attempt of this workflow, for example ``123.1``."""
-    name = f"{env.get('GITHUB_RUN_ID', '')}.{env.get('GITHUB_RUN_ATTEMPT', '')}"
-    if not re.fullmatch(r"[0-9]+\.[0-9]+", name):
-        raise RefusedError("GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are not set")
-    return name
-
-
 @dataclass(frozen=True)
 class Promotion:
-    """A verified release, valid only for one run and one state of ``deploy/prod``."""
+    """A verified release, and the commit of ``deploy/prod`` it was verified for."""
 
     record: ReleaseRecord
     prod: str | None
-    run: str
-    made: int
-
-    def dump(self) -> str:
-        """Return the plan file."""
-        return json.dumps(asdict(self))
-
-    def check(self, run: str, now: float) -> None:
-        """Refuse a plan of another run or attempt, or an old one."""
-        if self.run != run:
-            raise RefusedError(f"the plan is of run {self.run}, this is run {run}")
-        if not 0 <= now - self.made <= MAX_AGE:
-            raise RefusedError("the plan is too old; the next run plans again")
 
 
-def load_promotion(text: str) -> Promotion:
-    """Read a plan that an earlier job of the same run wrote."""
-    plan = json.loads(text)
-    record = ReleaseRecord(**plan["record"])
-    return Promotion(record, plan["prod"], plan["run"], plan["made"])
+def load_promotion(plan: Mapping[str, Any]) -> Promotion:
+    """Read a plan that an earlier job of the same run made."""
+    return Promotion(ReleaseRecord(**plan["record"]), plan["prod"])
 
 
 @dataclass(frozen=True)
@@ -103,22 +93,43 @@ class ProdBranch:
         """Return the commit of the branch, or ``None`` before the first promotion."""
         return self.github.branch(self.releases.repo, PROD_BRANCH)
 
-    def tags(self) -> dict[str, str]:
-        """Return every ``prod/*`` tag and the commit that it names."""
+    def _refs(self) -> dict[str, str]:
+        """Return every tag ``prod/*`` and the commit that it names."""
         found: dict[str, str] = {}
         page = 1
         while True:
             query = f"per_page={PAGE}&page={page}"
             listed = self._call("GET", f"matching-refs/tags/prod/?{query}")
-            new = {
-                item["ref"]: item["object"]["sha"]
-                for item in listed
-                if TAG_RE.fullmatch(item["ref"]) and item["ref"] not in found
-            }
-            if not new:
+            new = {item["ref"]: item["object"]["sha"] for item in listed}
+            if new.keys() <= found.keys():
                 return found
             found |= new
             page += 1
+
+    def tags(self) -> dict[str, str]:
+        """Return the tags of the deployments and the commits that they name."""
+        refs = self._refs()
+        return {name: sha for name, sha in refs.items() if TAG_RE.fullmatch(name)}
+
+    def state(self, commit: str) -> str:
+        """Return the state of a commit of the branch, ``""`` when it is unknown."""
+        refs = self._refs()
+        for state in (HEALTHY, FAILED):
+            if refs.get(f"refs/tags/prod/{state}-{commit}") == commit:
+                return state
+        records = [item for _sha, item in self.releases.history(commit, strict=True)]
+        return ROLLED_BACK if records and records[0] in records[1:] else ""
+
+    def mark(self, commit: str, state: str) -> str:
+        """Record the verdict about a commit for good."""
+        name = f"refs/tags/prod/{state}-{commit}"
+        try:
+            self._call("POST", "refs", {"ref": name, "sha": commit})
+        except HttpError:
+            # An earlier answer may have been lost.
+            if self._refs().get(name) != commit:
+                raise
+        return f"{commit} is {state}"
 
     def tag(self, commit: str, day: str) -> str:
         """Tag a commit of the branch, unless it has a tag already; return the name."""
@@ -146,22 +157,29 @@ class ProdBranch:
     def _move(self, parent: str | None, commit: str, day: str) -> str:
         """Make ``commit`` the head, if ``parent`` still is; return its tag.
 
-        A failed tag does not undo the deployment, so it must not hide it either.
+        The answer of GitHub may be lost although the branch has moved. So after an
+        error the branch itself says what happened.
         """
-        if parent is None:
-            ref = f"refs/heads/{PROD_BRANCH}"
-            self._call("POST", "refs", {"ref": ref, "sha": commit})
-        else:
-            update = {"sha": commit, "force": False}
-            self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
+        print(f"{PROD_BRANCH}: {parent} is replaced by {commit}", flush=True)
+        try:
+            if parent is None:
+                ref = f"refs/heads/{PROD_BRANCH}"
+                self._call("POST", "refs", {"ref": ref, "sha": commit})
+            else:
+                update = {"sha": commit, "force": False}
+                self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
+        except HttpError:
+            if self.head() != commit:
+                raise
         try:
             return self.tag(commit, day)
         except HttpError as error:
+            # The deployment counts, with or without its tag.
             print(f"::warning::{error}; the next deployment adds the tag")
             return "a commit without a tag"
 
-    def promote(self, plan: Promotion, day: str) -> tuple[str, str]:
-        """Deploy the planned release to prod; return the commit and its tag."""
+    def promote(self, plan: Promotion, day: str) -> str:
+        """Deploy the planned release to prod; return what was done."""
         if plan.record.service != self.service:
             raise RefusedError("the plan is for another service")
         head = self.head()
@@ -178,13 +196,15 @@ class ProdBranch:
         holds = open_holds(self.github, self.releases.repo)
         if holds:
             raise RefusedError(f"open {HOLD_LABEL} issues: {holds}")
-        return commit, self._move(head, commit, day)
+        tag = self._move(head, commit, day)
+        return f"{plan.record.source_sha} goes to prod as {tag}"
 
     def rollback(self, name: str, day: str, only: str | None = None) -> str:
         """Deploy the release of an earlier tag again; return what was done.
 
         Without a name it is the newest release that is older than the current one.
-        A hold does not matter here. With ``only`` it replaces no other commit.
+        Neither a hold nor the state of the current commit matters here. With ``only``
+        it replaces no other commit.
         """
         head = self.head()
         if only is not None and head != only:
@@ -195,7 +215,7 @@ class ProdBranch:
         self.tag(head, day)
         found = self._tagged(name, head) if name else self._previous(head, current)
         if found is None or found == current:
-            raise RefusedError("there is no other tagged release to go back to")
+            raise NothingOlderError("there is no other tagged release to go back to")
         tag = self._move(head, self._prepare(head, found), day)
         return f"{current.source_sha} is replaced by {found.source_sha} as {tag}"
 
@@ -227,7 +247,6 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     promote = commands.add_parser("promote")
     promote.add_argument("--plan", type=Path, required=True)
-    promote.add_argument("--github-output", type=Path, required=True)
     rollback = commands.add_parser("rollback")
     rollback.add_argument("--tag", default="")
     for command in (promote, rollback):
@@ -246,12 +265,9 @@ def _run(
     day = time.strftime("%Y%m%d", time.gmtime(now))
     if args.command == "rollback":
         return branch.rollback(args.tag, day)
-    plan = load_promotion(args.plan.read_text(encoding="utf-8"))
-    plan.check(run_name(env), now)
-    commit, tag = branch.promote(plan, day)
-    with args.github_output.open("a", encoding="utf-8") as handle:
-        handle.write(f"commit={commit}\n")
-    return f"{plan.record.source_sha} goes to prod as {tag}"
+    text = args.plan.read_text(encoding="utf-8")
+    plan = load_promotion(unseal(text, env, now))
+    return branch.promote(plan, day)
 
 
 def main(
@@ -265,7 +281,7 @@ def main(
     github = GitHub(env.get("GH_TOKEN", ""), opener or default_opener())
     try:
         print(_run(args, github, env, time.time() if now is None else now))
-    except (RefusedError, RecordError, HttpError) as error:
+    except (RefusedError, PlanError, RecordError, HttpError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
     return 0

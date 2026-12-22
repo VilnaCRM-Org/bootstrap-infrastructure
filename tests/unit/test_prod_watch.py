@@ -19,6 +19,7 @@ import release_record as rr  # noqa: E402
 
 NEW, OLD = ("2" * 40, "1" * 40)
 HEAD = "d" * 40
+REPO = "VilnaCRM-Org/website"
 DOWN: set[str] = set()
 
 
@@ -97,29 +98,52 @@ def record(sha: str) -> rr.ReleaseRecord:
 
 
 class GitHub:
-    """Answers for the issues and for ``release.yaml`` at the watched commit."""
+    """Answers for ``deploy/prod``, its tags and the issues."""
 
     def __init__(self) -> None:
         self.token = "test"
+        self.head: str | None = HEAD
         self.text = record(NEW).render()
+        self.tags: dict[str, str] = {}
         self.open: Any = []
         self.labels = [{"name": "hold-prod"}]
         self.error = ""
+        self.lost = False
         self.issues: list[dict[str, Any]] = []
+
+    def branch(self, repo: str, name: str) -> str | None:
+        assert (repo, name) == (REPO, "deploy/prod")
+        return self.head
 
     def file(self, repo: str, path: str, commit: str) -> tuple[str, str]:
         assert (path, commit) == (rr.RELEASE_PATH, HEAD)
         return self.text, "blob"
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:
-        if method == self.error:
-            raise web.HttpError(500, "issues")
+        tail = path.removeprefix(f"repos/{REPO}/")
+        if self.error and self.error in f"{method} {tail}":
+            raise web.HttpError(500, tail)
         if method == "GET":
-            assert path.endswith("issues?state=open&labels=hold-prod&per_page=100")
-            return self.open
-        assert (method, path) == ("POST", "repos/VilnaCRM-Org/website/issues")
+            return self._get(tail)
+        assert method == "POST"
+        if tail == "git/refs":
+            self.tags[payload["ref"]] = payload["sha"]
+            if self.lost:
+                raise web.HttpError(0, "the answer was lost")
+            return None
+        assert tail == "issues"
         self.issues.append(payload)
         return {"number": 9, "labels": self.labels}
+
+    def _get(self, tail: str) -> Any:
+        if tail == "issues?state=open&labels=hold-prod&per_page=100":
+            return self.open
+        if tail.startswith("commits?"):
+            return [{"sha": HEAD}]
+        assert tail.startswith("git/matching-refs/tags/prod/?per_page=100&page=")
+        return [
+            {"ref": name, "object": {"sha": sha}} for name, sha in self.tags.items()
+        ]
 
 
 @pytest.fixture
@@ -148,26 +172,103 @@ def rollbacks(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return seen
 
 
+# Which deployment is watched
+
+TENANT = "tenant:\n  name: website\n  deploy:\n    test: true\n    prod: {}\n"
+OUTPUT = "output"
+
+
+def look(site: Site, root: Path, deployed: str = "true") -> int:
+    catalog = root / "platform/tenancy/tenants/website.yaml"
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    catalog.write_text(TENANT.format(deployed), encoding="utf-8")
+    argv = ["--root", str(root), "watch", "--service", "website"]
+    argv += ["--github-output", str(root / OUTPUT)]
+    return pw.main(argv, {"GH_TOKEN": "test"}, clock=site.clock)
+
+
+def test_the_head_of_the_branch_gets_a_verdict(
+    site: Site, github: GitHub, tmp_path: Path, capsys: Any
+) -> None:
+    # Nothing tells the watch which run deployed it, or how that run ended.
+    site.looks = [{NEW}]
+    assert look(site, tmp_path) == 0
+    assert (tmp_path / OUTPUT).read_text() == f"commit={HEAD}\nverdict=healthy\n"
+    assert capsys.readouterr().out == f"{NEW}: healthy\n"
+
+
+def test_a_watch_that_never_ended_is_started_again(
+    site: Site, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cancelled(*_args: Any) -> str:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pw, "watch", cancelled)
+        with pytest.raises(KeyboardInterrupt):
+            look(site, tmp_path)
+    assert not (tmp_path / OUTPUT).exists() and github.tags == {}
+    site.looks = [{NEW}]
+    assert look(site, tmp_path) == 0
+    assert "verdict=healthy" in (tmp_path / OUTPUT).read_text()
+
+
+@pytest.mark.parametrize("state", ["healthy", "failed"])
+def test_a_deployment_with_a_verdict_is_not_watched_again(
+    site: Site, github: GitHub, tmp_path: Path, capsys: Any, state: str
+) -> None:
+    github.tags = {f"refs/tags/prod/{state}-{HEAD}": HEAD}
+    assert look(site, tmp_path) == 0
+    assert capsys.readouterr().out == f"nothing to watch: {HEAD} is {state}\n"
+    assert site.seen == 0 and not (tmp_path / OUTPUT).exists()
+
+
+@pytest.mark.parametrize("value", ["false", '"true"', "true2", ""])
+def test_nothing_is_watched_before_a_cluster_follows_the_branch(
+    site: Site, github: GitHub, tmp_path: Path, capsys: Any, value: str
+) -> None:
+    assert look(site, tmp_path, value) == 0
+    assert "no cluster follows" in capsys.readouterr().out
+    assert site.seen == 0 and not (tmp_path / OUTPUT).exists()
+    github.head = None
+    assert look(site, tmp_path) == 0
+    assert "deploy/prod does not exist yet" in capsys.readouterr().out
+
+
+def test_the_real_catalog_does_not_deploy_to_prod_yet() -> None:
+    text = (ROOT / "platform/tenancy/tenants/website.yaml").read_text()
+    assert pw.DEPLOYED_RE.search(text) is None
+
+
+def test_an_unreadable_deployment_gets_no_verdict(
+    site: Site, github: GitHub, tmp_path: Path, capsys: Any
+) -> None:
+    github.text = rr.placeholder("website")
+    assert look(site, tmp_path) == 1
+    assert "holds no release" in capsys.readouterr().err
+    github.error = "GET git/matching-refs"
+    assert look(site, tmp_path) == 1
+    assert site.seen == 0 and not (tmp_path / OUTPUT).exists()
+
+
+# What follows a verdict
+
+
 def settle(verdict: str, token: str = "test") -> int:
     argv = ["settle", "--service", "website", "--commit", HEAD, "--verdict", verdict]
     return pw.main(argv, {"GH_TOKEN": token})
 
 
-def test_the_watch_reports_a_verdict_about_the_deployed_release(
-    site: Site, github: GitHub, tmp_path: Path, capsys: Any
+def test_a_healthy_verdict_is_recorded_for_that_commit(
+    github: GitHub, rollbacks: list[Any]
 ) -> None:
-    output = tmp_path / "output"
-    argv = ["watch", "--service", "website", "--commit", HEAD]
-    argv += ["--github-output", str(output)]
-    env = {"GH_TOKEN": "test"}
-    site.looks = [{NEW}]
-    assert pw.main(argv, env, clock=site.clock) == 0
-    assert output.read_text() == "verdict=healthy\n"
-    assert capsys.readouterr().out == f"{NEW}: healthy\n"
-    github.text = rr.placeholder("website")
-    assert pw.main(argv, env, clock=site.clock) == 1
-    assert "holds no release" in capsys.readouterr().err
-    assert output.read_text() == "verdict=healthy\n"
+    for lost in (False, True):
+        github.tags, github.lost = {}, lost
+        assert settle("healthy") == 0
+        assert github.tags == {f"refs/tags/prod/healthy-{HEAD}": HEAD}
+    assert github.issues == [] and rollbacks == []
+    github.tags, github.error = {}, "POST git/refs"
+    assert settle("healthy") == 1 and github.tags == {}
 
 
 def test_a_failure_opens_the_hold_and_puts_the_old_release_back(
@@ -178,18 +279,26 @@ def test_a_failure_opens_the_hold_and_puts_the_old_release_back(
     (issue,) = github.issues
     assert issue["labels"] == ["hold-prod"] and issue["title"].endswith(": failed")
     assert HEAD in issue["body"] and "The rollout failed" in issue["body"]
-    assert rollbacks == [("", HEAD)]
+    assert rollbacks == [("", HEAD)] and github.tags == {}
 
 
-@pytest.mark.parametrize(
-    ("verdict", "text"),
-    [("waiting", "still paused"), ("", "without a verdict"), ("x", "without a")],
-)
-def test_without_a_clear_failure_only_the_hold_opens(
-    github: GitHub, rollbacks: list[Any], verdict: str, text: str
+def test_a_paused_canary_opens_the_hold_and_changes_nothing(
+    github: GitHub, rollbacks: list[Any]
 ) -> None:
-    assert settle(verdict) == 0
-    assert text in github.issues[0]["body"] and rollbacks == []
+    assert settle("waiting") == 0
+    assert "still paused" in github.issues[0]["body"]
+    # The state stays unknown, so the next run watches again.
+    assert rollbacks == [] and github.tags == {}
+
+
+def test_a_verdict_about_an_older_deployment_does_not_matter(
+    github: GitHub, rollbacks: list[Any], capsys: Any
+) -> None:
+    github.head = "e" * 40
+    for verdict in ("healthy", "failed", "waiting"):
+        assert settle(verdict) == 0
+        assert "deploy/prod moved on" in capsys.readouterr().out
+    assert github.issues == [] and rollbacks == [] and github.tags == {}
 
 
 def test_one_hold_is_enough(github: GitHub, rollbacks: list[Any]) -> None:
@@ -202,7 +311,12 @@ def test_a_hold_that_cannot_be_opened_does_not_stop_the_rollback(
     github: GitHub, rollbacks: list[Any], capsys: Any
 ) -> None:
     for count, change in enumerate(
-        ({"error": "GET"}, {"error": "POST"}, {"error": "", "labels": []}), start=1
+        (
+            {"error": "GET issues"},
+            {"error": "POST issues"},
+            {"error": "", "labels": []},
+        ),
+        start=1,
     ):
         vars(github).update(change)
         assert settle("failed") == 1
@@ -210,19 +324,38 @@ def test_a_hold_that_cannot_be_opened_does_not_stop_the_rollback(
         assert len(rollbacks) == count
 
 
-def test_a_refused_rollback_keeps_the_hold(
+def test_a_first_release_that_failed_waits_for_a_person(
     github: GitHub, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
     def refuse(*_args: Any) -> str:
-        raise pb.RefusedError("there is no other tagged release to go back to")
+        raise pb.NothingOlderError("there is no other tagged release to go back to")
 
     monkeypatch.setattr(pb.ProdBranch, "rollback", refuse)
+    # Without the hold the next release would follow by itself, so nothing is recorded.
+    github.error = "POST issues"
     assert settle("failed") == 1
-    assert "no other tagged release" in capsys.readouterr().err
+    assert "no other tagged release" in capsys.readouterr().err and github.tags == {}
+    github.error = ""
+    assert settle("failed") == 0
+    assert "there is no older release" in capsys.readouterr().out
+    assert github.tags == {f"refs/tags/prod/failed-{HEAD}": HEAD}
     assert len(github.issues) == 1
 
 
-def test_a_token_is_required(github: GitHub, capsys: Any) -> None:
+def test_a_failed_rollback_is_tried_again_by_the_next_run(
+    github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_args: Any) -> str:
+        raise web.HttpError(502, "git/refs")
+
+    monkeypatch.setattr(pb.ProdBranch, "rollback", fail)
+    assert settle("failed") == 1
+    assert len(github.issues) == 1 and github.tags == {}
+
+
+def test_a_token_and_a_known_verdict_are_required(github: GitHub, capsys: Any) -> None:
     assert settle("failed", token="") == 1
     assert "GH_TOKEN is not set" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        settle("")
     assert github.issues == []

@@ -31,8 +31,16 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
         "vars.RELEASE_AUTOMATION_ENABLED == 'true' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
+    assert JOBS["refused"]["if"] == (
+        f"needs.plan.outputs.refused != '[]' && {SAME_ACTOR}"
+    )
+    # The switch is read again when the job with the key starts.
+    assert JOBS["open"]["if"] == (
+        "vars.RELEASE_AUTOMATION_ENABLED == 'true' "
+        "&& needs.plan.outputs.open != '[]' "
+        f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    )
     for name in ("open", "refused"):
-        assert JOBS[name]["if"] == f"needs.plan.outputs.{name} != '[]' && {SAME_ACTOR}"
         assert JOBS[name]["needs"] == ["dispatch-guard", "plan"]
 
 

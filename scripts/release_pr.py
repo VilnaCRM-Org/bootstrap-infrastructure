@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -30,6 +31,7 @@ from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
 from _release_origin import Origin
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
+from _run_plan import PlanError, seal, unseal
 from release_record import (
     ORG,
     RELEASE_PATH,
@@ -55,7 +57,14 @@ class RefusedError(Exception):
     """The run stops without a release; the message says why."""
 
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, ChangeError, HttpError)
+EXPECTED_ERRORS = (
+    RefusedError,
+    PlanError,
+    RecordError,
+    SignatureError,
+    ChangeError,
+    HttpError,
+)
 
 
 @dataclass(frozen=True)
@@ -381,11 +390,6 @@ def _body(record: ReleaseRecord) -> str:
     )
 
 
-def load_plan(path: Path) -> Plan:
-    """Read a plan written by ``plan`` in an earlier job of the same run."""
-    return Plan(**json.loads(path.read_text(encoding="utf-8")))
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Propose verified service releases.")
     parser.add_argument("--root", type=Path, default=Path(__file__).parents[1])
@@ -411,7 +415,9 @@ def _select(root: Path, only: str, source_sha: str) -> list[str]:
     return [only] if only else names
 
 
-def _plan_all(args: argparse.Namespace, planner: Planner) -> None:
+def _plan_all(
+    args: argparse.Namespace, planner: Planner, env: Mapping[str, str]
+) -> None:
     """Plan every selected service; list the open and the refused ones as outputs."""
     outcome: dict[str, list[str]] = {"open": [], "refused": []}
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -425,7 +431,7 @@ def _plan_all(args: argparse.Namespace, planner: Planner) -> None:
         print(f"{service}: {plan.action} ({plan.reason})")
         if plan.action == "open":
             path = args.output_dir / f"{service}.json"
-            path.write_text(json.dumps(asdict(plan)), encoding="utf-8")
+            path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
             outcome["open"].append(service)
     with args.github_output.open("a", encoding="utf-8") as handle:
         handle.writelines(
@@ -441,10 +447,11 @@ def _dispatch(
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "open":
         publisher = Publisher(github, args.bot, args.auto_merge == "true")
-        print(publisher.open(load_plan(args.plan)))
+        text = args.plan.read_text(encoding="utf-8")
+        print(publisher.open(Plan(**unseal(text, env, time.time()))))
         return
     verifier = Verifier(args.root, runner)
-    _plan_all(args, Planner(github, Registry(opener), verifier))
+    _plan_all(args, Planner(github, Registry(opener), verifier), env)
 
 
 def main(

@@ -79,10 +79,7 @@ def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
         "&& needs.select.outputs.promote == 'true' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
-    assert SELECT["outputs"] == {
-        "promote": "${{ steps.select.outputs.promote }}",
-        "watch": "${{ steps.select.outputs.watch }}",
-    }
+    assert SELECT["outputs"] == {"promote": "${{ steps.select.outputs.promote }}"}
     hand = step(UPLOAD, "promotion-plan")
     assert hand["if"] == "steps.select.outputs.promote == 'true'"
     take = PROMOTE["steps"][2]
@@ -142,35 +139,39 @@ def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
 
 # The watch
 
+GUARDED = "always() && needs.dispatch-guard.result == 'success'"
 
-def test_the_watch_follows_the_commit_of_this_run_without_a_key() -> None:
+
+def test_prod_is_watched_whatever_happened_to_the_promotion() -> None:
     job = JOBS["watch"]
-    assert job["needs"] == ["dispatch-guard", "select", "promote"]
-    assert job["if"] == f"needs.select.outputs.watch == 'true' && {SAME_ACTOR}"
+    assert job["needs"] == ["dispatch-guard", "promote"]
+    # `always()`: after a failed, cancelled or skipped promotion too. The switch off
+    # stops promotions only; without any value nothing was ever deployed.
+    assert job["if"] == (
+        f"{GUARDED} && vars.PROMOTION_AUTOMATION_ENABLED != '' "
+        f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    )
+    # It takes nothing from the other jobs.
+    assert "needs." not in str(job["steps"])
     assert "environment" not in job and "secrets." not in str(job)
     assert job["permissions"] == {"contents": "read"}
-    assert job["outputs"] == {"verdict": "${{ steps.watch.outputs.verdict }}"}
-    commit = "${{ needs.promote.outputs.commit }}"
-    for name in ("watch", "settle"):
-        assert JOBS[name]["steps"][-1]["env"]["COMMIT"] == commit
-    # The job outlives the limit of the script, and no promotion starts before both end.
-    minutes = job["timeout-minutes"], JOBS["settle"]["timeout-minutes"]
-    assert pw.LIMIT < minutes[0] * 60 and sum(minutes) * 60 <= pm.WATCHED
+    assert pw.LIMIT < job["timeout-minutes"] * 60
+    assert job["concurrency"] == {"group": "watch-prod", "cancel-in-progress": False}
 
 
-def test_every_end_but_a_healthy_one_is_settled() -> None:
+def test_every_verdict_is_settled_with_the_key() -> None:
     job = JOBS["settle"]
-    assert job["needs"] == ["dispatch-guard", "select", "promote", "watch"]
-    # A watch that crashed or was cancelled has no verdict and counts as unhealthy.
+    assert job["needs"] == ["dispatch-guard", "watch"]
     assert job["if"] == (
-        "always() && needs.dispatch-guard.result == 'success' "
-        "&& needs.promote.result == 'success' "
-        "&& needs.select.outputs.watch == 'true' "
-        f"&& needs.watch.outputs.verdict != 'healthy' && {SAME_ACTOR}"
+        f"{GUARDED} && needs.watch.outputs.verdict != '' && {SAME_ACTOR}"
     )
+    for name in ("commit", "verdict"):
+        output = JOBS["watch"]["outputs"][name]
+        assert output == f"${{{{ steps.watch.outputs.{name} }}}}"
+        value = job["steps"][-1]["env"][name.upper()]
+        assert value == f"${{{{ needs.watch.outputs.{name} }}}}"
     assert job["environment"] == "release"
     assert job["permissions"] == {"contents": "read"}
-    assert "vars.PROMOTION" not in str(job)
     mint = PROMOTE["steps"][3]
     want = {**mint["with"], "permission-issues": "write"}
     assert job["steps"][2] == {**mint, "with": want}

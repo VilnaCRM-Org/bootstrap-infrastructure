@@ -233,13 +233,14 @@ remains: a pull request can add a workflow that reports a check of the same name
 | 7 | Check the release that `main` names now | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of the last 2 hours after another release, analysis on in test and prod, origin and signatures again |
 | 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run, second job | `vilna-release`, only bypass actor of the ruleset | Step 7 | The plan is of this attempt and at most 20 minutes old; the record is still the one on `main`; `deploy/prod` has not moved; no hold is open |
 | 9 | Deploy to prod | Main cluster | Argo CD, no credential | The catalog (`deploy.prod`), `release.yaml` on `deploy/prod` | The chart is pulled by digest |
-| 10 | Watch the rollout; on failure hold, then restore the older record | Cluster: Argo Rollouts. GitHub: the run of step 8 | Watching: none. Acting: `vilna-release` | `/version.json` of prod | The abort does not need GitHub. The older record comes from a tag, and only the watched commit is replaced |
+| 10 | Watch the head of `deploy/prod` until it has a verdict; on failure hold, then restore the older record | Cluster: Argo Rollouts. GitHub: every run of `promote.yml` | Watching: none. Acting: `vilna-release` | `/version.json` of prod | The abort does not need GitHub. The older record comes from a tag, and only the watched commit is replaced |
 
 No merge deploys to prod. Prod changes only when step 8 moves `deploy/prod`.
 
-Step 10 stays in the promotion run on purpose: it watches the canary that it started and restores the older record at once. A
-workflow started from the cluster would need the `vilna-dispatch` key. A watch without a verdict counts as a failure that
-a person must look at, so it holds promotions. Failures after the first hour are the work of the alerts.
+Step 10 depends on the branch and not on the run of step 8. Each commit there is healthy, rolled back, failed or unknown,
+and only protected tags and the history of the branch say which. So a lost answer, a cancelled job or a crashed watch
+leaves the state unknown: nothing is promoted, and the next run watches again. A workflow started from the cluster would
+need the `vilna-dispatch` key. Failures after the verdict are the work of the alerts.
 
 ### What is verified before a release PR opens
 

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _release_http as web  # noqa: E402
+import _run_plan as rn  # noqa: E402
 import prod_branch as pb  # noqa: E402
 import release_record as rr  # noqa: E402
 
@@ -40,6 +41,7 @@ class Repo:
         self.prod: str | None = None
         self.tags: dict[str, str] = {}
         self.fail = ""
+        self.lost = False
         self.other_tags: list[str] = []
         # Answers of the issue list, one per read; the last one stays.
         self.issues: list[Any] = [[]]
@@ -69,9 +71,9 @@ class Repo:
         if tail.startswith("compare/"):
             return self._compare(*tail.removeprefix("compare/").split("..."))
         if tail.startswith("commits?"):
-            assert self.prod is not None
-            assert tail.startswith(f"commits?sha={self.prod}&path={rr.RELEASE_PATH}&")
-            return [{"sha": item} for item in self._line(self.prod)]
+            head, path = tail.removeprefix("commits?sha=").split("&")[:2]
+            assert path == f"path={rr.RELEASE_PATH}"
+            return [{"sha": item} for item in self._line(head)]
         return self._tags(tail)
 
     def _line(self, commit: str) -> list[str]:
@@ -119,6 +121,7 @@ class Repo:
         if payload["ref"] == "refs/heads/deploy/prod":
             assert self.prod is None
             self.prod = payload["sha"]
+            self._lose_answer()
         else:
             assert payload["ref"] not in self.tags
             self.tags[payload["ref"]] = payload["sha"]
@@ -128,6 +131,12 @@ class Repo:
         if self.parents[payload["sha"]] != [self.prod]:
             raise web.HttpError(422, "not a fast forward")
         self.prod = payload["sha"]
+        self._lose_answer()
+
+    def _lose_answer(self) -> None:
+        """Fail after the branch has moved, when a test asks for it."""
+        if self.lost:
+            raise web.HttpError(0, "the answer was lost")
 
 
 @pytest.fixture
@@ -150,10 +159,9 @@ def promote(
 ) -> tuple[int, Path]:
     """Run ``promote`` one minute after the plan was made."""
     path = tmp_path / "plan.json"
-    plan = pb.Promotion(record(sha), prod, "77.1", int(NOW) - 60)
-    path.write_text(plan.dump(), encoding="utf-8")
+    plan = asdict(pb.Promotion(record(sha), prod))
+    path.write_text(rn.seal(plan, RUN, NOW - 60), encoding="utf-8")
     argv = ["promote", "--service", "website", "--plan", str(path)]
-    argv += ["--github-output", str(tmp_path / "output")]
     return pb.main(argv, {**RUN, **env}, now=NOW), path
 
 
@@ -183,8 +191,7 @@ def test_the_first_promotion_creates_a_branch_with_one_file(
     assert repo.messages[repo.prod] == f"chore: deploy {S1}"
     assert repo.tags == {f"refs/tags/prod/{DAY}.1": repo.prod}
     text = f"{S1} goes to prod as refs/tags/prod/{DAY}.1\n"
-    assert capsys.readouterr().out == text
-    assert (tmp_path / "output").read_text() == f"commit={repo.prod}\n"
+    assert capsys.readouterr().out.endswith(f"None is replaced by {repo.prod}\n{text}")
 
 
 def test_the_next_promotion_follows_the_current_commit(
@@ -201,6 +208,24 @@ def test_the_next_promotion_follows_the_current_commit(
     }
 
 
+def test_a_lost_answer_is_not_a_failed_deployment(repo: Repo, tmp_path: Path) -> None:
+    repo.lost = True
+    first, second = deploy(repo, tmp_path, S1, S2)
+    assert repo.parents[second] == [first]
+    assert list(repo.tags.values()) == [first, second]
+
+
+def test_a_real_error_of_the_move_fails_the_run(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    (first,) = deploy(repo, tmp_path, S1)
+    repo.files[MAIN] = record(S2).render()
+    repo.fail = "PATCH refs"
+    assert promote(repo, tmp_path, S2, first)[0] == 1
+    assert "HTTP 422" in capsys.readouterr().err
+    assert repo.prod == first and len(repo.tags) == 1
+
+
 def test_a_failed_tag_does_not_hide_the_deployment(
     repo: Repo, tmp_path: Path, capsys: Any
 ) -> None:
@@ -210,20 +235,11 @@ def test_a_failed_tag_does_not_hide_the_deployment(
     repo.fail = "POST refs"
     assert promote(repo, tmp_path, S2, first)[0] == 0
     assert "the next deployment adds the tag" in capsys.readouterr().out
-    assert repo.prod != first
-    assert (tmp_path / "output").read_text().endswith(f"commit={repo.prod}\n")
-
-
-def test_a_missing_tag_is_made_up_for(repo: Repo, tmp_path: Path) -> None:
-    repo.fail = "POST refs"
-    first = repo.prod = "f" * 40
-    repo.files[first] = record(S1).render()
-    repo.files[MAIN] = record(S2).render()
-    assert promote(repo, tmp_path, S2, first)[0] == 1
-    assert repo.prod == first and repo.tags == {}
+    second = repo.prod
+    assert second != first and len(repo.tags) == 1
     repo.fail = ""
-    assert promote(repo, tmp_path, S2, first)[0] == 0
-    assert list(repo.tags.values()) == [first, repo.prod]
+    assert rollback(repo) == 0
+    assert list(repo.tags.values()) == [first, second, repo.prod]
 
 
 @pytest.mark.parametrize("planned", [None, "e" * 40])
@@ -301,15 +317,6 @@ def test_an_error_while_the_hold_is_read_stops_the_write(
     assert repo.prod is None
 
 
-@pytest.mark.parametrize("age", [-1, pb.MAX_AGE + 1])
-def test_an_old_plan_is_refused(age: int) -> None:
-    plan = pb.Promotion(record(S1), None, "77.1", 1000)
-    plan.check("77.1", 1000)
-    plan.check("77.1", 1000 + pb.MAX_AGE)
-    with pytest.raises(pb.RefusedError, match="too old"):
-        plan.check("77.1", 1000 + age)
-
-
 @pytest.mark.parametrize(
     ("env", "reason"),
     [
@@ -326,6 +333,15 @@ def test_a_plan_is_good_for_one_attempt_of_one_run(
     assert repo.wrote_at == []
 
 
+def test_an_old_plan_is_refused(repo: Repo, tmp_path: Path, capsys: Any) -> None:
+    _code, path = promote(repo, tmp_path, S1, "e" * 40)
+    argv = ["promote", "--service", "website", "--plan", str(path)]
+    repo.wrote_at.clear()
+    assert pb.main(argv, RUN, now=NOW + rn.MAX_AGE) == 1
+    assert "the plan is too old" in capsys.readouterr().err
+    assert repo.wrote_at == []
+
+
 def test_a_rollback_goes_to_the_release_before(
     repo: Repo, tmp_path: Path, capsys: Any
 ) -> None:
@@ -336,7 +352,8 @@ def test_a_rollback_goes_to_the_release_before(
         assert rollback(repo) == 0
         # A release that was rolled back never returns by itself.
         name = f"refs/tags/prod/{DAY}.{number}"
-        assert capsys.readouterr().out == f"{old} is replaced by {new} as {name}\n"
+        text = f"\n{old} is replaced by {new} as {name}\n"
+        assert capsys.readouterr().out.endswith(text)
         assert repo.prod is not None and repo.parents[repo.prod] == [before]
         assert repo.files[repo.prod] == record(new).render()
         assert repo.tags[name] == repo.prod
@@ -366,6 +383,33 @@ def test_an_automatic_rollback_replaces_only_what_it_watched(
         branch.rollback("", DAY, first)
     assert repo.prod == second
     assert S1 in branch.rollback("", DAY, second)
+
+
+def test_every_deployment_has_one_state(repo: Repo, tmp_path: Path) -> None:
+    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
+    first, second = deploy(repo, tmp_path, S1, S2)
+    assert branch.state(first) == branch.state(second) == ""
+    branch.mark(first, pb.HEALTHY)
+    assert branch.state(first) == "healthy" and branch.state(second) == ""
+    # A tag with the right name on another commit proves nothing.
+    repo.tags[f"refs/tags/prod/healthy-{second}"] = first
+    assert branch.state(second) == ""
+    # A rollback is possible in every state and has its own state without a verdict.
+    assert rollback(repo) == 0
+    assert repo.prod and branch.state(repo.prod) == "rolled back"
+    assert repo.files[repo.prod] == record(S1).render()
+    # Only deployments count as a target; the verdicts are no deployments.
+    assert rollback(repo, "--tag", f"prod/healthy-{first}") == 1
+    branch.mark(repo.prod, pb.FAILED)
+    assert branch.state(repo.prod) == "failed"
+    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 0
+
+
+def test_an_unclear_state_is_an_error(repo: Repo, tmp_path: Path) -> None:
+    (first,) = deploy(repo, tmp_path, S1)
+    repo.fail = "GET matching-refs"
+    with pytest.raises(web.HttpError):
+        pb.ProdBranch(repo, "website").state(first)  # type: ignore[arg-type]
 
 
 def test_a_named_tag_must_be_a_deployment(
@@ -421,16 +465,15 @@ def test_tags_are_numbered_per_day_and_strange_ones_do_not_count(repo: Repo) -> 
     assert len(repo.tags) == 153
 
 
-def test_the_plan_must_be_for_the_service(tmp_path: Path, repo: Repo) -> None:
-    _code, path = promote(repo, tmp_path, S1, "e" * 40)
-    plan = pb.load_promotion(path.read_text(encoding="utf-8"))
-    assert plan == pb.Promotion(record(S1), "e" * 40, "77.1", int(NOW) - 60)
+def test_the_plan_must_be_for_the_service(repo: Repo) -> None:
+    plan = pb.Promotion(record(S1), "e" * 40)
+    document = asdict(plan)
+    assert pb.load_promotion(document) == plan
     with pytest.raises(pb.RefusedError, match="for another service"):
         pb.ProdBranch(repo, "crm").promote(plan, DAY)  # type: ignore[arg-type]
-    document = json.loads(plan.dump())
     document["record"]["source_sha"] = "main"
     with pytest.raises(rr.RecordError, match="invalid source-sha"):
-        pb.load_promotion(json.dumps(document))
+        pb.load_promotion(document)
 
 
 def test_a_token_and_a_valid_service_are_required(
@@ -439,6 +482,5 @@ def test_a_token_and_a_valid_service_are_required(
     code, path = promote(repo, tmp_path, S1, None, GH_TOKEN="")
     assert code == 1 and "GH_TOKEN is not set" in capsys.readouterr().err
     argv = ["promote", "--service", "../x", "--plan", str(path)]
-    argv += ["--github-output", str(tmp_path / "output")]
     assert pb.main(argv, {"GH_TOKEN": "test"}) == 1
     assert "invalid service" in capsys.readouterr().err

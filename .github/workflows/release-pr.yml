@@ -113,7 +113,7 @@ jobs:
     needs:
       - dispatch-guard
       - plan
-    if: needs.plan.outputs.open != '[]' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && needs.plan.outputs.open != '[]' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.

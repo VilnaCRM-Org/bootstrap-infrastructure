@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -23,7 +24,9 @@ import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
 import release_pr as rp  # noqa: E402
 import release_record as rr  # noqa: E402
+from _run_plan import seal, unseal  # noqa: E402
 
+RUN = {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
 BOT = "release-app[bot]"
 REPO = "VilnaCRM-Org/website"
 # Commits of the service main, oldest first: C1 is released, C4 is the head.
@@ -624,7 +627,7 @@ def run_plan(
             str(output),
             *argv,
         ],
-        env={"GH_TOKEN": "read-token"},
+        env={"GH_TOKEN": "read-token", **RUN},
     )
     lines = output.read_text().splitlines() if output.exists() else []
     return code, {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
@@ -637,8 +640,8 @@ def test_plan_reports_open_and_refused_services(
     assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
     assert "::error::crm: no" in capsys.readouterr().out
     assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
-    plan = rp.load_plan(tmp_path / "plans/website.json")
-    assert plan == open_plan()
+    text = (tmp_path / "plans/website.json").read_text(encoding="utf-8")
+    assert rp.Plan(**unseal(text, RUN, time.time())) == open_plan()
 
 
 def test_plan_can_be_limited_to_one_service_and_commit(
@@ -673,7 +676,7 @@ def test_open_reads_the_plan_and_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "plan.json"
-    path.write_text(json.dumps(asdict(open_plan())), encoding="utf-8")
+    path.write_text(seal(asdict(open_plan()), RUN, time.time()), encoding="utf-8")
     seen: list[Any] = []
 
     def fake_open(self: rp.Publisher, plan: rp.Plan) -> str:
@@ -682,11 +685,11 @@ def test_open_reads_the_plan_and_reports(
 
     monkeypatch.setattr(rp.Publisher, "open", fake_open)
     argv: Sequence[str] = ["open", "--plan", str(path), "--bot", BOT]
-    assert rp.main(argv, env={"GH_TOKEN": "app-token"}) == 0
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 0
     assert capsys.readouterr().out == "done\n"
     for value in ("", "false", "True", "true"):
         call = [*argv, "--auto-merge", value]
-        assert rp.main(call, env={"GH_TOKEN": "app-token"}) == 0
+        assert rp.main(call, env={"GH_TOKEN": "app-token", **RUN}) == 0
     assert seen == [
         (BOT, "app-token", merge, open_plan())
         for merge in (False, False, False, False, True)
@@ -694,3 +697,10 @@ def test_open_reads_the_plan_and_reports(
     capsys.readouterr()
     assert rp.main(argv, env={}) == 1
     assert "GH_TOKEN is not set" in capsys.readouterr().err
+    seen.clear()
+    again = {"GH_TOKEN": "app-token", **RUN, "GITHUB_RUN_ATTEMPT": "2"}
+    assert rp.main(argv, env=again) == 1
+    assert "this is run 77.2" in capsys.readouterr().err
+    path.write_text(seal(asdict(open_plan()), RUN, time.time() - 3600))
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 1
+    assert "too old" in capsys.readouterr().err and seen == []

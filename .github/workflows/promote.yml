@@ -3,9 +3,10 @@ name: Promote
 # S8.4, S8.5, S8.7, S8.8 (issues 460, 461, 463, 464). Observes the test site from outside,
 # keeps how long it served each release, and decides whether the release that `main`
 # names may go to prod. The job `promote` then adds one commit to `deploy/prod` of the
-# service, which Argo CD of the prod cluster follows. The job `watch` asks prod whether
-# the rollout ended well. If not, `settle` stops promotions and puts the old release back.
-# See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED is `true`.
+# service, which Argo CD of the prod cluster follows. The job `watch` gives every
+# deployment a verdict, and `settle` acts on it. Without a verdict nothing is promoted.
+# See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED is `true`. With any
+# other text it stops promotions only: prod is still watched.
 
 on:
   schedule:
@@ -46,7 +47,6 @@ jobs:
       contents: read
     outputs:
       promote: ${{ steps.select.outputs.promote }}
-      watch: ${{ steps.select.outputs.watch }}
     env:
       # Copy of tools.cosign in platform/versions.yaml.
       COSIGN_VERSION: 3.1.6
@@ -135,8 +135,6 @@ jobs:
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
     environment: release
-    outputs:
-      commit: ${{ steps.move.outputs.commit }}
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
@@ -167,28 +165,31 @@ jobs:
           # An open `hold-prod` issue stops the write.
           permission-issues: read
       - name: Move deploy/prod and tag it
-        id: move
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
           python3 scripts/prod_branch.py promote --service "$SERVICE" \
-            --plan "$RUNNER_TEMP/plan/plan.json" --github-output "$GITHUB_OUTPUT" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+            --plan "$RUNNER_TEMP/plan/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   watch:
-    name: Watch the rollout in prod
+    name: Watch prod until it has a verdict
     needs:
       - dispatch-guard
-      - select
       - promote
-    if: needs.select.outputs.watch == 'true' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    # Also when `promote` failed, was cancelled or did not run: the branch tells what is
+    # deployed, not the jobs before. The switch stops promotions, never the watch.
+    if: always() && needs.dispatch-guard.result == 'success' && vars.PROMOTION_AUTOMATION_ENABLED != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    # Without a verdict in this time `settle` stops promotions.
     timeout-minutes: 70
+    # One watch at a time. A waiting one takes over when the first one ends.
+    concurrency:
+      group: watch-prod
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
+      commit: ${{ steps.watch.outputs.commit }}
       verdict: ${{ steps.watch.outputs.verdict }}
     steps:
       - name: Check out main
@@ -202,21 +203,17 @@ jobs:
         id: watch
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ needs.promote.outputs.commit }}
         run: |
           set -euo pipefail
-          python3 scripts/prod_watch.py watch --service "$SERVICE" --commit "$COMMIT" \
+          python3 scripts/prod_watch.py watch --service "$SERVICE" \
             --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   settle:
-    name: Hold promotions and go back
+    name: Act on the verdict
     needs:
       - dispatch-guard
-      - select
-      - promote
       - watch
-    # Runs after every end of the watch but a healthy one. No stop blocks it.
-    if: always() && needs.dispatch-guard.result == 'success' && needs.promote.result == 'success' && needs.select.outputs.watch == 'true' && needs.watch.outputs.verdict != 'healthy' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: always() && needs.dispatch-guard.result == 'success' && needs.watch.outputs.verdict != '' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: release
@@ -240,10 +237,10 @@ jobs:
           repositories: website
           permission-contents: write
           permission-issues: write
-      - name: Open the hold and put the release before back
+      - name: Record a healthy commit, or hold and go back
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          COMMIT: ${{ needs.promote.outputs.commit }}
+          COMMIT: ${{ needs.watch.outputs.commit }}
           VERDICT: ${{ needs.watch.outputs.verdict }}
         run: |
           set -euo pipefail

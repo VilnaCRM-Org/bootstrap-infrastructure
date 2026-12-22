@@ -114,29 +114,42 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues |
+| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label or close issues in the service can also lift it.
 
-### What happens after a promotion
+### The state of a deployment
 
-The job `watch` asks both prod hosts every 30 seconds which commit they serve, for at most an hour. It holds no key. It
-runs only if the tenant catalog has `deploy.prod: true`; the promotion that creates `deploy/prod` comes before that and is
-not watched.
+Every commit on `deploy/prod` has one state. It is read from the branch and its protected tags, never from an earlier run:
 
-| Verdict | When | What the job `settle` does |
+| State | Recorded as | Next promotion |
 | --- | --- | --- |
-| `healthy` | Only the new commit answered for 5 minutes | Nothing |
+| Healthy | Tag `prod/healthy-<commit>` | Possible |
+| Rolled back | The commit repeats an earlier record | Possible |
+| Failed, and there was nothing older to go back to | Tag `prod/failed-<commit>` and an open `hold-prod` issue | Possible when a person has closed the issue |
+| Unknown: it is being watched, or nobody has watched it to the end | Nothing | **Refused**, however much time passes |
+
+A rollback is possible in every state.
+
+In every run the job `watch` looks at the head of `deploy/prod`, also when the promotion failed or was cancelled. If its
+state is unknown and the tenant catalog has `deploy.prod: true`, it asks both prod hosts every 30 seconds which commit
+they serve, for at most an hour. It holds no key. The job `settle` then acts:
+
+| Verdict | When | Action |
+| --- | --- | --- |
+| `healthy` | Only the new commit answered for 5 minutes | Records it |
 | `failed` | The new commit answered and has been gone for 5 minutes (the cluster aborted the canary), it never came within the hour, or the site gave no clear answer for 5 minutes | Opens a `hold-prod` issue and puts the release before back |
 | `waiting` | Both commits still answer after the hour. The canary had too little traffic for its analysis and is paused | Opens a `hold-prod` issue and changes nothing. A person promotes or aborts the Rollout |
-| None | The watch was cancelled or crashed | The same as `waiting` |
 
-The cluster does not wait for this: Argo Rollouts aborts a bad canary itself, and the old version keeps serving. The
-rollback only makes Git agree. Nothing is promoted in the 90 minutes after a deployment or a rollback, so two watches never
-overlap. **Close the issue when prod is healthy.** The release that was put back never returns; the next newer one can.
+A watch that was cancelled or crashed gives no verdict, and the next run starts it again. The cluster does not wait for any
+of this: Argo Rollouts aborts a bad canary itself, and the old version keeps serving. The rollback only makes Git agree.
 
-An outage in that hour that the release did not cause also puts the old release back. Later failures are not watched here;
-they are the work of the alerts.
+**Close the issue when prod is healthy.** The release that was put back never returns; the next newer one can. **If a
+deployment never gets a verdict,** look at the summary of the job `watch`: it says what it waits for. Then fix the site or
+start a rollback.
+
+An outage during the watch that the release did not cause also puts the old release back. Later failures are not watched
+here; they are the work of the alerts.
 
 ### Roll back
 
@@ -240,10 +253,10 @@ design note, "Before the key exists".
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
-   the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and
-   set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
-   tenant catalog only after that, because Argo CD stops the whole set when the branch is missing.
+   other value stops every job that has not started yet. For merges without a person, set `RELEASE_AUTO_MERGE` to `true`
+   too; that needs the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
+   tenant catalog only after that, because Argo CD stops the whole set when the branch is missing. The next promotion waits
+   until this first deployment is healthy.
 
 ### Rulesets for the App
 
@@ -295,8 +308,7 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
-| `the last deployment is still being watched` | The gate opens 90 minutes after the last commit of `deploy/prod` |
-| `deploy/prod moved on, so it stays as it is` | A person rolled back while the watch was still running |
+| `on deploy/prod has no verdict` | See [The state of a deployment](#the-state-of-a-deployment) |
 | `the plan is of run`, `the plan is too old` | A job was started again alone, or waited too long. Start a new run |
 | `deploy/prod moved after the plan was made` | A rollback or another promotion came first. The next run plans again |
 | `has no such tag` | The name is wrong, or the tag is not on `deploy/prod` |
