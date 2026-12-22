@@ -289,7 +289,7 @@ one 502. The run prints the seconds from the commit to the end of each case.
 | The old release again | With `fastRollbackMinutes: 30` its pods come back at once |
 | A canary that was left without an abort, another promotion, the same release again | It is measured again |
 | Another path, header and host of the route | They arrive during and after a canary, and the weights come back |
-| The old release again, with the values of the website (`fastRollbackMinutes: 0`) | It is a full canary, promoted by the metrics |
+| The old release again, with the values of the website (`fastRollbackMinutes: 0`) | It is a full canary, promoted by the metrics. It starts after the errors of the last bad canary have left the window ([why](vilna-service-chart.md#the-next-version-after-a-bad-one)) |
 
 It does not prove: DNS, TLS and the tunnel, the poll of the ApplicationSet (it asks Argo CD
 to refresh), a real website image, or the time that a release takes on the servers.

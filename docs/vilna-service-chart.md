@@ -728,8 +728,9 @@ in its `services` for this service.
 
 ### Going back to an older version
 
-During a canary nobody has to act: the analysis aborts a bad version, and all requests
-are back on stable within seconds, because its pods still run.
+During a canary nobody has to act: the analysis aborts a bad version at its first
+measurement, 5 minutes after the start, and all requests are back on stable within
+seconds, because its pods still run.
 
 After the promotion a rollback is a commit with the old version, and it is a canary like
 any other. With one weight and one analysis it takes about 11 minutes, with two about 22.
@@ -753,6 +754,21 @@ commit can. Turn the value on only when the owner accepts the two last rows, and
 after the canary run of the [platform tree](platform-tree.md#canary-run) has passed: it
 tries the first row in both forms. The second set of pods also needs its place in the
 quota.
+
+### The next version after a bad one
+
+Traefik counts the requests of the canary Service, not of a version. A canary that starts
+soon after a bad one still has the errors of the bad one in its window, and is then
+aborted, although it is good. The error counts of a bad version are never made smaller by
+this, so it does not pass because of it.
+
+| The next canary starts | Counted wrongly |
+| --- | --- |
+| While the bad canary runs, or just after its end | The synthetic errors of the bad one: the first measurement looks back 5 minutes |
+| Less than about 20 minutes after its end, when visitors got errors from it | Those errors: `visitor-errors` looks back 15 minutes |
+
+So wait 20 minutes after a bad canary before the next release. When a good version was
+aborted for errors that it did not make, release again.
 
 ## Synthetic load (S9.9)
 

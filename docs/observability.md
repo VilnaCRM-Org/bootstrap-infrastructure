@@ -129,6 +129,16 @@ PrometheusRule, but it cannot produce that label.
 `tests/fixtures/platform/observability/`. The fixtures hold the label values as
 Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
 
+### When `CanaryNeedsAttention` fires
+
+Look at the Rollout and its newest AnalysisRun:
+
+| State | Meaning | Do |
+| --- | --- | --- |
+| Aborted, the measured errors are its own | The version is bad. Visitors have the old one | Release a fix, 20 minutes after the abort or later |
+| Aborted, and another bad canary ran less than 20 minutes before its start | The abort can be wrong: the errors of the other one were [still counted](vilna-service-chart.md#the-next-version-after-a-bad-one) | Release again, after the 20 minutes |
+| Paused | Metrics or load are missing, so nobody knows if the version is good | Bring them back (`MetricsSourceMissing`), then release again. Promote by hand only after a check of your own |
+
 ## Alerts reach nobody yet
 
 Alertmanager has the receiver `none`, which has no target. This does not affect the
