@@ -273,7 +273,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:2228decc0efdeba2f9923d1b19083200b3f39bc1cd35391b590f099571e94da1
+      digest: sha256:b06fcd2947fb78aa41f6b0f54cee20e659bc19e02bb5a81e0080828fd5d7a61b
     released: 2026-12-17
     adopted: 2026-12-22
     images:

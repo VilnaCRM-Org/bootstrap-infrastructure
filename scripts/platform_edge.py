@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tempfile
 import time
@@ -162,6 +163,23 @@ def _pod_problems(docs: Docs) -> Iterator[str]:
         yield f"the web entry point must listen on {WEB_PORT}, as cloudflared expects"
 
 
+def _arguments(docs: Docs) -> set[str]:
+    """Every argument of the Traefik containers."""
+    return {
+        argument
+        for item in _list(_dig(_pod_spec(docs), "containers"))
+        for argument in _list(item.get("args"))
+    }
+
+
+def _gateway_problems(docs: Docs) -> Iterator[str]:
+    """ED010: Traefik serves the public Gateway and the one of the load only."""
+    option = re.compile(r"--providers\.kubernetesgateway\.gateways\[\d+\]\.name=(.*)")
+    names = sorted(m[1] for m in map(option.fullmatch, _arguments(docs)) if m)
+    if names != [ADDON, LOAD_GATEWAY]:
+        yield f"Traefik must serve the Gateways {ADDON} and {LOAD_GATEWAY}, got {names}"
+
+
 def _load_problems(docs: Docs, load: bool) -> Iterator[str]:
     """ED010: the load has a ClusterIP Service of its own, or nothing at all."""
     if ((LOAD_PORT, LOAD) in _entry_points(docs)) is not load:
@@ -285,11 +303,7 @@ def _single_servers(rule: Mapping[str, Any]) -> bool:
 
 def _metrics_problems(docs: Docs) -> Iterator[str]:
     """ED002: metrics by route and Service on their own ClusterIP Service."""
-    arguments = {
-        argument
-        for item in _list(_dig(_pod_spec(docs), "containers"))
-        for argument in _list(item.get("args"))
-    }
+    arguments = _arguments(docs)
     for name in ("Routers", "Services"):
         if f"--metrics.prometheus.add{name}Labels=true" not in arguments:
             yield f"the metrics must carry the labels of {name.lower()}"
@@ -418,6 +432,7 @@ def findings(
         ("ED005", _access_problems(docs)),
         ("ED006", _bundle_problems(docs)),
         ("ED008", _owner_problems(docs, env, load)),
+        ("ED010", _gateway_problems(docs)),
         ("ED010", _load_problems(docs, load)),
     ]
     if env == "prod":

@@ -86,8 +86,11 @@ traefik:
       # `edge` plus the namespaces of gateway.listeners; the render fails when they
       # differ.
       namespaces: [edge]
+      # Traefik ignores every other Gateway. `edge-load` exists only with the load.
       gateways:
         - name: edge
+          namespace: edge
+        - name: edge-load
           namespace: edge
       # No route may name an internal Traefik service.
       crossProviderNamespaces: [""]

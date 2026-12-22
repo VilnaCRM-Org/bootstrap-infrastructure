@@ -113,6 +113,10 @@ tests:
     asserts:
       - lengthEqual: {path: spec.ports, count: 1}
       - equal: {path: "spec.ports[0].port", value: 80}
+  - it: Traefik serves the Gateway of the load as well
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--providers.kubernetesgateway.gateways[1].name=edge-load"}
   - it: the public Gateway has no listener for the load
     values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
     template: templates/gateway.yaml

@@ -40,7 +40,9 @@ def pod_template() -> dict[str, Any]:
         f"--metrics.prometheus.add{n}Labels=true" for n in ("Routers", "Services")
     ]
     ports = [{"name": "web", "containerPort": 8000}]
-    container = {"image": IMAGE, "args": labels, "ports": ports}
+    option = "--providers.kubernetesgateway.gateways"
+    gateways = [f"{option}[0].name=edge", f"{option}[1].name=edge-load"]
+    container = {"image": IMAGE, "args": [*gateways, *labels], "ports": ports}
     spec = {"affinity": {"podAntiAffinity": rules}, "containers": [container]}
     return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
 
@@ -209,6 +211,10 @@ def load_service(docs: Any) -> Any:
 
 
 LOAD_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "Gateway that Traefik ignores": (
+        "ED010",
+        lambda d: pod(d)["containers"][0]["args"].pop(1),
+    ),
     "public Service": ("ED010", lambda d: load_service(d).update(type="LoadBalancer")),
     "other Service port": (
         "ED010",
