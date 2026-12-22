@@ -360,7 +360,7 @@ The library then also renders, for this service's pods only (selector labels):
 
 | Object | Rule |
 | --- | --- |
-| Namespace | The release namespace with Pod Security `restricted` labels. Helm cannot adopt an existing namespace, so install into a namespace that does not exist, or keep the switch off. |
+| Namespace | The release namespace with Pod Security `restricted` labels. It is kept when the switch is turned off, on a downgrade and on uninstall (`helm.sh/resource-policy: keep`, Argo CD `Prune=false,Delete=false`), so delete it by hand when it is really empty. See the install note below. |
 | ResourceQuota, LimitRange `tenancy` | From `quota` and `limitRange` (defaults: the `small` prod size of the tenancy chart, reduced to CPU, memory and pod count). |
 | `<name>-default-deny` | Ingress and Egress, no rules. |
 | `<name>-allow-dns` | Egress to CoreDNS in `kube-system`, 53 UDP and TCP. |
@@ -368,6 +368,13 @@ The library then also renders, for this service's pods only (selector labels):
 | `<name>-ingress-observability` | With `ingress.scrape` and `metrics.enabled`: from `observability` on the metrics port. |
 | `<name>-egress-<class>` | One per entry of `egress.classes`: that class namespace and ports only, for pods that carry the class label. |
 | `<name>-egress-external` | Only with `egress.external`: `0.0.0.0/0` on 443 and 587 except the reserved ranges and `nodeCidrs`, for pods that carry `vilna.io/egress: external`. |
+
+`helm install` cannot use this switch: Helm stores the release in the namespace
+before it creates the manifests, so a missing namespace fails the install, and
+`--create-namespace` makes the namespace first, which the chart then cannot
+create. Apply the render instead (`helm template ... | kubectl apply -f -`, or a
+GitOps tool), or keep the switch off and create the namespace and its limits
+yourself. Neither path has been tested on a client cluster yet.
 
 The class table in `templates/_networkpolicy.tpl` equals `classes` in
 `platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`

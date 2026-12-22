@@ -50,7 +50,7 @@ spec:
               containerPort: 8080
           readinessProbe:
             httpGet:
-              path: /health
+              path: /
               port: http
           livenessProbe:
             httpGet:
@@ -71,8 +71,11 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
+            # One file by subPath: a whole ConfigMap mount holds symlinks, which the
+            # server refuses with 403. The checksum annotation rolls the pod on a change.
             - name: content
-              mountPath: /public
+              mountPath: /public/index.html
+              subPath: index.html
               readOnly: true
             - name: config
               mountPath: /etc/static-web-server
