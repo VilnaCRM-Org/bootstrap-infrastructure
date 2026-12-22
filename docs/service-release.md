@@ -54,8 +54,8 @@ What the check cannot see:
 ## Promotion to prod
 
 `.github/workflows/promote.yml` runs every 15 minutes, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
-whether the release that `main` names now may go to prod, and says which gate it does not pass. It holds no key and moves nothing yet; the job that
-writes `deploy/prod` comes with S8.7.
+whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
+no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 
 **What it observes.** The site answers `/version.json` with the commit it was built from. Each run asks both test hosts
 ten times. The site is healthy only if every answer is a `200` with `Cache-Control: no-store`, did not come from the
@@ -84,8 +84,40 @@ until there is a pause of a little over two hours.
 **The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
 can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.
 
-To stop promotions, open an issue with the label `hold-prod` in the service repository, or set
-`PROMOTION_AUTOMATION_ENABLED` to anything but `true`.
+## How prod moves
+
+`deploy/prod` in the service repository holds one file, `deploy/chart/release.yaml`. It has no history of `main` and no
+workflow, so nothing on it can run. Argo CD of the prod cluster reads only that file. Every promotion and every rollback
+is one new commit by `vilna-release` with a new tag `prod/<YYYYMMDD>.<number>` (date in UTC). The branch never moves back.
+
+The job `promote` takes the App token and refuses unless all of this is true right before the write:
+
+- the plan is from the same attempt of the same run, and not older than 20 minutes. "Re-run failed jobs" is refused; start
+  a new run instead;
+- `deploy/prod` is at the commit that the plan was made for, and `main` still names the planned release;
+- no `hold-prod` issue is open. An error or an unclear answer counts as a refusal.
+
+GitHub then accepts the commit only if it follows the current one.
+
+### Stop promotions
+
+| Stop | Works |
+| --- | --- |
+| Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
+| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues |
+
+Use the issue in an emergency. Anybody who may label or close issues in the service can also lift it.
+
+### Roll back
+
+Start the workflow **Service rollback** (`service-rollback.yml`) on `main`. Only maintainers may. No stop above blocks it.
+
+- Without a tag it takes the newest tagged release that is older than the current one. Run it again to go back further.
+- With `tag`, for example `prod/20261222.1`, it takes exactly that deployment. The tag must be on `deploy/prod`.
+
+It writes the record of the tag and nothing else, so only something that was in prod before can come back. The commit that
+was replaced, and every older one, is never promoted again. **A newer release still is.** Open a `hold-prod` issue first if
+that is not wanted. If a promotion writes at the same moment, one of the two fails; start the rollback again.
 
 ## Only the release App changes `release.yaml`
 
@@ -172,15 +204,16 @@ design note, "Before the key exists".
 5. **Release App, not yet.** Wait until steps 1 to 3 are done, `release / Release shape` is a required check of `main` in
    `website` ([Proposed rules](#proposed-rules-for-main)), and the admission policies of S6.5
    are in `Deny`. Then, in this order:
-   1. Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write and Pull requests
-      write** (Metadata read is automatic), no organisation permission. Install it on `website` only.
+   1. Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests
+      write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only.
    2. Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app) in `website`.
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
    other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
-   the ruleset `main: review`. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
-   none of the steps before.
+   the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and
+   set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
+   tenant catalog only after that, because Argo CD stops the whole set when the branch is missing.
 
 ### Rulesets for the App
 
@@ -232,6 +265,9 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
+| `the plan is of run`, `the plan is too old` | A job was started again alone, or waited too long. Start a new run |
+| `deploy/prod moved after the plan was made` | A rollback or another promotion came first. The next run plans again |
+| `has no such tag` | The name is wrong, or the tag is not on `deploy/prod` |
 | `changed after the plan was made` | Another release was merged meanwhile. The next run plans again |
 
 To stop trusting an old version of `service-publish.yml`, raise `SIGNER_FLOOR` in `scripts/_release_signatures.py`.

@@ -128,7 +128,7 @@ jobs:
     needs:
       - dispatch-guard
       - select
-    if: needs.select.outputs.promote == 'true' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
@@ -160,6 +160,8 @@ jobs:
           owner: VilnaCRM-Org
           repositories: website
           permission-contents: write
+          # An open `hold-prod` issue stops the write.
+          permission-issues: read
       - name: Move deploy/prod and tag it
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

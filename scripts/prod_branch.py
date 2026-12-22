@@ -3,9 +3,11 @@
 The branch holds only ``deploy/chart/release.yaml``, and Argo CD of the prod cluster
 reads only that file. Every deployment is one new commit on it with a protected tag
 ``prod/<YYYYMMDD>.<n>``. The branch never moves back: GitHub refuses a commit that does
-not follow the current one, so two runs cannot overwrite each other.
+not follow the current one, so two runs cannot overwrite each other. A rollback is a new
+commit too; it repeats the record of an earlier tag.
 
-The branch has no history of ``main`` and no workflow file, so nothing on it can run.
+An open ``hold-prod`` issue stops every promotion, up to the moment before the write. It
+never stops a rollback.
 
 Standard library only: the job that holds the App token installs nothing.
 """
@@ -25,30 +27,60 @@ from typing import Any
 
 from _release_history import Releases
 from _release_http import GitHub, HttpError, default_opener
-from release_pr import RefusedError, main_commit
+from release_pr import RefusedError, descends, main_commit
 from release_record import RELEASE_PATH, SERVICE_RE, RecordError, ReleaseRecord
 
 PROD_BRANCH = "deploy/prod"
+HOLD_LABEL = "hold-prod"
 TAG_RE = re.compile(r"refs/tags/prod/([0-9]{8})\.([1-9][0-9]*)")
 PAGE = 100
+MAX_AGE = 20 * 60
+
+
+def open_holds(github: GitHub, repo: str) -> list[int]:
+    """Return the open issues that stop promotions; refuse an unclear answer."""
+    issues = github.call(
+        "GET", f"repos/{repo}/issues?state=open&labels={HOLD_LABEL}&per_page={PAGE}"
+    )
+    if not isinstance(issues, list):
+        raise RefusedError(f"it is unclear whether a {HOLD_LABEL} issue is open")
+    return [item["number"] for item in issues]
+
+
+def run_name(env: Mapping[str, str]) -> str:
+    """Return the run and the attempt of this workflow, for example ``123.1``."""
+    name = f"{env.get('GITHUB_RUN_ID', '')}.{env.get('GITHUB_RUN_ATTEMPT', '')}"
+    if not re.fullmatch(r"[0-9]+\.[0-9]+", name):
+        raise RefusedError("GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are not set")
+    return name
 
 
 @dataclass(frozen=True)
 class Promotion:
-    """A verified release, and the commit of ``deploy/prod`` it was verified for."""
+    """A verified release, valid only for one run and one state of ``deploy/prod``."""
 
     record: ReleaseRecord
     prod: str | None
+    run: str
+    made: int
 
     def dump(self) -> str:
         """Return the plan file."""
         return json.dumps(asdict(self))
 
+    def check(self, run: str, now: float) -> None:
+        """Refuse a plan of another run or attempt, or an old one."""
+        if self.run != run:
+            raise RefusedError(f"the plan is of run {self.run}, this is run {run}")
+        if not 0 <= now - self.made <= MAX_AGE:
+            raise RefusedError("the plan is too old; the next run plans again")
+
 
 def load_promotion(text: str) -> Promotion:
     """Read a plan that an earlier job of the same run wrote."""
-    document = json.loads(text)
-    return Promotion(ReleaseRecord(**document["record"]), document["prod"])
+    plan = json.loads(text)
+    record = ReleaseRecord(**plan["record"])
+    return Promotion(record, plan["prod"], plan["run"], plan["made"])
 
 
 @dataclass(frozen=True)
@@ -100,24 +132,26 @@ class ProdBranch:
         self._call("POST", "refs", {"ref": name, "sha": commit})
         return name
 
-    def advance(self, parent: str | None, record: ReleaseRecord, message: str) -> str:
-        """Add one commit that holds only ``record``; return it."""
+    def _prepare(self, parent: str | None, record: ReleaseRecord) -> str:
+        """Create a commit that holds only ``record``; nothing refers to it yet."""
         entry = {"path": RELEASE_PATH, "mode": "100644", "type": "blob"}
         entry["content"] = record.render()
-        tree = self._call("POST", "trees", {"tree": [entry]})["sha"]
         commit = {
-            "message": message,
-            "tree": tree,
+            "message": f"chore: deploy {record.source_sha}",
+            "tree": self._call("POST", "trees", {"tree": [entry]})["sha"],
             "parents": [parent] if parent else [],
         }
-        sha = str(self._call("POST", "commits", commit)["sha"])
+        return str(self._call("POST", "commits", commit)["sha"])
+
+    def _move(self, parent: str | None, commit: str, day: str) -> str:
+        """Make ``commit`` the head, if ``parent`` still is; return its tag."""
         if parent is None:
             ref = f"refs/heads/{PROD_BRANCH}"
-            self._call("POST", "refs", {"ref": ref, "sha": sha})
+            self._call("POST", "refs", {"ref": ref, "sha": commit})
         else:
-            update = {"sha": sha, "force": False}
+            update = {"sha": commit, "force": False}
             self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
-        return sha
+        return self.tag(commit, day)
 
     def promote(self, plan: Promotion, day: str) -> str:
         """Deploy the planned release to prod; return what was done."""
@@ -132,27 +166,80 @@ class ProdBranch:
         if head is not None:
             # A run that stopped after the commit left it without a tag.
             self.tag(head, day)
-        source = plan.record.source_sha
-        commit = self.advance(head, plan.record, f"chore(#463): deploy {source}")
-        return f"{source} goes to prod as {self.tag(commit, day)}"
+        commit = self._prepare(head, plan.record)
+        # The last question before the write: an owner may have stopped it meanwhile.
+        holds = open_holds(self.github, self.releases.repo)
+        if holds:
+            raise RefusedError(f"open {HOLD_LABEL} issues: {holds}")
+        tag = self._move(head, commit, day)
+        return f"{plan.record.source_sha} goes to prod as {tag}"
+
+    def rollback(self, name: str, day: str) -> str:
+        """Deploy the release of an earlier tag again; return what was done.
+
+        Without a name it is the newest release that is older than the current one.
+        A hold does not matter here.
+        """
+        head = self.head()
+        current = self.releases.record(head) if head else None
+        if head is None or current is None:
+            raise RefusedError(f"{PROD_BRANCH} holds no release")
+        self.tag(head, day)
+        found = self._tagged(name, head) if name else self._previous(head, current)
+        if found is None or found == current:
+            raise RefusedError("there is no other tagged release to go back to")
+        tag = self._move(head, self._prepare(head, found), day)
+        return f"{current.source_sha} is replaced by {found.source_sha} as {tag}"
+
+    def _tagged(self, name: str, head: str) -> ReleaseRecord | None:
+        """Return the record of a ``prod/*`` tag on the branch."""
+        commit = self.tags().get(f"refs/tags/{name}")
+        repo = self.releases.repo
+        if commit is None or not (
+            commit == head or descends(self.github, repo, commit, head)
+        ):
+            raise RefusedError(f"{PROD_BRANCH} has no such tag prod/<date>.<number>")
+        return self.releases.record(commit)
+
+    def _previous(self, head: str, current: ReleaseRecord) -> ReleaseRecord | None:
+        """Return the newest tagged release that is older than ``current``.
+
+        A release that an earlier rollback removed is newer, so it does not return.
+        """
+        tagged = set(self.tags().values())
+        repo, sha = self.releases.repo, current.source_sha
+        for commit, record in self.releases.history(head, strict=True):
+            if commit in tagged and descends(self.github, repo, record.source_sha, sha):
+                return record
+        return None
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Move deploy/prod of a service.")
     commands = parser.add_subparsers(dest="command", required=True)
     promote = commands.add_parser("promote")
-    promote.add_argument("--service", required=True)
     promote.add_argument("--plan", type=Path, required=True)
+    rollback = commands.add_parser("rollback")
+    rollback.add_argument("--tag", default="")
+    for command in (promote, rollback):
+        command.add_argument("--service", required=True)
     return parser
 
 
-def _run(args: argparse.Namespace, github: GitHub, day: str) -> str:
+def _run(
+    args: argparse.Namespace, github: GitHub, env: Mapping[str, str], now: float
+) -> str:
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if not SERVICE_RE.fullmatch(args.service):
         raise RefusedError("invalid service")
+    branch = ProdBranch(github, args.service)
+    day = time.strftime("%Y%m%d", time.gmtime(now))
+    if args.command == "rollback":
+        return branch.rollback(args.tag, day)
     plan = load_promotion(args.plan.read_text(encoding="utf-8"))
-    return ProdBranch(github, args.service).promote(plan, day)
+    plan.check(run_name(env), now)
+    return branch.promote(plan, day)
 
 
 def main(
@@ -164,9 +251,8 @@ def main(
     """Run one subcommand; a refusal prints one error line and returns 1."""
     args = _parser().parse_args(argv)
     github = GitHub(env.get("GH_TOKEN", ""), opener or default_opener())
-    day = time.strftime("%Y%m%d", time.gmtime(now))
     try:
-        print(_run(args, github, day))
+        print(_run(args, github, env, time.time() if now is None else now))
     except (RefusedError, RecordError, HttpError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

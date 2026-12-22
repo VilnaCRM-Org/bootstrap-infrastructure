@@ -2343,6 +2343,8 @@ As a security reviewer, I want the org App as the only writer of `deploy/prod` (
 - **Given** an eligible commit, **When** promotion runs, **Then** `deploy/prod` fast-forwards and the tag is created
 - **Given** a human push to `deploy/prod`, **When** attempted, **Then** the ruleset rejects it
 
+**Amended on 2026-12-22 (#463):** `deploy/prod` is a record branch that holds only `deploy/chart/release.yaml`. A promotion or a rollback adds one commit and never moves the branch back. `service-rollback.yml` comes with this story. See `specs/issue-438-release-pr/architecture.md`.
+
 **Verification:** Ruleset export; workflow test
 
 **Depends on:** S8.5, S0.2

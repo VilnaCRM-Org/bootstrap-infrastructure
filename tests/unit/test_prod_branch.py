@@ -41,6 +41,10 @@ class Repo:
         self.tags: dict[str, str] = {}
         self.fail = ""
         self.other_tags: list[str] = []
+        # Answers of the issue list, one per read; the last one stays.
+        self.issues: list[Any] = [[]]
+        self.order = [S1, S2, S3]
+        self.wrote_at: list[str] = []
 
     def branch(self, repo: str, name: str) -> str | None:
         assert repo == REPO
@@ -51,12 +55,40 @@ class Repo:
         return self.files[commit], "blob"
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:
-        tail = path.removeprefix(f"repos/{REPO}/git/")
+        tail = path.removeprefix(f"repos/{REPO}/").removeprefix("git/")
+        self.wrote_at.append(f"{method} {tail}")
         if self.fail and self.fail in f"{method} {tail}":
             raise web.HttpError(422, tail)
         if method == "GET":
-            return self._tags(tail)
+            return self._get(tail)
         return getattr(self, f"_{method.lower()}_{tail.partition('/')[0]}")(payload)
+
+    def _get(self, tail: str) -> Any:
+        if tail == "issues?state=open&labels=hold-prod&per_page=100":
+            return self.issues.pop(0) if len(self.issues) > 1 else self.issues[0]
+        if tail.startswith("compare/"):
+            return self._compare(*tail.removeprefix("compare/").split("..."))
+        if tail.startswith("commits?"):
+            assert self.prod is not None
+            assert tail.startswith(f"commits?sha={self.prod}&path={rr.RELEASE_PATH}&")
+            return [{"sha": item} for item in self._line(self.prod)]
+        return self._tags(tail)
+
+    def _line(self, commit: str) -> list[str]:
+        """The commit and everything before it, newest first."""
+        found = [commit]
+        while self.parents.get(found[-1]):
+            found += self.parents[found[-1]]
+        return found
+
+    def _compare(self, base: str, head: str) -> dict[str, Any]:
+        line = self.order
+        if base in self.parents and head in self.parents:
+            line = self._line(head)[::-1]
+        if base not in line or head not in line:
+            raise web.HttpError(404, "compare")
+        ahead = line.index(head) > line.index(base)
+        return {"status": "ahead" if ahead else "behind"}
 
     def _tags(self, tail: str) -> list[dict[str, Any]]:
         prefix = "matching-refs/tags/prod/?per_page=100&page="
@@ -110,13 +142,34 @@ def repo(monkeypatch: pytest.MonkeyPatch) -> Repo:
     return found
 
 
+RUN = {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1", "GH_TOKEN": "test"}
+
+
 def promote(
     repo: Repo, tmp_path: Path, sha: str, prod: str | None, **env: str
 ) -> tuple[int, Path]:
+    """Run ``promote`` one minute after the plan was made."""
     path = tmp_path / "plan.json"
-    path.write_text(pb.Promotion(record(sha), prod).dump(), encoding="utf-8")
+    plan = pb.Promotion(record(sha), prod, "77.1", int(NOW) - 60)
+    path.write_text(plan.dump(), encoding="utf-8")
     argv = ["promote", "--service", "website", "--plan", str(path)]
-    return pb.main(argv, {"GH_TOKEN": "test", **env}, now=NOW), path
+    return pb.main(argv, {**RUN, **env}, now=NOW), path
+
+
+def rollback(repo: Repo, *flags: str) -> int:
+    argv = ["rollback", "--service", "website", *flags]
+    return pb.main(argv, {"GH_TOKEN": "test"}, now=NOW)
+
+
+def deploy(repo: Repo, tmp_path: Path, *shas: str) -> list[str]:
+    """Promote one release after the other; return the commits of the branch."""
+    found = []
+    for sha in shas:
+        repo.files[MAIN] = record(sha).render()
+        assert promote(repo, tmp_path, sha, repo.prod)[0] == 0
+        assert repo.prod is not None
+        found.append(repo.prod)
+    return found
 
 
 def test_the_first_promotion_creates_a_branch_with_one_file(
@@ -126,7 +179,7 @@ def test_the_first_promotion_creates_a_branch_with_one_file(
     assert repo.prod is not None
     assert repo.parents[repo.prod] == []
     assert repo.files[repo.prod] == record(S1).render()
-    assert repo.messages[repo.prod] == f"chore(#463): deploy {S1}"
+    assert repo.messages[repo.prod] == f"chore: deploy {S1}"
     assert repo.tags == {f"refs/tags/prod/{DAY}.1": repo.prod}
     text = f"{S1} goes to prod as refs/tags/prod/{DAY}.1\n"
     assert capsys.readouterr().out == text
@@ -178,12 +231,156 @@ def test_a_release_that_main_has_withdrawn_is_refused(
     assert repo.prod is None
 
 
-def test_two_runs_cannot_overwrite_each_other(repo: Repo) -> None:
-    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
-    first = branch.advance(None, record(S1), "x")
-    branch.advance(first, record(S2), "x")
-    with pytest.raises(web.HttpError):
-        branch.advance(first, record(S3), "x")
+def test_two_runs_cannot_overwrite_each_other(repo: Repo, tmp_path: Path) -> None:
+    (first,) = deploy(repo, tmp_path, S1)
+    repo.files[MAIN] = record(S2).render()
+    real = repo.branch
+
+    def slow(name: str, branch: str) -> str | None:
+        # The branch moves right after this run has read it.
+        found = real(name, branch)
+        if branch == "deploy/prod":
+            repo.prod = "e" * 40
+        return found
+
+    repo.branch = slow  # type: ignore[method-assign]
+    assert promote(repo, tmp_path, S2, first)[0] == 1
+    assert repo.prod == "e" * 40 and len(repo.tags) == 1
+
+
+def test_a_hold_that_opens_after_the_plan_stops_the_write(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    repo.issues = [[{"number": 5}]]
+    assert promote(repo, tmp_path, S1, None)[0] == 1
+    assert "open hold-prod issues: [5]" in capsys.readouterr().err
+    assert repo.prod is None and repo.tags == {}
+    # Nothing but the move of the branch and its tag comes after the question.
+    repo.issues = [[]]
+    repo.wrote_at.clear()
+    deploy(repo, tmp_path, S1)
+    asked = next(n for n, item in enumerate(repo.wrote_at) if "issues?" in item)
+    assert [item.split("?")[0] for item in repo.wrote_at[asked + 1 :]] == [
+        "POST refs",
+        "GET matching-refs/tags/prod/",
+        "POST refs",
+    ]
+
+
+@pytest.mark.parametrize("answer", [None, {}, {"message": "x"}, "", 0])
+def test_an_unclear_answer_about_holds_stops_the_write(
+    repo: Repo, tmp_path: Path, capsys: Any, answer: Any
+) -> None:
+    repo.issues = [answer]
+    assert promote(repo, tmp_path, S1, None)[0] == 1
+    assert "it is unclear whether" in capsys.readouterr().err
+    assert repo.prod is None
+
+
+def test_an_error_while_the_hold_is_read_stops_the_write(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    repo.fail = "GET issues"
+    assert promote(repo, tmp_path, S1, None)[0] == 1
+    assert "HTTP 422" in capsys.readouterr().err
+    assert repo.prod is None
+
+
+@pytest.mark.parametrize("age", [-1, pb.MAX_AGE + 1])
+def test_an_old_plan_is_refused(age: int) -> None:
+    plan = pb.Promotion(record(S1), None, "77.1", 1000)
+    plan.check("77.1", 1000)
+    plan.check("77.1", 1000 + pb.MAX_AGE)
+    with pytest.raises(pb.RefusedError, match="too old"):
+        plan.check("77.1", 1000 + age)
+
+
+@pytest.mark.parametrize(
+    ("env", "reason"),
+    [
+        ({"GITHUB_RUN_ATTEMPT": "2"}, "the plan is of run 77.1, this is run 77.2"),
+        ({"GITHUB_RUN_ID": "78"}, "the plan is of run 77.1, this is run 78.1"),
+        ({"GITHUB_RUN_ID": ""}, "GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are not set"),
+    ],
+)
+def test_a_plan_is_good_for_one_attempt_of_one_run(
+    repo: Repo, tmp_path: Path, capsys: Any, env: dict[str, str], reason: str
+) -> None:
+    assert promote(repo, tmp_path, S1, None, **env)[0] == 1
+    assert reason in capsys.readouterr().err
+    assert repo.wrote_at == []
+
+
+def test_a_rollback_goes_to_the_release_before(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    deploy(repo, tmp_path, S1, S2, S3)
+    capsys.readouterr()
+    for old, new, number in ((S3, S2, 4), (S2, S1, 5)):
+        before = repo.prod
+        assert rollback(repo) == 0
+        # A release that was rolled back never returns by itself.
+        name = f"refs/tags/prod/{DAY}.{number}"
+        assert capsys.readouterr().out == f"{old} is replaced by {new} as {name}\n"
+        assert repo.prod is not None and repo.parents[repo.prod] == [before]
+        assert repo.files[repo.prod] == record(new).render()
+        assert repo.tags[name] == repo.prod
+    assert rollback(repo) == 1
+    assert "no other tagged release" in capsys.readouterr().err
+
+
+def test_a_rollback_works_under_a_hold(repo: Repo, tmp_path: Path) -> None:
+    deploy(repo, tmp_path, S1, S2)
+    repo.wrote_at.clear()
+    repo.issues = [[{"number": 5}]]
+    assert rollback(repo) == 0
+    assert repo.prod and repo.files[repo.prod] == record(S1).render()
+    assert not any("issues" in item for item in repo.wrote_at)
+    # Also when the issues cannot be read at all, and without data about the run.
+    repo.fail = "GET issues"
+    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 0
+    assert repo.files[repo.prod] == record(S2).render()
+
+
+def test_a_named_tag_must_be_a_deployment(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    _first, _second, head = deploy(repo, tmp_path, S1, S2, S3)
+    # A tag beside the branch, for example one that a person made.
+    repo.tags["refs/tags/prod/20261201.1"] = MAIN
+    for name in (
+        "prod/20261201.1",
+        "prod/20261222.9",
+        "prod/latest",
+        "v1.0.0",
+        "refs/tags/prod/20261222.1",
+        "../x",
+    ):
+        assert rollback(repo, "--tag", name) == 1
+        assert "has no such tag" in capsys.readouterr().err
+    assert rollback(repo, "--tag", f"prod/{DAY}.3") == 1
+    assert "no other tagged release" in capsys.readouterr().err
+    assert repo.prod == head
+    assert rollback(repo, "--tag", f"prod/{DAY}.1") == 0
+    assert repo.files[repo.prod] == record(S1).render()
+
+
+def test_only_a_tagged_deployment_comes_back(repo: Repo, tmp_path: Path) -> None:
+    first, second, _third = deploy(repo, tmp_path, S1, S2, S3)
+    repo.tags = {name: sha for name, sha in repo.tags.items() if sha != second}
+    assert rollback(repo) == 0
+    assert repo.prod and repo.files[repo.prod] == record(S1).render()
+    assert first in repo.tags.values()
+
+
+def test_there_is_nothing_to_roll_back_before_the_first_promotion(
+    repo: Repo, capsys: Any
+) -> None:
+    assert rollback(repo) == 1
+    repo.prod = "f" * 40
+    repo.files[repo.prod] = rr.placeholder("website")
+    assert rollback(repo) == 1
+    assert capsys.readouterr().err.count("deploy/prod holds no release") == 2
 
 
 def test_tags_are_numbered_per_day_and_strange_ones_do_not_count(repo: Repo) -> None:
@@ -201,7 +398,7 @@ def test_tags_are_numbered_per_day_and_strange_ones_do_not_count(repo: Repo) -> 
 def test_the_plan_must_be_for_the_service(tmp_path: Path, repo: Repo) -> None:
     _code, path = promote(repo, tmp_path, S1, "e" * 40)
     plan = pb.load_promotion(path.read_text(encoding="utf-8"))
-    assert plan == pb.Promotion(record(S1), "e" * 40)
+    assert plan == pb.Promotion(record(S1), "e" * 40, "77.1", int(NOW) - 60)
     with pytest.raises(pb.RefusedError, match="for another service"):
         pb.ProdBranch(repo, "crm").promote(plan, DAY)  # type: ignore[arg-type]
     document = json.loads(plan.dump())

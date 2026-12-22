@@ -57,8 +57,8 @@ work of the analysis during the canary, and of S8.8 in prod.
 | | |
 | --- | --- |
 | Name | `vilna-release` |
-| Repository permissions now (S6.3) | Contents write, Pull requests write, Metadata read |
-| Added later, each with its story | Issues write with S8.8 (`hold-prod`). Commit statuses write only if S8.5 cannot do without it: a status can satisfy a required check that is not pinned to its App |
+| Repository permissions | Contents write, Pull requests write, Issues write (`hold-prod`, S8.7 and S8.8), Metadata read. Each job takes a token with fewer |
+| Not needed so far | Commit statuses write only if S8.5 cannot do without it: a status can satisfy a required check that is not pinned to its App |
 | Not granted | Workflows, Actions, Secrets, Environments, Administration, every organisation permission |
 | Installed on | `VilnaCRM-Org/website` only |
 | Key | Environment secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure; `main` only, no administrator bypass, no reviewer |
@@ -123,19 +123,21 @@ The plan moves `deploy/prod` by fast-forward to a commit of `main`, and a rollba
 these need a force push: after a reset, or after a rollback commit on top of `deploy/prod`, the next commit of `main`
 is no fast-forward any more.
 
-Instead `deploy/prod` is a **record branch**. It starts at a commit of `main`. After that every promotion and every rollback
-is the same operation: one new commit by `vilna-release` that replaces only `deploy/chart/release.yaml`.
+Instead `deploy/prod` is a **record branch**. Its first commit has no parent, and every commit holds only
+`deploy/chart/release.yaml`. Every promotion and every rollback is the same operation: one new commit by `vilna-release`.
 
 | Property | Result |
 | --- | --- |
 | Direction | The branch only moves forward. Nobody needs a force push, and row 2 has no bypass |
 | History | Each commit is one deployment to prod, a rollback included. The tag `prod/<date>.<n>` names that commit |
 | Content | A promotion writes exactly the record that was verified on `main`. A rollback writes exactly the record of an earlier `prod/*` tag |
-| Races | GitHub replaces the file only if its previous content is the expected one, so two runs cannot overwrite each other |
-| Rights | The commit never touches `.github/workflows`, so the App does not need the `workflows` permission |
+| Races | The new commit names the commit that was read as its parent, and GitHub refuses it when the branch has moved. A promotion also refuses when the branch moved after the plan |
+| Stops | An open `hold-prod` issue is read again right before the branch moves. It never blocks a rollback |
+| Rights | The commit never touches `.github/workflows`, so the App does not need the `workflows` permission. No workflow file lies on the branch, so a push to it starts nothing |
 
-Argo CD reads only `release.yaml` from this branch, so nothing else in it matters. Its other files stay as old as the
-branch; the code of a release is the commit in `source-sha`.
+Argo CD reads only `release.yaml` from this branch; the code of a release is the commit in `source-sha`. The git file
+generator checks out the head of the branch and needs no common history with `main`. The rulesets work by name and do not
+depend on the history either.
 
 ### What protects `main` of `website` today
 
@@ -229,7 +231,7 @@ remains: a pull request can add a workflow that reports a check of the same name
 | 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
 | 7 | Check the release that `main` names now | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of the last 2 hours after another release, analysis on in test and prod, origin and signatures again |
-| 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The record is the one on `main`, and its source commit descends from the deployed one |
+| 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run, second job | `vilna-release`, only bypass actor of the ruleset | Step 7 | The plan is of this attempt and at most 20 minutes old; the record is still the one on `main`; `deploy/prod` has not moved; no hold is open |
 | 9 | Deploy to prod | Main cluster | Argo CD, no credential | The catalog (`deploy.prod`), `release.yaml` on `deploy/prod` | The chart is pulled by digest |
 | 10 | Watch the canary; on failure restore the older record, hold | Cluster: Argo Rollouts. GitHub: the run of step 8 | `vilna-release` | The deploy state of prod | The abort does not need GitHub |
 
@@ -319,5 +321,5 @@ The implementation has two clusters: test is the rehearsal cluster, prod the mai
 ## Not verified
 
 - Nothing ran against GHCR, a real signature or the App. No service has published yet, and no key exists.
-- Creating `deploy/prod` at a commit of `main` with an App that has no `workflows` permission. If GitHub refuses it, the
-  owner creates the branch once, before row 1 is active.
+- Creating `deploy/prod` as a branch without history through the API, and Argo CD reading such a branch. The rehearsal of
+  the first promotion must show both.

@@ -93,7 +93,7 @@ class FakeGitHub:
         if path.startswith(f"repos/{pm.REPOSITORY}/"):
             return self._own(path.removeprefix(f"repos/{pm.REPOSITORY}/"))
         tail = path.removeprefix(f"repos/{REPO}/")
-        if tail == "issues?state=open&labels=hold-prod":
+        if tail == "issues?state=open&labels=hold-prod&per_page=100":
             return self.issues
         if tail.startswith("compare/"):
             line = [*self.source, self.commit("main", 0)]
@@ -191,6 +191,7 @@ class World:
             argv += ["--state-in", state, "--state-out", state]
             argv += ["--plan", str(self.root / "plan.json")]
         env = {"GH_TOKEN": self.token}
+        env |= {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
         world = pm.World(env, None, str, lambda: self.now + 0.5)  # type: ignore[arg-type]
         code = pm.main(argv, world)
         captured = self.capsys.readouterr()
@@ -239,7 +240,8 @@ def test_the_release_of_main_is_chosen_after_the_whole_soak(
     assert origins == [] and world.verifier.calls == []
     assert world.serve(C3) == C3
     plan = json.loads((world.root / "plan.json").read_text(encoding="utf-8"))
-    assert plan == {"record": asdict(record(C3)), "prod": None}
+    assert plan.pop("made") == world.now
+    assert plan == {"record": asdict(record(C3)), "prod": None, "run": "77.1"}
     assert origins == [C3]
     assert world.verifier.calls == [
         (

@@ -72,7 +72,12 @@ def test_the_one_service_is_the_same_everywhere() -> None:
 
 def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
     assert PROMOTE["needs"] == ["dispatch-guard", "select"]
-    assert PROMOTE["if"] == f"needs.select.outputs.promote == 'true' && {SAME_ACTOR}"
+    # The switch is read again when this job starts.
+    assert PROMOTE["if"] == (
+        "vars.PROMOTION_AUTOMATION_ENABLED == 'true' "
+        "&& needs.select.outputs.promote == 'true' "
+        f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    )
     assert SELECT["outputs"] == {"promote": "${{ steps.select.outputs.promote }}"}
     hand = step(UPLOAD, "promotion-plan")
     assert hand["if"] == "steps.select.outputs.promote == 'true'"
@@ -94,6 +99,7 @@ def test_the_token_may_only_write_contents_of_the_service() -> None:
         "owner": "VilnaCRM-Org",
         "repositories": "website",
         "permission-contents": "write",
+        "permission-issues": "read",
     }
     for item in PROMOTE["steps"]:
         for word in ("pip ", "uv ", "curl", "npm", "docker", "cosign"):
@@ -128,3 +134,41 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
     assert STEPS[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+
+
+# The rollback
+
+ROLLBACK_TEXT = (ROOT / ".github/workflows/service-rollback.yml").read_text()
+ROLLBACK: dict[Any, Any] = yaml.safe_load(ROLLBACK_TEXT)
+
+
+def test_only_a_maintainer_starts_a_rollback() -> None:
+    assert set(ROLLBACK[True]) == {"workflow_dispatch"}
+    assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
+    assert ROLLBACK["jobs"]["dispatch-guard"] == JOBS["dispatch-guard"]
+    job = ROLLBACK["jobs"]["rollback"]
+    assert job["needs"] == "dispatch-guard"
+    assert job["if"] == f"github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    assert ROLLBACK["permissions"] == {} and job["permissions"] == {"contents": "read"}
+    assert job["environment"] == "release"
+
+
+def test_no_stop_and_no_waiting_promotion_blocks_a_rollback() -> None:
+    job = ROLLBACK["jobs"]["rollback"]
+    assert "vars.PROMOTION" not in str(job)
+    assert job["concurrency"]["group"] != PROMOTE["concurrency"]["group"]
+    assert job["concurrency"]["cancel-in-progress"] is False
+
+
+def test_the_rollback_uses_the_same_steps_as_the_promotion() -> None:
+    steps = ROLLBACK["jobs"]["rollback"]["steps"]
+    promote = PROMOTE["steps"]
+    assert steps[:2] == promote[:2]
+    mint = dict(promote[3]["with"])
+    del mint["permission-issues"]
+    assert steps[2] == {**promote[3], "with": mint}
+    assert ROLLBACK_TEXT.count("secrets.") == 1
+    last = steps[3]
+    assert last["env"]["TAG"] == "${{ inputs.tag }}"
+    assert '--tag "$TAG"' in last["run"] and "${{" not in last["run"]
+    assert len(steps) == 4

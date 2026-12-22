@@ -36,13 +36,19 @@ from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _site_probe import SITES, StateError, observe
 from _soak import SoakError, Stretch, advance, dump, load, soaked
-from prod_branch import PROD_BRANCH, ProdBranch, Promotion
+from prod_branch import (
+    HOLD_LABEL,
+    PROD_BRANCH,
+    ProdBranch,
+    Promotion,
+    open_holds,
+    run_name,
+)
 from release_pr import RefusedError, descends, main_commit, prove
 from release_record import ORG, RecordError, ReleaseRecord
 
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
 WORKFLOW = ".github/workflows/promote.yml"
-HOLD_LABEL = "hold-prod"
 SOAK = 2 * 60 * 60
 CHART_DIR = "deploy/chart"
 
@@ -135,13 +141,6 @@ class Selector:
             raise RefusedError(f"{PROD_BRANCH} holds no release record")
         return list(dict.fromkeys(record.source_sha for _commit, record in found))
 
-    def holds(self) -> list[int]:
-        """Return the numbers of the open issues that stop every promotion."""
-        issues = self.github.call(
-            "GET", f"repos/{self.releases.repo}/issues?state=open&labels={HOLD_LABEL}"
-        )
-        return [item["number"] for item in issues]
-
     def _order_gap(self, sha: str, main: str, prod: str | None) -> str:
         """Return why the commit is not the next one for prod, or ``""``."""
         if not descends(self.github, self.releases.repo, sha, main):
@@ -173,7 +172,7 @@ class Selector:
         sha = seen.release.source_sha
         if seen.commits.count(sha) > 1:
             return "main names several artifacts for it, so it is unclear which soaked"
-        holds = self.holds()
+        holds = open_holds(self.github, self.releases.repo)
         if holds:
             return f"open {HOLD_LABEL} issues: {holds}"
         return (
@@ -247,7 +246,8 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     # ``release.yaml`` may be forged, so the checks of the release are repeated.
     prove(github, selector.verifier, release)
     print(f"{release.source_sha} passes every gate")
-    args.plan.write_text(Promotion(release, prod).dump(), encoding="utf-8")
+    plan = Promotion(release, prod, run_name(world.env), now)
+    args.plan.write_text(plan.dump(), encoding="utf-8")
     _output(args.github_output, "promote", "true")
 
 
