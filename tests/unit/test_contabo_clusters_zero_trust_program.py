@@ -123,7 +123,7 @@ def _public(**overrides: Any) -> dict[str, Any]:
         "enabled": True,
         "serve": True,
         "edgeService": EDGE,
-        "importIds": {},
+        "hosts": ["apex", "www", "app", "flags"],
     }
     return base | overrides
 
@@ -848,7 +848,7 @@ EXPECTED_RETURNS = {
     "_hostname": 1,
     "_public_object": 2,
     "_public_settings": 2,
-    "_public_keys": 2,
+    "_public_keys": 1,
     "_public_fqdn": 1,
     "_public_rules": 1,
     "_ingress_rules": 2,
@@ -1298,24 +1298,32 @@ def test_serve_without_enabled_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         _run(monkeypatch, _settings(publicHosts=_public(enabled=False)))
 
 
-def test_import_ids_set_import_option_for_those_labels_only(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "extra", [{"host": ["apex"]}, {"importIds": {}}, {"Hosts": ["apex"]}, {"x": 1}]
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_unknown_public_hosts_keys_raise_even_while_off(
+    monkeypatch: pytest.MonkeyPatch, extra: dict[str, Any], enabled: bool
 ) -> None:
-    ids = {"www": "rec-w", "flags": "rec-f"}
-    rec = _run(monkeypatch, _settings(publicHosts=_public(importIds=ids)))
-    records = rec.of("DnsRecord")
-    assert records["zt-dns-public-www"]["opts"]["import_"] == "zone-1/rec-w"
-    assert records["zt-dns-public-flags"]["opts"]["import_"] == "zone-1/rec-f"
-    assert "import_" not in records["zt-dns-public-app"]["opts"]
-    assert "import_" not in records["zt-dns-public-apex"]["opts"]
-
-
-@pytest.mark.parametrize("key", ["api", "@", "kube-n-1"])
-def test_unknown_import_id_key_raises(
-    monkeypatch: pytest.MonkeyPatch, key: str
-) -> None:
+    public = _public(enabled=enabled, serve=False, **extra)
     with pytest.raises(ValueError, match="unknown keys"):
-        _run(monkeypatch, _settings(publicHosts=_public(importIds={key: "x"})))
+        _run(monkeypatch, _settings(publicHosts=public))
+
+
+@pytest.mark.parametrize("serve", [True, False])
+def test_hosts_are_required_when_enabled(
+    monkeypatch: pytest.MonkeyPatch, serve: bool
+) -> None:
+    public = _public(serve=serve)
+    del public["hosts"]
+    with pytest.raises(ValueError, match="publicHosts.hosts"):
+        _run(monkeypatch, _settings(publicHosts=public))
+
+
+def test_records_carry_no_import_option(monkeypatch: pytest.MonkeyPatch) -> None:
+    rec = _run(monkeypatch, _settings(publicHosts=_public()))
+    for kwargs in rec.of("DnsRecord").values():
+        assert "import_" not in kwargs["opts"]
 
 
 @pytest.mark.parametrize(
@@ -1445,8 +1453,6 @@ def test_guard_ofrep_path_matches_the_program() -> None:
         ("on", "publicHosts must be an object"),
         (["x"], "publicHosts must be an object"),
         (7, "publicHosts must be an object"),
-        (_public(importIds="x"), "importIds must be an object"),
-        (_public(importIds=["www"]), "importIds must be an object"),
     ],
 )
 def test_wrong_typed_public_hosts_settings_raise(

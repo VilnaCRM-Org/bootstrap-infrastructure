@@ -49,8 +49,9 @@ CATCH_ALL = {"service": "http_status:404"}
 SESSION_DURATION = "8h"
 TUNNEL_DOMAIN = "cfargotunnel.com"
 # Public hosts (issue 416): fixed list, not configurable. Keys double as the
-# ``importIds`` keys and the ``zt-dns-public-<key>`` resource names.
+# ``hosts`` entries and the ``zt-dns-public-<key>`` resource names.
 PUBLIC_LABELS = {"apex": None, "www": "www", "app": "app", "flags": "flags"}
+PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 EDGE_SERVICES = frozenset(
     {
         "http://traefik.edge.svc.cluster.local:80",
@@ -167,8 +168,12 @@ def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
         return None
     if not isinstance(raw, dict):
         raise ValueError("zeroTrust.publicHosts must be an object")
-    if raw.get("importIds") is not None and not isinstance(raw["importIds"], dict):
-        raise ValueError("zeroTrust.publicHosts.importIds must be an object")
+    unknown = sorted(str(key) for key in set(raw) - PUBLIC_SETTING_KEYS)
+    if unknown:
+        raise ValueError(
+            f"zeroTrust.publicHosts has unknown keys {unknown}; "
+            f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
+        )
     return raw
 
 
@@ -180,9 +185,6 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
     if not enabled:
         return None
-    unknown = sorted(set(raw.get("importIds") or {}) - set(PUBLIC_LABELS))
-    if unknown:
-        raise ValueError(f"zeroTrust.publicHosts.importIds has unknown keys {unknown}")
     _public_keys(raw)
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
@@ -194,12 +196,11 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
 def _public_keys(public: dict[str, Any]) -> list[str]:
     """Return the declared public host keys in fixed order.
 
-    ``hosts`` is optional; unset means all four. A subset lets the owner serve
-    apex, www and app while ``flags`` waits for its own story (S9.6).
+    ``hosts`` is required when the hosts are enabled: exposing a host is always
+    an explicit choice. The M-WEB value is apex, www and app; ``flags`` waits
+    for its own story (S9.6).
     """
     chosen = public.get("hosts")
-    if chosen is None:
-        return list(PUBLIC_LABELS)
     if (
         not isinstance(chosen, list)
         or not chosen
@@ -261,10 +262,6 @@ def _public_records(
     names = []
     for key in _public_keys(public):
         name = _public_fqdn(key, settings)
-        extra: dict[str, Any] = {}
-        record_id = (public.get("importIds") or {}).get(key)
-        if record_id:
-            extra["import_"] = f"{settings['zoneId']}/{record_id}"
         cloudflare.DnsRecord(
             f"zt-dns-public-{key}",
             zone_id=settings["zoneId"],
@@ -273,7 +270,7 @@ def _public_records(
             ttl=1,
             proxied=True,
             content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
-            opts=_protected(provider, **extra),
+            opts=_protected(provider),
         )
         names.append(name)
     return names

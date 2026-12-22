@@ -380,13 +380,15 @@ to resume.
    `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
    environment variables, never typed on a command line), for each Zero
    Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
-   first, then applications, the policy, the tunnel configs and the tunnels:
+   first (the public `zt-dns-public-*` records included), then applications, the policy, the tunnel configs and the tunnels:
    `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
    change only the state; no Cloudflare API call is made and the live
    objects stay.
 4. **Live Cloudflare objects.** In the Cloudflare dashboard, in this order,
    delete each object that step 3 removed from the state: the proxied CNAME
-   records `kube-<node>.<zone>` (DNS), then the Access applications for those
+   records `kube-<node>.<zone>` and, if public hosts were enabled
+   ([Public hosts](#public-hosts-s310)), the public records
+   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), then the Access applications for those
    hostnames, then the reusable Access policy `<stack>-admins`, then the
    tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
    deleted only without an active connector, hence step 2 first). Deleting
@@ -417,10 +419,16 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Optional list from `apex`, `www`, `app`, `flags` (order is ignored; unset means all four). The committed value is `[apex, www, app]`: `flags` stays out until S9.6. Adding `flags` later is one reviewed change that adds its record and its two rules. |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]`: `flags` stays out until S9.6, and then it does not resolve at all. Adding `flags` later is one reviewed change that adds its record and its two rules. |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
-| `importIds` | Existing record ids to adopt, keyed `apex`, `www`, `app`, `flags`. |
+
+Any other key under `publicHosts` (a typo such as `host`, or the removed
+`importIds`) is refused by the program and the guard, also while the switches
+are off. There is no import path: the preview and plan jobs run with the R2
+read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which by design
+has no DNS permission, so an import could not read the live record. A
+conflicting record is deleted by hand first, then Pulumi creates the record.
 
 The four names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
 stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
@@ -430,28 +438,43 @@ Enable order, per stack (rehearsal first, then main):
 1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
 2. Install the edge Service (S3.1) and a route that answers the apex, `www`
    and `app`.
-3. In the Cloudflare dashboard, look up the listed names. Delete a conflicting
-   A, AAAA or CNAME record by hand, or commit the id of a record that already
-   points at this tunnel in `importIds`. The import succeeds only when the
-   live record matches the declared one exactly; on a mismatch the preview
-   shows the diff or warning, `up` fails and nothing is overwritten. Do not touch MX or TXT
-   records, and check that no MX target or SPF `a` mechanism uses one of the
-   four names (proxying changes their A and AAAA answers).
-4. Set `enabled: true` and `serve: true` (keep `hosts: [apex, www, app]`), run
-   `/pulumi <env> preview` (expect one tunnel config update and three record
-   creates or imports, no delete or replace), then the approved `up`.
-5. Check: `dig +short` returns Cloudflare addresses for the apex, `www` and
-   `app`, and they answer from the holding-page route. `flags.<zone>` has no
-   record and does not resolve. An external scan of the names finds no Argo
-   CD, Grafana or kube API. With `flags` listed (S9.6): `curl -sI
+3. In the Cloudflare dashboard, look up the listed names. Delete any
+   conflicting A, AAAA or CNAME record by hand (a live DNS change; for the
+   current site this is the cutover, so the owner picks the moment); Cloudflare
+   refuses the create while one exists. Do not touch MX or TXT records, and
+   check that no MX target or SPF `a` mechanism uses one of the names
+   (proxying changes their A and AAAA answers).
+4. Step one, records: set `enabled: true` (keep `serve: false` and
+   `hosts: [apex, www, app]`), run `/pulumi <env> preview` (expect three
+   record creates, no delete or replace), then the approved `up`. Check:
+   `dig +short` returns Cloudflare addresses and every host answers 404 from
+   cloudflared (no rule yet). `flags.<zone>` has no record and does not
+   resolve.
+5. Step two, routes: set `serve: true`, preview (expect one tunnel config
+   update only), approved `up`. Check: the apex, `www` and `app` answer from
+   the holding-page route; an external scan of the names finds no Argo CD,
+   Grafana or kube API. With `flags` listed (S9.6): `curl -sI
    https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w
    '%{http_code}' -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives
    404 until the relay route exists.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
-answers 404 for every host and DNS is untouched. The pre-apply guard refuses
-every DNS delete, so removing a record is a manual dashboard step followed by
-`pulumi state delete` of the protected resource. The pre-apply guard builds the
+answers 404 for every host and DNS is untouched.
+
+Removing a record (one host, or all): the records are `protect`ed and
+`retainOnDelete`, and the pre-apply guard refuses every Cloudflare delete, so
+dropping the host from the config alone fails the preview. There is no
+reviewed helper for state edits; use the owner's manual session of
+`docs/state-backend.md` section 5 and the same `pulumi state unprotect <urn>`
+and `pulumi state delete <urn>` as Withdrawal step 3, on the URN
+`zt-dns-public-<key>`. In order: (1) set `serve: false` if the host is served;
+(2) the state step for the record; (3) merge the PR that removes the host from
+`hosts` (and `serve`/`enabled` if all go), whose preview must show no step for
+that record. Without this config change the next `up` creates the record
+again. (4) Delete the record in the Cloudflare dashboard. A kept record is
+unmanaged and the nightly no longer watches it.
+
+The pre-apply guard builds the
 expected set from the committed config (`public_hosts`, `public_serve`,
 `public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
 proxied CNAMEs of the zone's names that point at the ingress tunnel id, and

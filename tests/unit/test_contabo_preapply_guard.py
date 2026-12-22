@@ -3402,17 +3402,35 @@ def test_public_hosts_off_by_default_and_when_not_a_true_boolean() -> None:
         assert config.public_serve is False
         names = _expected_names(config)
         assert not any(name.startswith("zt-dns-public") for name in names)
-    assert _zt_config(publicHosts="enabled").public_hosts == ()
 
 
-def test_public_hosts_default_to_all_four_in_program_order() -> None:
-    config = _public_config(serve=False)
+def test_public_hosts_all_four_in_program_order_when_listed() -> None:
+    config = _public_config(serve=False, hosts=["flags", "app", "www", "apex"])
     assert config.public_hosts == ("apex", "www", "app", "flags")
     assert config.public_serve is False
     assert config.public_edge is None
     assert _expected_names(config) >= {
         f"zt-dns-public-{key}" for key in ("apex", "www", "app", "flags")
     }
+
+
+def test_public_hosts_are_required_when_enabled() -> None:
+    with pytest.raises(guard.GuardInputError, match="publicHosts.hosts"):
+        _public_config(serve=False)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("extra", [{"host": ["apex"]}, {"importIds": {}}, {"x": 1}])
+def test_public_hosts_unknown_keys_are_refused_even_while_off(
+    enabled: bool, extra: dict[str, Any]
+) -> None:
+    with pytest.raises(guard.GuardInputError, match="unknown keys"):
+        _zt_config(publicHosts={"enabled": enabled, **extra})
+
+
+def test_public_hosts_must_be_an_object() -> None:
+    with pytest.raises(guard.GuardInputError, match="must be an object"):
+        _zt_config(publicHosts="enabled")
 
 
 def test_public_hosts_subset_is_ordered_and_leaves_flags_out() -> None:
@@ -3454,12 +3472,15 @@ def test_public_hosts_flags_rules_are_the_ofrep_path_then_a_404() -> None:
 
 def test_public_records_need_only_the_zone_not_the_idp() -> None:
     config = _zt_config(
-        publicHosts={"enabled": True}, accessIdentityProviderId="REPLACE_WITH_X"
+        publicHosts={"enabled": True, "hosts": ["apex"]},
+        accessIdentityProviderId="REPLACE_WITH_X",
     )
     names = _expected_names(config)
     assert "zt-dns-public-apex" in names
     assert not any(name.startswith(("zt-app", "zt-policy")) for name in names)
-    unzoned = _zt_config(publicHosts={"enabled": True}, zoneId="REPLACE_WITH_ZONE_ID")
+    unzoned = _zt_config(
+        publicHosts={"enabled": True, "hosts": ["apex"]}, zoneId="REPLACE_WITH_ZONE_ID"
+    )
     assert not any(n.startswith("zt-dns-public") for n in _expected_names(unzoned))
 
 
@@ -3480,7 +3501,7 @@ def test_public_hosts_bad_hosts_are_refused(hosts: Any) -> None:
 @pytest.mark.parametrize("edge", [None, "http://other.svc:80", "https://x:443"])
 def test_public_hosts_serve_needs_the_exact_edge_service(edge: Any) -> None:
     with pytest.raises(guard.GuardInputError, match="edgeService"):
-        _public_config(serve=True, edgeService=edge)
+        _public_config(serve=True, edgeService=edge, hosts=["apex"])
 
 
 def _public_record_step(key: str, label: str, **inputs: Any) -> dict[str, Any]:

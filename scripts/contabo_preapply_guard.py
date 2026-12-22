@@ -128,6 +128,7 @@ TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
 # pulumi/clusters/_zero_trust.py (PUBLIC_LABELS, EDGE_SERVICES, OFREP_PATH); a
 # unit test keeps them equal.
 PUBLIC_KEYS = {"apex": "", "www": "www.", "app": "app.", "flags": "flags."}
+PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
@@ -1142,7 +1143,9 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
 def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
     """Return the ``publicHosts`` fields of a stack config (issue 416).
 
-    Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
+    Unknown keys are refused even while the switches are off (a typo such as
+    ``host`` must never fall back to a default). ``hosts`` is required once
+    enabled. Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
     program tests ``is True``) declares anything; ``serve`` needs it too. The
     object lives inside ``zeroTrust``, so Pulumi's string rewrite of top-level
     values (see ``_parse_rebuild``) does not reach these switches; a string
@@ -1150,12 +1153,20 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     """
     zero_trust = config.get(ZERO_TRUST_KEY)
     raw = zero_trust.get("publicHosts") if isinstance(zero_trust, Mapping) else None
-    if not isinstance(raw, Mapping) or raw.get("enabled") is not True:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise GuardInputError(f"{label} zeroTrust.publicHosts must be an object")
+    unknown = sorted(str(key) for key in set(raw) - PUBLIC_SETTING_KEYS)
+    if unknown:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts has unknown keys {unknown}; "
+            f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
+        )
+    if raw.get("enabled") is not True:
         return {}
     hosts = raw.get("hosts")
-    if hosts is None:
-        keys = tuple(PUBLIC_KEYS)
-    elif (
+    if (
         isinstance(hosts, list)
         and hosts
         and all(isinstance(item, str) and item in PUBLIC_KEYS for item in hosts)

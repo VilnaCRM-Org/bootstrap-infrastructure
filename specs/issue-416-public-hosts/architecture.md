@@ -3,8 +3,7 @@
 Status: design for implementation. Epic #315. Traces FR-22 (with FR-23, FR-107
 through S3.7). Planning sources: `specs/issue-307-k8s-native-platform/epics.md`
 (S3.10, S3.7, S3.1, S39.12), `architecture.md` ADR-43, `docs/edge-spike.md`.
-Base: PR #808 (S38.3, Cloudflare Tunnel and Access, not yet merged). This
-branch is cut from its head `49110ad` and adds one commit set on top.
+Base: `main` (PR #808, S38.3, merged; main merged into this branch).
 
 ## Goal
 
@@ -25,7 +24,15 @@ the edge. Everything stays off until the owner enables it.
 | HTTPRoutes for apex/`www`/`app` | no | the website chart HTTPRoute is S7.8 (#451); the holding-page route is S39.12; the edge install (Gateway, Traefik) is S3.1 |
 | `flags` HTTPRoute with POST-only, local rate limit, CORS | no | second part of S3.10; waits for the relay of S9.6 (M-WEB note) |
 
-Until the second part, `flags.<domain>` reaches the edge only on the OFREP
+**M-WEB scope (ADR-51): the fourth criterion is deferred to S9.6.** The
+criterion expects an unlisted `flags` path to get an error from the edge. For
+M-WEB `flags` is out of scope until S9.6, and the committed `hosts` list is
+`[apex, www, app]`, so the `flags` name has no record and does not resolve at
+all (no error page either). The tunnel-level OFREP rule, the `flags` record
+and the check of the criterion arrive when `flags` is added to `hosts` in
+S9.6.
+
+Until the second part, `flags.<domain>` (once listed) reaches the edge only on the OFREP
 paths, and the edge has no route for it, so every `flags` request answers 404
 (fourth criterion of S3.10: "the edge answers an error and no flag definition
 is exposed").
@@ -96,28 +103,26 @@ limit cannot be expressed at the tunnel and stay with the second part.
 
 D5. **Records.** One proxied CNAME per host, `ttl: 1` (automatic), content
 `<ingress tunnel id>.cfargotunnel.com`, name the FQDN (the apex is the zone
-name; Cloudflare flattens it). Each record `depends_on` the ingress tunnel
-config, so a name never resolves before its rule exists. Protected and
+name; Cloudflare flattens it). The content references the ingress tunnel id, so a record
+depends on the tunnel but not on its config (the program lint pins one
+`_tunnel` shape). The owner enables in two steps, `enabled` (records, every
+host answers 404 from cloudflared) and then `serve` (rules), so a name never
+reaches the edge before its rule exists. Protected and
 retained (guard rule). No Access application: these hosts are public.
 Declared only when `zoneId` is set; with a placeholder zone id only the
 ingress rules are declared, plus a warning.
 
-D6. **Existing records: import, never replace.** Optional map
-`publicHosts.importIds` (`<label>: <record id>`). When a label has an id, the
-record is declared with `import_=<zoneId>/<recordId>`; an `importIds` key
-outside the four labels raises, as does a wrongly typed `publicHosts` or
-`importIds`. Pulumi imports only when the live record matches the declared
-inputs exactly. Import mismatch, one behaviour: the preview shows the diff or
-warning, `up` fails, and nothing is overwritten. Without an id, `up` creates; Cloudflare refuses a create when a
-conflicting A/AAAA/CNAME already exists at that name, so nothing is replaced
-silently. In practice a legacy record (an A record or a CNAME to an old target) never
-matches a tunnel CNAME, so it must be deleted by hand; `importIds` only adopts
-a record the owner already pointed at the tunnel. Mail records are never declared. Creating the tunnel and importing a public
-record in the same preview is refused (the id is not known yet), so it is not a
-valid path.
-Owner step: look up the four names
-in each zone before enabling; delete or keep a conflicting record by hand
-(a live DNS change is the owner's decision).
+D6. **Existing records: delete then create; no import.** An earlier design
+had `publicHosts.importIds`. It was removed: preview and plan run with the R2
+read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which has no DNS
+permission by design, so an import could not read the live record, and no
+token is widened. Cloudflare refuses a create while a conflicting A/AAAA/CNAME
+exists, so nothing is replaced silently; a legacy record is deleted by hand
+(the owner's live DNS decision) before the create. Mail records are never
+declared. Unknown keys under `publicHosts` (including `importIds`) are refused
+by the program and the guard, also while the switches are off, and `hosts` is
+required once `enabled` is true.
+Owner step: look up the listed names in each zone before enabling.
 
 D7. **Zone ids stay owner steps.** Zone ids are not credentials, but this
 session cannot read them (no Cloudflare token), and #808 already defines
@@ -170,7 +175,7 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
 4. Check each name in the zone; confirm that no MX target and no SPF `a`
    or `a:<name>` mechanism depends on the apex, `www`, `app` or `flags`
    (proxying changes their A/AAAA answers to Cloudflare addresses); for a matching record commit its id in
-   `importIds`, delete or keep a conflicting one by hand.
+   delete a conflicting one by hand (no import path, see D6).
 5. Set `publicHosts.enabled: true` and `serve: true` on rehearsal, `/pulumi test preview`
    (expect: 1 tunnel-config update, 3 DnsRecord creates or imports with
    `hosts: [apex, www, app]`, no delete or replace), approved `up`; run the checks below. Then repeat on
@@ -181,7 +186,7 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
 - Unit: disabled declares nothing new and the ingress config stays the #808
   catch-all; enabled declares the rules in order and four records with the
   apex at the zone name; placeholder zone declares rules only and warns;
-  `importIds` sets `import_`; bad `edgeService` values raise; no public rule
+  bad `edgeService` values raise; no public rule
   targets 6443 or a host tunnel; the program's own options pass
   `check_preview`; the flags regex accepts the two OFREP paths and rejects
   `/`, `/ofrep/v1/evaluate/flags/..`, `/ofrep/v1/flags`, `/admin`,
@@ -189,7 +194,7 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
   `/ofrep/v1/evaluate/flags/`, `/ofrep/v1/evaluate/flags/a/b`; the flags 404
   rule precedes the catch-all; `serve: false` with `enabled: true` keeps the
   records and the catch-all-only config; `serve` without `enabled` raises; an
-  unknown `importIds` key raises; each new guard rule has a pass and a fail
+  an unknown `publicHosts` key and a missing `hosts` raise; each new guard rule has a pass and a fail
   test.
 - After enable (owner/coordinator, not in CI): `dig +short` returns
   Cloudflare addresses for the four names; `curl -sI https://flags.<zone>/`
@@ -218,6 +223,5 @@ the protected resource, never a Pulumi delete.
   `originRequest`; other rule keys are not inspected (the 6.15.0 ingress schema
   has no other field). The first `/pulumi test preview` with public hosts on
   confirms what the provider emits.
-- R3: `importIds` requires exact input equality; an owner-made record with a
-  comment or another TTL shows a diff in the preview, makes `up` fail and
-  is not overwritten; fix it by hand first.
+- R3: a record the owner leaves in place at a listed name makes the create
+  fail at Cloudflare; nothing is overwritten. Delete it by hand first (D6).
