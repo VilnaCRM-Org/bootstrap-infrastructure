@@ -2418,3 +2418,74 @@ def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
     for docs in load(ROOT, RBAC_FILE).values():
         assert {doc["kind"] for doc in docs} == {"Role", "RoleBinding"}
         assert {doc["roleRef"]["kind"] for doc in docs if "roleRef" in doc} == {"Role"}
+
+
+# ------------------------------------------------ objects wrapped in a List
+
+
+def wrap(*items: Any, kind: str = "List") -> dict[str, Any]:
+    return {"apiVersion": "v1", "kind": kind, "items": list(items)}
+
+
+@pytest.mark.parametrize("kind", ["List", "RoleList", "Anything"])
+def test_pt015_a_wrapped_reviewed_role_is_seen(pinned: Path, kind: str) -> None:
+    assert rbac_messages(pinned, wrap(role(["list"]), kind=kind)) == []
+
+
+@pytest.mark.parametrize(
+    ("extra", "name"),
+    [
+        (role(["*"], "other"), "Role/other/controller"),
+        (
+            {**role(["*"], None), "kind": "ClusterRoleBinding"},
+            "ClusterRoleBinding/controller",
+        ),
+        (
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "extra"}},
+            "Namespace/extra",
+        ),
+    ],
+)
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_pt015_wrapped_objects_do_not_escape(
+    pinned: Path, extra: dict[str, Any], name: str, depth: int
+) -> None:
+    doc = extra
+    for _ in range(depth):
+        doc = wrap(None, "text", doc)
+    assert rbac_messages(pinned, role(["list"]), doc) == [
+        f"PT015 {RBAC_FILE} {env}: {name} differs from the render"
+        for env in pt.ENVIRONMENTS
+    ]
+
+
+def test_pt013_a_wrapped_priority_class_does_not_escape() -> None:
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    problems = pt.rendered_priority_problems(class_render(wrap(extra)), class_docs())
+    assert problems == ["vilna-extra: PriorityClass is not one of the reviewed four"]
+
+
+def test_pt012_a_wrapped_argo_object_does_not_escape(tree: Path) -> None:
+    project = load(tree, ADDON_PROJECT_FILE)
+    write(tree, f"{ADDON}/templates/extra.yaml", wrap(wrap(project)))
+    assert pt012(tree) == [f"PT012 {ADDON}/templates/extra.yaml : {ARGO_MSG}"]
+
+
+def test_pt012_a_list_cannot_hide_a_project_that_allows_namespaces(tree: Path) -> None:
+    project = load(tree, ADDON_PROJECT_FILE)
+    project["metadata"]["name"] = "hidden"
+    kinds = [{"group": "", "kind": "Namespace"}]
+    project["spec"]["clusterResourceWhitelist"] = kinds
+    write(tree, "platform/projects/hidden.yaml", wrap(project))
+    write(tree, "platform/applicationsets/hidden.yaml", wrap(project))
+    for rel in ("projects", "applicationsets"):
+        edit(
+            tree,
+            f"platform/{rel}/kustomization.yaml",
+            lambda data: data["resources"].append("hidden.yaml"),
+        )
+    assert pt012(tree) == [
+        "PT012 platform/projects/hidden.yaml kind: every document must be a AppProject",
+        "PT012 platform/applicationsets/hidden.yaml kind: "
+        "every document must be a ApplicationSet",
+    ]
