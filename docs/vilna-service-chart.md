@@ -831,7 +831,7 @@ start pods there, both from reviewed commits.
 
 ### Before it is enabled
 
-Steps 1 and 2 are done in test, nothing in prod. In this order, first in test:
+Steps 1 to 4 are done in test. In prod only step 4 is. In this order, first in test:
 
 1. The edge, the holding page and `observability` run, and `targets` of `observability`
    names `edge` (9100) and `argo-rollouts` (8090)

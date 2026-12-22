@@ -12,3 +12,6 @@ tenant:
   deploy:
     test: false
     prod: false
+  syntheticLoad:
+    test: true
+    prod: false
