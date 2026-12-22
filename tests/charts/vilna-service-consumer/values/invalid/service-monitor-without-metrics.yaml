@@ -1,0 +1,20 @@
+# expect-error: vilna-service: metrics.serviceMonitor.enabled needs metrics.enabled
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+    serviceMonitor:
+      enabled: true
+  prometheusRule:
+    enabled: true
+    rules:
+      - alert: QueueStuck
+        expr: max(queue_oldest_seconds) > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The queue has a message older than 10 minutes.

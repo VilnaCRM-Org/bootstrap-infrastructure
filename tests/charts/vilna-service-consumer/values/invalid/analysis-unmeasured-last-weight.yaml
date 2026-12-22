@@ -1,0 +1,31 @@
+# expect-error: vilna-service: analysis.enabled needs a step in canary.steps after the last setWeight
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+  canary:
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 5
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+  analysis:
+    enabled: true
+    minRequestRate: 0.5

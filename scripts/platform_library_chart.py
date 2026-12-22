@@ -50,13 +50,34 @@ CRD_SOURCES: tuple[tuple[str, str], ...] = (
         "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml",
         "182df77ee164806b699437708e6b508c511c670adaabf117042b2f9a16d6a3e7",
     ),
+    (
+        "tests/charts/vendor/argo-rollouts-v1.10.2/analysis-template-crd.yaml",
+        "bb41aa62329355c5ffb38031822b4515cc2f60c5a94fcae5df6099ddbf8c5a08",
+    ),
+    (
+        "tests/charts/vendor/prometheus-operator-v0.95.2/servicemonitors-crd.yaml",
+        "373fabaf6f5b68c5a155fa94486d4e8a2863c4aa6478b066a62d0767cd86ab1f",
+    ),
+    (
+        "tests/charts/vendor/prometheus-operator-v0.95.2/prometheusrules-crd.yaml",
+        "76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb",
+    ),
 )
 # Provenance of the vendored Rollout CRD. Recorded only; nothing fetches this URL.
+# The AnalysisTemplate CRD is analysis-template-crd.yaml of the same directory.
 CRD_UPSTREAM_TAG = "v1.10.2"
 CRD_UPSTREAM_COMMIT = "be8a6221c6c9751cd14497f31a2cb3c33690375a"
 CRD_UPSTREAM_URL = (
     "https://raw.githubusercontent.com/argoproj/argo-rollouts/"
     f"{CRD_UPSTREAM_COMMIT}/manifests/crds/rollout-crd.yaml"
+)
+# Provenance of the ServiceMonitor and PrometheusRule CRDs, files
+# monitoring.coreos.com_<plural>.yaml of the directory. Recorded only.
+MONITORING_CRD_TAG = "v0.95.2"
+MONITORING_CRD_COMMIT = "a77fdf1862a4b99af15373607435d93af40d1646"
+MONITORING_CRD_DIRECTORY = (
+    "https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/"
+    f"{MONITORING_CRD_COMMIT}/example/prometheus-operator-crd/"
 )
 # Provenance of the vendored HTTPRoute CRD: the HTTPRoute document of the
 # standard-channel install bundle, verbatim. Recorded only; nothing fetches it.

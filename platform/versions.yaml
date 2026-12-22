@@ -151,7 +151,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:47a74e816bfd532cfb782e1eb3a1d223782ef516cbf060057b99d74b9c732d40
+      digest: sha256:135cc28ca27f4318ea65fc699f29358e5fbdd11595bbc548269e95dc43ee9b51
     released: 2026-11-18
     adopted: 2026-12-22
     images:

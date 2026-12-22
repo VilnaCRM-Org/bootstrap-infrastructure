@@ -111,7 +111,7 @@ tests:
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-options"]
           value: Prune=false,Delete=false
-  - it: the namespace accepts no connection and reaches only DNS and the test API server
+  - it: the namespace accepts no connection and reaches only DNS, the test API server and the metrics store
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy.yaml
     asserts:
@@ -129,6 +129,12 @@ tests:
                 ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
               - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
                 ports: [{protocol: TCP, port: 6443}]
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmsingle}
+                ports: [{protocol: TCP, port: 8428}]
   - it: prod reaches the API server on its three servers
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

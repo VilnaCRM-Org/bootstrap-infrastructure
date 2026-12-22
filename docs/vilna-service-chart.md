@@ -8,10 +8,11 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.5.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.6.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
-`platformObjects` and `peerDiscovery` (S7.3), and 0.5.0 adds `configFiles`
-(S7.14).
+`platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
+and 0.6.0 adds weighted canary traffic, canary analysis, a ServiceMonitor and a
+PrometheusRule (S7.4).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -85,9 +86,19 @@ must name the current library version.
 | `canary` | object | yes | `maxSurge` and `steps` are required. |
 | `canary.maxSurge` | integer | yes | 1 to 10. Default `1`. There is no `maxUnavailable` key; the chart fixes it at `0`. |
 | `canary.steps` | array | yes | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
+| `canary.trafficRouting.enabled` | boolean | yes | Default `false`. Weighted requests; see [Canary traffic and analysis](#canary-traffic-and-analysis-s74). Rules VS22 and VS23. |
 | `canary.analysis` | object | no | Background analysis, rendered only when set. |
 | `canary.steps[].analysis` | object | no | Analysis step. Same shape as `canary.analysis`. |
 | analysis shape | object | no | `templates` is required: 1 to 8 items of `{templateName}` (DNS-1123 label). `args` is optional: up to 16 items of `{name, value}`, with `name` `^[A-Za-z0-9_-]{1,63}$` and a string `value`. |
+| `analysis.enabled` | boolean | yes | Default `false`. The AnalysisTemplates `error-rate`, `latency-p95` and `restarts`. Rules VS24 to VS26. |
+| `analysis.minRequestRate` | number | with `enabled` | More than 0. Requests per second that stable and canary must each have. No default. |
+| `analysis.prometheusAddress` | string | yes | `http://` address without a path. Default: the store of the add-on `observability`. |
+| `analysis.maxErrorRatio` | number | yes | More than 0, at most 0.1. Default `0.005`. |
+| `analysis.maxLatencyFactor` | number | yes | 1 to 5. Default `1.5`. |
+| `analysis.latencyFloorSeconds` | number | yes | 0 to 1. Default `0.05`. |
+| `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
+| `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
+| `prometheusRule` | object | yes | `enabled` (default `false`) and `rules`, 1 to 50 alerts with `alert`, `expr` and optional `for`, `labels`, `annotations`. Recording rules are refused. |
 | `topologySpread` | object | yes | `whenUnsatisfiable` is required. |
 | `topologySpread.whenUnsatisfiable` | string | yes | `DoNotSchedule` (default) or `ScheduleAnyway`. |
 | `autoscaling` | object | yes | `enabled`, `maxReplicas` and `targetCPUUtilizationPercentage` are required. |
@@ -194,6 +205,9 @@ tests select them by kind, not by position.
 | HTTPRoute | `gateway.networking.k8s.io/v1`, only when `httpRoute.enabled`. See [Web services](#web-services-runtime-config-and-httproute). |
 | HorizontalPodAutoscaler | `autoscaling/v2`, only when `autoscaling.enabled`. |
 | PodDisruptionBudget | `policy/v1`, always. |
+| Service `<name>-canary` | Only with `canary.trafficRouting.enabled`. |
+| AnalysisTemplate `error-rate`, `latency-p95`, `restarts` | Only with `analysis.enabled`. Their names do not contain the service name, because a namespace holds one service. |
+| ServiceMonitor, PrometheusRule | `monitoring.coreos.com/v1`, only with `metrics.serviceMonitor.enabled` and `prometheusRule.enabled`. |
 
 The pod meets the admission baseline: digest-pinned image, resource requests,
 non-root user, read-only root filesystem (with an `emptyDir` on `/tmp`), no
@@ -208,8 +222,9 @@ is `containerPort`, or `port` when `containerPort` is not set. It must be at
 least 1024, because the container is non-root and has no capabilities, so a
 service that exposes port 80 sets `port: 80` and `containerPort: 8080`. When
 `metrics.enabled` is true, the library adds one more TCP port named
-`metrics.name` on `metrics.port`. The chart renders no metrics path; the
-ServiceMonitor story owns it.
+`metrics.name` on `metrics.port`. A ServiceMonitor reads `metrics.path` there. With
+`canary.trafficRouting` it matches the stable and the canary Service. Outside a canary
+both select the same pods, so a sum must pick one value of the label `service`.
 
 ### Probes
 
@@ -338,6 +353,12 @@ word. The effective container port is `containerPort`, or `port` when
 | VS19 | `configFiles[].mountPath` is unique. | `configFiles[%d].mountPath %q is used more than once` |
 | VS20 | No `configFiles` path lies inside another one. | `configFiles[%d].mountPath %q lies inside configFiles[%d].mountPath %q` |
 | VS21 | With `runtimeConfig.enabled`, no `configFiles` path equals, contains or lies inside `runtimeConfig.mountPath`. | `configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q` |
+| VS22 | `canary.trafficRouting.enabled` needs `httpRoute.enabled`. | `canary.trafficRouting.enabled needs httpRoute.enabled; the weights are set on the HTTPRoute` |
+| VS23 | With `canary.trafficRouting.enabled`, `name` has at most 56 characters, so that `<name>-canary` is a valid Service name. | `name %q is too long for the canary Service %q; use at most 56 characters` |
+| VS24 | `analysis.enabled` needs `canary.trafficRouting.enabled`. | `analysis.enabled needs canary.trafficRouting.enabled; with one Service the metrics of stable and canary cannot be told apart` |
+| VS25 | With `analysis.enabled`, no analysis sets the argument `canary-hash`. | `%s must not set the argument "canary-hash"; the chart sets it` |
+| VS26 | With `analysis.enabled`, a step after the last `setWeight` has an analysis with all three templates. | `analysis.enabled needs a step in canary.steps after the last setWeight whose analysis has the templates %s; without it a canary could be promoted unmeasured` |
+| VS27 | `metrics.serviceMonitor.enabled` needs `metrics.enabled`. | `metrics.serviceMonitor.enabled needs metrics.enabled; there is no metrics port to scrape` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -421,7 +442,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.5.0
+    version: 0.6.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -497,9 +518,9 @@ named like the service:
   and then `responseHeaders` a `ResponseHeaderModifier`, each only when it has
   a `set`, `add` or `remove` entry; empty lists are omitted. Redirects and URL
   rewrites stay with the static web server and are out of scope.
-- The Rollout canary stays replica-weighted (D6). The route targets the one
-  Service, and the Argo Rollouts Gateway API traffic-router plugin is not
-  wired; a later story adds it.
+- By default the canary is replica-weighted (D6) and the route has one Service. With
+  `canary.trafficRouting.enabled` see
+  [Canary traffic and analysis](#canary-traffic-and-analysis-s74).
 
 ### Website example
 
@@ -580,6 +601,73 @@ Routing through a real Gateway (the `X-Robots-Tag` header on a response) is
 proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
 `platform/` has no Gateway yet.
 
+## Canary traffic and analysis (S7.4)
+
+```yaml
+vilna-service:
+  canary:
+    trafficRouting: {enabled: true}
+    steps:
+      - setWeight: 5
+      - analysis: &judge
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+      - analysis: *judge
+  analysis:
+    enabled: true
+    minRequestRate: 0.5
+```
+
+**Traffic.** `canary.trafficRouting` adds the Service `<name>-canary`, names both
+Services in every rule of the HTTPRoute with the weights 100 and 0, and lets the
+Gateway API plugin of Argo Rollouts change the weights. Traefik counts requests per
+Service, so this is also what makes the two versions measurable. The Role of the
+Rollouts controller already covers it: it may patch every Service and update every
+HTTPRoute of the namespace.
+
+**Argo CD.** The weights in the chart are the state outside a canary. The Application of
+the service must therefore ignore the weights, or a sync in the middle of a canary puts
+them back to 100 and 0:
+
+```yaml
+ignoreDifferences:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    jqPathExpressions:
+      - .spec.rules[].backendRefs[].weight
+syncPolicy:
+  syncOptions:
+    - RespectIgnoreDifferences=true
+```
+
+**Analysis.** One analysis step takes about 10 minutes. It fails, and the canary is
+rolled back, at the first bad measurement:
+
+| Template | Fails when | Measured |
+| --- | --- | --- |
+| `error-rate` | the 5xx ratio is above `maxErrorRatio` and above twice the ratio of stable | 6 times, from minute 5 |
+| `latency-p95` | the mean p95 of 10 minutes is above `maxLatencyFactor` times that of stable | once, after 10 minutes |
+| `restarts` | a container of the canary has restarted | 6 times, from minute 5 |
+
+`latencyFloorSeconds` is an addition to FR-48. A static page takes a few milliseconds,
+so 1.5 times stable would be noise. A canary under 75 ms (0.05 times 1.5) always passes.
+
+**No data is never success.** A query returns nothing when stable or canary has fewer
+requests per second than `minRequestRate`, or when a series is missing. The measurement
+is then inconclusive, and the Rollout pauses until somebody aborts it. If the store
+does not answer, the measurement is an error and the canary is aborted. A restart fails
+the canary even without traffic.
+
+An analysis in `canary.analysis` runs in the background and is not enough: Argo Rollouts
+calls it successful when it is stopped before its first measurement. VS26 therefore
+wants an analysis step after the last weight.
+
+The series come from the rules of `platform/addons/observability`, which needs an entry
+in its `services` for this service.
+
 ## Publish and consume the library chart (S7.11)
 
 `.github/workflows/library-chart-publish.yml` publishes the library to
@@ -650,10 +738,9 @@ cosign on the runner.
 
 The first version published is the one in `Chart.yaml` when the owner's key PR
 merges, and the workflow publishes only the version of the commit it runs on.
-The library therefore starts at 0.5.0 (S7.14), the version the website chart
-needs, as long as the `configFiles` PR merges before that. Publishing 0.4.0
-first would do no harm either: versions are immutable and independent, and the
-website pins 0.5.0; 0.4.0 would only be an unused version. Until the owner has
+If the S7.4 PR merges before that, the library starts at 0.6.0 and 0.5.0 is never
+published, so the website must pin 0.6.0. An earlier version in the registry would do
+no harm: versions are immutable and independent. Until the owner has
 created the environment, the secrets and `platform/signing/cosign.pub`, every run
 fails closed and nothing is published.
 
@@ -699,7 +786,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.5.0
+    version: 0.6.0
     repository: oci://ghcr.io/vilnacrm-org/charts
 ```
 
@@ -711,7 +798,7 @@ build`:
 ```bash
 cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
 # helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.5.0 \
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.6.0 \
   --destination "$RUNNER_TEMP" > pull.log 2>&1
 grep -qx "Digest: $DIGEST" pull.log
 ```
@@ -823,13 +910,9 @@ case that asserts the exact error text.
 
 ### Notes for later stories
 
-- S7.4: add `metrics.path` with the ServiceMonitor, because no S7.2 object uses
-  it. S7.4 also supplies the AnalysisTemplates that `canary.analysis` and
-  analysis steps refer to by name, and the AnalysisTemplate CRD as a second
-  entry in `CRD_SOURCES`.
-- S37.x: `trafficRouting` and `setCanaryScale` are not in the schema. Add them
-  with the traffic-router story. Until then `setWeight` is approximated by pod
-  counts, also when an `HTTPRoute` is rendered (D6).
+- S37.x: `setCanaryScale` and `setHeaderRoute` are not in the schema.
+- S37.x: a header route that the plugin adds changes `spec.rules`, so the Application
+  must then ignore more than the weights.
 - With `serviceAccount.create: false` the pod uses the namespace `default`
   ServiceAccount, with the token still unmounted
   (`automountServiceAccountToken: false`).
@@ -903,7 +986,7 @@ affected fixture in the same pull request.
 ### CRD schema step
 
 kubeconform has no schema for the Argo Rollouts `Rollout` or the Gateway API
-`HTTPRoute` kind, so LC007 builds them from vendored CRDs. The constant
+`HTTPRoute` kind, or for the kinds of S7.4, so LC007 builds them from vendored CRDs. The constant
 `CRD_SOURCES` in `scripts/platform_library_chart.py` records the path and
 sha256 of each file:
 
@@ -917,6 +1000,12 @@ sha256 of each file:
   and `GATEWAY_API_CHANNEL` record the bundle. The bundle URL and sha256 equal
   the `gateway_api` pin of `tests/k3d/edge-spike/versions.json`; a unit test
   keeps them equal.
+
+- `tests/charts/vendor/argo-rollouts-v1.10.2/analysis-template-crd.yaml`, from the
+  same commit as the Rollout CRD.
+- `tests/charts/vendor/prometheus-operator-v0.95.2/`: the ServiceMonitor and
+  PrometheusRule CRDs. `MONITORING_CRD_DIRECTORY` records their origin. They must have
+  the version that the add-on `monitoring-crds` installs.
 
 The provenance constants are records only; nothing fetches the URLs. The parsing code lives in
 `scripts/platform_library_chart_crd.py`.
@@ -953,7 +1042,7 @@ To refresh the CRD:
 
 When the Argo Rollouts add-on is pinned in `platform/versions.yaml`, the add-on
 version and the vendored CRD version must be the same. Change both in one pull
-request. S7.4 adds the AnalysisTemplate CRD as another `CRD_SOURCES` entry. To
+request. To
 refresh the `HTTPRoute` CRD, extract the `HTTPRoute` document verbatim from the
 new standard-install bundle into `tests/charts/vendor/gateway-api-<version>/`,
 and update `CRD_SOURCES`, the `GATEWAY_API_*` constants and the edge-spike pin

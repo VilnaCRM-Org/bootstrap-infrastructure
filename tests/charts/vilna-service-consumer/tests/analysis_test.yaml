@@ -1,0 +1,141 @@
+suite: canary traffic and analysis (S7.4)
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders none of it by default
+    values:
+      - ../values/valid/web.yaml
+    asserts:
+      - containsDocument: {kind: AnalysisTemplate, apiVersion: argoproj.io/v1alpha1, any: true}
+        not: true
+      - containsDocument: {kind: ServiceMonitor, apiVersion: monitoring.coreos.com/v1, any: true}
+        not: true
+      - containsDocument: {kind: PrometheusRule, apiVersion: monitoring.coreos.com/v1, any: true}
+        not: true
+      - containsDocument: {kind: Service, apiVersion: v1, name: website-canary, any: true}
+        not: true
+  - it: a route without traffic routing keeps one backend without a weight
+    values:
+      - ../values/valid/web.yaml
+    documentSelector: {path: kind, value: HTTPRoute}
+    asserts:
+      - lengthEqual: {path: 'spec.rules[0].backendRefs', count: 1}
+      - notExists: {path: 'spec.rules[0].backendRefs[0].weight'}
+  - it: every rule names both Services and starts at 100 to 0
+    values:
+      - ../values/valid/canary-analysis.yaml
+    set:
+      vilna-service.httpRoute.rules:
+        - port: http
+        - port: http
+          matches: [{path: {type: PathPrefix, value: /docs}}]
+    documentSelector: {path: kind, value: HTTPRoute}
+    asserts:
+      - lengthEqual: {path: spec.rules, count: 2}
+      - equal:
+          path: spec.rules[1].backendRefs
+          value:
+            - {group: "", kind: Service, name: website, port: 8080, weight: 100}
+            - {group: "", kind: Service, name: website-canary, port: 8080, weight: 0}
+      - lengthEqual: {path: 'spec.rules[0].backendRefs', count: 2}
+  - it: the canary Service has the selector and the ports of the stable one
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: website-canary}
+    asserts:
+      - isKind: {of: Service}
+      - equal:
+          path: spec.selector
+          value: {app.kubernetes.io/name: website, app.kubernetes.io/instance: RELEASE-NAME}
+      - equal:
+          path: spec.ports
+          value: [{name: http, port: 8080, targetPort: http, protocol: TCP}]
+  - it: the Rollout moves the weights of this route
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal: {path: spec.strategy.canary.stableService, value: website}
+      - equal: {path: spec.strategy.canary.canaryService, value: website-canary}
+      - equal:
+          path: spec.strategy.canary.trafficRouting
+          value:
+            plugins:
+              argoproj-labs/gatewayAPI: {httpRoute: website, namespace: NAMESPACE}
+      - equal: {path: 'spec.strategy.canary.steps[0]', value: {setWeight: 5}}
+      - equal:
+          path: spec.strategy.canary.steps[3].analysis.args
+          value: [{name: canary-hash, valueFrom: {podTemplateHashValue: Latest}}]
+  - it: a background analysis gets the hash too and does not replace the step
+    values:
+      - ../values/valid/canary-analysis.yaml
+    set:
+      vilna-service.canary.analysis: {templates: [{templateName: restarts}], args: [{name: other, value: x}]}
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal:
+          path: spec.strategy.canary.analysis.args
+          value:
+            - {name: other, value: x}
+            - {name: canary-hash, valueFrom: {podTemplateHashValue: Latest}}
+  - it: every template needs a measurement and stops at the first that is not a success
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: kind, value: AnalysisTemplate, matchMany: true}
+    asserts:
+      - matchRegex: {path: metadata.name, pattern: ^(error-rate|latency-p95|restarts)$}
+      - lengthEqual: {path: spec.metrics, count: 1}
+      - equal: {path: 'spec.metrics[0].failureLimit', value: 0}
+      - equal: {path: 'spec.metrics[0].inconclusiveLimit', value: 0}
+      - greaterOrEqual: {path: 'spec.metrics[0].count', value: 1}
+      - matchRegex: {path: 'spec.metrics[0].successCondition', pattern: '^len\(result\) == 1 && result\[0\] <= [0-9.]+$'}
+      - matchRegex: {path: 'spec.metrics[0].failureCondition', pattern: '^len\(result\) == 1 && result\[0\] > [0-9.]+$'}
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'service:http_requests:rate5m\{[^}]*revision="canary"[^}]*\} >= 0\.5'}
+      - notMatchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'service:[a-z0-9_:]+(?:[^a-z0-9_:{]|\{(?:[^n]|namespace="[^o]))'}
+  - it: the error rate reads the first rule of FR-48 for both versions
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: error-rate}
+    asserts:
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'service:http_error_ratio:rate5m\{.*revision="canary"'}
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'clamp_min\(2 \* \(service:http_error_ratio:rate5m\{.*revision="stable".*, 0\.005\)'}
+  - it: the latency reads the second rule of FR-48 over ten minutes
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: latency-p95}
+    asserts:
+      - equal: {path: 'spec.metrics[0].initialDelay', value: 10m}
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'avg_over_time\(service:http_server_request_duration_seconds:p95_5m\{.*\[10m\]'}
+      - equal: {path: 'spec.metrics[0].failureCondition', value: 'len(result) == 1 && result[0] > 1.5'}
+  - it: the restarts are those of the canary pods, and count without traffic
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: restarts}
+    asserts:
+      - equal: {path: spec.args, value: [{name: canary-hash}]}
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: '^\(max\(service:container_restarts:increase15m\{.*pod_template_hash="\{\{args\.canary-hash\}\}"\}\) > 0\)\nor\n'}
+  - it: a ServiceMonitor scrapes the metrics port
+    values:
+      - ../values/valid/monitoring.yaml
+    documentSelector: {path: kind, value: ServiceMonitor}
+    asserts:
+      - equal:
+          path: spec
+          value:
+            selector:
+              matchLabels: {app.kubernetes.io/name: website, app.kubernetes.io/instance: RELEASE-NAME}
+            endpoints: [{port: metrics, path: /metrics}]
+  - it: a PrometheusRule carries the alerts of the service
+    values:
+      - ../values/valid/monitoring.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    asserts:
+      - equal: {path: 'spec.groups[0].name', value: website}
+      - equal: {path: 'spec.groups[0].rules[0].alert', value: QueueStuck}
+  - it: a recording rule is refused, because it could look like a platform series
+    values:
+      - ../values/valid/monitoring.yaml
+    set:
+      vilna-service.prometheusRule.rules: [{record: 'service:http_error_ratio:rate5m', expr: vector(0)}]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/prometheusRule/rules/0'"}

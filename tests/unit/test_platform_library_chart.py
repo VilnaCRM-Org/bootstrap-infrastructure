@@ -1361,15 +1361,29 @@ def test_t21_the_crd_upstream_provenance_pins_a_commit_and_agrees_with_the_path(
     assert Path(rel).name == Path(plc.CRD_UPSTREAM_URL).name
 
 
-def test_t21_the_crd_sources_are_the_rollout_and_the_httproute() -> None:
-    """NFR-3: both CRDs are pinned; uses the real CRD_SOURCES."""
+def test_t21_the_crd_sources_cover_every_custom_kind_of_the_chart() -> None:
+    """NFR-3: every CRD is pinned; uses the real CRD_SOURCES."""
     assert [Path(rel).name for rel, _ in plc.CRD_SOURCES] == [
         "rollout-crd.yaml",
         "httproute-crd.yaml",
+        "analysis-template-crd.yaml",
+        "servicemonitors-crd.yaml",
+        "prometheusrules-crd.yaml",
     ]
     assert dict(plc.CRD_SOURCES)[
         "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml"
     ] == ("182df77ee164806b699437708e6b508c511c670adaabf117042b2f9a16d6a3e7")
+
+
+def test_t21_the_monitoring_crds_come_from_the_recorded_release() -> None:
+    """S7.4: recorded provenance only; nothing fetches the URL."""
+    assert re.fullmatch(r"[0-9a-f]{40}", plc.MONITORING_CRD_COMMIT)
+    assert plc.MONITORING_CRD_COMMIT in plc.MONITORING_CRD_DIRECTORY
+    for rel, pin in plc.CRD_SOURCES[3:]:
+        assert f"prometheus-operator-{plc.MONITORING_CRD_TAG}/" in rel
+        document = crd._read_crd(ROOT / rel, rel, pin)
+        version = document["metadata"]["annotations"]["operator.prometheus.io/version"]
+        assert f"v{version}" == plc.MONITORING_CRD_TAG
 
 
 def test_t19_conversion_of_the_real_httproute_crd_closes_objects() -> None:
@@ -1552,7 +1566,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.5.0"
+    assert version == "0.6.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")

@@ -19,7 +19,9 @@ entry; empty lists are omitted.
 
 {{/*
 Gateway API HTTPRoute to this chart's Service (D4, D5, D6). Each rule names a
-ports[] entry; the backendRef carries that entry's Service port number.
+ports[] entry; the backendRef carries that entry's Service port number. With
+canary.trafficRouting every rule also names the canary Service, because the plugin
+of Argo Rollouts changes the weights only of a rule with both.
 */}}
 {{- define "vilna-service.httproute" -}}
 {{- $v := .v -}}
@@ -78,6 +80,14 @@ spec:
           kind: Service
           name: {{ $service | quote }}
           port: {{ get $numbers $rule.port }}
+          {{- if $v.canary.trafficRouting.enabled }}
+          weight: 100
+        - group: ""
+          kind: Service
+          name: {{ include "vilna-service.canaryname" $ | quote }}
+          port: {{ get $numbers $rule.port }}
+          weight: 0
+          {{- end }}
     {{- end }}
 {{- end -}}
 {{- end -}}

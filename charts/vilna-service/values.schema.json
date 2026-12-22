@@ -23,7 +23,9 @@
     "egress",
     "platformObjects",
     "peerDiscovery",
-    "configFiles"
+    "configFiles",
+    "analysis",
+    "prometheusRule"
   ],
   "properties": {
     "name": {
@@ -161,7 +163,9 @@
       "required": [
         "enabled",
         "name",
-        "port"
+        "port",
+        "path",
+        "serviceMonitor"
       ],
       "properties": {
         "enabled": {
@@ -176,6 +180,23 @@
           "type": "integer",
           "minimum": 1024,
           "maximum": 65535
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^/[A-Za-z0-9._~/-]*$"
+        },
+        "serviceMonitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -391,7 +412,8 @@
       "additionalProperties": false,
       "required": [
         "maxSurge",
-        "steps"
+        "steps",
+        "trafficRouting"
       ],
       "properties": {
         "maxSurge": {
@@ -432,6 +454,18 @@
         },
         "analysis": {
           "$ref": "#/$defs/analysisRef"
+        },
+        "trafficRouting": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
         }
       }
     },
@@ -977,6 +1011,133 @@
                 }
               }
             ]
+          }
+        }
+      }
+    },
+    "analysis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "prometheusAddress",
+        "maxErrorRatio",
+        "maxLatencyFactor",
+        "latencyFloorSeconds"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "prometheusAddress": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^http://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[1-9][0-9]{0,4})?$"
+        },
+        "minRequestRate": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000
+        },
+        "maxErrorRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.1
+        },
+        "maxLatencyFactor": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "latencyFloorSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "minRequestRate"
+        ]
+      }
+    },
+    "prometheusRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "rules"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "alert",
+              "expr"
+            ],
+            "properties": {
+              "alert": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Za-z0-9]{0,62}$"
+              },
+              "expr": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "for": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,4}(s|m|h)$"
+              },
+              "labels": {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,62}$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "annotations": {
+                "type": "object",
+                "maxProperties": 16,
+                "propertyNames": {
+                  "pattern": "^[a-zA-Z_][a-zA-Z0-9_]{0,62}$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "rules": {
+            "minItems": 1
           }
         }
       }

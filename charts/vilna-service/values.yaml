@@ -14,6 +14,10 @@ metrics:
   enabled: true
   name: metrics
   port: 9090
+  path: /metrics
+  # A ServiceMonitor for the stable and the canary pods (S7.4).
+  serviceMonitor:
+    enabled: false
 probes:
   startup:
     path: /healthz/live
@@ -41,6 +45,11 @@ drainSeconds: 20
 terminationGracePeriodSeconds: 45
 canary:
   maxSurge: 1
+  # A second Service `<name>-canary`, a second backendRef and the Gateway API plugin
+  # of Argo Rollouts (S7.4). setWeight is then a share of the requests and no longer
+  # of the pods. Needs httpRoute.enabled.
+  trafficRouting:
+    enabled: false
   steps:
     - setWeight: 20
     - pause:
@@ -48,6 +57,23 @@ canary:
     - setWeight: 60
     - pause:
         duration: 60s
+# AnalysisTemplates `error-rate`, `latency-p95` and `restarts` on the recording rules
+# of the add-on observability (S7.4). Needs canary.trafficRouting.enabled and an
+# analysis step with all three after the last setWeight. minRequestRate (requests per
+# second that stable and canary must each have) has no default on purpose.
+analysis:
+  enabled: false
+  prometheusAddress: http://vmsingle-metrics.observability.svc:8428
+  # FR-48: the canary may have this share of 5xx, or twice the share of stable.
+  maxErrorRatio: 0.005
+  # FR-48: the p95 of the canary against stable. Below latencyFloorSeconds stable
+  # counts as this slow, so that noise of a few milliseconds fails nothing.
+  maxLatencyFactor: 1.5
+  latencyFloorSeconds: 0.05
+# Own alerts of the service. vmalert sets their namespace label.
+prometheusRule:
+  enabled: false
+  rules: []
 topologySpread:
   whenUnsatisfiable: DoNotSchedule
 autoscaling:

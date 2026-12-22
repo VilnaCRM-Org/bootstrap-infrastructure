@@ -92,12 +92,28 @@ spec:
     canary:
       maxUnavailable: 0
       maxSurge: {{ int $v.canary.maxSurge }}
+      {{- if $v.canary.trafficRouting.enabled }}
+      stableService: {{ include "vilna-service.name" . | quote }}
+      canaryService: {{ include "vilna-service.canaryname" . | quote }}
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoute: {{ include "vilna-service.name" . | quote }}
+            namespace: {{ .root.Release.Namespace | quote }}
+      {{- end }}
       {{- with $v.canary.analysis }}
       analysis:
-        {{- toYaml . | nindent 8 }}
+        {{- include "vilna-service.analysisref" (dict "v" $v "ref" .) | nindent 8 }}
       {{- end }}
       steps:
-        {{- toYaml $v.canary.steps | nindent 8 }}
+        {{- range $step := $v.canary.steps }}
+        {{- if $step.analysis }}
+        - analysis:
+            {{- include "vilna-service.analysisref" (dict "v" $v "ref" $step.analysis) | nindent 12 }}
+        {{- else }}
+        {{- toYaml (list $step) | nindent 8 }}
+        {{- end }}
+        {{- end }}
   template:
     metadata:
       labels:
