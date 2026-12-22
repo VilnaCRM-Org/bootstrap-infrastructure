@@ -3046,10 +3046,34 @@ def _pod_ips(session: Session) -> dict[str, str]:
     return {key: found.get(pod.ref) or "" for key, pod in PODS.items()}
 
 
+def _monitoring_standin_policy(run: str) -> dict[str, Any]:
+    """Open the monitoring stand-in, and only it, to every source.
+
+    The monitoring add-on denies all traffic in its namespace. Without this rule
+    every probe of the stand-in is blocked there, and the matrix could not show
+    whether the policy of the tenant blocks it.
+    """
+    return {
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {
+            "name": PODS["obs"].name,
+            "namespace": PODS["obs"].ns,
+            "labels": {RUN_LABEL: run},
+        },
+        "spec": {
+            "podSelector": {"matchLabels": {RUN_LABEL: run}},
+            "policyTypes": ["Ingress"],
+            "ingress": [{}],
+        },
+    }
+
+
 def _start_pods(session: Session) -> dict[str, str]:
     objects = [
         pod_object(pod, session.image, session.args.run) for pod in PODS.values()
     ]
+    objects.append(_monitoring_standin_policy(session.args.run))
     session.kube.run(*pt.APPLY, "-f", "-", input_text=_items(*objects))
     selector = f"{RUN_LABEL}={session.args.run},!job-name"
     wait = ["wait", "--for=condition=Ready", "pod", "--all-namespaces", "-l", selector]
@@ -3240,7 +3264,12 @@ def _cleanup_steps(session: Session) -> list[tuple[str, Callable[[], Any]]]:
         (
             "delete probes",
             lambda: session.kube.run(
-                *["delete", "pods,jobs,services", "--all-namespaces", "-l"],
+                *[
+                    "delete",
+                    "pods,jobs,services,networkpolicies",
+                    "--all-namespaces",
+                    "-l",
+                ],
                 f"{RUN_LABEL}={run}",
                 "--ignore-not-found",
                 "--wait=false",
