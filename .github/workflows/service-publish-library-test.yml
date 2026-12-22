@@ -1,0 +1,76 @@
+name: Service Publish Library Test
+
+# S7.11 (#437). Runs the "Package the chart" step of service-publish.yml with the
+# real, pinned helm against the pinned registry image: a small real library chart
+# is pushed, pulled by the step and packaged into a service chart. cosign is a
+# recording stub because the keyless verification needs GitHub's OIDC token; the
+# stubbed contract tests in tests/unit cover the signature checks.
+#
+# No secrets and no write permissions, pull requests only.
+
+on:
+  pull_request:
+    paths:
+      - tests/e2e/service_publish_library_e2e.py
+      - tests/fixtures/service-publish/library/**
+      - .github/workflows/service-publish.yml
+      - .github/workflows/service-publish-library-test.yml
+      - platform/versions.yaml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  library:
+    name: The real library lands in the packaged chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned helm
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import yaml' 2> /dev/null || { echo "::error::python3 with PyYAML is required"; exit 1; }
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+
+      - name: Start the pinned registry
+        run: |
+          set -euo pipefail
+          image="$(python3 -I - platform/versions.yaml <<'PY'
+          import sys
+
+          import yaml
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              pin = yaml.safe_load(handle)["build_images"]["registry"]
+          print(f"{pin['image']}:{pin['tag']}@{pin['digest']}")
+          PY
+          )"
+          docker run -d --name registry -p 127.0.0.1:5000:5000 "$image"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --output /dev/null http://localhost:5000/v2/; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the registry did not become ready"
+          exit 1
+
+      - name: Run the packaging step with the real helm
+        env:
+          SP_REGISTRY: localhost:5000
+        run: python3 -I tests/e2e/service_publish_library_e2e.py

@@ -108,6 +108,39 @@ missing; it fails closed when the effective key mode is `secret`.
 workspace; it must contain `Chart.yaml` and no symbolic link, and a path that resolves
 outside the workspace is rejected.
 
+A chart may depend on exactly one chart, the library `vilna-service` from
+`oci://ghcr.io/vilnacrm-org/charts` at an exact version. The chart directory then holds
+`Chart.lock` with the same entry and `vilna-service.digest` with the digest of that
+published version (`sha256:` and 64 hex). The workflow pulls the library, requires that
+digest, verifies the key signature and the keyless signature of
+`library-chart-publish.yml` on `main`, and packages it into the service chart. The
+published chart is therefore complete: Argo CD fetches one artifact by digest and
+resolves no dependency. Any other dependency, an alias, a condition, a version range or a
+committed `charts/` directory fails the job, and so does a chart with the library while
+the committed public key is empty. The work happens on a copy outside the workspace, so
+the library never reaches the build context of the image.
+
+The library is pulled after the workflow has logged in to `ghcr.io` with the job token
+(on the `ghcr` target; the Docker login is what `cosign` reads), before the chart is
+packaged. The token reads the library package when it is public or when the calling
+repository has read access to it (package settings, "Manage Actions access"). On the
+`local` target nothing is logged in, so the library must be public there. The owner makes
+the package public after the first publish (see
+[the library chart guide](vilna-service-chart.md#owner-steps-human-only)); until then a
+chart with the library fails at the pull, before anything is built or pushed.
+
+A Sigstore outage during the two `cosign verify` calls of the library fails the job
+before anything is pushed. The calls are not repeated: a re-run costs seconds, changes
+nothing in the registry and is safe. The retries of the signing steps exist because a
+failure after the build would otherwise repeat the whole build and leave partial
+signatures. The signing of the library itself (`library-chart-publish.yml`) is also
+resumable by a re-run, so a shared retry helper is not needed yet; revisit it when a
+third caller needs one.
+
+The step is also run with the real helm by `.github/workflows/service-publish-library-test.yml`
+(a small real library, the pinned registry image, a recording `cosign`). Helm stores a
+packaged dependency expanded under `charts/<name>/`, not as a nested archive.
+
 `context` and `dockerfile` must match `[A-Za-z0-9._/-]+`, must not start with `/`,
 must not contain a `..` segment and must not contain a segment that starts with `-`.
 Anything else fails in the first step, before any

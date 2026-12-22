@@ -383,6 +383,8 @@ def test_image_refs_and_pins_come_only_from_env() -> None:
         "SYFT_SCANNER_IMAGE",
         "REGISTRY_IMAGE",
         "COSIGN_PUBLIC_KEY",
+        "LIBRARY_CHART",
+        "LIBRARY_SIGNER",
     }
     for value in env.values():
         assert isinstance(value, str) and "${{" not in value
@@ -1120,6 +1122,8 @@ def test_install_prepare_and_chart_steps_are_wired_in_order() -> None:
         "Require the signing key",
         "Install buildx, syft, cosign and helm",
         "Prepare the signing key",
+        "Log in to GHCR",
+        "Log helm in to the chart registry",
         "Package the chart",
         "Build and push by digest",
         "Sign and attest the image",
@@ -1586,6 +1590,11 @@ case "$1" in
     ;;
   registry)
     ;;
+  pull)
+    [[ -z "${STUB_PULL_FAILS:-}" ]] || { echo "Error: not found" >&2; exit 1; }
+    printf 'library' > "${@: -1}/vilna-service-0.4.0.tgz"
+    printf 'Pulled: x\nDigest: %s\n' "$STUB_LIBRARY_DIGEST" >&2
+    ;;
 esac
 """
 CHART_YAML = (
@@ -1605,6 +1614,7 @@ def package_env(
         "IMAGE": IMAGE,
         "STUB_CHART_YAML": chart_yaml,
         "STUB_LOG": str(tmp_path / "calls.log"),
+        "LIBRARY_CHART": load(WORKFLOW)["env"]["LIBRARY_CHART"],
         **extra,
     }
 
@@ -1620,7 +1630,9 @@ def test_chart_is_packaged_with_name_and_version_outputs(tmp_path: Path) -> None
         tmp_path / "runner/chart/bootstrap-infrastructure-0.1.0.tgz"
     )
     calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
-    assert "helm package tests/fixtures/service-publish/chart --destination" in calls
+    copy = tmp_path / "runner/chart-source"
+    assert f"helm package {copy} --destination" in calls and "helm pull" not in calls
+    assert (copy / "Chart.yaml").is_file() and not (copy / "charts").exists()
     assert "dependency" not in calls
 
 
@@ -1687,6 +1699,146 @@ def test_chart_step_fails_with_a_clear_error_when_pyyaml_is_missing(
     assert result.returncode == 1 and out == {}
     assert "PyYAML is required to read Chart.yaml" in result.stdout
     assert not (tmp_path / "calls.log").exists()
+
+
+LIBRARY_DIGEST = "sha256:" + "e" * 64
+LIBRARY = {
+    "name": "vilna-service",
+    "version": "0.4.0",
+    "repository": "oci://ghcr.io/vilnacrm-org/charts",
+}
+
+
+def run_with_library(
+    tmp_path: Path,
+    *,
+    declared: Any = None,
+    locked: Any = None,
+    digest: str | None = LIBRARY_DIGEST,
+    **extra: str,
+) -> subprocess.CompletedProcess[str]:
+    declared = [LIBRARY] if declared is None else declared
+    chart_yaml = f"{CHART_YAML}\n{yaml.safe_dump({'dependencies': declared})}"
+    env = package_env(tmp_path, chart_yaml)
+    write_stub(tmp_path / "bin", "cosign", COSIGN_STUB)
+    chart = tmp_path / env["CHART"]
+    lock = {"dependencies": declared if locked is None else locked}
+    (chart / "Chart.lock").write_text(yaml.safe_dump(lock), encoding="utf-8")
+    if digest is not None:
+        (chart / "vilna-service.digest").write_text(f"{digest}\n", encoding="utf-8")
+    workflow_env = load(WORKFLOW)["env"]
+    env |= {
+        "COSIGN_PUBLIC_KEY": PEM,
+        "LIBRARY_CHART": workflow_env["LIBRARY_CHART"],
+        "LIBRARY_SIGNER": workflow_env["LIBRARY_SIGNER"],
+        "STUB_LIBRARY_DIGEST": LIBRARY_DIGEST,
+        **extra,
+    }
+    return run_step(tmp_path, "Package the chart", env)[0]
+
+
+def test_the_library_is_verified_and_packaged_into_the_chart(tmp_path: Path) -> None:
+    result = run_with_library(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    runner = tmp_path / "runner"
+    library = "ghcr.io/vilnacrm-org/charts/vilna-service"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    pulled, by_key, keyless, packaged = calls
+    assert pulled.startswith(f"helm pull oci://{library} --version 0.4.0 ")
+    assert by_key == (f"verify --key {runner}/library.pub {library}@{LIBRARY_DIGEST}")
+    assert keyless == (
+        "verify --certificate-oidc-issuer https://token.actions.githubusercontent.com "
+        "--certificate-identity https://github.com/VilnaCRM-Org/bootstrap-infrastructure"
+        "/.github/workflows/library-chart-publish.yml@refs/heads/main "
+        f"--certificate-github-workflow-trigger push {library}@{LIBRARY_DIGEST}"
+    )
+    assert packaged.startswith(f"helm package {runner}/chart-source ")
+    charts = runner / "chart-source/charts"
+    assert [item.name for item in charts.iterdir()] == ["vilna-service-0.4.0.tgz"]
+    # The workspace, which is the build context of the image, stays as it was.
+    assert not (tmp_path / "tests/fixtures/service-publish/chart/charts").exists()
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        [{**LIBRARY, "name": "other"}],
+        [{**LIBRARY, "repository": "oci://ghcr.io/someone/charts"}],
+        [{**LIBRARY, "repository": "file://../lib"}],
+        [{**LIBRARY, "version": "^0.4.0"}],
+        [{**LIBRARY, "version": "0.4"}],
+        [{**LIBRARY, "version": "0.4.0 || 9.9.9"}],
+        [{**LIBRARY, "alias": "evil"}],
+        [{**LIBRARY, "condition": "x.enabled"}],
+        [LIBRARY, {**LIBRARY, "name": "other"}],
+        ["vilna-service"],
+        {"vilna-service": "0.4.0"},
+    ],
+)
+def test_only_the_exact_library_dependency_is_accepted(
+    tmp_path: Path, declared: Any
+) -> None:
+    result = run_with_library(tmp_path, declared=declared)
+    assert result.returncode == 1
+    assert "the only allowed dependency is vilna-service" in result.stderr
+    assert not (tmp_path / "calls.log").exists()
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"locked": [{**LIBRARY, "version": "0.3.0"}]}, "Chart.lock does not match"),
+        ({"locked": []}, "Chart.lock does not match"),
+        ({"digest": None}, "vilna-service.digest must hold"),
+        ({"digest": "unpublished"}, "vilna-service.digest must hold"),
+        ({"digest": LIBRARY_DIGEST[:-1]}, "vilna-service.digest must hold"),
+        ({"COSIGN_PUBLIC_KEY": " \n"}, "without the committed public key"),
+        ({"STUB_LIBRARY_DIGEST": "sha256:" + "0" * 64}, "another digest"),
+        ({"STUB_PULL_FAILS": "1"}, "not found"),
+    ],
+)
+def test_an_unproven_library_stops_the_publish(
+    tmp_path: Path, options: dict[str, Any], message: str
+) -> None:
+    result = run_with_library(tmp_path, **options)
+    assert result.returncode == 1 and message in result.stdout + result.stderr
+    calls = tmp_path / "calls.log"
+    assert not calls.exists() or "helm package" not in calls.read_text()
+
+
+def test_a_library_that_does_not_verify_stops_the_publish(tmp_path: Path) -> None:
+    for needle in ("--key", "--certificate-identity"):
+        case = tmp_path / needle.strip("-")
+        case.mkdir()
+        env_path = f"{case / 'first'}:{case / 'bin'}:{os.environ['PATH']}"
+        stub = f'[[ "$*" != *"{needle}"* ]] || exit 1\n'
+        write_stub(case / "first", "cosign", stub)
+        result = run_with_library(case, PATH=env_path)
+        assert result.returncode == 1
+        assert "helm package" not in (case / "calls.log").read_text()
+
+
+def test_a_committed_charts_directory_or_a_missing_lock_is_refused(
+    tmp_path: Path,
+) -> None:
+    env = package_env(tmp_path)
+    env["LIBRARY_CHART"] = load(WORKFLOW)["env"]["LIBRARY_CHART"]
+    chart = tmp_path / env["CHART"]
+    (chart / "charts").mkdir()
+    result, _ = run_step(tmp_path, "Package the chart", env)
+    assert result.returncode == 1 and "charts directory" in result.stderr
+    other = tmp_path / "other"
+    other.mkdir()
+    result = run_with_library(other)
+    assert result.returncode == 0
+    (other / env["CHART"] / "Chart.lock").unlink()
+    shutil.rmtree(other / "runner")
+    env = package_env(
+        other, f"{CHART_YAML}\n{yaml.safe_dump({'dependencies': [LIBRARY]})}"
+    )
+    env["LIBRARY_CHART"] = load(WORKFLOW)["env"]["LIBRARY_CHART"]
+    result, _ = run_step(other, "Package the chart", env)
+    assert result.returncode == 1 and "Chart.lock is missing" in result.stderr
 
 
 def test_missing_package_file_fails(tmp_path: Path) -> None:
