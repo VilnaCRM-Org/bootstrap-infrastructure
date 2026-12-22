@@ -145,33 +145,32 @@ needs a reviewed exemption first.
 
 ## Enable
 
-Do test first, and prod only after every check has passed in test.
+This is the only order; the other pages refer to it. Do test first, and prod only
+after every check has passed in test. The k3d end-to-end test enables the add-ons in
+the same order, through Argo CD.
 
-Before the start:
-
-- the NetworkPolicy rule that lets `cloudflared` reach Traefik is on `main`;
-- the owner has accepted that Traefik reads Secrets in the route namespaces (see
-  "Access of Traefik");
-- the namespaces `edge` and `holding-page` are turned on in the add-on `namespaces`
-  for the environment. `website-test` and `website` come from the tenancy chart.
-
-Traefik loads no route until the RoleBinding `edge-traefik` exists in every route
-namespace. The holding-page chart creates its own one, so the edge and the holding
-page are enabled together.
+Before the start, the owner has accepted ADR-52, and no pod breaks the hostPort
+policy: run the command above, and give each pod it lists an exemption.
 
 | Step | Action | Check |
 | --- | --- | --- |
-| 1 | List the hostPort pods with the command above | The list is empty, or each pod has an exemption |
-| 2 | In one change, set `enabled: true` in `values-<env>.yaml` of the edge and of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two pods on two nodes |
+| 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
+| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
-| 4 | Route the public hosts to the edge on the ingress tunnel (#416) | Each host answers over HTTPS |
-| 5 | Send a request with a forged `CF-Connecting-IP` through Cloudflare to a backend that shows its headers | The backend sees the real address |
-| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
+| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page |
+| 5 | Check the client address, see below | The backend sees the real address and no forged one |
+| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
-If the pods run but the Gateway never gets `Programmed`, read the Traefik log:
-a refused list call points to a missing RoleBinding, a timeout to the API server
-egress. The holding page syncs only after the edge has installed the Gateway API
-CRDs; Argo CD retries it.
+Step 2 is one change because each side needs the other. The holding page needs the
+CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
+every route namespace has its RoleBinding `edge-traefik`; the holding-page chart
+creates its own, the tenancy chart that of the website. Argo CD retries a failed
+first sync five times within 155 seconds. If an Application still fails, sync it by
+hand as shown in [Cloudflare access](cloudflare-access.md).
+
+If the pods run but the Gateway never gets `Programmed`, read the Traefik log: a
+refused list call points to a missing RoleBinding, a timeout to the API server
+egress.
 
 To withdraw the edge, first take the hosts off the tunnel, then set
 `enabled: false`. Argo CD does not empty an Application by itself, so sync it

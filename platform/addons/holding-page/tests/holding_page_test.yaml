@@ -211,7 +211,7 @@ tests:
                   podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
               ports:
                 - {protocol: TCP, port: 8080}
-      - equal: {path: spec.egress, value: []}
+      - notExists: {path: spec.egress}
 
   - it: every selector matches the pod labels and the ports line up
     values: [../values.yaml, ../values-prod.yaml]

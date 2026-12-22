@@ -1583,7 +1583,7 @@ def test_edge_e2e_runs_last_with_its_arguments(k3d: Harness) -> None:
     assert argv[:3] == [sys.executable, script, "e2e"]
     flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
     assert flags["--cluster"] == "k3d"
-    assert flags["--helm"].endswith("/tools/bin/helm")
+    assert flags["--root"] == str(k3d.work / "srv/platform.git")
     assert flags["--kubectl"].endswith("/tools/bin/kubectl")
     assert flags["--repo"] == str(k3d.repo)
     assert flags["--timeout"] == "10"

@@ -3,10 +3,11 @@
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, although
 the committed values keep it off, and reports rules ED001 to ED008. ``e2e`` is a
-phase of ``platform_tree.py e2e``: it installs the test render on the disposable
-k3d or kind cluster, sends requests through the Gateway and tries the pods that
-the hostPort policy must refuse or admit. The cluster is deleted afterwards, so
-the phase cleans nothing up.
+phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
+commit to the repository that Argo CD follows turns on the namespaces, a second one
+the edge and the holding page. Both must become Synced and Healthy. Then it requests
+the public hosts through the Gateway and tries the pods that the hostPort policy
+must refuse or admit. The cluster is deleted afterwards, so it cleans nothing up.
 """
 
 from __future__ import annotations
@@ -37,6 +38,9 @@ CONNECTOR = {"app.kubernetes.io/name": "cloudflared"}
 CONNECTOR_NAMESPACE = "cloudflared"
 CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
+API_PORT = 6443
+ZONES = {"test": "vilnacrmtest.com", "prod": "vilnacrm.com"}
+WEBSITES = {"test": "website-test", "prod": "website"}
 CLUSTER_KINDS = pt.ADDON_CLUSTER_KINDS[ADDON]
 
 Docs = Sequence[dict[str, Any]]
@@ -165,20 +169,62 @@ def _availability_problems(docs: Docs) -> Iterator[str]:
 
 
 def _network_problems(docs: Docs) -> Iterator[str]:
-    """ED004: only the connector pods reach Traefik, and egress is limited."""
+    """ED004: only the connector pods reach Traefik."""
     spec = _dig(_find(docs, "NetworkPolicy"), "spec")
     if not _selects(_dig(spec, "podSelector", "matchLabels"), _pod_labels(docs)):
         yield "the NetworkPolicy does not select the Traefik pods"
     if sorted(_list(_dig(spec, "policyTypes"))) != ["Egress", "Ingress"]:
         yield "the NetworkPolicy must cover Ingress and Egress"
-    name = {"kubernetes.io/metadata.name": CONNECTOR_NAMESPACE}
-    peer = {
-        "namespaceSelector": {"matchLabels": name},
-        "podSelector": {"matchLabels": CONNECTOR},
-    }
-    ports = [{"protocol": "TCP", "port": WEB_PORT}]
-    if _dig(spec, "ingress") != [{"from": [peer], "ports": ports}]:
+    peer = _namespace_peer(CONNECTOR_NAMESPACE)
+    peer["podSelector"] = {"matchLabels": CONNECTOR}
+    if _dig(spec, "ingress") != [{"from": [peer], "ports": _tcp(WEB_PORT)}]:
         yield f"ingress must be only TCP {WEB_PORT} from the cloudflared pods"
+
+
+def _namespace_peer(name: str) -> dict[str, Any]:
+    labels = {"kubernetes.io/metadata.name": name}
+    return {"namespaceSelector": {"matchLabels": labels}}
+
+
+def _tcp(port: int) -> list[dict[str, Any]]:
+    return [{"protocol": "TCP", "port": port}]
+
+
+def _admitted(listener: Mapping[str, Any]) -> list[str]:
+    """The namespaces whose routes a listener admits."""
+    selector = _dig(listener, "allowedRoutes", "namespaces", "selector")
+    rules = _list(_dig(selector, "matchExpressions"))
+    return [str(name) for rule in rules for name in _list(rule.get("values"))]
+
+
+def _listeners(docs: Docs) -> list[Any]:
+    return _list(_dig(_find(docs, "Gateway", ADDON), "spec", "listeners"))
+
+
+def _single_servers(rule: Mapping[str, Any]) -> bool:
+    """Whether an egress rule allows only single API server addresses."""
+    cidrs = [str(_dig(item, "ipBlock", "cidr")) for item in _list(rule.get("to"))]
+    single = bool(cidrs) and all(cidr.endswith("/32") for cidr in cidrs)
+    return single and rule.get("ports") == _tcp(API_PORT)
+
+
+def _egress_problems(docs: Docs) -> Iterator[str]:
+    """ED004: egress is DNS, single API servers and the route namespaces."""
+    egress = _list(_dig(_find(docs, "NetworkPolicy"), "spec", "egress"))
+    if len(egress) != 3:
+        yield f"egress must have exactly 3 rules, got {len(egress)}"
+        return
+    peer = _namespace_peer("kube-system")
+    peer["podSelector"] = {"matchLabels": {"k8s-app": "kube-dns"}}
+    ports = [{"protocol": "UDP", "port": 53}, *_tcp(53)]
+    if egress[0] != {"to": [peer], "ports": ports}:
+        yield "the first egress rule must be DNS to kube-dns"
+    if not _single_servers(egress[1]):
+        yield f"the second egress rule must be TCP {API_PORT} to /32 addresses"
+    names = sorted({name for item in _listeners(docs) for name in _admitted(item)})
+    want = {"to": [_namespace_peer(name) for name in names], "ports": _tcp(8080)}
+    if egress[2] != want:
+        yield f"the third egress rule must be TCP 8080 to {names}"
 
 
 def _role_problems(role: Mapping[str, Any], cluster_wide: bool) -> Iterator[str]:
@@ -204,20 +250,24 @@ def _access_problems(docs: Docs) -> Iterator[str]:
             yield from _role_problems(doc, _dig(doc, "metadata", "name") in bound)
 
 
-def _owner_problems(docs: Docs) -> Iterator[str]:
-    """ED008: a host admits only the holding page and, but for app, the website."""
-    listeners = _list(_dig(_find(docs, "Gateway", ADDON), "spec", "listeners"))
-    if sorted(str(item.get("name")) for item in listeners) != ["apex", "app", "www"]:
-        yield "the Gateway needs exactly the listeners apex, app and www"
-    for item in listeners:
-        rules = _dig(item, "allowedRoutes", "namespaces", "selector")
-        expressions = _list(_dig(rules, "matchExpressions"))
-        names = [name for rule in expressions for name in _list(rule.get("values"))]
-        website = {"website", "website-test"} & set(names)
-        if item.get("name") == "app" and website:
-            yield "the website may not attach to the listener app"
-        if not names or set(names) - {"holding-page", *website}:
-            yield f"listener {item.get('name')} admits {sorted(map(str, names))}"
+def _owner_problems(docs: Docs, env: str) -> Iterator[str]:
+    """ED008: each listener has its host, the web port and its owners only."""
+    zone, website = ZONES[env], WEBSITES[env]
+    want = {
+        "apex": (zone, ["holding-page", website]),
+        "app": (f"app.{zone}", ["holding-page"]),
+        "www": (f"www.{zone}", ["holding-page", website]),
+    }
+    got = {str(item.get("name")): item for item in _listeners(docs)}
+    if got.keys() != want.keys():
+        yield f"the listeners must be {sorted(want)}, got {sorted(got)}"
+    for name in sorted(got.keys() & want.keys()):
+        item, (host, owners) = got[name], want[name]
+        entry = (item.get("protocol"), item.get("port"), item.get("hostname"))
+        if entry != ("HTTP", WEB_PORT, host):
+            yield f"listener {name} must be HTTP {WEB_PORT} for {host}, got {entry}"
+        if sorted(_admitted(item)) != owners:
+            yield f"listener {name} must admit only {owners}, got {_admitted(item)}"
 
 
 def _bundle_problems(docs: Docs) -> Iterator[str]:
@@ -265,9 +315,10 @@ def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
         ("ED002", _service_problems(docs)),
         ("ED002", _pod_problems(docs)),
         ("ED004", _network_problems(docs)),
+        ("ED004", _egress_problems(docs)),
         ("ED005", _access_problems(docs)),
         ("ED006", _bundle_problems(docs)),
-        ("ED008", _owner_problems(docs)),
+        ("ED008", _owner_problems(docs, env)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -305,7 +356,12 @@ FORGED_HEADERS = (
     "Forwarded",
 )
 ROUTE_NAMESPACE = "website-test"
-HOLDING_NAMESPACE = "holding-page"
+HOLDING = "holding-page"
+HOLDING_TEXT = "VilnaCRM is being prepared"
+NAMESPACES = pt.NAMESPACES_ADDON
+REFRESH = f"{pt.ARGOPROJ}/refresh=hard"
+PSA_ENFORCE = "pod-security.kubernetes.io/enforce"
+ECHO_PATH = "/edge-echo"
 EXEMPTION = {"namespace": "default", "daemonSet": "edge-agent", "ports": [9100]}
 ECHO = "edge-echo"
 EDGE_HOST = f"{TRAEFIK}.{ADDON}.svc.cluster.local"
@@ -325,8 +381,7 @@ class Session:
     """One e2e phase on an existing disposable cluster."""
 
     kube: pt.Kube
-    helm: str
-    repo: Path
+    root: Path
     cluster: str
     image: str
 
@@ -343,13 +398,65 @@ def _apply(session: Session, objects: Sequence[Mapping[str, Any]]) -> None:
     session.kube.run(*pt.APPLY, "-f", "-", input_text=tpt._items(*objects))
 
 
-def _ensure_namespaces(session: Session, names: Sequence[str]) -> None:
-    for name in names:
-        found = session.kube.run(
-            "get", "namespace", name, "--ignore-not-found", "-o", "name"
-        )
-        if not found.strip():
-            session.kube.run("create", "namespace", name)
+def _enable(session: Session, addon: str, **extra: Any) -> None:
+    """Turn an add-on on in the local values of the served repository."""
+    path = session.root / pt.ADDONS_DIR / addon / "values-local.yaml"
+    values = {**pt._load_yaml_file(path), "enabled": True, **extra}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+
+
+def _enable_namespaces(session: Session) -> None:
+    path = session.root / pt.ADDONS_DIR / NAMESPACES / "values-local.yaml"
+    values = pt._load_yaml_file(path)
+    for name in (ADDON, HOLDING):
+        values["namespaces"][name] = {"enabled": True}
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+
+
+def _sync(session: Session, message: str, names: Sequence[str]) -> None:
+    """Commit the change and wait until Argo CD has it Synced and Healthy."""
+    sha = pt.commit_served(session.root, session.kube.runner, message)
+    space = ("--namespace", pt.ARGOCD_NAMESPACE)
+    apps = [f"application/{name}" for name in names]
+    session.kube.run(*space, "annotate", *apps, f"argocd.{REFRESH}", "--overwrite")
+    # Two waits' worth: a failed first sync is retried after up to 155 seconds.
+    end = session.deadline() + session.kube.timeout
+    while True:
+        found = pt._applications(session.kube)
+        late = [name for name in names if not _at(found.get(name), sha)]
+        if not late:
+            break
+        if session.kube.monotonic() >= end:
+            detail = "; ".join(pt._app_status(name, found.get(name)) for name in late)
+            raise pt.E2EError(f"not Synced and Healthy at {sha}: {detail}")
+        session.kube.sleep(POLL_SECONDS)
+    _note(f"{message}: {', '.join(names)} Synced and Healthy")
+
+
+def _at(app: Any, sha: str) -> bool:
+    return pt._ready(app) and _dig(app, "status", "sync", "revision") == sha
+
+
+def _install(session: Session) -> None:
+    """Enable the add-ons in the order of docs/edge.md, through Argo CD."""
+    labels = {PSA_ENFORCE: "restricted"}
+    meta = {"name": CONNECTOR_NAMESPACE, "labels": labels}
+    _apply(session, [{"apiVersion": "v1", "kind": "Namespace", "metadata": meta}])
+    _enable_namespaces(session)
+    _sync(session, "turn on the namespaces", [NAMESPACES])
+    for name in (ADDON, HOLDING):
+        found = session.kube.json("get", "namespace", name)
+        if _dig(found, "metadata", "labels", PSA_ENFORCE) != "restricted":
+            raise pt.E2EError(f"namespace {name} does not enforce restricted")
+    cidrs = _api_server(session)
+    exempt = {"enabled": True, "exemptions": [EXEMPTION]}
+    _enable(session, ADDON, apiServer={"cidrs": cidrs}, hostPortPolicy=exempt)
+    _enable(session, HOLDING)
+    _sync(session, "turn on the edge and the holding page", [ADDON, HOLDING])
+    ready = ("wait", "--for=condition=Programmed", "gateway/edge")
+    end = session.deadline()
+    session.kube.retry("--namespace", ADDON, *ready, deadline=end)
+    _note("Gateway edge/edge is Programmed")
 
 
 def _api_server(session: Session) -> list[str]:
@@ -357,41 +464,6 @@ def _api_server(session: Session) -> list[str]:
     data = session.kube.json("--namespace", "default", "get", "endpoints", "kubernetes")
     subset = _list(data.get("subsets"))[0]
     return [f"{item['ip']}/32" for item in subset["addresses"]]
-
-
-def _bind_holding_page(session: Session) -> None:
-    """Stand in for the binding that the holding-page chart creates."""
-    source = session.kube.json(
-        "--namespace", ROUTE_NAMESPACE, "get", "rolebinding", tpt.EDGE_BINDING
-    )
-    binding = {
-        key: source[key] for key in ("apiVersion", "kind", "roleRef", "subjects")
-    }
-    meta = {"name": tpt.EDGE_BINDING, "namespace": HOLDING_NAMESPACE}
-    _apply(session, [{**binding, "metadata": meta}])
-
-
-def _install(session: Session) -> Docs:
-    """Install the test render: the CRDs first, then the rest."""
-    values = {
-        "enabled": True,
-        "apiServer": {"cidrs": _api_server(session)},
-        "hostPortPolicy": {"exemptions": [EXEMPTION]},
-    }
-    docs = render(session.helm, session.repo, "test", values, session.kube.runner)
-    crds = [doc for doc in docs if doc.get("kind") == CRD_KIND]
-    _apply(session, crds)
-    names = [f"crd/{_dig(doc, 'metadata', 'name')}" for doc in crds]
-    end = session.deadline()
-    session.kube.retry("wait", "--for=condition=Established", *names, deadline=end)
-    _apply(session, [doc for doc in docs if doc.get("kind") != CRD_KIND])
-    space = ("--namespace", ADDON)
-    end = session.deadline()
-    session.kube.retry(*space, "rollout", "status", "deployment/traefik", deadline=end)
-    ready = ("wait", "--for=condition=Programmed", "gateway/edge")
-    session.kube.retry(*space, *ready, deadline=end)
-    _note("Traefik is ready and Gateway edge/edge is Programmed")
-    return docs
 
 
 def _pod(
@@ -408,7 +480,8 @@ def _route(host: str) -> list[dict[str, Any]]:
     meta = {"name": ECHO, "namespace": ROUTE_NAMESPACE}
     ports = [{"port": 80, "targetPort": 8080}]
     parent = {"name": ADDON, "namespace": ADDON}
-    rules = [{"backendRefs": [{"name": ECHO, "port": 80}]}]
+    match = {"path": {"type": "PathPrefix", "value": ECHO_PATH}}
+    rules = [{"matches": [match], "backendRefs": [{"name": ECHO, "port": 80}]}]
     return [
         {
             "apiVersion": "v1",
@@ -447,9 +520,13 @@ def _exec(session: Session, pod: str, script: str) -> str:
     return session.kube.run(*space, "exec", pod, "--", "sh", "-c", script)
 
 
-def _request(session: Session, host: str) -> str:
+def _request(session: Session, host: str, path: str = "/") -> str:
     """Send one request with forged address headers from the connector pod."""
-    lines = ["GET / HTTP/1.1", f"Host: {host}", f"CF-Connecting-IP: {CLIENT_ADDRESS}"]
+    lines = [
+        f"GET {path} HTTP/1.1",
+        f"Host: {host}",
+        f"CF-Connecting-IP: {CLIENT_ADDRESS}",
+    ]
     lines += [f"{name}: {FORGED_ADDRESS}" for name in FORGED_HEADERS[:-1]]
     lines += [f"Forwarded: for={FORGED_ADDRESS}", "Connection: close", "", ""]
     text = "\\r\\n".join(lines)
@@ -458,20 +535,35 @@ def _request(session: Session, host: str) -> str:
     return _exec(session, "connector", script)
 
 
-def _check_requests(session: Session, host: str) -> None:
-    """The route answers, forged addresses are gone, an unknown host gets 404."""
+def _answer(session: Session, host: str, path: str = "/") -> str:
+    """The first 200 answer for a host; a route needs a moment to load."""
     end = session.deadline()
-    answer = _request(session, host)
+    answer = _request(session, host, path)
     while " 200 " not in answer.partition("\n")[0]:
         if session.kube.monotonic() >= end:
-            raise pt.E2EError(f"no 200 for {host} through the Gateway: {answer!r}")
+            raise pt.E2EError(f"no 200 for {host}{path} through the edge: {answer!r}")
         session.kube.sleep(POLL_SECONDS)
-        answer = _request(session, host)
+        answer = _request(session, host, path)
+    return answer
+
+
+def _check_holding_page(session: Session, hosts: Sequence[str]) -> None:
+    """Every public host serves the real holding page through Traefik."""
+    for host in hosts:
+        answer = _answer(session, host)
+        if HOLDING_TEXT not in answer:
+            raise pt.E2EError(f"{host} does not serve the holding page: {answer!r}")
+        _note(f"{host} serves the holding page")
+
+
+def _check_headers(session: Session, host: str) -> None:
+    """Forged addresses are gone, and an unknown host gets 404."""
+    answer = _answer(session, host, ECHO_PATH)
     if CLIENT_ADDRESS not in answer:
         raise pt.E2EError(f"CF-Connecting-IP did not reach the backend: {answer!r}")
     if FORGED_ADDRESS in answer:
         raise pt.E2EError(f"a forged client address reached the backend: {answer!r}")
-    _note(f"{host} answers; CF-Connecting-IP kept, forged address headers dropped")
+    _note("CF-Connecting-IP kept, forged address headers dropped")
     unknown = _request(session, "unknown.example")
     if " 404 " not in unknown.partition("\n")[0]:
         raise pt.E2EError(f"an unknown host was not answered with 404: {unknown!r}")
@@ -605,6 +697,21 @@ def _refusal(session: Session, case: PolicyCase) -> str:
     return ""
 
 
+def _open_edge_namespace(session: Session) -> None:
+    """Let the policy decide alone in ``edge``.
+
+    The namespace enforces ``restricted``, which refuses every hostPort before the
+    policy is asked. Argo CD would restore the label, so its controller stops first.
+    """
+    controller = "argocd-application-controller"
+    space = ("--namespace", pt.ARGOCD_NAMESPACE)
+    session.kube.run(*space, "scale", f"statefulset/{controller}", "--replicas=0")
+    gone = ("wait", "--for=delete", f"pod/{controller}-0")
+    session.kube.retry(*space, *gone, deadline=session.deadline())
+    label = f"{PSA_ENFORCE}=privileged"
+    session.kube.run("label", "namespace", ADDON, label, "--overwrite")
+
+
 def _check_policy(session: Session) -> None:
     """Try every case once the policy is active, which takes a few seconds."""
     end = session.deadline()
@@ -626,6 +733,8 @@ def _diagnose(session: Session) -> None:
     space = ("--namespace", ADDON)
     for argv in (
         (*space, "get", "pods,events", "-o", "wide"),
+        ("--namespace", HOLDING, "get", "pods,events", "-o", "wide"),
+        ("--namespace", pt.ARGOCD_NAMESPACE, "get", "applications", "-o", "yaml"),
         (*space, "logs", "deployment/traefik", "--tail=50"),
         ("get", "gateways,httproutes", "--all-namespaces", "-o", "yaml"),
     ):
@@ -636,17 +745,17 @@ def _diagnose(session: Session) -> None:
 
 
 def run_e2e(session: Session) -> None:
-    """Install the edge on the disposable cluster and probe it."""
-    values = pt._load_yaml_file(session.repo / CHART / "values-test.yaml")
-    host = _dig(values, "gateway", "listeners", "www", "hostname")
-    spaces = [ADDON, CONNECTOR_NAMESPACE, HOLDING_NAMESPACE]
+    """Enable the edge on the disposable cluster and probe it."""
+    chart = session.root / pt.ADDONS_DIR / HOLDING
+    hosts = pt._load_yaml_file(chart / "values-local.yaml")["hostnames"]
+    www = next(host for host in hosts if host.startswith("www."))
     try:
-        _ensure_namespaces(session, spaces)
-        _bind_holding_page(session)
         _install(session)
-        _start(session, host)
-        _check_requests(session, host)
+        _start(session, www)
+        _check_holding_page(session, hosts)
+        _check_headers(session, www)
         _check_intruder(session)
+        _open_edge_namespace(session)
         _check_policy(session)
     except (pt.E2EError, pt.ToolError):
         _diagnose(session)
@@ -683,9 +792,8 @@ def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
         deps.sleep,
         deps.monotonic,
     )
-    repo = Path(args.repo)
-    image = tpt._probe_image(repo)
-    run_e2e(Session(kube, args.helm, repo, args.cluster, image))
+    image = tpt._probe_image(Path(args.repo))
+    run_e2e(Session(kube, Path(args.root), args.cluster, image))
     return 0
 
 
@@ -697,7 +805,7 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--root", default=str(pt.DEFAULT_ROOT))
     e2e = sub.add_parser("e2e")
     e2e.add_argument("--cluster", choices=("k3d", "kind"), required=True)
-    for flag in ("helm", "kubectl", "kubeconfig", "repo"):
+    for flag in ("kubectl", "kubeconfig", "repo", "root"):
         e2e.add_argument(f"--{flag}", required=True)
     e2e.add_argument("--timeout", type=int, default=pt.DEFAULT_TIMEOUT_SECONDS)
     return parser

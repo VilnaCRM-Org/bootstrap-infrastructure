@@ -116,7 +116,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts",)
+RBAC_PINNED = ("argo-rollouts", "edge")
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
 # The add-on that creates the namespaces of other add-ons. Its project may hold
@@ -1987,8 +1987,8 @@ def _gateway(cfg: E2EConfig, deps: Deps) -> str:
     raise ToolError(f"docker network {network} has no IPv4 gateway")
 
 
-def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
-    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+def _commit_sha(runner: Runner, git: Sequence[str], what: str) -> str:
+    sha = _call(runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
     if not re.fullmatch(r"[\da-f]{40}", sha):
         raise ToolError(f"{what} HEAD is not a commit SHA: {sha!r}")
     return sha
@@ -1997,7 +1997,7 @@ def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
 def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
     """Record the tested checkout: its HEAD and ``clean`` or ``dirty``."""
     git = ["git", "-C", str(cfg.repo)]
-    sha = _commit_sha(deps, git, "source")
+    sha = _commit_sha(deps.runner, git, "source")
     status = _call(deps.runner, [*git, "status", "--porcelain"], timeout=60)
     return sha, "dirty" if status.stdout.strip() else "clean"
 
@@ -2039,17 +2039,25 @@ def _append_source(cfg: E2EConfig, deps: Deps, url: str) -> None:
     print(_call(deps.runner, argv, timeout=cfg.timeout).stdout, end="", flush=True)
 
 
-def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
-    srv = cfg.srv
+def _git_argv(srv: Path) -> list[str]:
     git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
     git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
-    git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
-    init = ["git", "init", "--quiet", "--initial-branch=main", str(srv)]
+    return git + ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
+
+
+def commit_served(srv: Path, runner: Runner, message: str) -> str:
+    """Commit every change of the repository that the daemon serves; return HEAD."""
+    git = _git_argv(srv)
+    _call(runner, [*git, "add", "--all"], timeout=60)
+    commit = [*git, "commit", "--quiet", "--no-verify", "-m", message]
+    _call(runner, commit, timeout=60)
+    return _commit_sha(runner, git, "snapshot")
+
+
+def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
+    init = ["git", "init", "--quiet", "--initial-branch=main", str(cfg.srv)]
     _call(deps.runner, init, timeout=60)
-    _call(deps.runner, [*git, "add", "--all"], timeout=60)
-    commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
-    _call(deps.runner, commit, timeout=60)
-    return _commit_sha(deps, git, "snapshot")
+    return commit_served(cfg.srv, deps.runner, "platform snapshot")
 
 
 def _snapshot(cfg: E2EConfig, deps: Deps, url: str, helm: str) -> str:
@@ -2448,16 +2456,17 @@ def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
 
 
 def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
-    """Install the edge add-on on the same cluster and probe it (S3.1, S4.10).
+    """Turn on the edge and the holding page through Argo CD and probe them.
 
-    It runs last: it leaves the Gateway API CRDs behind, which the smoke refuses.
+    It runs last: it leaves the Gateway API CRDs behind, which the smoke refuses,
+    and it stops Argo CD at its end.
     """
     script = cfg.repo / "scripts" / "platform_edge.py"
     argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
-    argv += ["--helm", state.tools["helm"], "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubectl", state.tools["kubectl"]]
     argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
-    argv += ["--timeout", str(cfg.timeout)]
-    _phase(deps, "edge e2e", argv, cfg.timeout * 6)
+    argv += ["--root", str(cfg.srv), "--timeout", str(cfg.timeout)]
+    _phase(deps, "edge e2e", argv, cfg.timeout * 8)
 
 
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:

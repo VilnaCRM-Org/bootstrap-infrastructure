@@ -68,15 +68,10 @@ off in every environment: set `namespaces.holding-page.enabled: true` in
 
 ## Enable
 
-Test, in one reviewed change that sets `enabled: true` in
-`platform/addons/holding-page/values-test.yaml`, only when all hold:
-
-1. The edge add-on is enabled in the same change, or already is. It brings the
-   Gateway API CRDs, and its Gateway stays not `Programmed` until the RoleBinding
-   of this add-on exists.
-2. The name and namespace of its Gateway and the labels of the Traefik pods equal
-   the values above.
-3. The namespace `holding-page` exists and the Gateway admits it.
+Enable it together with the edge, in the order of [edge](edge.md), "Enable". The two
+need each other: the page needs the Gateway API CRDs of the edge, and Traefik loads
+no route until the RoleBinding of the page exists. So the Gateway cannot be
+`Programmed` before the page is enabled.
 
 The holding page comes before the public hosts: enable it while the tunnel
 still answers 404, then open the hosts as described in "Public hosts (S3.10)"
@@ -86,8 +81,7 @@ Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
 open: `https://vilnacrmtest.com/` and `https://www.vilnacrmtest.com/` answer
 200 through the tunnel. Record the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a
-later change after test is proven; it needs the same three conditions on the
-prod cluster.
+later change after test is proven, in the same order.
 
 ## Hand over to the website
 
