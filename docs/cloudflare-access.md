@@ -457,7 +457,8 @@ Enable order, per stack (rehearsal first, then main):
 
 1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
 2. Install the edge Service (S3.1) and a route that answers the apex, `www`
-   and `app`.
+   and `app`. At first this is the holding page (docs/holding-page.md), enabled
+   before these hosts. Check that its HTTPRoute is `Accepted` and `ResolvedRefs`.
 3. In the Cloudflare dashboard, look up the listed names. Delete any
    conflicting A, AAAA or CNAME record by hand (a live DNS change; for the
    current site this is the cutover, so the owner picks the moment); Cloudflare
@@ -488,9 +489,11 @@ reviewed helper for state edits; use the owner's manual session of
 `docs/state-backend.md` section 5 and the same `pulumi state unprotect <urn>`
 and `pulumi state delete <urn>` as Withdrawal step 3, on the URN
 `zt-dns-public-<key>`. In order: (1) only when all hosts go, apply `serve: false` first, since it
-takes every host offline; (2) the state step for the record; (3) merge the PR that removes the host from
-`hosts` (and `serve`/`enabled` if all go), whose preview must show no step for
-that record; for one served host it shows one tunnel config update. Without this config change the next `up` creates the record
+takes every host offline; (2) the state step for the record; (3) open the PR that removes the host from
+`hosts` (and `serve`/`enabled` if all go). Its preview must show no step for
+that record; for one served host it shows one tunnel config update. Run the
+approved `up` while the PR is still open, because the apply job refuses a
+closed PR, and check that the host now answers 404. Only then merge. Without this config change the next `up` creates the record
 again. (4) Delete the record in the Cloudflare dashboard. A kept record is
 unmanaged and the nightly no longer watches it.
 

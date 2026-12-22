@@ -17,7 +17,12 @@ Values mirror the "small" size of platform/tenancy.
   "vilna.io/env" $po.env
   "vilna.io/service" (include "vilna-service.name" .)
 -}}
-{{- $namespace := dict "apiVersion" "v1" "kind" "Namespace" "metadata" (dict "name" $ns "labels" $labels) -}}
+{{- /* Turning the switch off, a downgrade or an uninstall must not delete the namespace and what else lives in it. */ -}}
+{{- $keep := dict
+  "helm.sh/resource-policy" "keep"
+  "argocd.argoproj.io/sync-options" "Prune=false,Delete=false"
+-}}
+{{- $namespace := dict "apiVersion" "v1" "kind" "Namespace" "metadata" (dict "name" $ns "labels" $labels "annotations" $keep) -}}
 {{- $quota := dict "apiVersion" "v1" "kind" "ResourceQuota" "metadata" (dict "name" "tenancy" "namespace" $ns) "spec" (dict "hard" (dict
   "requests.cpu" ($q.cpu | toString)
   "requests.memory" ($q.memory | toString)

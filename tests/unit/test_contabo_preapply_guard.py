@@ -3396,12 +3396,19 @@ def test_public_hosts_off_by_default_and_when_not_a_true_boolean() -> None:
     """The switches sit inside ``zeroTrust``, so Pulumi's top-level string
     rewrite never reaches them; a string is off here exactly as in the program.
     """
-    for public in (None, {}, {"enabled": False, "serve": True}, {"enabled": "true"}):
+    for public in (None, {}, {"enabled": False, "serve": False}, {"enabled": "true"}):
         config = _zt_config() if public is None else _zt_config(publicHosts=public)
         assert config.public_hosts == ()
         assert config.public_serve is False
         names = _expected_names(config)
         assert not any(name.startswith("zt-dns-public") for name in names)
+
+
+@pytest.mark.parametrize("enabled", [False, None, "true"])
+def test_public_hosts_serve_without_enabled_is_refused(enabled: Any) -> None:
+    """The program raises for the same config (``_zero_trust._public_settings``)."""
+    with pytest.raises(guard.GuardInputError, match="serve requires enabled: true"):
+        _zt_config(publicHosts={"enabled": enabled, "serve": True})
 
 
 def test_public_hosts_all_four_in_program_order_when_listed() -> None:

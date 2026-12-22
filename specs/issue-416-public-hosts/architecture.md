@@ -199,10 +199,11 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
   unknown `publicHosts` key and a missing `hosts` raise; each new guard rule has a pass and a fail
   test.
 - After enable (owner/coordinator, not in CI): `dig +short` returns
-  Cloudflare addresses for the four names; `curl -sI https://flags.<zone>/`
-  gives 404; `curl -s -X POST https://flags.<zone>/ofrep/v1/evaluate/flags`
-  gives 404 (no route) until S9.6; `https://<zone>/`, `www`, `app` answer from
-  the holding-page route; an external scan of the four names finds no Argo CD,
+  Cloudflare addresses for the hosts listed in `hosts`; `https://<zone>/`,
+  `www`, `app` answer from the holding-page route. Only when `flags` is listed
+  (S9.6): `curl -sI https://flags.<zone>/` gives 404 and `curl -s -X POST
+  https://flags.<zone>/ofrep/v1/evaluate/flags` gives 404 until its route
+  exists. An external scan of the listed names finds no Argo CD,
   Grafana or kube API.
 
 ## Rollback
