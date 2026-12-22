@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
 {{- $ns := .Release.Namespace }}
 # No cluster-wide right for any of these accounts: only Roles in this namespace
-# and in the namespaces of `watch`. platform/rbac/observability.yaml pins them (PT015).
+# and in the namespaces of `watch` and `targets`. platform/rbac/observability.yaml pins them (PT015).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -75,7 +75,7 @@ subjects:
   - kind: ServiceAccount
     name: vmagent
     namespace: {{ $ns }}
-{{- range $name := fromJsonArray (include "observability.namespaces" .) }}
+{{- range $name := fromJsonArray (include "observability.watched" .) }}
 ---
 # The operator caches these kinds in every watched namespace, so it must be able
 # to list them there. Secrets and ConfigMaps are not among them.
@@ -133,6 +133,8 @@ subjects:
   - kind: ServiceAccount
     name: victoria-metrics-operator
     namespace: {{ $ns }}
+{{- end }}
+{{- range $name := fromJsonArray (include "observability.scraped" .) }}
 ---
 # Target discovery of vmagent.
 apiVersion: rbac.authorization.k8s.io/v1

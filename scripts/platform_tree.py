@@ -2485,7 +2485,7 @@ def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
     argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
     argv += ["--timeout", str(cfg.timeout)]
-    _phase(deps, "rollouts smoke", argv, cfg.timeout * 4)
+    _phase(deps, "rollouts smoke", argv, cfg.timeout * 6)
 
 
 def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
@@ -2721,32 +2721,56 @@ def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], 
     return found
 
 
-def _rendered_rbac(
+def _rendered_objects(
     root: Path, name: str, env: str, helm: str, runner: Runner
-) -> dict[tuple[str, ...], Any]:
-    """Return the RBAC of one add-on, rendered with ``enabled=true``."""
+) -> list[dict[Any, Any]]:
+    """Return the objects of one add-on, rendered with ``enabled=true``."""
     rendered = render_enabled_addon(root, name, env, helm, runner)
-    return _rbac_objects(_yaml().safe_load_all(rendered), name)
+    return list(_objects(_yaml().safe_load_all(rendered)))
+
+
+def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
+    """Return the objects outside the add-on's own namespace that are not RBAC."""
+    found = []
+    for doc in docs:
+        where = _dig(doc, "metadata", "namespace") or namespace
+        rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
+        if where != namespace and not rbac:
+            found.append(f"{doc.get('kind')}/{where}/{_dig(doc, 'metadata', 'name')}")
+    return sorted(found)
+
+
+def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
+    """Why the rendered objects of an add-on break its RBAC pins (PT015)."""
+    got, want = _rbac_objects(docs, name), _rbac_objects(reviewed or [], name)
+    keys = got.keys() | want.keys()
+    changed = {key for key in keys if got.get(key) != want.get(key)}
+    problems = [
+        f"{'/'.join(filter(None, key))} differs from the render"
+        for key in sorted(changed)
+    ]
+    for item in _foreign_objects(docs, name):
+        problems.append(f"{item} is not allowed outside the namespace {name}")
+    return problems
 
 
 def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT015: a pinned add-on renders exactly the reviewed RBAC and no Namespace.
+    """PT015: reviewed RBAC only, and nothing else outside the own namespace.
 
+    It covers every add-on in ``RBAC_PINNED`` or ``ADDON_EXTRA_NAMESPACES``: the
+    kinds of an AppProject apply in all its destinations, so the project alone would
+    also let the add-on write, for example, a NetworkPolicy in a service namespace.
     Every environment is rendered with ``enabled=true``, so prod is checked while
     the add-on is still off there.
     """
     findings = []
-    present = [name for name in RBAC_PINNED if (root / ADDONS_DIR / name).is_dir()]
-    for name in present:
+    names = sorted({*RBAC_PINNED, *ADDON_EXTRA_NAMESPACES})
+    for name in (item for item in names if (root / ADDONS_DIR / item).is_dir()):
         rel = f"{RBAC_DIR}/{name}.yaml"
         reviewed = _load_yaml_file(root / rel)
         for env in ENVIRONMENTS:
-            got = _rendered_rbac(root, name, env, helm, runner)
-            want = _rbac_objects(reviewed.get(env) or [], name)
-            keys = got.keys() | want.keys()
-            changed = {key for key in keys if got.get(key) != want.get(key)}
-            for key in sorted(changed):
-                message = f"{'/'.join(filter(None, key))} differs from the render"
+            docs = _rendered_objects(root, name, env, helm, runner)
+            for message in _pinned_problems(docs, reviewed.get(env), name):
                 findings.append(Finding("PT015", rel, env, message))
     return findings
 

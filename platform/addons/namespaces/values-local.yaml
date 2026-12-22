@@ -1,5 +1,7 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  holding-page:
+    enabled: false
   observability:
     enabled: true

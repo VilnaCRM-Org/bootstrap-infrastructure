@@ -1,6 +1,6 @@
 # Metrics store of the cluster. Off by default; see docs/observability.md for the
 # order in which an environment turns it on. The add-on monitoring-crds, its
-# namespace in platform/addons/namespaces and every namespace of `watch` come first.
+# namespace in platform/addons/namespaces and the namespaces named here come first.
 enabled: false
 
 # API server endpoints that the NetworkPolicies allow; set per environment, the
@@ -8,9 +8,13 @@ enabled: false
 apiServer:
   cidrs: []
 
-# Namespaces other than this one whose ServiceMonitors count, each with the pod
-# ports that vmagent may reach there. The operator and vmagent get their access
-# only in these namespaces, and the AppProject lists the same ones.
+# Other namespaces with scrape targets, each with the pod ports that vmagent may
+# reach there: {namespace: edge, ports: [9100]}. `edge` also turns on the
+# ServiceMonitor of Traefik. vmagent gets a Role in each.
+targets: []
+
+# Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
+# A namespace whose pods are scraped by them belongs in `targets` as well.
 watch: []
 
 metrics:

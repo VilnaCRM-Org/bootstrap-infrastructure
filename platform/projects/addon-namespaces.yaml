@@ -21,6 +21,9 @@ spec:
       name: argo-rollouts
     - group: ''
       kind: Namespace
+      name: holding-page
+    - group: ''
+      kind: Namespace
       name: observability
   namespaceResourceBlacklist:
     - group: argoproj.io

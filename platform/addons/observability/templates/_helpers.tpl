@@ -1,7 +1,12 @@
 {{/* This namespace and the watched ones, as a JSON list. */}}
-{{- define "observability.namespaces" -}}
+{{- define "observability.watched" -}}
+{{- toJson (concat (list .Release.Namespace) .Values.watch) -}}
+{{- end -}}
+
+{{/* This namespace and the ones with scrape targets, as a JSON list. */}}
+{{- define "observability.scraped" -}}
 {{- $names := list .Release.Namespace -}}
-{{- range .Values.watch -}}
+{{- range .Values.targets -}}
 {{- $names = append $names .namespace -}}
 {{- end -}}
 {{- toJson $names -}}
@@ -13,9 +18,10 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 */}}
 {{- define "observability.validate" -}}
 {{- $operator := index .Values "victoria-metrics-operator" -}}
-{{- $names := fromJsonArray (include "observability.namespaces" .) -}}
-{{- if ne (toJson $names) (toJson ($names | uniq)) -}}
-{{- fail "watch must name each namespace once, and not the namespace of this add-on" -}}
+{{- $names := fromJsonArray (include "observability.watched" .) -}}
+{{- $scraped := fromJsonArray (include "observability.scraped" .) -}}
+{{- if or (ne (toJson $names) (toJson ($names | uniq))) (ne (toJson $scraped) (toJson ($scraped | uniq))) -}}
+{{- fail "watch and targets must name each namespace once, and not the namespace of this add-on" -}}
 {{- end -}}
 {{- if ne (toJson $names) (toJson $operator.watchNamespaces) -}}
 {{- fail (printf "victoria-metrics-operator.watchNamespaces must be exactly %s" (toJson $names)) -}}

@@ -29,10 +29,10 @@ spec:
     {{- toYaml .Values.agent.image | nindent 4 }}
   serviceAccountName: vmagent
   scrapeInterval: {{ .Values.agent.scrapeInterval }}
-  # Every ServiceMonitor of the watched namespaces, but none can reach beyond its
-  # own namespace, read a file of vmagent, or claim another `namespace` label.
+  # Every ServiceMonitor of the watched namespaces, but none can read a file of
+  # vmagent. `namespace` is always the namespace of the ServiceMonitor and not of the
+  # target, so only this add-on can produce namespace="observability".
   selectAllByDefault: true
-  ignoreNamespaceSelectors: true
   arbitraryFSAccessThroughSMs:
     deny: true
   enforcedNamespaceLabel: namespace

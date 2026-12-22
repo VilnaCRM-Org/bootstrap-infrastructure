@@ -36,7 +36,9 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
   and `retainOnDelete`, refuses any delete or replace, and requires each
   `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`. Its
   `zero-trust` check (below) also pins the contents of every such step and
-  refuses any input key the program does not set.
+  refuses any input key the program does not set. With `publicHosts` (below)
+  the same check expects the public records and ingress rules the committed
+  config declares and nothing else.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -187,13 +189,22 @@ first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
 
 Namespace: the add-on's Argo CD Application exists in every environment, and
-every template is gated by `enabled`. Test is enabled and renders the
-Deployment and NetworkPolicy; prod and local stay disabled and render nothing. The
+every template is gated by `enabled`. Test and prod are enabled and render the
+Deployment and NetworkPolicy, plus a PodDisruptionBudget in prod; local stays
+disabled and renders nothing. The
 `cloudflared` namespace is created by first boot on the init node together
 with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
 shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
 were enabled on a cluster without that namespace, the sync fails visibly in
 Argo CD rather than creating an empty namespace without the Secret.
+
+Origin: besides DNS and the Cloudflare endpoints, the connector's NetworkPolicy
+allows one in-cluster destination: TCP 8000 on pods labelled
+`app.kubernetes.io/name: traefik` in namespace `edge`. The tunnel target is the
+Service `traefik.edge.svc.cluster.local:80`; the policy names the pod port,
+because k3s checks a NetworkPolicy after the Service address is translated. The
+rule matches nothing until the edge add-on (S3.1) runs, and changing the policy
+does not restart the connector pods.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
@@ -247,8 +258,8 @@ the network path only. Use another node's hostname if one node is down.
    it in the issue and keep the add-on disabled until it is understood.
    For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
-   Secret. Test is enabled (#751); prod stays disabled until the test connector
-   is Healthy in Cloudflare and its pod runs.
+   Secret, test before prod. Test was enabled first and its connector was
+   Healthy in Cloudflare on 2026-12-22; prod is enabled after that proof (#751).
 7. Run the three checks below and record the results in the issue.
 
 ## Checks
@@ -348,9 +359,20 @@ to resume.
    `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR). The disabled
    chart renders no objects, and Argo CD's automated prune refuses to empty an
    Application's whole live set (`allowEmpty` is not set), so the pods stay.
-   Run a manual sync with prune for the `cloudflared` Application in the
-   Argo CD UI, or `argocd app sync cloudflared --prune`. Confirm that
-   `kubectl -n cloudflared get pods` shows none and that the `<stack>-ingress`
+   Argo CD runs in core mode, with no UI or API server, so start the manual
+   sync with prune through the Application itself. `<context>` is the kubectl
+   context of the cluster being withdrawn; name it in every command:
+
+   ```bash
+   kubectl --context <context> -n argocd patch application cloudflared --type merge \
+     -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   kubectl --context <context> -n argocd get application cloudflared \
+     -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+   ```
+
+   Wait for `Succeeded` at the merge commit of the disable PR or a later one.
+   Confirm that `kubectl --context <context> -n cloudflared get pods` shows
+   none and that the `<stack>-ingress`
    connector shows no connections in Cloudflare. Then delete the Secret
    `cloudflared/tunnel-token`. Then the host connectors: each node runs the
    systemd unit `vilna-host-tunnel.service`, installed by first boot
@@ -378,13 +400,15 @@ to resume.
    `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
    environment variables, never typed on a command line), for each Zero
    Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
-   first, then applications, the policy, the tunnel configs and the tunnels:
+   first (the public `zt-dns-public-*` records included), then applications, the policy, the tunnel configs and the tunnels:
    `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
    change only the state; no Cloudflare API call is made and the live
    objects stay.
 4. **Live Cloudflare objects.** In the Cloudflare dashboard, in this order,
    delete each object that step 3 removed from the state: the proxied CNAME
-   records `kube-<node>.<zone>` (DNS), then the Access applications for those
+   records `kube-<node>.<zone>` and, if public hosts were enabled
+   ([Public hosts](#public-hosts-s310)), the public records
+   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), then the Access applications for those
    hostnames, then the reusable Access policy `<stack>-admins`, then the
    tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
    deleted only without an active connector, hence step 2 first). Deleting
@@ -405,12 +429,90 @@ to resume.
    is clean for the environment, the dashboard lists none of the objects of
    step 4, and `kube-<node>.<zone>` no longer resolves.
 
+## Public hosts (S3.10)
+
+Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
+`www`, `app` and `flags` of each zone can resolve to Cloudflare and reach the
+edge Service through the ingress tunnel. Everything is off until the owner
+enables it. The object is `zeroTrust.publicHosts` in the stack file:
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]`: `flags` stays out until S9.6, and then it does not resolve at all. Adding `flags` later is one reviewed change that adds its record and its two rules. |
+| `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
+| `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
+
+Any other key under `publicHosts` (a typo such as `host`, or the removed
+`importIds`) is refused by the program and the guard, also while the switches
+are off. There is no import path: the preview and plan jobs run with the R2
+read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which by design
+has no DNS permission, so an import could not read the live record. A
+conflicting record is deleted by hand first, then Pulumi creates the record.
+
+The four names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
+stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
+
+Enable order, per stack (rehearsal first, then main):
+
+1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
+2. Install the edge Service (S3.1) and a route that answers the apex, `www`
+   and `app`.
+3. In the Cloudflare dashboard, look up the listed names. Delete any
+   conflicting A, AAAA or CNAME record by hand (a live DNS change; for the
+   current site this is the cutover, so the owner picks the moment); Cloudflare
+   refuses the create while one exists. Do not touch MX or TXT records, and
+   check that no MX target or SPF `a` mechanism uses one of the names
+   (proxying changes their A and AAAA answers).
+4. Step one, records: set `enabled: true` (keep `serve: false` and
+   `hosts: [apex, www, app]`), run `/pulumi <env> preview` (expect three
+   record creates, no delete or replace), then the approved `up`. Check:
+   `dig +short` returns Cloudflare addresses and every host answers 404 from
+   cloudflared (no rule yet). `flags.<zone>` has no record and does not
+   resolve.
+5. Step two, routes: set `serve: true`, preview (expect one tunnel config
+   update only), approved `up`. Check: the apex, `www` and `app` answer from
+   the holding-page route; an external scan of the names finds no Argo CD,
+   Grafana or kube API. With `flags` listed (S9.6): `curl -sI
+   https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w
+   '%{http_code}' -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives
+   404 until the relay route exists.
+
+Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
+answers 404 for every host and DNS is untouched.
+
+Removing a record (one host, or all): the records are `protect`ed and
+`retainOnDelete`, and the pre-apply guard refuses every Cloudflare delete, so
+dropping the host from the config alone fails the preview. There is no
+reviewed helper for state edits; use the owner's manual session of
+`docs/state-backend.md` section 5 and the same `pulumi state unprotect <urn>`
+and `pulumi state delete <urn>` as Withdrawal step 3, on the URN
+`zt-dns-public-<key>`. In order: (1) only when all hosts go, apply `serve: false` first, since it
+takes every host offline; (2) the state step for the record; (3) merge the PR that removes the host from
+`hosts` (and `serve`/`enabled` if all go), whose preview must show no step for
+that record; for one served host it shows one tunnel config update. Without this config change the next `up` creates the record
+again. (4) Delete the record in the Cloudflare dashboard. A kept record is
+unmanaged and the nightly no longer watches it.
+
+The pre-apply guard builds the
+expected set from the committed config (`public_hosts`, `public_serve`,
+`public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
+proxied CNAMEs of the zone's names that point at the ingress tunnel id, and
+the ingress tunnel config as exactly the public rules in program order
+(apex, `www`, `app`, then for `flags` the OFREP-path rule and a 404 for the
+rest of that host) followed by the catch-all 404. Any other record, rule,
+service, path or `originRequest` key is refused; with `publicHosts` off the
+ingress config must be the bare 404. The nightly drift edge pass already
+covers `DnsRecord` and tunnel config URNs, so the new resources are checked
+without a change to the token.
+
 ## Follow-ups
 
 - Admin kube credentials (kubeconfig issuance).
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
-- Edge hostnames on the ingress tunnel (S3.1).
+- Edge Service and routes for the public hosts (S3.1, S7.8, S39.12); `flags`
+  host and OFREP relay (S9.6).
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.
 - Edge TLS settings and managed WAF: see [Cloudflare edge TLS](cloudflare-edge-tls.md).

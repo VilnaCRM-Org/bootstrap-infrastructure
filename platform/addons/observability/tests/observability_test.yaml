@@ -48,51 +48,55 @@ tests:
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorMessage: metrics.retention must be a number of days such as 7d}
-  - it: a ServiceMonitor counts for its own namespace only
+  - it: a ServiceMonitor cannot claim another namespace
     values: [../values.yaml, ../values-local.yaml]
     template: templates/metrics.yaml
     documentIndex: 1
     asserts:
       - isKind: {of: VMAgent}
       - equal: {path: spec.selectAllByDefault, value: true}
-      - equal: {path: spec.ignoreNamespaceSelectors, value: true}
       - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
       - equal: {path: spec.overrideHonorLabels, value: true}
       - equal: {path: spec.arbitraryFSAccessThroughSMs.deny, value: true}
   - it: the operator watches exactly the namespaces of watch
     values: [../values.yaml, ../values-local.yaml]
-    set: {watch: [{namespace: edge, ports: [9100]}]}
+    set: {watch: [website]}
     template: templates/metrics.yaml
     asserts:
       - failedTemplate:
-          errorMessage: victoria-metrics-operator.watchNamespaces must be exactly ["observability","edge"]
-  - it: a namespace is watched once
+          errorMessage: victoria-metrics-operator.watchNamespaces must be exactly ["observability","website"]
+  - it: a namespace has its targets once
     values: [../values.yaml, ../values-local.yaml]
-    set: {watch: [{namespace: edge}, {namespace: edge}]}
+    set: {targets: [{namespace: edge, ports: [9100]}, {namespace: edge, ports: [80]}]}
     template: templates/metrics.yaml
     asserts:
       - failedTemplate:
-          errorMessage: watch must name each namespace once, and not the namespace of this add-on
-  - it: the edge brings the ServiceMonitor of Traefik into its own namespace
+          errorMessage: watch and targets must name each namespace once, and not the namespace of this add-on
+  - it: the edge as a target brings the ServiceMonitor of Traefik, kept in this namespace
     values: [../values.yaml, ../values-local.yaml]
-    set:
-      watch: [{namespace: edge, ports: [9100]}]
-      victoria-metrics-operator.watchNamespaces: [observability, edge]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
     template: templates/servicemonitors.yaml
     asserts:
       - hasDocuments: {count: 2}
-      - equal: {path: metadata.namespace, value: edge}
+      - notExists: {path: metadata.namespace}
+        documentIndex: 1
+      - equal: {path: spec.namespaceSelector.matchNames, value: [edge]}
         documentIndex: 1
       - equal: {path: 'spec.endpoints[0].port', value: metrics}
         documentIndex: 1
   - it: no account gets a cluster-wide role
     values: [../values.yaml, ../values-local.yaml]
-    set:
-      watch: [{namespace: edge, ports: [9100]}]
-      victoria-metrics-operator.watchNamespaces: [observability, edge]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
     template: templates/rbac.yaml
     asserts:
       - matchRegex: {path: kind, pattern: ^(ServiceAccount|Role|RoleBinding)$}
+  - it: a scrape target gives vmagent discovery there and the operator nothing
+    values: [../values.yaml, ../values-local.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
+    template: templates/rbac.yaml
+    documentSelector: {path: metadata.namespace, value: edge, matchMany: true}
+    asserts:
+      - equal: {path: metadata.name, value: observability-scrape}
   - it: outside its own namespace the operator reads no Secret and no ConfigMap
     values: [../values.yaml, ../values-local.yaml]
     template: templates/rbac.yaml
