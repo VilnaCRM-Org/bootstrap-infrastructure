@@ -32,6 +32,7 @@ PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
 TRAEFIK = "traefik"
 WEB_PORT = 8000
 METRICS_PORT = 9100
+METRICS_PORT_NAME = "metrics"
 CHECKED_ENVIRONMENTS = ("test", "prod")
 HOSTNAME_KEY = "kubernetes.io/hostname"
 SYNC_WAVE_KEY = "argocd.argoproj.io/sync-wave"
@@ -625,19 +626,29 @@ def _check_headers(session: Session, host: str) -> None:
     _note("an unknown host gets 404")
 
 
-def _traefik_addresses(session: Session) -> list[str]:
-    """The pod addresses, which the collector scrapes instead of a DNS name."""
-    label = f"app.kubernetes.io/name={TRAEFIK}"
-    data = session.kube.json("--namespace", ADDON, "get", "pods", "-l", label)
-    found = [_dig(item, "status", "podIP") for item in _list(data.get("items"))]
-    return [str(address) for address in found if address]
+def _metrics_targets(session: Session) -> list[tuple[str, int]]:
+    """Address and port of each pod behind the metrics Service.
+
+    The collector finds its targets through these slices, so a wrong selector or
+    port name of the Service leaves none.
+    """
+    label = f"kubernetes.io/service-name={TRAEFIK}-metrics"
+    data = session.kube.json("--namespace", ADDON, "get", "endpointslices", "-l", label)
+    return [
+        (str(address), int(port["port"]))
+        for item in _list(data.get("items"))
+        for port in _list(item.get("ports"))
+        if port.get("name") == METRICS_PORT_NAME
+        for endpoint in _list(item.get("endpoints"))
+        for address in _list(endpoint.get("addresses"))
+    ]
 
 
 def _request_counts(session: Session) -> list[str]:
     """The request counters of every Traefik pod, read as the collector does."""
     script = "; ".join(
-        f"wget -q -T 5 -O - http://{address}:{METRICS_PORT}/metrics || true"
-        for address in _traefik_addresses(session)
+        f"wget -q -T 5 -O - http://{address}:{port}/metrics || true"
+        for address, port in _metrics_targets(session)
     )
     text = _exec(session, "vmagent", script or "true", SCRAPER_NAMESPACE)
     return [
@@ -665,11 +676,11 @@ def _check_intruder(session: Session) -> None:
     if session.cluster != "k3d":
         _note("NetworkPolicy probe skipped on kind")
         return
-    metrics = f"{TRAEFIK}-metrics.{ADDON}.svc.cluster.local {METRICS_PORT}"
+    # Addresses that the collector has just read, so "blocked" is not a broken name.
+    metrics = [f"{address} {port}" for address, port in _metrics_targets(session)]
     for pod, target in (
         ("intruder", f"{EDGE_HOST} 80"),
-        ("intruder", metrics),
-        ("connector", metrics),
+        *((pod, target) for pod in ("intruder", "connector") for target in metrics),
     ):
         script = f"nc -z -w 3 {target} && echo open || echo blocked"
         got = _exec(session, pod, script).strip()
