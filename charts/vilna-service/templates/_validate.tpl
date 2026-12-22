@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS13). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS17). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -99,6 +99,18 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if and $v.egress.external $v.platformObjects.enabled (not $v.platformObjects.nodeCidrs) -}}
+{{- fail "vilna-service: platformObjects.nodeCidrs must list the node CIDRs when egress.external and platformObjects.enabled are both true; the external rule must exclude the node addresses" -}}
+{{- end -}}
+{{- if and $v.peerDiscovery.enabled (not (dig "create" true ($v.serviceAccount | default dict))) -}}
+{{- fail "vilna-service: peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default" -}}
+{{- end -}}
+{{- if and $v.peerDiscovery.enabled $v.platformObjects.enabled -}}
+{{- fail "vilna-service: peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role" -}}
+{{- end -}}
+{{- if and $v.platformObjects.enabled (hasSuffix "-test" .root.Release.Namespace) (ne $v.platformObjects.env "test") -}}
+{{- fail (printf "vilna-service: platformObjects.env %q must be \"test\" in the namespace %q; a \"-test\" namespace must not open the production data namespaces" $v.platformObjects.env .root.Release.Namespace) -}}
 {{- end -}}
 {{- if and $v.runtimeConfig.enabled (eq $v.name "runtime-config") -}}
 {{- fail "vilna-service: name \"runtime-config\" is the init container name; choose another name or disable runtimeConfig" -}}

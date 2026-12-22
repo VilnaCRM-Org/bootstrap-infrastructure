@@ -2096,6 +2096,7 @@ MATRIX = tuple(
         ("T8", "open", "obs", 9999, OPEN),
         ("T7", "route-p", "gw-p", 8081, OPEN),
         ("T10", "edge", "gw-t", 8080, OPEN),
+        ("T10", "edge", "web", 8080, OPEN),
         ("T8", "multi", "obs", 8428, OPEN),
         ("T8", "multi", "obs", 9428, OPEN),
         ("T7", "multi", "kafka-t", 9093, OPEN),
@@ -2126,6 +2127,7 @@ MATRIX = tuple(
         ("T11", "open", "gw-t", 8080, BLOCKED),
         ("T11", "none", "gw-t", 8080, BLOCKED),
         ("T11", "web", "gw-t", 8080, BLOCKED),
+        ("T11", "open", "web", 8080, BLOCKED),
         ("T11", "edge", "gw-t", 8081, BLOCKED),
     )
 )

@@ -1,0 +1,10 @@
+# expect-error: vilna-service: peerDiscovery.enabled cannot be combined with platformObjects.enabled
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  peerDiscovery:
+    enabled: true
+  platformObjects:
+    enabled: true
