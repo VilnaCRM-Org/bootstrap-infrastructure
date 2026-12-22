@@ -92,8 +92,13 @@ canary is judged by its own restarts through the hash of its ReplicaSet.
 `source` is `visitors` or `synthetic`. A load test sends its requests through its own
 HTTPRoute `<name>-synthetic`, which has the same two Services and weights. Traefik
 puts the name of the route into its labels, so the two are counted apart, and
-successes of the load test cannot hide errors of visitors. The alerts look only at
-visitors.
+successes of the load test cannot hide errors of visitors. Only the entry point `load`
+counts as synthetic; the tunnel cannot reach it. The alerts look only at visitors.
+
+Without traffic the ratio and the latency have no value, and the number of requests and
+of errors is 0. That 0 exists only while every Traefik target is up. When one is down,
+or none is known, these series are absent, so an analysis can tell "no visitor saw an
+error" from "nobody measured".
 
 Two alerts per service watch the error budget of NFR-1 (99.5 percent):
 

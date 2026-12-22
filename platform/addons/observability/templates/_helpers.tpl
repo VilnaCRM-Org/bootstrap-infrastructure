@@ -56,7 +56,7 @@ name>-<index>. `namespace` is the one of the ServiceMonitor, and `exported_servi
 `service` of Traefik, because the scrape already has a label of that name.
 */}}
 {{- define "observability.router" -}}
-httproute-{{ .service.namespace }}-{{ .service.name }}{{ if eq .source "synthetic" }}-synthetic{{ end }}-gw-edge-edge-ep-web-[0-9]+-[0-9a-f]{20}
+httproute-{{ .service.namespace }}-{{ .service.name }}{{ if eq .source "synthetic" }}-synthetic{{ end }}-gw-edge-edge-ep-{{ ternary "load" "web" (eq .source "synthetic") }}-[0-9]+-[0-9a-f]{20}
 {{- end -}}
 
 {{- define "observability.selector" -}}
@@ -67,6 +67,14 @@ namespace="observability",router=~"{{ $router }}@kubernetesgateway"
 {{- $backend := ternary (printf "%s-canary" .service.name) .service.name (eq .revision "canary") -}}
 namespace="observability",exported_service=~"{{ $router }}-svc-{{ .service.namespace }}-{{ $backend }}-[0-9]+@kubernetesgateway"
 {{- end -}}
+{{- end -}}
+
+{{/*
+A count that is 0 without traffic, but only while Traefik is measured: it is absent when
+a target is down or unknown. A canary may take "no visitor errors" only from such a 0.
+*/}}
+{{- define "observability.whileMeasured" -}}
+(sum({{ . }}) or vector(0)) and on () (min(up{namespace="observability",job="traefik-metrics"}) == 1)
 {{- end -}}
 
 {{/*

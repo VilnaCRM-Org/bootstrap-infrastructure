@@ -8,6 +8,8 @@ tests:
   - name: stable and canary are measured apart
     interval: 1m
     input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x30
       - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+590x30
       - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
@@ -33,7 +35,7 @@ tests:
       - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-bbbb-q1w2e",exported_container="website"}
         values: 0x19 1x5 2x5
     metricsql_expr_test:
-      - expr: round(service:http_requests:rate5m, 0.01)
+      - expr: round(service:http_requests:rate5m{source="visitors"}, 0.01)
         eval_time: 28m
         exp_samples:
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
@@ -128,7 +130,9 @@ tests:
   - name: successes of the load test do not hide errors of visitors
     interval: 1m
     input_series:
-      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-web-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-load-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+600x30
       - series: traefik_service_requests_total{namespace="observability",code="500",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+1x30
@@ -140,7 +144,7 @@ tests:
             value: 0
           - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary",source="visitors"}'
             value: 1
-      - expr: service:http_errors:increase15m
+      - expr: service:http_errors:increase15m{revision="canary"}
         eval_time: 28m
         exp_samples:
           - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="synthetic"}'
@@ -216,3 +220,69 @@ tests:
         groupname: website
         alertname: ErrorBudgetBurnSlow
         exp_alerts: []
+
+  - name: no visitor while Traefik is measured gives 0 requests and 0 errors
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x30
+    metricsql_expr_test:
+      - expr: service:http_requests:rate5m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_requests:rate5m{service="website",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="website",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="website",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable",source="visitors"}'
+            value: 0
+      - expr: service:http_errors:increase15m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_errors:increase15m{service="website",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="stable",source="visitors"}'
+            value: 0
+      - expr: '{__name__=~"service:http_(error_ratio|server).+"}'
+        eval_time: 28m
+        exp_samples: []
+
+  - name: one Traefik target of two is down, so nobody knows the errors
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics",instance="a"}
+        values: 1x30
+      - series: up{namespace="observability",job="traefik-metrics",instance="b"}
+        values: 0x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+60x30
+    metricsql_expr_test:
+      - expr: '{__name__=~"service:http_(requests|errors).+"}'
+        eval_time: 28m
+        exp_samples: []
+
+  - name: a route named like the load but on the public entry point is not the load
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-web-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+600x30
+    metricsql_expr_test:
+      - expr: service:http_requests:rate5m{source="synthetic"} > 0
+        eval_time: 28m
+        exp_samples: []
