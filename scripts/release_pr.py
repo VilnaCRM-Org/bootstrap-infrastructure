@@ -114,10 +114,8 @@ class Planner:
         record = self._candidate(service, commits, tokens)
         if record is None:
             return Plan(service, "none", "no newer published commit", sha)
-        if sha is not None and not _descends(self.github, repo, sha, record.source_sha):
-            raise RefusedError(
-                f"{record.source_sha} does not descend from the released {sha}"
-            )
+        if sha is not None and not self._new_code(repo, sha, record.source_sha):
+            return Plan(service, "none", "only the release file changed", sha)
         Origin(self.github, repo).check(record.source_sha)
         self.verifier.verify(
             service,
@@ -128,6 +126,17 @@ class Planner:
         )
         forced = source_sha is not None
         return Plan(service, "open", "verified", sha, asdict(record), forced)
+
+    def _new_code(self, repo: str, base: str, head: str) -> bool:
+        """Return whether more than the release file changed; refuse a downgrade.
+
+        The merge of a release is a commit of ``main`` too, and it is published like any
+        other. Without this check each release would cause the next one.
+        """
+        if not _descends(self.github, repo, base, head):
+            raise RefusedError(f"{head} does not descend from the released {base}")
+        compared = self.github.call("GET", f"repos/{repo}/compare/{base}...{head}")
+        return [item["filename"] for item in compared["files"]] != [RELEASE_PATH]
 
     def _require_on_main(self, repo: str, source_sha: str) -> None:
         if not SHA_RE.fullmatch(source_sha):

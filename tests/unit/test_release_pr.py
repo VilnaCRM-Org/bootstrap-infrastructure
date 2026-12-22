@@ -57,6 +57,7 @@ class FakeGitHub:
         self.writes: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.extra_file: str | None = None
+        self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
@@ -113,12 +114,13 @@ class FakeGitHub:
             return [{"filename": name} for name in names]
         return self.pulls[number - 1]
 
-    def _compare(self, base: str, head: str) -> dict[str, str]:
+    def _compare(self, base: str, head: str) -> dict[str, Any]:
         if base not in self.history or head not in self.history:
             raise web.HttpError(404, "compare")
         order = self.history.index(head) - self.history.index(base)
         names = {0: "identical", 1: "ahead", -1: "behind"}
-        return {"status": names[(order > 0) - (order < 0)]}
+        files = [{"filename": name} for name in self.changed]
+        return {"status": names[(order > 0) - (order < 0)], "files": files}
 
     def _post(self, path: str, payload: Any) -> Any:
         if path == "git/refs":
@@ -268,6 +270,14 @@ def test_an_unreadable_package_is_named_and_not_released(name: str) -> None:
     registry.private = {f"vilnacrm-org/{name}"}
     plan = planner(released(), registry).plan("website")
     assert plan.action == "none" and "not public" in plan.reason
+
+
+def test_the_merge_of_a_release_does_not_cause_the_next_one() -> None:
+    github = released()
+    github.changed = [rr.RELEASE_PATH]
+    plan = planner(github, FakeRegistry(C2)).plan("website")
+    assert (plan.action, plan.reason) == ("none", "only the release file changed")
+    assert plan.current == C1
 
 
 def test_an_artifact_that_is_not_proven_is_refused() -> None:
