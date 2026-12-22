@@ -2122,7 +2122,7 @@ def api_server_addons() -> list[str]:
 
 def test_api_server_egress_names_the_committed_servers() -> None:
     addons = api_server_addons()
-    assert "argo-rollouts" in addons
+    assert {"argo-rollouts", "cert-manager"} <= set(addons)
     for env, stack in ENV_STACKS.items():
         for name in addons:
             values = load(ROOT, f"platform/addons/{name}/values-{env}.yaml")

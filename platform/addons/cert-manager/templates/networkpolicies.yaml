@@ -1,0 +1,65 @@
+{{- if .Values.enabled }}
+# Every pod of the namespace reaches only DNS and the API server.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+---
+# The API server calls the webhook from any server node, with the address of that
+# node's overlay interface, so the rule names no source. The webhook serves TLS and
+# only validates requests.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-webhook
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: webhook
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 10250
+{{- if or .Values.issuers.cloudflareDns01.enabled .Values.issuers.http01.enabled }}
+---
+# ACME, the Cloudflare API and DNS over HTTPS; HTTP-01 self-checks also use port 80.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cert-manager-acme
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: controller
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+        {{- if .Values.issuers.http01.enabled }}
+        - protocol: TCP
+          port: 80
+        {{- end }}
+{{- end }}
+{{- end }}

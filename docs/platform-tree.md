@@ -20,7 +20,8 @@ platform/
 │       ├── values.yaml              # Argo CD core mode, digest-pinned images
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
-│   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
+│   ├── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
+│   └── cert-manager/                # cert-manager and its issuers
 ├── projects/
 │   ├── kustomization.yaml
 │   ├── platform-root.yaml           # project of the root Application
@@ -57,7 +58,8 @@ its own entry in a reviewed pull request. Wildcards are never allowed.
 `Namespace` is allowed only in `platform-tenancy` and, with exact names, in
 `addon-namespaces` (see [Namespaces of the add-ons](#namespaces-of-the-add-ons)).
 `argocd` may write `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`
-and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` may write the first three.
+and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` may write the first three;
+`cert-manager` these three, the two webhook configurations and `ClusterIssuer`.
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -431,6 +433,52 @@ cosign verify quay.io/argoproj/argo-rollouts@<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-identity-regexp '^https://github.com/argoproj/argo-rollouts/.github/workflows/.*@refs/tags/<tag>$'
 ```
+
+## cert-manager
+
+`platform/addons/cert-manager` runs cert-manager and holds its issuers. It is on in
+`local` and `test` and off in `prod`. Every issuer is off by default; `local` turns
+on the private CA, which proves the CRDs and the webhook in the e2e.
+
+| Value | ClusterIssuers | Credential |
+| --- | --- | --- |
+| `issuers.cloudflareDns01` | `letsencrypt-staging`, `letsencrypt-prod` | the Cloudflare solver token, one Secret for both |
+| `issuers.http01` (client switch) | `letsencrypt-http01-staging`, `letsencrypt-http01-prod` | none |
+| `issuers.privateCa` (client switch) | `private-ca` | none; cert-manager creates the CA |
+
+`privateKeySecretRef` in the ACME issuers is not a credential to provide:
+cert-manager writes the key of its own ACME account there.
+
+- **Do not turn `enabled` back off where Certificates exist.** The upstream chart
+  marks its CRDs only for Helm (`helm.sh/resource-policy: keep`), which Argo CD
+  ignores when it prunes, so the CRDs and every Certificate would be deleted. Set
+  the replica counts to 0 instead.
+- The controller reads and writes Secrets in every namespace, because it stores the
+  issued certificates there. The chart has no switch for that.
+- The NetworkPolicies allow DNS and the API server for every pod, connections to the
+  webhook port, and public HTTPS for the controller only while an ACME issuer is on.
+  DNS-01 self-checks use DNS over HTTPS.
+- To bump it, replace `charts/*.tgz` (its sha256 is also the chart layer digest of
+  `quay.io/jetstack/charts/cert-manager:<version>`), then set the `Chart.yaml`
+  versions and annotation, the four images in `values.yaml` and the pins. Verify the
+  images with `cosign verify --key` and the public key of cert-manager.io
+  (`--signature-digest-algorithm sha512`). `platform_tree.py vendor` does not
+  support this chart, because it writes tag and digest as one value.
+
+### Turn on the Cloudflare issuers (owner)
+
+1. In the Cloudflare dashboard, create an API token with the permissions
+   Zone / DNS / Edit and Zone / Zone / Read, and with Zone Resources set to the one
+   zone that needs origin certificates. Give it no account permission. Use one token
+   per cluster.
+2. Store it as Secret `cloudflare-dns01-token`, key `api-token`, in namespace
+   `cert-manager`, as a SealedSecret made with the certificate of that cluster. This
+   needs the Sealed Secrets add-on. Do not commit or paste the token itself.
+3. In a pull request, set `issuers.cloudflareDns01.enabled: true` and `zones` in
+   `values-test.yaml`. Request a certificate from `letsencrypt-staging` first (S3.2).
+
+`platform_versions.py ci` must have a schema for `ClusterIssuer` before an issuer is
+turned on in `test` or `prod`; today kubeconform refuses the kind (PV021).
 
 ## Bumping Argo CD
 

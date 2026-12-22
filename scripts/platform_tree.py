@@ -94,6 +94,16 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     "argo-rollouts": frozenset(
         {CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}
     ),
+    "cert-manager": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+            ("cert-manager.io", "ClusterIssuer"),
+        }
+    ),
 }
 # Extra destination namespaces per add-on dir (reviewed policy); none for now.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}

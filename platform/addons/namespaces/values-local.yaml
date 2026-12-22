@@ -1,3 +1,5 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  cert-manager:
+    enabled: true

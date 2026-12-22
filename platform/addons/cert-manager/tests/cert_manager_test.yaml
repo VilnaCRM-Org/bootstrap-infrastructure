@@ -1,0 +1,68 @@
+suite: cert-manager
+templates:
+  - templates/networkpolicies.yaml
+  - charts/cert-manager/templates/deployment.yaml
+  - charts/cert-manager/templates/webhook-deployment.yaml
+tests:
+  - it: is off with the base values (the dependency condition drops the subchart)
+    values: [../values.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: every pod reaches only DNS and the test API server
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
+                ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+              - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+                ports: [{protocol: TCP, port: 6443}]
+        documentIndex: 0
+      - equal:
+          path: spec.ingress
+          value: [{ports: [{protocol: TCP, port: 10250}]}]
+        documentIndex: 1
+  - it: only the controller reaches the public HTTPS services of an ACME issuer
+    values: [../values.yaml, ../values-test.yaml]
+    set: {issuers.cloudflareDns01: {enabled: true, zones: [example.com]}}
+    template: templates/networkpolicies.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: 'spec.podSelector.matchLabels["app.kubernetes.io/component"]', value: controller}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: TCP, port: 443}]}
+      - lengthEqual: {path: 'spec.egress[0].to[0].ipBlock.except', count: 5}
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicies.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: prod runs two controllers on different nodes
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --leader-election-namespace=cert-manager}
+  - it: prod runs two webhooks
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/webhook-deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
