@@ -1,0 +1,49 @@
+{{- if .Values.enabled }}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlert
+metadata:
+  name: metrics
+spec:
+  image:
+    {{- toYaml .Values.alert.image | nindent 4 }}
+  serviceAccountName: vmalert
+  disableAutomountServiceAccountToken: true
+  evaluationInterval: {{ .Values.alert.evaluationInterval }}
+  selectAllByDefault: true
+  # Every series and alert carries the namespace of its rule. A service can add its
+  # own rules, but only those of this add-on produce namespace="observability".
+  enforcedNamespaceLabel: namespace
+  datasource:
+    url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428
+  remoteRead:
+    url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428
+  remoteWrite:
+    url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428
+  notifier:
+    url: http://vmalertmanager-metrics.{{ .Release.Namespace }}.svc:9093
+  resources:
+    {{- toYaml .Values.alert.resources | nindent 4 }}
+  configReloaderResources:
+    {{- toYaml .Values.reloader.resources | nindent 4 }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: metrics
+spec:
+  image:
+    {{- toYaml .Values.alertmanager.image | nindent 4 }}
+  replicaCount: 1
+  serviceAccountName: vmalertmanager
+  # The receiver has no target: nobody is notified (alertmanager.receiver: none).
+  configRawYaml: |
+    route:
+      receiver: none
+      group_by: [alertname, service]
+    receivers:
+      - name: none
+  resources:
+    {{- toYaml .Values.alertmanager.resources | nindent 4 }}
+  configReloaderResources:
+    {{- toYaml .Values.reloader.resources | nindent 4 }}
+{{- end }}

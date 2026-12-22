@@ -1,0 +1,228 @@
+{{- if .Values.enabled }}
+{{- $ns := .Release.Namespace }}
+# No cluster-wide right for any of these accounts: only Roles in this namespace
+# and in the namespaces of `watch` and `targets`. platform/rbac/observability.yaml pins them (PT015).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmsingle
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmagent
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmalert
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmalertmanager
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: victoria-metrics-operator
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, get, update]
+  # The workloads that the operator creates. Secrets hold the generated
+  # configuration; a volume claim is never deleted.
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services]
+    verbs: [create, delete, patch, update]
+  - apiGroups: [""]
+    resources: [configmaps, secrets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [create, patch, update]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [create, delete, patch, update]
+  - apiGroups: [operator.victoriametrics.com]
+    resources:
+      - vmagents
+      - vmagents/finalizers
+      - vmagents/status
+      - vmalertmanagers
+      - vmalertmanagers/finalizers
+      - vmalertmanagers/status
+      - vmalerts
+      - vmalerts/finalizers
+      - vmalerts/status
+      - vmsingles
+      - vmsingles/finalizers
+      - vmsingles/status
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: victoria-metrics-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: victoria-metrics-operator
+subjects:
+  - kind: ServiceAccount
+    name: victoria-metrics-operator
+    namespace: {{ $ns }}
+---
+# The sidecars of vmagent and Alertmanager read the generated configuration.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vmagent-config
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [vmagent-metrics]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vmagent-config
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vmagent-config
+subjects:
+  - kind: ServiceAccount
+    name: vmagent
+    namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vmalertmanager-config
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [vmalertmanager-metrics-config]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vmalertmanager-config
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vmalertmanager-config
+subjects:
+  - kind: ServiceAccount
+    name: vmalertmanager
+    namespace: {{ $ns }}
+{{- range $name := fromJsonArray (include "observability.watched" .) }}
+---
+# The operator caches these kinds in every watched namespace, so it must be able
+# to list them there. Secrets and ConfigMaps are not among them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: observability-operator
+  namespace: {{ $name }}
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, pods, serviceaccounts, services]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [daemonsets, deployments, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings, roles]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules, servicemonitors]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheusrules/finalizers, servicemonitors/finalizers]
+    verbs: [update]
+  - apiGroups: [operator.victoriametrics.com]
+    resources:
+      - vmagents
+      - vmalertmanagerconfigs
+      - vmalertmanagers
+      - vmalerts
+      - vmnodescrapes
+      - vmpodscrapes
+      - vmprobes
+      - vmrules
+      - vmscrapeconfigs
+      - vmservicescrapes
+      - vmsingles
+      - vmstaticscrapes
+    verbs: [get, list, watch]
+  # The converted PrometheusRules and ServiceMonitors.
+  - apiGroups: [operator.victoriametrics.com]
+    resources:
+      - vmrules
+      - vmrules/finalizers
+      - vmrules/status
+      - vmservicescrapes
+      - vmservicescrapes/finalizers
+      - vmservicescrapes/status
+    verbs: [create, delete, patch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: observability-operator
+  namespace: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: observability-operator
+subjects:
+  - kind: ServiceAccount
+    name: victoria-metrics-operator
+    namespace: {{ $ns }}
+{{- end }}
+{{- range $name := fromJsonArray (include "observability.scraped" .) }}
+---
+# Target discovery of vmagent.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: observability-scrape
+  namespace: {{ $name }}
+rules:
+  - apiGroups: [""]
+    resources: [endpoints, pods, services]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: observability-scrape
+  namespace: {{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: observability-scrape
+subjects:
+  - kind: ServiceAccount
+    name: vmagent
+    namespace: {{ $ns }}
+{{- end }}
+{{- end }}

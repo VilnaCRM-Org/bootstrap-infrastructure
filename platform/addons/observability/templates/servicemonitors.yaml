@@ -1,0 +1,54 @@
+{{- if .Values.enabled }}
+# The operator scrapes its own custom resources; this one covers the operator. It
+# also keeps the order: without the CRD of the add-on monitoring-crds the sync
+# fails and is retried, so the operator never starts before the CRD exists (it
+# looks for the CRD only at its start).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoria-metrics-operator
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-operator
+  endpoints:
+    - port: http
+{{- if .Values.services }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kube-state-metrics
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  endpoints:
+    - port: http
+{{- end }}
+{{- range .Values.targets }}
+{{- if eq .namespace "edge" }}
+---
+# Requests by route and by backend Service, the only request metrics of a static
+# site. Traefik series that no rule uses are dropped. The object stays here because
+# an add-on may write only RBAC into another namespace (PT015).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: traefik
+spec:
+  namespaceSelector:
+    matchNames: [edge]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+      app.kubernetes.io/component: metrics
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: traefik_(router|service)_(requests_total|request_duration_seconds_.+)|traefik_config_.+|process_.+
+{{- end }}
+{{- end }}
+{{- end }}

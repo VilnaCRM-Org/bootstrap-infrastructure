@@ -1,0 +1,12 @@
+apiVersion: v2
+name: observability
+description: VictoriaMetrics single node and vmagent, run by the VictoriaMetrics operator (S9.1, issue 468). Umbrella over the vendored upstream operator chart pinned in platform/versions.yaml.
+type: application
+version: 0.69.0
+annotations:
+  vilnacrm.io/upstream-sha256: d411a8557b0319c1392cf08cd74b45fe9bd539854e4c57674f1ed2d640cb2adb
+dependencies:
+  - name: victoria-metrics-operator
+    version: 0.69.0
+    repository: https://victoriametrics.github.io/helm-charts
+    condition: enabled

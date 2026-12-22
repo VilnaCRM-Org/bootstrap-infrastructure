@@ -1,0 +1,12 @@
+apiVersion: v2
+name: monitoring-crds
+description: The CRDs ServiceMonitor and PrometheusRule, and no other CRD of the Prometheus operator (S9.1, issue 468). Umbrella over the vendored upstream chart pinned in platform/versions.yaml.
+type: application
+version: 33.0.2
+annotations:
+  vilnacrm.io/upstream-sha256: deb80119aa72342845776db1ed004714ce87cbc807d9eecaa72f4837ee5f79f5
+dependencies:
+  - name: prometheus-operator-crds
+    version: 33.0.2
+    repository: https://prometheus-community.github.io/helm-charts
+    condition: enabled

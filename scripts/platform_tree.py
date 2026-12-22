@@ -108,6 +108,8 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
+    "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
         {
             ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy"),
@@ -119,14 +121,34 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
 ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
+# `observability` writes Roles in the namespaces that it scrapes.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
+    "observability": ("edge", "website", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts", "edge")
+RBAC_PINNED = ("argo-rollouts", "edge", "observability")
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
+# FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
+MONITORING_CRDS_ADDON = "monitoring-crds"
+MONITORING_GROUP = "monitoring.coreos.com"
+MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
+OBSERVABILITY_ADDON = "observability"
+# Is 1 when a target of a ServiceMonitor is up and vmalert has written an alert. It is
+# asked from inside the pod of the store, because the NetworkPolicy admits only
+# vmagent, vmalert and the analysis of Argo Rollouts.
+SCRAPE_EXPRESSION = (
+    'count(up{job="victoria-metrics-operator"} == 1)'
+    ' and count(up{job="kube-state-metrics"} == 1)'
+    ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
+)
+SCRAPE_QUERY = (
+    *("--namespace", OBSERVABILITY_ADDON, "exec", "deploy/vmsingle-metrics", "--"),
+    *("wget", "-qO-"),
+    f"http://127.0.0.1:8428/api/v1/query?query={urllib.parse.quote(SCRAPE_EXPRESSION)}",
+)
 # The add-on that creates the namespaces of other add-ons. Its project may hold
 # the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
 # and it refuses CreateNamespace=true in a project without the kind.
@@ -1365,6 +1387,20 @@ def rendered_priority_problems(
     return problems
 
 
+def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
+    """Why the Prometheus operator CRDs of one render are not the reviewed set."""
+    got = sorted(
+        str(_dig(doc, "spec", "names", "plural"))
+        for doc in _objects(_yaml().safe_load_all(rendered))
+        if doc.get("kind") == "CustomResourceDefinition"
+        and _dig(doc, "spec", "group") == MONITORING_GROUP
+    )
+    want = list(MONITORING_PLURALS) if addon == MONITORING_CRDS_ADDON else []
+    if got == want:
+        return None
+    return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
+
+
 def _check_root(ck: Checker) -> None:
     for env in ENVIRONMENTS:
         _check_root_application(ck, env)
@@ -1720,6 +1756,19 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
         stdio = Stdio(env=env_vars)
         result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, stdio=stdio)
     return result.stdout
+
+
+def render_enabled_addon(
+    root: Path, name: str, env: str, helm: str, runner: Runner
+) -> str:
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    chart = root / ADDONS_DIR / name
+    argv = [helm, "template", name, str(chart), "--namespace", name]
+    argv += ["--include-crds"]
+    for file in ("values.yaml", f"values-{env}.yaml"):
+        argv += ["--values", str(chart / file)]
+    argv += ["--set", "enabled=true"]
+    return _helm_template(argv, runner)
 
 
 def _cluster_info(kube: Kube) -> ClusterInfo:
@@ -2383,6 +2432,39 @@ def _wait_rejected(
         deps.sleep(POLL_SECONDS)
 
 
+def _scrape_ok(text: str) -> bool:
+    """Whether a query answer holds at least one series and every value is 1."""
+    try:
+        series = _dig(json.loads(text), "data", "result")
+    except ValueError:
+        return False
+    return bool(series) and all(_dig(item, "value")[1] == "1" for item in series)
+
+
+def _wait_scrape(kube: Kube, deps: Deps, addons: Sequence[str], timeout: float) -> None:
+    """Require that metrics are scraped and rules evaluated (S9.1, S9.2).
+
+    Only for a tree that has the add-on ``observability``.
+    """
+    if OBSERVABILITY_ADDON not in addons:
+        return
+    deadline = deps.monotonic() + timeout
+    text = ""
+    while True:
+        try:
+            text = kube.run(*SCRAPE_QUERY)
+        except ToolError as exc:
+            text = str(exc)
+        if _scrape_ok(text):
+            print(
+                "e2e: ServiceMonitor targets are up and vmalert evaluates", flush=True
+            )
+            return
+        if deps.monotonic() >= deadline:
+            raise E2EError(f"no scraped target or no evaluated rule: {text[-300:]}")
+        deps.sleep(POLL_SECONDS)
+
+
 def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
     """Apply the escape fixtures and require each to be rejected."""
     for file, _name, _project, _needle in NEGATIVE_CASES:
@@ -2505,6 +2587,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
+    _wait_scrape(kube, deps, addons, cfg.timeout)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
     _admission_e2e(cfg, deps, state)
@@ -2676,6 +2759,21 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
+def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+    findings = []
+    for name in _addon_dirs(root):
+        for env in ("test", "prod"):
+            rendered = render_enabled_addon(root, name, env, helm, runner)
+            message = monitoring_crd_problem(name, rendered)
+            if message:
+                where = f"render[{env}]"
+                findings.append(
+                    Finding("PT016", f"{ADDONS_DIR}/{name}", where, message)
+                )
+    return findings
+
+
 def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], Any]:
     """Return the RBAC fields of each object by kind, namespace and name.
 
@@ -2698,12 +2796,8 @@ def _rendered_objects(
     root: Path, name: str, env: str, helm: str, runner: Runner
 ) -> list[dict[Any, Any]]:
     """Return the objects of one add-on, rendered with ``enabled=true``."""
-    chart = root / ADDONS_DIR / name
-    argv = [helm, "template", name, str(chart), "--namespace", name]
-    for item in ("values.yaml", f"values-{env}.yaml"):
-        argv += ["--values", str(chart / item)]
-    argv += ["--set", "enabled=true"]
-    return list(_objects(_yaml().safe_load_all(_helm_template(argv, runner))))
+    rendered = render_enabled_addon(root, name, env, helm, runner)
+    return list(_objects(_yaml().safe_load_all(rendered)))
 
 
 def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
@@ -2759,6 +2853,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
         findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
+        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

@@ -1,0 +1,235 @@
+suite: observability
+templates:
+  - templates/alerting.yaml
+  - templates/kube-state-metrics.yaml
+  - templates/metrics.yaml
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/rules.yaml
+  - templates/servicemonitors.yaml
+  - charts/victoria-metrics-operator/templates/server.yaml
+release:
+  name: observability
+  namespace: observability
+tests:
+  - it: is off with the base values and in prod and test
+    values: [../values.yaml]
+    template: templates/metrics.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test
+    values: [../values.yaml, ../values-test.yaml]
+    templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: test keeps metrics for 3 days (FR-50)
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 0
+    asserts:
+      - isKind: {of: VMSingle}
+      - equal: {path: spec.retentionPeriod, value: 3d}
+  - it: prod keeps metrics for 7 days on a 10 GB volume (FR-50)
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.retentionPeriod, value: 7d}
+      - equal: {path: spec.storage.resources.requests.storage, value: 10Gi}
+      - equal: {path: spec.port, value: "8428"}
+      - equal: {path: spec.disableAutomountServiceAccountToken, value: true}
+  - it: a retention without a day unit does not render
+    values: [../values.yaml, ../values-local.yaml]
+    set: {metrics.retention: "7"}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: metrics.retention must be a number of days such as 7d}
+  - it: a ServiceMonitor cannot claim another namespace
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAgent}
+      - equal: {path: spec.selectAllByDefault, value: true}
+      - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
+      - equal: {path: spec.overrideHonorLabels, value: true}
+      - equal: {path: spec.arbitraryFSAccessThroughSMs.deny, value: true}
+  - it: the operator watches exactly the namespaces of watch
+    values: [../values.yaml, ../values-local.yaml]
+    set: {watch: [website]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: victoria-metrics-operator.watchNamespaces must be exactly ["observability","website"]
+  - it: a namespace has its targets once
+    values: [../values.yaml, ../values-local.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}, {namespace: edge, ports: [80]}]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: watch and targets must name each namespace once, and not the namespace of this add-on
+  - it: the edge as a target brings the ServiceMonitor of Traefik, kept in this namespace
+    values: [../values.yaml, ../values-local.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
+    template: templates/servicemonitors.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - notExists: {path: metadata.namespace}
+        documentIndex: 2
+      - equal: {path: spec.namespaceSelector.matchNames, value: [edge]}
+        documentIndex: 2
+      - equal: {path: 'spec.endpoints[0].port', value: metrics}
+        documentIndex: 2
+  - it: no account gets a cluster-wide role
+    values: [../values.yaml, ../values-local.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
+    template: templates/rbac.yaml
+    asserts:
+      - matchRegex: {path: kind, pattern: ^(ServiceAccount|Role|RoleBinding)$}
+  - it: a scrape target gives vmagent discovery there and the operator nothing
+    values: [../values.yaml, ../values-local.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
+    template: templates/rbac.yaml
+    documentSelector: {path: metadata.namespace, value: edge, matchMany: true}
+    asserts:
+      - equal: {path: metadata.name, value: observability-scrape}
+  - it: outside its own namespace the operator reads no Secret and no ConfigMap
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 10
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.name, value: observability-operator}
+      - notContains: {path: 'rules[0].resources', content: secrets}
+      - notContains: {path: 'rules[0].resources', content: configmaps}
+      - lengthEqual: {path: rules, count: 11}
+  - it: vmagent reads one Secret, its own configuration
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 6
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.name, value: vmagent-config}
+      - equal: {path: 'rules[0].resourceNames', value: [vmagent-metrics]}
+  - it: the store admits vmagent and the analysis of Argo Rollouts, on one port
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: metrics}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: vmagent
+                      app.kubernetes.io/instance: metrics
+                      managed-by: vm-operator
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: vmalert
+                      app.kubernetes.io/instance: metrics
+                      managed-by: vm-operator
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: argo-rollouts}
+              ports: [{protocol: TCP, port: 8428}]
+      - notExists: {path: spec.egress}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+  - it: every other pod of the namespace is isolated
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: default-deny}
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml]
+    set: {enabled: true, alertmanager.receiver: none}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: the operator converts both kinds and opens no webhook
+    values: [../values.yaml, ../values-local.yaml]
+    template: charts/victoria-metrics-operator/templates/server.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WATCH_NAMESPACE, value: observability}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VM_ENABLESTRICTSECURITY, value: "true"}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --webhook.enable=true}
+      - notMatchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: '[=,](PrometheusRule|ServiceMonitor|VMAgent|VMAlert|VMAlertmanager|VMRule|VMServiceScrape|VMSingle)(,|$)'}
+      - matchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: ^--controller.disableReconcileFor=}
+  - it: an environment must say that nobody is notified
+    values: [../values.yaml, ../values-local.yaml]
+    set: {alertmanager.receiver: ""}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: alertmanager.receiver must be set to none, the only receiver so far
+  - it: the Alertmanager configuration has no target and no secret
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/alerting.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAlertmanager}
+      - equal:
+          path: spec.configRawYaml
+          value: "route:\n  receiver: none\n  group_by: [alertname, service]\nreceivers:\n  - name: none\n"
+      - notExists: {path: spec.secrets}
+  - it: the rules of a service cannot take the namespace label of the platform rules
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/alerting.yaml
+    documentIndex: 0
+    asserts:
+      - isKind: {of: VMAlert}
+      - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
+      - equal: {path: spec.disableAutomountServiceAccountToken, value: true}
+  - it: kube-state-metrics reads the pods of the service namespace and nothing else
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/kube-state-metrics.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: website}
+        documentIndex: 1
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --resources=pods
+            - --namespaces=website
+            - --metric-allowlist=kube_pod_container_status_restarts_total
+        documentIndex: 4
+  - it: without a service there is no exporter and no rule
+    values: [../values.yaml, ../values-local.yaml]
+    set: {services: []}
+    templates: [templates/kube-state-metrics.yaml, templates/rules.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a service is named once
+    values: [../values.yaml, ../values-local.yaml]
+    set: {services: [{name: website, namespace: website}, {name: website, namespace: website-test}]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: services must name each service once}
+  - it: a service has four rules per source and revision, its restarts and two alerts
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rules.yaml
+    asserts:
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 27}
+      - equal: {path: 'spec.groups[0].name', value: website}
