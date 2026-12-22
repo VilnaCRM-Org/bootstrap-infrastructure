@@ -4,6 +4,7 @@ resources:
   - platform-root.yaml
   - addon-argocd.yaml
   - addon-cloudflared.yaml
+  - addon-holding-page.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml

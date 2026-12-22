@@ -146,3 +146,18 @@ addons:
         # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
         tag: 2026.12.0
         digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  holding-page:
+    chart:
+      name: holding-page
+      source: local
+      path: platform/addons/holding-page
+      upstream: false
+      version: 0.1.0
+      digest: sha256:b6a87a7b8b7e0a2d523ee96d2ea28b94d57fb6c74641cb0f4672adfa7e4736ee
+    released: 2026-11-15
+    adopted: 2026-12-22
+    images:
+      - name: ghcr.io/static-web-server/static-web-server
+        # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=holding-page
+        tag: 2.44.3
+        digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717

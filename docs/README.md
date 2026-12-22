@@ -283,6 +283,9 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
+- [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
+  its enabling condition and the hand-over to the website route;
+  [time to first serve](time-to-first-serve.md) is the measurement record.
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
