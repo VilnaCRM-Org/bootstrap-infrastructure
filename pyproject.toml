@@ -117,6 +117,7 @@ known_first_party = [
     "platform_library_chart",
     "platform_library_chart_crd",
     "platform_observability",
+    "platform_services",
     "platform_tenancy",
     "platform_tree",
     "platform_versions",

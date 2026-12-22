@@ -2226,6 +2226,7 @@ As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider ge
 - **Given** a repository with a release file and an AppProject, **When** the set syncs, **Then** Application `<service>-<env>` exists with the chart version and digest
 - **Given** a repository without an AppProject, **When** the set syncs, **Then** it is rejected
 - Amended by S4.4 (#422), 2026-12-20: **Given** a service in the tenant catalog `platform/tenancy/tenants/`, **When** the set syncs, **Then** Application `<service>-prod` uses AppProject `<service>` and Application `<service>-test` uses AppProject `<service>-test`. **Given** a service with `kafka: true`, **When** the set syncs, **Then** a second Application per env holds only the Kafka provisioning objects (Job `provision-<service>`, its ConfigMap, SealedSecret `kafka-user-<service>`) in AppProject `<service>-kafka` or `<service>-test-kafka`, because Argo CD kind lists apply to a whole project, not per destination. The allow-list is the set of tenant project files, derived from the catalog.
+- Amended by S8.1 (#457), accepted by the owner on 2026-12-22: the first generator of the matrix is a git files generator over the tenant catalog, not the SCM Provider, so no App key enters a cluster. Each cluster creates only the Applications of its own environment (test and prod are separate clusters). A service is deployed only where its catalog file sets `deploy.<env>: true`, which CI refuses (TN016) until the Deny-mode policies of S6.5 render in that environment. The second Application of a `kafka: true` tenant follows with S5.3; until then such a tenant cannot be deployed.
 
 **Verification:** kind test with fixture repositories
 
@@ -2243,6 +2244,7 @@ As a platform maintainer, I want the `vilna.io/source-sha` and `vilna.io/artifac
 
 - **Given** an Application, **When** read, **Then** `vilna.io/source-sha` and `vilna.io/artifact-digest` equal the `source-sha` and the image digest in the deployed `release.yaml`, also when `main` holds a newer code commit whose release PR is not merged
 - **Given** a chart whose digest differs from `release.yaml`, **When** the PreSync check runs, **Then** the sync fails
+- Amended by S8.2 (#458), 2026-12-22: Argo CD v3.6.3 pins an OCI chart by digest, so there is no PreSync check. The e2e proves that a digest deploys exactly its chart after the version tag has moved, and that an unknown digest deploys nothing. The SCM filter does not exist any more (see S8.1); TN011 and TN015 keep the catalog, the AppProjects and the ApplicationSet equal.
 
 **Verification:** kind test; CI equality check
 

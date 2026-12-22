@@ -30,7 +30,9 @@ platform/
 │   └── addon-argocd.yaml            # one project per add-on: addon-<dir>
 ├── applicationsets/
 │   ├── kustomization.yaml
-│   └── addons.yaml                  # one Application per platform/addons/<dir>
+│   ├── addons.yaml                  # one Application per platform/addons/<dir>
+│   ├── services.yaml                # one Application <service>-<env> per deployed tenant
+│   └── tenancy.yaml                 # one Application per platform/tenancy/tenants/<name>.yaml
 └── root/
     ├── local.yaml, test.yaml, prod.yaml       # root Applications
     └── local/, test/, prod/kustomization.yaml # overlays: projects + applicationsets + env
@@ -99,7 +101,8 @@ at sync.
    `addons` ApplicationSet. The ApplicationSet creates Application `argocd`,
    which takes over the Argo CD release with `ServerSideApply=true`. The
    hand-over is a no-op diff only when the checkout `bootstrap` ran from is the
-   revision Argo CD tracks (`targetRevision: main`). From an older checkout,
+   revision Argo CD tracks (`targetRevision: refs/heads/main`; the full name,
+   because a tag may be called `main` too). From an older checkout,
    Argo CD applies `main` right after the hand-over: the checkout pins the
    first install, not later reconciliation.
 
@@ -157,13 +160,13 @@ python3 -I scripts/platform_tree.py bootstrap \
 ```bash
 uv run python scripts/platform_tree.py check
 make test-platform-tree        # check + unit tests at 100% coverage, in Docker
-make test-platform-tenancy     # TN001-TN014 on the real helm render, in Docker
+make test-platform-tenancy     # TN001-TN016 on the real helm render, in Docker
 ```
 
 `scripts/platform_tenancy.py check --helm PATH [--root DIR] [--catalog-extra DIR]`
 renders every tenant of `platform/tenancy/tenants/` (and of each extra fixture
-catalog) with the pinned helm and applies rules TN001-TN014 to the catalog, the
-render, the tenant AppProjects and the `tenancy` ApplicationSet.
+catalog) with the pinned helm and applies rules TN001-TN016 to the catalog, the
+render, the tenant AppProjects and the ApplicationSets `tenancy` and `services`.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one
 catalog file plus one command. The `static` job (`Platform tree checks`) of `PR Checks` runs both
@@ -176,17 +179,16 @@ targets.
 | PT003 | The umbrella dependency name or version differs from the pin, or its repository is not https. |
 | PT004 | The vendored `.tgz` is missing, extra, empty, or its sha256 differs from `vilnacrm.io/upstream-sha256`. |
 | PT005 | `values.yaml` or `values-{local,test,prod}.yaml` is missing. |
-| PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't set `values-<env>.yaml`. A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
-| PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. |
+| PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't patch exactly the ApplicationSets `addons` (to `values-<env>.yaml`) and `services` (to the switch, name and revision of its environment). A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
+| PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. ApplicationSet `services` reads the service repositories and is skipped too; TN015 pins the whole object. |
 | PT008 | A project is not named `platform-root`, `addon-<dir>`, `platform-tenancy` or a tenant project derived from the catalog (`<name>`, `<name>-test` and, for `kafka: true`, `<name>-kafka`, `<name>-test-kafka`), uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind outside `platform-tenancy` and `addon-namespaces` (the only projects that may hold it, the latter only by exact name, see PT014), has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. The root and add-on rules apply first, so a tenant file whose stem collides with an `addon-*` project name still gets the add-on rules. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
 | PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. Only the add-on `namespaces` may have no image. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
-| PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons` and `tenancy` (the shape of `tenancy` is checked by TN013 in `platform_tenancy.py`), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
+| PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons`, `services` and `tenancy` (`platform_tenancy.py` checks the shape of `tenancy` with TN013 and of `services` with TN015), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
-| PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `platform/addons/argo-rollouts/templates/rbac.yaml` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `platform/addons/argo-rollouts/templates/rbac.yaml` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins) also fails. |
 
 ## Local end-to-end run
 
@@ -293,6 +295,14 @@ noted.
    SealedSecret in `kafka-test`). A fixture SealedSecret CRD is installed only
    when the real one is absent. Objects named `fixture-escape-*` must exist
    nowhere afterwards.
+   Then the service discovery case (`scripts/platform_services.py`, S8.1): two
+   ApplicationSets with the committed generators and template read a fixture
+   catalog and fixture releases from the snapshot. Exactly `svc-a-test`, `svc-b-test`
+   and `svc-e-test` must appear, the first two with the digests of their release files
+   and `svc-e-test`, whose release file is hostile, with empty ones. `svc-b-prod`
+   must be rejected because its AppProject is missing, and the placeholder release
+   and the tenant without the switch must create nothing. No fixture chart exists,
+   so nothing is deployed and the pull of a chart by digest is not tested.
 4. Live admission in `website-test` (T13): a privileged pod is rejected by PSA,
    NodePort and LoadBalancer Services by the quota, a pod with PriorityClass
    `vilna-prod` and an unclassed pod by `deny-other-priority`, a `vilna-platform`
@@ -333,6 +343,11 @@ noted.
 After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of the
 [admission policies](admission-policies.md) with server-side dry runs, and then checks the
 Roles, RoleBindings and Services that the platform itself created.
+
+After that, `scripts/platform_digest_e2e.py` starts the pinned registry image
+in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest
+(S8.2). The phase removes the container at its end; the teardown also removes everything with
+the run label.
 
 ## Adding an add-on
 
