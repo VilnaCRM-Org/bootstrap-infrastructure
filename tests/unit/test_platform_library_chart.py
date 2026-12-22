@@ -1693,6 +1693,18 @@ def queries(tmp_path: Path, render: str | None) -> tuple[int, Path]:
     return plc.main(argv), tmp_path / "queries"
 
 
+def test_the_charts_container_mounts_the_query_tests() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    mounts = {item["target"]: item for item in compose["services"]["charts"]["volumes"]}
+    folder = str(Path(plc.QUERIES_TESTS).parent)
+    assert mounts[f"/workspace/{folder}"] == {
+        "type": "bind",
+        "source": f"./{folder}",
+        "target": f"/workspace/{folder}",
+        "read_only": True,
+    }
+
+
 def test_queries_become_recording_rules_next_to_their_tests(tmp_path: Path) -> None:
     code, out = queries(tmp_path, QUERY_TEMPLATE)
     assert code == 0

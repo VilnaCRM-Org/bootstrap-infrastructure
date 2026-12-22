@@ -1033,7 +1033,8 @@ library's `ci/` directory. Helm renders from that copy only.
 
 `make test-library-chart` runs in the `charts` Compose service. That service
 mounts only what the check reads, read-only: `pyproject.toml`, `uv.lock`,
-`scripts/`, `platform/`, `charts/` and `tests/charts/`, plus the output
+`scripts/`, `platform/`, `charts/`, `tests/charts/` and the canary query
+tests, plus the output
 directory `.artifacts/platform-library-chart`. `.env`, `~/.aws`, `.git` and
 every other checkout-local file stay out of the container, and it gets no cloud
 variables. Only that default output directory is mounted, so a run in this
