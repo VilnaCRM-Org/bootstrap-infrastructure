@@ -1815,6 +1815,12 @@ OUTAGES = {
     "reset": f'Post "{REKOR}": read tcp 10.0.0.1:1->10.0.0.2:443: read: '
     "connection reset by peer",
     "eof": f'Post "{REKOR}": EOF',
+    # The line cosign v3.1.6 prints (checked against the pinned binary with a stub Fulcio):
+    # it names no URL.
+    "fulcio-503": "signing bundle: error signing bundle: Fulcio returned 503: "
+    '{"code": 503, "message": "synthetic outage"}',
+    "fulcio-500": "signing bundle: error signing bundle: Fulcio returned 500: oops",
+    "fulcio-429": "signing bundle: error signing bundle: Fulcio returned 429: slow down",
 }
 PERMANENT = {
     "bad-request": "[POST /api/v1/log/entries][400] createLogEntryBadRequest {}",
@@ -1828,6 +1834,13 @@ PERMANENT = {
     "verification": "signing bundle: error signing bundle: failed to verify log "
     "inclusion: not enough verified log entries from transparency log: 0 < 1",
     "look-alike": 'Post "https://rekor.sigstore.dev.example.com/api": i/o timeout',
+    "fulcio-400": "signing bundle: error signing bundle: Fulcio returned 400: "
+    '{"code": 400, "message": "bad token"}',
+    "fulcio-401": "signing bundle: error signing bundle: Fulcio returned 401: no",
+    "fulcio-404": "signing bundle: error signing bundle: Fulcio returned 404: no",
+    "fulcio-four-digits": "signing bundle: error signing bundle: Fulcio returned 5030: x",
+    "fulcio-prefix": "signing bundle: error signing bundle: Fulcio returned 1503: x",
+    "fulcio-no-colon": "signing bundle: error signing bundle: Fulcio returned 503",
     "other-line": "wrong password\n"
     f'note: Post "{REKOR}": giving up after 2 attempt(s): status 502',
 }

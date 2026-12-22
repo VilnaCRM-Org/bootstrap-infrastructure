@@ -198,8 +198,11 @@ provenance comparison covers `buildDefinition`.
 Rekor and Fulcio are public services, and cosign itself gives up after two attempts.
 The signing steps repeat a `cosign sign` or `cosign attest` call up to four times
 (waiting 10, 40 and 90 seconds) when its error line shows that a `*.sigstore.dev`
-service did not answer: HTTP 429 or 5xx, a timeout, a broken connection, or a
-conflicting log entry that could not be read back. Every other failure stops at once,
+service did not answer: HTTP 429 or 5xx (for Fulcio the line `Fulcio returned
+503: ...`, which cosign v3.1.6 prints without a URL; checked against the pinned
+binary with a stub Fulcio that answered 503, 429 and 400), a timeout, a broken
+connection, or a conflicting log entry that could not be read back. Fulcio's 400, 401
+and 404 are permanent. The workflow uses no timestamp authority, so none is matched. Every other failure stops at once,
 among them a rejected request, a TLS or signature verification error, a wrong key and
 any registry error. After the fourth attempt the job fails.
 

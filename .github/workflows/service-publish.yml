@@ -667,7 +667,8 @@ jobs:
             fi
           }
           # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
-          # 429 or 5xx, a timeout or a broken connection. Every other failure stops at once. cosign
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
           # uploads to the registry only after the transparency log answered, and each attempt makes
           # a new signature over the same digest. A repetition can add a signature, never change what
           # is signed, and the verify step still requires both methods and exact statement counts.
@@ -676,12 +677,13 @@ jobs:
             local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
             local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
             local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
             for attempt in 1 2 3 4; do
               status=0
               cosign "$@" 2> "$log" || status=$?
               cat "$log" >&2
               [[ "$status" -ne 0 ]] || return 0
-              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer)" "$log" \
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
                 || return "$status"
               [[ "$attempt" -lt 4 ]] || break
               delay=$((attempt * attempt * 10))
@@ -887,7 +889,8 @@ jobs:
             fi
           }
           # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
-          # 429 or 5xx, a timeout or a broken connection. Every other failure stops at once. cosign
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
           # uploads to the registry only after the transparency log answered, and each attempt makes
           # a new signature over the same digest. A repetition can add a signature, never change what
           # is signed, and the verify step still requires both methods and exact statement counts.
@@ -896,12 +899,13 @@ jobs:
             local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
             local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
             local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
             for attempt in 1 2 3 4; do
               status=0
               cosign "$@" 2> "$log" || status=$?
               cat "$log" >&2
               [[ "$status" -ne 0 ]] || return 0
-              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer)" "$log" \
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
                 || return "$status"
               [[ "$attempt" -lt 4 ]] || break
               delay=$((attempt * attempt * 10))
