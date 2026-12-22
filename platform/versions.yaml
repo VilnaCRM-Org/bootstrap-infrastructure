@@ -131,21 +131,6 @@ addons:
         # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
         tag: 8.6.4-alpine
         digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
-  cloudflared:
-    chart:
-      name: cloudflared
-      source: local
-      path: platform/addons/cloudflared
-      upstream: false
-      version: 0.1.0
-      digest: sha256:2fecfeaa4210b737a27bd2897a0374fce5a3d41a9c82e1d4702fafefd6c90024
-    released: 2026-12-03
-    adopted: 2026-12-21
-    images:
-      - name: docker.io/cloudflare/cloudflared
-        # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
-        tag: 2026.12.0
-        digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
   namespaces:
     chart:
       name: namespaces
@@ -178,3 +163,18 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
         tag: v0.18.0
         digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  cloudflared:
+    chart:
+      name: cloudflared
+      source: local
+      path: platform/addons/cloudflared
+      upstream: false
+      version: 0.1.0
+      digest: sha256:2fecfeaa4210b737a27bd2897a0374fce5a3d41a9c82e1d4702fafefd6c90024
+    released: 2026-12-03
+    adopted: 2026-12-21
+    images:
+      - name: docker.io/cloudflare/cloudflared
+        # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
+        tag: 2026.12.0
+        digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254

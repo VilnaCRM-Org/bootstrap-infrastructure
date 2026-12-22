@@ -4,8 +4,8 @@ resources:
   - platform-root.yaml
   - addon-argocd.yaml
   - addon-argo-rollouts.yaml
-  - addon-cloudflared.yaml
   - addon-namespaces.yaml
+  - addon-cloudflared.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml
