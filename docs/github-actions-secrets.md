@@ -235,6 +235,9 @@ with an SRE-confirmed `stable_event_json` object first. Then use
 
 ## Organisation GitHub App key (issue #370)
 
+Schedule: the owner does the steps below after the first website release,
+not before. Until then the weakness described here stays open.
+
 Status: planned. Owner steps below; nothing here is applied by a workflow.
 
 ### The weakness
