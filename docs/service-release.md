@@ -151,11 +151,12 @@ passed and the rules let the App skip the approvals; the next run tries again. W
 
 ### Proposed rules for `main`
 
-A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are two:
+A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are three:
 
 | Ruleset | Rules | Bypass |
 | --- | --- | --- |
-| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`); no deletion; no force push | App `vilnacrm-app`, always |
+| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`) | App `vilnacrm-app`, always |
+| `main: history` | No deletion; no force push | Nobody |
 | `main: review` | Pull request with 1 approval, code owner, approval of the last push, stale approvals dismissed | App `vilna-release`, only for pull requests (`bypass_mode: pull_request`) |
 
 `vilna-release` then skips the review and never the checks.
@@ -163,12 +164,14 @@ A proposal for `website`; nothing was changed. A bypass covers all rules of a ru
 `vilnacrm-app` is in the first list because `autorelease.yml` pushes the changelog and the version number straight to
 `main`, without a pull request. It must never be in the bypass of the rulesets for `release/*`, `deploy/prod` and `prod/*`. The
 bypass also means that its key can push other code there without a check; the [check of the
-history](#who-may-merge-released-code) keeps that out of a release. **Open decision:** `main: review` asks for a pull request
-too, so it refuses the same push. Before it is switched on, either `vilnacrm-app` needs the bypass there as well, or
-`autorelease.yml` must open a pull request.
+history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
+`main: history` is a ruleset of its own without a bypass.
 
-The classic branch protection also asks for approvals, and it knows
-no such split: remove it when both rulesets are active, or add `vilna-release` to its list of actors that may bypass
+**Open decision of the owner:** `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
+Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
+the key of that App, after the first release. Until then `main: review` stays off.
+
+The classic branch protection also asks for approvals, and it knows no such split: remove it when all three rulesets are active, or add `vilna-release` to its list of actors that may bypass
 pull requests. The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
 has no pull request, so nothing after it can be released until `BASELINES` is moved.
 
