@@ -120,6 +120,7 @@ known_first_party = [
     "pulumi_pr_comment",
     "r2_backup_rules",
     "_canary_gate",
+    "_release_change",
     "_release_history",
     "_release_http",
     "_release_origin",

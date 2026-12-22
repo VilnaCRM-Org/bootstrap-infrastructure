@@ -29,15 +29,15 @@ from pathlib import Path
 from typing import Any
 
 from _canary_gate import CHART_FILES, analysis_gap
+from _release_change import ChangeError
 from _release_history import Releases
 from _release_http import GitHub, HttpError, Opener, default_opener
-from _release_origin import Origin, OriginError
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _site_probe import SITES, StateError, observe
 from _soak import SoakError, Stretch, advance, dump, load, soaked
 from prod_branch import PROD_BRANCH, ProdBranch, Promotion
-from release_pr import IMAGE_PREFIX, RefusedError, descends, main_commit
+from release_pr import RefusedError, descends, main_commit, prove
 from release_record import ORG, RecordError, ReleaseRecord
 
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
@@ -46,7 +46,7 @@ HOLD_LABEL = "hold-prod"
 SOAK = 2 * 60 * 60
 CHART_DIR = "deploy/chart"
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, OriginError, HttpError)
+EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, ChangeError, HttpError)
 
 
 # --------------------------------------------------------------- stored state
@@ -182,17 +182,6 @@ class Selector:
             or self._canary_gap(sha)
         )
 
-    def prove(self, record: ReleaseRecord) -> None:
-        """Repeat the checks of the release, because ``release.yaml`` may be forged."""
-        Origin(self.github, self.releases.repo).check(record.source_sha)
-        self.verifier.verify(
-            self.service,
-            record.source_sha,
-            f"{IMAGE_PREFIX}/{self.service}",
-            record.image_digest,
-            f"{IMAGE_PREFIX}/charts/{self.service}@{record.chart_digest}",
-        )
-
 
 # ------------------------------------------------------------------- one run
 
@@ -255,7 +244,8 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
         print(f"nothing to promote: {gap}")
         _output(args.github_output, "promote", "false")
         return
-    selector.prove(release)
+    # ``release.yaml`` may be forged, so the checks of the release are repeated.
+    prove(github, selector.verifier, release)
     print(f"{release.source_sha} passes every gate")
     args.plan.write_text(Promotion(release, prod).dump(), encoding="utf-8")
     _output(args.github_output, "promote", "true")

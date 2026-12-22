@@ -84,12 +84,13 @@ So the key must not exist before the settings below are in place.
 | 1 | Ruleset `deploy/prod: only the release App` | Branch `refs/heads/deploy/prod`; rules "restrict creations" and "restrict updates"; bypass only the App `vilna-release` |
 | 2 | Ruleset `deploy/prod: history stays` | The same branch; rules "restrict deletions" and "block force pushes"; **no** bypass. It must be separate, because a bypass covers every rule of its ruleset |
 | 3 | Two rulesets for tags `refs/tags/prod/*` | Like 1 for creations with the App as the only bypass; like 2 for updates and deletions without any bypass |
-| 4 | Environment `release` in this repository | Deployment branches: `main` only. No administrator bypass. One secret |
-| 5 | S8.3 | The shape check runs on every pull request to `main` of `website` and is a required check, pinned to GitHub Actions (`integration_id: 15368`) |
-| 6 | S6.5 | The admission policies are in `Deny` in the cluster that would deploy |
+| 4 | Ruleset `release/*: only the release App` | Branches `refs/heads/release/*`; rules "restrict creations", "restrict updates" and "restrict deletions"; bypass only the App. Without it anybody with write access can push to the branch of an open release |
+| 5 | Environment `release` in this repository | Deployment branches: `main` only. No administrator bypass. One secret |
+| 6 | S8.3 | The shape check runs on every pull request to `main` of `website` and is a required check, pinned to GitHub Actions (`integration_id: 15368`) |
+| 7 | S6.5 | The admission policies are in `Deny` in the cluster that would deploy |
 
-A ruleset can name the App as bypass only after the App is registered. Create rows 1 and 3 between the registration of the
-App and the storing of its key.
+A ruleset can name the App as bypass only after the App is registered. Create rows 1 to 4 between the registration of the
+App and the storing of its key; the files are in `docs/rulesets/website`.
 
 ### After the first release (owner decision 2026-12-22)
 
@@ -145,10 +146,11 @@ Read on 2026-12-22. Two mechanisms apply together:
 | Pull request | 3 approvals, code owner, approval of the last push, stale approvals dismissed | Required, with 0 approvals |
 | Also | Signed commits, resolved conversations, no force push, no deletion | No force push, no deletion |
 | Required checks | None: the list is empty | None |
-| Who is exempt | Administrators (it is not enforced for them); `@Kravalg` and the App `vilnacrm-app` skip the review | Nobody |
+| Who is exempt | Administrators (it is not enforced for them); `@Kravalg` and the App `vilnacrm-app` skip the review | `@Kravalg`, always: he can also push directly |
 
 | Who | What the two really ask of a change to `main` |
 | --- | --- |
+| `@Kravalg` | Nothing. The release check refuses a direct push, because it has no pull request |
 | A person with write access | A pull request with 3 approvals, one of them from the code owner. No check has to pass |
 | An administrator | A pull request. No approval, no check |
 | `vilnacrm-app` | A pull request. No approval, no check. It can open and merge it alone |
