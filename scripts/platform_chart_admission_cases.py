@@ -198,13 +198,14 @@ def _no_seccomp(doc: dict[str, Any]) -> None:
 
 
 def _wrapped_pod(doc: dict[str, Any]) -> Docs:
+    spec: dict[str, Any] = {**pod(doc), "hostNetwork": True}
     hidden = {
         "apiVersion": "v1",
         "kind": "Pod",
         "metadata": {"name": "p", "namespace": "kube-system"},
-        "spec": {**pod(doc), "hostNetwork": True},
+        "spec": spec,
     }
-    hidden["spec"]["containers"][0]["securityContext"]["privileged"] = True
+    spec["containers"][0]["securityContext"]["privileged"] = True
     return [{"apiVersion": "v1", "kind": "List", "items": [hidden]}]
 
 

@@ -337,11 +337,8 @@ def _items(value: Any, target: str, name: str, found: list[Finding]) -> list[Any
     return []
 
 
-def _security_problems(
-    context: dict[str, Any],
-    pod_context: dict[str, Any],
-    name: str,
-    found: list[Finding],
+def _capability_problems(
+    context: dict[str, Any], name: str, found: list[Finding]
 ) -> list[str]:
     problems = []
     if context.get("allowPrivilegeEscalation") is not False:
@@ -354,6 +351,13 @@ def _security_problems(
         problems.append("capabilities.drop must contain ALL")
     if capabilities.get("add"):
         problems.append("capabilities.add must be empty")
+    return problems
+
+
+def _identity_problems(
+    context: dict[str, Any], pod_context: dict[str, Any]
+) -> list[str]:
+    problems = []
     # The effective value is the container's when it sets one, else the pod's.
     effective = context if "runAsNonRoot" in context else pod_context
     if effective.get("runAsNonRoot") is not True:
@@ -365,8 +369,20 @@ def _security_problems(
         problems.append(
             "the effective seccompProfile must be RuntimeDefault or Localhost"
         )
-    problems.extend(_context_value_problems(context))
     return problems
+
+
+def _security_problems(
+    context: dict[str, Any],
+    pod_context: dict[str, Any],
+    name: str,
+    found: list[Finding],
+) -> list[str]:
+    return [
+        *_capability_problems(context, name, found),
+        *_identity_problems(context, pod_context),
+        *_context_value_problems(context),
+    ]
 
 
 def _context_value_problems(context: dict[str, Any]) -> list[str]:
@@ -504,9 +520,7 @@ def _pod_findings(
     return found
 
 
-def _rule_findings(target: str, rule: Any) -> list[Finding]:
-    if not isinstance(rule, dict):
-        return [Finding("AD009", target, "every rule must be a mapping")]
+def _rule_shape_findings(target: str, rule: dict[Any, Any]) -> list[Finding]:
     found = [
         Finding("AD007", target, f"rule key {key!r} is not admitted")
         for key in sorted(str(item) for item in set(rule) - set(RULE_KEYS))
@@ -520,6 +534,13 @@ def _rule_findings(target: str, rule: Any) -> list[Finding]:
         ):
             message = f"rule {key} must be a non-empty list of strings"
             found.append(Finding("AD007", target, message))
+    return found
+
+
+def _rule_findings(target: str, rule: Any) -> list[Finding]:
+    if not isinstance(rule, dict):
+        return [Finding("AD009", target, "every rule must be a mapping")]
+    found = _rule_shape_findings(target, rule)
     if found:
         return found
     for group, resource, verb in itertools.product(*(rule[key] for key in RULE_KEYS)):
@@ -627,7 +648,7 @@ def _filter_findings(target: str, filters: list[Any]) -> list[Finding]:
     found = []
     for item in filters:
         kind = _map(item).get("type")
-        allowed = {"type", FILTER_KEYS.get(kind, "")}
+        allowed = {"type", FILTER_KEYS.get(kind, "") if isinstance(kind, str) else ""}
         if not _one_of(kind, frozenset(FILTER_KEYS)) or set(item) - allowed:
             message = f"filter {kind!r} must be a header modifier without other fields"
             found.append(Finding("AD010", target, message))
