@@ -126,7 +126,7 @@ match, so a caller cannot add `docker buildx` options:
   `[A-Za-z0-9._:/@+-]*` (no whitespace). A name without `=` is refused, because
   buildx would take its value from the runner environment. `BUILDKIT_*` (it can
   select an unpinned frontend) and `*_PROXY` names are refused in any letter case.
-- `build-contexts`: the name is `[a-z][a-z0-9_-]*` and the source is an image
+- `build-contexts`: the name is `[a-z][a-z0-9_-]*` (but not `context` or `dockerfile`) and the source is an image
   pinned by digest. Local paths, URLs, `oci-layout://` and tags are refused.
 - A name may appear once in each list.
 
@@ -136,16 +136,39 @@ argument (`build-arg:<NAME>`) and every context (`context:<name>`) under
 `buildDefinition.externalParameters.request.args`; the attested provenance is the
 same document.
 
-The website, for example, passes its commit and the previous release image, from
-which the build copies the hashed assets that open tabs still request:
+The website's `Dockerfile` has a `predecessor` stage that is empty unless a named
+context of that name replaces it, and its build script (`scripts/ci/build-served-root-image.sh`
+of website PR 577) refuses an inconsistent set of inputs: a predecessor image needs
+`PREDECESSOR_DIGEST`, and a predecessor whose own entry is still open (it has not
+stopped serving) needs `PREDECESSOR_END_OF_SERVICE`. So there are two forms.
+
+The first release has no predecessor: pass only the commit, and no context.
 
 ```yaml
     with:
       build-args: |
         COMMIT_SHA=${{ github.sha }}
-      build-contexts: |
-        predecessor=docker-image://ghcr.io/vilnacrm-org/website@sha256:<64 hex>
 ```
+
+Every later release passes the previous release image as the context and its digest
+(the same digest, not a tag) as an argument. While the previous release is still
+serving, also pass the time at which it stopped or will stop serving
+(`PREDECESSOR_END_OF_SERVICE`, an ISO-8601 time such as `2026-12-22T14:05:00Z`); leave
+that line out once the predecessor's entry is closed:
+
+```yaml
+    with:
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+        PREDECESSOR_DIGEST=sha256:<64 hex>
+        PREDECESSOR_END_OF_SERVICE=2026-12-22T14:05:00Z
+      build-contexts: |
+        predecessor=docker-image://ghcr.io/vilnacrm-org/website@sha256:<the same 64 hex>
+```
+
+The workflow does not compare the two digests; the caller passes the same value
+twice. The names `context` and `dockerfile` are reserved by buildx and refused as
+context names.
 
 ## Outputs
 

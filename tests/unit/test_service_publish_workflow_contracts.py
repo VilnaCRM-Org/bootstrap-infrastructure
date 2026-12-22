@@ -705,6 +705,8 @@ def test_invalid_build_args_fail_before_any_output(tmp_path: Path, value: str) -
         f"--build-arg=docker-image://{IMAGE_PIN}",
         f"Pred=docker-image://{IMAGE_PIN}",
         f"a/b=docker-image://{IMAGE_PIN}",
+        f"context=docker-image://{IMAGE_PIN}",
+        f"dockerfile=docker-image://{IMAGE_PIN}",
         f"p=docker-image://{IMAGE_PIN} --push",
         f"p=docker-image://{IMAGE_PIN}\np=docker-image://{IMAGE_PIN}",
     ],
@@ -714,6 +716,18 @@ def test_invalid_build_contexts_fail_before_any_output(
 ) -> None:
     code, out = run_resolve(tmp_path, INPUT_BUILD_CONTEXTS=value)
     assert code == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["contexts", "context-a", "my_dockerfile", "dockerfile2"]
+)
+def test_names_that_only_contain_a_reserved_word_are_accepted(
+    tmp_path: Path, name: str
+) -> None:
+    code, out = run_resolve(
+        tmp_path, INPUT_BUILD_CONTEXTS=f"{name}=docker-image://{IMAGE_PIN}"
+    )
+    assert code == 0 and out["build_contexts"] == f"{name}=docker-image://{IMAGE_PIN}"
 
 
 def run_confine(
