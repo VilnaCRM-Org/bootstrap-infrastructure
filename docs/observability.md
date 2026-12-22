@@ -115,9 +115,12 @@ the store itself:
 | `CanaryNeedsAttention` | A Rollout is paused, aborted, invalid or failed for `rules.stuckCanaryMinutes` (15) | critical |
 | `MetricsSourceMissing` | Traefik, kube-state-metrics or Argo Rollouts is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
-| `MetricsDiskLow` | The disk below the volume has less free space than that size | critical |
+| `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
 
-`local-path` does not enforce the size of a volume, so the last two are the only guard.
+`local-path` does not enforce the size of a volume, and the last two alerts only warn: they
+stop nothing, and [nobody receives them yet](#alerts-reach-nobody-yet). What limits the store
+is its retention and the number of its series. The kubelet of k3s evicts pods when less than
+5 percent of the disk is free, whatever filled it, so `MetricsDiskLow` fires before that.
 A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
 Alerts are also stored as the series `ALERTS`, so an analysis can read them.
 
