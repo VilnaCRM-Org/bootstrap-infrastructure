@@ -221,12 +221,18 @@ BLACKLIST = [
     {"group": "", "kind": "LimitRange"},
 ]
 # Traefik can read every Secret of a namespace that the edge serves, so none may be
-# stored there (ADR-52, owner decision of 2026-12-22). A SealedSecret and a
-# Certificate become a Secret.
-SECRET_KINDS = [
-    {"group": "", "kind": "Secret"},
-    {"group": "bitnami.com", "kind": "SealedSecret"},
-    {"group": "cert-manager.io", "kind": "Certificate"},
+# stored there (ADR-52, owner decision of 2026-12-22). Many kinds create a Secret, so
+# these projects list what they may write: the kinds of the chart vilna-service, and
+# the AnalysisTemplates of its Rollout.
+EDGE_WHITELIST = [
+    {"group": "", "kind": "ConfigMap"},
+    {"group": "", "kind": "Service"},
+    {"group": "", "kind": "ServiceAccount"},
+    {"group": "argoproj.io", "kind": "AnalysisTemplate"},
+    {"group": "argoproj.io", "kind": "Rollout"},
+    {"group": "autoscaling", "kind": "HorizontalPodAutoscaler"},
+    {"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"},
+    {"group": "policy", "kind": "PodDisruptionBudget"},
 ]
 KAFKA_WHITELIST = [
     {"group": "batch", "kind": "Job"},
@@ -1417,11 +1423,16 @@ def _destination(namespace: str) -> dict[str, str]:
 
 
 def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
+    kinds = (
+        {"namespaceResourceWhitelist": EDGE_WHITELIST}
+        if edge
+        else {"namespaceResourceBlacklist": BLACKLIST}
+    )
     spec = {
         "sourceRepos": [TENANT_SOURCE.format(name=name)],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
-        "namespaceResourceBlacklist": BLACKLIST + (SECRET_KINDS if edge else []),
+        **kinds,
     }
     text = f"Workloads of service {name} in namespace {namespace}"
     return _project(namespace, text, spec)

@@ -685,23 +685,32 @@ def test_a_secret_in_the_holding_page_render_is_reported(
 @pytest.mark.parametrize(
     ("project", "change", "expected"),
     [
-        ("website", lambda s: s["namespaceResourceBlacklist"].pop(), "Certificate"),
+        (
+            "website",
+            lambda s: s["namespaceResourceWhitelist"].append(
+                {"group": "*", "kind": "*"}
+            ),
+            "must list each kind",
+        ),
         (
             "website-test",
-            lambda s: s.pop("namespaceResourceBlacklist"),
-            "Secret, SealedSecret, Certificate",
+            lambda s: s.pop("namespaceResourceWhitelist"),
+            "must list each kind",
         ),
         (
             "addon-holding-page",
-            lambda s: s["namespaceResourceWhitelist"].append(
-                {"group": "", "kind": "Secret"}
+            lambda s: s["namespaceResourceWhitelist"].extend(
+                [
+                    {"group": "", "kind": "Secret"},
+                    {"group": "bitnami.com", "kind": "SealedSecret"},
+                ]
             ),
-            "Secret",
+            "must not allow Secret, SealedSecret (reaches",
         ),
         (
             "addon-argo-rollouts",
-            lambda s: s.pop("namespaceResourceWhitelist"),
-            "Secret, SealedSecret, Certificate",
+            lambda s: s["namespaceResourceWhitelist"].clear(),
+            "must list each kind",
         ),
         ("addon-argocd", lambda s: s.pop("namespaceResourceBlacklist"), ""),
     ],
@@ -718,9 +727,17 @@ def test_no_project_may_store_a_secret_in_a_route_namespace(
     messages = [item.message for item in pe.secret_findings(tmp_path)]
     if expected:
         assert len(messages) == 1
-        assert messages[0].startswith(f"must not allow {expected} in")
+        assert messages[0].startswith(expected)
     else:
         assert messages == []
+
+
+def test_the_echo_backend_exists_only_for_the_test_environment() -> None:
+    docs = list(yaml.safe_load_all((ROOT / pe.ECHO_MANIFEST).read_text("utf-8")))
+    assert {doc["metadata"]["namespace"] for doc in docs} == {"website-test"}
+    hosts = [host for doc in docs for host in doc["spec"].get("hostnames", [])]
+    assert hosts == [f"www.{pe.ZONES['test']}"]
+    assert docs[0]["spec"]["activeDeadlineSeconds"] <= 1800
 
 
 def test_check_prints_findings_and_fails(cluster: Cluster, capsys: Any) -> None:
