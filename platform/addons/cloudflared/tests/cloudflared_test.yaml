@@ -14,8 +14,15 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
-  - it: renders nothing with the committed test values
+  - it: test is enabled with one replica and no required anti-affinity
     values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - notExists: {path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution}
+  - it: test renders no PodDisruptionBudget
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/poddisruptionbudget.yaml
     asserts:
       - hasDocuments:
           count: 0

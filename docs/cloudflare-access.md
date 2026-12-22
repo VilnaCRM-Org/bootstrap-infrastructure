@@ -246,7 +246,8 @@ the network path only. Use another node's hostname if one node is down.
    it in the issue and keep the add-on disabled until it is understood.
    For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
-   Secret.
+   Secret. Test is enabled (#751); prod stays disabled until the test connector
+   is Healthy in Cloudflare and its pod runs.
 7. Run the three checks below and record the results in the issue.
 
 ## Checks
