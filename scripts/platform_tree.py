@@ -2360,8 +2360,13 @@ def _scrape_ok(text: str) -> bool:
     return bool(series) and all(_dig(item, "value")[1] == "1" for item in series)
 
 
-def _wait_scrape(kube: Kube, deps: Deps, timeout: float) -> None:
-    """Require that a ServiceMonitor was converted, scraped and stored (S9.1)."""
+def _wait_scrape(kube: Kube, deps: Deps, addons: Sequence[str], timeout: float) -> None:
+    """Require that a ServiceMonitor was converted, scraped and stored (S9.1).
+
+    Only for a tree that has the add-on ``observability``.
+    """
+    if OBSERVABILITY_ADDON not in addons:
+        return
     deadline = deps.monotonic() + timeout
     text = ""
     while True:
@@ -2468,8 +2473,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
-    if OBSERVABILITY_ADDON in addons:
-        _wait_scrape(kube, deps, cfg.timeout)
+    _wait_scrape(kube, deps, addons, cfg.timeout)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
     _chart_smoke(cfg, deps, state)

@@ -1386,7 +1386,7 @@ def test_scrape_check_never_accepts_a_missing_or_down_target(answer: str) -> Non
 
     kube = pt.Kube("kubectl", None, runner, 5)
     with pytest.raises(pt.E2EError, match="no scraped ServiceMonitor target"):
-        pt._wait_scrape(kube, deps, 12)
+        pt._wait_scrape(kube, deps, ["observability"], 12)
     assert len(calls) > 1 and calls[0][1:3] == ["--namespace", "observability"]
 
 
@@ -1399,7 +1399,8 @@ def test_scrape_check_retries_until_the_target_is_up(capsys: Any) -> None:
         code, text = answers.pop(0)
         return subprocess.CompletedProcess(argv, code, stdout=text, stderr="down")
 
-    pt._wait_scrape(pt.Kube("kubectl", None, runner, 5), deps, 60)
+    kube = pt.Kube("kubectl", None, runner, 5)
+    pt._wait_scrape(kube, deps, ["observability"], 60)
     assert answers == [] and "target is up" in capsys.readouterr().out
 
 
