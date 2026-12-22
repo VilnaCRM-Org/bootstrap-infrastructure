@@ -556,6 +556,114 @@ Routing through a real Gateway (the `X-Robots-Tag` header on a response) is
 proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
 `platform/` has no Gateway yet.
 
+## Publish and consume the library chart (S7.11)
+
+`.github/workflows/library-chart-publish.yml` publishes the library to
+`oci://ghcr.io/vilnacrm-org/charts/vilna-service` on a push to `main` that
+changes `charts/vilna-service/**` or the workflow. It has no `workflow_dispatch`
+trigger; after the owner steps below, re-run the failed run from the Actions UI.
+
+It fails closed. Nothing is pushed unless the secrets `COSIGN_PRIVATE_KEY` and
+`COSIGN_PASSWORD`, the public key `platform/signing/cosign.pub` and the OIDC
+token endpoint all exist, and the secret key derives exactly that public key.
+Helm comes from `scripts/platform_versions.py install-tools` and cosign from the
+pin in `platform/versions.yaml` (sha256 verified); the workflow holds no copy of
+a pin. Then it packages the chart, pushes it, signs the pushed digest with the
+key and keylessly, and verifies both (key online and offline, keyless with the
+issuer, this workflow's identity at `refs/heads/main` and the repository).
+
+A version is immutable. If the version already exists the job pushes nothing,
+fails with `bump version` when the source differs from the published chart, and
+re-verifies both signatures of the published digest. Change
+`charts/vilna-service/Chart.yaml` `version` with every library change. GHCR has
+no tag immutability setting, so this workflow check and the digest are the
+control.
+
+### Owner steps (human only)
+
+1. Create the cosign key and publish its public half as
+   `platform/signing/cosign.pub` (the steps in
+   [service-publish.md](service-publish.md#owner-key-set-up-human-only)); this
+   is the same key as the image signing key.
+2. Create the GitHub environment `library-chart-publish` in
+   `VilnaCRM-Org/bootstrap-infrastructure`, limited to the `main` branch, and
+   store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` in it as environment
+   secrets (not organisation secrets).
+3. After the first successful run, open the package `charts/vilna-service` in
+   the organisation packages, set its visibility to public (a package that
+   `helm push` creates is private) and keep the repository linked with write
+   access for Actions. An organisation policy that forbids public packages
+   blocks this.
+4. Record the first digest from the job summary.
+
+### Consume it from a service chart
+
+`Chart.yaml` of the service chart (the `website` repository):
+
+```yaml
+apiVersion: v2
+name: website
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: vilna-service
+    version: 0.4.0
+    repository: oci://ghcr.io/vilnacrm-org/charts
+```
+
+Helm cannot pin a dependency by digest, so the service repository pins the
+version in `Chart.yaml` and the digest next to it (for example in a
+`vilna-service.digest` file), and its CI checks both before `helm dependency
+build`:
+
+```bash
+cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.4.0 \
+  --destination "$RUNNER_TEMP" | tee pull.log
+grep -qx "Digest: $DIGEST" pull.log
+```
+
+Use the public key committed as `platform/signing/cosign.pub`; the keyless
+signature verifies with `--certificate-identity
+https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main`
+and `--certificate-oidc-issuer https://token.actions.githubusercontent.com`.
+
+### Admission fixtures
+
+`scripts/platform_chart_admission.py` applies the admission rules to rendered
+YAML offline. A service repository copies the one file (it needs only Python and
+PyYAML) and runs
+
+```bash
+helm template website . --namespace website \
+  | python3 platform_chart_admission.py check - --namespace website
+```
+
+| Rule | Denies |
+| --- | --- |
+| AD001 | an image that is not `repository@sha256:<64 hex>`: `:latest`, a tag, or a tag with a digest |
+| AD002 | a container without `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `runAsNonRoot` and a `RuntimeDefault` or `Localhost` seccomp profile, or with `privileged` or added capabilities |
+| AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostPort` or a volume type outside the restricted set |
+| AD004 | a container without a memory limit |
+| AD005 | a cluster-scoped kind, an Argo CD kind, or Namespace, ResourceQuota, LimitRange or NetworkPolicy (the platform owns them) |
+| AD006 | a namespaced object outside the release namespace |
+| AD007 | a Role with a wildcard or a rule on networkpolicies, resourcequotas, limitranges, roles or rolebindings |
+| AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
+
+`--allow-tenancy-kinds` admits AD005's four tenancy kinds for a client cluster
+that renders them with `platformObjects.enabled`. The library helper runs the
+rules as check LC012 over every valid fixture render, over
+`tests/fixtures/chart-admission/pass/` and over
+`tests/fixtures/chart-admission/fail/`, where each file starts with
+`# expect-deny: AD00n` and must be denied by that rule (for example
+`latest-tag.yaml`).
+
+The cluster half of S7.11 (a minimal render admitted and a `:latest` render
+denied by the live policies in k3d) needs the S6.4 and S6.5 policies, which
+`platform/` does not carry yet. Add it to the k3d suite when they land; the pass
+and fail fixtures are the manifests to apply.
+
 ## Add a component
 
 1. Add `templates/_<component>.tpl` in the library. Define

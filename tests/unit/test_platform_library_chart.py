@@ -1,4 +1,4 @@
-"""Library chart helper tests: LC001-LC011, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC012, exit codes and isolation (T10-T13, T16)."""
 
 from __future__ import annotations
 
@@ -165,6 +165,10 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         root / "tests" / "charts",
         ignore=shutil.ignore_patterns("vendor"),
     )
+    shutil.copytree(
+        ROOT / "tests" / "fixtures" / "chart-admission",
+        root / "tests" / "fixtures" / "chart-admission",
+    )
     (root / "platform").mkdir()
     shutil.copy(ROOT / "platform" / "versions.yaml", root / "platform")
     use_crd_document(root, monkeypatch, synthetic_crd_document())
@@ -211,6 +215,7 @@ def test_success_runs_every_check_and_writes_report(
     assert [item["check"] for item in data["checks"]] == [
         *(f"LC{n:03d}" for n in range(1, 8)),
         "LC011",
+        "LC012",
         *(f"LC{n:03d}" for n in range(8, 11)),
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
@@ -796,7 +801,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 11
+    assert len(report_of(out)["checks"]) == 12
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -1495,7 +1500,8 @@ def test_lc011_route_in_another_namespace_needs_its_own_service(
 ) -> None:
     render = route_render({"name": "website", "port": 8080}, namespace="edge")
     code, out = run(repo, render_minimal_as(render))
-    assert code == 1 and only_rules(out) == ["LC011"]
+    # LC012 also denies a route outside the release namespace (AD006).
+    assert code == 1 and only_rules(out) == ["LC011", "LC012"]
 
 
 def test_lc011_a_render_that_is_not_yaml_is_a_finding(
@@ -1576,3 +1582,73 @@ def test_priority_class_renders_or_is_rejected_by_real_helm(
     else:
         assert out.returncode != 0
         assert "at '/priorityClassName'" in out.stderr
+
+
+LATEST_DEPLOYMENT = (
+    "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\n"
+    "spec:\n  template:\n    spec:\n      containers:\n"
+    "        - name: x\n          image: ghcr.io/vilnacrm-org/x:latest\n"
+)
+
+
+def test_lc012_a_render_with_latest_is_denied(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    code, out = run(repo, render_minimal_as(LATEST_DEPLOYMENT))
+    assert code == 1 and set(only_rules(out)) == {"LC012"}
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == f"{plc.CONSUMER}/values/valid/minimal.yaml"
+    assert finding["message"].startswith("AD001 Deployment/x container x: image")
+
+
+def test_lc012_tenancy_kinds_are_denied_unless_the_fixture_enables_them(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    policy = "apiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: q\n"
+    runner = FakeRunner()
+    runner.when(
+        lambda argv: helm("template")(argv) and argv[-1].endswith("/minimal.yaml"),
+        result(0, stdout=policy),
+    )
+    runner.when(
+        lambda argv: (
+            helm("template")(argv) and argv[-1].endswith("/platform-objects.yaml")
+        ),
+        result(0, stdout=policy),
+    )
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC012"]
+    assert report_of(out)["findings"][0]["file"].endswith("/valid/minimal.yaml")
+
+
+def test_lc012_a_failing_pass_fixture_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    folder = repo / plc.ADMISSION / "pass"
+    (folder / "plain-deployment.yaml").write_text(LATEST_DEPLOYMENT, encoding="utf-8")
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and set(only_rules(out)) == {"LC012"}
+    assert report_of(out)["findings"][0]["file"] == (
+        f"{plc.ADMISSION}/pass/plain-deployment.yaml"
+    )
+
+
+def test_lc012_a_fail_fixture_that_is_not_denied_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    fixture = repo / plc.ADMISSION / "fail" / "latest-tag.yaml"
+    fixture.write_text("# expect-deny: AD006\n" + LATEST_DEPLOYMENT, encoding="utf-8")
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == ["LC012"]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == f"{plc.ADMISSION}/fail/latest-tag.yaml"
+    assert "expected AD006" in finding["message"]
+
+
+def test_lc012_a_missing_admission_folder_is_a_usage_error(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.rmtree(repo / plc.ADMISSION)
+    code, _ = run(repo, FakeRunner())
+    assert code == 2
+    assert f"has no {plc.ADMISSION}" in capsys.readouterr().err
