@@ -1,0 +1,2 @@
+# On before the Gateway API CRDs exist: no Rollout names the plugin yet.
+enabled: true

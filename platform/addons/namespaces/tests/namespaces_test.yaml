@@ -1,0 +1,31 @@
+suite: add-on namespaces
+templates:
+  - templates/namespaces.yaml
+tests:
+  - it: renders nothing with the base values
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders the enabled namespaces in test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: argo-rollouts}
+  - it: every namespace enforces the restricted profile and is never pruned
+    set:
+      namespaces: {argo-rollouts: {enabled: true}}
+    asserts:
+      - isKind: {of: Namespace}
+      - equal:
+          path: metadata.labels
+          value:
+            pod-security.kubernetes.io/enforce: restricted
+            pod-security.kubernetes.io/audit: restricted
+            pod-security.kubernetes.io/warn: restricted
+      - equal:
+          path: metadata.annotations
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}

@@ -47,6 +47,16 @@
       "groupName": "platform addon cloudflared",
       "matchDepTypes": ["cloudflared"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon namespaces",
+      "matchDepTypes": ["namespaces"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts",
+      "matchDepTypes": ["argo-rollouts"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

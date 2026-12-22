@@ -232,7 +232,7 @@ PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 CLUSTER ?= k3d
 
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT013) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT014) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
@@ -240,11 +240,11 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT013) and run its
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_chart_smoke.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test the cloudflared add-on chart with helm-unittest.
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test every add-on chart that has a tests directory with helm-unittest.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest platform/addons/cloudflared
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests))
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \

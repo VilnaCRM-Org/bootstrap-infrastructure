@@ -1931,6 +1931,172 @@ def test_pt012_an_addon_without_templates_is_skipped(tree: Path) -> None:
     assert pt012(tree) == []
 
 
+# ---------------------------------------- PT014, the add-on that owns namespaces
+
+NAMESPACES = "platform/addons/namespaces"
+NAMESPACES_FILE = "platform/projects/addon-namespaces.yaml"
+
+
+def add_namespaces_addon(tree: Path, *names: str) -> None:
+    """Add a valid add-on ``namespaces`` that creates ``names``."""
+    chart = {"name": "namespaces", "version": "0.1.0"}
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            namespaces={
+                "chart": {**chart, "path": NAMESPACES, "upstream": False},
+                "images": [],
+            }
+        ),
+    )
+    write(tree, f"{NAMESPACES}/Chart.yaml", {"apiVersion": "v2", **chart})
+    values = {
+        "namespaces": {name: {"enabled": False} for name in names},
+        "annotations": dict(pt.KEEP_ANNOTATIONS),
+    }
+    write(tree, f"{NAMESPACES}/values.yaml", values)
+    for env in pt.ENVIRONMENTS:
+        write(tree, f"{NAMESPACES}/values-{env}.yaml", "{}\n")
+    project = load(tree, ADDON_PROJECT_FILE)
+    project["metadata"]["name"] = "addon-namespaces"
+    project["spec"]["destinations"] = [
+        {**pt.ROOT_DESTINATIONS[0], "namespace": "namespaces"}
+    ]
+    project["spec"]["clusterResourceWhitelist"] = [
+        {"group": "", "kind": "Namespace", "name": name} for name in names
+    ]
+    write(tree, NAMESPACES_FILE, project)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-namespaces.yaml"),
+    )
+
+
+@pytest.fixture
+def owner(tree: Path) -> Path:
+    add_local_addon(tree)
+    add_namespaces_addon(tree, "local")
+    return tree
+
+
+def test_pt014_named_namespaces_of_other_addons_pass(owner: Path) -> None:
+    assert local_rules(owner) == []
+    write(
+        owner,
+        f"{NAMESPACES}/values-test.yaml",
+        {"namespaces": {"local": {"enabled": True}}},
+    )
+    assert local_rules(owner) == []
+
+
+@pytest.mark.parametrize("name", ["argocd", "kube-system", "namespaces", "ghost", 7])
+def test_pt014_only_reviewed_unprotected_namespaces(tree: Path, name: Any) -> None:
+    add_namespaces_addon(tree, name)
+    assert findings(tree, "PT014") == [
+        f"PT014 {NAMESPACES}/values.yaml namespaces.{name}: "
+        "must be the namespace of another add-on and not protected"
+    ]
+
+
+def test_pt014_extra_addon_namespace_is_reviewed_too(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(pt.ADDON_EXTRA_NAMESPACES, "local", ("more", "kube-system"))
+    add_namespaces_addon(tree, "more")
+    assert findings(tree, "PT014") == []
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        None,
+        [{"group": "", "kind": "Namespace"}],
+        [{"group": "", "kind": "Namespace", "name": "other"}],
+        [
+            {"group": "", "kind": "Namespace", "name": "local"},
+            {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"},
+        ],
+    ],
+)
+def test_pt014_project_names_exactly_the_namespaces(owner: Path, kinds: Any) -> None:
+    edit(
+        owner,
+        NAMESPACES_FILE,
+        lambda data: data["spec"].update(clusterResourceWhitelist=kinds),
+    )
+    found = findings(owner, "PT014")
+    assert len(found) == 1 and "spec.clusterResourceWhitelist: must be" in found[0]
+
+
+def test_pt008_named_namespaces_stay_out_of_every_other_place(owner: Path) -> None:
+    named = [{"group": "", "kind": "Namespace", "name": "local"}]
+    edit(
+        owner,
+        NAMESPACES_FILE,
+        lambda data: data["spec"].update(namespaceResourceWhitelist=named),
+    )
+    edit(
+        owner,
+        "platform/projects/addon-local.yaml",
+        lambda data: data["spec"].update(clusterResourceWhitelist=named),
+    )
+    assert sum("Namespace is not allowed" in f for f in findings(owner, "PT008")) == 2
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    [
+        {"namespaces": {"extra": {"enabled": True}}},
+        {"namespaces": {"local": {"enabled": "true"}}},
+        {"namespaces": {"local": {"podSecurity": "privileged"}}},
+        {"namespaces": {"local": True}},
+        {"namespaces": ["local"]},
+    ],
+)
+def test_pt014_an_environment_only_switches_known_namespaces(
+    owner: Path, overlay: Any
+) -> None:
+    write(owner, f"{NAMESPACES}/values-prod.yaml", overlay)
+    assert findings(owner, "PT014") == [
+        f"PT014 {NAMESPACES}/values-prod.yaml namespaces: "
+        "must hold exactly ['local'], each with only enabled: true|false"
+    ]
+
+
+def test_pt014_namespaces_are_never_pruned(owner: Path) -> None:
+    overlay = {"annotations": {pt.SYNC_OPTIONS_KEY: "Prune=true"}}
+    file = f"{NAMESPACES}/values-prod.yaml"
+    write(owner, file, overlay)
+    assert findings(owner, "PT014") == [
+        f"PT014 {file} annotations: must be {pt.KEEP_ANNOTATIONS}"
+    ]
+
+
+def test_pt014_missing_or_malformed_values(owner: Path) -> None:
+    write(owner, f"{NAMESPACES}/values.yaml", {"namespaces": 7})
+    assert len(findings(owner, "PT014")) == 7
+    (owner / NAMESPACES / "values.yaml").unlink()
+    assert len(findings(owner, "PT014")) == 7
+
+
+def test_pt009_only_the_namespaces_addon_may_have_no_image(owner: Path) -> None:
+    edit(
+        owner,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["local"].update(images=[]),
+    )
+    edit(owner, f"{LOCAL}/values.yaml", lambda data: data.pop("image"))
+    assert len(findings(owner, "PT009")) == 4
+    edit(
+        owner,
+        f"{NAMESPACES}/values.yaml",
+        lambda data: data.update(image={"repository": "x"}),
+    )
+    assert len(findings(owner, "PT009")) == 8
+
+
 # ------------------------------------------------------------------- PT013
 
 CLASS_FILE = f"{ADDON}/templates/priorityclasses.yaml"
