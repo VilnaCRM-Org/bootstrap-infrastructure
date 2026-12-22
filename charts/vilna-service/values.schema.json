@@ -8,7 +8,6 @@
     "image",
     "replicas",
     "revisionHistoryLimit",
-    "rollbackWindow",
     "ports",
     "metrics",
     "probes",
@@ -121,20 +120,6 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 10
-    },
-    "rollbackWindow": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "revisions"
-      ],
-      "properties": {
-        "revisions": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 5
-        }
-      }
     },
     "ports": {
       "type": "array",
@@ -436,6 +421,11 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 10
+        },
+        "fastRollbackMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60
         },
         "steps": {
           "type": "array",

@@ -55,8 +55,8 @@ failure stops the render. Every message names the key path and the values.
 {{- fail (printf "vilna-service: probes.%s.port %q must name a TCP entry of ports" $kind $probe.port) -}}
 {{- end -}}
 {{- end -}}
-{{- if gt (int $v.rollbackWindow.revisions) (int $v.revisionHistoryLimit) -}}
-{{- fail (printf "vilna-service: rollbackWindow.revisions (%d) must be at most revisionHistoryLimit (%d); older ReplicaSets are deleted" (int $v.rollbackWindow.revisions) (int $v.revisionHistoryLimit)) -}}
+{{- if and (int $v.canary.fastRollbackMinutes) (not $v.canary.trafficRouting.enabled) -}}
+{{- fail "vilna-service: canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests" -}}
 {{- end -}}
 {{- $budget := add (int $v.lifecycle.preStop.seconds) (int $v.drainSeconds) -}}
 {{- if le (int $v.terminationGracePeriodSeconds) $budget -}}

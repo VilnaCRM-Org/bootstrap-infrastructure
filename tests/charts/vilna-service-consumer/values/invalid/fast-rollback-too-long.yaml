@@ -1,4 +1,4 @@
-# expect-error: vilna-service: rollbackWindow.revisions (4) must be at most revisionHistoryLimit (3)
+# expect-error: at '/canary/fastRollbackMinutes': maximum: got 61, want 60
 vilna-service:
   name: website
   image:
@@ -6,4 +6,4 @@ vilna-service:
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   metrics:
     enabled: false
-  rollbackWindow: {revisions: 4}
+  canary: {fastRollbackMinutes: 61}

@@ -84,10 +84,16 @@ spec:
   {{- if not $v.autoscaling.enabled }}
   replicas: {{ int $v.replicas }}
   {{- end }}
-  revisionHistoryLimit: {{ int $v.revisionHistoryLimit }}
-  {{- with int $v.rollbackWindow.revisions }}
+  {{- $fast := int $v.canary.fastRollbackMinutes }}
+  {{- if $fast }}
+  # rollbackWindow only compares the ages of ReplicaSets, so an aborted version would
+  # pass too. Without history its ReplicaSet is deleted before the next version can be
+  # stable, and only the previous stable one exists while its pods still run.
+  revisionHistoryLimit: 0
   rollbackWindow:
-    revisions: {{ . }}
+    revisions: 1
+  {{- else }}
+  revisionHistoryLimit: {{ int $v.revisionHistoryLimit }}
   {{- end }}
   selector:
     matchLabels:
@@ -96,6 +102,9 @@ spec:
     canary:
       maxUnavailable: 0
       maxSurge: {{ int $v.canary.maxSurge }}
+      {{- if $fast }}
+      scaleDownDelaySeconds: {{ mul $fast 60 }}
+      {{- end }}
       {{- if $v.canary.trafficRouting.enabled }}
       stableService: {{ include "vilna-service.name" . | quote }}
       canaryService: {{ include "vilna-service.canaryname" . | quote }}

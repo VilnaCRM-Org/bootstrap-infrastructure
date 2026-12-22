@@ -43,9 +43,10 @@ tests:
       - equal:
           path: spec.revisionHistoryLimit
           value: 3
-      - equal:
+      - notExists:
           path: spec.rollbackWindow
-          value: {revisions: 3}
+      - notExists:
+          path: spec.strategy.canary.scaleDownDelaySeconds
       - equal:
           path: spec.strategy.canary.maxUnavailable
           value: 0
@@ -387,14 +388,23 @@ tests:
       - equal:
           path: spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable
           value: DoNotSchedule
-  - it: a rollback is a full canary without a rollback window
+  - it: a fast rollback reaches only the previous stable version, while its pods run
     documentSelector:
       path: kind
       value: Rollout
     values:
-      - ../values/valid/minimal.yaml
+      - ../values/valid/canary-analysis.yaml
     set:
-      vilna-service.rollbackWindow.revisions: 0
+      vilna-service.canary.fastRollbackMinutes: 30
+      vilna-service.revisionHistoryLimit: 5
     asserts:
-      - notExists:
+      - equal:
           path: spec.rollbackWindow
+          value: {revisions: 1}
+      # Any history would keep the ReplicaSet of an aborted version in the window.
+      - equal:
+          path: spec.revisionHistoryLimit
+          value: 0
+      - equal:
+          path: spec.strategy.canary.scaleDownDelaySeconds
+          value: 1800
