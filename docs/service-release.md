@@ -188,7 +188,7 @@ design note, "Before the key exists".
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
+   other value stops every job that has not started yet. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
    the ruleset `main: review`. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
    none of the steps before.
 
@@ -242,6 +242,7 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
+| `the plan is of run`, `the plan is too old` | A job was started again alone, or waited too long. Start a new run |
 | `changed after the plan was made` | Another release was merged meanwhile. The next run plans again |
 
 To stop trusting an old version of `service-publish.yml`, raise `SIGNER_FLOOR` in `scripts/_release_signatures.py`.
