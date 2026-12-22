@@ -959,7 +959,8 @@ def project_cases() -> list[tuple[str, Any, str, str]]:
         ("extra-destination", extra_destination, "website-test", "TN011"),
         ("cluster-kind", cluster_kind, "website", "TN011"),
         ("namespace-kind", namespace_kind, "website", "TN011"),
-        ("blacklist", drop_blacklist, "website", "TN011"),
+        ("blacklist", drop_blacklist, "probe-svc", "TN011"),
+        ("edge-other-kind", fourth_kind, "website", "TN011"),
         ("wildcard", wildcard, "website", "TN011"),
         ("kafka-fourth-kind", fourth_kind, "probe-svc-test-kafka", "TN011"),
         ("source", other_source, "probe-svc", "TN011"),
@@ -1571,3 +1572,11 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
 ) -> None:
     code, err = cli(check_args(tmp_path), runner_for(PASS), capsys)
     assert code == 2 and "cannot load" in err
+
+
+def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
+    templates = (ROOT / "charts/vilna-service/templates").glob("*.tpl")
+    text = "\n".join(path.read_text(encoding="utf-8") for path in templates)
+    rendered = set(re.findall(r"^kind: (\w+)$", text, re.MULTILINE))
+    allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
+    assert rendered == allowed - {"AnalysisTemplate"}

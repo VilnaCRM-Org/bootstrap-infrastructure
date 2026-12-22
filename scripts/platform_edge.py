@@ -340,28 +340,29 @@ def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
     ]
 
 
-def _allows(spec: Any, kind: tuple[str, str]) -> bool:
-    """Whether an AppProject lets an Application write a namespaced kind."""
-    allowed = _dig(spec, "namespaceResourceWhitelist")
-    listed = allowed is None or kind in pt._kinds(allowed)
-    return listed and kind not in pt._kinds(_dig(spec, "namespaceResourceBlacklist"))
+def _secret_problem(spec: Any) -> str:
+    """Why an AppProject may write a kind that is, or creates, a Secret."""
+    allowed = pt._kinds(_dig(spec, "namespaceResourceWhitelist"))
+    if not allowed or any("*" in f"{group}{kind}" for group, kind in allowed):
+        return "must list each kind that it may write in namespaceResourceWhitelist"
+    names = ", ".join(kind for _group, kind in sorted(allowed & SECRETS))
+    return f"must not allow {names}" if names else ""
 
 
 def secret_findings(root: Path) -> list[pt.Finding]:
     """ED009: no project may write a Secret where Traefik can read it.
 
     The owner accepted Traefik's Secret access only while the route namespaces hold
-    no Secret (ADR-52). SealedSecret and Certificate end up as a Secret.
+    no Secret (ADR-52). Many kinds create one, so each project needs an allowlist.
     """
     found = []
     for path in sorted((root / pt.PROJECTS_DIR).glob("*.yaml")):
         spec = _dig(pt._load_yaml_file(path), "spec")
         targets = {item.get("namespace") for item in _list(_dig(spec, "destinations"))}
-        kinds = sorted(kind for kind in SECRETS if _allows(spec, kind))
-        if targets & ROUTE_NAMESPACES and kinds:
-            names = ", ".join(kind for _group, kind in kinds)
+        problem = _secret_problem(spec)
+        if targets & ROUTE_NAMESPACES and problem:
             where = f"{pt.PROJECTS_DIR}/{path.name}"
-            message = f"must not allow {names} in {sorted(targets & ROUTE_NAMESPACES)}"
+            message = f"{problem} (reaches {sorted(targets & ROUTE_NAMESPACES)})"
             found.append(pt.Finding("ED009", where, "spec", message))
     return found
 
