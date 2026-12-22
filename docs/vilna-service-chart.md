@@ -97,12 +97,13 @@ must name the current library version.
 | `analysis.maxLatencyFactor` | number | yes | 1 to 5. Default `1.5`. |
 | `analysis.latencyFloorSeconds` | number | yes | 0 to 1. Default `0.05`. |
 | `analysis.maxVisitorErrors` | integer | yes | 0 to 10. Default `1`. Only with `syntheticLoad`. |
-| `syntheticLoad.enabled` | boolean | yes | Default `false`. See [Synthetic load](#synthetic-load-s99). Rules VS28 to VS32. |
+| `syntheticLoad.enabled` | boolean | yes | Default `false`. See [Synthetic load](#synthetic-load-s99). Rules VS28 to VS33. |
 | `syntheticLoad.continuous` | boolean | yes | Default `false`. The same load every hour, in a `-test` namespace only. |
 | `syntheticLoad.host`, `.paths` | string, array | `paths` | The host is one of `httpRoute.hostnames` (default: the first). 1 to 20 paths, none under `/api` or `/graphql`. Default `/`. |
 | `syntheticLoad.maxRequestsPerSecond` | integer | yes | 1 to 20. Default `10`. The render fails when the analysis needs more. |
 | `syntheticLoad.maxDurationMinutes` | integer | yes | 10 to 120. Default `60`. |
-| `syntheticLoad.image`, `.target`, `.resources` | | yes | k6 1.8.3 by digest, the Service of Traefik, 64 MiB requested and at most 128 MiB. |
+| `syntheticLoad.target`, `.sectionName` | string | yes | The Service and the Gateway listener that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and `load`. Rule VS33. |
+| `syntheticLoad.image`, `.resources` | | yes | k6 1.8.3 by digest, 64 MiB requested and at most 128 MiB. |
 | `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
 | `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
 | `prometheusRule` | object | yes | `enabled` (default `false`) and `rules`, 1 to 50 alerts with `alert`, `expr` and optional `for`, `labels`, `annotations`. Recording rules are refused. |
@@ -115,7 +116,7 @@ must name the current library version.
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
-| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`, `edge`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
+| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
@@ -373,6 +374,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS30 | The rate that the analysis needs is within `syntheticLoad.maxRequestsPerSecond`. | `the analysis needs %d synthetic requests per minute, above the cap of %d (syntheticLoad.maxRequestsPerSecond); lower analysis.minRequestRate or raise the smallest setWeight` |
 | VS31 | `syntheticLoad.host` is one of `httpRoute.hostnames` and not a wildcard. | `syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard` |
 | VS32 | `syntheticLoad.enabled` and `platformObjects.enabled` are not both true. | `syntheticLoad.enabled cannot be combined with platformObjects.enabled; the chart policies do not cover the load pods` |
+| VS33 | With `syntheticLoad.enabled` every `httpRoute.parentRefs` has a `sectionName` other than `syntheticLoad.sectionName`. | `with syntheticLoad every httpRoute.parentRefs needs a sectionName other than %q; the route of the visitors would also attach to the listener of the load` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -701,7 +703,7 @@ A quiet site never reaches `minRequestRate`, so its canary would always pause. W
 
 ### Inside the cluster, not through Cloudflare
 
-The Job talks to the Service of Traefik with the public host name.
+The Job talks to Traefik with the public host name, on a port of its own.
 
 | | Straight to Traefik (chosen) | Through Cloudflare |
 | --- | --- | --- |
@@ -715,8 +717,10 @@ watch them.
 ### Visitors are judged on their own
 
 Successes of the load must not dilute errors of visitors. The load therefore has its
-own HTTPRoute `<name>-synthetic`, which matches the header `X-Vilna-Synthetic: load`.
-The plugin sets the same weights on both routes, and Traefik counts each route apart.
+own HTTPRoute `<name>-synthetic`. The plugin sets the same weights on both routes, and
+Traefik counts each route apart. The route attaches only to the Gateway listener
+`load`. Its port admits only the load pods and the tunnel does not reach it, so no
+visitor can spoil or fake the numbers of the load.
 
 | Metric | Judges | Without data |
 | --- | --- | --- |
@@ -724,8 +728,12 @@ The plugin sets the same weights on both routes, and Traefik counts each route a
 | `visitor-errors` | visitors, in any number: it fails when more than `maxVisitorErrors` of them got a 5xx in 15 minutes and their share is above the limit of `error-rate` | no failure, but no success either: `error-rate` still needs the load |
 | `visitor-latency` | visitors, once they reach `minRequestRate` | the same |
 
-A visitor who sends the header is counted as load. That only takes their own requests
-out of the visitors' numbers.
+The two visitor metrics are 0 without visitors only while the recording rules
+`service:http_requests:rate5m` and `service:http_errors:increase15m` have a value.
+Those rules are 0 without visitors, and absent when a scrape target of Traefik is down.
+A missing rule, a target that is down and an error count without a ratio are therefore
+inconclusive. `make test-library-chart` evaluates every query with vmalert-tool for these
+cases (`tests/fixtures/platform/analysis/analysis_test.yaml`).
 
 ### Before it is enabled
 
@@ -734,9 +742,13 @@ the load cannot run.
 
 - The controller needs `create`, `get` and `delete` on Jobs in the website namespace.
   Its Role in `platform/addons/argo-rollouts` only lists and watches them.
-- The website tenant needs `egress: [edge]` in `platform/tenancy/tenants/website.yaml`.
-- The edge must admit pods labelled `vilna.io/egress-edge: "true"` from the website
-  namespace on TCP 8000. Today it admits only the connector.
+- The edge needs an entry point `load` on TCP 8001, a ClusterIP Service `traefik-load`, a
+  Gateway listener `load` for the public host, and an ingress rule on 8001 for only the
+  pods labelled `vilna.io/egress-synthetic-load: "true"` of the website namespace.
+- The website namespace needs an egress policy that lets only those pods reach Traefik
+  on TCP 8001. It is no egress class, so that no other tenant can ask for it.
+- The rules of `platform/addons/observability` must be deployed with the website in
+  `services`. Until then every analysis is inconclusive.
 - The k6 image is signed by Grafana and not by us. Once the image policy of S6.4 checks
   the website namespaces, it needs an exemption or a signed copy.
 

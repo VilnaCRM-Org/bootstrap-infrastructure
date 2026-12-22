@@ -27,21 +27,24 @@ tests:
     asserts:
       - isKind: {of: HTTPRoute}
       - equal: {path: spec.hostnames, value: [vilnacrmtest.com]}
+      # Only the listener that the tunnel cannot reach.
+      - equal: {path: spec.parentRefs, value: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge, namespace: edge, sectionName: load}]}
       - equal:
           path: spec.rules
           value:
             - matches:
                 - path: {type: PathPrefix, value: /}
-                  headers: [{type: Exact, name: X-Vilna-Synthetic, value: load}]
               backendRefs:
                 - {group: "", kind: Service, name: website, port: 8080, weight: 100}
                 - {group: "", kind: Service, name: website-canary, port: 8080, weight: 0}
   - it: the route of the visitors is unchanged
     values:
       - ../values/valid/synthetic-load.yaml
-    documentSelector: {path: metadata.name, value: website, matchMany: true, skipEmptyTemplates: true}
+    documentSelector: {path: 'spec.parentRefs[0].sectionName', value: website}
     asserts:
-      - notExists: {path: 'spec.rules[0].matches[0].headers'}
+      - isKind: {of: HTTPRoute}
+      - equal: {path: metadata.name, value: website}
+      - lengthEqual: {path: spec.parentRefs, count: 1}
   - it: the plugin moves both routes, and the load starts with the canary
     values:
       - ../values/valid/synthetic-load.yaml
@@ -89,7 +92,7 @@ tests:
     asserts:
       - equal:
           path: spec.metrics[0].provider.job.spec.template.metadata.labels
-          value: {app.kubernetes.io/name: website-load, app.kubernetes.io/part-of: vilnacrm, vilna.io/egress-edge: "true"}
+          value: {app.kubernetes.io/name: website-load, app.kubernetes.io/part-of: vilnacrm, vilna.io/egress-synthetic-load: "true"}
   - it: the smallest share decides the rate
     values:
       - ../values/valid/synthetic-load.yaml
@@ -126,6 +129,8 @@ tests:
       - equal: {path: 'spec.metrics[1].name', value: visitor-errors}
       - notMatchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: synthetic}
       - equal: {path: 'spec.metrics[1].failureCondition', value: 'len(result) == 1 && result[0] > 1'}
+      # Nothing else than a value of both rules may count as "no errors".
+      - matchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: 'and on \(\) service:http_errors:increase15m\{[^}]*\}\nand on \(\) service:http_requests:rate5m\{[^}]*\}\s*$'}
   - it: latency is judged for both as well
     values:
       - ../values/valid/synthetic-load.yaml

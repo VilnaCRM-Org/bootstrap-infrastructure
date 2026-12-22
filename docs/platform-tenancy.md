@@ -20,7 +20,7 @@ tenant:
     from: edge          # edge | api-gateway
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
   scrapePorts: []       # 0-4 TCP ports that observability may scrape
-  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, edge, external
+  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, external
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
@@ -174,7 +174,6 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
-| `edge` | `vilna.io/egress-edge: "true"` | `edge` 8000, the web port of Traefik (load-test Job only) |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 
 `169.254.0.0/16` (including the metadata address `169.254.169.254`) is denied

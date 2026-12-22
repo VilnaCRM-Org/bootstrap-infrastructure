@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS32). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS33). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}

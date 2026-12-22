@@ -2,8 +2,10 @@
 Synthetic load for the canary analysis (S9.9). A k6 Job sends GET requests for public
 pages straight to Traefik inside the cluster, while a canary is in progress. They go
 through their own HTTPRoute `<name>-synthetic`, which has the same Services and the
-same weights as the route of the visitors. Traefik puts the route name into its labels,
-so the recording rules count both sources apart and the analysis judges each of them.
+same weights as the route of the visitors. It attaches only to the listener
+syntheticLoad.sectionName, whose port the Cloudflare Tunnel cannot reach, so no visitor
+can be counted as load. Traefik puts the route name into its labels, so the recording
+rules count both sources apart and the analysis judges each of them.
 */}}
 
 {{/* The one rate that is needed, in requests per minute (VS30 caps it). */}}
@@ -30,7 +32,7 @@ so the recording rules count both sources apart and the analysis judges each of 
 {{- .v.syntheticLoad.host | default (first .v.httpRoute.hostnames) -}}
 {{- end -}}
 
-{{/* VS28 to VS32. */}}
+{{/* VS28 to VS33. */}}
 {{- define "vilna-service.validateload" -}}
 {{- $v := .v -}}
 {{- $load := $v.syntheticLoad -}}
@@ -51,6 +53,11 @@ so the recording rules count both sources apart and the analysis judges each of 
 {{- if or (hasPrefix "*" $host) (not (has $host $v.httpRoute.hostnames)) -}}
 {{- fail (printf "vilna-service: syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard" $host) -}}
 {{- end -}}
+{{- range $ref := $v.httpRoute.parentRefs -}}
+{{- if has ($ref.sectionName | default "") (list "" $load.sectionName) -}}
+{{- fail (printf "vilna-service: with syntheticLoad every httpRoute.parentRefs needs a sectionName other than %q; the route of the visitors would also attach to the listener of the load" $load.sectionName) -}}
+{{- end -}}
+{{- end -}}
 {{- $rate := include "vilna-service.loadrate" . | int -}}
 {{- $cap := mul (int $load.maxRequestsPerSecond) 60 | int -}}
 {{- if gt $rate $cap -}}
@@ -59,16 +66,12 @@ so the recording rules count both sources apart and the analysis judges each of 
 {{- end -}}
 {{- end -}}
 
-{{/* The HTTPRoute of the load: the rules of the service, only with the header. */}}
+{{/* The HTTPRoute of the load: the rules of the service, on the listener of the load. */}}
 {{- define "vilna-service.loadroute" -}}
 {{- if .v.syntheticLoad.enabled -}}
 {{- $route := include "vilna-service.httproute" . | fromYaml -}}
-{{- $header := dict "type" "Exact" "name" "X-Vilna-Synthetic" "value" "load" -}}
-{{- range $rule := $route.spec.rules -}}
-{{- range $match := $rule.matches -}}
-{{- $_ := set $match "headers" (list $header) -}}
-{{- end -}}
-{{- end -}}
+{{- $parent := set (deepCopy (first $route.spec.parentRefs)) "sectionName" .v.syntheticLoad.sectionName -}}
+{{- $_ := set $route.spec "parentRefs" (list $parent) -}}
 {{- $_ := set $route.metadata "name" (printf "%s-synthetic" .v.name) -}}
 {{- toYaml $route -}}
 {{- end -}}
@@ -109,7 +112,7 @@ data:
     export default function load() {
       const path = paths[exec.scenario.iterationInTest % paths.length];
       http.get(`${__ENV.LOAD_TARGET}${path}`, {
-        headers: { Host: __ENV.LOAD_HOST, 'X-Vilna-Synthetic': 'load' },
+        headers: { Host: __ENV.LOAD_HOST },
         timeout: '10s',
       });
     }
@@ -130,7 +133,7 @@ template:
     labels:
       app.kubernetes.io/name: {{ include "vilna-service.loadname" . | quote }}
       app.kubernetes.io/part-of: vilnacrm
-      vilna.io/egress-edge: "true"
+      vilna.io/egress-synthetic-load: "true"
   spec:
     restartPolicy: Never
     priorityClassName: vilna-test

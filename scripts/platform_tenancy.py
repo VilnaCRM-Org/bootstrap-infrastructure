@@ -197,7 +197,6 @@ CLASSES: dict[str, dict[str, Any]] = {
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
     "databases": {"namespace": "databases", "ports": [5432]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
-    "edge": {"namespace": "edge", "shared": True, "ports": [8000]},
     "external": {
         "ports": [443, 587],
         "except": [
@@ -1928,7 +1927,7 @@ PODS: dict[str, Pod] = {
     for key, ns, name, labels, ports in (
         ("open", "tenancy-open", "open", {}, (8080,)),
         ("open-l", "tenancy-open", "open-l", {}, (443,)),
-        ("edge", "edge", "edge", {}, (8000, 8080)),
+        ("edge", "edge", "edge", {}, (8080,)),
         ("obs", "observability", "obs", {}, (8428, 9428, 9999)),
         ("flags", "flags-test", "flags", {}, (1031,)),
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
@@ -2105,7 +2104,6 @@ MATRIX = tuple(
         ("T9", "multi", "valkey", 6379, OPEN),
         ("T9", "multi", "valkey", 16379, OPEN),
         ("T9", "multi", "db", 5432, OPEN),
-        ("T9", "multi", "edge", 8000, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
         ("T9", "route", "gw-t", 8081, OPEN),
@@ -2115,7 +2113,6 @@ MATRIX = tuple(
         ("T2", "none", "valkey", 6379, BLOCKED),
         ("T2", "none", "db", 5432, BLOCKED),
         ("T2", "none", "gw-t", 8081, BLOCKED),
-        ("T2", "none", "edge", 8000, BLOCKED),
         ("T2,T4", "none", EXTERNAL_KEY, 443, BLOCKED),
         ("T4", "none", EXTERNAL_KEY, 587, BLOCKED),
         ("T3", "ext", LINK_LOCAL_KEY, 80, BLOCKED),

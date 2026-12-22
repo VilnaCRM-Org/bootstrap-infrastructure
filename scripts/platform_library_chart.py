@@ -36,6 +36,10 @@ RENDER_NAMESPACE = "default"
 # Fixtures that enable platformObjects render tenancy kinds on purpose.
 TENANCY_FIXTURE_PREFIX = "platform-objects"
 RELEASE = "consumer"
+# The valid fixture whose analysis queries vmalert-tool evaluates.
+QUERIES_FIXTURE = "synthetic-load.yaml"
+QUERIES_TESTS = "tests/fixtures/platform/analysis/analysis_test.yaml"
+CANARY_HASH = "canaryhash"
 CHART_TOOLS = ("helm", "kubeconform", "helm-unittest")
 THIN_TEMPLATE = '{{ include "vilna-service.all" . }}'
 _EXPECT_HEADER = re.compile(r"# expect-error: (\S.*)")
@@ -637,12 +641,43 @@ def run_ci(root: Path, out: Path, deps: pv.Deps) -> int:
     return report.exit_code()
 
 
+def analysis_rules(render: str) -> list[dict[str, str]]:
+    """Return each Prometheus query of the AnalysisTemplates as a recording rule."""
+    return [
+        {
+            "record": f"analysis:{metric['name']}".replace("-", "_"),
+            "expr": provider["query"].replace("{{args.canary-hash}}", CANARY_HASH),
+        }
+        for doc in map(_mapping, yaml.safe_load_all(render))
+        if doc.get("kind") == "AnalysisTemplate"
+        for metric in map(_mapping, _sequence(_mapping(doc.get("spec")).get("metrics")))
+        if (provider := _mapping(_mapping(metric.get("provider")).get("prometheus")))
+    ]
+
+
+def write_queries(root: Path, out: Path) -> int:
+    """Write the queries that ``ci`` rendered, with their tests, for vmalert-tool."""
+    render = out / "render" / QUERIES_FIXTURE
+    if not render.is_file():
+        raise pv.ToolError(f"{render} is missing; run ci first")
+    rules = analysis_rules(render.read_text(encoding="utf-8"))
+    if not rules:
+        raise pv.ToolError(f"{render} has no AnalysisTemplate query")
+    groups = {"groups": [{"name": "analysis", "rules": rules}]}
+    target = out / "queries"
+    pv._write_file(target / "rules.yaml", yaml.safe_dump(groups).encode(), 0o644)
+    tests = (root / QUERIES_TESTS).read_bytes()
+    pv._write_file(target / "analysis_test.yaml", tests, 0o644)
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="platform_library_chart")
     sub = parser.add_subparsers(dest="command", required=True)
-    item = sub.add_parser("ci")
-    item.add_argument("--repo-root", required=True)
-    item.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
+    for command in ("ci", "queries"):
+        item = sub.add_parser(command)
+        item.add_argument("--repo-root", required=True)
+        item.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR)
     return parser
 
 
@@ -656,8 +691,10 @@ def main(
     """Run the CLI; side effects are injectable for tests."""
     args = _build_parser().parse_args(argv)
     try:
-        deps = pv.Deps(clock, runner, opener)
-        return run_ci(Path(args.repo_root), Path(args.output_dir), deps)
+        root, out = Path(args.repo_root), Path(args.output_dir)
+        if args.command == "queries":
+            return write_queries(root, out)
+        return run_ci(root, out, pv.Deps(clock, runner, opener))
     except pv.UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

@@ -144,16 +144,20 @@ spec:
 {{- $latencyMetrics := include "vilna-service.analysismetric" (dict "ctx" . "name" "latency-p95" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $latency) -}}
 {{- /*
 With synthetic load the metrics above judge the load, which must be there. These two
-judge the visitors on their own, however few they are. They can only fail the canary:
-"or vector(0)" stands for "no visitor saw a problem" and never replaces the load.
+judge the visitors on their own, however few they are. "No visitor saw a problem" is 0
+only while the two recording rules below have a value: they are 0 without visitors and
+absent when a scrape target is down or a rule is missing, which is inconclusive.
+"or on () vector(0)" only makes the limit stricter when stable had no visitors.
 */ -}}
 {{- if $load -}}
 {{- $vc := include "vilna-service.ruleselector" (merge (dict "revision" "canary" "source" "visitors") .) -}}
 {{- $vs := include "vilna-service.ruleselector" (merge (dict "revision" "stable" "source" "visitors") .) -}}
-{{- $visitorErrors := printf "(\n  avg_over_time(%s%s[15m])\n  / on ()\n  clamp_min(2 * avg_over_time(%s%s[15m]) or on () vector(0), %v)\n  and on () (max_over_time(service:http_errors:increase15m%s[5m]) > %d)\n)\nor on () vector(0)" $ratio $vc $ratio $vs $v.analysis.maxErrorRatio $vc (int $v.analysis.maxVisitorErrors) -}}
-{{- $visitorBusy := printf $busy $vc $v.analysis.minRequestRate -}}
-{{- $visitorStableBusy := printf $busy $vs $v.analysis.minRequestRate -}}
-{{- $visitorLatency := printf "(\n  (avg_over_time(%s%s[10m]) %s)\n  / on ()\n  clamp_min((avg_over_time(%s%s[10m]) %s), %v)\n)\nor on () vector(0)" $p95 $vc $visitorBusy $p95 $vs $visitorStableBusy $v.analysis.latencyFloorSeconds -}}
+{{- $min := $v.analysis.minRequestRate -}}
+{{- $rate := "service:http_requests:rate5m" -}}
+{{- $count := printf "service:http_errors:increase15m%s" $vc -}}
+{{- $seen := int $v.analysis.maxVisitorErrors -}}
+{{- $visitorErrors := printf "(\n  avg_over_time(%s%s[15m])\n  / on ()\n  clamp_min(2 * avg_over_time(%s%s[15m]) or on () vector(0), %v)\n  and on () (max_over_time(%s[5m]) > %d)\n  or on ()\n  0 * (max_over_time(%s[5m]) <= %d)\n)\nand on () %s\nand on () %s%s" $ratio $vc $ratio $vs $v.analysis.maxErrorRatio $count $seen $count $seen $count $rate $vc -}}
+{{- $visitorLatency := printf "(\n  (avg_over_time(%s%s[10m]) %s)\n  / on ()\n  clamp_min((avg_over_time(%s%s[10m]) %s), %v)\n  or on ()\n  0 * (%s%s < %v)\n  or on ()\n  0 * (%s%s < %v)\n)\nand on () %s%s\nand on () %s%s" $p95 $vc (printf $busy $vc $min) $p95 $vs (printf $busy $vs $min) $v.analysis.latencyFloorSeconds $rate $vc $min $rate $vs $min $rate $vc $rate $vs -}}
 {{- $errorMetrics = printf "%s\n%s" $errorMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-errors" "limit" 1 "delay" "5m" "count" 6 "query" $visitorErrors)) -}}
 {{- $latencyMetrics = printf "%s\n%s" $latencyMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-latency" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $visitorLatency)) -}}
 {{- end -}}

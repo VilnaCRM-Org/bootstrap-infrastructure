@@ -220,11 +220,18 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
+# The same image as VMALERT_TOOL_IMAGE of the observability rules (S9.2).
+ANALYSIS_VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
+
 .PHONY: test-library-chart
-test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart.
+test-library-chart: ## Lint, render, schema-check and unit-test the vilna-service library chart, and evaluate its canary queries with vmalert-tool.
 	mkdir -p .artifacts/platform-library-chart
 	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
+	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py queries \
+		--repo-root . --output-dir .artifacts/platform-library-chart
+	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
+		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
 PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc

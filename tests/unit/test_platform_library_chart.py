@@ -1,4 +1,4 @@
-"""Library chart helper tests: LC001-LC012, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC012, exit codes, isolation and queries."""
 
 from __future__ import annotations
 
@@ -1670,3 +1670,48 @@ def test_lc012_a_render_with_a_non_mapping_document_is_a_finding(
     assert code == 1 and "LC012" in only_rules(out)
     finding = next(f for f in report_of(out)["findings"] if f["rule"] == "LC012")
     assert finding["message"] == "every YAML document must be a mapping"
+
+
+QUERY_TEMPLATE = """
+kind: AnalysisTemplate
+spec:
+  metrics:
+    - name: visitor-errors
+      provider: {prometheus: {query: 'up{hash="{{args.canary-hash}}"}'}}
+    - name: load
+      provider: {job: {}}
+---
+kind: Service
+"""
+
+
+def queries(tmp_path: Path, render: str | None) -> tuple[int, Path]:
+    if render is not None:
+        (tmp_path / "render").mkdir()
+        (tmp_path / "render" / plc.QUERIES_FIXTURE).write_text(render, "utf-8")
+    argv = ["queries", "--repo-root", str(ROOT), "--output-dir", str(tmp_path)]
+    return plc.main(argv), tmp_path / "queries"
+
+
+def test_queries_become_recording_rules_next_to_their_tests(tmp_path: Path) -> None:
+    code, out = queries(tmp_path, QUERY_TEMPLATE)
+    assert code == 0
+    groups = yaml.safe_load((out / "rules.yaml").read_text(encoding="utf-8"))["groups"]
+    assert groups[0]["rules"] == [
+        {"record": "analysis:visitor_errors", "expr": 'up{hash="canaryhash"}'}
+    ]
+    tests = yaml.safe_load((out / "analysis_test.yaml").read_text(encoding="utf-8"))
+    assert tests["rule_files"] == ["rules.yaml"]
+
+
+@pytest.mark.parametrize(
+    ("render", "message"), [(None, "run ci first"), ("kind: Service", "no Analysis")]
+)
+def test_queries_without_a_render_or_a_query_fail(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    render: str | None,
+    message: str,
+) -> None:
+    assert queries(tmp_path, render)[0] == 3
+    assert message in capsys.readouterr().err

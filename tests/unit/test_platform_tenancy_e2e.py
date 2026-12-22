@@ -521,7 +521,6 @@ def test_multi_pod_carries_every_in_cluster_class_label() -> None:
             "valkey",
             "valkey-history",
             "databases",
-            "edge",
         )
     }
     assert tpt.PODS["ext"].labels == {"vilna.io/egress": "external"}

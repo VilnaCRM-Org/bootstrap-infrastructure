@@ -11,6 +11,7 @@ vilna-service:
     parentRefs:
       - name: edge
         namespace: edge
+        sectionName: website
     hostnames:
       - vilnacrmtest.com
     rules:

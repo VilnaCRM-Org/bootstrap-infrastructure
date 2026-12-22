@@ -85,7 +85,10 @@ syntheticLoad:
     repository: docker.io/grafana/k6
     # 1.8.3
     digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
-  target: http://traefik.edge.svc.cluster.local
+  # A Service and a Gateway listener of their own: the tunnel reaches neither, so no
+  # visitor can send requests that count as load.
+  target: http://traefik-load.edge.svc.cluster.local:8001
+  sectionName: load
   # `host` is absent by default: the first of httpRoute.hostnames.
   paths: [/]
   maxRequestsPerSecond: 10
