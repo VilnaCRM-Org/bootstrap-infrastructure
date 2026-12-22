@@ -432,12 +432,13 @@ def test_fast_checks_still_run_on_every_draft_push():
     assert heavy_keys == {"changes", "local_battery", "cluster"}
 
 
-def test_mutation_and_edge_spike_never_run_on_pull_requests():
+def test_mutation_edge_spike_and_canary_never_run_on_pull_requests():
     text = "".join(path.read_text() for path in WORKFLOWS)
     assert "make test-mutation" not in text
-    spike = _workflow("k8s-edge-spike.yml")
-    triggers = spike.get("on", spike.get(True))
-    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    for name in ("k8s-edge-spike.yml", "canary-e2e.yml"):
+        workflow = _workflow(name)
+        triggers = workflow.get("on", workflow.get(True))
+        assert set(triggers) == {"schedule", "workflow_dispatch"}, name
 
 
 def test_integration_lives_in_pr_checks_and_feeds_coverage():

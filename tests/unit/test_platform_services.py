@@ -267,13 +267,14 @@ def route(path: str = "/", weights: tuple[int, int] = (100, 0)) -> dict[str, Any
     }
 
 
-def without_ignored(document: dict[str, Any]) -> Any:
+def without_ignored(document: dict[str, Any], index: int = 0) -> Any:
     """Drop the ignored fields with ``del()``, as Argo CD does before it compares."""
     rules = tps.expected_appset()["spec"]["template"]["spec"]["ignoreDifferences"]
-    assert [(item["group"], item["kind"]) for item in rules] == [
-        ("gateway.networking.k8s.io", "HTTPRoute")
+    assert [(item.get("group", ""), item["kind"]) for item in rules] == [
+        ("gateway.networking.k8s.io", "HTTPRoute"),
+        ("", "Service"),
     ]
-    (path,) = rules[0]["jqPathExpressions"]
+    (path,) = rules[index]["jqPathExpressions"]
     jq = shutil.which("jq")
     assert jq
     done = subprocess.run(  # noqa: S603
@@ -297,6 +298,15 @@ def test_only_the_weights_of_a_route_are_no_drift() -> None:
     port = route()
     port["spec"]["rules"][0]["backendRefs"][1]["port"] = 81
     assert without_ignored(port) != git
+
+
+def test_only_the_pod_hash_of_a_selector_is_no_drift() -> None:
+    def service(**selector: str) -> dict[str, Any]:
+        return {"spec": {"selector": {"app": "website", **selector}}}
+
+    git = without_ignored(service(), 1)
+    assert without_ignored(service(**{"rollouts-pod-template-hash": "x"}), 1) == git
+    assert without_ignored(service(other="x"), 1) != git
 
 
 def test_a_change_of_the_rules_from_git_is_applied() -> None:

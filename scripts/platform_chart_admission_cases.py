@@ -470,6 +470,17 @@ DENIED: dict[str, tuple[str, Change]] = {
         "AD010",
         _route("spec", "parentRefs", value=[{"name": "other", "namespace": "edge"}]),
     ),
+    "route-both-gateways": (
+        "AD010",
+        _route(
+            "spec",
+            "parentRefs",
+            value=[
+                {"name": "edge", "namespace": "edge"},
+                {"name": "edge-load", "namespace": "edge"},
+            ],
+        ),
+    ),
     "route-gateway-in-own-namespace": (
         "AD010",
         _route("spec", "parentRefs", value=[{"name": "edge"}]),

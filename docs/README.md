@@ -134,6 +134,7 @@ CI checks run inside the Docker workspace and are grouped by trigger profile. Re
 - `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: Pulumi structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Integration suite, the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
 - `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the preview guardrails) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
+- `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host nightly and by `workflow_dispatch`, never on pull requests; a failed nightly run opens an issue through `nightly-failure-alert.yml`; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
 These checks do not require AWS or Pulumi credentials by default. They use
@@ -284,7 +285,7 @@ Continuous integration runs automatically on every pull request. You can also va
   metrics come from and how to enable it.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
-  `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
+  `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),

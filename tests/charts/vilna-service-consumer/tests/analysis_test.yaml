@@ -84,7 +84,6 @@ tests:
     documentSelector: {path: kind, value: AnalysisTemplate, matchMany: true}
     asserts:
       - matchRegex: {path: metadata.name, pattern: ^(error-rate|latency-p95|restarts)$}
-      - lengthEqual: {path: spec.metrics, count: 1}
       - equal: {path: 'spec.metrics[0].failureLimit', value: 0}
       - equal: {path: 'spec.metrics[0].inconclusiveLimit', value: 0}
       - greaterOrEqual: {path: 'spec.metrics[0].count', value: 1}
@@ -107,6 +106,38 @@ tests:
       - equal: {path: 'spec.metrics[0].initialDelay', value: 10m}
       - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'avg_over_time\(service:http_server_request_duration_seconds:p95_5m\{.*\[10m\]'}
       - equal: {path: 'spec.metrics[0].failureCondition', value: 'len(result) == 1 && result[0] > 1.5'}
+  - it: the canary also has an absolute limit, however bad stable is
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: error-rate}
+    asserts:
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: '(?s)/ on \(\)\nclamp_max\(clamp_min\(.*, 0\.005\), 0\.02\)'}
+  - it: the absolute limit of the latency is one second
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: latency-p95}
+    asserts:
+      - matchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: '(?s)/ on \(\)\nclamp_max\(clamp_min\(.*, 0\.05\), 0\.666'}
+  - it: a stable version above the absolute limit is inconclusive and never a success
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: error-rate}
+    asserts:
+      - lengthEqual: {path: spec.metrics, count: 2}
+      - equal: {path: 'spec.metrics[1].name', value: stable-errors}
+      - equal: {path: 'spec.metrics[1].successCondition', value: 'len(result) == 1 && result[0] <= 0.02'}
+      - equal: {path: 'spec.metrics[1].failureCondition', value: "false"}
+      - equal: {path: 'spec.metrics[1].inconclusiveLimit', value: 0}
+      - equal: {path: 'spec.metrics[1].count', value: 6}
+  - it: a slow stable version is inconclusive as well
+    values:
+      - ../values/valid/canary-analysis.yaml
+    documentSelector: {path: metadata.name, value: latency-p95}
+    asserts:
+      - lengthEqual: {path: spec.metrics, count: 2}
+      - equal: {path: 'spec.metrics[1].name', value: stable-latency}
+      - equal: {path: 'spec.metrics[1].successCondition', value: 'len(result) == 1 && result[0] <= 1'}
+      - equal: {path: 'spec.metrics[1].failureCondition', value: "false"}
   - it: the restarts are those of the canary pods, and count without traffic
     values:
       - ../values/valid/canary-analysis.yaml

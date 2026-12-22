@@ -1,0 +1,9 @@
+# expect-error: at '/canary/fastRollbackMinutes': maximum: got 61, want 60
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  canary: {fastRollbackMinutes: 61}

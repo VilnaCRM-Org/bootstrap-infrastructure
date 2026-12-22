@@ -38,6 +38,37 @@ The website namespace is `website-test` in test and `website` in prod.
   `traefik.providers.kubernetesGateway.namespaces`, and a binding in that
   namespace (see "Access of Traefik").
 
+## Entry point of the synthetic load
+
+The canary of a quiet site is judged by a load Job
+([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). Its requests use an entry
+point of their own, so that they are counted apart from visitors and no visitor can fake
+them. It is off in every environment. To turn it on, in `values-<env>.yaml` of the edge:
+
+```yaml
+traefik:
+  ports:
+    load: {enabled: true}
+  service:
+    additionalServices:
+      load: {enabled: true}
+```
+
+- Traefik then listens on 8001, and the ClusterIP Service `traefik-load` has only that
+  port. The Service `traefik`, to which the tunnel sends everything, does not have it. The
+  render fails outside the mode `tunnel` and with a hostPort.
+- A second Gateway, `edge-load`, has the only listener on this port. Only the website
+  namespace may attach to it. The public Gateway `edge` stays as it is, so a route that
+  names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
+  Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
+- The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
+  the website namespace. The connector is refused.
+- The website namespace needs its side as well: `syntheticLoad` of the tenant
+  ([Platform tenancy](platform-tenancy.md)).
+
+ED010 checks all of this with the load on and off: both values must be equal, and while
+they are off there is no port, Service, second Gateway or rule.
+
 ## Client address
 
 **No backend may trust a client-address header behind this edge until the owner has

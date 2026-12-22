@@ -18,6 +18,10 @@ argo-rollouts:
   controller:
     createClusterRole: false
     replicas: 1
+    # The state of every Rollout, for the alert on a canary that waits for a person.
+    # The NetworkPolicy admits only vmagent of the add-on observability.
+    metrics:
+      enabled: true
     image:
       registry: quay.io
       repository: argoproj/argo-rollouts
