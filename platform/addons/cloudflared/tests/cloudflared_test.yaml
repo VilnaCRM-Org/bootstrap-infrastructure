@@ -126,7 +126,7 @@ tests:
     asserts:
       - failedTemplate: {errorMessage: "image.digest must match ^sha256:[0-9a-f]{64}$"}
 
-  - it: the NetworkPolicy allows no ingress and only DNS and tunnel egress
+  - it: the NetworkPolicy allows no ingress and only DNS, tunnel and edge egress
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/networkpolicy.yaml
@@ -149,4 +149,11 @@ tests:
       - equal:
           path: spec.egress[1].ports
           value: [{protocol: TCP, port: 7844}, {protocol: UDP, port: 7844}, {protocol: TCP, port: 443}]
-      - lengthEqual: {path: spec.egress, count: 2}
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: edge}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+            ports: [{protocol: TCP, port: 8000}]
+      - lengthEqual: {path: spec.egress, count: 3}

@@ -1019,6 +1019,76 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
   for months), and serving both sites first (crm needs the API path for its
   runtime config, which would pull the gateway into the first milestone).
 
+### ADR-52 Traefik is the edge behind the tunnel
+
+- Status: Proposed (2026-12-22, S26.5). Needs the decision of the product owner.
+  If accepted it replaces the candidate order of ADR-5; ADR-43 stays as it is
+  except for the client-address wording in open point 1.
+- Context: the website (ADR-51) is the first user of the edge, so an edge is
+  needed before the comparison spikes S26.2 to S26.4 run. On 2026-12-17 the
+  product owner chose Traefik for S26.5 (decision record OQ-EDGE in
+  `specs/issue-623-edge-harness-traefik/research.md`). The S26.1 results on
+  Traefik came three days later, so this ADR puts them next to that choice.
+- Evidence: the S26.1 harness ran once per candidate on a single-node k3d
+  cluster (k3s v1.32.5) with a curl pod in place of cloudflared. Traefik v3.8.3,
+  chart 43.3.1 and Gateway API v1.7.0: CI run 50618658685, verdict `pass`,
+  `specs/issue-623-edge-harness-traefik/evidence/`. agentgateway v1.8.1: CI run
+  49956490726, verdict `pass`, `specs/issue-623-edge-harness/evidence/`.
+
+| Criterion | Blocking | Traefik | agentgateway |
+| --- | --- | --- | --- |
+| H1 harness installs, runs and cleans up | harness | PASS | PASS |
+| H2 Rollouts weights 25, 50, 100 and abort | yes | PASS | PASS |
+| H3 real client address reaches the backend | yes | PASS, only as `CF-Connecting-IP` | PASS, copied into `X-Real-IP` |
+| H4 forged address headers do not reach the backend as trusted | yes | PASS, `Forwarded` removed by a filter on each HTTPRoute | PASS |
+| H5a NetworkPolicy admits only `cloudflared` | yes | PASS | PASS |
+| H5b forged `CF-Connecting-IP` without that policy | no | FINDING: accepted, so the policy is the only trust boundary | FINDING: the same |
+| H6 website hosts, assets, 404s, weights, route hijack refused | yes | PASS | PASS |
+| H7a PROXY v2 from the client side (client switch) | no | FINDING: accepted, but a trusted source may omit the header | PASS, strict |
+| H7b PROXY v2 to the backend (client switch) | no | N/A through the Gateway API path | UNSUPPORTED |
+| H7c TLS passthrough by SNI (client switch) | no | FINDING: an unknown SNI gets a non-backend certificate | PASS |
+| H8 report written | harness | PASS | PASS |
+| H9 ClusterIP edge gives no answer on the node address | yes | PASS | PASS |
+| H10 `hostPort` and ServiceLB `Local` switches | no | PASS | PASS |
+| H11 two replicas and a PDB survive a rolling restart | no | PASS; spread across nodes not tested | PASS; the same limit |
+| H12 certificate reload | no | FINDING: rotation works, a malformed Secret drops the previous certificate | FINDING: the same |
+| H13 backend admits only namespace `edge` | no | PASS | PASS |
+
+- Decision (proposed): Traefik v3.8 with the Gateway API provider is the edge. It
+  is a ClusterIP Service behind cloudflared (`edge.mode=tunnel`); `hostPort` and
+  ServiceLB stay client switches (S4.10). The gateway features that E16 verifies
+  are the trusted client address (S16.5), the PROXY v2 switch (S16.5) and
+  certificate reload (S16.6).
+- Not decided by the evidence: both candidates pass every blocking criterion, so
+  the harness does not favour Traefik. agentgateway did better on H3, H7a and
+  H7c. This is not the full comparison: Envoy Gateway was not run, and S26.2 to
+  S26.4 (SSE idle timeouts, rate limit, arm64, Gateway API conformance) have not
+  run for any candidate. They follow M-WEB and must report before S0.9.
+- Open points for the owner:
+  1. Client address. S3.1 and ADR-43 say that the edge always overwrites the
+     client-address header from `CF-Connecting-IP`. Traefik v3.8.3 has no
+     built-in way to copy one header into another: `forwardedHeaders` knows only
+     trusted CIDRs, and the headers middleware sets fixed values. It drops
+     client-sent `X-Real-IP` and `X-Forwarded-*` and writes its own peer, the
+     cloudflared pod. Options: (a) backends read `CF-Connecting-IP` and never
+     `X-Real-IP` or `X-Forwarded-For`, and the acceptance text of S3.1 and
+     ADR-43 is changed to that; (b) a Traefik plugin, which is third-party code
+     on the hot path; (c) agentgateway, which can copy the header. The website
+     does not use the client address, so M-WEB does not wait for this; S16.5
+     does. Recommended: (a).
+  2. The NetworkPolicy of namespace `edge` is the only thing that makes
+     `CF-Connecting-IP` trustworthy. Any pod in namespace `cloudflared`, or a
+     removed policy, breaks that trust.
+  3. Not proven: that Cloudflare replaces a client-sent `CF-Connecting-IP`
+     through the real tunnel (S3.1 external probe, S16.11), proxies on different
+     nodes, and the k3s version of the clusters (v1.34).
+- Consequences if accepted: the platform owns the Gateway API CRDs, and every
+  Traefik upgrade has to match a Gateway API version; the harness criteria are
+  the regression test of an upgrade.
+- If the owner declines: S3.1 stops, and the next candidate is agentgateway,
+  which has the same harness evidence. The tunnel target name and the Gateway
+  contract for routes do not depend on the product.
+
 ## Risk Register
 
 Mitigations are those of strategy §10.1. R16 to R20, R22 and R37 are superseded or closed by the hosting round of 2026-12-12; R1, R2, R14, R29, R30, R31, R36, R43 and R48 are superseded or closed by the greenfield round of 2026-12-12; R53 to R70 are new. Epics name where the mitigation is delivered; phases name the first check.

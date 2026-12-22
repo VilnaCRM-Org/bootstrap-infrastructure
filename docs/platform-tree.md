@@ -385,6 +385,6 @@ change enables it after the tunnel token Secret exists. Its project
 `addon-cloudflared` allows only Deployment, PodDisruptionBudget and NetworkPolicy
 in the `cloudflared` namespace, which first boot creates. Its helm-unittest suite
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
-the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns and tunnel
-egress only; kubelet probes rely on k3s kube-router accepting node-local
+the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
+egress and TCP 8000 to the Traefik pods of namespace `edge`. Kubelet probes rely on k3s kube-router accepting node-local
 sources, which the k3d end-to-end test must prove before the add-on is enabled.
