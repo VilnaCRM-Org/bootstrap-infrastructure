@@ -132,6 +132,7 @@ known_first_party = [
     "_site_probe",
     "_soak",
     "prod_branch",
+    "prod_watch",
     "promote",
     "release_pr",
     "release_record",

@@ -2364,6 +2364,8 @@ As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `servic
 - **Given** the failure status on a commit, **When** the next scheduled run starts, **Then** that commit and every earlier one are excluded and nothing promotes while a hold is open
 - **Given** a `hold-prod` issue closed by a human after a failure on commit X, **When** the next run starts, **Then** X and every earlier commit stay excluded and a newer release commit that passes the gates still promotes
 
+**Amended on 2026-12-22 (#464):** there is no commit status. The history of `deploy/prod` excludes a failed commit and every earlier one. A canary that is paused because of too little traffic opens a hold but is not rolled back. See `specs/issue-438-release-pr/architecture.md`.
+
 **Verification:** Rehearsal in P2; unit tests
 
 **Depends on:** S8.7

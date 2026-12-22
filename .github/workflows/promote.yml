@@ -1,9 +1,10 @@
 name: Promote
 
-# S8.4, S8.5 and S8.7 (issues 460, 461 and 463). Observes the test site from outside,
+# S8.4, S8.5, S8.7, S8.8 (issues 460, 461, 463, 464). Observes the test site from outside,
 # keeps how long it served each release, and decides whether the release that `main`
 # names may go to prod. The job `promote` then adds one commit to `deploy/prod` of the
-# service, which Argo CD of the prod cluster follows.
+# service, which Argo CD of the prod cluster follows. The job `watch` asks prod whether
+# the rollout ended well. If not, `settle` stops promotions and puts the old release back.
 # See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED is `true`.
 
 on:
@@ -45,6 +46,7 @@ jobs:
       contents: read
     outputs:
       promote: ${{ steps.select.outputs.promote }}
+      watch: ${{ steps.select.outputs.watch }}
     env:
       # Copy of tools.cosign in platform/versions.yaml.
       COSIGN_VERSION: 3.1.6
@@ -133,6 +135,8 @@ jobs:
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
     environment: release
+    outputs:
+      commit: ${{ steps.move.outputs.commit }}
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
@@ -163,9 +167,85 @@ jobs:
           # An open `hold-prod` issue stops the write.
           permission-issues: read
       - name: Move deploy/prod and tag it
+        id: move
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
           python3 scripts/prod_branch.py promote --service "$SERVICE" \
-            --plan "$RUNNER_TEMP/plan/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
+            --plan "$RUNNER_TEMP/plan/plan.json" --github-output "$GITHUB_OUTPUT" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  watch:
+    name: Watch the rollout in prod
+    needs:
+      - dispatch-guard
+      - select
+      - promote
+    if: needs.select.outputs.watch == 'true' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    # Without a verdict in this time `settle` stops promotions.
+    timeout-minutes: 70
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.watch.outputs.verdict }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Ask prod which commit it serves
+        id: watch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.promote.outputs.commit }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prod_watch.py watch --service "$SERVICE" --commit "$COMMIT" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  settle:
+    name: Hold promotions and go back
+    needs:
+      - dispatch-guard
+      - select
+      - promote
+      - watch
+    # Runs after every end of the watch but a healthy one. No stop blocks it.
+    if: always() && needs.dispatch-guard.result == 'success' && needs.promote.result == 'success' && needs.select.outputs.watch == 'true' && needs.watch.outputs.verdict != 'healthy' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Mint a token for this one repository
+        id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: website
+          permission-contents: write
+          permission-issues: write
+      - name: Open the hold and put the release before back
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          COMMIT: ${{ needs.promote.outputs.commit }}
+          VERDICT: ${{ needs.watch.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prod_watch.py settle --service "$SERVICE" --commit "$COMMIT" \
+            --verdict "$VERDICT" | tee -a "$GITHUB_STEP_SUMMARY"

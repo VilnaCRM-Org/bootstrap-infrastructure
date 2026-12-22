@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,7 @@ class FakeGitHub:
         self.artifacts: list[dict[str, Any]] = []
         self.runs: dict[int, dict[str, Any]] = {}
         self.own = [OLDER, OWN]
+        self.deployed_at = "1970-01-01T00:00:00Z"
 
     @staticmethod
     def commit(branch: str, index: int) -> str:
@@ -98,6 +100,8 @@ class FakeGitHub:
         if tail.startswith("compare/"):
             line = [*self.source, self.commit("main", 0)]
             return self._compare(line, tail)
+        if tail == f"commits/{self.commit('deploy/prod', 0)}":
+            return {"commit": {"committer": {"date": self.deployed_at}}}
         head = tail.removeprefix("commits?sha=").partition("&")[0]
         assert tail == f"commits?sha={head}&path={rr.RELEASE_PATH}&per_page=30"
         branch = "main" if head == self.commit("main", 0) else "deploy/prod"
@@ -209,7 +213,9 @@ class World:
     def chosen(self) -> str | None:
         promote = (self.root / "output").read_text(encoding="utf-8")
         plan = self.root / "plan.json"
-        assert promote == f"promote={json.dumps(plan.exists())}\n"
+        # The catalog of this repository does not deploy the website to prod yet.
+        watch = "watch=false\n" if plan.exists() else ""
+        assert promote == f"promote={json.dumps(plan.exists())}\n{watch}"
         if not plan.exists():
             assert "nothing to promote: " in self.text
             return None
@@ -423,6 +429,35 @@ def test_both_environments_must_analyse_the_canary(
     world.github.chart[f"values-{name}.yaml"] = "{}"
     assert soaked(world) is None
     assert f"the canary analysis is off in {env}" in world.text
+
+
+def test_nothing_is_promoted_while_the_last_deployment_is_watched(
+    world: World,
+) -> None:
+    world.github.history["deploy/prod"] = [record(C1).render()]
+    done = world.now + 9 * 900 + 1
+    world.github.deployed_at = (
+        datetime.fromtimestamp(done - pm.WATCHED, UTC)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    world.serve(C2)
+    assert world.serve(C3, runs=8) is None
+    assert "the last deployment is still being watched" in world.text
+    assert world.serve(C3) == C3
+
+
+def test_only_a_deployed_service_is_watched(tmp_path: Path) -> None:
+    path = tmp_path / pm.TENANTS_DIR / "website.yaml"
+    path.parent.mkdir(parents=True)
+    for text, watched in (
+        ("tenant: {name: website}", False),
+        ("tenant: {deploy: {test: true, prod: false}}", False),
+        ('tenant: {deploy: {test: true, prod: "true"}}', False),
+        ("tenant: {deploy: {test: true, prod: true}}", True),
+    ):
+        path.write_text(text, encoding="utf-8")
+        assert pm._is_deployed(tmp_path, "website") is watched
 
 
 def test_the_soak_is_never_shorter_than_an_hour() -> None:

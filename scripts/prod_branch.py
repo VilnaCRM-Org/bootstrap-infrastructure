@@ -144,17 +144,24 @@ class ProdBranch:
         return str(self._call("POST", "commits", commit)["sha"])
 
     def _move(self, parent: str | None, commit: str, day: str) -> str:
-        """Make ``commit`` the head, if ``parent`` still is; return its tag."""
+        """Make ``commit`` the head, if ``parent`` still is; return its tag.
+
+        A failed tag does not undo the deployment, so it must not hide it either.
+        """
         if parent is None:
             ref = f"refs/heads/{PROD_BRANCH}"
             self._call("POST", "refs", {"ref": ref, "sha": commit})
         else:
             update = {"sha": commit, "force": False}
             self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
-        return self.tag(commit, day)
+        try:
+            return self.tag(commit, day)
+        except HttpError as error:
+            print(f"::warning::{error}; the next deployment adds the tag")
+            return "a commit without a tag"
 
-    def promote(self, plan: Promotion, day: str) -> str:
-        """Deploy the planned release to prod; return what was done."""
+    def promote(self, plan: Promotion, day: str) -> tuple[str, str]:
+        """Deploy the planned release to prod; return the commit and its tag."""
         if plan.record.service != self.service:
             raise RefusedError("the plan is for another service")
         head = self.head()
@@ -171,16 +178,17 @@ class ProdBranch:
         holds = open_holds(self.github, self.releases.repo)
         if holds:
             raise RefusedError(f"open {HOLD_LABEL} issues: {holds}")
-        tag = self._move(head, commit, day)
-        return f"{plan.record.source_sha} goes to prod as {tag}"
+        return commit, self._move(head, commit, day)
 
-    def rollback(self, name: str, day: str) -> str:
+    def rollback(self, name: str, day: str, only: str | None = None) -> str:
         """Deploy the release of an earlier tag again; return what was done.
 
         Without a name it is the newest release that is older than the current one.
-        A hold does not matter here.
+        A hold does not matter here. With ``only`` it replaces no other commit.
         """
         head = self.head()
+        if only is not None and head != only:
+            raise RefusedError(f"{PROD_BRANCH} moved on, so it stays as it is")
         current = self.releases.record(head) if head else None
         if head is None or current is None:
             raise RefusedError(f"{PROD_BRANCH} holds no release")
@@ -219,6 +227,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     promote = commands.add_parser("promote")
     promote.add_argument("--plan", type=Path, required=True)
+    promote.add_argument("--github-output", type=Path, required=True)
     rollback = commands.add_parser("rollback")
     rollback.add_argument("--tag", default="")
     for command in (promote, rollback):
@@ -239,7 +248,10 @@ def _run(
         return branch.rollback(args.tag, day)
     plan = load_promotion(args.plan.read_text(encoding="utf-8"))
     plan.check(run_name(env), now)
-    return branch.promote(plan, day)
+    commit, tag = branch.promote(plan, day)
+    with args.github_output.open("a", encoding="utf-8") as handle:
+        handle.write(f"commit={commit}\n")
+    return f"{plan.record.source_sha} goes to prod as {tag}"
 
 
 def main(

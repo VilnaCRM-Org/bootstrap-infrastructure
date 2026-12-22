@@ -133,6 +133,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_site_probe",
         "_soak",
         "prod_branch",
+        "prod_watch",
         "promote",
         "release_pr",
         "release_record",

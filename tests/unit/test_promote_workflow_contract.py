@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _site_probe as st  # noqa: E402
+import prod_watch as pw  # noqa: E402
 import promote as pm  # noqa: E402
 
 TEXT = (ROOT / pm.WORKFLOW).read_text(encoding="utf-8")
@@ -57,7 +58,7 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
 
 
 def test_the_selection_reads_only_and_holds_no_secret() -> None:
-    assert set(JOBS) == {"dispatch-guard", "select", "promote"}
+    assert set(JOBS) == {"dispatch-guard", "select", "promote", "watch", "settle"}
     assert DOCUMENT["permissions"] == JOBS["dispatch-guard"]["permissions"] == {}
     assert SELECT["permissions"] == {"actions": "read", "contents": "read"}
     assert "environment" not in SELECT and "secrets." not in str(SELECT)
@@ -78,7 +79,10 @@ def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
         "&& needs.select.outputs.promote == 'true' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
-    assert SELECT["outputs"] == {"promote": "${{ steps.select.outputs.promote }}"}
+    assert SELECT["outputs"] == {
+        "promote": "${{ steps.select.outputs.promote }}",
+        "watch": "${{ steps.select.outputs.watch }}",
+    }
     hand = step(UPLOAD, "promotion-plan")
     assert hand["if"] == "steps.select.outputs.promote == 'true'"
     take = PROMOTE["steps"][2]
@@ -91,7 +95,7 @@ def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
 def test_the_token_may_only_write_contents_of_the_service() -> None:
     assert PROMOTE["environment"] == "release"
     assert PROMOTE["permissions"] == {"contents": "read"}
-    assert TEXT.count("secrets.") == 1
+    assert TEXT.count("secrets.") == 2
     mint = PROMOTE["steps"][3]
     assert mint["with"] == {
         "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
@@ -121,7 +125,7 @@ def test_the_state_comes_only_from_the_located_run() -> None:
 
 
 def test_values_reach_scripts_only_through_the_environment() -> None:
-    for item in [*STEPS, *PROMOTE["steps"]]:
+    for item in [item for job in JOBS.values() for item in job.get("steps", [])]:
         assert "${{" not in item.get("run", "")
 
 
@@ -134,6 +138,43 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
     assert STEPS[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+
+
+# The watch
+
+
+def test_the_watch_follows_the_commit_of_this_run_without_a_key() -> None:
+    job = JOBS["watch"]
+    assert job["needs"] == ["dispatch-guard", "select", "promote"]
+    assert job["if"] == f"needs.select.outputs.watch == 'true' && {SAME_ACTOR}"
+    assert "environment" not in job and "secrets." not in str(job)
+    assert job["permissions"] == {"contents": "read"}
+    assert job["outputs"] == {"verdict": "${{ steps.watch.outputs.verdict }}"}
+    commit = "${{ needs.promote.outputs.commit }}"
+    for name in ("watch", "settle"):
+        assert JOBS[name]["steps"][-1]["env"]["COMMIT"] == commit
+    # The job outlives the limit of the script, and no promotion starts before both end.
+    minutes = job["timeout-minutes"], JOBS["settle"]["timeout-minutes"]
+    assert pw.LIMIT < minutes[0] * 60 and sum(minutes) * 60 <= pm.WATCHED
+
+
+def test_every_end_but_a_healthy_one_is_settled() -> None:
+    job = JOBS["settle"]
+    assert job["needs"] == ["dispatch-guard", "select", "promote", "watch"]
+    # A watch that crashed or was cancelled has no verdict and counts as unhealthy.
+    assert job["if"] == (
+        "always() && needs.dispatch-guard.result == 'success' "
+        "&& needs.promote.result == 'success' "
+        "&& needs.select.outputs.watch == 'true' "
+        f"&& needs.watch.outputs.verdict != 'healthy' && {SAME_ACTOR}"
+    )
+    assert job["environment"] == "release"
+    assert job["permissions"] == {"contents": "read"}
+    assert "vars.PROMOTION" not in str(job)
+    mint = PROMOTE["steps"][3]
+    want = {**mint["with"], "permission-issues": "write"}
+    assert job["steps"][2] == {**mint, "with": want}
+    assert job["steps"][:2] == PROMOTE["steps"][:2] and len(job["steps"]) == 4
 
 
 # The rollback

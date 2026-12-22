@@ -70,9 +70,14 @@ def _commit(host: str, body: bytes) -> str:
     return commit
 
 
+def answers(opener: Opener, hosts: Sequence[str]) -> set[str]:
+    """Return every commit that the hosts name; raise when one answer is not clear."""
+    return {_sample(opener, host) for _ in range(SAMPLES_PER_HOST) for host in hosts}
+
+
 def observe(opener: Opener, hosts: Sequence[str]) -> str:
     """Return the commit that every host serves; raise when there is not exactly one."""
-    seen = {_sample(opener, host) for _ in range(SAMPLES_PER_HOST) for host in hosts}
+    seen = answers(opener, hosts)
     if len(seen) != 1:
         raise StateError(f"several commits answer: {sorted(seen)}")
     return seen.pop()

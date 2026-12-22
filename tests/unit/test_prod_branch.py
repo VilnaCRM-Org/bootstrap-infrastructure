@@ -153,6 +153,7 @@ def promote(
     plan = pb.Promotion(record(sha), prod, "77.1", int(NOW) - 60)
     path.write_text(plan.dump(), encoding="utf-8")
     argv = ["promote", "--service", "website", "--plan", str(path)]
+    argv += ["--github-output", str(tmp_path / "output")]
     return pb.main(argv, {**RUN, **env}, now=NOW), path
 
 
@@ -183,6 +184,7 @@ def test_the_first_promotion_creates_a_branch_with_one_file(
     assert repo.tags == {f"refs/tags/prod/{DAY}.1": repo.prod}
     text = f"{S1} goes to prod as refs/tags/prod/{DAY}.1\n"
     assert capsys.readouterr().out == text
+    assert (tmp_path / "output").read_text() == f"commit={repo.prod}\n"
 
 
 def test_the_next_promotion_follows_the_current_commit(
@@ -197,6 +199,19 @@ def test_the_next_promotion_follows_the_current_commit(
         f"refs/tags/prod/{DAY}.1": first,
         f"refs/tags/prod/{DAY}.2": repo.prod,
     }
+
+
+def test_a_failed_tag_does_not_hide_the_deployment(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    (first,) = deploy(repo, tmp_path, S1)
+    repo.files[MAIN] = record(S2).render()
+    # The branch moves with PATCH, so only the tag fails.
+    repo.fail = "POST refs"
+    assert promote(repo, tmp_path, S2, first)[0] == 0
+    assert "the next deployment adds the tag" in capsys.readouterr().out
+    assert repo.prod != first
+    assert (tmp_path / "output").read_text().endswith(f"commit={repo.prod}\n")
 
 
 def test_a_missing_tag_is_made_up_for(repo: Repo, tmp_path: Path) -> None:
@@ -342,6 +357,17 @@ def test_a_rollback_works_under_a_hold(repo: Repo, tmp_path: Path) -> None:
     assert repo.files[repo.prod] == record(S2).render()
 
 
+def test_an_automatic_rollback_replaces_only_what_it_watched(
+    repo: Repo, tmp_path: Path
+) -> None:
+    first, second = deploy(repo, tmp_path, S1, S2)
+    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
+    with pytest.raises(pb.RefusedError, match="moved on"):
+        branch.rollback("", DAY, first)
+    assert repo.prod == second
+    assert S1 in branch.rollback("", DAY, second)
+
+
 def test_a_named_tag_must_be_a_deployment(
     repo: Repo, tmp_path: Path, capsys: Any
 ) -> None:
@@ -413,5 +439,6 @@ def test_a_token_and_a_valid_service_are_required(
     code, path = promote(repo, tmp_path, S1, None, GH_TOKEN="")
     assert code == 1 and "GH_TOKEN is not set" in capsys.readouterr().err
     argv = ["promote", "--service", "../x", "--plan", str(path)]
+    argv += ["--github-output", str(tmp_path / "output")]
     assert pb.main(argv, {"GH_TOKEN": "test"}) == 1
     assert "invalid service" in capsys.readouterr().err

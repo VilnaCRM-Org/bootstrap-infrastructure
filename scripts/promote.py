@@ -25,9 +25,11 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from _canary_gate import CHART_FILES, analysis_gap
 from _release_change import ChangeError
 from _release_history import Releases
@@ -44,12 +46,20 @@ from prod_branch import (
     open_holds,
     run_name,
 )
-from release_pr import RefusedError, descends, main_commit, prove
+from release_pr import (
+    TENANTS_DIR,
+    RefusedError,
+    descends,
+    main_commit,
+    prove,
+)
 from release_record import ORG, RecordError, ReleaseRecord
 
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
 WORKFLOW = ".github/workflows/promote.yml"
 SOAK = 2 * 60 * 60
+# Longer than the jobs `watch` and `settle` can take together.
+WATCHED = 90 * 60
 CHART_DIR = "deploy/chart"
 
 EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, ChangeError, HttpError)
@@ -141,6 +151,15 @@ class Selector:
             raise RefusedError(f"{PROD_BRANCH} holds no release record")
         return list(dict.fromkeys(record.source_sha for _commit, record in found))
 
+    def _watch_gap(self, seen: Seen) -> str:
+        """Return whether the last deployment may still be watched, or ``""``."""
+        if seen.prod is None:
+            return ""
+        path = f"repos/{self.releases.repo}/commits/{seen.prod}"
+        date = self.github.call("GET", path)["commit"]["committer"]["date"]
+        age = seen.now - datetime.fromisoformat(date).timestamp()
+        return "" if age >= WATCHED else "the last deployment is still being watched"
+
     def _order_gap(self, sha: str, main: str, prod: str | None) -> str:
         """Return why the commit is not the next one for prod, or ``""``."""
         if not descends(self.github, self.releases.repo, sha, main):
@@ -177,6 +196,7 @@ class Selector:
             return f"open {HOLD_LABEL} issues: {holds}"
         return (
             self._order_gap(sha, seen.main, seen.prod)
+            or self._watch_gap(seen)
             or soaked(seen.stretches, sha, SOAK, seen.now)
             or self._canary_gap(sha)
         )
@@ -193,6 +213,12 @@ class World:
     opener: Opener
     runner: Callable[[Sequence[str]], str]
     now: Callable[[], float]
+
+
+def _is_deployed(root: Path, service: str) -> bool:
+    """Return whether the reviewed catalog deploys the service to prod."""
+    text = (root / TENANTS_DIR / f"{service}.yaml").read_text(encoding="utf-8")
+    return (yaml.safe_load(text)["tenant"].get("deploy") or {}).get("prod") is True
 
 
 def _stored(path: Path, service: str, now: int) -> list[Stretch]:
@@ -249,6 +275,9 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     plan = Promotion(release, prod, run_name(world.env), now)
     args.plan.write_text(plan.dump(), encoding="utf-8")
     _output(args.github_output, "promote", "true")
+    # Before that, no cluster follows the branch, and prod serves nothing new.
+    watched = _is_deployed(args.root, args.service)
+    _output(args.github_output, "watch", "true" if watched else "false")
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -118,6 +118,26 @@ GitHub then accepts the commit only if it follows the current one.
 
 Use the issue in an emergency. Anybody who may label or close issues in the service can also lift it.
 
+### What happens after a promotion
+
+The job `watch` asks both prod hosts every 30 seconds which commit they serve, for at most an hour. It holds no key. It
+runs only if the tenant catalog has `deploy.prod: true`; the promotion that creates `deploy/prod` comes before that and is
+not watched.
+
+| Verdict | When | What the job `settle` does |
+| --- | --- | --- |
+| `healthy` | Only the new commit answered for 5 minutes | Nothing |
+| `failed` | The new commit answered and has been gone for 5 minutes (the cluster aborted the canary), it never came within the hour, or the site gave no clear answer for 5 minutes | Opens a `hold-prod` issue and puts the release before back |
+| `waiting` | Both commits still answer after the hour. The canary had too little traffic for its analysis and is paused | Opens a `hold-prod` issue and changes nothing. A person promotes or aborts the Rollout |
+| None | The watch was cancelled or crashed | The same as `waiting` |
+
+The cluster does not wait for this: Argo Rollouts aborts a bad canary itself, and the old version keeps serving. The
+rollback only makes Git agree. Nothing is promoted in the 90 minutes after a deployment or a rollback, so two watches never
+overlap. **Close the issue when prod is healthy.** The release that was put back never returns; the next newer one can.
+
+An outage in that hour that the release did not cause also puts the old release back. Later failures are not watched here;
+they are the work of the alerts.
+
 ### Roll back
 
 Start the workflow **Service rollback** (`service-rollback.yml`) on `main`. Only maintainers may. No stop above blocks it.
@@ -275,6 +295,8 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
+| `the last deployment is still being watched` | The gate opens 90 minutes after the last commit of `deploy/prod` |
+| `deploy/prod moved on, so it stays as it is` | A person rolled back while the watch was still running |
 | `the plan is of run`, `the plan is too old` | A job was started again alone, or waited too long. Start a new run |
 | `deploy/prod moved after the plan was made` | A rollback or another promotion came first. The next run plans again |
 | `has no such tag` | The name is wrong, or the tag is not on `deploy/prod` |
