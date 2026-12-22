@@ -571,15 +571,18 @@ def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
     return None
 
 
+def _has_no_image(name: str, base: Mapping[Any, Any], pin: Mapping[Any, Any]) -> bool:
+    """Whether this is the add-on ``namespaces``, the only one without an image."""
+    return name == NAMESPACES_ADDON and not pin.get("images") and "image" not in base
+
+
 def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
     """PT009: a local chart's values keep its image equal to the pin in every env."""
     base = ck.doc(f"{ADDONS_DIR}/{name}/values.yaml")
-    if base is None:
+    if base is None or _has_no_image(name, base, pin):
         return
     images = pin.get("images")
     images = images if isinstance(images, list) else []
-    if name == NAMESPACES_ADDON and not images and "image" not in base:
-        return
     message = _local_image_problem(_dig(base, "image"), images)
     if message:
         ck.add("PT009", f"{ADDONS_DIR}/{name}/values.yaml", "image", message)
