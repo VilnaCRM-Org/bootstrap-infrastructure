@@ -108,6 +108,16 @@ EDGE_ZONE_SETTINGS = frozenset(
 )
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
 WAF_PHASE = "http_request_firewall_managed"
+# Issue 694: the cache response rule of ``pulumi/clusters/_edge_cache.py``.
+CACHE_PHASE = "http_response_cache_settings"
+CACHE_STATIC_PATH = "/_next/static/"
+CACHE_ERROR_CODE = 400
+CACHE_ACTION_PARAMETERS = {
+    "noStore": {"operation": "set"},
+    "public": {"operation": "remove"},
+    "immutable": {"operation": "remove"},
+    "maxAge": {"operation": "remove"},
+}
 EDGE_TLS_TYPES = frozenset({ZONE_SETTING_TYPE, RULESET_TYPE})
 R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
 ZERO_TRUST_TYPES = frozenset(
@@ -177,6 +187,7 @@ REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
+EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -862,6 +873,7 @@ class StackConfig:
     access_idp_id: str | None = None
     zero_trust_enabled: bool = False
     edge_tls_enabled: bool = False
+    edge_cache_enabled: bool = False
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -1135,6 +1147,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         access_idp_id=_zone_value(config, "accessIdentityProviderId"),
         zero_trust_enabled=_zero_trust_enabled(config),
         edge_tls_enabled=_edge_tls_enabled(config),
+        edge_cache_enabled=_edge_cache_enabled(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, label),
     )
@@ -1211,6 +1224,12 @@ def _edge_tls_enabled(config: Mapping[str, Any]) -> bool:
     """Return True only for ``edgeTls.enabled: true`` (the program's gate)."""
     edge_tls = config.get(EDGE_TLS_KEY)
     return isinstance(edge_tls, Mapping) and edge_tls.get("enabled") is True
+
+
+def _edge_cache_enabled(config: Mapping[str, Any]) -> bool:
+    """Return True only for ``edgeCache.enabled: true`` (the program's gate)."""
+    edge_cache = config.get(EDGE_CACHE_KEY)
+    return isinstance(edge_cache, Mapping) and edge_cache.get("enabled") is True
 
 
 def _optional_string(value: object) -> str | None:
@@ -1596,18 +1615,50 @@ def _ruleset_rule_findings(rules: object, urn: str) -> list[str]:
     return findings
 
 
+def cache_expression(zone_name: str) -> str:
+    """Return the exact cache response rule expression of a zone."""
+    return (
+        f'(http.host in {{"{zone_name}" "www.{zone_name}"}} and '
+        f'starts_with(http.request.uri.path, "{CACHE_STATIC_PATH}") and '
+        f"http.response.code ge {CACHE_ERROR_CODE})"
+    )
+
+
+def _cache_rule_findings(rules: object, urn: str) -> list[str]:
+    """Require exactly one enabled ``set_cache_control`` rule of the exact shape."""
+    if not (isinstance(rules, list) and len(rules) == 1):
+        return [f"{urn} cache ruleset must carry exactly one rule"]
+    rule = _normalized(rules[0]) if isinstance(rules[0], Mapping) else {}
+    findings = []
+    if rule.get("action") != "set_cache_control":
+        findings.append(f"{urn} cache rule action must be 'set_cache_control'")
+    if rule.get("actionParameters") != CACHE_ACTION_PARAMETERS:
+        findings.append(
+            f"{urn} cache rule actionParameters must be exactly "
+            f"{CACHE_ACTION_PARAMETERS!r}"
+        )
+    if rule.get("enabled") is not True:
+        findings.append(f"{urn} cache rule must be enabled")
+    return findings
+
+
 def _ruleset_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a zone ruleset of the managed-WAF phase with the exact rule."""
+    """Require a zone ruleset of the managed-WAF or cache phase, exact rule."""
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     findings = []
     if values.get("kind") != "zone":
         findings.append(f"{urn} ruleset kind must be 'zone'")
-    if values.get("phase") != WAF_PHASE:
-        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r}")
+    cache = values.get("phase") == CACHE_PHASE
+    if values.get("phase") != WAF_PHASE and not cache:
+        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r} or {CACHE_PHASE!r}")
     if values.get("accountId") is not None:
         findings.append(f"{urn} ruleset must not set accountId; it is zone scoped")
-    findings.extend(_ruleset_rule_findings(values.get("rules"), urn))
+    rules = values.get("rules")
+    if cache:
+        findings.extend(_cache_rule_findings(rules, urn))
+    else:
+        findings.extend(_ruleset_rule_findings(rules, urn))
     return findings
 
 
@@ -1685,6 +1736,14 @@ def waf_expression(zone_name: str) -> str:
     return f'(http.host in {{"{zone_name}" "www.{zone_name}"}})'
 
 
+def _wanted_expression(values: Mapping[str, Any], config: StackConfig) -> str:
+    """Return the exact rule expression of the ruleset's phase and the zone."""
+    zone_name = str(config.zone_name)
+    if values.get("phase") == CACHE_PHASE:
+        return cache_expression(zone_name)
+    return waf_expression(zone_name)
+
+
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Tie one zone setting or ruleset step to the committed zone."""
     urn = step_urn(step)
@@ -1702,16 +1761,33 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
     rules = values.get("rules")
     rule = rules[0] if isinstance(rules, list) and rules else None
     expression = rule.get("expression") if isinstance(rule, Mapping) else None
-    if expression != waf_expression(str(config.zone_name)):
-        return [
-            f"{urn} ruleset expression is {expression!r}; it must be "
-            f"{waf_expression(str(config.zone_name))!r}"
-        ]
+    wanted = _wanted_expression(values, config)
+    if expression != wanted:
+        return [f"{urn} ruleset expression is {expression!r}; it must be {wanted!r}"]
     return []
 
 
+def _is_cache_step(step: Mapping[str, Any]) -> bool:
+    """Return True for a Ruleset step of the cache response phase."""
+    inputs = step_state(step).get("inputs")
+    phase = inputs.get("phase") if isinstance(inputs, Mapping) else None
+    return step_state(step).get("type") == RULESET_TYPE and phase == CACHE_PHASE
+
+
+def _edge_switch_name(step: Mapping[str, Any]) -> str:
+    """Return the config object that gates this edge step."""
+    return "edgeCache" if _is_cache_step(step) else "edgeTls"
+
+
+def _edge_switch_on(step: Mapping[str, Any], config: StackConfig) -> bool:
+    """Return True when the committed switch of this edge step is on."""
+    if _is_cache_step(step):
+        return config.edge_cache_enabled
+    return config.edge_tls_enabled
+
+
 def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
-    """Require edgeTls.enabled and steps on the committed zone and WAF hosts.
+    """Require the edgeTls or edgeCache switch and the committed zone and hosts.
 
     Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
     (create, update and import); destructive steps are refused by
@@ -1723,11 +1799,11 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
             continue
         if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
             continue
-        if not config.edge_tls_enabled:
+        if not _edge_switch_on(step, config):
             findings.append(
-                f"{step_urn(step)} changes an edge TLS resource while "
-                f"edgeTls.enabled is not true in the committed config of stack "
-                f"{config.stack}"
+                f"{step_urn(step)} changes an edge resource while "
+                f"{_edge_switch_name(step)}.enabled is not true in the "
+                f"committed config of stack {config.stack}"
             )
             continue
         findings.extend(_edge_step_findings(step, config))

@@ -1009,6 +1009,7 @@ def test_every_edge_type_has_a_read_group_of_the_edge_token() -> None:
 @pytest.mark.parametrize(
     ("token", "name"),
     [
+        ("cloudflare:index/ruleset:Ruleset", "edge-cache-static-no-store"),
         ("cloudflare:index/dnsRecord:DnsRecord", "zt-dns-public-apex"),
         ("cloudflare:index/dnsRecord:DnsRecord", "zt-dns-public-flags"),
         (

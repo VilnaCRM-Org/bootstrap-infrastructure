@@ -117,6 +117,43 @@ loosening a value also needs a guard change in the same review. The guard also r
 any zone setting or WAF ruleset change while the committed `edgeTls.enabled`
 is not `true`, so the switch gates the apply as well as the program.
 
+## Static 404 cache rule (issue 694)
+
+static-web-server answers every request under `/_next/static/` with
+`Cache-Control: public, max-age=31536000, immutable`, 404s included. During a
+rollout Cloudflare could cache such a 404 for a year. One Cache Response Rule
+per zone prevents it (`pulumi/clusters/_edge_cache.py`, resource
+`edge-cache-static-no-store`, zone ruleset in phase
+`http_response_cache_settings`): when the host is the zone apex or `www`, the
+path starts with `/_next/static/` and the response code is 400 or more, action
+`set_cache_control` sets `no-store` and removes `public`, `immutable` and
+`max-age`.
+
+Cache Response Rules are available on the Free plan (10 rules per zone; the
+rule uses one) and the provider pin `pulumi-cloudflare==6.15.0` has the
+`set_cache_control` action and the `no_store`, `public`, `immutable` and
+`max_age` parameters of `Ruleset`. The rule only matches proxied hostnames, so
+it takes effect once the public records of S3.10 exist.
+
+It is off in both stacks (`contabo-clusters:edgeCache: {enabled: false}`),
+separate from `edgeTls`; with the switch off nothing is declared and the
+preview does not change. The pre-apply guard refuses any ruleset step of this
+phase while the switch is off, and otherwise requires exactly this zone, the
+exact expression, one enabled `set_cache_control` rule with exactly these four
+directives and nothing else, `protect` and `retainOnDelete`. The nightly drift
+edge pass already refreshes every `Ruleset`.
+
+Owner step: the clusters admin token needs the zone permission group
+`Cache Settings Write` and the edge read token `Cache Settings Read`
+(dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
+to the groups above. Neither token has them today; the change is in
+`pulumi/state-backend/__main__.py` and is an owner decision (see the PR
+description). Only after `make state-backend-up` set `edgeCache.enabled: true`
+in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
+`/pulumi test up`; repeat for prod. Check with
+`curl -sI https://<zone>/_next/static/does-not-exist.js`: a 404 without
+`immutable` and with `cf-cache-status` not `HIT`.
+
 ## Residual risks
 
 - The guard constrains only declared resources. Apply-job PR-head code holds

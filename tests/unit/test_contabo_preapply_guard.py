@@ -3573,3 +3573,190 @@ def test_committed_public_hosts_are_off_and_survive_a_preview_rewrite() -> None:
         names = _expected_names(flipped)
         assert "zt-dns-public-flags" not in names
         assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
+
+
+# ------------------------------------------- cache response rule (issue 694)
+
+CACHE_EXPRESSION = (
+    '(http.host in {"example.test" "www.example.test"} and '
+    'starts_with(http.request.uri.path, "/_next/static/") and '
+    "http.response.code ge 400)"
+)
+
+
+def _cache_config(enabled: Any = True, tls: Any = False) -> Any:
+    zero_trust = {"zoneId": EDGE_ZONE, "zoneName": "example.test"}
+    return guard.parse_stack_config(
+        _stack_yaml(
+            MAIN_NODES,
+            **{
+                "contabo-clusters:zeroTrust": zero_trust,
+                "contabo-clusters:edgeCache": {"enabled": enabled},
+                "contabo-clusters:edgeTls": {"enabled": tls},
+            },
+        ),
+        "main",
+    )
+
+
+def _cache_rule(**overrides: Any) -> dict[str, Any]:
+    rule = {
+        "action": "set_cache_control",
+        "actionParameters": {
+            "noStore": {"operation": "set"},
+            "public": {"operation": "remove"},
+            "immutable": {"operation": "remove"},
+            "maxAge": {"operation": "remove"},
+        },
+        "expression": CACHE_EXPRESSION,
+        "enabled": True,
+    }
+    return rule | overrides
+
+
+def _cache_ruleset(op: str = "create", **overrides: Any) -> Any:
+    values: dict[str, Any] = {
+        "zoneId": EDGE_ZONE,
+        "kind": "zone",
+        "phase": guard.CACHE_PHASE,
+        "rules": [_cache_rule()],
+    }
+    return _zt_step(guard.RULESET_TYPE, op, inputs=values | overrides)
+
+
+def test_cache_switch_parses_strictly() -> None:
+    assert _cache_config().edge_cache_enabled is True
+    for value in (False, "true", None):
+        assert _cache_config(enabled=value).edge_cache_enabled is False
+    plain = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
+    assert plain.edge_cache_enabled is False
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_cache_valid_ruleset_passes_with_only_its_own_switch(op: str) -> None:
+    assert _edge_findings(_cache_ruleset(op), _cache_config()) == []
+
+
+@pytest.mark.parametrize("enabled", [False, "true", None])
+def test_cache_ruleset_refused_while_its_switch_is_off(enabled: Any) -> None:
+    config = _cache_config(enabled=enabled, tls=True)
+    findings = guard.check_edge_tls({"steps": [_cache_ruleset()]}, config).findings
+    assert len(findings) == 1
+    assert "edgeCache.enabled is not true" in findings[0]
+
+
+def test_tls_ruleset_is_not_unlocked_by_the_cache_switch() -> None:
+    config = _cache_config(enabled=True, tls=False)
+    findings = guard.check_edge_tls({"steps": [_ruleset()]}, config).findings
+    assert "edgeTls.enabled is not true" in findings[0]
+
+
+def test_cache_expression_matches_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert guard.cache_expression("example.test") == CACHE_EXPRESSION
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
+    )
+    monkeypatch.setitem(sys.modules, "pulumi_cloudflare", types.ModuleType("c"))
+    monkeypatch.delitem(sys.modules, "_edge_cache", raising=False)
+    program = importlib.import_module("_edge_cache")
+    monkeypatch.delitem(sys.modules, "_edge_cache", raising=False)
+    assert program.expression("example.test") == CACHE_EXPRESSION
+    assert program.CACHE_PHASE == guard.CACHE_PHASE
+    camel = {
+        "".join(
+            part if i == 0 else part.capitalize()
+            for i, part in enumerate(key.split("_"))
+        ): value
+        for key, value in program.ACTION_PARAMETERS.items()
+    }
+    assert camel == guard.CACHE_ACTION_PARAMETERS
+
+
+@pytest.mark.parametrize(
+    ("override", "needle"),
+    [
+        ({"phase": "http_request_cache_settings"}, "phase"),
+        ({"kind": "root"}, "kind"),
+        ({"accountId": "acct"}, "accountId"),
+        ({"rules": []}, "exactly one rule"),
+        ({"rules": [_cache_rule(), _cache_rule()]}, "exactly one rule"),
+        ({"rules": ["x"]}, "'set_cache_control'"),
+        ({"rules": [_cache_rule(action="set_cache_settings")]}, "'set_cache_control'"),
+        ({"rules": [_cache_rule(enabled=False)]}, "enabled"),
+        ({"rules": [_cache_rule(actionParameters=None)]}, "actionParameters"),
+        (
+            {
+                "rules": [
+                    _cache_rule(actionParameters={"noStore": {"operation": "set"}})
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {
+                "rules": [
+                    _cache_rule(
+                        actionParameters={
+                            **_cache_rule()["actionParameters"],
+                            "sMaxage": {"operation": "set", "value": 1},
+                        }
+                    )
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {
+                "rules": [
+                    _cache_rule(
+                        actionParameters={
+                            **_cache_rule()["actionParameters"],
+                            "noStore": {"operation": "set", "cloudflareOnly": True},
+                        }
+                    )
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {"rules": [_cache_rule(expression='(http.host eq "evil.test")')]},
+            "expression",
+        ),
+        (
+            {"rules": [_cache_rule(expression=CACHE_EXPRESSION.replace("400", "500"))]},
+            "expression",
+        ),
+        ({"zoneId": "zone-other"}, "zoneId"),
+    ],
+)
+def test_cache_bad_ruleset_refused(override: dict[str, Any], needle: str) -> None:
+    findings = _edge_findings(_cache_ruleset(**override), _cache_config())
+    assert any(needle in finding for finding in findings), findings
+
+
+def test_cache_snake_case_parameters_compare_equal() -> None:
+    rule = _cache_rule(
+        actionParameters={
+            "no_store": {"operation": "set"},
+            "public": {"operation": "remove"},
+            "immutable": {"operation": "remove"},
+            "max_age": {"operation": "remove"},
+        }
+    )
+    step = _cache_ruleset(rules=[rule])
+    assert _edge_findings(step, _cache_config()) == []
+
+
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_cache_destructive_steps_refused(op: str) -> None:
+    findings = _edge_findings(_cache_ruleset(op), _cache_config())
+    assert any("refused" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_cache_requires_protect_and_retain(missing: str) -> None:
+    step = _cache_ruleset()
+    step["newState"][missing] = False
+    assert any(missing in f for f in _edge_findings(step, _cache_config()))
