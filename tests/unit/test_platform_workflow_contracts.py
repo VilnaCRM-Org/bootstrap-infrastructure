@@ -330,7 +330,7 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "scripts/platform_tenancy.py" in block
     include = (
         "--include='scripts/platform_tree.py,scripts/platform_tenancy.py,"
-        "scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py'"
+        "scripts/platform_services.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py'"
     )
     assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3
@@ -338,6 +338,7 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
     assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_services.py" in tests.group(1).split()
     assert "tests/unit/test_platform_chart_smoke.py" in tests.group(1).split()
 
 

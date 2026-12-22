@@ -485,9 +485,17 @@ succeeds, header routes, and the features in the table above.
    (reviewed PR). This alone does not stop the controller: the chart then renders no
    objects, and Argo CD's automated prune refuses to empty an Application's whole
    live set (`allowEmpty` is not set).
-2. Run a manual sync with prune for the `argo-rollouts` Application in the Argo CD
-   UI, or `argocd app sync argo-rollouts --prune`. Confirm that
-   `kubectl -n argo-rollouts get pods` shows none. The CRDs stay, and so do the
+2. Start a manual sync with prune. Argo CD runs in core mode, with no UI or API
+   server, so patch the Application, and name the context of the cluster:
+
+   ```bash
+   kubectl --context <cluster-context> -n argocd patch application argo-rollouts \
+     --type merge \
+     -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   ```
+
+   Confirm that `kubectl --context <cluster-context> -n argo-rollouts get pods`
+   shows none. The CRDs stay, and so do the
    Rollouts and their ReplicaSets, but nothing reconciles them any more. The
    Application stays OutOfSync because of the kept CRDs.
 3. Leave the entry in `platform/addons/namespaces` on, or accept that the
@@ -500,7 +508,8 @@ The sync needs two namespaces that other Applications create: `argo-rollouts`
 (`namespaces`) and the website namespace (`tenancy-website`). Argo CD retries a failed
 automated sync five times, after 5, 10, 20, 40 and 80 seconds. If a namespace is still
 missing then, it does not try the same commit again, and the add-on stays out until
-the next commit on `main` or a manual `argocd app sync argo-rollouts`. A higher limit
+the next commit on `main` or a manual sync: the command of "Turn it off", step 2,
+without `"prune":true,`. A higher limit
 would have to be set in the shared ApplicationSet template and would change every
 add-on, so it is not set. Both website namespaces exist in both live clusters.
 

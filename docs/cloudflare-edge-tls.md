@@ -155,9 +155,12 @@ to the groups above. Neither token has them today; the change is in
 `pulumi/state-backend/__main__.py` and is an owner decision (see the PR
 description). Only after `make state-backend-up` set `edgeCache.enabled: true`
 in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
-`/pulumi test up`; repeat for prod. Check with
-`curl -sI https://<zone>/_next/static/does-not-exist.js`: a 404 without
-`immutable` and with `cf-cache-status` not `HIT`.
+`/pulumi test up`; repeat for prod. Check while
+the website, not the holding page, serves the host, because the holding page
+never sends `immutable`. Run
+`curl -sI https://<zone>/_next/static/does-not-exist.js` twice: both answers
+must be a 404 with `no-store` and without `immutable`, and the second one must
+not have `cf-cache-status: HIT`.
 
 ## Residual risks
 

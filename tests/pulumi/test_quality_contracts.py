@@ -114,6 +114,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "operator_seed_observation",
         "platform_chart_admission",
         "platform_chart_admission_cases",
+        "platform_chart_smoke",
         "platform_library_chart",
         "platform_library_chart_crd",
         "platform_services",
