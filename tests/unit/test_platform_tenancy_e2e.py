@@ -109,7 +109,7 @@ class Lab:
         self.app_project = tpt.TENANCY_PROJECT
         self.extra_apps: list[Any] = []
         self.set_errors = [tps.REJECTED]
-        self.discovered = ["svc-a-test", "svc-b-test"]
+        self.discovered = list(tps.FIXTURE_APPS)
         self.discovered_edit: Any = None
 
     # -- runner ------------------------------------------------------------
@@ -860,6 +860,7 @@ def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None
     assert env.run("kind") == 0
     out = capsys.readouterr().out
     assert f"e2e: svc-a-test discovered at sha256:{'a' * 63}2" in out
+    assert "e2e: svc-e-test discovered at sha256:\n" in out
     assert "e2e: svc-b-prod rejected without its AppProject" in out
     applied = next(
         json.loads(text) for text in env.lab.inputs if text and "fixture-serv" in text
@@ -868,6 +869,7 @@ def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None
     assert kinds == [
         ("AppProject", "svc-a-test"),
         ("AppProject", "svc-b-test"),
+        ("AppProject", "svc-e-test"),
         ("ApplicationSet", "fixture-services-test"),
         ("ApplicationSet", "fixture-services-prod"),
     ]
@@ -886,7 +888,10 @@ def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"discovered": ["svc-a-test"]}, "expected ['svc-a-test', 'svc-b-test']"),
+        (
+            {"discovered": ["svc-a-test"]},
+            "expected ['svc-a-test', 'svc-b-test', 'svc-e-test']",
+        ),
         (
             {"discovered": ["svc-a-test", "svc-b-test", "svc-d-test"]},
             "got ['svc-a-test', 'svc-b-test', 'svc-d-test']",

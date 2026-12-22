@@ -28,12 +28,17 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
 * Cloudflare Tunnel, Access and DNS resources (issue 751, S38.3; module
   ``_zero_trust.py``), declared only when the committed ``zeroTrust`` object has
   ``enabled: true``. The tunnel ids (not secret) are then exported as
-  ``tunnelIds``.
+  ``tunnelIds``; the declared public host names (issue 416) as ``publicHosts``.
 
 * Cloudflare edge TLS settings and the Free managed WAF ruleset (issue 691,
   S36.9; module ``_edge_tls.py``), declared only when the committed ``edgeTls``
   object has ``enabled: true`` and ``zeroTrust.zoneId`` is set. They are then
   exported as ``edgeTls``.
+
+* One Cloudflare cache response rule that keeps static 404s out of the cache
+  (issue 694; module ``_edge_cache.py``), declared only when the committed
+  ``edgeCache`` object has ``enabled: true`` and ``zeroTrust.zoneId`` is set.
+  It is then exported as ``edgeCache``.
 
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
@@ -44,6 +49,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import _edge_cache
 import _edge_tls
 import _zero_trust
 import cluster_network
@@ -186,15 +192,18 @@ def main() -> None:
     pulumi.export("r2Buckets", _r2_buckets(account_id, specs, provider))
     # Name tunnels and Access objects by the stack file (main / rehearsal), the
     # name the reinstall helper uses, not by the CI stack alias (prod / test).
-    tunnel_ids = _zero_trust.declare(
+    declared = _zero_trust.declare(
         provider,
         account_id,
         layout_key(pulumi.get_stack()),
         [item["name"] for item in nodes if not _is_placeholder_import(item)],
         config.get_object("zeroTrust"),
     )
-    if tunnel_ids is not None:
+    if declared is not None:
+        tunnel_ids, public_hosts = declared
         pulumi.export("tunnelIds", tunnel_ids)
+        if public_hosts:
+            pulumi.export("publicHosts", public_hosts)
     edge_tls = _edge_tls.declare(
         provider,
         layout_key(pulumi.get_stack()),
@@ -203,6 +212,14 @@ def main() -> None:
     )
     if edge_tls is not None:
         pulumi.export("edgeTls", edge_tls)
+    edge_cache = _edge_cache.declare(
+        provider,
+        layout_key(pulumi.get_stack()),
+        config.get_object("edgeCache"),
+        config.get_object("zeroTrust"),
+    )
+    if edge_cache is not None:
+        pulumi.export("edgeCache", edge_cache)
 
 
 main()

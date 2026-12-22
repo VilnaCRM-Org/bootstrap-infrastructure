@@ -1,0 +1,31 @@
+# Project of the add-on Application `namespaces`, which creates the namespaces of
+# the other add-ons (issue 421). It may create the kind Namespace only with the
+# exact names below (PT014); add-ons themselves never get the kind, so none can
+# change the Pod Security labels of its own namespace. Its destination namespace
+# `namespaces` does not exist, so it can write no namespaced object.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-namespaces
+  namespace: argocd
+spec:
+  description: Add-on namespaces (platform/addons/namespaces)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: namespaces
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts
+    - group: ''
+      kind: Namespace
+      name: holding-page
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

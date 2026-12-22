@@ -37,7 +37,11 @@ spec:
                 - path: deploy/chart/release.yaml
             selector:
               matchExpressions:
+                - key: image.digest
+                  operator: Exists
                 - key: chart.digest
+                  operator: Exists
+                - key: chart.version
                   operator: Exists
   syncPolicy:
     applicationsSync: create-update
@@ -47,12 +51,12 @@ spec:
       name: '{{ .tenant.name }}-{{ .values.env }}'
       namespace: argocd
       annotations:
-        vilna.io/chart-version: '{{ .chart.version }}'
+        vilna.io/chart-version: '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
     spec:
       project: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
       source:
         repoURL: oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}
-        targetRevision: sha256:{{ .chart.digest | trimPrefix "sha256:" }}
+        targetRevision: sha256:{{ .chart.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
         path: .
         helm:
           releaseName: '{{ .tenant.name }}'
@@ -63,7 +67,7 @@ spec:
             - name: vilna-service.image.repository
               value: ghcr.io/vilnacrm-org/{{ .tenant.name }}
             - name: vilna-service.image.digest
-              value: sha256:{{ .image.digest | trimPrefix "sha256:" }}
+              value: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'

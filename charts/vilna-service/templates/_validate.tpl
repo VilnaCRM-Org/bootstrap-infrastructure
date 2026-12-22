@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS13). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS21). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -97,6 +97,41 @@ failure stops the render. Every message names the key path and the values.
 {{- $_ := set $seen (lower $header) true -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and $v.egress.external $v.platformObjects.enabled (not $v.platformObjects.nodeCidrs) -}}
+{{- fail "vilna-service: platformObjects.nodeCidrs must list the node CIDRs when egress.external and platformObjects.enabled are both true; the external rule must exclude the node addresses" -}}
+{{- end -}}
+{{- if and $v.peerDiscovery.enabled (not (dig "create" true ($v.serviceAccount | default dict))) -}}
+{{- fail "vilna-service: peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default" -}}
+{{- end -}}
+{{- if and $v.peerDiscovery.enabled $v.platformObjects.enabled -}}
+{{- fail "vilna-service: peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role" -}}
+{{- end -}}
+{{- if and $v.platformObjects.enabled (hasSuffix "-test" .root.Release.Namespace) (ne $v.platformObjects.env "test") -}}
+{{- fail (printf "vilna-service: platformObjects.env %q must be \"test\" in the namespace %q; a \"-test\" namespace must not open the production data namespaces" $v.platformObjects.env .root.Release.Namespace) -}}
+{{- end -}}
+{{- $filePaths := dict -}}
+{{- range $i, $file := $v.configFiles -}}
+{{- if not (hasKey $v.config $file.key) -}}
+{{- fail (printf "vilna-service: configFiles[%d].key %q is not a key of config" $i $file.key) -}}
+{{- end -}}
+{{- if hasKey $filePaths $file.mountPath -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q is used more than once" $i $file.mountPath) -}}
+{{- end -}}
+{{- $_ := set $filePaths $file.mountPath true -}}
+{{- end -}}
+{{- range $i, $file := $v.configFiles -}}
+{{- range $j, $other := $v.configFiles -}}
+{{- if hasPrefix (printf "%s/" $other.mountPath) $file.mountPath -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q lies inside configFiles[%d].mountPath %q" $i $file.mountPath $j $other.mountPath) -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.runtimeConfig.enabled -}}
+{{- $rcPath := $v.runtimeConfig.mountPath -}}
+{{- if or (eq $file.mountPath $rcPath) (hasPrefix (printf "%s/" $rcPath) $file.mountPath) (hasPrefix (printf "%s/" $file.mountPath) $rcPath) -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q" $i $file.mountPath $rcPath) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -1,0 +1,9 @@
+# expect-error: at '/platformObjects/quota/cpu'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  platformObjects:
+    quota:
+      cpu: lots

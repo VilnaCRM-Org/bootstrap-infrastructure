@@ -1,0 +1,11 @@
+# expect-error: vilna-service: configFiles[0].key "NOPE" is not a key of config
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    A_FILE: a
+  configFiles:
+    - key: NOPE
+      mountPath: /srv/app/a.txt

@@ -1,0 +1,81 @@
+suite: peer discovery (S7.3)
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders no Role or RoleBinding by default
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+        documentSelector:
+          path: kind
+          value: Rollout
+  - it: renders a namespaced read-only Role on endpointslices and nothing cluster-wide
+    values:
+      - ../values/valid/peer-discovery.yaml
+    asserts:
+      - hasDocuments:
+          count: 6
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [discovery.k8s.io]
+              resources: [endpointslices]
+              verbs: [get, list, watch]
+        documentSelector:
+          path: kind
+          value: Role
+      - equal:
+          path: metadata.namespace
+          value: NAMESPACE
+        documentSelector:
+          path: kind
+          value: Role
+  - it: binds the Role to the service's own ServiceAccount only
+    values:
+      - ../values/valid/peer-discovery.yaml
+    asserts:
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: website
+              namespace: NAMESPACE
+        documentSelector:
+          path: kind
+          value: RoleBinding
+      - equal:
+          path: roleRef
+          value:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: website-endpointslices
+        documentSelector:
+          path: kind
+          value: RoleBinding
+  - it: mounts the token only when peer discovery is on
+    values:
+      - ../values/valid/peer-discovery.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: true
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: automountServiceAccountToken
+          value: true
+        documentSelector:
+          path: kind
+          value: ServiceAccount
+  - it: fails peer discovery without a dedicated ServiceAccount
+    values:
+      - ../values/invalid/peer-discovery-without-service-account.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default"

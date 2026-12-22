@@ -852,7 +852,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 21)),
+        deps=deps(dt.date(2026, 12, 22)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []

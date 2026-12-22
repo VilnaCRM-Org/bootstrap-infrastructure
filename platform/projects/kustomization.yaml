@@ -3,7 +3,10 @@ kind: Kustomization
 resources:
   - platform-root.yaml
   - addon-argocd.yaml
+  - addon-argo-rollouts.yaml
+  - addon-namespaces.yaml
   - addon-cloudflared.yaml
+  - addon-holding-page.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml

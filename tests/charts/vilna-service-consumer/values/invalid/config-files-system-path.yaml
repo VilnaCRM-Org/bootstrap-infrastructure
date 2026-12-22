@@ -1,0 +1,11 @@
+# expect-error: 'not' failed
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    A_FILE: a
+  configFiles:
+    - key: A_FILE
+      mountPath: /etc/passwd

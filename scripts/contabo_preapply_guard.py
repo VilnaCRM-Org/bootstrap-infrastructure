@@ -108,6 +108,16 @@ EDGE_ZONE_SETTINGS = frozenset(
 )
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
 WAF_PHASE = "http_request_firewall_managed"
+# Issue 694: the cache response rule of ``pulumi/clusters/_edge_cache.py``.
+CACHE_PHASE = "http_response_cache_settings"
+CACHE_STATIC_PATH = "/_next/static/"
+CACHE_ERROR_CODE = 400
+CACHE_ACTION_PARAMETERS = {
+    "noStore": {"operation": "set"},
+    "public": {"operation": "remove"},
+    "immutable": {"operation": "remove"},
+    "maxAge": {"operation": "remove"},
+}
 EDGE_TLS_TYPES = frozenset({ZONE_SETTING_TYPE, RULESET_TYPE})
 R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
 ZERO_TRUST_TYPES = frozenset(
@@ -124,6 +134,13 @@ CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
 TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
+# Public hosts (issue 416): key -> label of the zone. Mirrors
+# pulumi/clusters/_zero_trust.py (PUBLIC_LABELS, EDGE_SERVICES, OFREP_PATH); a
+# unit test keeps them equal.
+PUBLIC_KEYS = {"apex": "", "www": "www.", "app": "app.", "flags": "flags."}
+PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
@@ -170,6 +187,7 @@ REINSTALL_GENERATIONS = range(1, 1001)
 ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
+EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -855,7 +873,14 @@ class StackConfig:
     access_idp_id: str | None = None
     zero_trust_enabled: bool = False
     edge_tls_enabled: bool = False
+    edge_cache_enabled: bool = False
     cluster_rebuild: int | None = None
+    # Declared public host keys (issue 416) in the program's fixed order; empty
+    # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
+    # ingress rules and ``public_edge`` is their edge Service.
+    public_hosts: tuple[str, ...] = ()
+    public_serve: bool = False
+    public_edge: str | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1122,8 +1147,75 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         access_idp_id=_zone_value(config, "accessIdentityProviderId"),
         zero_trust_enabled=_zero_trust_enabled(config),
         edge_tls_enabled=_edge_tls_enabled(config),
+        edge_cache_enabled=_edge_cache_enabled(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
+        **_parse_public_hosts(config, label),
     )
+
+
+def _public_settings(config: Mapping[str, Any], label: str) -> Mapping[str, Any]:
+    """Return the ``publicHosts`` object after its shape checks, empty if unset."""
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("publicHosts") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise GuardInputError(f"{label} zeroTrust.publicHosts must be an object")
+    unknown = sorted(str(key) for key in set(raw) - PUBLIC_SETTING_KEYS)
+    if unknown:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts has unknown keys {unknown}; "
+            f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
+        )
+    return raw
+
+
+def _public_host_keys(hosts: object, label: str) -> tuple[str, ...]:
+    """Return the listed host keys in program order; refuse any other value."""
+    if (
+        isinstance(hosts, list)
+        and hosts
+        and all(isinstance(item, str) and item in PUBLIC_KEYS for item in hosts)
+        and len(set(hosts)) == len(hosts)
+    ):
+        return tuple(key for key in PUBLIC_KEYS if key in hosts)
+    raise GuardInputError(
+        f"{label} zeroTrust.publicHosts.hosts must be a non-empty list of "
+        f"unique keys from {sorted(PUBLIC_KEYS)}"
+    )
+
+
+def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the ``publicHosts`` fields of a stack config (issue 416).
+
+    Unknown keys are refused even while the switches are off (a typo such as
+    ``host`` must never fall back to a default). ``hosts`` is required once
+    enabled. Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
+    program tests ``is True``) declares anything; ``serve`` needs it too. The
+    object lives inside ``zeroTrust``, so Pulumi's string rewrite of top-level
+    values (see ``_parse_rebuild``) does not reach these switches; a string
+    ``"true"`` is deliberately off here, exactly as it is in the program.
+    """
+    raw = _public_settings(config, label)
+    if raw.get("enabled") is not True:
+        if raw.get("serve") is True:
+            raise GuardInputError(
+                f"{label} zeroTrust.publicHosts.serve requires enabled: true"
+            )
+        return {}
+    keys = _public_host_keys(raw.get("hosts"), label)
+    serve = raw.get("serve") is True
+    edge = raw.get("edgeService")
+    if serve and edge not in EDGE_SERVICES:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.edgeService must be one of "
+            f"{sorted(EDGE_SERVICES)}"
+        )
+    return {
+        "public_hosts": keys,
+        "public_serve": serve,
+        "public_edge": edge if serve else None,
+    }
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -1136,6 +1228,12 @@ def _edge_tls_enabled(config: Mapping[str, Any]) -> bool:
     """Return True only for ``edgeTls.enabled: true`` (the program's gate)."""
     edge_tls = config.get(EDGE_TLS_KEY)
     return isinstance(edge_tls, Mapping) and edge_tls.get("enabled") is True
+
+
+def _edge_cache_enabled(config: Mapping[str, Any]) -> bool:
+    """Return True only for ``edgeCache.enabled: true`` (the program's gate)."""
+    edge_cache = config.get(EDGE_CACHE_KEY)
+    return isinstance(edge_cache, Mapping) and edge_cache.get("enabled") is True
 
 
 def _optional_string(value: object) -> str | None:
@@ -1521,18 +1619,50 @@ def _ruleset_rule_findings(rules: object, urn: str) -> list[str]:
     return findings
 
 
+def cache_expression(zone_name: str) -> str:
+    """Return the exact cache response rule expression of a zone."""
+    return (
+        f'(http.host in {{"{zone_name}" "www.{zone_name}"}} and '
+        f'starts_with(http.request.uri.path, "{CACHE_STATIC_PATH}") and '
+        f"http.response.code ge {CACHE_ERROR_CODE})"
+    )
+
+
+def _cache_rule_findings(rules: object, urn: str) -> list[str]:
+    """Require exactly one enabled ``set_cache_control`` rule of the exact shape."""
+    if not (isinstance(rules, list) and len(rules) == 1):
+        return [f"{urn} cache ruleset must carry exactly one rule"]
+    rule = _normalized(rules[0]) if isinstance(rules[0], Mapping) else {}
+    findings = []
+    if rule.get("action") != "set_cache_control":
+        findings.append(f"{urn} cache rule action must be 'set_cache_control'")
+    if rule.get("actionParameters") != CACHE_ACTION_PARAMETERS:
+        findings.append(
+            f"{urn} cache rule actionParameters must be exactly "
+            f"{CACHE_ACTION_PARAMETERS!r}"
+        )
+    if rule.get("enabled") is not True:
+        findings.append(f"{urn} cache rule must be enabled")
+    return findings
+
+
 def _ruleset_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a zone ruleset of the managed-WAF phase with the exact rule."""
+    """Require a zone ruleset of the managed-WAF or cache phase, exact rule."""
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     findings = []
     if values.get("kind") != "zone":
         findings.append(f"{urn} ruleset kind must be 'zone'")
-    if values.get("phase") != WAF_PHASE:
-        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r}")
+    cache = values.get("phase") == CACHE_PHASE
+    if values.get("phase") != WAF_PHASE and not cache:
+        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r} or {CACHE_PHASE!r}")
     if values.get("accountId") is not None:
         findings.append(f"{urn} ruleset must not set accountId; it is zone scoped")
-    findings.extend(_ruleset_rule_findings(values.get("rules"), urn))
+    rules = values.get("rules")
+    if cache:
+        findings.extend(_cache_rule_findings(rules, urn))
+    else:
+        findings.extend(_ruleset_rule_findings(rules, urn))
     return findings
 
 
@@ -1610,6 +1740,14 @@ def waf_expression(zone_name: str) -> str:
     return f'(http.host in {{"{zone_name}" "www.{zone_name}"}})'
 
 
+def _wanted_expression(values: Mapping[str, Any], config: StackConfig) -> str:
+    """Return the exact rule expression of the ruleset's phase and the zone."""
+    zone_name = str(config.zone_name)
+    if values.get("phase") == CACHE_PHASE:
+        return cache_expression(zone_name)
+    return waf_expression(zone_name)
+
+
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Tie one zone setting or ruleset step to the committed zone."""
     urn = step_urn(step)
@@ -1627,16 +1765,33 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
     rules = values.get("rules")
     rule = rules[0] if isinstance(rules, list) and rules else None
     expression = rule.get("expression") if isinstance(rule, Mapping) else None
-    if expression != waf_expression(str(config.zone_name)):
-        return [
-            f"{urn} ruleset expression is {expression!r}; it must be "
-            f"{waf_expression(str(config.zone_name))!r}"
-        ]
+    wanted = _wanted_expression(values, config)
+    if expression != wanted:
+        return [f"{urn} ruleset expression is {expression!r}; it must be {wanted!r}"]
     return []
 
 
+def _is_cache_step(step: Mapping[str, Any]) -> bool:
+    """Return True for a Ruleset step of the cache response phase."""
+    inputs = step_state(step).get("inputs")
+    phase = inputs.get("phase") if isinstance(inputs, Mapping) else None
+    return step_state(step).get("type") == RULESET_TYPE and phase == CACHE_PHASE
+
+
+def _edge_switch_name(step: Mapping[str, Any]) -> str:
+    """Return the config object that gates this edge step."""
+    return "edgeCache" if _is_cache_step(step) else "edgeTls"
+
+
+def _edge_switch_on(step: Mapping[str, Any], config: StackConfig) -> bool:
+    """Return True when the committed switch of this edge step is on."""
+    if _is_cache_step(step):
+        return config.edge_cache_enabled
+    return config.edge_tls_enabled
+
+
 def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
-    """Require edgeTls.enabled and steps on the committed zone and WAF hosts.
+    """Require the edgeTls or edgeCache switch and the committed zone and hosts.
 
     Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
     (create, update and import); destructive steps are refused by
@@ -1648,11 +1803,11 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
             continue
         if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
             continue
-        if not config.edge_tls_enabled:
+        if not _edge_switch_on(step, config):
             findings.append(
-                f"{step_urn(step)} changes an edge TLS resource while "
-                f"edgeTls.enabled is not true in the committed config of stack "
-                f"{config.stack}"
+                f"{step_urn(step)} changes an edge resource while "
+                f"{_edge_switch_name(step)}.enabled is not true in the "
+                f"committed config of stack {config.stack}"
             )
             continue
         findings.extend(_edge_step_findings(step, config))
@@ -1784,6 +1939,68 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
     return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
 
 
+def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
+    """Return the ingress rules of the declared public hosts, in match order."""
+    edge = str(config.public_edge)
+    zone = config.zone_name
+    rules = [
+        {"hostname": f"{PUBLIC_KEYS[key]}{zone}", "service": edge}
+        for key in config.public_hosts
+        if key != "flags"
+    ]
+    if "flags" in config.public_hosts:
+        flags = f"flags.{zone}"
+        rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
+        rules.append({"hostname": flags, **ZT_CATCH_ALL})
+    return rules
+
+
+def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the expected public DNS records (they need only the zone id)."""
+    if not _is_committed(config.zone_id):
+        return {}
+    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{config.stack}-ingress")
+    return {
+        (DNS_RECORD_TYPE, f"zt-dns-public-{key}"): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": f"{PUBLIC_KEYS[key]}{config.zone_name}",
+                "type": "CNAME",
+                "ttl": 1,
+                "proxied": True,
+                "content": ZT_SLOT,
+            },
+            _Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),
+        )
+        for key in config.public_hosts
+    }
+
+
+def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the ingress tunnel and its config; always ends in the bare 404."""
+    rules = [dict(ZT_CATCH_ALL)]
+    if config.public_serve:
+        rules = [*_zt_public_rules(config), *rules]
+    name = f"{config.stack}-ingress"
+    return _zt_tunnel_expected(config, name, name, rules)
+
+
+def _zt_host_expected(
+    config: StackConfig, node: str
+) -> dict[tuple[str, str], _Expected]:
+    """Return a node's host tunnel and its config (kube API rule, then 404)."""
+    rule = {
+        "hostname": f"kube-{node}.{config.zone_name}",
+        "service": ZT_API_SERVICE,
+    }
+    return _zt_tunnel_expected(
+        config,
+        f"host-{node}",
+        f"{config.stack}-host-{node}",
+        [rule, dict(ZT_CATCH_ALL)],
+    )
+
+
 def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return every Zero Trust resource the committed config lets a stack declare.
 
@@ -1792,7 +2009,9 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     identity provider or the GitHub team is still a placeholder: the tunnels
     and their configs only. Otherwise also the policy and, per node, an
     Access application and a DNS record. Nodes with a placeholder import are
-    not declared.
+    not declared. With ``publicHosts.enabled`` the declared public DNS records
+    (they need only a committed ``zoneId``) are added, and with ``serve`` the
+    ingress tunnel carries the public rules instead of the bare 404.
     """
     if not (
         config.zero_trust_enabled
@@ -1800,24 +2019,11 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
         and _is_committed(config.zone_name)
     ):
         return {}
-    stack = config.stack
     nodes = [node.name for node in config.nodes if not node.import_unset]
-    expected = _zt_tunnel_expected(
-        config, f"{stack}-ingress", f"{stack}-ingress", [dict(ZT_CATCH_ALL)]
-    )
+    expected = _zt_ingress_expected(config)
+    expected.update(_zt_public_expected(config))
     for node in nodes:
-        rule = {
-            "hostname": f"kube-{node}.{config.zone_name}",
-            "service": ZT_API_SERVICE,
-        }
-        expected.update(
-            _zt_tunnel_expected(
-                config,
-                f"host-{node}",
-                f"{stack}-host-{node}",
-                [rule, dict(ZT_CATCH_ALL)],
-            )
-        )
+        expected.update(_zt_host_expected(config, node))
     if all(
         _is_committed(item)
         for item in (config.zone_id, config.access_idp_id, config.access_github_team)

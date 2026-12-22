@@ -279,9 +279,16 @@ from git, and its digest is the `targetRevision`. Argo CD v3.6.3 supports that f
 sources, so a chart with another digest cannot be deployed. The image digest is passed
 as the Helm value `vilna-service.image.digest`.
 
+Argo CD does not validate `release.yaml`, so the template checks both digests: anything
+but 64 hex characters becomes the bare prefix `sha256:`. The Application of that service
+then fails to pull its chart, and the other services are not affected. The check is needed
+for safety too. Argo CD passes Helm parameters with `--set`, and v3.6.3 does not escape a
+comma after a backslash, so an unchecked digest could add other Helm values. A unit test
+shows both with real Helm.
+
 `deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
-environment renders the policies `vilna-tenancy-rbac` and `vilna-tenancy-externalips`
-of S6.5, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips` and
+`vilna-route-secrets` of S6.5, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
 
@@ -323,6 +330,9 @@ Limits).
 - `make test-platform-tree` runs the unit tests of both scripts at 100% coverage.
 - `make test-platform-cluster CLUSTER=k3d|kind` runs the tenancy phase described
   in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).
+  On k3d its matrix proves the website case: a pod in `edge` reaches the
+  `website-test` listener on 8080 (T10), and a pod in a policy-free namespace
+  is refused (T11).
 
 ## Limits
 

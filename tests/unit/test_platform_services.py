@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import copy
+import re
+import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from test_platform_tenancy import PASS, edit, render_for
+from test_platform_tenancy import HELM, PASS, edit, render_for
 from test_platform_tree_support import ROOT, add_tenancy, load, make_tree, pt, tps, tpt
 
 WEBSITE = "platform/tenancy/tenants/website.yaml"
@@ -105,6 +107,90 @@ def test_the_release_file_decides_only_versions() -> None:
     image = spec["source"]["helm"]["parameters"][1]
     assert image["name"] == "vilna-service.image.digest"
     assert image["value"].startswith("sha256:{{ .image.digest")
+
+
+HEX = "ab" * 32
+HOSTILE = [
+    f"sha256:{HEX}\\\\,vilna-service.replicas=9",
+    f"sha256:{HEX},vilna-service.replicas=9",
+    f"sha256:{HEX}\n",
+    f"\nsha256:{HEX}",
+    f"sha256:{HEX}0",
+    f"sha256:{HEX.upper()}",
+    f"sha256:sha256:{HEX}",
+    "{" + HEX + "}",
+    "$ARGOCD_APP_NAME",
+    "latest",
+    ">=0.0.0",
+    "",
+    "null",
+    "12",
+]
+
+
+def argo_set(name: str, value: str) -> list[str]:
+    """How Argo CD v3.6.3 passes a Helm parameter (cleanSetParameters)."""
+    if not (value.startswith("{") and value.endswith("}")):
+        value = re.sub(r"(?<!\\),", r"\\,", value)
+    return ["--set", f"{name}={value}"]
+
+
+def test_only_a_digest_gets_through_the_model_of_the_template() -> None:
+    assert tps.pinned(f"sha256:{HEX}") == tps.pinned(HEX) == f"sha256:{HEX}"
+    for value in [*HOSTILE, None, 7, ["x"], {"a": 1}]:
+        assert tps.pinned(value) == "sha256:", value
+
+
+@pytest.fixture
+def probe_chart(tmp_path: Path) -> Path:
+    """A chart that evaluates the committed template expressions with real Helm."""
+    chart = tmp_path / "probe"
+    (chart / "templates").mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: probe\nversion: 0.0.1\n")
+    parameters = tps.expected_appset()["spec"]["template"]["spec"]["source"]["helm"]
+    digest = parameters["parameters"][1]["value"]
+    (chart / "templates/out.yaml").write_text(
+        'result: {{ tpl .Values.expression (merge (dict "Template" .Template) '
+        ".Values.record) | toJson }}\nreplicas: {{ .Values.replicas }}\n"
+    )
+    (chart / "values.yaml").write_text(
+        yaml.safe_dump({"expression": digest, "replicas": 1})
+    )
+    return chart
+
+
+def helm_result(chart: Path, *argv: str) -> dict[str, Any]:
+    done = subprocess.run(  # nosec B603
+        [str(HELM), "template", "x", str(chart), *argv],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return yaml.safe_load(done.stdout)
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_template_functions_drop_every_hostile_value(
+    probe_chart: Path, tmp_path: Path
+) -> None:
+    record = tmp_path / "record.yaml"
+    for value in [f"sha256:{HEX}", HEX, *HOSTILE, None, 7]:
+        data = {"record": {"image": {"digest": value}}}
+        record.write_text(yaml.safe_dump(data), encoding="utf-8")
+        got = helm_result(probe_chart, "-f", str(record))
+        assert got["result"] == tps.pinned(value), value
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_an_unchecked_value_would_add_a_helm_value(probe_chart: Path) -> None:
+    # The reason for the check: the backslash pair ends the escape, the comma splits.
+    unchecked = f"sha256:{HEX}\\\\,replicas=9"
+    argv = ["--set", "record.image.digest=x", *argo_set("other", unchecked)]
+    assert helm_result(probe_chart, *argv)["replicas"] == 9
+    checked = argo_set("other", tps.pinned(unchecked))
+    argv = ["--set", "record.image.digest=x", *checked]
+    assert helm_result(probe_chart, *argv)["replicas"] == 1
 
 
 def test_replace_at_changes_only_existing_places() -> None:
@@ -218,10 +304,7 @@ def test_tn016_only_a_closed_policy_bound_with_deny_counts(
 ) -> None:
     deploy(site, ON)
     add_policy_addon(site)
-    other = [
-        policy("vilna-tenancy-externalips"),
-        binding("vilna-tenancy-externalips", "Deny"),
-    ]
+    other = ENFORCED[2:]
     found = findings(site, {"test": [*docs, *other]})
     assert len(found) == 1 and "['vilna-tenancy-rbac'] with Deny in test" in found[0]
 
@@ -268,9 +351,10 @@ def test_the_fixture_catalog_covers_every_kind_of_tenant() -> None:
         path.stem: yaml.safe_load(path.read_text())["tenant"].get("deploy")
         for path in (base / "tenants").glob("*.yaml")
     }
-    assert switches == {"svc-a": ON, "svc-b": BOTH, "svc-c": ON, "svc-d": None}
+    want = {"svc-a": ON, "svc-b": BOTH, "svc-c": ON, "svc-d": None, "svc-e": ON}
+    assert switches == want
     released = {
         path.parent.name: "chart" in yaml.safe_load(path.read_text())
         for path in base.glob("releases/*/release.yaml")
     }
-    assert released == {"svc-a": True, "svc-b": True, "svc-c": False, "svc-d": True}
+    assert released == {name: name != "svc-c" for name in want}

@@ -10,6 +10,7 @@ check`` runs TN015 (the ApplicationSet) and TN016 (the deploy switch); its e2e r
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,12 +23,27 @@ RELEASE_FILE = "deploy/chart/release.yaml"
 CHART_REPO = "oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}"
 IMAGE_REPO = "ghcr.io/vilnacrm-org/{{ .tenant.name }}"
 NAMESPACE = '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
-# The prefix is written here and not taken from the file, so a tag or a version
-# range in a release record can never become the revision.
-PINNED = 'sha256:{{ .%s.digest | trimPrefix "sha256:" }}'
+# Argo CD does not validate release.yaml, so the template does. Only 64 hex characters
+# get through; anything else leaves the bare prefix, which no registry and no chart
+# accepts. The error then stays in the Application of that service, while a failing
+# template function would stop the whole ApplicationSet.
+# Without this check a digest could add Helm values: Argo CD v3.6.3 passes parameters
+# with --set and escapes no comma that follows a backslash (cleanSetParameters in
+# util/helm/cmd.go), so two backslashes and a comma end the value.
+PINNED = (
+    'sha256:{{ .%s.digest | toString | trimPrefix "sha256:" '
+    '| regexFind "^[0-9a-f]{64}$" }}'
+)
+CHART_VERSION = '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
+# A placeholder has none of these keys. A missing key would also stop the set.
+RELEASE_KEYS = ("image.digest", "chart.digest", "chart.version")
 DEPLOY_ENVS = ("test", "prod")
 # Admission policies that S6.5 must enforce before the first service is deployed.
-REQUIRED_POLICIES = ("vilna-tenancy-rbac", "vilna-tenancy-externalips")
+REQUIRED_POLICIES = (
+    "vilna-tenancy-rbac",
+    "vilna-tenancy-externalips",
+    "vilna-route-secrets",
+)
 
 Add = Callable[[str, str, str, str], None]
 Render = Callable[[str, Path, Path], str]
@@ -55,7 +71,9 @@ def expected_appset() -> dict[str, Any]:
             "files": [{"path": RELEASE_FILE}],
         },
         "selector": {
-            "matchExpressions": [{"key": "chart.digest", "operator": "Exists"}]
+            "matchExpressions": [
+                {"key": key, "operator": "Exists"} for key in RELEASE_KEYS
+            ]
         },
     }
     parameters = [
@@ -91,7 +109,7 @@ def expected_appset() -> dict[str, Any]:
                 "metadata": {
                     "name": "{{ .tenant.name }}-{{ .values.env }}",
                     "namespace": pt.ARGOCD_NAMESPACE,
-                    "annotations": {"vilna.io/chart-version": "{{ .chart.version }}"},
+                    "annotations": {"vilna.io/chart-version": CHART_VERSION},
                 },
                 "spec": {
                     "project": NAMESPACE,
@@ -208,8 +226,8 @@ FIXTURES = "fixtures/tenancy/services"
 FIXTURE_SET = "fixture-services"
 FIXTURE_PREFIX = "svc-"
 # Project ``svc-b`` is missing on purpose, so ``svc-b-prod`` must be rejected.
-FIXTURE_PROJECTS = ("svc-a-test", "svc-b-test")
-FIXTURE_APPS = ("svc-a-test", "svc-b-test")
+FIXTURE_PROJECTS = ("svc-a-test", "svc-b-test", "svc-e-test")
+FIXTURE_APPS = FIXTURE_PROJECTS
 REJECTED = "application references project svc-b which does not exist"
 
 
@@ -258,11 +276,17 @@ def fixture_project(name: str) -> dict[str, Any]:
     }
 
 
+def pinned(digest: Any) -> str:
+    """Return what ``PINNED`` makes of a value from a release record."""
+    found = re.fullmatch("[0-9a-f]{64}", str(digest).removeprefix("sha256:"))
+    return f"sha256:{found[0] if found else ''}"
+
+
 def expected_source(service: str, env: str, record: Mapping[str, Any]) -> Any:
     """Return the source of one generated fixture Application."""
     return {
         "repoURL": f"oci://ghcr.io/vilnacrm-org/charts/{service}",
-        "targetRevision": record["chart"]["digest"],
+        "targetRevision": pinned(record["chart"]["digest"]),
         "path": ".",
         "helm": {
             "releaseName": service,
@@ -274,7 +298,7 @@ def expected_source(service: str, env: str, record: Mapping[str, Any]) -> Any:
                 },
                 {
                     "name": "vilna-service.image.digest",
-                    "value": record["image"]["digest"],
+                    "value": pinned(record["image"]["digest"]),
                 },
             ],
         },
@@ -320,8 +344,9 @@ def discovery_case(session: Session, records: Mapping[str, Any]) -> None:
     """The fixture catalog gives exactly the expected Applications.
 
     ``svc-a`` deploys to test only, ``svc-b`` to both, ``svc-c`` has a placeholder
-    release and ``svc-d`` has no switch. No fixture chart exists, so nothing is ever
-    deployed; the case checks what the ApplicationSet asks Argo CD to deploy.
+    release, ``svc-d`` has no switch and ``svc-e`` has hostile values. No fixture
+    chart exists, so nothing is ever deployed; the case checks what the ApplicationSet
+    asks Argo CD to deploy.
     """
     objects = [fixture_project(name) for name in FIXTURE_PROJECTS]
     objects += fixture_objects(session.args.url)

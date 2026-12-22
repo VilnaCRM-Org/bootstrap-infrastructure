@@ -131,6 +131,38 @@ addons:
         # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
         tag: 8.6.4-alpine
         digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  namespaces:
+    chart:
+      name: namespaces
+      source: local
+      path: platform/addons/namespaces
+      upstream: false
+      version: 0.1.0
+      digest: sha256:b451b3c376ae14e18e2caf845c6b7fedfcbdfb1091021ff212fcceb23a152e39
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-22
+    images: []
+  argo-rollouts:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
+      version: 2.43.12
+      digest: sha256:47a74e816bfd532cfb782e1eb3a1d223782ef516cbf060057b99d74b9c732d40
+    released: 2026-11-18
+    adopted: 2026-12-22
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
   cloudflared:
     chart:
       name: cloudflared
@@ -138,7 +170,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:d1362d2fd2054a9635897bc902d2bff742d176f324c99553663903beb8ae0897
+      digest: sha256:e812425f0b639a7451a99867638cc58e18a3d129cf806fdede185ac2f66fbed3
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -146,3 +178,18 @@ addons:
         # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
         tag: 2026.12.0
         digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  holding-page:
+    chart:
+      name: holding-page
+      source: local
+      path: platform/addons/holding-page
+      upstream: false
+      version: 0.1.0
+      digest: sha256:cbd2e37e5aaed26982d08d13c87b5c971690bfafd6e047c16ee01d7b6bf89a4a
+    released: 2026-11-15
+    adopted: 2026-12-22
+    images:
+      - name: ghcr.io/static-web-server/static-web-server
+        # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=holding-page
+        tag: 2.44.3
+        digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
