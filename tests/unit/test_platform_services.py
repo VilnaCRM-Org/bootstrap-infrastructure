@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
+import shutil
 import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
@@ -207,6 +209,79 @@ def test_replace_at_changes_only_existing_places() -> None:
         pt.replace_at(document, "/a/0/c", 2)
 
 
+def test_a_rollback_is_seen_in_time() -> None:
+    generators = tps.expected_appset()["spec"]["generators"][0]["matrix"]["generators"]
+    requeue = generators[1]["git"]["requeueAfterSeconds"]
+    values = load(ROOT, "platform/addons/argocd/values.yaml")["argo-cd"]
+    (argument,) = values["repoServer"]["extraArgs"]
+    found = re.fullmatch(r"--revision-cache-expiration=(\d+)s", argument)
+    # S8.8 allows 180 seconds; half of it stays for the sync.
+    assert found and requeue + int(found[1]) <= 90
+    for env in ("local", "test", "prod"):
+        other = load(ROOT, f"platform/addons/argocd/values-{env}.yaml") or {}
+        assert "repoServer" not in (other.get("argo-cd") or {}) or (
+            "extraArgs" not in other["argo-cd"]["repoServer"]
+        )
+
+
+def route(path: str = "/", weights: tuple[int, int] = (100, 0)) -> dict[str, Any]:
+    """The route of a service whose chart has canary.trafficRouting."""
+    names = ("website", "website-canary")
+    backends = [
+        {"name": name, "port": 80, "weight": weight}
+        for name, weight in zip(names, weights, strict=True)
+    ]
+    match = {"path": {"type": "PathPrefix", "value": path}}
+    return {
+        "spec": {
+            "hostnames": ["vilnacrm.com"],
+            "rules": [{"matches": [match], "backendRefs": backends}],
+        }
+    }
+
+
+def without_ignored(document: dict[str, Any]) -> Any:
+    """Drop the ignored fields with ``del()``, as Argo CD does before it compares."""
+    rules = tps.expected_appset()["spec"]["template"]["spec"]["ignoreDifferences"]
+    assert [(item["group"], item["kind"]) for item in rules] == [
+        ("gateway.networking.k8s.io", "HTTPRoute")
+    ]
+    (path,) = rules[0]["jqPathExpressions"]
+    jq = shutil.which("jq")
+    assert jq
+    done = subprocess.run(  # noqa: S603
+        [jq, f"del({path})"],
+        input=json.dumps(document),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(done.stdout)
+
+
+def test_only_the_weights_of_a_route_are_no_drift() -> None:
+    git = without_ignored(route())
+    assert without_ignored(route(weights=(40, 60))) == git
+    # Everything else still differs, so it is deployed.
+    assert without_ignored(route(path="/new")) != git
+    other = route()
+    other["spec"]["hostnames"].append("www.vilnacrm.com")
+    assert without_ignored(other) != git
+    port = route()
+    port["spec"]["rules"][0]["backendRefs"][1]["port"] = 81
+    assert without_ignored(port) != git
+
+
+def test_a_change_of_the_rules_from_git_is_applied() -> None:
+    """RespectIgnoreDifferences would keep the live rules: the list is atomic."""
+    file = "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml"
+    for version in load(ROOT, file)["spec"]["versions"]:
+        spec = version["schema"]["openAPIV3Schema"]["properties"]["spec"]
+        assert spec["properties"]["rules"]["x-kubernetes-list-type"] == "atomic"
+    policy = tps.expected_appset()["spec"]["template"]["spec"]["syncPolicy"]
+    assert policy["syncOptions"] == ["ServerSideApply=true", "ApplyOutOfSyncOnly=true"]
+
+
 def test_tn015_pins_the_whole_object(site: Path) -> None:
     assert findings(site) == []
     original = load(site, APPSET)
@@ -220,6 +295,13 @@ def test_tn015_pins_the_whole_object(site: Path) -> None:
         lambda d: template(d)["source"].update(targetRevision="{{ .chart.version }}"),
         lambda d: d["spec"]["generators"][0]["matrix"]["generators"][0].pop("selector"),
         lambda d: d["metadata"].update(labels={"a": "b"}),
+        lambda d: template(d).pop("ignoreDifferences"),
+        lambda d: template(d)["ignoreDifferences"][0].update(
+            jqPathExpressions=[".spec"]
+        ),
+        lambda d: template(d)["syncPolicy"]["syncOptions"].append(
+            "RespectIgnoreDifferences=true"
+        ),
     )
     for change in changes:
         (site / APPSET).write_text(yaml.safe_dump(copy.deepcopy(original)))

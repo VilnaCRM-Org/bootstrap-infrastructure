@@ -35,6 +35,7 @@ spec:
               revision: '{{ .values.revision }}'
               files:
                 - path: deploy/chart/release.yaml
+              requeueAfterSeconds: 60
             selector:
               matchExpressions:
                 - key: image.digest
@@ -71,9 +72,17 @@ spec:
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
+      # Argo Rollouts owns the weights during a canary. Not RespectIgnoreDifferences: it
+      # would keep the whole live rules and drop every change of them from Git.
+      ignoreDifferences:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+          jqPathExpressions:
+            - .spec.rules[].backendRefs[].weight
       syncPolicy:
         automated:
           prune: true
           selfHeal: true
         syncOptions:
           - ServerSideApply=true
+          - ApplyOutOfSyncOnly=true

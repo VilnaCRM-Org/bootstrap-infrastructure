@@ -219,6 +219,7 @@ class Lab:
             "project": name,
             "source": tps.expected_source(service, "test", record),
             "destination": {"server": pt.IN_CLUSTER, "namespace": name},
+            "ignoreDifferences": [tps.ROUTE_WEIGHTS],
         }
         if self.discovered_edit:
             self.discovered_edit(spec)

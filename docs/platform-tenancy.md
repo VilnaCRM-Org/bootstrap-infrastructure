@@ -295,6 +295,56 @@ environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalip
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
 
+### How fast a release arrives
+
+A rollback commit on `deploy/prod` must reach prod in under 3 minutes (S8.8). Argo CD has
+no webhook here, so it polls:
+
+| Step | At most |
+| --- | --- |
+| The ApplicationSet looks at the release files (`requeueAfterSeconds: 60`) | 60 s |
+| The answer comes from the cache of the repo-server (`--revision-cache-expiration=30s`) | 30 s more |
+| Argo CD changes the Application, compares it at once and syncs | About 20 s, not measured |
+| Argo Rollouts gives all traffic to the version before | Seconds during a canary |
+
+The polling interval of the Applications does not matter for a release, because a change
+of their source starts a comparison at once. So it stays at the default.
+
+**Load on GitHub.** The clusters read public repositories without a credential. The cache
+limits each cluster to 2 `git ls-remote` calls per minute and repository. That is no REST
+API call, so the limit of 60 per hour does not apply, but GitHub publishes no limit for
+anonymous git and may refuse some calls under load. Running services are not affected
+then, but releases and rollbacks wait. If the ApplicationSet shows such errors in test,
+give the clusters a read-only credential before prod.
+
+**Measure it in test** before `deploy.prod: true`, five times, each under 180 seconds:
+
+1. Let a release start its canary in test and note that `/version.json` names both commits.
+2. Merge the revert of `deploy/chart/release.yaml` on `main`. The start is the time of
+   the merge.
+3. Ask `/version.json` on a new connection every second. The end is the first of 20
+   answers in a row that name only the old commit.
+4. For the parts, compare `status.operationState.startedAt` and `finishedAt` of the
+   Application `<service>-test` with the two times.
+
+Measure once more after a canary has finished. Argo Rollouts then runs all canary steps
+for the old version too, unless the Rollout has a `rollbackWindow`.
+
+### Weights of a canary
+
+Argo Rollouts changes the weights in the HTTPRoute, and Argo CD must not put them back. The
+Application therefore ignores exactly these weights, and `ApplyOutOfSyncOnly=true` leaves
+a route alone in which nothing else has changed. The first sync creates the route with the
+weights of the chart (100 and 0). A change of another field is applied as a whole, with the
+weights 100 and 0; a canary that runs at that moment gets no traffic until Argo Rollouts
+sets its weight again at its next look at the Rollout.
+
+Do not use `RespectIgnoreDifferences=true` here. It copies the ignored value from the
+cluster, but the rules of an HTTPRoute are one atomic list, so Argo CD v3.6.3 copies the
+whole list. A new path or header filter would then never arrive.
+
+### Switching a service on and off
+
 Create the branch `deploy/prod` before you set `deploy.prod: true`. A missing branch is
 an error of the whole ApplicationSet: Applications that exist keep running, but no
 service gets an update, and the root Application turns `Degraded`, which also stops a
