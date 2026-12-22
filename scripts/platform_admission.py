@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Prove and review the admission policies of the service namespaces (S6.5).
+"""Prove and review the admission policies of the service namespaces (S6.4, S6.5).
 
 ``review`` checks a live cluster before its policies change from Audit to Deny. It
 sends every Role, RoleBinding and Service of the service namespaces and of the holding
 page back to the API server as a server-side dry run, so the real policies judge the
-real objects and nothing changes. Secrets are only listed by name; their content is
+real objects and nothing changes. A live pod may keep its images, so for each one a new
+pod with the same images is tried. Secrets are only listed by name; their content is
 never requested. It fails when a policy is not active or an object breaks one.
 
 ``e2e`` is a phase of ``platform_tree.py e2e``: on the disposable k3d or kind cluster,
@@ -23,6 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import platform_tenancy as tpt
 import platform_tree as pt
 
 RBAC_POLICY = "vilna-tenancy-rbac"
@@ -30,6 +32,8 @@ IPS_POLICY = "vilna-tenancy-externalips"
 ROUTE_POLICY = "vilna-route-secrets"
 HOLDING_RBAC_POLICY = "vilna-holding-page-rbac"
 HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
+IMAGE_POLICY = "vilna-tenancy-images"
+HOLDING_IMAGE_POLICY = "vilna-holding-page-images"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
 REVIEWED = ("roles", "rolebindings", "services")
@@ -66,6 +70,18 @@ CONTROLLERS = (
         "kube-state-metrics",
         "observability/kube-state-metrics",
     ),
+)
+DIGEST = "@sha256:" + "a" * 64
+OWN_IMAGE = f"ghcr.io/vilnacrm-org/website{DIGEST}"
+FOREIGN_IMAGE = f"ghcr.io/vilnacrm-org/crm{DIGEST}"
+# What else runs beside a service and in the holding page (values of the add-on).
+LOAD_IMAGE = (
+    "docker.io/grafana/k6@sha256:"
+    "2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08"
+)
+HOLDING_IMAGE = (
+    "ghcr.io/static-web-server/static-web-server:2.44.3@sha256:"
+    "ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717"
 )
 POLL_SECONDS = 2.0
 
@@ -135,6 +151,27 @@ def opaque(namespace: str = NAMESPACE) -> dict[str, Any]:
     """Return a Secret without data."""
     meta = _meta(PROBE, namespace)
     return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": "Opaque"}
+
+
+def pod(
+    *images: str, namespace: str = NAMESPACE, init: Sequence[str] = ()
+) -> dict[str, Any]:
+    """Return a pod with these images that Pod Security and the quota admit."""
+    # The quota of a test namespace admits only this priority.
+    priority = tpt.TEST_PRIORITY if namespace.endswith("-test") else None
+    spec = tpt._pod_spec("", "exec true", "Never", priority)
+    base = spec["containers"][0]
+    spec["containers"] = [
+        {**base, "name": f"c{number}", "image": image}
+        for number, image in enumerate(images)
+    ]
+    if init:
+        spec["initContainers"] = [
+            {**base, "name": f"i{number}", "image": image}
+            for number, image in enumerate(init)
+        ]
+    meta = _meta(PROBE, namespace)
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
 def _role_cases() -> Iterator[Case]:
@@ -273,6 +310,38 @@ def _holding_cases() -> Iterator[Case]:
     yield Case("holding page: Secret", ROUTE_POLICY, opaque(HOLDING_NAMESPACE))
 
 
+def _image_cases() -> Iterator[Case]:
+    """The own image by digest, the listed ones, and near misses."""
+    yield Case("Pod with the image of the service", "", pod(OWN_IMAGE))
+    both = pod(OWN_IMAGE, init=[OWN_IMAGE])
+    yield Case("Pod with the same image in an init container", "", both)
+    prod = pod(OWN_IMAGE, namespace="website")
+    yield Case("Pod of the service in prod", "", prod)
+    yield Case("Pod of the synthetic load", "", pod(LOAD_IMAGE))
+    outside = pod(FOREIGN_IMAGE, namespace=OTHER_NAMESPACE)
+    yield Case("Pod with any image outside the service namespaces", "", outside)
+    name = OWN_IMAGE.partition("@")[0]
+    for what, item in (
+        ("the image of another service", pod(FOREIGN_IMAGE)),
+        ("a name that only starts the same", pod(f"{name}-x{DIGEST}")),
+        ("the same name in another registry", pod(f"quay.io/{name}{DIGEST}")),
+        ("a tag", pod(f"{name}:1.0.0")),
+        ("a tag and a digest", pod(f"{name}:1.0.0{DIGEST}")),
+        ("neither tag nor digest", pod(name)),
+        ("another digest of the load", pod(LOAD_IMAGE.partition("@")[0] + DIGEST)),
+        ("a second, foreign container", pod(OWN_IMAGE, FOREIGN_IMAGE)),
+        ("a foreign init container", pod(OWN_IMAGE, init=[FOREIGN_IMAGE])),
+        ("the image of the holding page", pod(HOLDING_IMAGE)),
+    ):
+        yield Case(f"Pod with {what}", IMAGE_POLICY, item)
+    holding = pod(HOLDING_IMAGE, namespace=HOLDING_NAMESPACE)
+    yield Case("holding page: its Pod", "", holding)
+    other = HOLDING_IMAGE.partition("@")[0] + DIGEST
+    for what, image in (("another digest", other), ("a service image", OWN_IMAGE)):
+        item = pod(image, namespace=HOLDING_NAMESPACE)
+        yield Case(f"holding page: Pod with {what}", HOLDING_IMAGE_POLICY, item)
+
+
 def cases() -> list[Case]:
     """Return every case of the e2e."""
     kinds = (
@@ -284,6 +353,7 @@ def cases() -> list[Case]:
         _service_cases,
         _opaque_cases,
         _holding_cases,
+        _image_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -321,12 +391,17 @@ def _label(item: Mapping[str, Any]) -> str:
 
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
-    rbac, ips = RBAC_POLICY, IPS_POLICY
+    rbac, ips, images = RBAC_POLICY, IPS_POLICY, IMAGE_POLICY
     if namespace == HOLDING_NAMESPACE:
-        rbac, ips = HOLDING_RBAC_POLICY, HOLDING_IPS_POLICY
+        rbac, ips, images = (
+            HOLDING_RBAC_POLICY,
+            HOLDING_IPS_POLICY,
+            HOLDING_IMAGE_POLICY,
+        )
     return [
         (rbac, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
         (ips, service("198.51.100.7", namespace=namespace)),
+        (images, pod(f"example.invalid/{PROBE}{DIGEST}", namespace=namespace)),
     ]
 
 
@@ -383,6 +458,25 @@ def review(kube: pt.Kube) -> list[str]:
     return _review_tenancy(kube) + _review_empty_namespaces(kube)
 
 
+def _images(item: Mapping[str, Any]) -> list[str]:
+    """Return every container image of a live pod."""
+    kinds = ("containers", "initContainers", "ephemeralContainers")
+    found = [entry for kind in kinds for entry in pt._dig(item, "spec", kind) or []]
+    return sorted({str(entry.get("image")) for entry in found})
+
+
+def _review_pods(kube: pt.Kube, namespace: str) -> list[str]:
+    """Return one line per pod that would not start again with its images."""
+    items = kube.json("--namespace", namespace, "get", "pods").get("items") or []
+    found = []
+    for item in items:
+        again = pod(*_images(item), namespace=namespace)
+        lines = _violations(kube, "create", again)
+        found += [f"{_label({**item, 'kind': 'Pod'})}: {line}" for line in lines]
+    print(f"admission: checked {len(items)} pods in {namespace}", flush=True)
+    return found
+
+
 def _review_tenancy(kube: pt.Kube) -> list[str]:
     listed = kube.json(*SERVICE_NAMESPACES).get("items") or []
     namespaces = [str(pt._dig(item, "metadata", "name")) for item in listed]
@@ -399,6 +493,7 @@ def _review_tenancy(kube: pt.Kube) -> list[str]:
             lines = _violations(kube, "replace", item)
             found += [f"{_label(item)}: {line}" for line in lines]
         print(f"admission: checked {len(objects)} objects in {namespace}", flush=True)
+        found += _review_pods(kube, namespace)
     return found
 
 
@@ -475,7 +570,7 @@ def _try_cases(kube: pt.Kube) -> list[str]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Admission policies (S6.5).")
+    parser = argparse.ArgumentParser(description="Admission policies (S6.4, S6.5).")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("review", "e2e"):
         command = commands.add_parser(name)

@@ -12,6 +12,7 @@ import pytest
 from test_platform_tree_support import ROOT, load, pt
 
 pa = importlib.import_module("platform_admission")
+tpt = importlib.import_module("platform_tenancy")
 ADDON = "platform/addons/admission-policies"
 TEXT = (ROOT / ADDON / "templates/tenancy-rbac.yaml").read_text(encoding="utf-8")
 WARNING = (
@@ -38,10 +39,8 @@ class Cluster:
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
             self.verdicts[key(pa.opaque(namespace))] = pa.ROUTE_POLICY
-            admin = pa.binding("ClusterRole/admin", where=f"{namespace}/{pa.PROBE}")
-            address = pa.service("198.51.100.7", namespace=namespace)
-            self.verdicts[key(admin)] = pa.RBAC_POLICY
-            self.verdicts[key(address)] = pa.IPS_POLICY
+            for policy, item in pa._tenancy_probes(namespace):
+                self.verdicts[key(item)] = policy
         changed = pa.role("networking.k8s.io", "networkpolicies", "update")
         self.verdicts[key(changed)] = pa.RBAC_POLICY
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
@@ -51,6 +50,8 @@ class Cluster:
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
         }
+        # Live pods; a list has no kind in its items.
+        self.pods: dict[str, list[Any]] = {}
         self.inactive_for = 0
         self.broken = ""
         self.calls: list[str] = []
@@ -81,6 +82,9 @@ class Cluster:
         elif "get secrets" in joined:
             assert "-o" not in argv
             out = self.secrets.get(argv[argv.index("--namespace") + 1], "")
+        elif "get pods" in joined:
+            space = argv[argv.index("--namespace") + 1]
+            out = json.dumps({"items": self.pods.get(space, [])})
         elif " get " in joined:
             out = json.dumps({"items": self.live[argv[argv.index("--namespace") + 1]]})
         elif "--dry-run=server" in joined:
@@ -129,6 +133,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     assert len({key(case.object) for case in cases}) == len(cases)
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
+    policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -308,7 +313,57 @@ def test_an_unreachable_cluster_is_a_tool_error(command: str, capsys: Any) -> No
 
 
 def test_no_live_environment_denies_yet() -> None:
-    modes = {
-        env: load(ROOT, f"{ADDON}/values-{env}.yaml")["mode"] for env in pt.ENVIRONMENTS
-    }
-    assert modes == {"local": "Deny", "test": "Audit", "prod": "Audit"}
+    want = {"local": "Deny", "test": "Audit", "prod": "Audit"}
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    for env in pt.ENVIRONMENTS:
+        values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
+        assert (values["mode"], values["images"]["mode"]) == (want[env], want[env])
+
+
+def test_the_listed_images_are_the_ones_that_run_there() -> None:
+    """A new digest of a chart must reach the policy in the same change."""
+    images = load(ROOT, f"{ADDON}/values.yaml")["images"]
+    k6 = load(ROOT, "charts/vilna-service/values.yaml")["syntheticLoad"]["image"]
+    assert images["services"] == [f"{k6['repository']}@{k6['digest']}"]
+    page = load(ROOT, "platform/addons/holding-page/values.yaml")["image"]
+    pin = f"{page['repository']}:{page['tag']}@{page['digest']}"
+    assert images["holdingPage"] == [pin]
+    assert (pa.LOAD_IMAGE, pa.HOLDING_IMAGE) == (images["services"][0], pin)
+    # The disposable clusters also run the probe pods of the other phases.
+    local = load(ROOT, f"{ADDON}/values-local.yaml")["images"]
+    assert local["services"] == [*images["services"], tpt._probe_image(ROOT)]
+    assert "holdingPage" not in local
+
+
+@pytest.mark.parametrize("mode", ["Audit", "Deny"])
+def test_the_review_tries_the_images_of_every_live_pod_again(
+    mode: str, capsys: Any
+) -> None:
+    cluster = Cluster(mode)
+    good = pa.pod(pa.OWN_IMAGE, namespace="website")
+    bad = pa.pod(pa.OWN_IMAGE, namespace="website", init=[pa.FOREIGN_IMAGE])
+    bad["metadata"]["name"] = "bad"
+    bad["spec"]["ephemeralContainers"] = [{"name": "debug", "image": "alpine"}]
+    for item in (good, bad):
+        del item["kind"]
+    cluster.pods["website"] = [good, bad]
+    again = pa.pod(*sorted([pa.OWN_IMAGE, pa.FOREIGN_IMAGE, "alpine"]))
+    again["metadata"]["namespace"] = "website"
+    del again["spec"]["priorityClassName"]
+    cluster.verdicts[key(again)] = pa.IMAGE_POLICY
+    assert cluster.main("review") == 1
+    captured = capsys.readouterr()
+    assert captured.err.count("violation: ") == 1
+    assert "violation: website/Pod/bad: " in captured.err
+    assert "checked 2 pods in website\n" in captured.out
+
+
+def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
+    spec = pa.pod("a", "b", init=["c"])["spec"]
+    assert spec["priorityClassName"] == tpt.TEST_PRIORITY
+    assert "priorityClassName" not in pa.pod("a", namespace="website")["spec"]
+    for item in (*spec["containers"], *spec["initContainers"]):
+        assert item["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+        assert item["resources"]["requests"]
+    names = [item["name"] for item in (*spec["containers"], *spec["initContainers"])]
+    assert len(set(names)) == 3
