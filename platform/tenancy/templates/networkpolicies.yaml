@@ -1,6 +1,7 @@
 {{- $t := .Values.tenant }}
 {{- range $env := list "prod" "test" }}
 {{- $ns := include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+{{- $load := index ($t.syntheticLoad | default dict) $env }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -42,7 +43,15 @@ metadata:
   name: allow-same-namespace
   namespace: {{ $ns }}
 spec:
+  {{- if $load }}
+  # Not the load pods: they reach only DNS and Traefik (egress-synthetic-load).
+  podSelector:
+    matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+  {{- else }}
   podSelector: {}
+  {{- end }}
   policyTypes:
     - Ingress
     - Egress
@@ -131,6 +140,33 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
+{{- end }}
+{{- if $load }}
+---
+# The synthetic load of a canary (S9.9), to its own entry point of the edge. This is no
+# egress class: no service can ask for it with `egress`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-synthetic-load
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      vilna.io/egress-synthetic-load: "true"
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8001
 {{- end }}
 {{- range $class := $t.egress }}
 {{- $c := index $.Values.classes $class }}

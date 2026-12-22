@@ -198,6 +198,10 @@ of the watch.
 check](#only-the-release-app-changes-releaseyaml) admits only newer releases from `vilna-release`. The cluster aborts a bad
 canary, and the way out is a newer release: revert the code on `main` and merge its release pull request.
 
+**Wait 20 minutes after a bad canary before the next release, in test and in prod.** Traefik counts by Service and not by
+version, so a good version that follows sooner can be aborted for the errors of the bad one. When that happened, release
+again ([why](vilna-service-chart.md#the-next-version-after-a-bad-one)).
+
 ### Roll back
 
 Start the workflow **Service rollback** (`service-rollback.yml`) on `main`. Only maintainers may. No stop above blocks it.
@@ -426,7 +430,7 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
-| `test does not serve ... after its merge` | The canary in test was aborted or is paused. Look at the Rollout and its AnalysisRun |
+| `test does not serve ... after its merge` | The canary in test was aborted or is paused. Look at the Rollout and its AnalysisRun. If a bad canary ran less than 20 minutes before it, the abort can be wrong: release again |
 | `the observations of run ... cannot be used` | A download failed. The next run tries again; see [Promotion to prod](#promotion-to-prod) |
 | `failed in prod or was rolled back` | Such a release never comes back. Name an older tag |
 | `on deploy/prod has no verdict` | See [The state of a deployment](#the-state-of-a-deployment) |

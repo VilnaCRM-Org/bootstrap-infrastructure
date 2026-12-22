@@ -27,6 +27,9 @@ tenant:
   deploy:               # optional; without it the service is deployed nowhere
     test: false
     prod: false
+  syntheticLoad:        # optional; which environments may run the load of a canary
+    test: false
+    prod: false
 ```
 
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
@@ -55,6 +58,7 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
+| NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |

@@ -40,7 +40,9 @@ def pod_template() -> dict[str, Any]:
         f"--metrics.prometheus.add{n}Labels=true" for n in ("Routers", "Services")
     ]
     ports = [{"name": "web", "containerPort": 8000}]
-    container = {"image": IMAGE, "args": labels, "ports": ports}
+    option = "--providers.kubernetesgateway.gateways"
+    gateways = [f"{option}[0].name=edge", f"{option}[1].name=edge-load"]
+    container = {"image": IMAGE, "args": [*gateways, *labels], "ports": ports}
     spec = {"affinity": {"podAntiAffinity": rules}, "containers": [container]}
     return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
 
@@ -155,6 +157,28 @@ def documents(env: str = "prod") -> list[dict[str, Any]]:
     ]
 
 
+def load_documents(env: str = "prod") -> list[dict[str, Any]]:
+    """The same render with the entry point of the synthetic load."""
+    docs = documents(env)
+    website = pe.WEBSITES[env]
+    pod(docs)["containers"][0]["ports"].append({"name": "load", "containerPort": 8001})
+    pods = {"matchLabels": {"vilna.io/egress-synthetic-load": "true"}}
+    peer = {**namespace_peer(website), "podSelector": pods}
+    spec(docs, "NetworkPolicy")["ingress"].append(
+        {"from": [peer], "ports": [tcp(8001)]}
+    )
+    entry = {**listener("load", website, env=env), "port": 8001}
+    del entry["hostname"]
+    api = "gateway.networking.k8s.io/v1"
+    docs.append(obj(api, "Gateway", "edge-load", spec={"listeners": [entry]}))
+    service = {
+        "type": "ClusterIP",
+        "selector": dict(LABELS),
+        "ports": [{"port": 8001, "targetPort": "load"}],
+    }
+    return [*docs, obj("v1", "Service", "traefik-load", spec=service)]
+
+
 def spec(docs: Any, kind: str) -> Any:
     return next(doc for doc in docs if doc["kind"] == kind)["spec"]
 
@@ -163,13 +187,82 @@ def pod(docs: Any) -> Any:
     return spec(docs, "Deployment")["template"]["spec"]
 
 
-def rules_of(docs: Any, env: str = "prod", project: Any = PROJECT) -> set[str]:
-    return {item.rule for item in pe.findings(env, docs, PIN, project)}
+def rules_of(
+    docs: Any, env: str = "prod", project: Any = PROJECT, load: bool = False
+) -> set[str]:
+    return {item.rule for item in pe.findings(env, docs, PIN, project, load)}
 
 
 def test_a_complete_render_has_no_findings() -> None:
     assert rules_of(documents()) == set()
     assert rules_of(documents("test"), "test") == set()
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_entry_point_of_the_load_exists_only_while_it_is_on(env: str) -> None:
+    assert rules_of(load_documents(env), env, load=True) == set()
+    # Left over while the load is off: the pods, the Service, the policy, the listener.
+    assert rules_of(load_documents(env), env) == {"ED004", "ED008", "ED010"}
+    assert rules_of(documents(env), env, load=True) == {"ED004", "ED008", "ED010"}
+
+
+def load_service(docs: Any) -> Any:
+    return docs[-1]["spec"]
+
+
+LOAD_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "Gateway that Traefik ignores": (
+        "ED010",
+        lambda d: pod(d)["containers"][0]["args"].pop(1),
+    ),
+    "public Service": ("ED010", lambda d: load_service(d).update(type="LoadBalancer")),
+    "other Service port": (
+        "ED010",
+        lambda d: load_service(d)["ports"].append({"port": 80, "targetPort": "web"}),
+    ),
+    "Service of other pods": (
+        "ED010",
+        lambda d: load_service(d).update(selector={"app": "x"}),
+    ),
+    "on the Service of the tunnel": (
+        "ED002",
+        lambda d: spec(d, "Service")["ports"].append(
+            {"port": 8001, "targetPort": "load"}
+        ),
+    ),
+    "hostPort": (
+        "ED002",
+        lambda d: pod(d)["containers"][0]["ports"][1].update(hostPort=8001),
+    ),
+    "open to the connector": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["ingress"][2]["from"].append(
+            namespace_peer("cloudflared")
+        ),
+    ),
+    "open to every pod of the website": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["ingress"][2]["from"][0].pop("podSelector"),
+    ),
+    "routes of another namespace": (
+        "ED008",
+        lambda d: d[-2]["spec"].update(
+            listeners=[{**listener("load", "holding-page", "website"), "port": 8001}]
+        ),
+    ),
+    "on the public Gateway": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].extend(d[-2]["spec"]["listeners"]),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", LOAD_CHANGES)
+def test_each_defect_of_the_load_is_reported(name: str) -> None:
+    rule, change = LOAD_CHANGES[name]
+    docs = load_documents()
+    change(docs)
+    assert rule in rules_of(docs, load=True)
 
 
 def selector_term(docs: Any) -> Any:
@@ -430,6 +523,7 @@ class Cluster:
         self.root = root
         self.now = 0.0
         self.docs = {env: documents(env) for env in ("test", "prod")}
+        self.load_docs = {env: load_documents(env) for env in ("test", "prod")}
         self.holding = [obj("v1", "ConfigMap", "holding-page")]
         self.calls: list[list[str]] = []
         self.commits: list[dict[str, Any]] = []
@@ -469,7 +563,9 @@ class Cluster:
         self.calls.append(list(argv))
         if argv[0] == "helm":
             env = Path(argv[-3]).stem.removeprefix("values-")
-            docs = self.docs[env] if argv[2] == "edge" else self.holding
+            loaded = "traefik" in load(Path(argv[-1]))
+            edge = (self.load_docs if loaded else self.docs)[env]
+            docs = edge if argv[2] == "edge" else self.holding
             return done("".join(f"---\n{yaml.safe_dump(d)}" for d in docs) + "---\n")
         if argv[0] == "git":
             return self.git(list(argv))
@@ -585,9 +681,10 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
         ["application/namespaces"],
         ["application/edge", "application/holding-page", "application/observability"],
     ]
-    assert "targets" not in first["observability"]
+    rollouts = {"namespace": "argo-rollouts", "ports": [8090]}
+    assert first["observability"]["targets"] == [rollouts]
     target = {"namespace": "edge", "ports": [9100]}
-    assert second["observability"]["targets"] == [target]
+    assert second["observability"]["targets"] == [rollouts, target]
 
 
 def test_e2e_scrapes_the_pods_as_the_collector_does(cluster: Cluster) -> None:
@@ -706,7 +803,9 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
         ("edge", "values-test.yaml"),
+        ("edge", "values-test.yaml"),
         ("holding-page", "values-test.yaml"),
+        ("edge", "values-prod.yaml"),
         ("edge", "values-prod.yaml"),
         ("holding-page", "values-prod.yaml"),
     ]

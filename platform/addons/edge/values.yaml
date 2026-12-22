@@ -15,6 +15,10 @@ gateway:
   # Listener name -> its one hostname and the namespaces whose HTTPRoutes may
   # attach to it. Set per environment. Traefik watches and reaches these namespaces.
   listeners: {}
+  # Namespaces whose HTTPRoutes may attach to the Gateway `edge-load`, on the entry point of
+  # the synthetic load (traefik.ports.load). Only pods of them with the label
+  # vilna.io/egress-synthetic-load may send requests there.
+  loadNamespaces: []
   # Pod ports that Traefik may reach in those namespaces.
   backendPorts: [8080]
 
@@ -82,8 +86,11 @@ traefik:
       # `edge` plus the namespaces of gateway.listeners; the render fails when they
       # differ.
       namespaces: [edge]
+      # Traefik ignores every other Gateway. `edge-load` exists only with the load.
       gateways:
         - name: edge
+          namespace: edge
+        - name: edge-load
           namespace: edge
       # No route may name an internal Traefik service.
       crossProviderNamespaces: [""]
@@ -123,6 +130,19 @@ traefik:
         middlewares: [drop-forwarded@file]
     websecure:
       enabled: false
+    # Entry point of the synthetic load (S9.9, docs/edge.md). It has the ClusterIP
+    # Service `traefik-load` below and is not on the Service of the tunnel. To turn it
+    # on, set `enabled: true` here and on that Service. The name `load` is part of the
+    # metrics: the recording rules count this entry point apart from the visitors.
+    load:
+      enabled: false
+      port: 8001
+      expose:
+        default: false
+        load: true
+      http:
+        aliasHeadersStrategy: delete
+        middlewares: [drop-forwarded@file]
     metrics:
       port: 9100
       expose:
@@ -130,6 +150,11 @@ traefik:
   service:
     spec:
       type: ClusterIP
+    additionalServices:
+      load:
+        enabled: false
+        spec:
+          type: ClusterIP
   # The probe answers before the routes are loaded, so a new pod gets no traffic for
   # the first seconds.
   readinessProbe:

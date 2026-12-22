@@ -9,8 +9,9 @@ apiServer:
   cidrs: []
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
-# reach there: {namespace: edge, ports: [9100]}. `edge` also turns on the
-# ServiceMonitor of Traefik. vmagent gets a Role in each.
+# reach there: {namespace: edge, ports: [9100]} and {namespace: argo-rollouts, ports:
+# [8090]}. These two also turn on the ServiceMonitors of Traefik and of the Argo
+# Rollouts controller. vmagent gets a Role in each.
 targets: []
 
 # Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
@@ -62,6 +63,8 @@ rules:
   errorBudget: 0.005
   # Fewer requests than this in the long window of a burn-rate alert prove nothing.
   minRequests: 50
+  # A Rollout that is paused or failed for this long waits for a person.
+  stuckCanaryMinutes: 15
 
 alertmanager:
   # Who is notified. Empty is refused when the add-on is on. The only value today is

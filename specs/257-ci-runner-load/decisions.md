@@ -136,6 +136,20 @@ non-required Edge Spike workflow. One deliberate exception: on drafts, the
 three required heavy workflows skip `Detect changes` and fail at the stub
 even for a docs-only diff. Marking the PR ready restores the normal path skip.
 
+## Changes of 2026-12-22 (owner decisions, PR 875)
+
+These points supersede the parts of D2-D5, D10 and D11 that they contradict:
+
+- **Mutation tests left GitHub CI.** They run only locally (`make test-mutation`,
+  `make ci`). `Mutation` is no longer a required check of this repository.
+- **Edge Spike runs nightly and on manual start**, not on pull requests. A failed
+  scheduled run opens or updates an issue.
+- **`Integration` and `Local Battery` are the required checks that stay deferred
+  on drafts.** Local Battery runs only the preview guardrails; every other part of
+  `make ci-pr` has a required job of its own.
+- **Coverage reuses the coverage data** of Unit, Policy and Integration from the
+  same run. The 100 % limits are unchanged.
+
 ## Expected effect
 
 Per draft push the deferred set removes about 27 runner-minutes (about 36 %

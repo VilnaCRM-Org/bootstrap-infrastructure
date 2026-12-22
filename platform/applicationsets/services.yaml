@@ -83,6 +83,10 @@ spec:
           kind: HTTPRoute
           jqPathExpressions:
             - .spec.rules[].backendRefs[].weight
+        # It adds the pod hash to the selectors of the stable and the canary Service.
+        - kind: Service
+          jqPathExpressions:
+            - .spec.selector["rollouts-pod-template-hash"]
       syncPolicy:
         automated:
           prune: true

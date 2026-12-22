@@ -219,7 +219,7 @@ class Lab:
             "project": name,
             "source": tps.expected_source(service, "test", record),
             "destination": {"server": pt.IN_CLUSTER, "namespace": name},
-            "ignoreDifferences": [tps.ROUTE_WEIGHTS],
+            "ignoreDifferences": [tps.ROUTE_WEIGHTS, tps.SERVICE_SELECTOR],
         }
         notes = {"other": "x", **tps.expected_annotations(record)}
         if self.discovered_edit:

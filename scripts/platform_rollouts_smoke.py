@@ -6,7 +6,7 @@ A controller without enough rights still looks Healthy to Argo CD, because it on
 logs the refusals. In the namespace that the controller watches, the smoke
 
 1. asks the API server with SubjectAccessReviews that the controller may do what a
-   canary needs and nothing else, such as reading Secrets or creating Jobs;
+   canary needs and nothing else, such as reading Secrets or creating Pods;
 2. creates the vendored HTTPRoute CRD and runs a Rollout to Healthy that shifts
    traffic with the Gateway API plugin;
 3. promotes a canary: the plugin must set the HTTPRoute weights to 75/25, and back
@@ -60,7 +60,11 @@ ACCESS = (
     (False, "list", "", "secrets", CONTROLLER_NAMESPACE),
     (False, "list", "", "secrets", "kube-system"),
     (False, "create", "", "pods", NAMESPACE),
-    (False, "create", "batch", "jobs", NAMESPACE),
+    (True, "create", "batch", "jobs", NAMESPACE),
+    (True, "delete", "batch", "jobs", NAMESPACE),
+    (False, "update", "batch", "jobs", NAMESPACE),
+    (False, "create", "batch", "cronjobs", NAMESPACE),
+    (False, "create", "batch", "jobs", "website"),
     (False, "update", "apps", "deployments", NAMESPACE),
     (False, "create", "apps", "replicasets", "website"),
     (False, "create", "apps", "replicasets", "kube-system"),

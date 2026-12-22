@@ -27,14 +27,15 @@ make test
 ```
 
 Before pushing a branch that changes infrastructure logic, Docker wiring, or CI
-contracts, use the same non-mutation battery that GitHub runs in
-the `Local Battery` job in `pr-heavy.yml`:
+contracts, use the local non-mutation battery. GitHub runs its parts as
+separate jobs; the `Local Battery` job in `pr-heavy.yml` runs only the
+preview guardrails (`make ci-guardrails`):
 
 ```bash
 make ci-pr
 ```
 
-When you also want the dedicated mutation suite locally:
+When you also want the mutation suite (it runs only locally, never on GitHub):
 
 ```bash
 make ci
@@ -417,9 +418,9 @@ Map failures back to their local commands:
 - `Coverage` -> `make test-unit && make test-integration-unprivileged && make test-policy && make test-coverage` when AWS-backed automation tests are disabled; use `make test-unit && make test-integration && make test-policy && make test-coverage` when they are enabled
 - `Unit` -> `make test-unit`
 - `Integration` -> `make test-integration-unprivileged` by default, or `make test-integration` when AWS-backed automation tests are enabled
-- `Mutation` -> `make test-mutation`
+- `Mutation` -> local only (`make test-mutation`, part of `make ci`); no GitHub job reports this context
 - `Run Bats Tests` -> `make test-cli`
-- `Local Battery` -> `make ci-pr-unprivileged` by default, or `make ci-pr` when AWS-backed automation tests are enabled
+- `Local Battery` -> `make ci-guardrails-unprivileged` by default, or `make ci-guardrails` when AWS-backed automation tests are enabled
 - `Secrets Scan` -> `make test-secrets`
 - `Dependency Audit` -> `make test-deps-security`
 - `Bandit` -> `make test-bandit`

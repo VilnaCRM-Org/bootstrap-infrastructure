@@ -854,6 +854,23 @@ EOF
   [[ "$output" != *"make test-mutation"* ]]
 }
 
+@test "make ci-guardrails runs only the preview guardrails" {
+  run make -n ci-guardrails
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"make doctor"* ]]
+  [[ "$output" == *"make test-guardrails"* ]]
+  [[ "$output" != *"make test-unit"* ]]
+  [[ "$output" != *"make test-mutation"* ]]
+}
+
+@test "make ci-guardrails-unprivileged runs only the credential-free guardrails" {
+  run make -n ci-guardrails-unprivileged
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"make test-guardrails-unprivileged"* ]]
+  ! grep -Fxq "make test-guardrails" <<<"$output"
+  [[ "$output" != *"make test-unit"* ]]
+}
+
 @test "make clean removes compose state and Python build artifacts" {
   run make -n clean
   [ "$status" -eq 0 ]

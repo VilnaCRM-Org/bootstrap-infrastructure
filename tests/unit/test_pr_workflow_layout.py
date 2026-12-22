@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,6 @@ FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 REQUIRED_CONTEXTS = (
     "Structural",
     "Integration",
-    "Mutation",
     "Run Bats Tests",
     "Unit",
     "Policy",
@@ -94,12 +95,10 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
                 if s.get("uses", "").startswith("actions/checkout@")
             )
             restore = steps[index - 1]
-            # Bats rebuilds the test target; Local Battery's make ci-pr runs
-            # make build and the library chart builds the charts image: both
-            # need the BuildKit cache that only a real make start build warms.
-            # Mutation always builds: it is the one required Docker check that
-            # Local Battery's fresh build does not repeat.
-            if key in ("bats_tests", "local_battery", "lint-and-test", "mutation"):
+            # Bats rebuilds the test target and the library chart builds the
+            # charts image: both need the BuildKit cache that only a real
+            # make start build warms.
+            if key in ("bats_tests", "lint-and-test"):
                 assert restore.get("uses") != "./.github/actions/dev-image"
                 continue
             assert restore == {
@@ -113,7 +112,7 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
 
 def test_draft_stubs_stay_first_and_checkout_second() -> None:
     jobs = _load(WORKFLOWS / "pr-heavy.yml")["jobs"]
-    for key in ("mutation", "integration", "local_battery"):
+    for key in ("local_battery",):
         steps = jobs[key]["steps"]
         assert steps[0]["if"] == "${{ github.event.pull_request.draft }}", key
         assert steps[1]["uses"].startswith("actions/checkout@"), key
@@ -219,9 +218,43 @@ def test_dev_image_restore_refuses_a_pull_request_scoped_entry() -> None:
         }, name
 
 
-def test_mutation_never_restores_the_cached_image() -> None:
-    steps = _load(WORKFLOWS / "pr-heavy.yml")["jobs"]["mutation"]["steps"]
-    assert all(s.get("uses") != "./.github/actions/dev-image" for s in steps)
+def test_mutation_is_not_a_github_job() -> None:
+    assert _job_names()["Mutation"] == 0
+    for path in WORKFLOWS.glob("*.yml"):
+        assert "test-mutation" not in path.read_text(encoding="utf-8"), path.name
+
+
+def _run_coverage_gate(script: str, **results: str) -> int:
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": os.environ["PATH"], **results},
+        capture_output=True,
+        check=False,
+    ).returncode
+
+
+def test_coverage_fails_unless_every_measured_suite_passed() -> None:
+    job = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]
+    gate = job["steps"][0]
+    assert gate["env"] == {
+        "UNIT_RESULT": "${{ needs.unit.result }}",
+        "POLICY_RESULT": "${{ needs.policy.result }}",
+        "INTEGRATION_RESULT": "${{ needs.integration.result }}",
+    }
+    assert "if" not in gate and "continue-on-error" not in gate
+    passed = dict.fromkeys(gate["env"], "success")
+    assert _run_coverage_gate(gate["run"], **passed) == 0
+    for name in passed:
+        for result in ("failure", "cancelled", "skipped", ""):
+            assert _run_coverage_gate(gate["run"], **{**passed, name: result}) != 0
+
+
+def test_coverage_uses_only_data_uploaded_by_the_run() -> None:
+    steps = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]["steps"]
+    names = [step.get("name") for step in steps]
+    clean = names.index("Remove coverage data from the checkout")
+    assert steps[clean]["run"] == "rm -f .coverage .coverage.*"
+    assert names[clean + 1 :] == ["Download coverage data", "Enforce combined coverage"]
 
 
 def test_dev_image_restore_failure_is_soft() -> None:

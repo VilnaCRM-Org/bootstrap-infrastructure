@@ -55,7 +55,6 @@ GitHub Actions now includes dedicated Python quality jobs in `pr-checks.yml` tha
 - `make test-dependency-hygiene`
 - `make test-coverage`
 
-The aggregate `Local Battery` job in `pr-heavy.yml` also covers the quality gates by
-running `make ci-pr`, which includes the non-mutation structural, quality, unit,
-integration, and CLI checks while keeping mutation isolated in its dedicated
-workflow.
+Each quality gate is its own required job in `pr-checks.yml`; `make ci-pr`
+runs the same non-mutation structural, quality, unit, integration, and CLI
+checks locally, and mutation runs only locally through `make ci`.

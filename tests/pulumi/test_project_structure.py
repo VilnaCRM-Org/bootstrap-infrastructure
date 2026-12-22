@@ -193,8 +193,7 @@ def test_security_workflows_cover_current_local_targets() -> None:
 def test_pulumi_workflows_cover_current_local_targets() -> None:
     structural = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
     unit = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
-    integration = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
-    mutation = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
+    integration = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
     bats = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
     policy = (ROOT / ".github" / "workflows" / "pr-checks.yml").read_text()
     local_battery = (ROOT / ".github" / "workflows" / "pr-heavy.yml").read_text()
@@ -204,10 +203,9 @@ def test_pulumi_workflows_cover_current_local_targets() -> None:
     assert "make test-repository-fanout" in structural  # nosec B101
     assert "make test-unit" in unit  # nosec B101
     assert "make test-integration" in integration  # nosec B101
-    assert "make test-mutation" in mutation  # nosec B101
     assert "make test-cli" in bats  # nosec B101
     assert "make test-policy" in policy  # nosec B101
-    assert "make ci-pr" in local_battery  # nosec B101
+    assert "make ci-guardrails" in local_battery  # nosec B101
 
 
 def test_nightly_workflows_cover_current_local_targets() -> None:

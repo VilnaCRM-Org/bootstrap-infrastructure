@@ -11,15 +11,7 @@ MAKEFILE = PROJECT_ROOT / "Makefile"
 DOCS_DIR = PROJECT_ROOT / "docs"
 ACTION_SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr", "ci-pr-unprivileged")
-EXPECTED_PATHS = [
-    "tests/k3d/edge-spike/**",
-    "scripts/k8s_edge_spike.py",
-    "scripts/_k8s_edge_spike_*.py",
-    ".github/workflows/k8s-edge-spike.yml",
-    "Makefile",
-    "pyproject.toml",
-    "uv.lock",
-]
+ALERT_PATH = PROJECT_ROOT / ".github" / "workflows" / "nightly-failure-alert.yml"
 
 
 def _workflow() -> dict:
@@ -48,11 +40,44 @@ def _recipe(target: str) -> str:
     return match.group(1)
 
 
-def test_edge_spike_workflow_runs_only_on_filtered_pull_requests() -> None:
+def test_edge_spike_workflow_runs_nightly_and_on_demand_only() -> None:
     triggers = _workflow().get("on", _workflow().get(True))
 
-    assert set(triggers) == {"pull_request"}
-    assert triggers["pull_request"]["paths"] == EXPECTED_PATHS
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert len(triggers["schedule"]) == 1
+    assert re.fullmatch(r"\d+ \d+ \* \* \*", triggers["schedule"][0]["cron"])
+
+
+def test_edge_spike_dispatch_is_guarded_like_the_other_dispatch_workflows() -> None:
+    jobs = _workflow()["jobs"]
+    guard = jobs["dispatch-guard"]
+
+    assert guard["uses"] == "./.github/workflows/dispatch-guard.yml"
+    assert guard["permissions"] == {}
+    assert jobs["k8s_edge_spike"]["needs"] == "dispatch-guard"
+    assert "github.triggering_actor == github.actor" in jobs["k8s_edge_spike"]["if"]
+
+
+def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
+    alert = yaml.safe_load(ALERT_PATH.read_text(encoding="utf-8"))
+    triggers = alert.get("on", alert.get(True))
+    job = alert["jobs"]["alert"]
+
+    assert triggers["workflow_run"]["workflows"] == [
+        "Edge Spike (k3d)",
+        "Canary E2E (k3d)",
+    ]
+    assert alert["permissions"] == {}
+    assert job["permissions"] == {"issues": "write"}
+    for conclusion in ("failure", "timed_out", "cancelled"):
+        assert f'"{conclusion}"' in job["if"]
+    assert "event == 'schedule'" in job["if"]
+    text = ALERT_PATH.read_text(encoding="utf-8")
+    assert "actions/checkout" not in text
+    assert "gh issue create" in text and "gh issue comment" in text
+    # An issue that somebody else opened with the same title is never reused.
+    assert '--author "app/github-actions"' in text
+    assert _workflow()["name"] == "Edge Spike (k3d)"
 
 
 def test_edge_spike_workflow_keeps_the_hardened_workflow_contract() -> None:
@@ -63,15 +88,15 @@ def test_edge_spike_workflow_keeps_the_hardened_workflow_contract() -> None:
     assert workflow["defaults"]["run"]["shell"] == "bash"
     assert workflow["concurrency"]["cancel-in-progress"] is True
     assert "${{ github.workflow }}" in workflow["concurrency"]["group"]
-    assert list(workflow["jobs"]) == ["k8s_edge_spike"]
+    assert list(workflow["jobs"]) == ["dispatch-guard", "k8s_edge_spike"]
     assert job["timeout-minutes"] == 45
     assert "permissions" not in job
     assert "environment" not in job
     checkout = _step("actions/checkout@")["with"]
     assert checkout["persist-credentials"] is False
-    # the tested tree is the PR head, the same SHA the report records
-    assert checkout["ref"] == "${{ github.event.pull_request.head.sha }}"
-    assert checkout["ref"] == job["env"]["EDGE_SPIKE_COMMIT_SHA"]
+    # the default checkout is github.sha, the SHA the report records
+    assert "ref" not in checkout
+    assert job["env"]["EDGE_SPIKE_COMMIT_SHA"] == "${{ github.sha }}"
     for step in _steps():
         if "uses" in step:
             assert ACTION_SHA_REF.match(step["uses"]), step["uses"]
@@ -123,7 +148,7 @@ def test_edge_spike_workflow_installs_pinned_kubectl_and_helm_strictly() -> None
     assert 'install -m 0755 "${RUNNER_TEMP}/linux-amd64/helm"' in run_text
     assert "preinstalled" not in WORKFLOW_PATH.read_text(encoding="utf-8")
     assert env["EDGE_SPIKE_STRICT_TOOLS"] == "1"
-    assert env["EDGE_SPIKE_COMMIT_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert env["EDGE_SPIKE_COMMIT_SHA"] == "${{ github.sha }}"
 
 
 def test_edge_spike_make_target_passes_a_commit_sha() -> None:

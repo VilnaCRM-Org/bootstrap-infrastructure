@@ -93,7 +93,7 @@ make ci
 ## CI mapping
 
 GitHub Actions runs `make test-policy` in the `Policy` job of `pr-checks.yml` and also exercises
-the policy suite through `make ci-pr` in the local-battery workflow. This keeps
+the policy suite through `make ci-pr` locally. This keeps
 the focused policy check and the aggregate PR battery aligned.
 
 The integration suite also runs a real `pulumi preview --policy-pack ...`

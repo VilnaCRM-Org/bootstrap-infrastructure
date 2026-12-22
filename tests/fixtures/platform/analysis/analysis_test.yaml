@@ -2,7 +2,8 @@
 # fixture synthetic-load.yaml (`make test-library-chart`). The input is what the
 # recording rules of platform/addons/observability give. No sample means inconclusive:
 # the canary pauses. error_rate, visitor_errors and restarts fail above 1, 1 and 0,
-# latency_p95 and visitor_latency above 1.5.
+# latency_p95 and visitor_latency above 1.5. stable_errors above 0.02 and stable_latency
+# above 1 are inconclusive and never a failure.
 rule_files:
   - rules.yaml
 evaluation_interval: 1m
@@ -656,9 +657,9 @@ tests:
       - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
         values: 5x30
       - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
-        values: 0.1x30
+        values: 0.01x30
       - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
-        values: 0.1x30
+        values: 0.01x30
       - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="visitors"}'
         values: 0.01x30
       - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="visitors"}'
@@ -728,3 +729,227 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 0
+  - name: stable has many errors, and a canary that is as bad still fails
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.1x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.1x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:error_rate, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 5
+      - expr: max(round(analysis:stable_errors, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0.1
+  - name: stable has many errors, and a canary that repairs it passes but waits for a person
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.1x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:error_rate, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: max(round(analysis:stable_errors, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0.1
+  - name: stable is just below the absolute limit, which also holds for the canary
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.019x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.03x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:error_rate, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 1.5
+      - expr: max(round(analysis:stable_errors, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0.019
+  - name: stable is slow, and a canary that is as slow still fails
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:latency_p95, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 3
+      - expr: max(round(analysis:stable_latency, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+  - name: stable is slow, and a canary that repairs it passes but waits for a person
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.1x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:latency_p95, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0.15
+      - expr: max(round(analysis:stable_latency, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+  - name: visitors see as many errors on the canary as on a bad stable version
+    interval: 1m
+    input_series:
+      - series: 'service:container_restarts:increase15m{namespace="observability",service="website",pod_template_hash="canaryhash"}'
+        values: 0x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 2x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 20x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0.1x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="stable",source="visitors"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 2x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="synthetic"}'
+        values: 0.01x30
+      - series: 'service:http_requests:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 2x30
+      - series: 'service:http_errors:increase15m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 20x30
+      - series: 'service:http_error_ratio:rate5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0.1x30
+      - series: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="website",revision="canary",source="visitors"}'
+        values: 0.01x30
+    metricsql_expr_test:
+      - expr: max(round(analysis:error_rate, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 0
+      - expr: max(round(analysis:visitor_errors, 0.001))
+        eval_time: 28m
+        exp_samples:
+          - labels: '{}'
+            value: 5

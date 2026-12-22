@@ -37,13 +37,22 @@ def pinned_refs() -> set[str]:
     return {f"{item['name']}:{item['tag']}@{item['digest']}" for item in images}
 
 
+def k6_ref() -> str:
+    """The load image of the library chart, whose values name the tag in a comment."""
+    text = (ROOT / "charts/vilna-service/values.yaml").read_text(encoding="utf-8")
+    image = yaml.safe_load(text)["syntheticLoad"]["image"]
+    tag = re.findall(r"# ([0-9.]+)\n    digest: " + image["digest"], text)
+    assert len(tag) == 1
+    return f"{image['repository']}:{tag[0]}@{image['digest']}"
+
+
 def test_every_image_of_the_values_is_pinned() -> None:
     values = load(ADDON / "values.yaml")
     reloader = values[OPERATOR].pop("configReloader")["image"]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     tool = re.findall(r"^VMALERT_TOOL_IMAGE = (\S+)$", makefile, re.MULTILINE)
     assert len(tool) == 1
-    assert {*image_refs(values), *tool} == pinned_refs()
+    assert {*image_refs(values), *tool, k6_ref()} == pinned_refs()
     # PV004 cannot hold the tag of the reloader, so its pin is checked here.
     operator = values[OPERATOR]["image"]
     assert reloader["repository"] == operator["repository"]

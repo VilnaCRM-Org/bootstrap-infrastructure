@@ -35,7 +35,7 @@ test: &test
         verbs: [list, watch]
       - apiGroups: [batch]
         resources: [jobs]
-        verbs: [list, watch]
+        verbs: [get, list, watch, create, delete]
       - apiGroups: [networking.k8s.io]
         resources: [ingresses]
         verbs: [list, watch]

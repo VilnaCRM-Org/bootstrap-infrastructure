@@ -47,6 +47,22 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: vmagent
+    {{- if include "edge.load" . }}
+    # The synthetic load of a canary (S9.9), and nobody else: not the connector, so no
+    # visitor can reach this entry point.
+    - ports:
+        - protocol: TCP
+          port: {{ $ports.load.port }}
+      from:
+        {{- range .Values.gateway.loadNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              vilna.io/egress-synthetic-load: "true"
+        {{- end }}
+    {{- end }}
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
     - to:

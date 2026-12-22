@@ -29,8 +29,8 @@ excludes them. Generated service repositories still require them.
 | `Structural` | `make test-pulumi && make test-repository-catalogs && make test-repository-fanout` | Pulumi project, workflow, catalog, and static fanout checks |
 | `Dependency Hygiene` | `make test-dependency-hygiene` | `uv lock --check` plus Deptry for missing, misplaced, and unused dependencies |
 | `Coverage` | `make test-coverage` | Combined branch-coverage gate after unit, policy, and integration suites |
-| `Local Battery` | `make ci-pr` or `make ci-pr-unprivileged` | Dockerized PR battery including image build and local gate composition |
-| `Mutation` | `make test-mutation` | Mutation analysis of the Pulumi component layer |
+| `Local Battery` | `make ci-guardrails` or `make ci-guardrails-unprivileged` | Preview, destructive-diff, cost-proxy and IAM-input guardrails; the rest of `make ci-pr` is covered by the other required jobs |
+| `Mutation` (local only) | `make test-mutation` | Mutation analysis of the Pulumi component layer; no GitHub workflow runs it, `make ci` does |
 | `Run Bats Tests` | `make test-cli` | Makefile and CLI front-end regression suite |
 | `Secrets Scan` | `make test-secrets` | Scans the full PR commit range, including merge resolutions; main pushes and default local runs scan the latest commit |
 | `Dependency Audit` | `make test-deps-security` | Audits Python dependencies with `pip-audit --strict` |

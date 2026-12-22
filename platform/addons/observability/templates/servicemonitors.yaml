@@ -50,5 +50,26 @@ spec:
           sourceLabels: [__name__]
           regex: traefik_(router|service)_(requests_total|request_duration_seconds_.+)|traefik_config_.+|process_.+
 {{- end }}
+{{- if eq .namespace "argo-rollouts" }}
+---
+# The phase of every Rollout, for the alert CanaryNeedsAttention.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argo-rollouts
+spec:
+  namespaceSelector:
+    matchNames: [argo-rollouts]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argo-rollouts
+      app.kubernetes.io/component: rollouts-controller
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: rollout_info|process_.+
+{{- end }}
 {{- end }}
 {{- end }}

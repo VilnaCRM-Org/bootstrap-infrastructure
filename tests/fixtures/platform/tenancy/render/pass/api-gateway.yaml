@@ -232,7 +232,10 @@ objects:
       name: allow-same-namespace
       namespace: api-gateway-test
     spec:
-      podSelector: {}
+      podSelector:
+        matchExpressions:
+          - key: vilna.io/egress-synthetic-load
+            operator: DoesNotExist
       policyTypes:
         - Ingress
         - Egress
@@ -297,6 +300,28 @@ objects:
           ports:
             - protocol: TCP
               port: 8081
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-synthetic-load
+      namespace: api-gateway-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-synthetic-load: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: edge
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: traefik
+          ports:
+            - protocol: TCP
+              port: 8001
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

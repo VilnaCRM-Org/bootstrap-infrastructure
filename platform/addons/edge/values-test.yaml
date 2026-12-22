@@ -8,6 +8,7 @@ gateway:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
     app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
+  loadNamespaces: [website-test]
 traefik:
   providers:
     kubernetesGateway:
