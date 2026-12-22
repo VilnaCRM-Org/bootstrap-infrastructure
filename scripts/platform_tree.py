@@ -780,27 +780,30 @@ def _source_problem(key: Any, value: Any) -> str:
     return ""
 
 
-def _check_sources(ck: Checker) -> None:
-    """PT007: only the canonical repository URL and the ``main`` revision.
+def _source_entries(
+    doc: dict[Any, Any], tenants: frozenset[str]
+) -> Iterator[tuple[str, Any, Any]]:
+    """Yield the entries of one manifest that PT007 checks.
 
-    The ``sourceRepos`` of a tenant project are skipped here: they are the OCI
-    chart repository, which TN011 checks exactly. ApplicationSet ``services`` reads
-    the service repositories; TN015 pins the whole object.
+    The ``sourceRepos`` of a tenant project are left out: they are the OCI chart
+    repository, which TN011 checks exactly. ApplicationSet ``services`` reads the
+    service repositories; TN015 pins the whole object.
     """
+    kind, name = doc.get("kind"), str(_dig(doc, "metadata", "name"))
+    if kind == "ApplicationSet" and name == SERVICES_APPSET_NAME:
+        return
+    exempt = kind == "AppProject" and _tenant_project(name, tenants)
+    for path, key, value in _walk(doc):
+        if not (exempt and key == "sourceRepos"):
+            yield path, key, value
+
+
+def _check_sources(ck: Checker) -> None:
+    """PT007: only the canonical repository URL and the ``main`` revision."""
     tenants = _tenant_projects(ck.root)
     for rel in _manifest_files(ck.root):
         for doc in ck.docs(rel) or []:
-            if (doc.get("kind"), _dig(doc, "metadata", "name")) == (
-                "ApplicationSet",
-                SERVICES_APPSET_NAME,
-            ):
-                continue
-            exempt = doc.get("kind") == "AppProject" and _tenant_project(
-                str(_dig(doc, "metadata", "name")), tenants
-            )
-            for path, key, value in _walk(doc):
-                if exempt and key == "sourceRepos":
-                    continue
+            for path, key, value in _source_entries(doc, tenants):
                 message = _source_problem(key, value)
                 if message:
                     ck.add("PT007", rel, path, message)
