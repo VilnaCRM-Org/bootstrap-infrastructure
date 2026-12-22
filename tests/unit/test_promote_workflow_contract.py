@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import _site_state as st  # noqa: E402
+import _site_probe as st  # noqa: E402
 import promote as pm  # noqa: E402
 
 TEXT = (ROOT / pm.WORKFLOW).read_text(encoding="utf-8")

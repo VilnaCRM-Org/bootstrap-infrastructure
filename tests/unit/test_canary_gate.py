@@ -1,0 +1,121 @@
+"""The reviewed chart must analyse its canary (S8.5, issue 461)."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import _canary_gate as cg  # noqa: E402
+
+CHART = """
+dependencies:
+  - {name: other, version: 9.9.9}
+  - {name: vilna-service, version: 0.6.0}
+"""
+VALUES = """
+vilna-service:
+  analysis: {enabled: false, minRequestRate: 0.5}
+  canary: {trafficRouting: {enabled: true}}
+"""
+ON = "vilna-service: {analysis: {enabled: true}}"
+FILES = {
+    "Chart.yaml": CHART,
+    "values.yaml": VALUES,
+    "values-test.yaml": ON,
+    "values-prod.yaml": ON,
+}
+
+
+def service(text: str) -> str:
+    return f"vilna-service: {{{text}}}"
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ({"values-test.yaml": "{}"}, "the canary analysis is off in test"),
+        ({"values-prod.yaml": ""}, "the canary analysis is off in prod"),
+        ({"values-prod.yaml": service("analysis: null")}, "is off in prod"),
+        (
+            {"values-prod.yaml": service('analysis: {enabled: "true"}')},
+            "is off in prod",
+        ),
+        (
+            {
+                "values-prod.yaml": service(
+                    "analysis: {enabled: true}, "
+                    "canary: {trafficRouting: {enabled: false}}"
+                )
+            },
+            "no measured share of the traffic in prod",
+        ),
+        (
+            {
+                "values-test.yaml": service(
+                    "analysis: {enabled: true, minRequestRate: 0}"
+                )
+            },
+            "no minRequestRate in test",
+        ),
+        (
+            {
+                "values-prod.yaml": service(
+                    "analysis: {enabled: true, minRequestRate: true}"
+                )
+            },
+            "no minRequestRate in prod",
+        ),
+        (
+            {
+                "values-prod.yaml": service(
+                    "analysis: {enabled: true, minRequestRate: x}"
+                )
+            },
+            "no minRequestRate in prod",
+        ),
+        ({"Chart.yaml": CHART.replace("0.6.0", "0.5.9")}, "pin vilna-service 0.6.0"),
+        ({"Chart.yaml": CHART.replace("0.6.0", "^0.6.0")}, "pin vilna-service 0.6.0"),
+        ({"Chart.yaml": "dependencies: x"}, "pin vilna-service 0.6.0"),
+        ({"Chart.yaml": "- x"}, "pin vilna-service 0.6.0"),
+        (
+            {"Chart.yaml": CHART.replace("version: 0.6.0", "version: 0.6.0, alias: x")},
+            "pin vilna-service 0.6.0",
+        ),
+        (
+            {"Chart.yaml": CHART + "  - {name: vilna-service, version: 0.6.0}\n"},
+            "pin vilna-service 0.6.0",
+        ),
+        ({"values.yaml": "a: [\n"}, "not valid YAML"),
+    ],
+)
+def test_a_release_without_canary_analysis_is_named(
+    changes: dict[str, str], reason: str
+) -> None:
+    files = {**FILES, **changes}
+    gaps = [cg.analysis_gap(files, env) for env in ("test", "prod")]
+    assert reason in " and ".join(gaps)
+
+
+def test_a_complete_chart_passes() -> None:
+    assert set(FILES) == set(cg.CHART_FILES)
+    assert cg.analysis_gap(FILES, "test") == cg.analysis_gap(FILES, "prod") == ""
+    files = {**FILES, "Chart.yaml": CHART.replace("0.6.0", "1.0.0")}
+    files["values-prod.yaml"] = service("analysis: {enabled: true, minRequestRate: 2}")
+    assert cg.analysis_gap(files, "prod") == ""
+
+
+@pytest.mark.parametrize("rate", ["0", "-1", ".nan", "true", "x", "null", "[1]"])
+def test_only_a_number_above_zero_is_a_request_rate(rate: str) -> None:
+    text = service(f"analysis: {{enabled: true, minRequestRate: {rate}}}")
+    gap = cg.analysis_gap({**FILES, "values-test.yaml": text}, "test")
+    assert gap == "the canary analysis has no minRequestRate in test"
+
+
+def test_other_digits_are_no_version() -> None:
+    files = {**FILES, "Chart.yaml": CHART.replace("0.6.0", "\u0661.6.0")}
+    assert "does not pin" in cg.analysis_gap(files, "test")

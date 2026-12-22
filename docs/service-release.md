@@ -53,8 +53,8 @@ What the check cannot see:
 
 ## Promotion to prod
 
-`.github/workflows/promote.yml` runs every 15 minutes, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It selects the
-release that may go to prod and says why every newer one may not. It holds no key and moves nothing yet; the job that
+`.github/workflows/promote.yml` runs every 15 minutes, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
+whether the release that `main` names now may go to prod, and says which gate it does not pass. It holds no key and moves nothing yet; the job that
 writes `deploy/prod` comes with S8.7.
 
 **What it observes.** The site answers `/version.json` with the commit it was built from. Each run asks both test hosts
@@ -63,20 +63,23 @@ Cloudflare cache (`CF-Cache-Status` is `DYNAMIC` or `BYPASS`, no `Age`) and name
 release on `main`. During a canary two commits answer, so a running rollout is not healthy. The run stores the
 observations in its artifact `promotion-state-<service>`, and accepts only an artifact of `promote.yml` on `main`.
 
-A release passes when all of these are true:
+The release passes when all of these are true:
 
 | Gate | Read from |
 | --- | --- |
 | No open issue with the label `hold-prod` | Issues of the service |
-| It is newer than everything that was ever on `deploy/prod`, also than what was rolled back | `deploy/prod` of the service |
-| Test served it for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes | The observations |
+| Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
+| Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
 | The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled` and a positive `analysis.minRequestRate`, in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
-A release that fails a check of the last row stops the run with an error. The other gates only skip the release, and an
-older one can still pass.
+A release that fails a check of the last row stops the run with an error. The other gates only wait.
+
+**Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
+however long it was healthy. The price: if a new release is merged at least every two hours, none of them reaches prod
+until there is a pause of a little over two hours.
 
 **The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
 can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.

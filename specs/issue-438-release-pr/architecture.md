@@ -222,7 +222,7 @@ is a question for S8.3.
 | 4 | Merge the release PR | `website` | A person, or the App after S8.3 | Step 3 | S8.3 adds the shape check |
 | 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
-| 7 | Choose the newest soaked release | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of 2 hours after another release, analysis on in test and prod, origin and signatures again |
+| 7 | Check the release that `main` names now | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of the last 2 hours after another release, analysis on in test and prod, origin and signatures again |
 | 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The record is the one on `main`, and its source commit descends from the deployed one |
 | 9 | Deploy to prod | Main cluster | Argo CD, no credential | The catalog (`deploy.prod`), `release.yaml` on `deploy/prod` | The chart is pulled by digest |
 | 10 | Watch the canary; on failure restore the older record, hold | Cluster: Argo Rollouts. GitHub: the run of step 8 | `vilna-release` | The deploy state of prod | The abort does not need GitHub |

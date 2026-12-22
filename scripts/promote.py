@@ -2,13 +2,19 @@
 
 * ``locate`` names the last trusted run of ``promote.yml`` that stored what the test
   site served.
-* ``select`` adds one observation of the test site, and then looks for the newest
-  release on ``main`` that passes every gate. It writes nothing outside its run.
+* ``select`` adds one observation of the test site, and then checks every gate for the
+  release that ``main`` names now. It writes nothing outside its run.
 
-The gates: no open ``hold-prod`` issue; the commit is newer than everything that was
-ever deployed to prod; the test site served it for the whole soak, after another commit;
-its canary analysis is on in test and prod; every commit up to it was merged by a
-trusted person; its artifacts carry the signatures of the trusted build.
+Only that one release is a candidate. A release that ``main`` has replaced or withdrawn
+is never promoted, however long it was healthy.
+
+The gates: no open ``hold-prod`` issue; the commit is on ``main`` and newer than
+everything that was ever deployed to prod; the test site serves it now and has done so
+for the whole soak, after another commit; its canary analysis is on in test and prod;
+every commit up to it was merged by a trusted person; its artifacts carry the signatures
+of the trusted build.
+
+A branch is resolved to its commit once, because GitHub accepts a tag of the same name.
 """
 
 from __future__ import annotations
@@ -16,7 +22,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -24,22 +29,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from _canary_gate import CHART_FILES, analysis_gap
 from _release_http import GitHub, HttpError, Opener, default_opener
 from _release_origin import Origin, OriginError
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
-from _site_state import (
-    SITES,
-    StateError,
-    Stretch,
-    advance,
-    dump,
-    load,
-    observe,
-    soaked,
-)
-from release_pr import IMAGE_PREFIX, RefusedError, descends
+from _site_probe import SITES, StateError, observe
+from _soak import SoakError, Stretch, advance, dump, load, soaked
+from release_pr import IMAGE_PREFIX, RefusedError, descends, main_commit
 from release_record import ORG, RELEASE_PATH, RecordError, ReleaseRecord, parse
 
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
@@ -48,12 +45,7 @@ PROD_BRANCH = "deploy/prod"
 HOLD_LABEL = "hold-prod"
 SOAK = 2 * 60 * 60
 DEPTH = 30
-LIBRARY = "vilna-service"
-# The first library chart with AnalysisTemplates. Its rule VS26 refuses a chart whose
-# last weight is not followed by an analysis step with all three templates.
-LIBRARY_FLOOR = (0, 6, 0)
 CHART_DIR = "deploy/chart"
-CHART_FILES = ("Chart.yaml", "values.yaml", "values-test.yaml", "values-prod.yaml")
 
 EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, OriginError, HttpError)
 
@@ -69,7 +61,7 @@ def _own(source: Mapping[str, Any]) -> bool:
     )
 
 
-def _trusted(github: GitHub, run: Mapping[str, Any]) -> bool:
+def _trusted(github: GitHub, run: Mapping[str, Any], main: str) -> bool:
     """Return whether a run executed the ``promote.yml`` of a commit of ``main``.
 
     The commit is checked too, because a tag may be called ``main`` and hold another
@@ -78,10 +70,8 @@ def _trusted(github: GitHub, run: Mapping[str, Any]) -> bool:
     path = run["path"].partition("@")[0]
     if path != WORKFLOW or run["event"] not in {"schedule", "workflow_dispatch"}:
         return False
-    compared = github.call(
-        "GET", f"repos/{REPOSITORY}/compare/main...{run['head_sha']}"
-    )
-    return compared["status"] in {"identical", "behind"}
+    ran = run["head_sha"]
+    return ran == main or descends(github, REPOSITORY, ran, main)
 
 
 def trusted_run(github: GitHub, service: str) -> int | None:
@@ -100,10 +90,11 @@ def trusted_run(github: GitHub, service: str) -> int | None:
         if not item["expired"] and _own(item["workflow_run"])
     ]
     usable.sort(key=lambda item: item["created_at"], reverse=True)
+    main = main_commit(github, REPOSITORY)
     for item in usable:
         number = int(item["workflow_run"]["id"])
         run = github.call("GET", f"repos/{REPOSITORY}/actions/runs/{number}")
-        if _trusted(github, run):
+        if _trusted(github, run, main):
             return number
     return None
 
@@ -111,54 +102,15 @@ def trusted_run(github: GitHub, service: str) -> int | None:
 # ------------------------------------------------------------------ the gates
 
 
-def _merged(base: Any, override: Any) -> Any:
-    """Merge two values files like Helm: maps deeply, everything else replaced."""
-    if not isinstance(base, dict) or not isinstance(override, dict):
-        return override
-    changed = {key: _merged(base.get(key), value) for key, value in override.items()}
-    return {**base, **changed}
+@dataclass(frozen=True)
+class Seen:
+    """What one run found: ``main`` of the service, its releases and the test site."""
 
-
-def _at(document: Any, *path: str) -> Any:
-    for key in path:
-        document = document.get(key) if isinstance(document, dict) else None
-    return document
-
-
-def _library(chart: Any) -> tuple[int, ...] | None:
-    """Return the pinned version of the library chart, if there is exactly one."""
-    items = _at(chart, "dependencies")
-    versions = [
-        re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", str(_at(item, "version")))
-        for item in (items if isinstance(items, list) else [])
-        if _at(item, "name") == LIBRARY and _at(item, "alias") is None
-    ]
-    pin = versions[0] if len(versions) == 1 else None
-    return tuple(int(part) for part in pin.groups()) if pin else None
-
-
-def analysis_gap(files: Mapping[str, str], env: str) -> str:
-    """Return why the canary analysis is not on in ``env``, or ``""``.
-
-    ``files`` are the reviewed files of the chart at the released commit.
-    """
-    try:
-        documents = {name: yaml.safe_load(text) for name, text in files.items()}
-    except yaml.YAMLError:
-        return "a file of the chart is not valid YAML"
-    if (_library(documents["Chart.yaml"]) or (0,)) < LIBRARY_FLOOR:
-        floor = ".".join(str(part) for part in LIBRARY_FLOOR)
-        return f"the chart does not pin {LIBRARY} {floor} or newer"
-    values = _merged(documents["values.yaml"], documents[f"values-{env}.yaml"])
-    service = _at(values, LIBRARY)
-    if _at(service, "analysis", "enabled") is not True:
-        return f"the canary analysis is off in {env}"
-    if _at(service, "canary", "trafficRouting", "enabled") is not True:
-        return f"the canary gets no measured share of the traffic in {env}"
-    rate = _at(service, "analysis", "minRequestRate")
-    if type(rate) not in {int, float} or not rate > 0:
-        return f"the canary analysis has no minRequestRate in {env}"
-    return ""
+    main: str
+    release: ReleaseRecord | None
+    commits: Sequence[str]
+    stretches: Sequence[Stretch]
+    now: int
 
 
 @dataclass(frozen=True)
@@ -174,29 +126,39 @@ class Selector:
         """Return the repository of the service."""
         return f"{ORG}/{self.service}"
 
-    def releases(self, ref: str) -> list[ReleaseRecord]:
-        """Return the release records in the history of ``ref``, newest first."""
+    def record(self, commit: str) -> ReleaseRecord | None:
+        """Return the release that ``release.yaml`` names at ``commit``."""
+        found = self.github.file(self.repo, RELEASE_PATH, commit)
+        return parse(found[0], self.service) if found else None
+
+    def history(self, head: str, *, strict: bool) -> list[ReleaseRecord]:
+        """Return the releases up to ``head``, newest first.
+
+        An unreadable record is an error when ``strict``, and is skipped otherwise.
+        """
         listed = self.github.call(
             "GET",
-            f"repos/{self.repo}/commits?sha={ref}&path={RELEASE_PATH}&per_page={DEPTH}",
+            f"repos/{self.repo}/commits"
+            f"?sha={head}&path={RELEASE_PATH}&per_page={DEPTH}",
         )
         records: list[ReleaseRecord] = []
         for item in listed:
-            found = self.github.file(self.repo, RELEASE_PATH, item["sha"])
-            record = parse(found[0], self.service) if found else None
+            try:
+                record = self.record(item["sha"])
+            except RecordError:
+                if strict:
+                    raise
+                continue
             if record is not None and record not in records:
                 records.append(record)
         return records
 
     def deployed(self) -> list[str]:
         """Return the commits that were ever deployed to prod; empty at first."""
-        try:
-            self.github.call("GET", f"repos/{self.repo}/git/ref/heads/{PROD_BRANCH}")
-        except HttpError as error:
-            if error.status == 404:
-                return []
-            raise
-        records = self.releases(PROD_BRANCH)
+        head = self.github.branch(self.repo, PROD_BRANCH)
+        if head is None:
+            return []
+        records = self.history(head, strict=True)
         if not records:
             raise RefusedError(f"{PROD_BRANCH} holds no release record")
         return list(dict.fromkeys(item.source_sha for item in records))
@@ -208,18 +170,18 @@ class Selector:
         )
         return [item["number"] for item in issues]
 
-    def _gap(
-        self, sha: str, stretches: Sequence[Stretch], deployed: Sequence[str]
-    ) -> str:
-        """Return the first gate that a commit does not pass, or ``""``."""
+    def _order_gap(self, sha: str, main: str) -> str:
+        """Return why the commit is not the next one for prod, or ``""``."""
+        if not descends(self.github, self.repo, sha, main):
+            return "it is not on main"
         # A commit that was rolled back stays in the history of the branch, so it and
         # everything before it never pass this gate again.
-        for other in deployed:
+        for other in self.deployed():
             if not descends(self.github, self.repo, other, sha):
                 return f"not newer than {other}, which was deployed to prod"
-        waiting = soaked(stretches, sha, SOAK)
-        if waiting:
-            return f"test: {waiting}"
+        return ""
+
+    def _canary_gap(self, sha: str) -> str:
         files = self._chart(sha)
         return analysis_gap(files, "test") or analysis_gap(files, "prod")
 
@@ -232,29 +194,23 @@ class Selector:
             files[name] = found[0]
         return files
 
-    def select(
-        self, records: Sequence[ReleaseRecord], stretches: Sequence[Stretch]
-    ) -> tuple[ReleaseRecord | None, list[str]]:
-        """Return the release to promote, if any, and one line per decision."""
+    def gap(self, seen: Seen) -> str:
+        """Return the first gate that the current release does not pass, or ``""``."""
+        if seen.release is None:
+            return "main names no release"
+        sha = seen.release.source_sha
+        if seen.commits.count(sha) > 1:
+            return "main names several artifacts for it, so it is unclear which soaked"
         holds = self.holds()
         if holds:
-            return None, [f"open {HOLD_LABEL} issues: {holds}"]
-        deployed = self.deployed()
-        notes: list[str] = []
-        commits = [item.source_sha for item in records]
-        for record in records:
-            gap = self._gap(record.source_sha, stretches, deployed)
-            if commits.count(record.source_sha) > 1:
-                gap = (
-                    "main names several artifacts for it, so it is unclear which soaked"
-                )
-            if not gap:
-                self._prove(record)
-                return record, [*notes, f"{record.source_sha}: passes every gate"]
-            notes.append(f"{record.source_sha}: {gap}")
-        return None, notes or ["there is no release yet"]
+            return f"open {HOLD_LABEL} issues: {holds}"
+        return (
+            self._order_gap(sha, seen.main)
+            or soaked(seen.stretches, sha, SOAK, seen.now)
+            or self._canary_gap(sha)
+        )
 
-    def _prove(self, record: ReleaseRecord) -> None:
+    def prove(self, record: ReleaseRecord) -> None:
         """Repeat the checks of the release, because ``release.yaml`` may be forged."""
         Origin(self.github, self.repo).check(record.source_sha)
         self.verifier.verify(
@@ -286,7 +242,7 @@ def _stored(path: Path, service: str, now: int) -> list[Stretch]:
         return []
     try:
         return load(path.read_text(encoding="utf-8"), service, now)
-    except (StateError, UnicodeDecodeError) as error:
+    except (SoakError, UnicodeDecodeError) as error:
         print(f"::warning::{type(error).__name__}: {error}; the soak starts again")
         return []
 
@@ -311,17 +267,23 @@ def _output(path: Path, key: str, value: str) -> None:
 
 def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     selector = Selector(github, Verifier(args.root, world.runner), args.service)
-    records = selector.releases("main")
-    commit = _observed(world, args.service, [item.source_sha for item in records])
+    main = main_commit(github, selector.repo)
+    release = selector.record(main)
+    commits = [item.source_sha for item in selector.history(main, strict=False)]
+    commit = _observed(world, args.service, commits)
     now = int(world.now())
     stretches = advance(_stored(args.state_in, args.service, now), commit, now)
     # Stored before any gate, so that a refusal does not cost the soak.
     args.state_out.write_text(dump(args.service, stretches), encoding="utf-8")
-    record, notes = selector.select(records, stretches)
-    print("\n".join(notes))
-    if record is not None:
-        args.plan.write_text(json.dumps(asdict(record)), encoding="utf-8")
-    _output(args.github_output, "promote", json.dumps(record is not None))
+    gap = selector.gap(Seen(main, release, commits, stretches, now))
+    if release is None or gap:
+        print(f"nothing to promote: {gap}")
+        _output(args.github_output, "promote", "false")
+        return
+    selector.prove(release)
+    print(f"{release.source_sha} passes every gate")
+    args.plan.write_text(json.dumps(asdict(release)), encoding="utf-8")
+    _output(args.github_output, "promote", "true")
 
 
 def _parser() -> argparse.ArgumentParser:
