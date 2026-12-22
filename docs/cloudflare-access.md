@@ -56,8 +56,8 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | Token | Holder | Scope | Used by |
 | --- | --- | --- | --- |
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
-| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
-| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
+| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write, Zone WAF Write (#691) and Cache Settings Write (#694) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read, Zone WAF Read and Cache Settings Read (#694) on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
 
 The two `-drift` environments have no required reviewer, so the nightly runs
 unattended, and their only deployment branch policy is the default branch
@@ -81,7 +81,7 @@ first `make state-backend-preview`):
 
 | Grant | Narrowed? | Why |
 | --- | --- | --- |
-| DNS, Zone Settings, Zone WAF Write | yes, to that environment's zone | zone-scoped policy |
+| DNS, Zone Settings, Zone WAF, Cache Settings Write | yes, to that environment's zone | zone-scoped policy |
 | Workers R2 Storage Write | no | bucket-scoped tokens cover only object read/write; the clusters stack creates buckets and lifecycle rules, which needs the account-level group |
 | Cloudflare Tunnel Write, Access: Apps and Policies Write | no | these groups exist only at account scope; Cloudflare has no per-tunnel or per-application token scope |
 

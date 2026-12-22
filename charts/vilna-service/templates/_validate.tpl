@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS17). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS21). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -111,6 +111,29 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- if and $v.platformObjects.enabled (hasSuffix "-test" .root.Release.Namespace) (ne $v.platformObjects.env "test") -}}
 {{- fail (printf "vilna-service: platformObjects.env %q must be \"test\" in the namespace %q; a \"-test\" namespace must not open the production data namespaces" $v.platformObjects.env .root.Release.Namespace) -}}
+{{- end -}}
+{{- $filePaths := dict -}}
+{{- range $i, $file := $v.configFiles -}}
+{{- if not (hasKey $v.config $file.key) -}}
+{{- fail (printf "vilna-service: configFiles[%d].key %q is not a key of config" $i $file.key) -}}
+{{- end -}}
+{{- if hasKey $filePaths $file.mountPath -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q is used more than once" $i $file.mountPath) -}}
+{{- end -}}
+{{- $_ := set $filePaths $file.mountPath true -}}
+{{- end -}}
+{{- range $i, $file := $v.configFiles -}}
+{{- range $j, $other := $v.configFiles -}}
+{{- if hasPrefix (printf "%s/" $other.mountPath) $file.mountPath -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q lies inside configFiles[%d].mountPath %q" $i $file.mountPath $j $other.mountPath) -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.runtimeConfig.enabled -}}
+{{- $rcPath := $v.runtimeConfig.mountPath -}}
+{{- if or (eq $file.mountPath $rcPath) (hasPrefix (printf "%s/" $rcPath) $file.mountPath) (hasPrefix (printf "%s/" $file.mountPath) $rcPath) -}}
+{{- fail (printf "vilna-service: configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q" $i $file.mountPath $rcPath) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if and $v.runtimeConfig.enabled (eq $v.name "runtime-config") -}}
 {{- fail "vilna-service: name \"runtime-config\" is the init container name; choose another name or disable runtimeConfig" -}}

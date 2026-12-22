@@ -134,7 +134,14 @@ ACCESS_WRITE_GROUP = "Access: Apps and Policies Write"
 DNS_WRITE_GROUP = "DNS Write"
 ZONE_SETTINGS_WRITE_GROUP = "Zone Settings Write"
 ZONE_WAF_WRITE_GROUP = "Zone WAF Write"
-ZONE_WRITE_GROUPS = (DNS_WRITE_GROUP, ZONE_SETTINGS_WRITE_GROUP, ZONE_WAF_WRITE_GROUP)
+# Issue 694: the cache response rule needs Cache Settings (dashboard: Cache Rules).
+CACHE_SETTINGS_WRITE_GROUP = "Cache Settings Write"
+ZONE_WRITE_GROUPS = (
+    DNS_WRITE_GROUP,
+    ZONE_SETTINGS_WRITE_GROUP,
+    ZONE_WAF_WRITE_GROUP,
+    CACHE_SETTINGS_WRITE_GROUP,
+)
 # Issue 751, edge drift read: the read-only twins of the admin token's edge
 # groups, one per Cloudflare edge type the nightly drift pass refreshes, plus
 # Zone Read. Never Tunnel Write: it can read the connector tokens.
@@ -144,12 +151,14 @@ ZONE_READ_GROUP = "Zone Read"
 DNS_READ_GROUP = "DNS Read"
 ZONE_SETTINGS_READ_GROUP = "Zone Settings Read"
 ZONE_WAF_READ_GROUP = "Zone WAF Read"
+CACHE_SETTINGS_READ_GROUP = "Cache Settings Read"
 EDGE_ACCOUNT_READ_GROUPS = (TUNNEL_READ_GROUP, ACCESS_READ_GROUP)
 EDGE_ZONE_READ_GROUPS = (
     ZONE_READ_GROUP,
     DNS_READ_GROUP,
     ZONE_SETTINGS_READ_GROUP,
     ZONE_WAF_READ_GROUP,
+    CACHE_SETTINGS_READ_GROUP,
 )
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
@@ -160,6 +169,7 @@ SCOPED_GROUPS = (
     (DNS_WRITE_GROUP, ZONE_SCOPE),
     (ZONE_SETTINGS_WRITE_GROUP, ZONE_SCOPE),
     (ZONE_WAF_WRITE_GROUP, ZONE_SCOPE),
+    (CACHE_SETTINGS_WRITE_GROUP, ZONE_SCOPE),
     *((name, ACCOUNT_SCOPE) for name in EDGE_ACCOUNT_READ_GROUPS),
     *((name, ZONE_SCOPE) for name in EDGE_ZONE_READ_GROUPS),
 )
@@ -387,7 +397,8 @@ r2_read_secret = github.ActionsOrganizationSecret(
 
 # Issue 751: one account-owned token per environment for the clusters stack
 # (R2 write, Tunnel write, Access apps and policies write, and DNS write,
-# Zone Settings write and Zone WAF write on only that environment's zone).
+# Zone Settings write, Zone WAF write and Cache Settings write on only that
+# environment's zone).
 # R2 Storage Write, Tunnel Write and Access Write have no narrower token scope
 # that still lets the stack create buckets, tunnels and Access objects, so the
 # test token can reach prod by direct API calls. The pre-apply guard limits
@@ -430,8 +441,8 @@ def edge_read_token(environment_key: str) -> Any:
     """Return the read-only edge token of one environment's nightly drift pass.
 
     Tunnel Read and Access: Apps and Policies Read on the account (no
-    narrower scope exists), and Zone, DNS, Zone Settings and Zone WAF Read on
-    only that environment's zone. No write group and no R2 group.
+    narrower scope exists), and Zone, DNS, Zone Settings, Zone WAF and Cache
+    Settings Read on only that environment's zone. No write group and no R2 group.
     """
     name = f"contabo-clusters-{environment_key}-edge-read"
     return account_token(

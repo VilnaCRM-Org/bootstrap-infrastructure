@@ -47,6 +47,10 @@ config:
   # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
     enabled: false
+  # No-store cache response rule for static 404s (issue 694). Off until the
+  # admin token has Cache Settings Write; see docs/cloudflare-edge-tls.md.
+  contabo-clusters:edgeCache:
+    enabled: false
   # One-time main cluster rebuild (issue 751; docs/k3s-node-bootstrap.md,
   # "Rebuilding the main cluster"). Rebuild 1 re-creates the cluster so every
   # node gets its Cloudflare host connector: main-1 inits a new cluster, then
