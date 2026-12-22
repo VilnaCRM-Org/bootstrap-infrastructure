@@ -20,6 +20,8 @@ CENTRAL_RETIRED_STATUS_CHECKS = {
     "Preview",
     "Destructive Diff Gate",
     "IAM Validation",
+    # Mutation tests run only locally since 2026-12-22 (owner decision, issue 257).
+    "Mutation",
 }
 # Classic branch protection on the central main branch may still list these
 # checks; their producers were removed with the AWS workflows.
