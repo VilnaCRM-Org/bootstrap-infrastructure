@@ -34,6 +34,16 @@ on:
         type: string
         required: false
         default: ""
+      build-args:
+        description: One NAME=value per line; recorded in the public provenance, so never a secret.
+        type: string
+        required: false
+        default: ""
+      build-contexts:
+        description: One name=docker-image://<registry>/<image>@sha256:<digest> per line.
+        type: string
+        required: false
+        default: ""
       signing-key:
         description: auto (secret on ghcr, ephemeral on local), secret or ephemeral (never on ghcr).
         type: string
@@ -118,6 +128,8 @@ jobs:
           INPUT_CONTEXT: ${{ inputs.context }}
           INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
           INPUT_CHART: ${{ inputs.chart }}
+          INPUT_BUILD_ARGS: ${{ inputs.build-args }}
+          INPUT_BUILD_CONTEXTS: ${{ inputs.build-contexts }}
           INPUT_SIGNING_KEY: ${{ inputs.signing-key }}
           INPUT_EXPECT_KEY_FAILURE: ${{ inputs.expect-signing-key-failure }}
           EVENT_NAME: ${{ github.event_name }}
@@ -143,6 +155,35 @@ jobs:
           if [[ -n "$INPUT_CHART" ]]; then
             valid_path "$INPUT_CHART" || fail "chart must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
           fi
+          # Every accepted line is one NAME=value word without whitespace, so the build step can
+          # pass it as one argument. A bare NAME is refused because buildx would read the value
+          # from the runner environment. BUILDKIT_* selects the frontend or changes the solver,
+          # and the proxy arguments redirect the downloads of the build.
+          build_args=()
+          build_arg_names=" "
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._:/@+-]*)$ ]] || fail "a build-args line must be NAME=value with a value of [A-Za-z0-9._:/@+-]"
+            arg_name="${BASH_REMATCH[1]}"
+            case "${arg_name^^}" in
+              BUILDKIT_* | *_PROXY) fail "build-args must not set BUILDKIT_* or a proxy variable" ;;
+            esac
+            [[ "$build_arg_names" != *" $arg_name "* ]] || fail "build-args sets $arg_name twice"
+            build_arg_names+="$arg_name "
+            build_args+=("$line")
+          done <<< "$INPUT_BUILD_ARGS"
+          build_contexts=()
+          build_context_names=" "
+          digest_pattern='sha256:[0-9a-f]{64}'
+          context_pattern="^([a-z][a-z0-9_-]*)=docker-image://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@${digest_pattern}\$"
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            [[ "$line" =~ $context_pattern ]] || fail "a build-contexts line must be name=docker-image://<registry>/<image>@<sha256 digest>"
+            context_name="${BASH_REMATCH[1]}"
+            [[ "$build_context_names" != *" $context_name "* ]] || fail "build-contexts sets $context_name twice"
+            build_context_names+="$context_name "
+            build_contexts+=("$line")
+          done <<< "$INPUT_BUILD_CONTEXTS"
           case "$INPUT_TARGET" in
             ghcr | local) ;;
             *) fail "target must be ghcr or local" ;;
@@ -204,6 +245,8 @@ jobs:
             echo "dockerfile=$INPUT_DOCKERFILE"
             echo "expect_failure=$INPUT_EXPECT_FAILURE"
             echo "chart=$INPUT_CHART"
+            echo "build_args=${build_args[*]}"
+            echo "build_contexts=${build_contexts[*]}"
             echo "key_mode=$key_mode"
             echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
             echo "keyless_ok=$keyless_ok"
@@ -514,13 +557,26 @@ jobs:
           CONTEXT: ${{ steps.resolve.outputs.context }}
           DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
           EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
+          BUILD_ARGS: ${{ steps.resolve.outputs.build_args }}
+          BUILD_CONTEXTS: ${{ steps.resolve.outputs.build_contexts }}
         run: |
           set -euo pipefail
+          # The resolve step validated both lists; no entry contains whitespace.
+          extra=()
+          read -r -a build_args <<< "$BUILD_ARGS"
+          for item in "${build_args[@]}"; do
+            extra+=(--build-arg "$item")
+          done
+          read -r -a build_contexts <<< "$BUILD_CONTEXTS"
+          for item in "${build_contexts[@]}"; do
+            extra+=(--build-context "$item")
+          done
           status=0
           docker buildx build \
             --builder publish \
             --platform linux/amd64,linux/arm64 \
             --file "${CONTEXT%/}/$DOCKERFILE" \
+            "${extra[@]}" \
             --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
             --attest type=provenance,mode=max,version=v1 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -594,6 +650,8 @@ jobs:
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
+          BUILD_ARGS: ${{ steps.resolve.outputs.build_args }}
+          BUILD_CONTEXTS: ${{ steps.resolve.outputs.build_contexts }}
         run: |
           set -euo pipefail
           reference="$IMAGE@$DIGEST"
@@ -610,6 +668,22 @@ jobs:
             || { echo "::error::an SPDX SBOM is missing for a platform"; exit 1; }
           inspect '{{json .Provenance}}' | jq -e '(.["linux/amd64"].SLSA | type == "object") and (.["linux/arm64"].SLSA | type == "object")' > /dev/null \
             || { echo "::error::SLSA provenance is missing for a platform"; exit 1; }
+          # The provenance (mode=max) must record every build argument and named context.
+          provenance="$(inspect '{{json .Provenance}}')"
+          recorded() {
+            jq -e --arg key "$1" --arg value "$2" \
+              'all(.["linux/amd64", "linux/arm64"]; .SLSA.buildDefinition.externalParameters.request.args[$key] == $value)' \
+              <<< "$provenance" > /dev/null \
+              || { echo "::error::the provenance does not record $1"; exit 1; }
+          }
+          read -r -a build_args <<< "$BUILD_ARGS"
+          for item in "${build_args[@]}"; do
+            recorded "build-arg:${item%%=*}" "${item#*=}"
+          done
+          read -r -a build_contexts <<< "$BUILD_CONTEXTS"
+          for item in "${build_contexts[@]}"; do
+            recorded "context:${item%%=*}" "${item#*=}"
+          done
           echo "Verified $reference: linux/amd64 and linux/arm64, SPDX SBOM and SLSA provenance each."
 
       - name: Export per-platform SBOMs with syft
