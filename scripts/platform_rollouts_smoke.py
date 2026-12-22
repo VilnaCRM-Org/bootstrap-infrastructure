@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Prove on a disposable cluster that the Argo Rollouts Roles are enough (S4.3).
+"""Prove the Argo Rollouts Roles and the Gateway API plugin on a test cluster (S4.3).
 
 ``platform_tree.py e2e`` runs ``e2e`` in a child process after the tenancy phase.
 A controller without enough rights still looks Healthy to Argo CD, because it only
 logs the refusals. In the namespace that the controller watches, the smoke
 
-1. runs a Rollout to Healthy (ReplicaSet, status and Lease writes);
-2. changes it, so that the canary step starts an AnalysisRun with the Prometheus
-   provider. Its address answers nothing, so the run must end in Error and the
-   controller must abort the canary (Service patches, AnalysisRun writes);
-3. asks the API server with SubjectAccessReviews that the controller may do what a
-   canary needs and nothing else, such as reading Secrets or creating Jobs.
+1. asks the API server with SubjectAccessReviews that the controller may do what a
+   canary needs and nothing else, such as reading Secrets or creating Jobs;
+2. creates the vendored HTTPRoute CRD and runs a Rollout to Healthy that shifts
+   traffic with the Gateway API plugin;
+3. promotes a canary: the plugin must set the HTTPRoute weights to 75/25, and back
+   to 100/0 when the new revision is stable;
+4. starts a canary with an AnalysisRun (Prometheus provider) whose address answers
+   nothing: the run must end in Error, the canary must abort and the weights return.
 
-HTTPRoute weights need the Gateway API CRDs and an edge; they are out of scope.
+No Gateway serves the HTTPRoute, so the smoke proves its weights, not real traffic.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import platform_chart_smoke as cs
 import platform_tenancy as tpt
 import platform_tree as pt
 
@@ -36,12 +39,23 @@ NAME = "rollouts-smoke"
 API_VERSION = f"{pt.ARGOPROJ}/v1alpha1"
 ROLLOUTS = f"rollouts.{pt.ARGOPROJ}"
 RUNS = f"analysisruns.{pt.ARGOPROJ}"
+GATEWAY_API = "gateway.networking.k8s.io"
+ROUTES = f"httproutes.{GATEWAY_API}"
+PLUGIN = "argoproj-labs/gatewayAPI"
+STABLE, CANARY = f"{NAME}-stable", f"{NAME}-canary"
+PROMOTED_STEPS = [{"setWeight": 25}, {"pause": {}}, {"setWeight": 75}]
+FAILED_STEPS = [
+    {"setWeight": 50},
+    {"analysis": {"templates": [{"templateName": NAME}]}},
+]
 POLL_SECONDS = 2.0
 SMOKE_UID = 65534
 # (allowed, verb, group, resource, namespace)
 ACCESS = (
     (True, "create", "apps", "replicasets", NAMESPACE),
-    (True, "update", "gateway.networking.k8s.io", "httproutes", NAMESPACE),
+    (True, "update", GATEWAY_API, "httproutes", NAMESPACE),
+    (False, "patch", GATEWAY_API, "httproutes", NAMESPACE),
+    (False, "update", GATEWAY_API, "httproutes", "website"),
     (False, "get", "", "secrets", NAMESPACE),
     (False, "list", "", "secrets", CONTROLLER_NAMESPACE),
     (False, "list", "", "secrets", "kube-system"),
@@ -98,12 +112,20 @@ def _pod_spec(image: str) -> dict[str, Any]:
 
 
 def manifests(image: str) -> list[dict[str, Any]]:
-    """Two Services, an AnalysisTemplate that cannot succeed and the Rollout."""
+    """Services, HTTPRoute, an AnalysisTemplate that cannot succeed, the Rollout."""
     labels = {"app.kubernetes.io/name": NAME}
     services = [
         _object("v1", "Service", name, {"selector": labels, "ports": [{"port": 80}]})
-        for name in (f"{NAME}-stable", f"{NAME}-canary")
+        for name in (STABLE, CANARY)
     ]
+    backends = [
+        {"name": name, "port": 80, "weight": weight}
+        for name, weight in ((STABLE, 100), (CANARY, 0))
+    ]
+    route = {
+        "parentRefs": [{"name": f"{NAME}-absent"}],
+        "rules": [{"backendRefs": backends}],
+    }
     provider = {"prometheus": {"address": "http://127.0.0.1:1", "query": "vector(1)"}}
     metric = {
         "name": "unreachable",
@@ -112,14 +134,15 @@ def manifests(image: str) -> list[dict[str, Any]]:
         "provider": provider,
     }
     canary = {
-        "stableService": f"{NAME}-stable",
-        "canaryService": f"{NAME}-canary",
+        "stableService": STABLE,
+        "canaryService": CANARY,
+        "scaleDownDelaySeconds": 1,
+        "trafficRouting": {
+            "plugins": {PLUGIN: {"httpRoute": NAME, "namespace": NAMESPACE}}
+        },
         "maxSurge": 1,
         "maxUnavailable": 0,
-        "steps": [
-            {"setWeight": 50},
-            {"analysis": {"templates": [{"templateName": NAME}]}},
-        ],
+        "steps": PROMOTED_STEPS,
     }
     rollout = {
         "replicas": 1,
@@ -129,6 +152,7 @@ def manifests(image: str) -> list[dict[str, Any]]:
     }
     return [
         *services,
+        _object(f"{GATEWAY_API}/v1", "HTTPRoute", NAME, route),
         _object(API_VERSION, "AnalysisTemplate", NAME, {"metrics": [metric]}),
         _object(API_VERSION, "Rollout", NAME, rollout),
     ]
@@ -152,22 +176,56 @@ def _wait(kube: pt.Kube, what: str, ready: Callable[[Any], bool]) -> None:
     raise pt.E2EError(f"Rollout never reached: {what} (phase={phase} {message})")
 
 
-def _healthy(rollout: Any) -> bool:
+def _weights(kube: pt.Kube) -> list[Any]:
+    """Return the stable and canary weights of the HTTPRoute."""
+    route = kube.json("--namespace", NAMESPACE, "get", ROUTES, NAME)
+    rules = pt._dig(route, "spec", "rules") or [{}]
+    refs = {ref["name"]: ref.get("weight") for ref in rules[0].get("backendRefs", [])}
+    return [refs.get(STABLE), refs.get(CANARY)]
+
+
+def _patch(kube: pt.Kube, change: dict[str, Any], *extra: str) -> None:
+    argv = ("--namespace", NAMESPACE, "patch", ROLLOUTS, NAME, "--type=merge")
+    kube.run(*argv, *extra, "-p", json.dumps(change))
+
+
+def _revision(name: str, steps: list[Any]) -> dict[str, Any]:
+    """A merge patch that starts a new revision with these canary steps."""
+    template = {"metadata": {"annotations": {"smoke": name}}}
+    return {"spec": {"template": template, "strategy": {"canary": {"steps": steps}}}}
+
+
+def _stable(rollout: Any) -> Any:
+    """Return the hash of the stable ReplicaSet of a Healthy Rollout, or None."""
     status = pt._dig(rollout, "status")
-    return pt._dig(status, "phase") == "Healthy" and bool(pt._dig(status, "stableRS"))
+    healthy = pt._dig(status, "phase") == "Healthy"
+    return (pt._dig(status, "stableRS") or None) if healthy else None
 
 
-def _aborted(rollout: Any) -> bool:
-    return pt._dig(rollout, "status", "abort") is True
+def _promoted_canary(kube: pt.Kube) -> None:
+    first = _stable(kube.json("--namespace", NAMESPACE, "get", ROLLOUTS, NAME))
+
+    def shifted(rollout: Any) -> bool:
+        paused = pt._dig(rollout, "status", "phase") == "Paused"
+        return paused and _weights(kube) == [75, 25]
+
+    def promoted(rollout: Any) -> bool:
+        return _stable(rollout) not in (None, first) and _weights(kube) == [100, 0]
+
+    _patch(kube, _revision("promote", PROMOTED_STEPS))
+    _wait(kube, "the plugin shifted the HTTPRoute to 75/25", shifted)
+    # What `kubectl argo rollouts promote` sends to leave a pause step.
+    _patch(kube, {"status": {"pauseConditions": None}}, "--subresource=status")
+    _wait(kube, "the canary was promoted and the HTTPRoute is at 100/0", promoted)
 
 
 def _failed_canary(kube: pt.Kube) -> None:
-    change = {"template": {"metadata": {"annotations": {"smoke": "canary"}}}}
-    patch = json.dumps({"spec": change})
-    kube.run(
-        "--namespace", NAMESPACE, "patch", ROLLOUTS, NAME, "--type=merge", "-p", patch
-    )
-    _wait(kube, "the canary was aborted by its analysis", _aborted)
+    def aborted(rollout: Any) -> bool:
+        abort = pt._dig(rollout, "status", "abort") is True
+        return abort and _weights(kube) == [100, 0]
+
+    _patch(kube, _revision("abort", FAILED_STEPS))
+    _wait(kube, "the canary was aborted and the HTTPRoute is at 100/0", aborted)
     runs = kube.json("--namespace", NAMESPACE, "get", RUNS).get("items") or []
     phases = [
         pt._dig(run, "status", "phase")
@@ -212,17 +270,37 @@ def check_access(kube: pt.Kube) -> None:
         print(f"rollouts-smoke: access {label} allowed={got}", flush=True)
 
 
-def run_smoke(kube: pt.Kube, image: str) -> None:
-    """Run the smoke and delete its objects on every exit path."""
+def _create_route_crd(kube: pt.Kube, repo: Path) -> str:
+    """Create the pinned HTTPRoute CRD; it must not exist yet."""
+    text, pin = cs.crd_text(repo)
+    kube.run("create", "-f", "-", input_text=text)
+    print(f"rollouts-smoke: created {ROUTES} (sha256 {pin})", flush=True)
+    return text
+
+
+def _canaries(kube: pt.Kube, image: str) -> None:
     listing = {"apiVersion": "v1", "kind": "List", "items": manifests(image)}
     text = json.dumps(listing)
-    check_access(kube)
+    deadline = kube.monotonic() + kube.timeout
+    established = "--for=condition=Established"
+    kube.retry("wait", established, f"crd/{ROUTES}", deadline=deadline)
     try:
         kube.run("create", "-f", "-", input_text=text)
-        _wait(kube, "the first revision is Healthy", _healthy)
+        _wait(kube, "the first revision is Healthy", lambda ro: bool(_stable(ro)))
+        _promoted_canary(kube)
         _failed_canary(kube)
     finally:
         kube.run("delete", "--ignore-not-found", "-f", "-", input_text=text)
+
+
+def run_smoke(kube: pt.Kube, repo: Path) -> None:
+    """Run the smoke; its objects and the CRD go on every exit path."""
+    check_access(kube)
+    crd = _create_route_crd(kube, repo)
+    try:
+        _canaries(kube, tpt._probe_image(repo))
+    finally:
+        kube.run("delete", "--ignore-not-found", "-f", "-", input_text=crd)
     print("rollouts-smoke: passed", flush=True)
 
 
@@ -248,7 +326,7 @@ def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
         side.monotonic,
     )
     try:
-        run_smoke(kube, tpt._probe_image(Path(args.repo)))
+        run_smoke(kube, Path(args.repo))
     except pt.E2EError as exc:
         print(f"rollouts smoke failed: {exc}", file=sys.stderr)
         return 1

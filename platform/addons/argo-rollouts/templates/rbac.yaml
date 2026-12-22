@@ -32,6 +32,7 @@ rules:
   - apiGroups: [""]
     resources: [services]
     verbs: [get, list, watch, patch]
+  # Plugin v0.18.0 gets and updates a route that is named; it never patches.
   - apiGroups: [gateway.networking.k8s.io]
     resources: [httproutes]
     verbs: [get, update]

@@ -1,7 +1,7 @@
 # Project of the add-on Application `holding-page` (static holding page for the
 # public hosts until the website first serve, issue 772). It may write only the
-# namespaced kinds of the page in the holding-page namespace, which another
-# change creates (docs/holding-page.md). It has no cluster-scoped kinds, and Argo
+# namespaced kinds of the page in the holding-page namespace, which the
+# add-on `namespaces` creates (docs/holding-page.md). It has no cluster-scoped kinds, and Argo
 # CD's own objects are blacklisted so the add-on cannot create projects or
 # Applications and widen its own privileges.
 apiVersion: argoproj.io/v1alpha1

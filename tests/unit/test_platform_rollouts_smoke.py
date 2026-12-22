@@ -16,17 +16,28 @@ OWNED = {"metadata": {"ownerReferences": [{"name": rs.NAME}]}}
 OTHER = {"metadata": {}, "status": {"phase": "Successful"}}
 
 
+FULL, SPLIT = [100, 0], [75, 25]
+HAPPY: list[tuple[dict[str, Any], list[int]]] = [
+    ({}, FULL),
+    ({"phase": "Healthy", "stableRS": "one"}, FULL),
+    ({"phase": "Healthy", "stableRS": "one"}, FULL),  # read before the canary
+    ({"phase": "Paused", "stableRS": "one"}, FULL),  # the weights follow later
+    ({"phase": "Paused", "stableRS": "one"}, SPLIT),
+    ({"phase": "Healthy", "stableRS": "one"}, FULL),
+    ({"phase": "Healthy", "stableRS": "two"}, SPLIT),
+    ({"phase": "Healthy", "stableRS": "two"}, FULL),
+    ({"phase": "Degraded", "abort": True}, [50, 50]),
+    ({"phase": "Degraded", "abort": True}, FULL),
+]
+
+
 class Cluster:
-    """A fake kubectl: the Rollout walks through ``phases``, one per read."""
+    """A fake kubectl: every read of the Rollout moves to the next state."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
-        self.statuses: list[Any] = [
-            {},
-            {"phase": "Healthy", "stableRS": "abc"},
-            {"phase": "Progressing"},
-            {"phase": "Degraded", "abort": True},
-        ]
+        self.states = list(HAPPY)
+        self.weights: list[int] = FULL
         self.runs: list[Any] = [{**OWNED, "status": {"phase": "Error"}}, OTHER]
         self.allowed = {item[1:]: item[0] for item in rs.ACCESS}
         self.now = 0.0
@@ -45,8 +56,13 @@ class Cluster:
         if f"get {rs.RUNS}" in joined:
             return json.dumps({"items": self.runs})
         if f"get {rs.ROLLOUTS}" in joined:
-            status = self.statuses.pop(0) if len(self.statuses) > 1 else None
-            return json.dumps({"status": status or self.statuses[0]})
+            state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            status, self.weights = state
+            return json.dumps({"status": status})
+        if f"get {rs.ROUTES}" in joined:
+            names = (rs.STABLE, rs.CANARY)
+            refs = [{"name": n, "weight": w} for n, w in zip(names, self.weights)]
+            return json.dumps({"spec": {"rules": [{"backendRefs": refs}]}})
         return "controller log line"
 
     def sleep(self, seconds: float) -> None:
@@ -69,9 +85,13 @@ def test_smoke_passes_and_cleans_up(cluster: Cluster, capsys: Any) -> None:
     assert cluster.main() == 0
     out = capsys.readouterr().out
     assert "the first revision is Healthy" in out
-    assert "the canary was aborted by its analysis" in out
+    assert "the plugin shifted the HTTPRoute to 75/25" in out
+    assert "the canary was promoted and the HTTPRoute is at 100/0" in out
+    assert "the canary was aborted and the HTTPRoute is at 100/0" in out
     assert out.count("rollouts-smoke: access ") == len(rs.ACCESS)
-    assert "delete --ignore-not-found" in cluster.calls[-1][0]
+    last, crd = cluster.calls[-1]
+    assert "delete --ignore-not-found" in last and "CustomResourceDefinition" in crd
+    assert cluster.has("--subresource=status")
 
 
 def test_manifests_fit_the_restricted_test_namespace() -> None:
@@ -96,12 +116,40 @@ def test_smoke_uses_the_namespace_of_the_local_controller() -> None:
 def test_an_unhealthy_rollout_fails_with_the_controller_log(
     cluster: Cluster, capsys: Any
 ) -> None:
-    cluster.statuses = [{"phase": "Progressing", "message": "forbidden"}]
+    cluster.states = [({"phase": "Progressing", "message": "forbidden"}, FULL)]
     assert cluster.main() == 1
     err = capsys.readouterr().err
     assert "controller log line" in err
     assert "phase=Progressing forbidden" in err
     assert cluster.has("delete --ignore-not-found")
+
+
+@pytest.mark.parametrize(
+    ("state", "missing"),
+    [
+        (4, "the plugin shifted the HTTPRoute to 75/25"),
+        (7, "the canary was promoted"),
+        (9, "the canary was aborted"),
+    ],
+)
+def test_the_weights_must_follow_every_step(
+    cluster: Cluster, state: int, missing: str, capsys: Any
+) -> None:
+    cluster.states = [*HAPPY[:state], (HAPPY[state][0], [1, 99])]
+    assert cluster.main() == 1
+    assert f"never reached: {missing}" in capsys.readouterr().err
+
+
+def test_the_plugin_is_the_one_the_addon_configures() -> None:
+    items = {item["kind"]: item for item in rs.manifests("image")}
+    routing = items["Rollout"]["spec"]["strategy"]["canary"]["trafficRouting"]
+    chart = load(ROOT, "platform/addons/argo-rollouts/values.yaml")["argo-rollouts"]
+    plugins = [item["name"] for item in chart["controller"]["trafficRouterPlugins"]]
+    assert list(routing["plugins"]) == plugins
+    assert routing["plugins"][rs.PLUGIN] == {
+        "httpRoute": items["HTTPRoute"]["metadata"]["name"],
+        "namespace": rs.NAMESPACE,
+    }
 
 
 @pytest.mark.parametrize("phases", [[], ["Successful"], ["Error", "Error"]])

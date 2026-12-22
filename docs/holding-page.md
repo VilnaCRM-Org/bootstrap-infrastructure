@@ -55,11 +55,11 @@ exactly these names and admits `holding-page` on all three hosts.
 
 ## Namespace
 
-The add-on's directory name is its namespace (`holding-page`), as the add-on
-ApplicationSet and project require. Neither creates it: the shared template
-has no `CreateNamespace` sync option, and an add-on project may not manage
-`Namespace`. The add-on `namespaces` creates it: turn `holding-page` on in its
-values file of the environment before this add-on is enabled.
+The add-on's directory name is its namespace (`holding-page`). The add-on
+`namespaces` creates it with the Pod Security profile `restricted` (see
+[Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry is
+off in every environment: set `namespaces.holding-page.enabled: true` in
+`platform/addons/namespaces/values-<env>.yaml` before or together with the page.
 
 ## Enable
 

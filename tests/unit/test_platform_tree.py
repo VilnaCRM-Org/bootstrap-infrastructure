@@ -2489,3 +2489,64 @@ def test_pt012_a_list_cannot_hide_a_project_that_allows_namespaces(tree: Path) -
         "PT012 platform/applicationsets/hidden.yaml kind: "
         "every document must be a ApplicationSet",
     ]
+
+
+# --------------------------- PT015, nothing but the pinned RBAC in other namespaces
+
+
+def foreign(kind: str, namespace: str | None) -> dict[str, Any]:
+    meta = {"name": "extra", **({"namespace": namespace} if namespace else {})}
+    return {"apiVersion": "v1", "kind": kind, "metadata": meta}
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "Deployment",
+        "NetworkPolicy",
+        "ConfigMap",
+        "ServiceAccount",
+        "PodDisruptionBudget",
+    ],
+)
+@pytest.mark.parametrize("namespace", ["website", "website-test", "kube-system"])
+def test_pt015_only_pinned_rbac_in_another_namespace(
+    pinned: Path, namespace: str, kind: str, wrapped: bool
+) -> None:
+    extra = foreign(kind, namespace)
+    doc = wrap(wrap(extra)) if wrapped else extra
+    assert rbac_messages(pinned, role(["list"]), doc) == [
+        f"PT015 {RBAC_FILE} {env}: {kind}/{namespace}/extra is not allowed outside "
+        "the namespace argo-rollouts"
+        for env in pt.ENVIRONMENTS
+    ]
+
+
+@pytest.mark.parametrize("namespace", [None, "argo-rollouts"])
+def test_pt015_other_kinds_stay_free_in_the_own_namespace(
+    pinned: Path, namespace: str | None
+) -> None:
+    extra = foreign("NetworkPolicy", namespace)
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+
+
+def test_pt015_a_pin_cannot_allow_another_kind(pinned: Path) -> None:
+    extra = foreign("NetworkPolicy", "website")
+    pins = {env: [role(["list"]), extra] for env in pt.ENVIRONMENTS}
+    write(pinned, RBAC_FILE, pins)
+    assert len(rbac_messages(pinned, role(["list"]), extra)) == len(pt.ENVIRONMENTS)
+
+
+def test_pt015_covers_every_addon_with_an_extra_namespace(
+    pinned: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(pt.ADDON_EXTRA_NAMESPACES, "other", ("website",))
+    (pinned / "platform/addons/other").mkdir()
+    write(pinned, "platform/rbac/other.yaml", {"test": []})
+    found = rbac_messages(pinned, role(["list"]))
+    assert found == [
+        f"PT015 platform/rbac/other.yaml {env}: "
+        "Role/website/controller differs from the render"
+        for env in pt.ENVIRONMENTS
+    ]
