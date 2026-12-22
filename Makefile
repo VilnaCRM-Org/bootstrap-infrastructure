@@ -240,11 +240,11 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT013) and run its
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_chart_smoke.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test the cloudflared add-on chart with helm-unittest.
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test the cloudflared and holding-page add-on charts with helm-unittest.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest platform/addons/cloudflared
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest platform/addons/cloudflared platform/addons/holding-page
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \

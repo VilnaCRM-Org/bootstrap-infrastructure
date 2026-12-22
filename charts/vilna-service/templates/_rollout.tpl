@@ -114,7 +114,7 @@ spec:
       {{- with $v.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ $v.peerDiscovery.enabled | default false }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ int $v.terminationGracePeriodSeconds }}
       securityContext:

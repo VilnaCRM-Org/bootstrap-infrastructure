@@ -28,7 +28,7 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
 * Cloudflare Tunnel, Access and DNS resources (issue 751, S38.3; module
   ``_zero_trust.py``), declared only when the committed ``zeroTrust`` object has
   ``enabled: true``. The tunnel ids (not secret) are then exported as
-  ``tunnelIds``.
+  ``tunnelIds``; the declared public host names (issue 416) as ``publicHosts``.
 
 * Cloudflare edge TLS settings and the Free managed WAF ruleset (issue 691,
   S36.9; module ``_edge_tls.py``), declared only when the committed ``edgeTls``
@@ -186,15 +186,18 @@ def main() -> None:
     pulumi.export("r2Buckets", _r2_buckets(account_id, specs, provider))
     # Name tunnels and Access objects by the stack file (main / rehearsal), the
     # name the reinstall helper uses, not by the CI stack alias (prod / test).
-    tunnel_ids = _zero_trust.declare(
+    declared = _zero_trust.declare(
         provider,
         account_id,
         layout_key(pulumi.get_stack()),
         [item["name"] for item in nodes if not _is_placeholder_import(item)],
         config.get_object("zeroTrust"),
     )
-    if tunnel_ids is not None:
+    if declared is not None:
+        tunnel_ids, public_hosts = declared
         pulumi.export("tunnelIds", tunnel_ids)
+        if public_hosts:
+            pulumi.export("publicHosts", public_hosts)
     edge_tls = _edge_tls.declare(
         provider,
         layout_key(pulumi.get_stack()),
