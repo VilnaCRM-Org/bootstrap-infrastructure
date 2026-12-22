@@ -122,8 +122,10 @@ into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the acco
 It narrows what the account can do and gives no right to anybody. Jobs of other accounts are
 not judged here, but the image policy judges their pods. The chart tests pin the rendered Job
 to `tests/fixtures/platform/admission/load-job.yaml`, which the e2e sends, so a change of the
-load in the library fails there and not in a release. Then change the policy first, let it
-admit both forms while a service uses the older library, and publish the library after that.
+load in the library fails there and not in a release. Change the policy and the library in
+one pull request, because the unit tests compare the policy with the current chart. The policy
+admits both forms while a service uses the older library. A service moves to the new version of
+the library only after the new policy is synced on the cluster.
 A Job that is refused does not abort a canary: it stays without data and waits.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach

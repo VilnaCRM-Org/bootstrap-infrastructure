@@ -208,6 +208,8 @@ The run:
    (`platform_versions.py install-tools --only ...`).
 2. Creates a cluster named `ptree-<pid>-<random>` from the pinned node image
    (k3d without traefik). Parallel runs don't collide.
+   The Docker network of the cluster must lie inside `apiServer.cidrs` of the
+   `values-local.yaml` files, or argo-rollouts and observability never get ready.
 3. Copies the working tree's `platform/`, the S4.2 fixture sources and the
    tenancy fixture sources into a throwaway git repository, in a fixed order:
    copy, then `platform_tenancy.py stage` (steps 1-3: fixture tenants,
