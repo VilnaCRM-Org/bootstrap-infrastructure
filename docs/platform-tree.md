@@ -379,12 +379,12 @@ is a plain local chart, not an umbrella over a vendored one. PT003 then requires
 the `Chart.yaml` name and version to equal the pin and forbids `dependencies` and
 the argocd add-on from using it; PT004 forbids the `vilnacrm.io/upstream-sha256`
 annotation and a `charts/` directory; PT009 and PT012 apply as described above.
-`platform/addons/cloudflared` is the first such add-on (issue 751): every
-committed environment sets `enabled: false` and renders nothing until a reviewed
-change enables it after the tunnel token Secret exists. Its project
+`platform/addons/cloudflared` is the first such add-on (issue 751). It is enabled
+in test and prod, where first boot created the tunnel token Secret; `local` sets
+`enabled: false` and renders nothing. Its project
 `addon-cloudflared` allows only Deployment, PodDisruptionBudget and NetworkPolicy
 in the `cloudflared` namespace, which first boot creates. Its helm-unittest suite
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
-egress and TCP 8000 to the Traefik pods of namespace `edge`. Kubelet probes rely on k3s kube-router accepting node-local
-sources, which the k3d end-to-end test must prove before the add-on is enabled.
+egress and TCP 8000 to the Traefik pods of namespace `edge`. Kubelet probes rely on
+k3s kube-router accepting node-local sources.
