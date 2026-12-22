@@ -95,6 +95,8 @@ the placeholder.
 | `target` | `ghcr` | `ghcr` or `local`. See "Targets". |
 | `expect-build-failure` | `false` | Self-test mode, only with `target: local`. |
 | `chart` | empty | Chart directory relative to the repository root; empty publishes no chart. Same path rules as `context`. |
+| `build-args` | empty | One `NAME=value` per line, passed as `--build-arg`. See "Build arguments and named contexts". |
+| `build-contexts` | empty | One `name=docker-image://<registry>/<image>@sha256:<64 hex>` per line, passed as `--build-context`. |
 | `signing-key` | `auto` | `auto`, `secret` or `ephemeral`. See "Signing". |
 | `expect-signing-key-failure` | `false` | Self-test mode: needs `target: local`, `signing-key: secret` and `expect-build-failure: false`. |
 
@@ -113,6 +115,60 @@ build. There is no service-name input: the image name is
 `<registry>/<lowercased repository name>` (alphanumerics joined by `.`, `_`, `__` or one
 or more `-`, the Docker component grammar; other names fail closed), for example
 `ghcr.io/vilnacrm-org/website` for the repository `VilnaCRM-Org/Website`.
+
+### Build arguments and named contexts
+
+Both inputs are lists with one entry per line; empty lines are ignored. The first
+step validates every line and fails before any checkout or build when one does not
+match, so a caller cannot add `docker buildx` options:
+
+- `build-args`: the name is `[A-Za-z_][A-Za-z0-9_]*` and the value
+  `[A-Za-z0-9._:/@+-]*` (no whitespace). A name without `=` is refused, because
+  buildx would take its value from the runner environment. `BUILDKIT_*` (it can
+  select an unpinned frontend) and `*_PROXY` names are refused in any letter case.
+- `build-contexts`: the name is `[a-z][a-z0-9_-]*` (but not `context` or `dockerfile`) and the source is an image
+  pinned by digest. Local paths, URLs, `oci-layout://` and tags are refused.
+- A name may appear once in each list.
+
+Never pass a secret: the arguments are part of the public provenance. After the
+push the workflow fails unless the provenance of both platforms records every
+argument (`build-arg:<NAME>`) and every context (`context:<name>`) under
+`buildDefinition.externalParameters.request.args`; the attested provenance is the
+same document.
+
+The website's `Dockerfile` has a `predecessor` stage that is empty unless a named
+context of that name replaces it, and its build script (`scripts/ci/build-served-root-image.sh`
+of website PR 577) refuses an inconsistent set of inputs: a predecessor image needs
+`PREDECESSOR_DIGEST`, and a predecessor whose own entry is still open (it has not
+stopped serving) needs `PREDECESSOR_END_OF_SERVICE`. So there are two forms.
+
+The first release has no predecessor: pass only the commit, and no context.
+
+```yaml
+    with:
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+```
+
+Every later release passes the previous release image as the context and its digest
+(the same digest, not a tag) as an argument. While the previous release is still
+serving, also pass the time at which it stopped or will stop serving
+(`PREDECESSOR_END_OF_SERVICE`, an ISO-8601 time such as `2026-12-22T14:05:00Z`); leave
+that line out once the predecessor's entry is closed:
+
+```yaml
+    with:
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+        PREDECESSOR_DIGEST=sha256:<64 hex>
+        PREDECESSOR_END_OF_SERVICE=2026-12-22T14:05:00Z
+      build-contexts: |
+        predecessor=docker-image://ghcr.io/vilnacrm-org/website@sha256:<the same 64 hex>
+```
+
+The workflow does not compare the two digests; the caller passes the same value
+twice. The names `context` and `dockerfile` are reserved by buildx and refused as
+context names.
 
 ## Outputs
 
@@ -537,8 +593,8 @@ newer commit of this repository.
 - arm64 runs through BuildKit's built-in emulator on an amd64 runner, which is slow
   for large services. A native runner build with the same no-partial-push rule is
   S24.2.
-- Provenance `mode=max` records build arguments. The workflow passes none, and
-  callers must not add secrets as build arguments.
+- Provenance `mode=max` records build arguments, so callers must not pass secrets in
+  `build-args`.
 
 ## Security notes
 

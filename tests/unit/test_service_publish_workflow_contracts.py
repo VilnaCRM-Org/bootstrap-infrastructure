@@ -36,6 +36,11 @@ BASE_IMAGE = (
     "5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 )
 
+PREDECESSOR = (
+    "docker-image://docker.io/library/busybox@sha256:"
+    "5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+)
+
 
 def load(path: Path) -> dict[Any, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -65,9 +70,13 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
         "target",
         "expect-build-failure",
         "chart",
+        "build-args",
+        "build-contexts",
         "signing-key",
         "expect-signing-key-failure",
     }
+    for name in ("build-args", "build-contexts"):
+        assert inputs[name]["default"] == "" and inputs[name]["type"] == "string"
     assert inputs["chart"]["default"] == "" and inputs["chart"]["type"] == "string"
     assert inputs["signing-key"]["default"] == "auto"
     assert inputs["expect-signing-key-failure"]["default"] is False
@@ -149,6 +158,8 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
         "INPUT_CONTEXT": "${{ inputs.context }}",
         "INPUT_DOCKERFILE": "${{ inputs.dockerfile }}",
         "INPUT_CHART": "${{ inputs.chart }}",
+        "INPUT_BUILD_ARGS": "${{ inputs.build-args }}",
+        "INPUT_BUILD_CONTEXTS": "${{ inputs.build-contexts }}",
         "INPUT_SIGNING_KEY": "${{ inputs.signing-key }}",
         "INPUT_EXPECT_KEY_FAILURE": "${{ inputs.expect-signing-key-failure }}",
         "EVENT_NAME": "${{ github.event_name }}",
@@ -415,6 +426,8 @@ def test_selftest_wiring() -> None:
             "${{ github.event.repository.name == 'bootstrap-infrastructure' "
             "&& 'tests/fixtures/service-publish/chart' || '' }}"
         ),
+        "build-args": "COMMIT_SHA=${{ github.sha }}\n",
+        "build-contexts": f"predecessor={PREDECESSOR}\n",
     }
     assert jobs["arm64-fails"]["with"] == {
         "context": "tests/fixtures/service-publish/arm64-fails",
@@ -457,7 +470,9 @@ def test_fixture_chart_is_named_like_the_repository_and_has_no_templates() -> No
 
 def test_fixtures_pin_the_base_image_and_only_arm64_can_fail() -> None:
     ok = (FIXTURES / "ok/Dockerfile").read_text(encoding="utf-8").splitlines()
-    assert ok[0] == BASE_IMAGE and "RUN uname -m > /arch" in ok
+    assert ok[0] == "FROM scratch AS predecessor"
+    assert ok[2] == BASE_IMAGE and "RUN uname -m > /arch" in ok
+    assert "COPY --from=predecessor /etc/passwd /predecessor-passwd" in ok
     failing = (FIXTURES / "arm64-fails/Dockerfile").read_text(encoding="utf-8")
     assert failing.splitlines()[0] == BASE_IMAGE
     run = 'RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi'
@@ -477,6 +492,8 @@ def run_resolve(tmp_path: Path, **overrides: str) -> tuple[int, dict[str, str]]:
         "INPUT_CONTEXT": ".",
         "INPUT_DOCKERFILE": "Dockerfile",
         "INPUT_CHART": "",
+        "INPUT_BUILD_ARGS": "",
+        "INPUT_BUILD_CONTEXTS": "",
         "INPUT_SIGNING_KEY": "auto",
         "INPUT_EXPECT_KEY_FAILURE": "false",
         "EVENT_NAME": "push",
@@ -612,6 +629,105 @@ def test_valid_contexts_are_accepted(tmp_path: Path, context: str) -> None:
 def test_expect_failure_is_accepted_with_the_local_target(tmp_path: Path) -> None:
     code, out = run_resolve(tmp_path, INPUT_TARGET="local", INPUT_EXPECT_FAILURE="true")
     assert code == 0 and out["expect_failure"] == "true" and out["target"] == "local"
+
+
+SHA = "a" * 40
+IMAGE_PIN = "ghcr.io/vilnacrm-org/website@sha256:" + "b" * 64
+
+
+def test_build_args_and_contexts_are_normalized_to_single_words(tmp_path: Path) -> None:
+    code, out = run_resolve(
+        tmp_path,
+        INPUT_BUILD_ARGS=f"\nCOMMIT_SHA={SHA}\nEMPTY=\nAT=2026-12-20T10:00:00Z\n",
+        INPUT_BUILD_CONTEXTS=(
+            f"predecessor=docker-image://{IMAGE_PIN}\n"
+            f"other=docker-image://localhost:5000/a/b@sha256:{'c' * 64}\n"
+        ),
+    )
+    assert code == 0
+    assert out["build_args"] == f"COMMIT_SHA={SHA} EMPTY= AT=2026-12-20T10:00:00Z"
+    assert out["build_contexts"] == (
+        f"predecessor=docker-image://{IMAGE_PIN} "
+        f"other=docker-image://localhost:5000/a/b@sha256:{'c' * 64}"
+    )
+
+
+def test_build_args_and_contexts_default_to_nothing(tmp_path: Path) -> None:
+    code, out = run_resolve(tmp_path)
+    assert code == 0 and out["build_args"] == "" and out["build_contexts"] == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "GITHUB_TOKEN",
+        "--push",
+        "--output=type=local",
+        "A=b c",
+        "A=b\tc",
+        "A=b\r",
+        "A=$(id)",
+        "A=`id`",
+        'A="b"',
+        "A=b;c",
+        "A=b,c",
+        "=b",
+        "1A=b",
+        "A-B=c",
+        " A=b",
+        "A=1\nA=2",
+        "A=1\n--load",
+        "BUILDKIT_SYNTAX=evil/frontend",
+        "buildkit_syntax=evil/frontend",
+        "BUILDKIT_INLINE_CACHE=1",
+        "HTTP_PROXY=http://evil",
+        "https_proxy=http://evil",
+        "ALL_PROXY=http://evil",
+    ],
+)
+def test_invalid_build_args_fail_before_any_output(tmp_path: Path, value: str) -> None:
+    code, out = run_resolve(tmp_path, INPUT_BUILD_ARGS=value)
+    assert code == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "predecessor",
+        "predecessor=.",
+        "predecessor=/etc",
+        "predecessor=https://example.com/x.git",
+        "predecessor=oci-layout:///tmp/x@sha256:" + "b" * 64,
+        "predecessor=docker-image://ghcr.io/vilnacrm-org/website:latest",
+        "predecessor=docker-image://ghcr.io/vilnacrm-org/website:1@sha256:" + "b" * 64,
+        "predecessor=docker-image://ghcr.io/x@sha256:" + "b" * 63,
+        "predecessor=docker-image://website@sha256:" + "b" * 64,
+        f"--build-arg=docker-image://{IMAGE_PIN}",
+        f"Pred=docker-image://{IMAGE_PIN}",
+        f"a/b=docker-image://{IMAGE_PIN}",
+        f"context=docker-image://{IMAGE_PIN}",
+        f"dockerfile=docker-image://{IMAGE_PIN}",
+        f"p=docker-image://{IMAGE_PIN} --push",
+        f"p=docker-image://{IMAGE_PIN}\np=docker-image://{IMAGE_PIN}",
+    ],
+)
+def test_invalid_build_contexts_fail_before_any_output(
+    tmp_path: Path, value: str
+) -> None:
+    code, out = run_resolve(tmp_path, INPUT_BUILD_CONTEXTS=value)
+    assert code == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["contexts", "context-a", "my_dockerfile", "dockerfile2"]
+)
+def test_names_that_only_contain_a_reserved_word_are_accepted(
+    tmp_path: Path, name: str
+) -> None:
+    code, out = run_resolve(
+        tmp_path, INPUT_BUILD_CONTEXTS=f"{name}=docker-image://{IMAGE_PIN}"
+    )
+    assert code == 0 and out["build_contexts"] == f"{name}=docker-image://{IMAGE_PIN}"
 
 
 def run_confine(
@@ -783,6 +899,114 @@ def run_step(
     )
     pairs = [line.split("=", 1) for line in output.read_text().splitlines()]
     return result, {key: value for key, value in pairs}
+
+
+# Build arguments and named contexts
+
+
+def run_build(tmp_path: Path, build_args: str, contexts: str) -> list[str]:
+    calls = tmp_path / "docker-args"
+    write_stub(tmp_path / "bin", "docker", f"printf '%s\\n' \"$@\" > '{calls}'\n")
+    result, out = run_step(
+        tmp_path,
+        "Build and push by digest",
+        {
+            "IMAGE": "localhost:5000/vilnacrm-org/website",
+            "CONTEXT": ".",
+            "DOCKERFILE": "Dockerfile",
+            "EXPECT_FAILURE": "false",
+            "BUILD_ARGS": build_args,
+            "BUILD_CONTEXTS": contexts,
+            "SYFT_SCANNER_IMAGE": "scanner",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "VilnaCRM-Org/website",
+            "GITHUB_SHA": SHA,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert out["status"] == "0"
+    return calls.read_text(encoding="utf-8").splitlines()
+
+
+def test_build_step_passes_each_entry_as_one_argument(tmp_path: Path) -> None:
+    context = f"predecessor=docker-image://{IMAGE_PIN}"
+    calls = run_build(tmp_path, f"COMMIT_SHA={SHA} EMPTY=", context)
+    names = [calls[i + 1] for i, item in enumerate(calls) if item == "--build-arg"]
+    assert names == [f"COMMIT_SHA={SHA}", "EMPTY="]
+    assert calls[calls.index("--build-context") + 1] == context
+    assert calls[-1] == "."
+
+
+def test_build_step_adds_nothing_without_entries(tmp_path: Path) -> None:
+    calls = run_build(tmp_path, "", "")
+    assert "--build-arg" not in calls and "--build-context" not in calls
+    assert "" not in calls
+
+
+def run_platform_check(
+    tmp_path: Path, args: dict[str, str], *, arm_args: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    def slsa(values: dict[str, str]) -> dict[str, Any]:
+        request = {"externalParameters": {"request": {"args": values}}}
+        return {"SLSA": {"buildDefinition": request}}
+
+    platforms = [
+        {"platform": {"os": "linux", "architecture": arch}}
+        for arch in ("amd64", "arm64")
+    ]
+    documents = {
+        "index": {"manifest": {"manifests": platforms}},
+        "sbom": {f"linux/{arch}": {"SPDX": {}} for arch in ("amd64", "arm64")},
+        "provenance": {
+            "linux/amd64": slsa(args),
+            "linux/arm64": slsa(args if arm_args is None else arm_args),
+        },
+    }
+    for name, document in documents.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
+    write_stub(
+        tmp_path / "bin",
+        "docker",
+        f"""case "${{@: -1}}" in
+  *SBOM*) cat '{tmp_path}/sbom.json' ;;
+  *Provenance*) cat '{tmp_path}/provenance.json' ;;
+  *) cat '{tmp_path}/index.json' ;;
+esac
+""",
+    )
+    result, _ = run_step(
+        tmp_path,
+        "Verify platforms, SBOM and provenance",
+        {
+            "IMAGE": "localhost:5000/vilnacrm-org/website",
+            "DIGEST": "sha256:" + "d" * 64,
+            "BUILD_ARGS": f"COMMIT_SHA={SHA} QUERY=a:b",
+            "BUILD_CONTEXTS": f"predecessor=docker-image://{IMAGE_PIN}",
+        },
+    )
+    return result
+
+
+RECORDED = {
+    "build-arg:COMMIT_SHA": SHA,
+    "build-arg:QUERY": "a:b",
+    "context:predecessor": f"docker-image://{IMAGE_PIN}",
+}
+
+
+def test_provenance_that_records_every_entry_is_accepted(tmp_path: Path) -> None:
+    result = run_platform_check(tmp_path, RECORDED)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("key", sorted(RECORDED))
+def test_provenance_without_an_entry_fails(tmp_path: Path, key: str) -> None:
+    wrong = {**RECORDED, key: "other"}
+    missing = {name: value for name, value in RECORDED.items() if name != key}
+    for args, arm_args in ((wrong, None), (missing, None), (RECORDED, missing)):
+        result = run_platform_check(tmp_path, args, arm_args=arm_args)
+        assert result.returncode == 1
+        assert f"the provenance does not record {key}" in result.stdout
 
 
 # Interface, guards and secret handling
