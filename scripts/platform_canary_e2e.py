@@ -78,11 +78,14 @@ RATES = (
     "service:http_error_ratio:rate5m",
     "service:http_server_request_duration_seconds:p95_5m",
 )
-CANARY_ERRORS = (
-    f'service:http_error_ratio:rate5m{{service="{NAME}",revision="canary",'
-    'source="synthetic"} > 0'
-)
 TRAEFIK_UP = 'up{job="traefik-metrics"}'
+# Six minutes measured without a gap, and no error of the load in them. Without the
+# count of the samples, a store without data yet would look like one without errors.
+NO_ERRORS = (
+    "(sum(increase(traefik_service_requests_total{exported_service=~"
+    f'"httproute-{NAMESPACE}-{NAME}-synthetic-.*",code=~"5.."}}[6m])) == 0)'
+    f" and on() (count_over_time({TRAEFIK_UP}[6m]) >= 11)"
+)
 STATIC_CONFIG = {
     "global": {"checkNewVersion": False, "sendAnonymousUsage": False},
     "entryPoints": {"web": {"address": ":8080"}},
@@ -720,7 +723,7 @@ def _measured_rollback(run: Run) -> None:
     # one still has its errors in the window and is aborted for them.
     checksum = _release(run, V6)
     _wait(run, "v5-bad was left as well", lambda ro: _stable(ro, checksum))
-    _wait_query(run, CANARY_ERRORS, False, "the errors of v5-bad left the window")
+    _wait_query(run, NO_ERRORS, True, "the errors of v5-bad left the window")
     start = run.kube.monotonic()
     checksum = _halfway(run, V2)
     _promoted(run, checksum, start, "rollback with fastRollbackMinutes 0")

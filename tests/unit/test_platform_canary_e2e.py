@@ -249,7 +249,7 @@ class Cluster:
         if "/series?" in url:
             return json.dumps({"data": self.series})
         found = self.alert if "ALERTS" in url else self.measured
-        found = self.stale if "error_ratio" in url else found
+        found = not self.stale if "increase" in url else found
         return json.dumps({"data": {"result": [{}] if found else []}})
 
     def run(self) -> int:
