@@ -349,9 +349,20 @@ to resume.
    `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR). The disabled
    chart renders no objects, and Argo CD's automated prune refuses to empty an
    Application's whole live set (`allowEmpty` is not set), so the pods stay.
-   Run a manual sync with prune for the `cloudflared` Application in the
-   Argo CD UI, or `argocd app sync cloudflared --prune`. Confirm that
-   `kubectl -n cloudflared get pods` shows none and that the `<stack>-ingress`
+   Argo CD runs in core mode, with no UI or API server, so start the manual
+   sync with prune through the Application itself. `<context>` is the kubectl
+   context of the cluster being withdrawn; name it in every command:
+
+   ```bash
+   kubectl --context <context> -n argocd patch application cloudflared --type merge \
+     -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   kubectl --context <context> -n argocd get application cloudflared \
+     -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+   ```
+
+   Wait for `Succeeded` at the merge commit of the disable PR or a later one.
+   Confirm that `kubectl --context <context> -n cloudflared get pods` shows
+   none and that the `<stack>-ingress`
    connector shows no connections in Cloudflare. Then delete the Secret
    `cloudflared/tunnel-token`. Then the host connectors: each node runs the
    systemd unit `vilna-host-tunnel.service`, installed by first boot
