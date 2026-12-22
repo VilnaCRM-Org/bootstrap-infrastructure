@@ -186,8 +186,9 @@ wipe, masks them, and puts them only into the per-node bootstrap object (deleted
 first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
 
-Namespace: the add-on's Argo CD Application exists as soon as this merges, but
-every template is gated by `enabled`, so it renders and applies nothing. The
+Namespace: the add-on's Argo CD Application exists in every environment, and
+every template is gated by `enabled`. Test is enabled and renders the
+Deployment and NetworkPolicy; prod and local stay disabled and render nothing. The
 `cloudflared` namespace is created by first boot on the init node together
 with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
 shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
@@ -344,8 +345,13 @@ to resume.
    encrypted export of the stack exists.
 2. **Connectors.** First the ingress connector, while the admin path still
    works: set `enabled: false` in
-   `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR), wait for
-   Argo CD to remove the pods, then delete the Secret
+   `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR). The disabled
+   chart renders no objects, and Argo CD's automated prune refuses to empty an
+   Application's whole live set (`allowEmpty` is not set), so the pods stay.
+   Run a manual sync with prune for the `cloudflared` Application in the
+   Argo CD UI, or `argocd app sync cloudflared --prune`. Confirm that
+   `kubectl -n cloudflared get pods` shows none and that the `<stack>-ingress`
+   connector shows no connections in Cloudflare. Then delete the Secret
    `cloudflared/tunnel-token`. Then the host connectors: each node runs the
    systemd unit `vilna-host-tunnel.service`, installed by first boot
    (`scripts/k3s_first_boot.py`, step `host_tunnel`), with the binary
