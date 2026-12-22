@@ -24,4 +24,4 @@ patches:
         path: /spec/generators/0/matrix/generators/0/git/values
         value:
           env: test
-          revision: main
+          revision: refs/heads/main

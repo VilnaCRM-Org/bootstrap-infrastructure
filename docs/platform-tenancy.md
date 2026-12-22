@@ -265,7 +265,7 @@ cluster creates only its own: the test cluster `<service>-test`, the prod cluste
 2. `deploy.<env>` is `true` in its catalog file;
 3. its repository holds a release record (`deploy/chart/release.yaml`, written by
    `release-pr.yml` of issue 438) with a chart digest, on `main` for test and on
-   `deploy/prod` for prod;
+   `deploy/prod` for prod, both by their full name `refs/heads/…`, so a tag cannot take their place;
 4. its AppProject exists: `<service>-test` in test, `<service>` in prod.
 
 | Taken from | What |

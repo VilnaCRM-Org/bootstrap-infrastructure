@@ -33,7 +33,9 @@ from pathlib import Path
 from typing import Any
 
 CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
-REVISION = "main"
+# Full names: a tag may share a short name, and Argo CD then takes either of them.
+REVISION = "refs/heads/main"
+PROD_REVISION = "refs/heads/deploy/prod"
 ENVIRONMENTS = ("local", "test", "prod")
 ARGOCD_NAMESPACE = "argocd"
 FIELD_MANAGER = "argocd-bootstrap"
@@ -694,7 +696,7 @@ def services_overlay_ops(env: str) -> list[dict[str, Any]]:
     ``deploy.local``, so it never deploys a service.
     """
     base = "/spec/generators/0/matrix/generators/0"
-    revision = "deploy/prod" if env == "prod" else REVISION
+    revision = PROD_REVISION if env == "prod" else REVISION
     return [
         {
             "op": "replace",
