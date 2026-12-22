@@ -4,7 +4,7 @@ tenant:
   ingress:
     from: api-gateway
     ports:
-    - 8080
+      - 8080
   scrapePorts: []
   egress: []
   kafka: false
