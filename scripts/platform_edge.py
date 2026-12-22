@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+"""Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
+
+``check`` renders the add-on with ``enabled: true`` for test and prod, although
+the committed values keep it off, and reports rules ED001 to ED007. ``e2e`` is a
+phase of ``platform_tree.py e2e``: it installs the test render on the disposable
+k3d or kind cluster, sends requests through the Gateway and tries the pods that
+the hostPort policy must refuse or admit. The cluster is deleted afterwards, so
+the phase cleans nothing up.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import platform_tenancy as tpt
+import platform_tree as pt
+import yaml
+
+ADDON = "edge"
+CHART = f"{pt.ADDONS_DIR}/{ADDON}"
+PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
+TRAEFIK = "traefik"
+WEB_PORT = 8000
+CHECKED_ENVIRONMENTS = ("test", "prod")
+HOSTNAME_KEY = "kubernetes.io/hostname"
+SYNC_WAVE_KEY = "argocd.argoproj.io/sync-wave"
+CONNECTOR = {"app.kubernetes.io/name": "cloudflared"}
+CONNECTOR_NAMESPACE = "cloudflared"
+CRD_KIND = "CustomResourceDefinition"
+CLUSTER_KINDS = pt.ADDON_CLUSTER_KINDS[ADDON]
+
+Docs = Sequence[dict[str, Any]]
+
+
+def _dig(node: Any, *keys: str) -> Any:
+    return pt._dig(node, *keys)
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _group_kind(doc: Mapping[str, Any]) -> tuple[str, str]:
+    version = str(doc.get("apiVersion"))
+    return (version.rpartition("/")[0], str(doc.get("kind")))
+
+
+def render(helm: str, root: Path, env: str, values: Any, runner: pt.Runner) -> Docs:
+    """Render the add-on as its Application does, with ``values`` on top."""
+    chart = root / CHART
+    with tempfile.TemporaryDirectory(prefix="platform-edge-") as home:
+        extra = Path(home) / "values.json"
+        extra.write_text(json.dumps(values), encoding="utf-8")
+        argv = [helm, "template", ADDON, str(chart), "--namespace", ADDON]
+        for item in (chart / "values.yaml", chart / f"values-{env}.yaml", extra):
+            argv += ["--values", str(item)]
+        stdio = pt.Stdio(env=pt._helm_env(Path(home)))
+        result = pt._call(runner, argv, timeout=pt.HELM_TIMEOUT_SECONDS, stdio=stdio)
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    docs = yaml.load_all(result.stdout, Loader=loader)
+    return [doc for doc in docs if isinstance(doc, dict)]
+
+
+# --------------------------------------------------------------------- check
+
+
+def _find(docs: Docs, kind: str, name: str = TRAEFIK) -> dict[str, Any]:
+    """The object ``kind``/``name`` of the render, or an empty mapping."""
+    for doc in docs:
+        if doc.get("kind") == kind and _dig(doc, "metadata", "name") == name:
+            return doc
+    return {}
+
+
+def _selects(selector: Any, labels: Any) -> bool:
+    """Whether a non-empty ``matchLabels`` mapping selects a pod with ``labels``."""
+    if not (isinstance(selector, dict) and selector and isinstance(labels, dict)):
+        return False
+    return all(labels.get(key) == value for key, value in selector.items())
+
+
+def _pod_labels(docs: Docs) -> Any:
+    deployment = _find(docs, "Deployment")
+    return _dig(deployment, "spec", "template", "metadata", "labels")
+
+
+def _pod_spec(docs: Docs) -> Any:
+    return _dig(_find(docs, "Deployment"), "spec", "template", "spec")
+
+
+def _service_problems(docs: Docs) -> Iterator[str]:
+    """ED002: a ClusterIP Service on port 80 that selects the Traefik pods."""
+    service = _dig(_find(docs, "Service"), "spec")
+    ports = [
+        (port.get("port"), port.get("targetPort"))
+        for port in _list(_dig(service, "ports"))
+    ]
+    if _dig(service, "type") != "ClusterIP" or ports != [(80, "web")]:
+        yield "Service traefik must be ClusterIP with only port 80 to port web"
+    if not _selects(_dig(service, "selector"), _pod_labels(docs)):
+        yield "the selector of Service traefik does not match the Traefik pods"
+
+
+def _pod_problems(docs: Docs) -> Iterator[str]:
+    """ED002: the pods listen on the web port and use no port of the node."""
+    spec = _pod_spec(docs)
+    ports = [
+        port
+        for item in _list(_dig(spec, "containers"))
+        for port in _list(item.get("ports"))
+    ]
+    if _dig(spec, "hostNetwork") or any(port.get("hostPort") for port in ports):
+        yield "the Traefik pods must not use the node network or a hostPort"
+    if (WEB_PORT, "web") not in [
+        (p.get("containerPort"), p.get("name")) for p in ports
+    ]:
+        yield f"the web entry point must listen on {WEB_PORT}, as cloudflared expects"
+
+
+def _budget_ok(budget: Any, replicas: int) -> bool:
+    """Whether the budget keeps one pod and still lets one be evicted."""
+    minimum, maximum = _dig(budget, "minAvailable"), _dig(budget, "maxUnavailable")
+    if minimum is not None:
+        return isinstance(minimum, int) and 1 <= minimum < replicas
+    return isinstance(maximum, int) and 1 <= maximum < replicas
+
+
+def _spread_ok(docs: Docs) -> bool:
+    rules = _dig(
+        _pod_spec(docs),
+        "affinity",
+        "podAntiAffinity",
+        "requiredDuringSchedulingIgnoredDuringExecution",
+    )
+    return any(
+        rule.get("topologyKey") == HOSTNAME_KEY
+        and _selects(_dig(rule, "labelSelector", "matchLabels"), _pod_labels(docs))
+        for rule in _list(rules)
+    )
+
+
+def _availability_problems(docs: Docs) -> Iterator[str]:
+    """ED003: prod runs two pods on different nodes behind a disruption budget."""
+    replicas = _dig(_find(docs, "Deployment"), "spec", "replicas")
+    count = replicas if isinstance(replicas, int) else 0
+    if count < 2:
+        yield f"prod needs at least 2 replicas, got {replicas}"
+    if not _spread_ok(docs):
+        yield "prod needs a required hostname anti-affinity that selects its own pods"
+    budget = _dig(_find(docs, "PodDisruptionBudget"), "spec")
+    if not _selects(_dig(budget, "selector", "matchLabels"), _pod_labels(docs)):
+        yield "prod needs a PodDisruptionBudget that selects the Traefik pods"
+    elif not _budget_ok(budget, count):
+        yield "the PodDisruptionBudget must keep one pod and allow one eviction"
+
+
+def _network_problems(docs: Docs) -> Iterator[str]:
+    """ED004: only the connector pods reach Traefik, and egress is limited."""
+    spec = _dig(_find(docs, "NetworkPolicy"), "spec")
+    if not _selects(_dig(spec, "podSelector", "matchLabels"), _pod_labels(docs)):
+        yield "the NetworkPolicy does not select the Traefik pods"
+    if sorted(_list(_dig(spec, "policyTypes"))) != ["Egress", "Ingress"]:
+        yield "the NetworkPolicy must cover Ingress and Egress"
+    name = {"kubernetes.io/metadata.name": CONNECTOR_NAMESPACE}
+    peer = {
+        "namespaceSelector": {"matchLabels": name},
+        "podSelector": {"matchLabels": CONNECTOR},
+    }
+    ports = [{"protocol": "TCP", "port": WEB_PORT}]
+    if _dig(spec, "ingress") != [{"from": [peer], "ports": ports}]:
+        yield f"ingress must be only TCP {WEB_PORT} from the cloudflared pods"
+
+
+def _access_problems(docs: Docs) -> Iterator[str]:
+    """ED005: no role that is bound for the whole cluster reads Secrets."""
+    bound = {
+        _dig(doc, "roleRef", "name")
+        for doc in docs
+        if doc.get("kind") == "ClusterRoleBinding"
+    }
+    for doc in docs:
+        if (
+            doc.get("kind") != "ClusterRole"
+            or _dig(doc, "metadata", "name") not in bound
+        ):
+            continue
+        for rule in _list(doc.get("rules")):
+            if {"secrets", "*"} & set(_list(rule.get("resources"))):
+                yield f"{_dig(doc, 'metadata', 'name')} reads Secrets cluster-wide"
+
+
+def _bundle_problems(docs: Docs) -> Iterator[str]:
+    """ED006: the Gateway API CRDs come first and are never pruned or deleted."""
+    crds = [doc for doc in docs if doc.get("kind") == CRD_KIND]
+    if not crds:
+        yield "the render has no Gateway API CRDs"
+    for doc in crds:
+        notes = _dig(doc, "metadata", "annotations") or {}
+        options = notes.get(pt.SYNC_OPTIONS_KEY)
+        wave = str(notes.get(SYNC_WAVE_KEY))
+        if options != "Prune=false,Delete=false" or not wave.startswith("-"):
+            yield f"{_dig(doc, 'metadata', 'name')} is unprotected or not applied first"
+
+
+def _project_problems(docs: Docs, project: Any) -> Iterator[str]:
+    """ED007: the AppProject allows exactly the kinds of the render."""
+    kinds = {_group_kind(doc) for doc in docs}
+    spec = _dig(project, "spec")
+    for key, want in (
+        ("clusterResourceWhitelist", kinds & CLUSTER_KINDS),
+        ("namespaceResourceWhitelist", kinds - CLUSTER_KINDS),
+    ):
+        got = pt._kinds(_dig(spec, key))
+        if got != want:
+            extra, missing = sorted(got - want), sorted(want - got)
+            yield f"{key}: not in the render {extra}, missing {missing}"
+
+
+def _image_problems(docs: Docs, pin: Any) -> Iterator[str]:
+    """ED001: the Traefik image is the pinned one."""
+    pinned = {
+        f"{item.get('name')}:{item.get('tag')}@{item.get('digest')}"
+        for item in _list(_dig(pin, "images"))
+    }
+    images = {item.get("image") for item in _list(_dig(_pod_spec(docs), "containers"))}
+    if not images or images - pinned:
+        yield f"images {sorted(map(str, images))} must be the pinned ones"
+
+
+def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
+    """All findings of one environment's enabled render."""
+    rules = [
+        ("ED001", _image_problems(docs, pin)),
+        ("ED002", _service_problems(docs)),
+        ("ED002", _pod_problems(docs)),
+        ("ED004", _network_problems(docs)),
+        ("ED005", _access_problems(docs)),
+        ("ED006", _bundle_problems(docs)),
+    ]
+    if env == "prod":
+        # Prod holds every kind; test has no PodDisruptionBudget.
+        rules += [
+            ("ED003", _availability_problems(docs)),
+            ("ED007", _project_problems(docs, project)),
+        ]
+    return [
+        pt.Finding(rule, CHART, f"render[{env}]", message)
+        for rule, messages in sorted(rules, key=lambda item: item[0])
+        for message in messages
+    ]
+
+
+def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
+    """Render test and prod with ``enabled: true`` and check the result."""
+    pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
+    project = pt._load_yaml_file(root / PROJECT)
+    found = []
+    for env in CHECKED_ENVIRONMENTS:
+        docs = render(helm, root, env, {"enabled": True}, runner)
+        found += findings(env, docs, pin, project)
+    return found
+
+
+# ----------------------------------------------------------------------- e2e
+
+CLIENT_ADDRESS = "203.0.113.7"
+FORGED_ADDRESS = "198.51.100.66"
+FORGED_HEADERS = (
+    "X-Forwarded-For",
+    "X-Real-IP",
+    "X_Real_IP",
+    "X_Forwarded_For",
+    "Forwarded",
+)
+ROUTE_NAMESPACE = "website-test"
+ECHO = "edge-echo"
+EDGE_HOST = f"{TRAEFIK}.{ADDON}.svc.cluster.local"
+DENIED = "hostPort is allowed only for TCP 80 and 443"
+DAEMON_SET_CONTROLLER = "system:serviceaccount:kube-system:daemon-set-controller"
+# One request per connection: read the headers, then answer with them.
+ECHO_HANDLER = (
+    'h=""; while IFS= read -r l; do [ "${#l}" -le 1 ] && break; h="$h$l|"; done; '
+    "printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n'; echo \"$h\""
+)
+ECHO_SCRIPT = 'exec nc -lk -p 8080 -e /bin/sh -c "$HANDLER"'
+POLL_SECONDS = 2.0
+
+
+@dataclass(frozen=True)
+class Session:
+    """One e2e phase on an existing disposable cluster."""
+
+    kube: pt.Kube
+    helm: str
+    repo: Path
+    cluster: str
+    image: str
+
+    def deadline(self) -> float:
+        """The end of one wait."""
+        return self.kube.monotonic() + self.kube.timeout
+
+
+def _note(line: str) -> None:
+    print(f"edge: {line}", flush=True)
+
+
+def _apply(session: Session, objects: Sequence[Mapping[str, Any]]) -> None:
+    session.kube.run(*pt.APPLY, "-f", "-", input_text=tpt._items(*objects))
+
+
+def _ensure_namespaces(session: Session, names: Sequence[str]) -> None:
+    for name in names:
+        found = session.kube.run(
+            "get", "namespace", name, "--ignore-not-found", "-o", "name"
+        )
+        if not found.strip():
+            session.kube.run("create", "namespace", name)
+
+
+def _api_server(session: Session) -> dict[str, Any]:
+    """The API server address behind the Service, which differs per cluster."""
+    data = session.kube.json("--namespace", "default", "get", "endpoints", "kubernetes")
+    subset = _list(data.get("subsets"))[0]
+    cidrs = [f"{item['ip']}/32" for item in subset["addresses"]]
+    return {"cidrs": cidrs, "port": subset["ports"][0]["port"]}
+
+
+def _install(session: Session) -> Docs:
+    """Install the test render: the CRDs first, then the rest."""
+    values = {"enabled": True, "networkPolicy": {"apiServer": _api_server(session)}}
+    docs = render(session.helm, session.repo, "test", values, session.kube.runner)
+    crds = [doc for doc in docs if doc.get("kind") == CRD_KIND]
+    _apply(session, crds)
+    names = [f"crd/{_dig(doc, 'metadata', 'name')}" for doc in crds]
+    end = session.deadline()
+    session.kube.retry("wait", "--for=condition=Established", *names, deadline=end)
+    _apply(session, [doc for doc in docs if doc.get("kind") != CRD_KIND])
+    space = ("--namespace", ADDON)
+    end = session.deadline()
+    session.kube.retry(*space, "rollout", "status", "deployment/traefik", deadline=end)
+    ready = ("wait", "--for=condition=Programmed", "gateway/edge")
+    session.kube.retry(*space, *ready, deadline=end)
+    _note("Traefik is ready and Gateway edge/edge is Programmed")
+    return docs
+
+
+def _pod(
+    session: Session, namespace: str, name: str, labels: Mapping[str, str], script: str
+) -> dict[str, Any]:
+    priority = tpt.TEST_PRIORITY if namespace == ROUTE_NAMESPACE else None
+    spec = tpt._pod_spec(session.image, script, "Never", priority)
+    meta = {"name": name, "namespace": namespace, "labels": dict(labels)}
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def _route(host: str) -> list[dict[str, Any]]:
+    """The backend Service and the HTTPRoute, attached without a listener name."""
+    meta = {"name": ECHO, "namespace": ROUTE_NAMESPACE}
+    ports = [{"port": 80, "targetPort": 8080}]
+    parent = {"name": ADDON, "namespace": ADDON}
+    rules = [{"backendRefs": [{"name": ECHO, "port": 80}]}]
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "Service",
+            "metadata": meta,
+            "spec": {"selector": {"app": ECHO}, "ports": ports},
+        },
+        {
+            "apiVersion": "gateway.networking.k8s.io/v1",
+            "kind": "HTTPRoute",
+            "metadata": meta,
+            "spec": {"parentRefs": [parent], "hostnames": [host], "rules": rules},
+        },
+    ]
+
+
+def _start(session: Session, host: str) -> None:
+    echo = _pod(session, ROUTE_NAMESPACE, ECHO, {"app": ECHO}, ECHO_SCRIPT)
+    echo["spec"]["containers"][0]["env"] = [{"name": "HANDLER", "value": ECHO_HANDLER}]
+    idle = "exec sleep 3600"
+    pods = [
+        echo,
+        _pod(session, CONNECTOR_NAMESPACE, "connector", CONNECTOR, idle),
+        _pod(session, CONNECTOR_NAMESPACE, "intruder", {"app": "intruder"}, idle),
+    ]
+    _apply(session, [*pods, *_route(host)])
+    end = session.deadline()
+    for pod in pods:
+        meta = pod["metadata"]
+        target = ("--namespace", meta["namespace"], f"pod/{meta['name']}")
+        session.kube.retry("wait", "--for=condition=Ready", *target, deadline=end)
+
+
+def _exec(session: Session, pod: str, script: str) -> str:
+    space = ("--namespace", CONNECTOR_NAMESPACE)
+    return session.kube.run(*space, "exec", pod, "--", "sh", "-c", script)
+
+
+def _request(session: Session, host: str) -> str:
+    """Send one request with forged address headers from the connector pod."""
+    lines = ["GET / HTTP/1.1", f"Host: {host}", f"CF-Connecting-IP: {CLIENT_ADDRESS}"]
+    lines += [f"{name}: {FORGED_ADDRESS}" for name in FORGED_HEADERS[:-1]]
+    lines += [f"Forwarded: for={FORGED_ADDRESS}", "Connection: close", "", ""]
+    text = "\\r\\n".join(lines)
+    # The sleep keeps the client side open: Traefik drops a half-closed request.
+    script = f"(printf '{text}'; sleep 2) | nc -w 5 {EDGE_HOST} 80 || true"
+    return _exec(session, "connector", script)
+
+
+def _check_requests(session: Session, host: str) -> None:
+    """The route answers, forged addresses are gone, an unknown host gets 404."""
+    end = session.deadline()
+    answer = _request(session, host)
+    while " 200 " not in answer.partition("\n")[0]:
+        if session.kube.monotonic() >= end:
+            raise pt.E2EError(f"no 200 for {host} through the Gateway: {answer!r}")
+        session.kube.sleep(POLL_SECONDS)
+        answer = _request(session, host)
+    if CLIENT_ADDRESS not in answer:
+        raise pt.E2EError(f"CF-Connecting-IP did not reach the backend: {answer!r}")
+    if FORGED_ADDRESS in answer:
+        raise pt.E2EError(f"a forged client address reached the backend: {answer!r}")
+    _note(f"{host} answers; CF-Connecting-IP kept, forged address headers dropped")
+    unknown = _request(session, "unknown.example")
+    if " 404 " not in unknown.partition("\n")[0]:
+        raise pt.E2EError(f"an unknown host was not answered with 404: {unknown!r}")
+    _note("an unknown host gets 404")
+
+
+def _check_intruder(session: Session) -> None:
+    """A pod without the connector label cannot reach Traefik (k3d enforces it)."""
+    if session.cluster != "k3d":
+        _note("NetworkPolicy probe skipped on kind")
+        return
+    script = f"nc -z -w 3 {EDGE_HOST} 80 && echo open || echo blocked"
+    got = _exec(session, "intruder", script).strip()
+    if got != "blocked":
+        raise pt.E2EError(f"a pod that is not the connector reached the edge: {got}")
+    _note("a pod that is not the connector is blocked")
+
+
+@dataclass(frozen=True)
+class PolicyCase:
+    """One pod for the hostPort policy and whether it is admitted."""
+
+    name: str
+    admitted: bool
+    namespace: str
+    host_port: int = 0
+    host_network: bool = False
+    service: str = ""
+    controller: bool = False
+
+
+POLICY_CASES = (
+    PolicyCase("hostPort 80 outside edge", False, "default", 80),
+    PolicyCase("hostNetwork port outside edge", False, "default", 0, True),
+    PolicyCase("no hostPort", True, "default"),
+    PolicyCase("hostPort 443 in edge", True, ADDON, 443),
+    PolicyCase("hostPort 8080 in edge", False, ADDON, 8080),
+    PolicyCase("ServiceLB labels alone", False, "kube-system", 80, False, ADDON),
+    PolicyCase("ServiceLB of the edge", True, "kube-system", 80, False, ADDON, True),
+    PolicyCase(
+        "ServiceLB of another Service", False, "kube-system", 80, False, "website", True
+    ),
+)
+
+
+def policy_pod(case: PolicyCase, image: str) -> dict[str, Any]:
+    """The pod of one case; ``service`` gives it all marks of a ServiceLB pod."""
+    port: dict[str, Any] = {"containerPort": 80}
+    if case.host_port:
+        port["hostPort"] = case.host_port
+    spec = tpt._pod_spec(image, "exec sleep 1", "Never")
+    spec["containers"][0]["ports"] = [port]
+    if case.host_network:
+        spec["hostNetwork"] = True
+    meta: dict[str, Any] = {"name": "edge-policy", "namespace": case.namespace}
+    if case.service:
+        prefix = "svccontroller.k3s.cattle.io"
+        meta["labels"] = {
+            f"{prefix}/svcname": TRAEFIK,
+            f"{prefix}/svcnamespace": case.service,
+        }
+        meta["ownerReferences"] = [
+            {
+                "apiVersion": "apps/v1",
+                "kind": "DaemonSet",
+                "name": "svclb-traefik-00000000",
+                "uid": "00000000-0000-0000-0000-000000000000",
+                "controller": True,
+            }
+        ]
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def _refusal(session: Session, case: PolicyCase) -> str:
+    """The API error for the pod of ``case`` in a server dry-run, or ``""``."""
+    argv = ["create", "--dry-run=server", "-f", "-"]
+    if case.controller:
+        argv += ["--as", DAEMON_SET_CONTROLLER]
+    text = json.dumps(policy_pod(case, session.image))
+    try:
+        session.kube.run(*argv, input_text=text)
+    except pt.ToolError as exc:
+        return str(exc)
+    return ""
+
+
+def _check_policy(session: Session) -> None:
+    """Try every case once the policy is active, which takes a few seconds."""
+    end = session.deadline()
+    while DENIED not in _refusal(session, POLICY_CASES[0]):
+        if session.kube.monotonic() >= end:
+            raise pt.E2EError("the hostPort policy did not become active")
+        session.kube.sleep(POLL_SECONDS)
+    for case in POLICY_CASES:
+        message = _refusal(session, case)
+        if case.admitted and message:
+            raise pt.E2EError(f"policy case {case.name!r} was refused: {message}")
+        if not case.admitted and DENIED not in message:
+            raise pt.E2EError(f"policy case {case.name!r} was not refused: {message!r}")
+        _note(f"policy: {case.name} {'admitted' if case.admitted else 'refused'}")
+
+
+def _diagnose(session: Session) -> None:
+    """Print what explains a failure; a broken cluster must not hide the cause."""
+    space = ("--namespace", ADDON)
+    for argv in (
+        (*space, "get", "pods,events", "-o", "wide"),
+        (*space, "logs", "deployment/traefik", "--tail=50"),
+        ("get", "gateways,httproutes", "--all-namespaces", "-o", "yaml"),
+    ):
+        try:
+            print(session.kube.run(*argv), flush=True)
+        except pt.ToolError as exc:
+            _note(f"no diagnostics: {exc}")
+
+
+def run_e2e(session: Session) -> None:
+    """Install the edge on the disposable cluster and probe it."""
+    values = pt._load_yaml_file(session.repo / CHART / "values-test.yaml")
+    host = _dig(values, "gateway", "hostnames", "www")
+    spaces = [ADDON, CONNECTOR_NAMESPACE, *_dig(values, "gateway", "routeNamespaces")]
+    try:
+        _ensure_namespaces(session, spaces)
+        _install(session)
+        _start(session, host)
+        _check_requests(session, host)
+        _check_intruder(session)
+        _check_policy(session)
+    except (pt.E2EError, pt.ToolError):
+        _diagnose(session)
+        raise
+    _note(f"passed on {session.cluster}")
+
+
+# ----------------------------------------------------------------------- CLI
+
+
+@dataclass(frozen=True)
+class Deps:
+    """Injectable side effects."""
+
+    runner: pt.Runner = pt._run
+    sleep: Callable[[float], None] = time.sleep
+    monotonic: Callable[[], float] = time.monotonic
+
+
+def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
+    found = run_check(Path(args.root), args.helm, deps.runner)
+    for item in found:
+        print(item.render(), file=sys.stderr)
+    return 1 if found else 0
+
+
+def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
+    timeout = pt._positive(args.timeout, "--timeout")
+    kube = pt.Kube(
+        args.kubectl,
+        args.kubeconfig,
+        deps.runner,
+        timeout,
+        deps.sleep,
+        deps.monotonic,
+    )
+    repo = Path(args.repo)
+    image = tpt._probe_image(repo)
+    run_e2e(Session(kube, args.helm, repo, args.cluster, image))
+    return 0
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="platform_edge")
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check")
+    check.add_argument("--helm", required=True)
+    check.add_argument("--root", default=str(pt.DEFAULT_ROOT))
+    e2e = sub.add_parser("e2e")
+    e2e.add_argument("--cluster", choices=("k3d", "kind"), required=True)
+    for flag in ("helm", "kubectl", "kubeconfig", "repo"):
+        e2e.add_argument(f"--{flag}", required=True)
+    e2e.add_argument("--timeout", type=int, default=pt.DEFAULT_TIMEOUT_SECONDS)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None, deps: Deps | None = None) -> int:
+    """Run the CLI; side effects are injectable for tests."""
+    args = _build_parser().parse_args(argv)
+    command = {"check": _cmd_check, "e2e": _cmd_e2e}[args.command]
+    try:
+        return command(args, deps or Deps())
+    except pt.E2EError as exc:
+        print(f"edge e2e failed: {exc}", file=sys.stderr)
+        return 1
+    except (pt.UsageError, tpt.UsageError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except pt.ToolError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -1,0 +1,119 @@
+# Traefik edge behind the Cloudflare Tunnel. Off by default: with `enabled: false`
+# nothing renders, the Gateway API CRDs included. See docs/edge.md.
+enabled: false
+
+edge:
+  # tunnel (default), hostPort or serviceLB. The last two are client switches. The
+  # render fails when the `traefik` values below do not match the mode.
+  mode: tunnel
+
+gateway:
+  # Listener name -> the one hostname it serves. Set per environment.
+  hostnames: {}
+  # Namespaces whose HTTPRoutes may attach. The edge may also read and reach them.
+  routeNamespaces: []
+  # Pod ports that Traefik may reach in those namespaces.
+  backendPorts: [8080]
+
+networkPolicy:
+  # The API server as a pod sees it after Service translation: k3s advertises the
+  # WireGuard address of each node (scripts/contabo_cloud_init.py).
+  apiServer:
+    cidrs: [10.89.0.0/16]
+    port: 6443
+
+hostPortPolicy:
+  # Cluster-wide: hostPort only for 80 and 443, only in this namespace. List the
+  # live pods named in docs/edge.md before the first enable.
+  enabled: true
+
+# Argo CD order: the CRDs, then access rules, then Traefik (no wave), then the
+# Gateway. The CRDs are never pruned or deleted, because deleting a CRD deletes
+# every Gateway and HTTPRoute of the cluster.
+syncAnnotations:
+  gatewayApi:
+    argocd.argoproj.io/sync-wave: "-3"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  access:
+    argocd.argoproj.io/sync-wave: "-1"
+  gateway:
+    argocd.argoproj.io/sync-wave: "1"
+
+gatewayApi:
+  # sha256 of files/gateway-api-standard-install.yaml, the unchanged v1.7.0 asset.
+  sha256: 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1
+
+traefik:
+  # The tunnel target is http://traefik.edge.svc.cluster.local:80.
+  fullnameOverride: traefik
+  image:
+    registry: docker.io
+    repository: traefik
+    tag: v3.8.3@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+  global:
+    checkNewVersion: false
+    sendAnonymousUsage: false
+  # No dashboard and no API: null leaves out every --api argument.
+  api: null
+  ingressClass:
+    enabled: false
+  gateway:
+    enabled: false
+  gatewayClass:
+    enabled: true
+    name: traefik
+  providers:
+    kubernetesCRD:
+      enabled: false
+    kubernetesIngress:
+      enabled: false
+    kubernetesGateway:
+      enabled: true
+      gatewayClass: traefik
+      # `edge` plus gateway.routeNamespaces; the render fails when they differ.
+      namespaces: [edge]
+      gateways:
+        - name: edge
+          namespace: edge
+      # No route may name an internal Traefik service.
+      crossProviderNamespaces: [""]
+    # Traefik drops client-sent X-Forwarded-* and X-Real-IP by itself, but not
+    # `Forwarded`. This drops it for every route on the entry point.
+    file:
+      enabled: true
+      watch: false
+      content:
+        http:
+          middlewares:
+            drop-forwarded:
+              headers:
+                customRequestHeaders:
+                  Forwarded: ""
+  # The chart role reads every Secret of the cluster; templates/rbac.yaml replaces it.
+  rbac:
+    enabled: false
+  metrics:
+    prometheus: null
+  ports:
+    web:
+      port: 8000
+      exposedPort: 80
+      http:
+        aliasHeadersStrategy: delete
+        middlewares: [drop-forwarded@file]
+    websecure:
+      enabled: false
+    metrics:
+      enabled: false
+  service:
+    spec:
+      type: ClusterIP
+  deployment:
+    replicas: 1
+    revisionHistoryLimit: 3
+  resources:
+    requests:
+      cpu: 100m
+      memory: 100Mi
+    limits:
+      memory: 256Mi

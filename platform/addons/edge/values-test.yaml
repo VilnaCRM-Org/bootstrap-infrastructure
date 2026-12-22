@@ -1,0 +1,11 @@
+enabled: false
+gateway:
+  hostnames:
+    apex: vilnacrmtest.com
+    www: www.vilnacrmtest.com
+    app: app.vilnacrmtest.com
+  routeNamespaces: [holding-page, website-test]
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [edge, holding-page, website-test]

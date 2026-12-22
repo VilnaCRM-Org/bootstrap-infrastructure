@@ -1,0 +1,24 @@
+enabled: false
+gateway:
+  hostnames:
+    apex: vilnacrm.com
+    www: www.vilnacrm.com
+    app: app.vilnacrm.com
+  routeNamespaces: [holding-page, website]
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [edge, holding-page, website]
+  deployment:
+    replicas: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: edge-edge

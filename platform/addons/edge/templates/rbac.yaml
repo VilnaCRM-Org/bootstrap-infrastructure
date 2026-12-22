@@ -1,0 +1,98 @@
+{{- if .Values.enabled }}
+# Replaces the RBAC of the Traefik chart, whose ClusterRole reads every Secret of
+# the cluster. Traefik starts only when it may list Secrets in each namespace it
+# watches, so it may do that in `edge` and the route namespaces, and nowhere else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: edge-traefik-cluster
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $.Values.syncAnnotations.access | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gatewayclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gatewayclasses/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: edge-traefik-cluster
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $.Values.syncAnnotations.access | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edge-traefik-cluster
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: {{ .Release.Namespace }}
+---
+# Bound per namespace below, never cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: edge-traefik-namespaced
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml $.Values.syncAnnotations.access | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources:
+      - backendtlspolicies
+      - gateways
+      - grpcroutes
+      - httproutes
+      - listenersets
+      - referencegrants
+      - tcproutes
+      - tlsroutes
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources:
+      - backendtlspolicies/status
+      - gateways/status
+      - grpcroutes/status
+      - httproutes/status
+      - listenersets/status
+      - tcproutes/status
+      - tlsroutes/status
+    verbs: [update]
+{{- range prepend .Values.gateway.routeNamespaces .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  namespace: {{ . }}
+  labels:
+    {{- include "edge.labels" $ | nindent 4 }}
+  annotations:
+    {{- toYaml $.Values.syncAnnotations.access | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edge-traefik-namespaced
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -330,7 +330,7 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "scripts/platform_tenancy.py" in block
     include = (
         "--include='scripts/platform_tree.py,scripts/platform_tenancy.py,"
-        "scripts/platform_chart_smoke.py'"
+        "scripts/platform_chart_smoke.py,scripts/platform_edge.py'"
     )
     assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3
@@ -339,14 +339,17 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
     assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_chart_smoke.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_edge.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 4
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 5
     assert "scripts/platform_versions.py install-tools" in block
     tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert block.count(tree) == 1
+    assert "platform_edge.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)" in block
+    assert "helm unittest platform/addons/cloudflared platform/addons/edge" in block
     install = (
         "--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm"
     )

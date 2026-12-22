@@ -1,0 +1,71 @@
+{{- if .Values.enabled }}
+{{- $ports := .Values.traefik.ports }}
+# In tunnel mode this policy is what makes CF-Connecting-IP trustworthy: only the
+# connector pods can send a request to the edge (ADR-52). Kubelet probes come from
+# the node, which k3s kube-router accepts, as for the cloudflared add-on.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: traefik
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.access | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "edge.traefikSelector" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ $ports.web.port }}
+        {{- if ne $ports.websecure.enabled false }}
+        - protocol: TCP
+          port: {{ $ports.websecure.port }}
+        {{- end }}
+      {{- if eq .Values.edge.mode "tunnel" }}
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        {{- range .Values.networkPolicy.apiServer.cidrs }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.networkPolicy.apiServer.port }}
+    - to:
+        {{- range .Values.gateway.routeNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        {{- range .Values.gateway.backendPorts }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+{{- end }}

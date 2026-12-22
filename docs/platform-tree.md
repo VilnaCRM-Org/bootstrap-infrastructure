@@ -52,8 +52,10 @@ No other project name is allowed in `platform/projects` (`default` included).
 The cluster-scoped kinds of each add-on are the explicit per-add-on allowlist
 `ADDON_CLUSTER_KINDS` in `scripts/platform_tree.py`. Each add-on story appends
 its own entry in a reviewed pull request. `Namespace` and wildcards are never
-allowed in any project. Today only `argocd` has an entry
-(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`, `scheduling.k8s.io/PriorityClass`).
+allowed in any project. `argocd` has an entry
+(`CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`, `scheduling.k8s.io/PriorityClass`),
+and so has `edge` (the first three, `GatewayClass`, `ValidatingAdmissionPolicy`
+and its binding; see [edge](edge.md)).
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -388,3 +390,27 @@ in the `cloudflared` namespace, which first boot creates. Its helm-unittest suit
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns and tunnel
 egress only; kubelet probes rely on k3s kube-router accepting node-local
 sources, which the k3d end-to-end test must prove before the add-on is enabled.
+
+## Edge add-on
+
+`platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored
+Traefik chart, switched by `enabled` and off in every environment. Its contract,
+enable order and hostPort policy are in [edge](edge.md).
+
+- `scripts/platform_edge.py check --helm PATH` renders test and prod with
+  `enabled: true`, although the committed values keep the add-on off. It runs in
+  `make test-platform-tenancy` after the chart's helm-unittest suites.
+- `scripts/platform_edge.py e2e` is the last phase of the e2e above. It installs
+  the test render, sends requests with forged address headers through the
+  Gateway, checks that only the connector pod gets in (k3d only) and tries the
+  pods of the hostPort policy as server dry-runs.
+
+| Rule | Fails when |
+| --- | --- |
+| ED001 | The Traefik image is not the pinned one. |
+| ED002 | The Service is not a ClusterIP with only port 80, does not select the pods, or a pod uses a hostPort, the node network or another web port. |
+| ED003 | Prod has fewer than two replicas, no required hostname anti-affinity that selects its own pods, or no PodDisruptionBudget that selects them and allows one eviction. |
+| ED004 | The NetworkPolicy does not select the pods or admits anything but the connector pods on the web port. |
+| ED005 | A cluster-wide role can read Secrets. |
+| ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
+| ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |

@@ -146,3 +146,18 @@ addons:
         # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
         tag: 2026.12.0
         digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  edge:
+    chart:
+      name: traefik
+      source: local
+      path: platform/addons/edge
+      # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
+      version: 43.3.1
+      digest: sha256:5eae64adbaf277e6291762278ad9cc5df0cf5f76e268ff365b4633652d621000
+    released: 2026-12-17
+    adopted: 2026-12-22
+    images:
+      - name: docker.io/traefik
+        # renovate: datasource=docker depName=docker.io/traefik addon=edge
+        tag: v3.8.3
+        digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7

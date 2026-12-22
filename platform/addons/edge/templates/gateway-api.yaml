@@ -1,0 +1,22 @@
+{{- if .Values.enabled }}
+{{- include "edge.validate" . }}
+{{- /*
+The Gateway API standard bundle, byte for byte as released, plus the
+annotations of syncAnnotations.gatewayApi.
+*/}}
+{{- $bundle := .Files.Get "files/gateway-api-standard-install.yaml" }}
+{{- if ne (sha256sum $bundle) .Values.gatewayApi.sha256 }}
+{{- fail "files/gateway-api-standard-install.yaml does not match gatewayApi.sha256" }}
+{{- end }}
+{{- range $text := splitList "\n---\n" $bundle }}
+{{- $doc := fromYaml $text }}
+{{- if $doc.Error }}
+{{- fail (printf "cannot parse the Gateway API bundle: %s" $doc.Error) }}
+{{- end }}
+{{- if $doc }}
+{{- $_ := set $doc.metadata "annotations" (merge (deepCopy $.Values.syncAnnotations.gatewayApi) ($doc.metadata.annotations | default dict)) }}
+---
+{{ toYaml $doc }}
+{{- end }}
+{{- end }}
+{{- end }}

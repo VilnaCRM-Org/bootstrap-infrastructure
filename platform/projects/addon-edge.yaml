@@ -1,0 +1,61 @@
+# Project of the add-on Application `edge` (Traefik behind the tunnel, issue 407).
+# It may write the cluster-scoped kinds of its render: the Gateway API CRDs, its
+# GatewayClass, two ClusterRoles with one binding, and the hostPort policy. The
+# namespaces other than `edge` receive one RoleBinding each, so that Traefik reads
+# Secrets only there and not in the whole cluster. ClusterRole and CRD writes can
+# escalate; CODEOWNERS review of /platform/ is the control, as for addon-argocd.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-edge
+  namespace: argocd
+spec:
+  description: Add-on edge (platform/addons/edge)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: edge
+    - server: https://kubernetes.default.svc
+      namespace: holding-page
+    - server: https://kubernetes.default.svc
+      namespace: website
+    - server: https://kubernetes.default.svc
+      namespace: website-test
+  clusterResourceWhitelist:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: gateway.networking.k8s.io
+      kind: GatewayClass
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

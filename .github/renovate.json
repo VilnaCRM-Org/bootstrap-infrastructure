@@ -47,6 +47,11 @@
       "groupName": "platform addon cloudflared",
       "matchDepTypes": ["cloudflared"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon edge",
+      "matchDepTypes": ["edge"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

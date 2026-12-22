@@ -37,6 +37,7 @@ ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
+CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 NODE_IMAGE_TOOLS = ("k3d", "kind")
 PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
 HOST_TOOL_NAMES = ("cloudflared",)
@@ -1569,6 +1570,31 @@ def load_addons(paths: Sequence[Path]) -> tuple[dict[Any, Any], list[Finding]]:
     return merged, findings
 
 
+def _rendered_crd_schemas(files: Sequence[Path], dest: Path) -> list[str]:
+    """Turn the CRDs of the renders into schemas; return the extra location.
+
+    A custom resource is validated against the CRD that the same render installs,
+    for example the edge Gateway against the vendored Gateway API bundle.
+    """
+    # Imported here because platform_library_chart_crd imports this module. Its
+    # ToolError is another class when this file runs as a script.
+    import platform_library_chart_crd as crd
+
+    found = False
+    for path in files:
+        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if _as_map(doc).get("kind") != "CustomResourceDefinition":
+                continue
+            found = True
+            try:
+                schemas = crd._crd_schemas(doc, str(path))
+            except crd.pv.ToolError as exc:
+                raise ToolError(str(exc)) from exc
+            for name, schema in schemas:
+                _write_text(dest / name, json.dumps(schema, default=str))
+    return ["-schema-location", f"{dest}/{CRD_SCHEMA_TEMPLATE}"] if found else []
+
+
 def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list[str]:
     fallback = pin.get("fallback_schema_location")
     extra = ["-schema-location", str(fallback)] if fallback is not None else []
@@ -1619,6 +1645,7 @@ def run_kubeconform(
     cache = render_dir.parent / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
+    argv += _rendered_crd_schemas(files, cache / "crd-schemas")
     result = run_bounded(
         [*argv, *map(str, files)],
         closed_env(cache),

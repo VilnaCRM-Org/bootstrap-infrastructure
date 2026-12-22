@@ -1,0 +1,11 @@
+# Client switch edge.mode=serviceLB, on top of an environment's values.
+edge:
+  mode: serviceLB
+traefik:
+  ports:
+    websecure:
+      enabled: true
+  service:
+    spec:
+      type: LoadBalancer
+      externalTrafficPolicy: Local

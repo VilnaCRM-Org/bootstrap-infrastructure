@@ -79,6 +79,12 @@ CLUSTER_KIND_CRD = ("apiextensions.k8s.io", "CustomResourceDefinition")
 CLUSTER_KIND_ROLE = ("rbac.authorization.k8s.io", "ClusterRole")
 CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
 CLUSTER_KIND_PRIORITY = ("scheduling.k8s.io", "PriorityClass")
+CLUSTER_KIND_GATEWAY_CLASS = ("gateway.networking.k8s.io", "GatewayClass")
+CLUSTER_KIND_POLICY = ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy")
+CLUSTER_KIND_POLICY_BINDING = (
+    "admissionregistration.k8s.io",
+    "ValidatingAdmissionPolicyBinding",
+)
 # The reviewed policy of cluster-scoped kinds per add-on dir. An add-on story
 # appends its own entry in a reviewed pull request (CODEOWNERS gates platform/).
 # A kind outside the entry fails PT008; Namespace and wildcards never pass.
@@ -91,9 +97,22 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             CLUSTER_KIND_PRIORITY,
         }
     ),
+    "edge": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            CLUSTER_KIND_GATEWAY_CLASS,
+            CLUSTER_KIND_POLICY,
+            CLUSTER_KIND_POLICY_BINDING,
+        }
+    ),
 }
-# Extra destination namespaces per add-on dir (reviewed policy); none for now.
-ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+# Extra destination namespaces per add-on dir (reviewed policy). `edge` writes one
+# RoleBinding in each namespace whose routes and Services Traefik reads.
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
+    "edge": ("holding-page", "website", "website-test"),
+}
 GLOB_CHARS = re.compile(r"[*?\[\]{}!]")
 KUSTOMIZATION_KEYS = frozenset({"apiVersion", "kind", "resources"})
 OVERLAY_KEYS = KUSTOMIZATION_KEYS | {"patches"}
@@ -1368,15 +1387,22 @@ def _dump_chart(chart: Mapping[Any, Any]) -> str:
 
 
 def _rewrite_image_tags(values: Path, images: Sequence[Any]) -> str:
-    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image."""
+    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image.
+
+    The tag follows either ``repository: <name>`` or, for charts that split the
+    name, ``registry: <host>`` and ``repository: <rest>``.
+    """
     text = values.read_text(encoding="utf-8")
     for image in images:
         if not isinstance(image, dict):
             continue
         name = str(image.get("name"))
         ref = f"{image.get('tag')}@{image.get('digest')}"
+        host, _, rest = name.partition("/")
+        split = rf"registry:[ \t]*{re.escape(host)}[ \t]*\n[ \t]*repository:[ \t]*"
         pattern = re.compile(
-            rf"(^[ \t]*repository:[ \t]*{re.escape(name)}[ \t]*\n[ \t]*tag:[ \t]*)\S+",
+            rf"(^[ \t]*(?:repository:[ \t]*{re.escape(name)}|{split}{re.escape(rest)})"
+            r"[ \t]*\n[ \t]*tag:[ \t]*)\S+",
             re.MULTILINE,
         )
         text, count = pattern.subn(lambda match, ref=ref: match.group(1) + ref, text)
@@ -2296,6 +2322,19 @@ def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _phase(deps, "chart smoke", argv, cfg.timeout * 4)
 
 
+def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Install the edge add-on on the same cluster and probe it (S3.1, S4.10).
+
+    It runs last: it leaves the Gateway API CRDs behind, which the smoke refuses.
+    """
+    script = cfg.repo / "scripts" / "platform_edge.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--helm", state.tools["helm"], "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--timeout", str(cfg.timeout)]
+    _phase(deps, "edge e2e", argv, cfg.timeout * 6)
+
+
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     state.tools = _install_tools(cfg, deps)
     _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
@@ -2318,6 +2357,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
     _chart_smoke(cfg, deps, state)
+    _edge_e2e(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,
