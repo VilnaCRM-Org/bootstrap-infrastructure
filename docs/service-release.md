@@ -95,8 +95,16 @@ To stop promotions, open an issue with the label `hold-prod` in the service repo
 | --- | --- |
 | Does not touch `deploy/chart/release.yaml` | Passes |
 | Adds the file as the placeholder of a new service | Passes |
-| From `vilna-release`: one commit made and signed by the App through the API, one ordinary file, one new release, on the branch `release/<commit>` | Passes |
+| Opened by `vilna-release`: one commit, one changed file `release.yaml` with mode 100644, a newer release, and signed artifacts of exactly the commit that it names | Passes |
 | Anything else that touches the file, or from `vilna-release` anything else at all | Fails |
+
+Author, committer and the "verified" mark of a commit are not used: GitHub signs a squash merge with the name of the author
+of the pull request, whoever merges it. The proof is in the artifacts. The certificate of each signature names the source
+commit, so digests of another commit do not pass. The check needs no credential for that, only public packages.
+
+Everything is read at the commit of the run: its files, its parent, `release.yaml`. The pull request is read again at the
+end, and a new commit fails the run; that commit gets its own run. `release-pr.yml` works the same way, verifies the
+artifacts in every run before it opens or merges, and names the verified commit in the merge call.
 
 The service calls it with this workflow. `pull_request_target` takes the workflow from `main`, so a pull request cannot
 change the check that judges it. The job checks out only `main` of bootstrap-infrastructure and has no secret.
@@ -166,13 +174,33 @@ design note, "Before the key exists".
    are in `Deny`. Then, in this order:
    1. Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write and Pull requests
       write** (Metadata read is automatic), no organisation permission. Install it on `website` only.
-   2. Create the rulesets for `deploy/prod` and the tags `prod/*` in `website` (rows 1 to 3 of the design note).
+   2. Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app) in `website`.
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
    other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
    the ruleset `main: review`. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
    none of the steps before.
+
+### Rulesets for the App
+
+Only `vilna-release` may write `release/*`, `deploy/prod` and the tags `prod/*`; nobody may rewrite the last two. The files
+are in [docs/rulesets/website](rulesets/website). Run this once, as an administrator of `website`, after the App is
+installed. In the files the App has the number 0, which GitHub refuses, so a forgotten number creates nothing.
+
+```bash
+cd docs/rulesets/website
+APP_ID=$(gh api orgs/VilnaCRM-Org/installations --jq '.installations[] | select(.app_slug == "vilna-release") | .app_id')
+create() { jq --argjson app "$APP_ID" '(.bypass_actors[] | .actor_id) = $app' "$1" | gh api repos/VilnaCRM-Org/website/rulesets --input -; }
+create 1-release-branches.json
+create 2-deploy-prod-app.json
+create 3-deploy-prod-history.json
+create 4-prod-tags-app.json
+create 5-prod-tags-history.json
+```
+
+Check: `gh api repos/VilnaCRM-Org/website/rulesets --jq '.[].name'` lists the five names, and as a person
+`git push origin main:refs/heads/release/test` is refused.
 
 ### After the first release
 

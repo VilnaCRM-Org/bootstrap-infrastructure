@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
+from _release_change import ChangeError, files
 from _release_http import GitHub
 from release_record import RELEASE_PATH, SHA_RE, parse
 
@@ -40,7 +41,7 @@ PAGE = 100
 MAX_COMMITS = 400
 
 
-class OriginError(Exception):
+class OriginError(ChangeError):
     """A commit of the release did not come from a trusted merge."""
 
 
@@ -120,7 +121,8 @@ class Origin:
 
     def _untrusted_change(self, sha: str, parent: str, allowed: Collection[str]) -> str:
         """Return what an App changed besides the ``allowed`` files, or ``""``."""
-        before, after = self._files(parent), self._files(sha)
+        before = files(self.github, self.repo, parent)
+        after = files(self.github, self.repo, sha)
         changed = {name for name, _ in before.items() ^ after.items()}
         if not changed <= set(allowed):
             return f"is by an App and changes {sorted(changed - set(allowed))[:5]}"
@@ -150,17 +152,6 @@ class Origin:
             (*(item[key] for key in fields), (item["actor"] or {}).get("login")) == want
             for item in self._call(f"activity?{query}&per_page={PAGE}")
         )
-
-    def _files(self, sha: str) -> Mapping[str, tuple[str, str]]:
-        """Return mode and content id of every file of a commit."""
-        tree = self._call(f"git/trees/{sha}?recursive=1")
-        if tree["truncated"]:
-            raise OriginError(f"the file list of {sha} is incomplete")
-        return {
-            item["path"]: (item["mode"], item["sha"])
-            for item in tree["tree"]
-            if item["type"] != "tree"
-        }
 
     def _text(self, name: str, ref: str) -> str:
         """Return a file as text; raise when it is absent or no plain text."""

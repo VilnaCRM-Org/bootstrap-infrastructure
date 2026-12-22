@@ -381,7 +381,7 @@ def test_an_incomplete_answer_is_refused() -> None:
     history = History()
     history.push(BUMP)
     history.truncated = True
-    with pytest.raises(ro.OriginError, match="file list of .* is incomplete"):
+    with pytest.raises(ro.ChangeError, match="file list of .* is incomplete"):
         history.check()
 
 

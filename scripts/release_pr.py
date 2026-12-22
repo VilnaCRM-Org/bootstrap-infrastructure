@@ -25,8 +25,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
-from _release_origin import Origin, OriginError
+from _release_origin import Origin
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from release_record import (
@@ -54,7 +55,7 @@ class RefusedError(Exception):
     """The run stops without a release; the message says why."""
 
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, OriginError, HttpError)
+EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, ChangeError, HttpError)
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,22 @@ def descends(github: GitHub, repo: str, base: str, head: str) -> bool:
     return comparison["status"] == "ahead"
 
 
+def prove(github: GitHub, verifier: Verifier, record: ReleaseRecord) -> None:
+    """Refuse a record whose commit or artifacts are not trusted.
+
+    The certificate of each signature names the source commit, so the digests of another
+    commit do not pass.
+    """
+    Origin(github, f"{ORG}/{record.service}").check(record.source_sha)
+    verifier.verify(
+        record.service,
+        record.source_sha,
+        f"{IMAGE_PREFIX}/{record.service}",
+        record.image_digest,
+        f"{IMAGE_PREFIX}/charts/{record.service}@{record.chart_digest}",
+    )
+
+
 @dataclass(frozen=True)
 class Planner:
     """Read-only half: finds and verifies the candidate of one service."""
@@ -125,14 +142,7 @@ class Planner:
             return Plan(service, "none", "no newer published commit", sha)
         if sha is not None and not self._new_code(repo, sha, record.source_sha):
             return Plan(service, "none", "only the release file changed", sha)
-        Origin(self.github, repo).check(record.source_sha)
-        self.verifier.verify(
-            service,
-            record.source_sha,
-            f"{IMAGE_PREFIX}/{service}",
-            record.image_digest,
-            f"{IMAGE_PREFIX}/charts/{service}@{record.chart_digest}",
-        )
+        prove(self.github, self.verifier, record)
         forced = source_sha is not None
         return Plan(service, "open", "verified", sha, asdict(record), forced)
 
@@ -223,7 +233,7 @@ class Publisher:
             return f"pull request #{number} for this commit was closed; nothing to do"
         if state != "open":
             number = self._create(repo, base, record, blob)
-        head = self._verify(repo, number, branch, record)
+        head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
         merged = self._merge(repo, number, head)
         return f"release pull request #{number} is {'merged' if merged else 'open'}"
@@ -314,24 +324,27 @@ class Publisher:
         )
         return int(created["number"])
 
-    def _verify(
-        self, repo: str, number: int, branch: str, record: ReleaseRecord
-    ) -> str:
-        """Return the head; close the pull request unless it is exactly the release."""
-        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
-        head = str(pull["head"]["sha"])
-        files = self.github.call("GET", f"repos/{repo}/pulls/{number}/files")
-        written = self.github.file(repo, RELEASE_PATH, head)
-        valid = (
-            pull["commits"] == 1
-            and [item["filename"] for item in files] == [RELEASE_PATH]
-            and written is not None
-            and written[0] == record.render()
-        )
-        if not valid:
+    def _verify(self, repo: str, number: int, base: str, record: ReleaseRecord) -> str:
+        """Return the head; close the pull request unless it is exactly the release.
+
+        Everything is read at one commit, and the merge names the same commit.
+        """
+        head = self._head(repo, number)
+        try:
+            valid = Change(self.github, repo, base, head).one_release()
+        except ChangeError:
+            valid = ""
+        if self._head(repo, number) != head:
+            raise RefusedError(f"#{number} changed while it was checked")
+        if valid != record.render():
+            branch = f"{BRANCH_PREFIX}{record.source_sha}"
             self._close(repo, number, branch, "It changes more than the release.")
             raise RefusedError(f"#{number} is not exactly the release; closed")
         return head
+
+    def _head(self, repo: str, number: int) -> str:
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        return str(pull["head"]["sha"])
 
     def _close(self, repo: str, number: int, branch: str, reason: str) -> None:
         self.github.call(

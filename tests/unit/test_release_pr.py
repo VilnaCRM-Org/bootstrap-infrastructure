@@ -58,6 +58,10 @@ class FakeGitHub:
         self.writes: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.extra_file: str | None = None
+        self.mode = ""
+        self.commits = 1
+        self.reads = 0
+        self.push_after = 0
         self.refusal = 0
         self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
@@ -82,7 +86,6 @@ class FakeGitHub:
             "state": "open",
             "user": {"login": BOT},
             "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": head},
-            "commits": 1,
             **overrides,
         }
         self.pulls.append(pull)
@@ -98,6 +101,8 @@ class FakeGitHub:
         return getattr(self, f"_{method.lower()}")(tail, payload)
 
     def _get(self, path: str, _payload: Any) -> Any:
+        if path.startswith("git/trees/"):
+            return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
         if path.startswith("commits?"):
@@ -115,12 +120,33 @@ class FakeGitHub:
                     pulls = [item for item in pulls if item["head"]["ref"] == branch]
             return pulls
         number = int(path.split("/")[1])
-        if path.endswith("/files"):
-            names = [rr.RELEASE_PATH, *([self.extra_file] if self.extra_file else [])]
-            return [{"filename": name} for name in names]
-        return self.pulls[number - 1]
+        pull = self.pulls[number - 1]
+        found = {**pull, "head": dict(pull["head"])}
+        self.reads += 1
+        if self.reads == self.push_after:
+            # Somebody pushes after this read.
+            pull["head"]["sha"] = "f" * 40
+            self.heads["f" * 40] = pull["head"]["ref"]
+        return found
+
+    def _tree(self, commit: str) -> dict[str, Any]:
+        branch = self.heads.get(commit, "main")
+        names = {"src/a.ts": "a", **self.files[branch]}
+        if branch != "main" and self.extra_file:
+            names[self.extra_file] = "x"
+        tree = [
+            {"path": name, "mode": "100644", "sha": text, "type": "blob"}
+            for name, text in names.items()
+        ]
+        if branch != "main" and self.mode:
+            tree = [{**item, "mode": self.mode} for item in tree]
+        return {"tree": tree, "truncated": False}
 
     def _compare(self, base: str, head: str) -> dict[str, Any]:
+        if head in self.heads:
+            assert base == self.history[-1]
+            commits = [{"sha": head, "parents": [{"sha": base}]}] * self.commits
+            return {"merge_base_commit": {"sha": base}, "commits": commits}
         if base not in self.history or head not in self.history:
             raise web.HttpError(404, "compare")
         order = self.history.index(head) - self.history.index(base)
@@ -456,7 +482,10 @@ def test_a_pull_request_with_anything_else_is_closed() -> None:
         github.extra_file = "src/index.ts"
 
     def more_commits(github: FakeGitHub) -> None:
-        github.pulls[0]["commits"] = 2
+        github.commits = 2
+
+    def a_link(github: FakeGitHub) -> None:
+        github.mode = "120000"
 
     def other_content(github: FakeGitHub) -> None:
         github.files[f"release/{C3}"] = {rr.RELEASE_PATH: record(C4).render()}
@@ -464,7 +493,7 @@ def test_a_pull_request_with_anything_else_is_closed() -> None:
     def no_file(github: FakeGitHub) -> None:
         github.files[f"release/{C3}"] = {}
 
-    for change in (more_files, more_commits, other_content, no_file):
+    for change in (more_files, more_commits, a_link, other_content, no_file):
         github = released()
         github.add_pull(C3)
         change(github)
@@ -504,6 +533,33 @@ def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
     with pytest.raises(rp.RefusedError, match="not exactly the release"):
         merge(github)
     assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_a_push_during_the_check_stops_the_merge() -> None:
+    github = released()
+    github.add_pull(C3)
+    github.push_after = 1
+    publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+    with pytest.raises(rp.RefusedError, match="changed while it was checked"):
+        publisher.open(open_plan())
+    assert github.writes == []
+    # After the last read, GitHub compares the commit of the merge call itself.
+    github = released()
+    github.add_pull(C3)
+    seen: list[Any] = []
+    real = github.call
+
+    def call(method: str, path: str, payload: Any = None) -> Any:
+        if path.endswith("/merge"):
+            seen.append(payload["sha"])
+            raise web.HttpError(409, path)
+        return real(method, path, payload)
+
+    github.push_after = 2
+    github.call = call  # type: ignore[method-assign]
+    publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+    assert publisher.open(open_plan()) == "release pull request #1 is open"
+    assert seen == [f"{1:040x}"]
 
 
 def test_a_plan_without_a_release_opens_nothing() -> None:
