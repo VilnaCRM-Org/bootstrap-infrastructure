@@ -45,12 +45,12 @@ drainSeconds: 20
 terminationGracePeriodSeconds: 45
 canary:
   maxSurge: 1
-  # 0: every change of the pods is a full canary, a rollback too. More than 0: the pods
-  # of the previous stable version keep running for this long after a promotion, and
-  # going back to them in that time skips the steps and the analysis. No other version
-  # can skip them: revisionHistoryLimit is then not used, because the Rollout deletes
-  # every ReplicaSet without pods, and so the one of an aborted canary. Costs the
-  # resources of a second set of pods for that time. Needs trafficRouting.
+  # Keep it at 0: every change of the pods is then a full canary, a rollback too, and no
+  # version skips the analysis. More than 0 keeps the pods of the previous stable version
+  # for this long after a promotion, and going back to them skips the steps and the
+  # analysis. Argo Rollouts decides that by the age of the ReplicaSets and not by who was
+  # stable; docs/vilna-service-chart.md has the cases and the condition for using it.
+  # Needs trafficRouting; revisionHistoryLimit is then not used.
   fastRollbackMinutes: 0
   # A second Service `<name>-canary`, a second backendRef and the Gateway API plugin
   # of Argo Rollouts (S7.4). setWeight is then a share of the requests and no longer

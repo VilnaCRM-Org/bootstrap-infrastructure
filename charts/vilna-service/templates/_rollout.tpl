@@ -86,9 +86,9 @@ spec:
   {{- end }}
   {{- $fast := int $v.canary.fastRollbackMinutes }}
   {{- if $fast }}
-  # rollbackWindow only compares the ages of ReplicaSets, so an aborted version would
-  # pass too. Without history its ReplicaSet is deleted before the next version can be
-  # stable, and only the previous stable one exists while its pods still run.
+  # rollbackWindow only compares the ages of ReplicaSets, so a version that was never
+  # stable would pass too while its ReplicaSet exists. History 0 deletes it as soon as
+  # it has no pods.
   revisionHistoryLimit: 0
   rollbackWindow:
     revisions: 1
@@ -104,6 +104,8 @@ spec:
       maxSurge: {{ int $v.canary.maxSurge }}
       {{- if $fast }}
       scaleDownDelaySeconds: {{ mul $fast 60 }}
+      # Only the newest of the old versions keeps its pods.
+      scaleDownDelayRevisionLimit: 1
       {{- end }}
       {{- if $v.canary.trafficRouting.enabled }}
       stableService: {{ include "vilna-service.name" . | quote }}

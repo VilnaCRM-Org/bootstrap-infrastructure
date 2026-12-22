@@ -408,3 +408,6 @@ tests:
       - equal:
           path: spec.strategy.canary.scaleDownDelaySeconds
           value: 1800
+      - equal:
+          path: spec.strategy.canary.scaleDownDelayRevisionLimit
+          value: 1
