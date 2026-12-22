@@ -1006,6 +1006,27 @@ def test_every_edge_type_has_a_read_group_of_the_edge_token() -> None:
     assert all(group.endswith(" Read") for group in EDGE_READ_GROUP_OF_TYPE.values())
 
 
+@pytest.mark.parametrize(
+    ("token", "name"),
+    [
+        ("cloudflare:index/ruleset:Ruleset", "edge-cache-static-no-store"),
+        ("cloudflare:index/dnsRecord:DnsRecord", "zt-dns-public-apex"),
+        ("cloudflare:index/dnsRecord:DnsRecord", "zt-dns-public-flags"),
+        (
+            "cloudflare:index/zeroTrustTunnelCloudflaredConfig:"
+            "ZeroTrustTunnelCloudflaredConfig",
+            "zt-config-main-ingress",
+        ),
+    ],
+)
+def test_public_host_resources_are_read_by_the_edge_pass_only(
+    token: str, name: str
+) -> None:
+    """Issue 416: public records and rules are drift-checked by the edge token."""
+    urn = f"urn:pulumi:prod::contabo-clusters::{token}::{name}"
+    assert any(_urn_matches(pattern, urn) for pattern in drift.EDGE_URNS)
+
+
 def test_tunnel_connection_state_is_not_drift_but_its_config_is(
     tmp_path: Path,
 ) -> None:

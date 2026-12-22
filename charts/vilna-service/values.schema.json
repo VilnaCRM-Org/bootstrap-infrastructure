@@ -19,7 +19,11 @@
     "autoscaling",
     "resources",
     "runtimeConfig",
-    "httpRoute"
+    "httpRoute",
+    "egress",
+    "platformObjects",
+    "peerDiscovery",
+    "configFiles"
   ],
   "properties": {
     "name": {
@@ -60,7 +64,7 @@
           },
           {
             "not": {
-              "pattern": "^(rollouts-pod-template-hash|pod-template-hash)$"
+              "pattern": "^(rollouts-pod-template-hash|pod-template-hash|vilna\\.io/egress(-.*)?)$"
             }
           }
         ]
@@ -781,6 +785,198 @@
           },
           "rules": {
             "minItems": 1
+          }
+        }
+      }
+    },
+    "egress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "type": "array",
+          "maxItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "observability",
+              "flags",
+              "kafka",
+              "valkey",
+              "valkey-history",
+              "databases",
+              "gateway-control"
+            ]
+          }
+        },
+        "external": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "classes",
+        "external"
+      ]
+    },
+    "platformObjects": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "env": {
+          "type": "string",
+          "enum": [
+            "prod",
+            "test"
+          ]
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string",
+              "enum": [
+                "edge",
+                "api-gateway"
+              ]
+            },
+            "scrape": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "from",
+            "scrape"
+          ]
+        },
+        "nodeCidrs": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 18,
+            "pattern": "^((25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])/([0-9]|[12][0-9]|3[0-2])$"
+          }
+        },
+        "quota": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "memory": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "memoryLimit": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "pods": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          "required": [
+            "cpu",
+            "memory",
+            "memoryLimit",
+            "pods"
+          ]
+        },
+        "limitRange": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "defaultCpu": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "defaultMemory": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "defaultMemoryLimit": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            },
+            "maxMemory": {
+              "type": "string",
+              "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
+              "maxLength": 16
+            }
+          },
+          "required": [
+            "defaultCpu",
+            "defaultMemory",
+            "defaultMemoryLimit",
+            "maxMemory"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "env",
+        "ingress",
+        "nodeCidrs",
+        "quota",
+        "limitRange"
+      ]
+    },
+    "peerDiscovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "configFiles": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "mountPath"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          },
+          "mountPath": {
+            "type": "string",
+            "maxLength": 256,
+            "allOf": [
+              {
+                "pattern": "^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
+              },
+              {
+                "not": {
+                  "pattern": "^/(tmp|bin|boot|dev|etc|lib|lib64|proc|root|run|sbin|sys|usr|var)(/|$)"
+                }
+              }
+            ]
           }
         }
       }

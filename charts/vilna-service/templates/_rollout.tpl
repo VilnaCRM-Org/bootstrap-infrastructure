@@ -114,7 +114,7 @@ spec:
       {{- with $v.priorityClassName }}
       priorityClassName: {{ . | quote }}
       {{- end }}
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ $v.peerDiscovery.enabled | default false }}
       enableServiceLinks: false
       terminationGracePeriodSeconds: {{ int $v.terminationGracePeriodSeconds }}
       securityContext:
@@ -183,6 +183,12 @@ spec:
               mountPath: {{ $rc.mountPath | quote }}
               readOnly: true
             {{- end }}
+            {{- range $file := $v.configFiles }}
+            - name: config-files
+              mountPath: {{ $file.mountPath | quote }}
+              subPath: {{ $file.key | quote }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -191,5 +197,20 @@ spec:
         - name: runtime-config
           emptyDir:
             sizeLimit: {{ $rc.sizeLimit | quote }}
+        {{- end }}
+        {{- if $v.configFiles }}
+        {{- $keys := dict }}
+        {{- range $file := $v.configFiles }}
+        {{- $_ := set $keys $file.key true }}
+        {{- end }}
+        - name: config-files
+          configMap:
+            name: {{ include "vilna-service.name" . | quote }}
+            defaultMode: 292 # 0444
+            items:
+              {{- range $key := keys $keys | sortAlpha }}
+              - key: {{ $key | quote }}
+                path: {{ $key | quote }}
+              {{- end }}
         {{- end }}
 {{- end -}}

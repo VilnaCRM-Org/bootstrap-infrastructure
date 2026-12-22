@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -79,6 +79,12 @@ CLUSTER_KIND_CRD = ("apiextensions.k8s.io", "CustomResourceDefinition")
 CLUSTER_KIND_ROLE = ("rbac.authorization.k8s.io", "ClusterRole")
 CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
 CLUSTER_KIND_PRIORITY = ("scheduling.k8s.io", "PriorityClass")
+CLUSTER_KIND_GATEWAY_CLASS = ("gateway.networking.k8s.io", "GatewayClass")
+CLUSTER_KIND_POLICY = ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy")
+CLUSTER_KIND_POLICY_BINDING = (
+    "admissionregistration.k8s.io",
+    "ValidatingAdmissionPolicyBinding",
+)
 # The reviewed policy of cluster-scoped kinds per add-on dir. An add-on story
 # appends its own entry in a reviewed pull request (CODEOWNERS gates platform/).
 # A kind outside the entry fails PT008; Namespace and wildcards never pass.
@@ -91,9 +97,44 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             CLUSTER_KIND_PRIORITY,
         }
     ),
+    "edge": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            CLUSTER_KIND_GATEWAY_CLASS,
+            CLUSTER_KIND_POLICY,
+            CLUSTER_KIND_POLICY_BINDING,
+        }
+    ),
+    "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "admission-policies": frozenset(
+        {
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy"),
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicyBinding"),
+        }
+    ),
 }
-# Extra destination namespaces per add-on dir (reviewed policy); none for now.
-ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+# Local add-ons that run no pod, so their pin has no image (PT009).
+ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
+# Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
+# writes one Role and RoleBinding in the namespace whose Rollouts it runs.
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
+    "argo-rollouts": ("website", "website-test"),
+}
+# Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
+RBAC_DIR = "platform/rbac"
+RBAC_PINNED = ("argo-rollouts", "edge")
+RBAC_GROUP = "rbac.authorization.k8s.io"
+RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
+# The add-on that creates the namespaces of other add-ons. Its project may hold
+# the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
+# and it refuses CreateNamespace=true in a project without the kind.
+NAMESPACES_ADDON = "namespaces"
+NAMESPACES_PROJECT = f"{ADDON_PROJECT_PREFIX}{NAMESPACES_ADDON}"
+PROTECTED_NAMESPACES = frozenset(
+    {ARGOCD_NAMESPACE, "default", "kube-node-lease", "kube-public", "kube-system"}
+)
 GLOB_CHARS = re.compile(r"[*?\[\]{}!]")
 KUSTOMIZATION_KEYS = frozenset({"apiVersion", "kind", "resources"})
 OVERLAY_KEYS = KUSTOMIZATION_KEYS | {"patches"}
@@ -251,12 +292,19 @@ DIAGNOSTICS = (
     ("pods.txt", ("--namespace", ARGOCD_NAMESPACE, "get", "pods", "-o", "wide")),
 )
 
+# Every namespace of the add-on carries it: a removed entry never deletes one.
+KEEP_ANNOTATIONS = {SYNC_OPTIONS_KEY: "Prune=false,Delete=false"}
+
 _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 _TEARDOWN_SIGNALS = (*_EXIT_SIGNALS, signal.SIGINT)
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# PT012 lets this one file name the API group of the Rollouts CRDs, and only as the
+# apiGroups of a rule; PT015 pins the resources and verbs of these rules.
+ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
+_ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 Opener = Callable[[str, int], bytes]
@@ -315,6 +363,20 @@ def _walk(node: Any, path: str = "") -> Iterator[tuple[str, Any, Any]]:
             if isinstance(item, str):
                 yield f"{path}[{index}]", index, item
             yield from _walk(item, f"{path}[{index}]")
+
+
+def _objects(docs: Iterable[Any]) -> Iterator[dict[Any, Any]]:
+    """Yield every object of ``docs``, with the items of a List instead of the List.
+
+    Argo CD and kubectl apply the ``items`` of any object that has them, whatever
+    its kind, so a check that reads only the top level would miss a wrapped object.
+    """
+    for doc in docs:
+        items = _dig(doc, "items")
+        if isinstance(items, list):
+            yield from _objects(items)
+        elif isinstance(doc, dict):
+            yield doc
 
 
 def _merge(base: Any, overlay: Any) -> Any:
@@ -547,10 +609,16 @@ def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
     return None
 
 
+def _has_no_image(name: str, base: Mapping[Any, Any], pin: Mapping[Any, Any]) -> bool:
+    """Whether this is a reviewed add-on without an image, in its pin and values."""
+    reviewed = name in ADDONS_WITHOUT_IMAGE
+    return reviewed and not pin.get("images") and "image" not in base
+
+
 def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
     """PT009: a local chart's values keep its image equal to the pin in every env."""
     base = ck.doc(f"{ADDONS_DIR}/{name}/values.yaml")
-    if base is None:
+    if base is None or _has_no_image(name, base, pin):
         return
     images = pin.get("images")
     images = images if isinstance(images, list) else []
@@ -777,8 +845,68 @@ def _check_cluster_kinds(ck: Checker, name: str, file: str, spec: Any) -> None:
         ck.add("PT008", file, "spec.clusterResourceWhitelist", message)
 
 
+def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
+    """Return one values file of an add-on; empty when missing (PT005) or invalid."""
+    rel = f"{ADDONS_DIR}/{name}/values{'-' + env if env else ''}.yaml"
+    return (ck.doc(rel) or {}) if (ck.root / rel).is_file() else {}
+
+
+def _namespace_names(ck: Checker) -> list[Any]:
+    entries = _values(ck, NAMESPACES_ADDON).get("namespaces")
+    return list(entries) if isinstance(entries, dict) else []
+
+
+def _namespace_entries_ok(entries: Any, names: Sequence[Any]) -> bool:
+    """Whether ``entries`` holds exactly ``names``, each only with a bool switch."""
+    return (
+        isinstance(entries, dict)
+        and list(entries) == list(names)
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"enabled"}
+            and type(item["enabled"]) is bool
+            for item in entries.values()
+        )
+    )
+
+
+def _check_namespaces_values(ck: Checker) -> None:
+    """PT014: reviewed names, one switch per name, namespaces that are never pruned."""
+    rel = f"{ADDONS_DIR}/{NAMESPACES_ADDON}/values.yaml"
+    base = _values(ck, NAMESPACES_ADDON)
+    names = _namespace_names(ck)
+    known = {*_addon_dirs(ck.root), *sum(ADDON_EXTRA_NAMESPACES.values(), ())}
+    known -= PROTECTED_NAMESPACES | {NAMESPACES_ADDON} | _tenant_projects(ck.root)
+    for name in names:
+        if name not in known:
+            message = (
+                "must be the namespace of another add-on, not protected or a tenant"
+            )
+            ck.add("PT014", rel, f"namespaces.{name}", message)
+    for env in ENVIRONMENTS:
+        file = f"{ADDONS_DIR}/{NAMESPACES_ADDON}/values-{env}.yaml"
+        merged = _merge(base, _values(ck, NAMESPACES_ADDON, env))
+        if not _namespace_entries_ok(merged.get("namespaces"), names):
+            message = f"must hold exactly {names}, each with only enabled: true|false"
+            ck.add("PT014", file, "namespaces", message)
+        if merged.get("annotations") != KEEP_ANNOTATIONS:
+            ck.add("PT014", file, "annotations", f"must be {KEEP_ANNOTATIONS}")
+
+
+def _check_namespaces_project(ck: Checker, file: str, spec: Any) -> None:
+    """PT014: the project may create exactly the namespaces of the values, by name."""
+    names = _namespace_names(ck)
+    expected = [{"group": "", "kind": "Namespace", "name": name} for name in names]
+    if (_dig(spec, "clusterResourceWhitelist") or []) != expected:
+        message = f"must be exactly {expected}"
+        ck.add("PT014", file, "spec.clusterResourceWhitelist", message)
+
+
 def _check_addon_project(ck: Checker, name: str, file: str, spec: Any) -> None:
-    _check_cluster_kinds(ck, name, file, spec)
+    if name == NAMESPACES_PROJECT:
+        _check_namespaces_project(ck, file, spec)
+    else:
+        _check_cluster_kinds(ck, name, file, spec)
     missing = ARGOPROJ_KINDS - _kinds(_dig(spec, "namespaceResourceBlacklist"))
     if missing:
         kinds = ", ".join(sorted(kind for _group, kind in missing))
@@ -824,7 +952,8 @@ def _check_project_common(
 ) -> None:
     """PT008 rules shared by every project: name, wildcards, Namespace.
 
-    ``Namespace`` is allowed only in ``platform-tenancy``.
+    ``Namespace`` is allowed only in ``platform-tenancy`` and, as a cluster-scoped
+    kind with exact names (PT014), in ``addon-namespaces``.
     """
     for path, _key, value in _walk(spec, "spec"):
         if path == "spec.description":
@@ -833,7 +962,8 @@ def _check_project_common(
             ck.add("PT008", file, path, "wildcards are not allowed")
     for key in ("clusterResourceWhitelist", "namespaceResourceWhitelist"):
         forbidden = _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS
-        if forbidden and name != TENANCY_PROJECT:
+        named = name == NAMESPACES_PROJECT and key == "clusterResourceWhitelist"
+        if forbidden and name != TENANCY_PROJECT and not named:
             ck.add("PT008", file, f"spec.{key}", "Namespace is not allowed")
     _check_project_name(ck, name, file, tenants)
 
@@ -1043,6 +1173,13 @@ def _chart_internal(rel: str) -> bool:
     return vendored or templates or rel.startswith(f"{TENANCY_DIR}/templates/")
 
 
+def _names_argo_objects(rel: str, text: str) -> bool:
+    """Whether a template names Argo CD objects, apart from the Rollouts RBAC."""
+    if rel == ARGO_RBAC_FILE:
+        text = _ARGO_RBAC_GROUP.sub("", text)
+    return bool(_ARGO_TEXT.search(text))
+
+
 def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
     """PT012: add-on templates (not argocd) never mention Argo CD objects.
 
@@ -1061,14 +1198,14 @@ def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
             except (OSError, ValueError):
                 ck.add("PT012", rel, "", "template is not readable text")
                 continue
-            if _ARGO_TEXT.search(text):
+            if _names_argo_objects(rel, text):
                 ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
     """PT012: argoproj.io objects live only in projects, applicationsets, root."""
     for rel in _stray_candidates(ck):
-        if any(_argo_object(doc) for doc in ck.docs(rel) or []):
+        if any(_argo_object(doc) for doc in _objects(ck.docs(rel) or [])):
             ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
@@ -1207,8 +1344,8 @@ def rendered_priority_problems(
 ) -> list[str]:
     """Why the PriorityClasses of the rendered chart differ from the reviewed four."""
     got: dict[str, list[tuple[Any, ...]]] = {}
-    for doc in _yaml().safe_load_all(rendered):
-        if _dig(doc, "kind") == "PriorityClass":
+    for doc in _objects(_yaml().safe_load_all(rendered)):
+        if doc.get("kind") == "PriorityClass":
             name = str(_dig(doc, "metadata", "name"))
             got.setdefault(name, []).append(_priority_summary(doc))
     want = {
@@ -1235,7 +1372,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT013 and return unique findings."""
+    """Run offline rules PT001-PT014 and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -1248,6 +1385,8 @@ def run_check(root: Path) -> list[Finding]:
             _check_chart(ck, name, pin)
             if _dig(pin, "chart", "upstream") is False:
                 _check_local_values(ck, name, pin)
+    if NAMESPACES_ADDON in dirs:
+        _check_namespaces_values(ck)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
         _check_argocd_values(ck, pins[SELF_ADDON])
     if SELF_ADDON in dirs:
@@ -1368,15 +1507,22 @@ def _dump_chart(chart: Mapping[Any, Any]) -> str:
 
 
 def _rewrite_image_tags(values: Path, images: Sequence[Any]) -> str:
-    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image."""
+    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image.
+
+    The tag follows either ``repository: <name>`` or, for charts that split the
+    name, ``registry: <host>`` and ``repository: <rest>``.
+    """
     text = values.read_text(encoding="utf-8")
     for image in images:
         if not isinstance(image, dict):
             continue
         name = str(image.get("name"))
         ref = f"{image.get('tag')}@{image.get('digest')}"
+        host, _, rest = name.partition("/")
+        split = rf"registry:[ \t]*{re.escape(host)}[ \t]*\n[ \t]*repository:[ \t]*"
         pattern = re.compile(
-            rf"(^[ \t]*repository:[ \t]*{re.escape(name)}[ \t]*\n[ \t]*tag:[ \t]*)\S+",
+            rf"(^[ \t]*(?:repository:[ \t]*{re.escape(name)}|{split}{re.escape(rest)})"
+            r"[ \t]*\n[ \t]*tag:[ \t]*)\S+",
             re.MULTILINE,
         )
         text, count = pattern.subn(lambda match, ref=ref: match.group(1) + ref, text)
@@ -1564,6 +1710,11 @@ def render_argocd(
         argv += ["--kube-version", cluster.kube_version]
         for version in cluster.api_versions:
             argv += ["--api-versions", version]
+    return _helm_template(argv, runner)
+
+
+def _helm_template(argv: list[str], runner: Runner) -> str:
+    """Run one ``helm template`` with an empty helm home and return its output."""
     with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
         env_vars = _helm_env(Path(home))
         stdio = Stdio(env=env_vars)
@@ -1845,8 +1996,8 @@ def _gateway(cfg: E2EConfig, deps: Deps) -> str:
     raise ToolError(f"docker network {network} has no IPv4 gateway")
 
 
-def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
-    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+def _commit_sha(runner: Runner, git: Sequence[str], what: str) -> str:
+    sha = _call(runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
     if not re.fullmatch(r"[\da-f]{40}", sha):
         raise ToolError(f"{what} HEAD is not a commit SHA: {sha!r}")
     return sha
@@ -1855,7 +2006,7 @@ def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
 def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
     """Record the tested checkout: its HEAD and ``clean`` or ``dirty``."""
     git = ["git", "-C", str(cfg.repo)]
-    sha = _commit_sha(deps, git, "source")
+    sha = _commit_sha(deps.runner, git, "source")
     status = _call(deps.runner, [*git, "status", "--porcelain"], timeout=60)
     return sha, "dirty" if status.stdout.strip() else "clean"
 
@@ -1897,17 +2048,25 @@ def _append_source(cfg: E2EConfig, deps: Deps, url: str) -> None:
     print(_call(deps.runner, argv, timeout=cfg.timeout).stdout, end="", flush=True)
 
 
-def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
-    srv = cfg.srv
+def _git_argv(srv: Path) -> list[str]:
     git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
     git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
-    git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
-    init = ["git", "init", "--quiet", "--initial-branch=main", str(srv)]
+    return git + ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
+
+
+def commit_served(srv: Path, runner: Runner, message: str) -> str:
+    """Commit every change of the repository that the daemon serves; return HEAD."""
+    git = _git_argv(srv)
+    _call(runner, [*git, "add", "--all"], timeout=60)
+    commit = [*git, "commit", "--quiet", "--no-verify", "-m", message]
+    _call(runner, commit, timeout=60)
+    return _commit_sha(runner, git, "snapshot")
+
+
+def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
+    init = ["git", "init", "--quiet", "--initial-branch=main", str(cfg.srv)]
     _call(deps.runner, init, timeout=60)
-    _call(deps.runner, [*git, "add", "--all"], timeout=60)
-    commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
-    _call(deps.runner, commit, timeout=60)
-    return _commit_sha(deps, git, "snapshot")
+    return commit_served(cfg.srv, deps.runner, "platform snapshot")
 
 
 def _snapshot(cfg: E2EConfig, deps: Deps, url: str, helm: str) -> str:
@@ -2285,6 +2444,23 @@ def _tenancy_e2e(
     _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
 
 
+def _admission_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the admission policies of the service namespaces (S6.5)."""
+    script = cfg.repo / "scripts" / "platform_admission.py"
+    argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--timeout", str(cfg.timeout)]
+    _phase(deps, "admission e2e", argv, cfg.timeout * 4)
+
+
+def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the Roles of the argo-rollouts add-on on the same cluster (S4.3)."""
+    script = cfg.repo / "scripts" / "platform_rollouts_smoke.py"
+    argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--timeout", str(cfg.timeout)]
+    _phase(deps, "rollouts smoke", argv, cfg.timeout * 6)
+
+
 def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Run the vilna-service web-profile smoke (S7.8) on the same cluster."""
     script = cfg.repo / "scripts" / "platform_chart_smoke.py"
@@ -2294,6 +2470,20 @@ def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     argv += ["--artifacts", str(cfg.repo / ARTIFACT_DIR / cfg.name)]
     argv += ["--timeout", str(cfg.timeout)]
     _phase(deps, "chart smoke", argv, cfg.timeout * 4)
+
+
+def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Turn on the edge and the holding page through Argo CD and probe them.
+
+    It runs last: it leaves the Gateway API CRDs behind, which the smoke refuses,
+    and it stops Argo CD at its end.
+    """
+    script = cfg.repo / "scripts" / "platform_edge.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--root", str(cfg.srv), "--timeout", str(cfg.timeout)]
+    _phase(deps, "edge e2e", argv, cfg.timeout * 8)
 
 
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
@@ -2317,7 +2507,10 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _admission_e2e(cfg, deps, state)
+    _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
+    _edge_e2e(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,
@@ -2483,12 +2676,89 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
+def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], Any]:
+    """Return the RBAC fields of each object by kind, namespace and name.
+
+    A Namespace counts too: it decides which pods its namespace admits.
+    """
+    found: dict[tuple[str, ...], list[Any]] = {}
+    for doc in _objects(docs):
+        rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
+        if not (rbac or doc.get("kind") == "Namespace"):
+            continue
+        cluster = not rbac or str(doc.get("kind")).startswith("Cluster")
+        where = "" if cluster else _dig(doc, "metadata", "namespace") or namespace
+        key = (str(doc.get("kind")), str(where), str(_dig(doc, "metadata", "name")))
+        fields = {name: doc[name] for name in RBAC_FIELDS if name in doc}
+        found.setdefault(key, []).append(fields)
+    return found
+
+
+def _rendered_objects(
+    root: Path, name: str, env: str, helm: str, runner: Runner
+) -> list[dict[Any, Any]]:
+    """Return the objects of one add-on, rendered with ``enabled=true``."""
+    chart = root / ADDONS_DIR / name
+    argv = [helm, "template", name, str(chart), "--namespace", name]
+    for item in ("values.yaml", f"values-{env}.yaml"):
+        argv += ["--values", str(chart / item)]
+    argv += ["--set", "enabled=true"]
+    return list(_objects(_yaml().safe_load_all(_helm_template(argv, runner))))
+
+
+def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
+    """Return the objects outside the add-on's own namespace that are not RBAC."""
+    found = []
+    for doc in docs:
+        where = _dig(doc, "metadata", "namespace") or namespace
+        rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
+        if where != namespace and not rbac:
+            found.append(f"{doc.get('kind')}/{where}/{_dig(doc, 'metadata', 'name')}")
+    return sorted(found)
+
+
+def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
+    """Why the rendered objects of an add-on break its RBAC pins (PT015)."""
+    got, want = _rbac_objects(docs, name), _rbac_objects(reviewed or [], name)
+    keys = got.keys() | want.keys()
+    changed = {key for key in keys if got.get(key) != want.get(key)}
+    problems = [
+        f"{'/'.join(filter(None, key))} differs from the render"
+        for key in sorted(changed)
+    ]
+    for item in _foreign_objects(docs, name):
+        problems.append(f"{item} is not allowed outside the namespace {name}")
+    return problems
+
+
+def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT015: reviewed RBAC only, and nothing else outside the own namespace.
+
+    It covers every add-on in ``RBAC_PINNED`` or ``ADDON_EXTRA_NAMESPACES``: the
+    kinds of an AppProject apply in all its destinations, so the project alone would
+    also let the add-on write, for example, a NetworkPolicy in a service namespace.
+    Every environment is rendered with ``enabled=true``, so prod is checked while
+    the add-on is still off there.
+    """
+    findings = []
+    names = sorted({*RBAC_PINNED, *ADDON_EXTRA_NAMESPACES})
+    for name in (item for item in names if (root / ADDONS_DIR / item).is_dir()):
+        rel = f"{RBAC_DIR}/{name}.yaml"
+        reviewed = _load_yaml_file(root / rel)
+        for env in ENVIRONMENTS:
+            docs = _rendered_objects(root, name, env, helm, runner)
+            for message in _pinned_problems(docs, reviewed.get(env), name):
+                findings.append(Finding("PT015", rel, env, message))
+    return findings
+
+
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     findings = run_check(Path(args.root))
     if args.helm:
         if not Path(args.helm).is_file():
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
+        findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

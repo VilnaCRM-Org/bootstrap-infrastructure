@@ -1,0 +1,5 @@
+namespaces:
+  argo-rollouts:
+    enabled: false
+  holding-page:
+    enabled: false

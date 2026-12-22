@@ -1,0 +1,6 @@
+apiVersion: v2
+name: holding-page
+description: Static holding page for the public hosts until the website first serve (issue 772, S39.12). Local chart without an upstream; disabled until the edge Gateway and the Gateway API kinds exist.
+type: application
+version: 0.1.0
+appVersion: 2.44.3

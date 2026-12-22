@@ -1,0 +1,9 @@
+# The disposable clusters: the test values. The e2e turns this on in its own copy.
+enabled: false
+replicas: 1
+edgeRole: edge-traefik-test
+zone: vilnacrmtest.com
+hostnames:
+  - vilnacrmtest.com
+  - www.vilnacrmtest.com
+  - app.vilnacrmtest.com
