@@ -666,6 +666,31 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx, a timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           # BuildKit v0.35.1 writes SLSA v1 provenance; read each platform predicate back from the index.
           inspected="$(docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
           for platform in linux/amd64 linux/arm64; do
@@ -683,20 +708,20 @@ jobs:
           differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
             || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
           load_key
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
           for platform in linux/amd64 linux/arm64; do
             slug="${platform//\//-}"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
           done
           signatures=key
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes --recursive "$reference"
+            sigstore sign --yes --recursive "$reference"
             for platform in linux/amd64 linux/arm64; do
               slug="${platform//\//-}"
-              cosign attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-              cosign attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+              sigstore attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+              sigstore attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
             done
             signatures=key+keyless
           fi
@@ -861,11 +886,36 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx, a timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           load_key
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes "$reference"
+            sigstore sign --yes "$reference"
           fi
           key_flags=(--key "$key_dir/cosign.pub")
           identity_flags=(

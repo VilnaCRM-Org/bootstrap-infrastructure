@@ -193,6 +193,24 @@ or a different error (for example a network error) fails the step. cosign stores
 only the typed `buildDefinition` of a SLSA v1 predicate in the attestation, so the
 provenance comparison covers `buildDefinition`.
 
+### Outages of the public Sigstore services
+
+Rekor and Fulcio are public services, and cosign itself gives up after two attempts.
+The signing steps repeat a `cosign sign` or `cosign attest` call up to four times
+(waiting 10, 40 and 90 seconds) when its error line shows that a `*.sigstore.dev`
+service did not answer: HTTP 429 or 5xx, a timeout, a broken connection, or a
+conflicting log entry that could not be read back. Every other failure stops at once,
+among them a rejected request, a TLS or signature verification error, a wrong key and
+any registry error. After the fourth attempt the job fails.
+
+A repetition cannot hide a missing or wrong signature. cosign uploads to the registry
+only after the log has answered, and a new attempt signs the same digest again with a
+new signature, so the log entry that caused a conflict does not come back. A repeated
+`sign --recursive` can leave a second valid signature on a digest that the failed
+attempt had already signed. The verify step does not use the result of the signing
+calls: it checks both methods on the index and on both platform manifests, and exactly
+two attestations of each type.
+
 ### Verifying as a client
 
 Key (works against the committed public key, also offline with `--offline=true`):
