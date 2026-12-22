@@ -46,12 +46,30 @@ ANNOTATIONS = {
 # A placeholder has none of these keys. A missing key would also stop the set.
 RELEASE_KEYS = ("source-sha", "image.digest", "chart.digest", "chart.version")
 DEPLOY_ENVS = ("test", "prod")
+# Seconds between two looks at the release files; the matrix takes the smallest of its
+# generators. With the revision cache of the repo-server (30 s, platform/addons/argocd)
+# a rollback is seen after 90 s at most. The Application needs no interval of its own:
+# Argo CD compares it at once when its source changes.
+REQUEUE = 60
 # Admission policies that S6.5 must enforce before the first service is deployed.
 REQUIRED_POLICIES = (
     "vilna-tenancy-rbac",
     "vilna-tenancy-externalips",
     "vilna-route-secrets",
 )
+
+# Argo Rollouts changes the weights of a route during a canary. Argo CD must neither see
+# that as drift nor write the weights back when it deploys something else.
+# ApplyOutOfSyncOnly does the second part, and not RespectIgnoreDifferences: that option
+# copies the live value into the applied object. The rules of an HTTPRoute are an atomic
+# list, so Argo CD v3.6.3 would copy the whole list (normalizeTargetResources in
+# controller/sync.go), and no change of a path or a header filter would ever arrive.
+ROUTE_WEIGHTS = {
+    "group": "gateway.networking.k8s.io",
+    "kind": "HTTPRoute",
+    "jqPathExpressions": [".spec.rules[].backendRefs[].weight"],
+}
+SYNC_OPTIONS = ("ServerSideApply=true", "ApplyOutOfSyncOnly=true")
 
 Add = Callable[[str, str, str, str], None]
 Render = Callable[[str, Path, Path], str]
@@ -77,6 +95,7 @@ def expected_appset() -> dict[str, Any]:
             "repoURL": SERVICE_REPO,
             "revision": "{{ .values.revision }}",
             "files": [{"path": RELEASE_FILE}],
+            "requeueAfterSeconds": REQUEUE,
         },
         "selector": {
             "matchExpressions": [
@@ -123,9 +142,10 @@ def expected_appset() -> dict[str, Any]:
                     "project": NAMESPACE,
                     "source": source,
                     "destination": {"server": pt.IN_CLUSTER, "namespace": NAMESPACE},
+                    "ignoreDifferences": [ROUTE_WEIGHTS],
                     "syncPolicy": {
                         "automated": {"prune": True, "selfHeal": True},
-                        "syncOptions": ["ServerSideApply=true"],
+                        "syncOptions": list(SYNC_OPTIONS),
                     },
                 },
             },
@@ -365,6 +385,7 @@ def _check_discovered(name: str, app: Any, record: Mapping[str, Any]) -> None:
         "project": name,
         "source": source,
         "destination": {"server": pt.IN_CLUSTER, "namespace": name},
+        "ignoreDifferences": [ROUTE_WEIGHTS],
     }
     got = {key: pt._dig(app, "spec", key) for key in want}
     want["annotations"] = expected_annotations(record)
