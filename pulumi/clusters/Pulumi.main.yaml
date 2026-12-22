@@ -59,12 +59,13 @@ config:
       importId: "203859931"
       wireguardIp: 10.89.0.2
       wireguardPublicKey: ly1dMuKRX/wXQcHCwVChHcvaunjA5IJ8xG+b5j34OzU=
-      # Rollout step 3 (docs/k3s-node-bootstrap.md): reinstall main-2 and join
-      # it to main-1. DESTRUCTIVE: wipes the disk. Needs a verified main-1 done
-      # report (RI016), the label allow-destructive-infra-change and the
-      # reinstall-run approval.
+      # Rebuild 1 step 2 (docs/k3s-node-bootstrap.md): reinstall main-2 and join
+      # the new main cluster at main-1 (RI005 needs a peer verified under
+      # rebuild 1). DESTRUCTIVE: wipes the disk. Needs the label
+      # allow-destructive-infra-change and the reinstall-run approval.
+      # Generation 1 was the first rollout.
       reinstall:
-        generation: 1
+        generation: 2
         role: join
     - name: main-3
       importId: "203859932"
