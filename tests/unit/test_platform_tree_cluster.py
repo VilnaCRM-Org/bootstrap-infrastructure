@@ -1586,6 +1586,27 @@ def test_chart_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     assert_cleaned(k3d)
 
 
+def test_rollouts_smoke_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    tenancy = next(i for i, c in enumerate(joined) if "platform_tenancy.py e2e" in c)
+    smoke = next(i for i, c in enumerate(joined) if "platform_rollouts_smoke.py" in c)
+    assert tenancy < smoke
+    argv = k3d.fake.calls[smoke]
+    assert argv[2] == "e2e"
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--repo"] == str(k3d.repo)
+    assert flags["--timeout"] == "10"
+
+
+def test_rollouts_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_rollouts_smoke.py e2e"] = done("", 1, "rbac boom")
+    assert k3d.run() == 1
+    assert "rollouts smoke exited 1: rbac boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
 def test_tenancy_e2e_runner_errors_are_tool_errors(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_tenancy.py e2e"] = subprocess.TimeoutExpired(["x"], 1)
     assert k3d.run() == 3

@@ -87,7 +87,8 @@ canary runs, so something has to send requests:
 - **Kubernetes API.** The upstream operator chart grants every verb on every Secret
   and ClusterRoleBinding of the cluster, so its RBAC is off. The operator and
   vmagent have Roles only in `observability` and in the namespaces of `watch`, and
-  the operator reads Secrets only in `observability`.
+  the operator reads Secrets only in `observability`. PT015 pins every rule in
+  `platform/rbac/observability.yaml`, so a new entry in `watch` changes that file too.
 - **ServiceMonitors** count for their own namespace only. vmagent sets the
   `namespace` label itself, so a service cannot report under another name. A
   `namespace` label of the target becomes `exported_namespace`.

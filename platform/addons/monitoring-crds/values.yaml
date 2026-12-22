@@ -1,5 +1,5 @@
 # Only ServiceMonitor and PrometheusRule. The VictoriaMetrics operator converts
-# them; the Prometheus operator itself is never installed. PT015 fails the check
+# them; the Prometheus operator itself is never installed. PT016 fails the check
 # when any other monitoring.coreos.com CRD renders in any add-on.
 enabled: false
 prometheus-operator-crds:

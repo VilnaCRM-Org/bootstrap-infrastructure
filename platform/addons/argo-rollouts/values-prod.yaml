@@ -3,8 +3,10 @@ enabled: false
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+serviceNamespace: website
 argo-rollouts:
   controller:
+    extraArgs: [--namespaced, --namespace=website]
     replicas: 2
     affinity:
       podAntiAffinity:

@@ -151,7 +151,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:0a1a95d4431c561c5fd7184868dc14d63f889727a0a2f8725ffe454201d9df3c
+      digest: sha256:04eec699c60e4e64a53affab61f93089fa5b82d851a45dc32ad316b503933dad
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -170,7 +170,7 @@ addons:
       path: platform/addons/monitoring-crds
       # renovate: datasource=helm registryUrl=https://prometheus-community.github.io/helm-charts depName=prometheus-operator-crds addon=monitoring-crds
       version: 33.0.2
-      digest: sha256:6006c10e03ac9cf07b01e180cc351bcaa10d1eb936c43405aa06fcdf32b25a61
+      digest: sha256:59657a14f60b50196e9ce5d183bc342aaa1d3e43bc9105d92a2bce021d4b1d54
     # Only CustomResourceDefinitions, so it has no image.
     released: 2026-11-11
     adopted: 2026-12-22
@@ -182,7 +182,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:a67327b9ba5b9a6a4a0d596129c23096a8cfac5c03560505b97668fa3bf14698
+      digest: sha256:955bf492e110a14a97607683ddcda9f0c05e2e9b9e89a7bdc9f5adf2af243030
     released: 2026-11-27
     adopted: 2026-12-22
     images:

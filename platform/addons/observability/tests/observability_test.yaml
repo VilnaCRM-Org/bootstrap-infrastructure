@@ -102,7 +102,7 @@ tests:
       - equal: {path: metadata.name, value: observability-operator}
       - notContains: {path: 'rules[0].resources', content: secrets}
       - notContains: {path: 'rules[0].resources', content: configmaps}
-      - lengthEqual: {path: rules, count: 12}
+      - lengthEqual: {path: rules, count: 11}
   - it: vmagent reads one Secret, its own configuration
     values: [../values.yaml, ../values-local.yaml]
     template: templates/rbac.yaml
