@@ -401,7 +401,9 @@ METRICS = (
     "# HELP x y\n"
     'traefik_service_requests_total{service="a-svc-holding-page-holding-page-0"} 3\n'
 )
-VALUES = ("edge", "holding-page", "namespaces")
+VALUES = ("edge", "holding-page", "namespaces", "observability")
+# The second pod has no address yet.
+TRAEFIK_PODS = {"items": [{"status": {"podIP": "10.42.0.7"}}, {"status": {}}]}
 
 
 def done(stdout: str = "", code: int = 0, stderr: str = "") -> Any:
@@ -434,6 +436,8 @@ class Cluster:
         self.unknown = "HTTP/1.1 404 Not Found\r\n\r\n"
         self.intruder = "blocked\n"
         self.metrics = METRICS
+        self.metrics_delay = 1
+        self.pods: Any = TRAEFIK_PODS
         self.policy_delay = 1
         self.refuse: Callable[[Any, bool], bool] = self.expected
         self.no_logs = False
@@ -482,6 +486,8 @@ class Cluster:
             return done(json.dumps({"items": self.applications()}))
         if "endpoints" in args:
             return done(json.dumps(ENDPOINTS))
+        if "pods" in args:
+            return done(json.dumps(self.pods))
         if args[0] == "apply":
             self.applied.append(json.loads(text)["items"])
         if "exec" in args:
@@ -502,8 +508,11 @@ class Cluster:
     def answer(self, script: str) -> str:
         if "nc -z" in script:
             return self.intruder
+        if script == "true":
+            return ""
         if "wget" in script:
-            return self.metrics
+            self.metrics_delay -= 1
+            return "" if self.metrics_delay >= 0 else self.metrics
         host, path = requested(script)
         if host not in HOSTS:
             return self.unknown
@@ -568,8 +577,26 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
     refreshed = [c[6:-2] for c in cluster.calls if "annotate" in c]
     assert refreshed == [
         ["application/namespaces"],
-        ["application/edge", "application/holding-page"],
+        ["application/edge", "application/holding-page", "application/observability"],
     ]
+    assert "targets" not in first["observability"]
+    target = {"namespace": "edge", "ports": [9100]}
+    assert second["observability"]["targets"] == [target]
+
+
+def test_e2e_scrapes_the_pods_as_the_collector_does(cluster: Cluster) -> None:
+    assert cluster.run() == 0
+    scripts = [c[-1] for c in cluster.calls if "wget" in c[-1]]
+    url = "http://10.42.0.7:9100/metrics"
+    assert scripts == [f"wget -q -T 5 -O - {url} || true"] * 2
+    pods = {doc["metadata"]["name"]: doc for doc in cluster.applied[1]}
+    # The network policy `agent` of the add-on selects these labels.
+    policies = (
+        ROOT / pt.ADDONS_DIR / "observability/templates/_helpers.tpl"
+    ).read_text(encoding="utf-8")
+    for name, value in pods["vmagent"]["metadata"]["labels"].items():
+        want = "{{ . }}" if value == "vmagent" else value
+        assert f"{name}: {want}\n" in policies
 
 
 def test_e2e_routes_only_the_echo_path_away_from_the_page(cluster: Cluster) -> None:
@@ -626,6 +653,7 @@ def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> N
         ({"unknown": OK}, "an unknown host was not answered with 404"),
         ({"intruder": "open\n"}, "pod intruder reached traefik.edge"),
         ({"metrics": "x 1\n"}, "no request count for the holding page"),
+        ({"pods": {"items": []}}, "no request count"),
         ({"policy_delay": 1000}, "the hostPort policy did not become active"),
         ({"refuse": lambda *_: True}, "policy case 'no hostPort' was refused"),
     ],
