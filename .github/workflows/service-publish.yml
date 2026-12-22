@@ -406,6 +406,22 @@ jobs:
           echo "::add-mask::$decoy_password"
           env "COSIGN_PASSWORD=$decoy_password" cosign generate-key-pair --output-key-prefix "$key_dir/decoy"
 
+      - name: Log in to GHCR
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Log helm in to the chart registry
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
       - name: Package the chart
         id: package
         if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.chart != ''
@@ -542,22 +558,6 @@ jobs:
           done
           echo "::error::local registry did not become ready"
           exit 1
-
-      - name: Log in to GHCR
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Log helm in to the chart registry
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Create the BuildKit builder
         if: steps.signing-key.outputs.key == 'present'

@@ -898,6 +898,8 @@ def test_install_prepare_and_chart_steps_are_wired_in_order() -> None:
         "Require the signing key",
         "Install buildx, syft, cosign and helm",
         "Prepare the signing key",
+        "Log in to GHCR",
+        "Log helm in to the chart registry",
         "Package the chart",
         "Build and push by digest",
         "Sign and attest the image",
