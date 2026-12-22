@@ -138,7 +138,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:2fecfeaa4210b737a27bd2897a0374fce5a3d41a9c82e1d4702fafefd6c90024
+      digest: sha256:d1362d2fd2054a9635897bc902d2bff742d176f324c99553663903beb8ae0897
     released: 2026-12-03
     adopted: 2026-12-21
     images:
