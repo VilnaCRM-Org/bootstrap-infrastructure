@@ -79,7 +79,9 @@ What runs there, from the charts on 2026-12-22:
 
 - **All containers of a pod count,** also init containers, debug containers and image volumes.
   A pod that already runs keeps its images when somebody changes something else in it. The
-  e2e does not try debug containers and image volumes.
+  e2e does not try debug containers; a run by hand on kind on 2026-12-22 refused a foreign
+  one. Image volumes are off in Kubernetes 1.34: the API server drops the field before any
+  policy sees it. Try one again when a new version turns them on.
 - **The lists follow the charts.** A unit test compares them with
   `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
   service that still uses an older library chart runs an older k6. So when the digest
