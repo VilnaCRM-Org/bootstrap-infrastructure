@@ -217,32 +217,32 @@ together and may use 2432 MiB; Argo CD sets neither and is planned with 0.45 GB.
 
 ## Enable
 
-Do test first, with at least two pull requests for the environment.
+Do test first. When the [edge](edge.md#enable) is on and synced, one pull request for the
+environment is enough:
 
-**First,** set `observability: {enabled: true}` in the add-on `namespaces` and
-`enabled: true` in `monitoring-crds`. Nothing runs yet: this creates the namespace and the
-two CRDs that the second one needs.
-
-**Then,** when the first is synced and the [edge](edge.md#enable) is on:
-
-1. Set `enabled: true` in `observability`.
-2. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
-   `{namespace: edge, ports: [9100]}` after the edge is on. An analysis needs the edge;
+1. Set `observability: {enabled: true}` in the add-on `namespaces`.
+2. Set `enabled: true` in `monitoring-crds` and in `observability`.
+3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
+   `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. Both also change
    `platform/rbac/observability.yaml` when they are not in it for the environment. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
-3. Turn on the synthetic load, in the edge and for the tenant
-   ([Before it is enabled](vilna-service-chart.md#before-it-is-enabled)). The tenant may
-   follow in a pull request of its own.
+4. Turn on the synthetic load, in the edge and for the tenant
+   ([Before it is enabled](vilna-service-chart.md#before-it-is-enabled)).
 
 A new service needs an entry in `services` and, for its namespace, an entry in
 `ADDON_EXTRA_NAMESPACES`, in the project and in `platform/rbac/observability.yaml`.
 
-Without the CRDs the sync of `observability` fails, and Argo CD retries it five times
-within 155 seconds. That is intended: the operator looks for them only when it starts.
+Nothing orders the Applications of one commit. Without its namespace or the CRDs the sync of
+`observability` fails, which is intended: the operator looks for the CRDs only when it
+starts. Argo CD retries five times within 155 seconds. It looks for a new commit every 2 to 3
+minutes, for each Application apart, so in rare cases `namespaces` or `monitoring-crds` comes
+after the last retry. Then `observability` stays failed until the next commit on `main`, of
+any content, starts a new sync. The tenant catalog needs such a commit before the first
+release anyway (`deploy.test: true`). Before that release, make sure that a commit followed.
 
 Check that the pods run, and that the query `up` returns 1 for every target. Both need kube
 credentials, which nobody has for the live clusters yet ([Edge](edge.md#enable)). Without
