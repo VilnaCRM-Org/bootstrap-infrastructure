@@ -467,10 +467,10 @@ dropping the host from the config alone fails the preview. There is no
 reviewed helper for state edits; use the owner's manual session of
 `docs/state-backend.md` section 5 and the same `pulumi state unprotect <urn>`
 and `pulumi state delete <urn>` as Withdrawal step 3, on the URN
-`zt-dns-public-<key>`. In order: (1) set `serve: false` if the host is served;
-(2) the state step for the record; (3) merge the PR that removes the host from
+`zt-dns-public-<key>`. In order: (1) only when all hosts go, apply `serve: false` first, since it
+takes every host offline; (2) the state step for the record; (3) merge the PR that removes the host from
 `hosts` (and `serve`/`enabled` if all go), whose preview must show no step for
-that record. Without this config change the next `up` creates the record
+that record; for one served host it shows one tunnel config update. Without this config change the next `up` creates the record
 again. (4) Delete the record in the Cloudflare dashboard. A kept record is
 unmanaged and the nightly no longer watches it.
 

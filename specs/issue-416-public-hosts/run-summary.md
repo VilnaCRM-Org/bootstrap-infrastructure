@@ -49,10 +49,9 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 | Flags restricted at the tunnel to OFREP evaluate paths | defence in depth; the POST-only, CORS and rate-limit HTTPRoute waits for S9.6 (second part of S3.10) |
 | HTTPRoutes not in this PR | S7.8 (#451) owns the website route, S39.12 the holding page, S3.1 the Gateway |
 | Zone ids not committed | not secret, but unreadable here without a token; #808 already lists them as an owner step |
-| `importIds` keyed `apex/www/app/flags` | `@` needs YAML quoting; keys equal resource names |
+| No import path (`importIds` removed) | the preview and plan token cannot read DNS; a conflicting record is deleted by hand first |
 
 ## Not verified
 
-- Nothing ran against Cloudflare. Apex CNAME next to MX/TXT, the path regex
-  at cloudflared and import behaviour are confirmed at the first rehearsal
-  `up`.
+- Nothing ran against Cloudflare. Apex CNAME next to MX/TXT, and the path
+  regex at cloudflared are confirmed at the first rehearsal `up`.

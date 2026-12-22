@@ -68,8 +68,8 @@ also true, the ingress rules are declared too. `serve` without `enabled` is
 refused (raises). The emergency take-down is `serve: false`: one tunnel-config
 update back to the catch-all 404, while the records stay (the guard refuses
 every DNS delete, so dropping `enabled` after an `up` fails the preview by
-design; removing a record is a reviewed owner step, gate R1 finding 3). First
-enable sets both to true in one PR. Reason: the admin tunnels of #808 can be
+design; removing a record is a reviewed owner step, gate R1 finding 3). They
+are turned on in two steps: `enabled` first, check the 404, then `serve`. Reason: the admin tunnels of #808 can be
 enabled before the edge exists; public hosts need the edge (S3.1) and the
 in-cluster cloudflared, otherwise Cloudflare answers 502 to the public.
 
@@ -145,7 +145,7 @@ bare 404. A parity test feeds the program's own resources for each switch
 combination through the guard builder and `check_zero_trust`.
 
 D7e. **`hosts` subset (M-WEB).** `flags` is out of scope for M-WEB until S9.6.
-`publicHosts.hosts` (optional, unset means all four) lists the declared
+`publicHosts.hosts` (required once `enabled` is true) lists the declared
 hosts; the committed value is `[apex, www, app]`, so enabling creates no
 `flags` record and no `flags` rule. Adding `flags` later is a reviewed config
 change. The edge target stays `http://traefik.edge.svc.cluster.local:80`.
@@ -174,12 +174,14 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
    `values-test.yaml`), confirm it is connected.
 4. Check each name in the zone; confirm that no MX target and no SPF `a`
    or `a:<name>` mechanism depends on the apex, `www`, `app` or `flags`
-   (proxying changes their A/AAAA answers to Cloudflare addresses); for a matching record commit its id in
-   delete a conflicting one by hand (no import path, see D6).
-5. Set `publicHosts.enabled: true` and `serve: true` on rehearsal, `/pulumi test preview`
-   (expect: 1 tunnel-config update, 3 DnsRecord creates or imports with
-   `hosts: [apex, www, app]`, no delete or replace), approved `up`; run the checks below. Then repeat on
-   main with `/pulumi prod preview`.
+   (proxying changes their A/AAAA answers to Cloudflare addresses); delete a
+   conflicting record by hand (no import path, see D6).
+5. Set `publicHosts.enabled: true` on rehearsal, `/pulumi test preview`
+   (expect 3 DnsRecord creates with `hosts: [apex, www, app]`, no delete or
+   replace), approved `up`; every host answers 404.
+6. Set `serve: true`, preview (expect 1 tunnel-config update only), approved
+   `up`; run the checks below. Then repeat steps 4 to 6 on main with
+   `/pulumi prod preview`.
 
 ## Verification
 
@@ -194,7 +196,7 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
   `/ofrep/v1/evaluate/flags/`, `/ofrep/v1/evaluate/flags/a/b`; the flags 404
   rule precedes the catch-all; `serve: false` with `enabled: true` keeps the
   records and the catch-all-only config; `serve` without `enabled` raises; an
-  an unknown `publicHosts` key and a missing `hosts` raise; each new guard rule has a pass and a fail
+  unknown `publicHosts` key and a missing `hosts` raise; each new guard rule has a pass and a fail
   test.
 - After enable (owner/coordinator, not in CI): `dig +short` returns
   Cloudflare addresses for the four names; `curl -sI https://flags.<zone>/`
@@ -206,9 +208,10 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
 ## Rollback
 
 `serve: false` in a reviewed PR, preview, approved `up`: the ingress tunnel
-answers 404 for every host within seconds; DNS is untouched. Deleting a record
-is a manual owner step in the dashboard followed by `pulumi state delete` of
-the protected resource, never a Pulumi delete.
+answers 404 for every host within seconds; DNS is untouched. Removing a record
+is a manual owner step, never a Pulumi delete: `pulumi state unprotect` and
+`pulumi state delete` of the resource, a PR that removes the host from
+`hosts`, then the delete in the dashboard (docs/cloudflare-access.md).
 
 ## Risks
 
