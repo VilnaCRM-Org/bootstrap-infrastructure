@@ -226,7 +226,7 @@ The bootstrap project also creates, per environment (`test`, `prod`):
   job of `contabo-drift.yml` (`docs/contabo-provider.md`, "Drift and
   idempotence").
 
-The six groups are matched by name and scope exactly once each, like the
+The seven groups are matched by name and scope exactly once each, like the
 admin groups; `Access: Apps and Policies Read` also exists at zone scope,
 which is why the scope is part of the match. The names come from the
 Cloudflare API token permissions reference (checked 2026-12-22); the scope
@@ -235,6 +235,9 @@ strings are confirmed at the first preview.
 Owner step: run `make state-backend-preview` from the PR head. It must show
 only creates: two environments, two deployment branch policies, two tokens
 and two environment secrets, and no change to any existing token or secret.
+When these resources exist and only a permission group is added (as for
+`Cache Settings`, #694), it must instead show an in-place update of exactly the
+four tokens (admin and edge read, test and prod) and nothing else.
 Then `make state-backend-up`, then the offline export (section 4). The
 nightly drift job fails closed (both legs `failed`, and a `test` failure
 blocks `/pulumi prod up`) until the environment, its branch policy and the
