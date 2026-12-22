@@ -850,8 +850,8 @@ environment, so the Job has the lowest priority in prod as well.
 
 The k6 image must be in `images.load` of the [admission policies](admission-policies.md#images),
 with the digest of the library chart that the service uses. It has no signature of ours, so
-a later signature check in the cluster needs an exemption for exactly that digest, or a
-signed copy.
+a later signature check in the cluster needs an exemption for exactly the digests in
+`images.load`, or a signed copy.
 
 ### Values of the website
 
@@ -1003,9 +1003,10 @@ With the analysis and the load off, the manifests are the same as with 0.7.0.
 ### Deferred
 
 - The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
-  by the live admission policies) depends on S6.4 and S6.5, which are outside
-  M-WEB and not in `platform/`. The offline admission checker below stands in
-  until they land.
+  by the live admission policies). Of S6.4 and S6.5 the
+  [admission policies](admission-policies.md) are in `platform/`, among them the image
+  list; the signature check and the policies on resource requests and non-root users are
+  not. The offline admission checker below stands in for those until they land.
 - `vilna-platform` ("both charts" of the story) is published with S7.9, the
   umbrella chart. This workflow publishes `vilna-service` only.
 

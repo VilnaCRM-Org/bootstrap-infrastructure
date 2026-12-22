@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from test_platform_tree_support import ROOT, load, pt
 
 pa = importlib.import_module("platform_admission")
@@ -54,8 +55,8 @@ class Cluster:
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
         for policy, item in pa._tenancy_probes("holding-page"):
             self.verdicts[key(item)] = policy
-        probe = [f"example.invalid/{pa.PROBE}{pa.DIGEST}"]
-        self.verdicts[key(pa.load_job(probe))] = pa.JOB_POLICY
+        probe = {"image": f"example.invalid/{pa.PROBE}{pa.DIGEST}"}
+        self.verdicts[key(pa.load_job(container=probe))] = pa.JOB_POLICY
         # Namespaces where Argo Rollouts has no Role.
         self.without_role = {"website"}
         self.relabel = pa.IMAGE_POLICY
@@ -487,47 +488,41 @@ def test_the_load_label_is_the_one_of_the_network_policies() -> None:
     assert f"metadata.labels['{tpt.LOAD_LABEL}'] == 'true'" in helpers
 
 
-def _judged(job: Any) -> dict[str, Any]:
-    """What the job policy looks at."""
-    template = job["spec"]["template"] if "spec" in job else job["template"]
-    spec = template["spec"]
-    return {
-        "images": [item["image"] for item in spec["containers"]],
-        "token": spec["automountServiceAccountToken"],
-        "account": spec.get("serviceAccountName"),
-        "volumes": [
-            (
-                sorted(set(item) - {"name"}),
-                (item.get("configMap") or {}).get("name"),
-            )
-            for item in spec["volumes"]
-        ],
-        "references": [
-            item
-            for container in spec["containers"]
-            for item in container.get("env", [])
-            if "valueFrom" in item
-        ],
-        "other": sorted({"initContainers", "imagePullSecrets"} & set(spec)),
-        "label": template["metadata"]["labels"][tpt.LOAD_LABEL],
-    }
+def test_the_admitted_job_is_the_one_of_the_library_chart() -> None:
+    """The suite of the consumer chart pins the render to the same Job."""
+    path = "tests/charts/vilna-service-consumer/tests/synthetic_load_test.yaml"
+    rendered = [
+        check["equal"]["value"]
+        for test in load(ROOT, path)["tests"]
+        for check in test["asserts"]
+        if check.get("equal", {}).get("path") == "spec.metrics[0].provider.job.spec"
+    ]
+    case = next(c for c in pa.cases() if c.name == "Job of the synthetic load")
+    assert rendered == [case.object["spec"]]
 
 
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
-def test_the_admitted_job_is_the_one_of_the_library_chart(tmp_path: Path) -> None:
-    kube = pt.Kube("kc", None, pt._run, 60)
-    session = ce.pe.Session(kube, tmp_path, ROOT, "k3d", "")
-    docs = ce.render(ce.Run(session, str(HELM), pa.OWN_IMAGE), ce.V1)
-    metrics = [
-        metric
-        for doc in docs
-        if doc["kind"] == "AnalysisTemplate"
+def test_the_suite_pins_the_real_render(tmp_path: Path) -> None:
+    consumer = ROOT / "tests/charts/vilna-service-consumer"
+    argv = [str(HELM), "template", "x", str(ce.cs._stage(ROOT, tmp_path))]
+    argv += ["-f", str(consumer / "values/valid/synthetic-load.yaml")]
+    done = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec B603
+    jobs = [
+        metric["provider"]["job"]["spec"]
+        for doc in yaml.safe_load_all(done.stdout)
+        if doc and doc["kind"] == "AnalysisTemplate"
         for metric in doc["spec"]["metrics"]
         if "job" in metric["provider"]
     ]
-    assert len(metrics) == 1
-    case = next(c for c in pa.cases() if c.name == "Job of the synthetic load")
-    assert _judged(metrics[0]["provider"]["job"]["spec"]) == _judged(case.object)
+    assert jobs == [pa.load_job()["spec"]]
+
+
+def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
+    text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
+    container = pa.load_job()["spec"]["template"]["spec"]["containers"][0]
+    assert f"c.args == {container['args']!r}" in text
+    names = {item["name"] for item in container["env"]}
+    assert set(re.findall(r"'((?:LOAD|K6)_[A-Z0-9_]+)'", text)) == names
 
 
 def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:

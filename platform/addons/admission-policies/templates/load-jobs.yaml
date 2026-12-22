@@ -51,18 +51,46 @@ spec:
         a Job of Argo Rollouts may mount only the ConfigMap with the script of the load
         and emptyDir volumes
       reason: Forbidden
+    # The image also has a shell, and k6 can load extensions and send results elsewhere. So
+    # it runs only what the library chart renders. Hooks and probes could start a program
+    # too, and a mount could replace one.
     - expression: >-
-        !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
-        !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+        variables.pod.containers.all(c, !has(c.command) && has(c.args) &&
+        c.args == ['run', '--quiet', '--no-usage-report', '--address', '', '/load/load.js'] &&
+        !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) &&
+        !has(c.startupProbe) && (!has(c.volumeMounts) ||
+        c.volumeMounts.all(m, m.mountPath in ['/load', '/tmp'])))
       message: >-
-        a Job of Argo Rollouts may name no pull Secret and take no environment variable
-        from another object
+        a Job of Argo Rollouts may start only k6 with the arguments and mount paths of the
+        library chart, without command, hooks and probes
       reason: Forbidden
     - expression: >-
-        {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
+        !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
+        !has(c.envFrom) && has(c.env) &&
+        c.env.exists(e, e.name == 'K6_AUTO_EXTENSION_RESOLUTION') &&
+        c.env.all(e, !has(e.valueFrom) && (e.name in ['LOAD_TARGET', 'LOAD_HOST',
+        'LOAD_PATHS', 'LOAD_REQUESTS_PER_MINUTE', 'LOAD_DURATION'] ||
+        (e.name == 'K6_AUTO_EXTENSION_RESOLUTION' && has(e.value) && e.value == 'false'))))
       message: >-
-        the pods of a Job of Argo Rollouts need the label
-        vilna.io/egress-synthetic-load with the value true
+        a Job of Argo Rollouts may set only the environment variables of the library chart,
+        as plain values, and name no pull Secret
+      reason: Forbidden
+    - expression: >-
+        !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
+        !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+        has(variables.pod.priorityClassName) &&
+        variables.pod.priorityClassName == 'vilna-test'
+      message: >-
+        a Job of Argo Rollouts must have the priority class vilna-test and may choose no
+        node: no tolerations, nodeSelector, nodeName or affinity
+      reason: Forbidden
+    - expression: >-
+        {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }} &&
+        object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
+        k == 'vilna.io/egress-synthetic-load')
+      message: >-
+        the pods of a Job of Argo Rollouts need the label vilna.io/egress-synthetic-load
+        with the value true, and may have no other label vilna.io/egress*
       reason: Forbidden
 ---
 {{ include "admission-policies.binding" (dict "name" "vilna-tenancy-load-jobs" "mode" .Values.images.mode) }}

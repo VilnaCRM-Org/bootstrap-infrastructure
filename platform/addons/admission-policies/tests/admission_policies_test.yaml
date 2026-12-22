@@ -244,7 +244,7 @@ tests:
     template: templates/load-jobs.yaml
     documentIndex: 0
     asserts:
-      - lengthEqual: {path: spec.validations, count: 5}
+      - lengthEqual: {path: spec.validations, count: 7}
       - equal:
           path: spec.validations[0].expression
           value: >-
@@ -265,14 +265,35 @@ tests:
       - equal:
           path: spec.validations[3].expression
           value: >-
-            !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
-            !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+            variables.pod.containers.all(c, !has(c.command) && has(c.args) &&
+            c.args == ['run', '--quiet', '--no-usage-report', '--address', '', '/load/load.js'] &&
+            !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) &&
+            !has(c.startupProbe) && (!has(c.volumeMounts) ||
+            c.volumeMounts.all(m, m.mountPath in ['/load', '/tmp'])))
       - equal:
           path: spec.validations[4].expression
           value: >-
+            !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
+            !has(c.envFrom) && has(c.env) &&
+            c.env.exists(e, e.name == 'K6_AUTO_EXTENSION_RESOLUTION') &&
+            c.env.all(e, !has(e.valueFrom) && (e.name in ['LOAD_TARGET', 'LOAD_HOST',
+            'LOAD_PATHS', 'LOAD_REQUESTS_PER_MINUTE', 'LOAD_DURATION'] ||
+            (e.name == 'K6_AUTO_EXTENSION_RESOLUTION' && has(e.value) && e.value == 'false'))))
+      - equal:
+          path: spec.validations[5].expression
+          value: >-
+            !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
+            !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+            has(variables.pod.priorityClassName) &&
+            variables.pod.priorityClassName == 'vilna-test'
+      - equal:
+          path: spec.validations[6].expression
+          value: >-
             (has(object.spec.template.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
-            object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
+            object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') &&
+            object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
+            k == 'vilna.io/egress-synthetic-load')
   - it: binds the job policy with the mode of the images
     values: [../values-test.yaml]
     set: {images.mode: Deny}

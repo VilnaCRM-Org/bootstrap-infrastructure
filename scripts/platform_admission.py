@@ -18,12 +18,15 @@ that must be admitted, and then runs the review.
 from __future__ import annotations
 
 import argparse
+import copy
+import functools
 import json
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import platform_tenancy as tpt
@@ -67,6 +70,9 @@ OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
 # The only account whose Jobs the job policy judges, and how the API server refuses it
 # in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
+# The Job that the library chart renders; unit tests keep the two equal.
+LOAD_JOB = Path(__file__).parents[1] / "tests/fixtures/platform/admission/load-job.yaml"
+EGRESS_CLASS = "vilna.io/egress-gateway-control"
 NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
 # the same name (platformBindings in the values of the add-on).
@@ -186,30 +192,29 @@ def pod(
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
+@functools.cache
+def _rendered_job() -> dict[str, Any]:
+    job: dict[str, Any] = pt._load_yaml_file(LOAD_JOB)
+    return job
+
+
 def load_job(
-    images: Sequence[str] = (LOAD_IMAGE,),
     namespace: str = NAMESPACE,
-    label: str = "true",
+    container: Mapping[str, Any] | None = None,
+    labels: Mapping[str, str] | None = None,
     **changes: Any,
 ) -> dict[str, Any]:
-    """Return the load Job of the library chart; ``changes`` go into its pod."""
-    spec = pod(*images, namespace=namespace)["spec"]
-    script = f"{namespace.removesuffix('-test')}-load"
-    spec["automountServiceAccountToken"] = False
-    spec["volumes"] = [
-        {"name": "load", "configMap": {"name": script}},
-        {"name": "tmp", "emptyDir": {}},
-    ]
-    template = {
-        "metadata": {"labels": {tpt.LOAD_LABEL: label}},
-        "spec": {**spec, **changes},
-    }
-    return {
-        "apiVersion": "batch/v1",
-        "kind": "Job",
-        "metadata": _meta(PROBE, namespace),
-        "spec": {"backoffLimit": 0, "template": template},
-    }
+    """Return the load Job of the library chart with changes of its pod.
+
+    ``container`` changes its container, ``labels`` its labels and ``changes`` the rest.
+    """
+    job = copy.deepcopy(_rendered_job())
+    job["metadata"]["namespace"] = namespace
+    template = job["spec"]["template"]
+    template["metadata"]["labels"].update(labels or {})
+    template["spec"]["containers"][0].update(container or {})
+    template["spec"].update(changes)
+    return job
 
 
 def _role_cases() -> Iterator[Case]:
@@ -403,18 +408,85 @@ def _job_volumes() -> Iterator[tuple[str, dict[str, Any]]]:
         ("another ConfigMap", {"configMap": foreign}),
         ("a hostPath", {"hostPath": {"path": "/etc"}}),
     ):
-        yield what, load_job(volumes=[{"name": "extra", **source}])
+        volumes = load_job()["spec"]["template"]["spec"]["volumes"]
+        yield what, load_job(volumes=[*volumes, {"name": "extra", **source}])
+
+
+def _job_containers() -> Iterator[tuple[str, dict[str, Any]]]:
+    """Other images, and whatever else could start another program."""
+    job = load_job()["spec"]["template"]["spec"]["containers"][0]
+    name = LOAD_IMAGE.partition("@")[0]
+    run = {"exec": {"command": ["sh"]}}
+    mounts = [*job["volumeMounts"], {"name": "load", "mountPath": "/usr/bin/k6"}]
+    for what, change in (
+        ("the image of the service", {"image": OWN_IMAGE}),
+        ("another digest of the load", {"image": name + DIGEST}),
+        ("the load by a tag", {"image": f"{name}:1.8.3"}),
+        ("a command", {"command": ["sh"]}),
+        (
+            "a remote output",
+            {"args": [*job["args"][:-1], "--out=cloud", job["args"][-1]]},
+        ),
+        ("another script", {"args": [*job["args"][:-1], "https://example.invalid/x"]}),
+        ("no arguments", {"args": []}),
+        ("a hook", {"lifecycle": {"postStart": run}}),
+        ("a liveness probe", {"livenessProbe": run}),
+        ("a readiness probe", {"readinessProbe": run}),
+        ("a startup probe", {"startupProbe": run}),
+        ("a mount over the program", {"volumeMounts": mounts}),
+    ):
+        yield what, load_job(container=change)
+    second = {**job, "name": "second", "image": OWN_IMAGE}
+    yield "a second container", load_job(containers=[job, second])
+    yield "an init container", load_job(initContainers=[{**job, "name": "init"}])
 
 
 def _job_environments() -> Iterator[tuple[str, dict[str, Any]]]:
+    env = load_job()["spec"]["template"]["spec"]["containers"][0]["env"]
     ref = {"name": PROBE}
-    key = {"name": "A", "valueFrom": {"secretKeyRef": {**ref, "key": "a"}}}
+    key = {"name": "LOAD_HOST", "valueFrom": {"secretKeyRef": {**ref, "key": "a"}}}
+    resolution = {"name": "K6_AUTO_EXTENSION_RESOLUTION", "value": "true"}
     for what, change in (
-        ("a variable from a Secret", {"env": [{"name": "B", "value": "b"}, key]}),
+        ("a variable from a Secret", {"env": [*env, key]}),
         ("every variable of a Secret", {"envFrom": [{"secretRef": ref}]}),
+        (
+            "a remote output by variable",
+            {"env": [*env, {"name": "K6_OUT", "value": "x"}]},
+        ),
+        ("an unknown variable", {"env": [*env, {"name": "A", "value": "a"}]}),
+        ("extensions turned on", {"env": [*env, resolution]}),
+        ("the default for extensions", {"env": env[1:]}),
     ):
-        item = load_job()
-        item["spec"]["template"]["spec"]["containers"][0].update(change)
+        yield what, load_job(container=change)
+
+
+def _job_pods() -> Iterator[tuple[str, dict[str, Any]]]:
+    """The other fields of the pod and its labels."""
+    mounting, unlabelled = load_job(), load_job()
+    del mounting["spec"]["template"]["spec"]["automountServiceAccountToken"]
+    del unlabelled["spec"]["template"]["metadata"]
+    term = {"matchExpressions": [{"key": "node", "operator": "Exists"}]}
+    required = {"nodeSelectorTerms": [term]}
+    affinity = {
+        "nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": required}
+    }
+    egress = {"vilna.io/egress": "external"}
+    for what, item in (
+        ("a mounted token", load_job(automountServiceAccountToken=True)),
+        ("the default for the token", mounting),
+        ("the account of the service", load_job(serviceAccountName="website")),
+        ("that account in the old field", load_job(serviceAccount="website")),
+        ("a pull Secret", load_job(imagePullSecrets=[{"name": PROBE}])),
+        ("a toleration", load_job(tolerations=[{"operator": "Exists"}])),
+        ("a node selector", load_job(nodeSelector={"kubernetes.io/os": "linux"})),
+        ("the name of a node", load_job(nodeName="node")),
+        ("an affinity", load_job(affinity=affinity)),
+        ("a higher priority", load_job(priorityClassName="vilna-prod")),
+        ("no label of the load", unlabelled),
+        ("another value of the label", load_job(labels={tpt.LOAD_LABEL: "false"})),
+        ("the label of external egress", load_job(labels=egress)),
+        ("the label of an egress class", load_job(labels={EGRESS_CLASS: "true"})),
+    ):
         yield what, item
 
 
@@ -422,30 +494,12 @@ def _job_cases() -> Iterator[Case]:
     """Argo Rollouts may create the load Job, and near misses of it."""
     yield Case("Job of the synthetic load", "", load_job(), ROLLOUTS_USER)
     # The policy judges Argo Rollouts only. The image policy judges the pod later.
-    yield Case("Job of another account", "", load_job([FOREIGN_IMAGE]))
-    other = LOAD_IMAGE.partition("@")[0]
-    unlabelled = load_job()
-    del unlabelled["spec"]["template"]["metadata"]
-    mounting = load_job()
-    del mounting["spec"]["template"]["spec"]["automountServiceAccountToken"]
-    init = pod(LOAD_IMAGE, init=[LOAD_IMAGE])["spec"]["initContainers"]
-    for what, item in (
-        ("the image of the service", load_job([OWN_IMAGE])),
-        ("another digest of the load", load_job([other + DIGEST])),
-        ("the load by a tag", load_job([f"{other}:1.8.3"])),
-        ("a second container", load_job([LOAD_IMAGE, OWN_IMAGE])),
-        ("an init container", load_job(initContainers=init)),
-        ("a mounted token", load_job(automountServiceAccountToken=True)),
-        ("the default for the token", mounting),
-        ("the account of the service", load_job(serviceAccountName="website")),
-        ("that account in the old field", load_job(serviceAccount="website")),
-        *_job_volumes(),
-        *_job_environments(),
-        ("a pull Secret", load_job(imagePullSecrets=[{"name": PROBE}])),
-        ("no label of the load", unlabelled),
-        ("another value of the label", load_job(label="false")),
-    ):
-        yield Case(f"Job of Argo Rollouts with {what}", JOB_POLICY, item, ROLLOUTS_USER)
+    other = load_job(container={"image": FOREIGN_IMAGE})
+    yield Case("Job of another account", "", other)
+    for kind in (_job_containers, _job_volumes, _job_environments, _job_pods):
+        for what, item in kind():
+            name = f"Job of Argo Rollouts with {what}"
+            yield Case(name, JOB_POLICY, item, ROLLOUTS_USER)
 
 
 def cases() -> list[Case]:
@@ -538,7 +592,8 @@ def _require_active(
 
 def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
     """Fail unless the job policy reacts, where Argo Rollouts may create Jobs at all."""
-    item = load_job([f"example.invalid/{PROBE}{DIGEST}"], namespace)
+    image = f"example.invalid/{PROBE}{DIGEST}"
+    item = load_job(namespace, {"image": image})
     try:
         lines = _violations(kube, "create", item, ROLLOUTS_USER)
     except pt.ToolError as exc:

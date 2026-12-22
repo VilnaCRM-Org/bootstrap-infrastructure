@@ -16,9 +16,9 @@ policy, whoever sends it.
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
 
-**Which namespaces.** The two `vilna-tenancy-*` policies apply where the label
+**Which namespaces.** The four `vilna-tenancy-*` policies apply where the label
 `vilna.io/tier` is `service`. Only the tenancy chart sets it, and a service project may not
-write Namespaces. The holding page is not a service and has no such label. Its own two
+write Namespaces. The holding page is not a service and has no such label. Its own three
 policies select it by `kubernetes.io/metadata.name`, a label that the API server sets and
 nobody can change.
 
@@ -113,22 +113,28 @@ into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the acco
 | `automountServiceAccountToken` | `false`, written out |
 | `serviceAccountName` | Empty or `default` |
 | Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
-| Environment | Plain values: no `valueFrom`, no `envFrom`. No pull Secret |
-| Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies |
+| `command`, `args` | No `command`, and exactly the arguments of the library chart. No hooks and no probes, because they could start another program |
+| Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
+| Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
+| Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies, and no other label `vilna.io/egress*`: NetworkPolicies add up |
+| Priority and node | The class `vilna-test`. No `tolerations`, `nodeSelector`, `nodeName` or `affinity` |
 
 It narrows what the account can do and gives no right to anybody. Jobs of other accounts are
-not judged here, but the image policy judges their pods. A unit test compares the admitted Job
-with the one that the library chart renders. A Job that is refused does not abort a canary: it
-stays without data and waits.
+not judged here, but the image policy judges their pods. The chart tests pin the rendered Job
+to `tests/fixtures/platform/admission/load-job.yaml`, which the e2e sends, so a change of the
+load in the library fails there and not in a release. Then change the policy first, let it
+admit both forms while a service uses the older library, and publish the library after that.
+A Job that is refused does not abort a canary: it stays without data and waits.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
 in `images.load` run in such a pod, also when a running pod gets the label later. **What stays
 open:** whoever can create a pod in the namespace can still run k6 there with a script or a
-command of his own. The policy does not compare the script. Such requests count as synthetic
-and never as visitors, so they can make up the traffic that `minRequestRate` asks for, but
-cannot hide errors of visitors. Only Argo CD and Argo Rollouts create pods there, both from
-reviewed commits.
+command of his own; the check of arguments is only for Jobs of Argo Rollouts. No policy
+compares the script in the ConfigMap. Such requests count as synthetic and never as
+visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
+errors of visitors. Only Argo CD and Argo Rollouts create pods there, both from reviewed
+commits.
 
 ### What the platform itself creates there
 
