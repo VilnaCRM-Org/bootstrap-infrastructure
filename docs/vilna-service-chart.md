@@ -8,9 +8,10 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.4.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
-`runtimeConfig` and `httpRoute` (S7.8), and 0.4.0 adds `egress`,
-`platformObjects` and `peerDiscovery` (S7.3).
+version is 0.5.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+`runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
+`platformObjects` and `peerDiscovery` (S7.3), and 0.5.0 adds `configFiles`
+(S7.14).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -100,6 +101,7 @@ must name the current library version.
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
+| `configFiles` | array | yes | Default `[]`. Up to 16 entries `{key, mountPath}`, no other field. `key` follows the `config` key pattern and must be a key of `config` (VS18). `mountPath` follows the `runtimeConfig.mountPath` pattern: absolute, no `..` or `.` segment, and not under `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`. See [Config files](#config-files-s714). |
 | `runtimeConfig` | object | yes | `enabled`, `command`, `env`, `mountPath`, `sizeLimit` and `resources` are required once set (all defaulted). See [Web services](#web-services-runtime-config-and-httproute). |
 | `runtimeConfig.enabled` | boolean | yes | Default `false`. |
 | `runtimeConfig.command` | array of strings | yes | Up to 32 non-empty strings. At least 1 when `enabled` (schema `if`/`then`). Default empty. |
@@ -332,6 +334,10 @@ word. The effective container port is `containerPort`, or `port` when
 | VS15 | With `peerDiscovery.enabled`, `serviceAccount.create` is true: the Role binds the service's own ServiceAccount, never the namespace default. | `peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default` |
 | VS16 | `peerDiscovery.enabled` and `platformObjects.enabled` are not both true: the chart policies allow no egress to the API server or to peers, so the Role could not be used. | `peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role` |
 | VS17 | With `platformObjects.enabled` in a namespace ending in `-test`, `platformObjects.env` is `test`. | `platformObjects.env %q must be "test" in the namespace %q; a "-test" namespace must not open the production data namespaces` |
+| VS18 | Each `configFiles[].key` is a key of `config`. | `configFiles[%d].key %q is not a key of config` |
+| VS19 | `configFiles[].mountPath` is unique. | `configFiles[%d].mountPath %q is used more than once` |
+| VS20 | No `configFiles` path lies inside another one. | `configFiles[%d].mountPath %q lies inside configFiles[%d].mountPath %q` |
+| VS21 | With `runtimeConfig.enabled`, no `configFiles` path equals, contains or lies inside `runtimeConfig.mountPath`. | `configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -408,7 +414,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.4.0
+    version: 0.5.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -633,6 +639,17 @@ or `401`, both handled), that the job token may call the Packages API after a
 `401`, the keyless signature and its Rekor entry, and `docker login` reaching
 cosign on the runner.
 
+### First published version
+
+The first version published is the one in `Chart.yaml` when the owner's key PR
+merges, and the workflow publishes only the version of the commit it runs on.
+The library therefore starts at 0.5.0 (S7.14), the version the website chart
+needs, as long as the `configFiles` PR merges before that. Publishing 0.4.0
+first would do no harm either: versions are immutable and independent, and the
+website pins 0.5.0; 0.4.0 would only be an unused version. Until the owner has
+created the environment, the secrets and `platform/signing/cosign.pub`, every run
+fails closed and nothing is published.
+
 ### Deferred
 
 - The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
@@ -675,7 +692,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.4.0
+    version: 0.5.0
     repository: oci://ghcr.io/vilnacrm-org/charts
 ```
 
@@ -687,7 +704,7 @@ build`:
 ```bash
 cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
 # helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.4.0 \
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.5.0 \
   --destination "$RUNNER_TEMP" > pull.log 2>&1
 grep -qx "Digest: $DIGEST" pull.log
 ```
@@ -733,6 +750,43 @@ manifest scanner reads insecure samples.
 The cluster half of S7.11 is deferred (see above). Add it to the k3d suite when
 the S6.4 and S6.5 policies land; the cases in
 `platform_chart_admission_cases.py` are the manifests to apply.
+
+### Config files (S7.14)
+
+`configFiles` mounts single keys of the chart's own ConfigMap as read-only files
+into the main container, with no init container. The website uses it for
+`/layout/runtime-config.js`: the image holds an empty file there, and the
+environment's version is mounted over it.
+
+```yaml
+vilna-service:
+  config:
+    RUNTIME_CONFIG_JS: 'window.__RUNTIME_CONFIG__ = JSON.parse("{...}");'  # the service chart fills this
+  configFiles:
+    - key: RUNTIME_CONFIG_JS                                  # a key of `config`
+      mountPath: /srv/website/site/layout/runtime-config.js
+```
+
+Per entry the main container gets `volumeMounts: {name: config-files, mountPath,
+subPath: <key>, readOnly: true}`. `subPath` is required because a plain
+ConfigMap mount is a set of symbolic links, which static servers often refuse.
+When the list is not empty the pod gets one volume `config-files` from the
+ConfigMap with `defaultMode: 292` (0444) and `items` for the listed keys only.
+The fixtures `values/valid/config-files.yaml` (the website's use) and
+`config-files-two.yaml` show both shapes.
+
+- A `subPath` mount does not follow ConfigMap updates. The pod template carries
+  `checksum/config`, a hash of the whole `config` map, so any change to a mounted
+  value changes the pod template and rolls the pods through the canary. The
+  helm-unittest suite asserts the annotation for two different values.
+- The ConfigMap is also the source of `envFrom`, so every key of `config`,
+  including the mounted one, is an environment variable of the container too.
+  Do not put a secret in `config`.
+- Output for a service that does not set `configFiles` is unchanged (all 12 valid
+  fixtures of 0.4.0 render byte for byte the same).
+- The offline admission checker (below) admits this mount: the volume is a
+  `configMap` and the mount is a read-only `subPath`. A `hostPath`, projected
+  token or `csi` volume under the same name is still refused.
 
 ## Add a component
 

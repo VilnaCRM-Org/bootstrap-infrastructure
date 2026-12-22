@@ -708,3 +708,69 @@ def test_the_reviewer_probes_are_denied() -> None:
     binding += "subjects: [{kind: Group, name: system:authenticated}]\n"
     assert _probe(role + "---\n" + binding) == {"AD007"}
     assert _probe("apiVersion: v1\nkind: Pod\nmetadata: x\nspec: 5\n") == {"AD009"}
+
+
+def test_a_read_only_subpath_config_map_mount_is_admitted() -> None:
+    doc = base()
+    pod(doc)["volumes"].append(
+        {
+            "name": "config-files",
+            "configMap": {
+                "name": "website",
+                "defaultMode": 292,
+                "items": [{"key": "K", "path": "K"}],
+            },
+        }
+    )
+    container(doc)["volumeMounts"] = [
+        {"name": "tmp", "mountPath": "/tmp"},
+        {
+            "name": "config-files",
+            "mountPath": "/srv/website/site/layout/runtime-config.js",
+            "subPath": "K",
+            "readOnly": True,
+        },
+    ]
+    assert rules(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("volume", "rule"),
+    [
+        ({"name": "config-files", "hostPath": {"path": "/etc"}}, "AD003"),
+        (
+            {
+                "name": "config-files",
+                "projected": {"sources": [{"serviceAccountToken": {"path": "t"}}]},
+            },
+            "AD003",
+        ),
+        ({"name": "config-files", "csi": {"driver": "x"}}, "AD003"),
+    ],
+)
+def test_the_same_mount_of_another_volume_type_is_still_refused(
+    volume: dict[str, Any], rule: str
+) -> None:
+    doc = base()
+    pod(doc)["volumes"].append(volume)
+    container(doc)["volumeMounts"] = [
+        {
+            "name": "config-files",
+            "mountPath": "/srv/x",
+            "subPath": "K",
+            "readOnly": True,
+        }
+    ]
+    assert rules(doc) == [rule]
+
+
+def test_a_privileged_pod_with_the_config_mount_is_still_refused() -> None:
+    doc = base()
+    pod(doc)["volumes"].append(
+        {"name": "config-files", "configMap": {"name": "website"}}
+    )
+    container(doc)["volumeMounts"] = [
+        {"name": "config-files", "mountPath": "/srv/x", "subPath": "K"}
+    ]
+    container(doc)["securityContext"]["privileged"] = True
+    assert rules(doc) == ["AD002"]

@@ -22,7 +22,8 @@
     "httpRoute",
     "egress",
     "platformObjects",
-    "peerDiscovery"
+    "peerDiscovery",
+    "configFiles"
   ],
   "properties": {
     "name": {
@@ -947,6 +948,38 @@
       "required": [
         "enabled"
       ]
+    },
+    "configFiles": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "mountPath"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+          },
+          "mountPath": {
+            "type": "string",
+            "maxLength": 256,
+            "allOf": [
+              {
+                "pattern": "^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$"
+              },
+              {
+                "not": {
+                  "pattern": "^/(tmp|bin|boot|dev|etc|lib|lib64|proc|root|run|sbin|sys|usr|var)(/|$)"
+                }
+              }
+            ]
+          }
+        }
+      }
     }
   },
   "$defs": {

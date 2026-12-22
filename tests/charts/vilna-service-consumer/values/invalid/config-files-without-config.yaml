@@ -1,0 +1,9 @@
+# expect-error: vilna-service: configFiles[0].key "A_FILE" is not a key of config
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  configFiles:
+    - key: A_FILE
+      mountPath: /srv/app/a.txt

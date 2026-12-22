@@ -1,0 +1,14 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 8080
+      containerPort: 8080
+  config:
+    RUNTIME_CONFIG_JS: 'window.__RUNTIME_CONFIG__ = JSON.parse("{}");'
+  configFiles:
+    - key: RUNTIME_CONFIG_JS
+      mountPath: /srv/website/site/layout/runtime-config.js
