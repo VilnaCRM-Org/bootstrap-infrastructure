@@ -187,8 +187,9 @@ first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
 
 Namespace: the add-on's Argo CD Application exists in every environment, and
-every template is gated by `enabled`. Test is enabled and renders the
-Deployment and NetworkPolicy; prod and local stay disabled and render nothing. The
+every template is gated by `enabled`. Test and prod are enabled and render the
+Deployment and NetworkPolicy, plus a PodDisruptionBudget in prod; local stays
+disabled and renders nothing. The
 `cloudflared` namespace is created by first boot on the init node together
 with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
 shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
@@ -255,8 +256,8 @@ the network path only. Use another node's hostname if one node is down.
    it in the issue and keep the add-on disabled until it is understood.
    For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
-   Secret. Test is enabled (#751); prod stays disabled until the test connector
-   is Healthy in Cloudflare and its pod runs.
+   Secret, test before prod. Test was enabled first and its connector was
+   Healthy in Cloudflare on 2026-12-22; prod is enabled after that proof (#751).
 7. Run the three checks below and record the results in the issue.
 
 ## Checks
@@ -356,9 +357,20 @@ to resume.
    `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR). The disabled
    chart renders no objects, and Argo CD's automated prune refuses to empty an
    Application's whole live set (`allowEmpty` is not set), so the pods stay.
-   Run a manual sync with prune for the `cloudflared` Application in the
-   Argo CD UI, or `argocd app sync cloudflared --prune`. Confirm that
-   `kubectl -n cloudflared get pods` shows none and that the `<stack>-ingress`
+   Argo CD runs in core mode, with no UI or API server, so start the manual
+   sync with prune through the Application itself. `<context>` is the kubectl
+   context of the cluster being withdrawn; name it in every command:
+
+   ```bash
+   kubectl --context <context> -n argocd patch application cloudflared --type merge \
+     -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   kubectl --context <context> -n argocd get application cloudflared \
+     -o jsonpath='{.status.operationState.phase} {.status.operationState.syncResult.revision}{"\n"}'
+   ```
+
+   Wait for `Succeeded` at the merge commit of the disable PR or a later one.
+   Confirm that `kubectl --context <context> -n cloudflared get pods` shows
+   none and that the `<stack>-ingress`
    connector shows no connections in Cloudflare. Then delete the Secret
    `cloudflared/tunnel-token`. Then the host connectors: each node runs the
    systemd unit `vilna-host-tunnel.service`, installed by first boot
