@@ -187,8 +187,9 @@ first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
 
 Namespace: the add-on's Argo CD Application exists in every environment, and
-every template is gated by `enabled`. Test is enabled and renders the
-Deployment and NetworkPolicy; prod and local stay disabled and render nothing. The
+every template is gated by `enabled`. Test and prod are enabled and render the
+Deployment and NetworkPolicy, plus a PodDisruptionBudget in prod; local stays
+disabled and renders nothing. The
 `cloudflared` namespace is created by first boot on the init node together
 with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
 shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
@@ -247,8 +248,8 @@ the network path only. Use another node's hostname if one node is down.
    it in the issue and keep the add-on disabled until it is understood.
    For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
-   Secret. Test is enabled (#751); prod stays disabled until the test connector
-   is Healthy in Cloudflare and its pod runs.
+   Secret, test before prod. Test was enabled first and its connector was
+   Healthy in Cloudflare on 2026-12-22; prod is enabled after that proof (#751).
 7. Run the three checks below and record the results in the issue.
 
 ## Checks
