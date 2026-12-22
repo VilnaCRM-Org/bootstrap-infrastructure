@@ -45,18 +45,30 @@ def test_a_stretch_grows_while_the_same_commit_answers() -> None:
 )
 def test_an_outage_a_gap_and_another_commit_start_a_new_stretch(later: Any) -> None:
     found = history((A, 0), *later)
-    assert found[0] == st.Stretch(A, 0, 0, open=False)
-    assert found[-1] == st.Stretch(A, later[-1][1], later[-1][1])
+    others = [st.Stretch(commit, now, now, open=False) for commit, now in later[:-1]]
+    assert found == [
+        *(item for item in others if item.commit),
+        st.Stretch(A, later[-1][1], later[-1][1]),
+    ]
 
 
 def test_a_clock_that_runs_back_starts_a_new_stretch() -> None:
-    assert len(history((A, 100), (A, 50))) == 2
+    assert history((A, 100), (A, 50)) == [st.Stretch(A, 50, 50)]
 
 
 def test_nothing_healthy_leaves_nothing_and_old_stretches_are_dropped() -> None:
     assert history((None, 0)) == []
-    many = [(item, 60 * n) for n, item in enumerate([A, B] * st.KEEP)]
-    assert len(history(*many)) == st.KEEP
+    many = [(f"{n:040x}", 60 * n) for n in range(st.KEEP + 5)]
+    assert [item.commit for item in history(*many)] == [
+        commit for commit, _now in many[-st.KEEP :]
+    ]
+
+
+def test_interruptions_never_push_out_the_commit_before() -> None:
+    flapping = [(commit, 60 * n) for n, commit in enumerate([A, None] * st.KEEP, 1)]
+    found = history((B, 0), *flapping, *every_quarter(A, 60 * 60, 9))
+    assert [item.commit for item in found] == [B, A]
+    assert st.soaked(found, A, SOAK, found[-1].seen) == ""
 
 
 QUARTER = 15 * 60

@@ -15,6 +15,8 @@ from release_record import SHA_RE
 
 # The workflow runs every 15 minutes, but GitHub delays and drops scheduled runs.
 MAX_GAP = 60 * 60
+# Different commits, not interruptions: a closed stretch is dropped when its commit
+# comes back, so the commit before it is never pushed out.
 KEEP = 20
 SCHEMA = 1
 
@@ -44,6 +46,7 @@ def advance(
             return [*done, replace(last, seen=now)]
         done.append(replace(last, open=False))
     if commit:
+        done = [item for item in done if item.commit != commit]
         done.append(Stretch(commit, now, now))
     return done[-KEEP:]
 

@@ -111,6 +111,12 @@ def test_the_state_comes_only_from_the_located_run() -> None:
     assert names.index("locate") < names.index("select")
     take, store = step(DOWNLOAD), step(UPLOAD, "promotion-state-website")
     assert take["if"] == "steps.locate.outputs.run-id != ''"
+    # A failed download fails the run before anything is stored.
+    assert "continue-on-error" not in TEXT
+    select = STEPS[names.index("select")]
+    assert select["env"]["STATE_RUN"] == "${{ steps.locate.outputs.run-id }}"
+    assert '--state-run "$STATE_RUN"' in select["run"]
+    assert "if" not in select and names.index("select") > STEPS.index(take)
     assert take["with"]["run-id"] == "${{ steps.locate.outputs.run-id }}"
     assert take["with"]["path"] == "${{ runner.temp }}/before"
     assert take["with"]["name"] == store["with"]["name"]
