@@ -1,0 +1,10 @@
+# Disabled until the enabling condition in docs/holding-page.md holds: the edge
+# Gateway (S3.1) is Programmed, the Gateway API CRDs exist, the namespace
+# `holding-page` exists and is admitted by the Gateway. Then set `enabled: true`.
+enabled: false
+replicas: 1
+zone: vilnacrmtest.com
+hostnames:
+  - vilnacrmtest.com
+  - www.vilnacrmtest.com
+  - app.vilnacrmtest.com

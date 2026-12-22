@@ -8,8 +8,9 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.3.0: 0.2.0 added `priorityClassName` (S38.5), and 0.3.0 adds
-`runtimeConfig` and `httpRoute` (S7.8).
+version is 0.4.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+`runtimeConfig` and `httpRoute` (S7.8), and 0.4.0 adds `egress`,
+`platformObjects` and `peerDiscovery` (S7.3).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -95,6 +96,9 @@ must name the current library version.
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
+| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
+| `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
+| `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
 | `runtimeConfig` | object | yes | `enabled`, `command`, `env`, `mountPath`, `sizeLimit` and `resources` are required once set (all defaulted). See [Web services](#web-services-runtime-config-and-httproute). |
 | `runtimeConfig.enabled` | boolean | yes | Default `false`. |
@@ -324,9 +328,69 @@ word. The effective container port is `containerPort`, or `port` when
 | VS11 | When `httpRoute.enabled`, within one `set`, `add` or `remove` list of a rule's `requestHeaders` or `responseHeaders`, each header name is unique, compared without regard to case. | `httpRoute.rules[%d].%s.%s[%d] header %q is used more than once; header names are case-insensitive` |
 | VS12 | With `runtimeConfig.enabled`, `name` is not `runtime-config`, the init container name. | `name "runtime-config" is the init container name; choose another name or disable runtimeConfig` |
 | VS13 | When `httpRoute.enabled`, each `parentRefs` entry is unique by namespace, name and `sectionName`, and a Gateway referenced more than once needs a `sectionName` on every reference. An omitted `namespace` counts as the release namespace, as in Gateway API. The Gateway API CRD enforces a similar rule with CEL, which kubeconform cannot evaluate; CEL compares namespaces only as written, so VS13 is slightly stricter. | `httpRoute.parentRefs[%d] repeats the Gateway %q; each parentRef must be unique` or `httpRoute.parentRefs[%d] needs a sectionName because the Gateway %q is referenced more than once` |
+| VS14 | With `platformObjects.enabled` and `egress.external`, `platformObjects.nodeCidrs` is not empty, so the external rule excludes the node addresses. | `platformObjects.nodeCidrs must list the node CIDRs when egress.external and platformObjects.enabled are both true; the external rule must exclude the node addresses` |
+| VS15 | With `peerDiscovery.enabled`, `serviceAccount.create` is true: the Role binds the service's own ServiceAccount, never the namespace default. | `peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default` |
+| VS16 | `peerDiscovery.enabled` and `platformObjects.enabled` are not both true: the chart policies allow no egress to the API server or to peers, so the Role could not be used. | `peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role` |
+| VS17 | With `platformObjects.enabled` in a namespace ending in `-test`, `platformObjects.env` is `test`. | `platformObjects.env %q must be "test" in the namespace %q; a "-test" namespace must not open the production data namespaces` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
+
+## Network isolation (S7.3)
+
+Network isolation has two layers. On our clusters `platform/tenancy` owns the
+Namespace, ResourceQuota, LimitRange and NetworkPolicies of every service (see
+[platform-tenancy.md](platform-tenancy.md)), and the service AppProject cannot
+write them. With the default values the library therefore renders none of those
+objects and only labels the pods:
+
+- `egress.classes: [kafka, databases]` sets `vilna.io/egress-kafka: "true"` and
+  `vilna.io/egress-databases: "true"` on the pod template (not on the selector).
+- `egress.external: true` sets `vilna.io/egress: external`.
+- With the defaults a pod has no egress label, so only the platform DNS rule
+  applies. A static website needs nothing else: the `runtime-config` init
+  container runs the same image and writes files into an `emptyDir`.
+- The egress labels are reserved: `commonLabels` rejects any key `vilna.io/egress`
+  or `vilna.io/egress-*`, so a label cannot be set around the `egress` values.
+- The route-register Job label `vilna.io/egress-gateway-control` belongs to the
+  Job template of S7.7 and is not rendered yet.
+
+A client cluster without `platform/tenancy` sets `platformObjects.enabled: true`.
+The library then also renders, for this service's pods only (selector labels):
+
+| Object | Rule |
+| --- | --- |
+| Namespace | The release namespace with Pod Security `restricted` labels. Helm cannot adopt an existing namespace, so install into a namespace that does not exist, or keep the switch off. |
+| ResourceQuota, LimitRange `tenancy` | From `quota` and `limitRange` (defaults: the `small` prod size of the tenancy chart, reduced to CPU, memory and pod count). |
+| `<name>-default-deny` | Ingress and Egress, no rules. |
+| `<name>-allow-dns` | Egress to CoreDNS in `kube-system`, 53 UDP and TCP. |
+| `<name>-ingress-edge` or `-ingress-api-gateway` | From namespace `edge` (or `api-gateway`, `api-gateway-test` with `env: test`) on the container ports of `ports[]`. |
+| `<name>-ingress-observability` | With `ingress.scrape` and `metrics.enabled`: from `observability` on the metrics port. |
+| `<name>-egress-<class>` | One per entry of `egress.classes`: that class namespace and ports only, for pods that carry the class label. |
+| `<name>-egress-external` | Only with `egress.external`: `0.0.0.0/0` on 443 and 587 except the reserved ranges and `nodeCidrs`, for pods that carry `vilna.io/egress: external`. |
+
+The class table in `templates/_networkpolicy.tpl` equals `classes` in
+`platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`
+fails when the two differ. In `env: test` every class namespace except
+`observability` gets the `-test` suffix, as in the tenancy chart.
+
+With `peerDiscovery.enabled` the library renders a Role with `get`, `list` and
+`watch` on `endpointslices` of `discovery.k8s.io`, and a RoleBinding to the
+service's own ServiceAccount, both in the release namespace. Nothing
+cluster-wide is granted. Because the service must read the API, the pod and the
+ServiceAccount set `automountServiceAccountToken: true`; with the switch off
+they stay `false`. The Role needs the Deny-mode `vilna-tenancy-rbac` policy to
+stay read-only on our clusters; the library itself never writes a verb other
+than the three.
+
+Limit: neither `platform/tenancy` nor the chart-owned policies allow egress to
+the API server, so a pod cannot use `peerDiscovery` until a platform rule for it
+exists. The library refuses the combination with `platformObjects.enabled`
+(VS16); with `platform/tenancy` the Role renders but the pod stays blocked. The
+website does not use it.
+
+Set `platformObjects.env: test` for a release in a `-test` namespace (VS17); the
+default `prod` would open the production data namespaces.
 
 ## Write a thin service chart
 
@@ -344,7 +408,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.3.0
+    version: 0.4.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -533,9 +597,6 @@ case that asserts the exact error text.
 
 ### Notes for later stories
 
-- S7.3: the pod has no service-account token. A reader of EndpointSlices (or
-  any other Kubernetes API) needs the token mounted by its own pod spec change;
-  the library does not mount it.
 - S7.4: add `metrics.path` with the ServiceMonitor, because no S7.2 object uses
   it. S7.4 also supplies the AnalysisTemplates that `canary.analysis` and
   analysis steps refer to by name, and the AnalysisTemplate CRD as a second
@@ -546,8 +607,8 @@ case that asserts the exact error text.
 - With `serviceAccount.create: false` the pod uses the namespace `default`
   ServiceAccount, with the token still unmounted
   (`automountServiceAccountToken: false`).
-- The metrics Service port is reachable cluster-wide until the S7.3
-  NetworkPolicies land.
+- The metrics Service port is reachable only as far as the namespace policy
+  allows: platform/tenancy opens it to `observability` through `scrapePorts`.
 - `serviceAccount.annotations` values are any string. The cluster-side trust
   policy stays the real control, not this schema.
 

@@ -276,6 +276,9 @@ Limits).
 - `make test-platform-tree` runs the unit tests of both scripts at 100% coverage.
 - `make test-platform-cluster CLUSTER=k3d|kind` runs the tenancy phase described
   in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).
+  On k3d its matrix proves the website case: a pod in `edge` reaches the
+  `website-test` listener on 8080 (T10), and a pod in a policy-free namespace
+  is refused (T11).
 
 ## Limits
 

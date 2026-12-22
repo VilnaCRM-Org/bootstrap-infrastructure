@@ -7,6 +7,7 @@ resources:
   - addon-namespaces.yaml
   - addon-cloudflared.yaml
   - addon-edge.yaml
+  - addon-holding-page.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml
