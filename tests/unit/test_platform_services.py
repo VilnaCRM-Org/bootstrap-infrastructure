@@ -89,9 +89,15 @@ def test_every_cluster_creates_only_its_own_environment() -> None:
         seen[env] = (key, catalog["git"]["values"])
         assert "ENV" not in str(doc)
     assert seen == {
-        "local": ("tenant.deploy.local", {"env": "local", "revision": "main"}),
-        "test": ("tenant.deploy.test", {"env": "test", "revision": "main"}),
-        "prod": ("tenant.deploy.prod", {"env": "prod", "revision": "deploy/prod"}),
+        "local": (
+            "tenant.deploy.local",
+            {"env": "local", "revision": "refs/heads/main"},
+        ),
+        "test": ("tenant.deploy.test", {"env": "test", "revision": "refs/heads/main"}),
+        "prod": (
+            "tenant.deploy.prod",
+            {"env": "prod", "revision": "refs/heads/deploy/prod"},
+        ),
     }
 
 
@@ -339,7 +345,7 @@ def test_fixture_sets_differ_only_in_names_and_inputs() -> None:
         assert (
             catalog["selector"]["matchExpressions"][0]["key"] == f"tenant.deploy.{env}"
         )
-        assert catalog["git"]["values"] == {"env": env, "revision": "main"}
+        assert catalog["git"]["values"] == {"env": env, "revision": "refs/heads/main"}
         assert release["git"]["repoURL"] == "git://x/y.git"
         want = tps.expected_appset()["spec"]["generators"][0]["matrix"]["generators"][1]
         assert release["selector"] == want["selector"]

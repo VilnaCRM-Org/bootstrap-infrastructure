@@ -155,7 +155,7 @@ APPSET: dict[str, Any] = {
             {
                 "git": {
                     "repoURL": CANONICAL,
-                    "revision": "main",
+                    "revision": "refs/heads/main",
                     "directories": [{"path": "platform/addons/*"}],
                 }
             }
@@ -174,7 +174,7 @@ APPSET: dict[str, Any] = {
                 },
                 "source": {
                     "repoURL": CANONICAL,
-                    "targetRevision": "main",
+                    "targetRevision": "refs/heads/main",
                     "path": "{{ .path.path }}",
                     "helm": {
                         "releaseName": "{{ .path.basename }}",
@@ -197,7 +197,7 @@ def root_app(env: str) -> dict[str, Any]:
             "project": "platform-root",
             "source": {
                 "repoURL": CANONICAL,
-                "targetRevision": "main",
+                "targetRevision": "refs/heads/main",
                 "path": f"platform/root/{env}",
             },
             "destination": {

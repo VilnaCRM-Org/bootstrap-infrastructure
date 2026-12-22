@@ -368,7 +368,19 @@ def test_pt006_services_must_follow_their_own_environment(tree: Path, env: str) 
     found = findings(tree, "PT006")
     assert len(found) == 1 and "patches[1]" in found[0]
     revision = pt.services_overlay_ops(env)[1]["value"]["revision"]
-    assert revision == {"test": "main", "prod": "deploy/prod"}[env]
+    branch = {"test": "main", "prod": "deploy/prod"}[env]
+    assert revision == f"refs/heads/{branch}"
+
+
+def test_a_short_name_that_a_tag_may_share_is_refused(tree: Path) -> None:
+    assert pt.REVISION == "refs/heads/main"
+    for rel in ("platform/root/prod.yaml", "platform/applicationsets/services.yaml"):
+        path = tree / rel
+        text = path.read_text(encoding="utf-8")
+        assert text.count("refs/heads/main") == 1
+        path.write_text(text.replace("refs/heads/main", "main"), encoding="utf-8")
+    found = " ".join(findings(tree, "PT007") + findings(tree, "PT011"))
+    assert "platform/root/prod.yaml spec.source.targetRevision" in found
 
 
 def test_pt006_invalid_overlay_is_pt010(tree: Path) -> None:
@@ -396,7 +408,7 @@ def test_pt007_repo_url_revision_and_source_repos(tree: Path) -> None:
         f"PT007 platform/root/prod.yaml spec.source.repoURL: repoURL must be "
         f"{pt.CANONICAL_REPO}",
         "PT007 platform/root/prod.yaml spec.source.targetRevision: "
-        "revision must be main",
+        "revision must be refs/heads/main",
     ]
 
 

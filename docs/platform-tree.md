@@ -97,7 +97,8 @@ at sync.
    `addons` ApplicationSet. The ApplicationSet creates Application `argocd`,
    which takes over the Argo CD release with `ServerSideApply=true`. The
    hand-over is a no-op diff only when the checkout `bootstrap` ran from is the
-   revision Argo CD tracks (`targetRevision: main`). From an older checkout,
+   revision Argo CD tracks (`targetRevision: refs/heads/main`; the full name,
+   because a tag may be called `main` too). From an older checkout,
    Argo CD applies `main` right after the hand-over: the checkout pins the
    first install, not later reconciliation.
 

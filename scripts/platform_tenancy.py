@@ -31,7 +31,7 @@ import platform_services as ps
 import platform_tree as pt
 
 CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
-REVISION = "main"
+REVISION = pt.REVISION
 IN_CLUSTER = "https://kubernetes.default.svc"
 ARGOCD_NAMESPACE = "argocd"
 TENANCY_DIR = "platform/tenancy"

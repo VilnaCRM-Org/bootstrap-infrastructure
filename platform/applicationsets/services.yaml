@@ -18,7 +18,7 @@ spec:
         generators:
           - git:
               repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-              revision: main
+              revision: refs/heads/main
               files:
                 - path: platform/tenancy/tenants/*.yaml
               values:
