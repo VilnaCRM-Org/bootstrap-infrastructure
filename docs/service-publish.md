@@ -48,8 +48,10 @@ Pin the workflow by the full 40-character commit SHA of this repository, never b
 branch or tag. Give the calling job `contents: read`, `packages: write` and
 `id-token: write` (keyless signing), because a called workflow cannot exceed the
 permissions of its caller. The publish job enters the environment `publish` of the
-calling repository on a real publish and reads the two signing secrets from there, so
-the caller passes no secrets. Pull requests, manual runs, other branches and the local
+calling repository on a real publish and reads the two signing secrets from there. The
+caller must still pass both secrets by name, as in the example: without the `secrets:`
+block they arrive empty, and the step "Require the signing key" stops the publish.
+Never use `secrets: inherit`. Pull requests, manual runs, other branches and the local
 target enter no environment. Use a workflow-level
 concurrency group that never cancels a publish on `main`.
 
@@ -79,6 +81,9 @@ jobs:
       context: .
       dockerfile: Dockerfile
       # chart: charts/<service>   # optional, only for callers that publish a chart; the chart name must equal the repository name
+    secrets: # the values come from the environment `publish`
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
 ```
 
 Replace `<40-hex commit SHA>` with a reviewed commit of this repository. Do not copy
@@ -337,8 +342,12 @@ Store the key only as environment secrets of a protected environment limited to
 selected repository can be read by any workflow with write access in that
 repository, including pull request workflows, which bypasses the protected job.
 The job of this reusable workflow declares the environment `publish`; GitHub then
-uses the secrets of that environment in the caller repository, and
-`on.workflow_call` cannot pass environment secrets. Create `publish` in each
+uses the secrets of that environment in the caller repository. The caller names both
+secrets in its `secrets:` block, also when they exist only in the environment; the
+value of the environment wins over a repository or organisation secret with the same
+name ([GitHub
+documentation](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)).
+Create `publish` in each
 publishing repository first, limited to `main` ([owner
 steps](service-release.md#owner-steps)). The library chart workflow
 (`library-chart-publish.yml`, S7.11) uses its own environment
