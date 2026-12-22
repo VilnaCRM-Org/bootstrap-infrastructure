@@ -137,7 +137,7 @@ tests:
     input_series:
       - series: up{namespace="observability",job="traefik-metrics"}
         values: 1x30
-      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-load-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-load-ep-load-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+600x30
       - series: traefik_service_requests_total{namespace="observability",code="500",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+1x30

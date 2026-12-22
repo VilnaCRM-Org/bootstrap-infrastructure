@@ -1,4 +1,4 @@
-# expect-error: vilna-service: with syntheticLoad every httpRoute.parentRefs needs a sectionName other than "load"
+# expect-error: vilna-service: httpRoute.parentRefs must not name the Gateway edge/edge-load of syntheticLoad
 vilna-service:
   name: website
   image:
@@ -9,7 +9,7 @@ vilna-service:
   httpRoute:
     enabled: true
     parentRefs:
-      - name: edge
+      - name: edge-load
         namespace: edge
     hostnames:
       - vilnacrmtest.com

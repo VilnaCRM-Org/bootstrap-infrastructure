@@ -106,7 +106,7 @@ must name the current library version.
 | `syntheticLoad.host`, `.paths` | string, array | `paths` | The host is one of `httpRoute.hostnames` (default: the first). 1 to 20 paths, none under `/api` or `/graphql`. Default `/`. |
 | `syntheticLoad.maxRequestsPerSecond` | integer | yes | 1 to 20. Default `10`. The render fails when the analysis needs more. |
 | `syntheticLoad.maxDurationMinutes` | integer | yes | 10 to 120. Default `60`. |
-| `syntheticLoad.target`, `.sectionName` | string | yes | The Service and the Gateway listener that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and `load`. Rule VS33. |
+| `syntheticLoad.target`, `.gateway` | string, object | yes | The Service and the Gateway (`name`, `namespace`) that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and Gateway `edge-load` in `edge`. Rule VS33. |
 | `syntheticLoad.image`, `.resources` | | yes | k6 1.8.3 by digest, 64 MiB requested and at most 128 MiB. |
 | `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
 | `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
@@ -378,7 +378,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS30 | The rate that the analysis needs is within `syntheticLoad.maxRequestsPerSecond`. | `the analysis needs %d synthetic requests per minute, above the cap of %d (syntheticLoad.maxRequestsPerSecond); lower analysis.minRequestRate or raise the smallest setWeight` |
 | VS31 | `syntheticLoad.host` is one of `httpRoute.hostnames` and not a wildcard. | `syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard` |
 | VS32 | `syntheticLoad.enabled` and `platformObjects.enabled` are not both true. | `syntheticLoad.enabled cannot be combined with platformObjects.enabled; the chart policies do not cover the load pods` |
-| VS33 | With `syntheticLoad.enabled` every `httpRoute.parentRefs` has a `sectionName` other than `syntheticLoad.sectionName`. | `with syntheticLoad every httpRoute.parentRefs needs a sectionName other than %q; the route of the visitors would also attach to the listener of the load` |
+| VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` |
 
@@ -789,9 +789,10 @@ watch them.
 
 Successes of the load must not dilute errors of visitors. The load therefore has its
 own HTTPRoute `<name>-synthetic`. The plugin sets the same weights on both routes, and
-Traefik counts each route apart. The route attaches only to the Gateway listener
-`load`. Its port admits only the load pods and the tunnel does not reach it, so no
-visitor can spoil or fake the numbers of the load.
+Traefik counts each route apart. The route attaches only to a Gateway of its own,
+`edge-load`. Its port admits only the load pods and the tunnel does not reach it, so no
+visitor can spoil or fake the numbers of the load. The route of the visitors names only
+the Gateway `edge`, without a `sectionName`, and never attaches to `edge-load`.
 
 | Metric | Judges | Without data |
 | --- | --- | --- |
@@ -840,8 +841,8 @@ They need version 0.8.0. In `values-test.yaml`:
 vilna-service:
   httpRoute:
     parentRefs:
-      - {name: edge, namespace: edge, sectionName: apex}
-      - {name: edge, namespace: edge, sectionName: www}
+      # No sectionName: one route for the apex and for www.
+      - {name: edge, namespace: edge}
   canary:
     trafficRouting: {enabled: true}
     steps:
@@ -1047,7 +1048,7 @@ helm template website . --namespace website \
 | AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
 | AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec, a duplicate YAML key |
-| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` in namespace `edge`, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
+| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` or `edge-load` in namespace `edge`, or with both, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
 
 Anything the checker cannot parse or does not recognise is a denial, and bad
 input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four

@@ -31,9 +31,23 @@ spec:
                 values:
                   {{- toYaml $listener.namespaces | nindent 18 }}
     {{- end }}
-    {{- if include "edge.load" . }}
-    # For the synthetic load only (S9.9). It has no host: the network policy admits only
-    # the load pods of these namespaces to the port.
+{{- if include "edge.load" . }}
+---
+# For the synthetic load only (S9.9). A Gateway of its own, so that the route of the
+# visitors, which names no listener, never attaches to it. It has no host: the network
+# policy admits only the load pods of these namespaces to the port.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge-load
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.gateway | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.traefik.gatewayClass.name }}
+  listeners:
     - name: load
       protocol: HTTP
       port: {{ .Values.traefik.ports.load.port }}
@@ -49,5 +63,5 @@ spec:
                 operator: In
                 values:
                   {{- toYaml .Values.gateway.loadNamespaces | nindent 18 }}
-    {{- end }}
+{{- end }}
 {{- end }}

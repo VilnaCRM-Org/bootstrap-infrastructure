@@ -372,7 +372,9 @@ def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> 
 
 def test_fr11_cluster_target_runs_e2e_on_the_host() -> None:
     block = makefile_block("test-platform-cluster")
-    assert "uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)" in block
+    assert "uv run python ./scripts/platform_tree.py e2e --cluster $(if " in block
+    # `canary` is the measured canary on k3d; every other value is the cluster itself.
+    assert "$(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))" in block
     assert "$(COMPOSE)" not in block
 
 

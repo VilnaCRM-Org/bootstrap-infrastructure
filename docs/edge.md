@@ -57,14 +57,16 @@ traefik:
 - Traefik then listens on 8001, and the ClusterIP Service `traefik-load` has only that
   port. The Service `traefik`, to which the tunnel sends everything, does not have it. The
   render fails outside the mode `tunnel` and with a hostPort.
-- The Gateway gets the listener `load`. Only the website namespace may attach to it.
+- A second Gateway, `edge-load`, has the only listener on this port. Only the website
+  namespace may attach to it. The public Gateway `edge` stays as it is, so a route that
+  names `edge` without a `sectionName` never attaches to the load.
 - The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
   the website namespace. The connector is refused.
 - The website namespace needs its side as well: `syntheticLoad` of the tenant
   ([Platform tenancy](platform-tenancy.md)).
 
 ED010 checks all of this with the load on and off: both values must be equal, and while
-they are off there is no port, Service, listener or rule.
+they are off there is no port, Service, second Gateway or rule.
 
 ## Client address
 

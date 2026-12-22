@@ -665,5 +665,5 @@ enable order and hostPort policy are in [edge](edge.md).
 | ED005 | A cluster-wide role can read Secrets, or a role can do more than read and update status. |
 | ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
 | ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |
-| ED008 | The listeners are not exactly `apex`, `www` and `app`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
+| ED008 | The listeners are not exactly `apex`, `www` and `app` of the Gateway `edge` and, with the load, `load` of the Gateway `edge-load`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
 | ED009 | A project that reaches `holding-page`, `website` or `website-test` has no list of allowed kinds, or the list has a wildcard, Secret, SealedSecret or Certificate. Or the holding-page chart renders one of these three. Traefik can read Secrets there (ADR-52). |

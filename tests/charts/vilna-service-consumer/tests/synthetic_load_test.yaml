@@ -27,8 +27,8 @@ tests:
     asserts:
       - isKind: {of: HTTPRoute}
       - equal: {path: spec.hostnames, value: [vilnacrmtest.com]}
-      # Only the listener that the tunnel cannot reach.
-      - equal: {path: spec.parentRefs, value: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge, namespace: edge, sectionName: load}]}
+      # Only the Gateway that the tunnel cannot reach.
+      - equal: {path: spec.parentRefs, value: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge-load, namespace: edge}]}
       - equal:
           path: spec.rules
           value:
@@ -40,11 +40,12 @@ tests:
   - it: the route of the visitors is unchanged
     values:
       - ../values/valid/synthetic-load.yaml
-    documentSelector: {path: 'spec.parentRefs[0].sectionName', value: website}
+    documentSelector: {path: 'spec.parentRefs[0].name', value: edge}
     asserts:
       - isKind: {of: HTTPRoute}
       - equal: {path: metadata.name, value: website}
-      - lengthEqual: {path: spec.parentRefs, count: 1}
+      # No sectionName: it attaches to every public listener with one of its hosts.
+      - equal: {path: spec.parentRefs, value: [{group: gateway.networking.k8s.io, kind: Gateway, name: edge, namespace: edge}]}
   - it: the plugin moves both routes, and the load starts with the canary
     values:
       - ../values/valid/synthetic-load.yaml

@@ -113,13 +113,21 @@ tests:
     asserts:
       - lengthEqual: {path: spec.ports, count: 1}
       - equal: {path: "spec.ports[0].port", value: 80}
-  - it: the listener of the load admits only the website
+  - it: the public Gateway has no listener for the load
     values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
     template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge}
     asserts:
-      - lengthEqual: {path: spec.listeners, count: 4}
+      - lengthEqual: {path: spec.listeners, count: 3}
+      - notContains: {path: spec.listeners, content: {port: 8001}, any: true}
+  - it: the Gateway of the load admits only the website
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge-load}
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 1}
       - equal:
-          path: "spec.listeners[?(@.name == 'load')]"
+          path: "spec.listeners[0]"
           value:
             name: load
             protocol: HTTP

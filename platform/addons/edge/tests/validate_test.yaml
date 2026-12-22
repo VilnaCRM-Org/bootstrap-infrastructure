@@ -127,10 +127,6 @@ tests:
     set: {traefik: {service: {additionalServices: {extra: {spec: {type: ClusterIP}}}}}}
     asserts:
       - failedTemplate: {errorPattern: "additionalServices other than load are not allowed"}
-  - it: a public listener called load fails the render
-    set: {gateway: {listeners: {load: {hostname: a.example, namespaces: [website]}}}}
-    asserts:
-      - failedTemplate: {errorPattern: "listeners.load is reserved"}
   - it: the load outside tunnel mode fails the render
     values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
     set: {edge: {mode: serviceLB}}

@@ -15,7 +15,7 @@ gateway:
   # Listener name -> its one hostname and the namespaces whose HTTPRoutes may
   # attach to it. Set per environment. Traefik watches and reaches these namespaces.
   listeners: {}
-  # Namespaces whose HTTPRoutes may attach to the listener `load`, on the entry point of
+  # Namespaces whose HTTPRoutes may attach to the Gateway `edge-load`, on the entry point of
   # the synthetic load (traefik.ports.load). Only pods of them with the label
   # vilna.io/egress-synthetic-load may send requests there.
   loadNamespaces: []

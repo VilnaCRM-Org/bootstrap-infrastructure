@@ -35,6 +35,7 @@ WEB_PORT = 8000
 LOAD_PORT = 8001
 LOAD = "load"
 LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
+LOAD_GATEWAY = f"{ADDON}-{LOAD}"
 LOAD_PODS = {"vilna.io/egress-synthetic-load": "true"}
 LOAD_VALUES = {
     "ports": {LOAD: {"enabled": True}},
@@ -265,8 +266,14 @@ def _admitted(listener: Mapping[str, Any]) -> list[str]:
     return [str(name) for rule in rules for name in _list(rule.get("values"))]
 
 
-def _listeners(docs: Docs) -> list[Any]:
-    return _list(_dig(_find(docs, "Gateway", ADDON), "spec", "listeners"))
+def _listeners(docs: Docs) -> dict[str, Any]:
+    """Every listener by ``<gateway>/<listener>``."""
+    return {
+        f"{_dig(doc, 'metadata', 'name')}/{item.get('name')}": item
+        for doc in docs
+        if doc.get("kind") == "Gateway"
+        for item in _list(_dig(doc, "spec", "listeners"))
+    }
 
 
 def _single_servers(rule: Mapping[str, Any]) -> bool:
@@ -305,7 +312,9 @@ def _egress_problems(docs: Docs) -> Iterator[str]:
         yield "the first egress rule must be DNS to kube-dns"
     if not _single_servers(egress[1]):
         yield f"the second egress rule must be TCP {API_PORT} to /32 addresses"
-    names = sorted({name for item in _listeners(docs) for name in _admitted(item)})
+    names = sorted(
+        {name for item in _listeners(docs).values() for name in _admitted(item)}
+    )
     want = {"to": [_namespace_peer(name) for name in names], "ports": _tcp(8080)}
     if egress[2] != want:
         yield f"the third egress rule must be TCP 8080 to {names}"
@@ -338,13 +347,14 @@ def _owner_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
     """ED008: each listener has its host, its port and its owners only."""
     zone, website = ZONES[env], WEBSITES[env]
     want: dict[str, tuple[int, str | None, list[str]]] = {
-        "apex": (WEB_PORT, zone, ["holding-page", website]),
-        "app": (WEB_PORT, f"app.{zone}", ["holding-page"]),
-        "www": (WEB_PORT, f"www.{zone}", ["holding-page", website]),
+        "edge/apex": (WEB_PORT, zone, ["holding-page", website]),
+        "edge/app": (WEB_PORT, f"app.{zone}", ["holding-page"]),
+        "edge/www": (WEB_PORT, f"www.{zone}", ["holding-page", website]),
     }
     if load:
-        want[LOAD] = (LOAD_PORT, None, [website])
-    got = {str(item.get("name")): item for item in _listeners(docs)}
+        # Never on the public Gateway: a visitor route without sectionName would attach.
+        want[f"{LOAD_GATEWAY}/{LOAD}"] = (LOAD_PORT, None, [website])
+    got = _listeners(docs)
     if got.keys() != want.keys():
         yield f"the listeners must be {sorted(want)}, got {sorted(got)}"
     for name in sorted(got.keys() & want.keys()):

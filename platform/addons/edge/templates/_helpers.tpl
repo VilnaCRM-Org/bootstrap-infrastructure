@@ -161,9 +161,6 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- if not .Values.gateway.listeners -}}
 {{- fail "gateway.listeners must be set" -}}
 {{- end -}}
-{{- if hasKey .Values.gateway.listeners "load" -}}
-{{- fail "gateway.listeners.load is reserved for the synthetic load" -}}
-{{- end -}}
 {{- range $name, $listener := .Values.gateway.listeners -}}
 {{- if or (not $listener.hostname) (not $listener.namespaces) -}}
 {{- fail (printf "gateway.listeners.%s needs a hostname and its namespaces" $name) -}}

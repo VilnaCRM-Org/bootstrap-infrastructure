@@ -167,7 +167,8 @@ def load_documents(env: str = "prod") -> list[dict[str, Any]]:
     )
     entry = {**listener("load", website, env=env), "port": 8001}
     del entry["hostname"]
-    spec(docs, "Gateway")["listeners"].append(entry)
+    api = "gateway.networking.k8s.io/v1"
+    docs.append(obj(api, "Gateway", "edge-load", spec={"listeners": [entry]}))
     service = {
         "type": "ClusterIP",
         "selector": dict(LABELS),
@@ -239,9 +240,13 @@ LOAD_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
     ),
     "routes of another namespace": (
         "ED008",
-        lambda d: spec(d, "Gateway")["listeners"].__setitem__(
-            3, {**listener("load", "holding-page", "website"), "port": 8001}
+        lambda d: d[-2]["spec"].update(
+            listeners=[{**listener("load", "holding-page", "website"), "port": 8001}]
         ),
+    ),
+    "on the public Gateway": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].extend(d[-2]["spec"]["listeners"]),
     ),
 }
 

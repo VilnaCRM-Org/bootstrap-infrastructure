@@ -156,10 +156,7 @@ def _dynamic_config(release: Release) -> dict[str, Any]:
 def chart_values(image: str, release: Release) -> dict[str, Any]:
     """The values of the website for test, with the stand-in image."""
     repository, _, digest = image.partition("@")
-    hosts = {"apex": HOST} if release.moved else {"apex": HOST, "www": f"www.{HOST}"}
-    listeners = [
-        {"name": "edge", "namespace": pe.ADDON, "sectionName": name} for name in hosts
-    ]
+    hosts = [HOST] if release.moved else [HOST, f"www.{HOST}"]
     rules: list[dict[str, Any]] = [{"port": "http"}]
     if release.moved:
         path = {"path": {"type": "PathPrefix", "value": MOVED}}
@@ -188,8 +185,8 @@ def chart_values(image: str, release: Release) -> dict[str, Any]:
         "configFiles": mounts,
         "httpRoute": {
             "enabled": True,
-            "parentRefs": listeners,
-            "hostnames": list(hosts.values()),
+            "parentRefs": [{"name": pe.ADDON, "namespace": pe.ADDON}],
+            "hostnames": hosts,
             "rules": rules,
         },
         "canary": {
@@ -447,7 +444,8 @@ def _install(run: Run) -> None:
     _targets(run, ROLLOUTS_TARGET, EDGE_TARGET)
     names = [pe.ADDON, pe.HOLDING, OBSERVABILITY, f"tenancy-{NAME}"]
     pe._sync(session, "turn on the edge and the metrics", names)
-    ready = ("wait", "--for=condition=Programmed", "gateway/edge")
+    gateways = ("gateway/edge", f"gateway/{pe.LOAD_GATEWAY}")
+    ready = ("wait", "--for=condition=Programmed", *gateways)
     run.kube.retry("--namespace", pe.ADDON, *ready, deadline=session.deadline())
 
 
