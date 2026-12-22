@@ -65,6 +65,10 @@ tests:
               from:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cloudflared}}
                   podSelector: {matchLabels: {app.kubernetes.io/name: cloudflared}}
+            - ports: [{protocol: TCP, port: 9100}]
+              from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
       - equal:
           path: spec.egress
           value:
@@ -84,7 +88,12 @@ tests:
     asserts:
       - equal:
           path: spec.ingress
-          value: [{ports: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 8443}]}]
+          value:
+            - ports: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 8443}]
+            - ports: [{protocol: TCP, port: 9100}]
+              from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
 
   - it: the only cluster-wide binding does not reach Secrets
     template: templates/rbac.yaml

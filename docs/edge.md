@@ -106,6 +106,10 @@ Security level `baseline` or `restricted`, which both forbid hostPort.
 - **Network.** Egress is limited to kube-dns, the API server (TCP 6443 on the
   WireGuard address of each k3s server, `apiServer.cidrs`) and TCP 8080 in the
   route namespaces. A new server needs an entry there.
+- **Metrics.** Port 9100 serves Prometheus metrics by route and by backend Service,
+  on the separate ClusterIP Service `traefik-metrics`. Only pods labelled
+  `app.kubernetes.io/name: vmagent` in namespace `observability` may reach it. The
+  hosts, routes and Service names in them are not secret.
 - **Dashboard and API** are off, and no route can name an internal Traefik service.
 
 ## hostPort policy
@@ -298,7 +302,5 @@ state of `main`.
   `CF-Connecting-IP` instead (ADR-52, open point 1).
 - The website is the first user, so there is no TLS listener. S3.2 adds the
   origin HTTPS listener with its certificate.
-- Traefik exposes no metrics yet; the monitoring story turns them on together
-  with its NetworkPolicy rule.
 - Not proven before the first enable: the API server egress on the WireGuard
   network, and two proxies on two real nodes.

@@ -28,6 +28,10 @@ tests:
     set: {traefik: {ports: {traefik: {expose: {default: true}}}}}
     asserts:
       - failedTemplate: {errorPattern: "must not be exposed"}
+  - it: an exposed metrics entry point fails the render
+    set: {traefik: {ports: {metrics: {expose: {default: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "traefik.ports.metrics must not be exposed"}
   - it: another Service port fails the render
     set: {traefik: {ports: {web: {exposedPort: 8080}}}}
     asserts:

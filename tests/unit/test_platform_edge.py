@@ -36,7 +36,11 @@ def pod_template() -> dict[str, Any]:
         "labelSelector": {"matchLabels": dict(LABELS)},
     }
     rules = {"requiredDuringSchedulingIgnoredDuringExecution": [term]}
-    container = {"image": IMAGE, "ports": [{"name": "web", "containerPort": 8000}]}
+    labels = [
+        f"--metrics.prometheus.add{n}Labels=true" for n in ("Routers", "Services")
+    ]
+    ports = [{"name": "web", "containerPort": 8000}]
+    container = {"image": IMAGE, "args": labels, "ports": ports}
     spec = {"affinity": {"podAntiAffinity": rules}, "containers": [container]}
     return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
 
@@ -96,11 +100,17 @@ def documents(env: str = "prod") -> list[dict[str, Any]]:
         },
         "podSelector": {"matchLabels": {"app.kubernetes.io/name": "cloudflared"}},
     }
+    scraper = {
+        **namespace_peer("observability"),
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "vmagent"}},
+    }
+    metrics = {"type": "ClusterIP", "ports": [{"port": 9100}]}
     policy = {
         "podSelector": {"matchLabels": dict(LABELS)},
         "policyTypes": ["Ingress", "Egress"],
         "ingress": [
-            {"from": [connector], "ports": [{"protocol": "TCP", "port": 8000}]}
+            {"from": [connector], "ports": [tcp(8000)]},
+            {"from": [scraper], "ports": [tcp(9100)]},
         ],
         "egress": egress(website),
     }
@@ -120,6 +130,7 @@ def documents(env: str = "prod") -> list[dict[str, Any]]:
         obj("v1", "ConfigMap"),
         obj("v1", "ServiceAccount"),
         obj("v1", "Service", spec=service),
+        obj("v1", "Service", "traefik-metrics", spec=metrics),
         obj("apps/v1", "Deployment", spec={"replicas": 2, "template": pod_template()}),
         obj("policy/v1", "PodDisruptionBudget", spec=budget),
         obj("networking.k8s.io/v1", "NetworkPolicy", spec=policy),
@@ -216,6 +227,17 @@ CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
     "other web port": (
         "ED002",
         lambda d: pod(d)["containers"][0]["ports"][0].update(containerPort=8080),
+    ),
+    "no Service labels": ("ED002", lambda d: pod(d)["containers"][0]["args"].pop()),
+    "no metrics Service": (
+        "ED002",
+        lambda d: d.remove(
+            next(x for x in d if x["metadata"]["name"] == "traefik-metrics")
+        ),
+    ),
+    "metrics for everybody": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["ingress"][1].pop("from"),
     ),
     "one replica": ("ED003", lambda d: spec(d, "Deployment").update(replicas=1)),
     "no replica count": ("ED003", lambda d: spec(d, "Deployment").pop("replicas")),
@@ -375,6 +397,10 @@ ENDPOINTS = {
 OK = "HTTP/1.1 200 OK\r\n\r\n"
 PAGE = f"{OK}<p>{pe.HOLDING_TEXT} and will be available here soon.</p>"
 ECHOED = f"{OK}Cf-Connecting-Ip: {pe.CLIENT_ADDRESS}|"
+METRICS = (
+    "# HELP x y\n"
+    'traefik_service_requests_total{service="a-svc-holding-page-holding-page-0"} 3\n'
+)
 VALUES = ("edge", "holding-page", "namespaces")
 
 
@@ -407,6 +433,7 @@ class Cluster:
         self.echo = ECHOED
         self.unknown = "HTTP/1.1 404 Not Found\r\n\r\n"
         self.intruder = "blocked\n"
+        self.metrics = METRICS
         self.policy_delay = 1
         self.refuse: Callable[[Any, bool], bool] = self.expected
         self.no_logs = False
@@ -475,6 +502,8 @@ class Cluster:
     def answer(self, script: str) -> str:
         if "nc -z" in script:
             return self.intruder
+        if "wget" in script:
+            return self.metrics
         host, path = requested(script)
         if host not in HOSTS:
             return self.unknown
@@ -515,7 +544,8 @@ def test_e2e_passes_and_tries_every_policy_case(cluster: Cluster, capsys: Any) -
     assert cluster.run() == 0
     out = capsys.readouterr().out
     assert "edge: passed on k3d" in out
-    assert "a pod that is not the connector is blocked" in out
+    assert out.count("is blocked from traefik") == 3
+    assert "count the requests of the holding page by Service" in out
     for host in HOSTS:
         assert f"edge: {host} serves the holding page" in out
     for case in pe.POLICY_CASES:
@@ -545,7 +575,8 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
 def test_e2e_routes_only_the_echo_path_away_from_the_page(cluster: Cluster) -> None:
     assert cluster.run() == 0
     namespace, probes = cluster.applied
-    assert namespace[0]["metadata"]["name"] == "cloudflared"
+    names = [item["metadata"]["name"] for item in namespace]
+    assert names == ["cloudflared", "observability"]
     echo = next(doc for doc in probes if doc["metadata"]["name"] == "edge-echo")
     assert echo["spec"]["containers"][0]["image"] == pe.tpt._probe_image(ROOT)
     route = next(doc for doc in probes if doc["kind"] == "HTTPRoute")
@@ -593,7 +624,8 @@ def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> N
         ({"echo": OK}, "CF-Connecting-IP did not reach"),
         ({"echo": f"{ECHOED}{pe.FORGED_ADDRESS}"}, "a forged client address"),
         ({"unknown": OK}, "an unknown host was not answered with 404"),
-        ({"intruder": "open\n"}, "a pod that is not the connector reached the edge"),
+        ({"intruder": "open\n"}, "pod intruder reached traefik.edge"),
+        ({"metrics": "x 1\n"}, "no request count for the holding page"),
         ({"policy_delay": 1000}, "the hostPort policy did not become active"),
         ({"refuse": lambda *_: True}, "policy case 'no hostPort' was refused"),
     ],
