@@ -1815,8 +1815,8 @@ OUTAGES = {
     "reset": f'Post "{REKOR}": read tcp 10.0.0.1:1->10.0.0.2:443: read: '
     "connection reset by peer",
     "eof": f'Post "{REKOR}": EOF',
-    # The line cosign v3.1.6 prints (checked against the pinned binary with a stub Fulcio):
-    # it names no URL.
+    # The line cosign v3.1.6 prints (checked against the pinned binary with a stub
+    # Fulcio): it names no URL.
     "fulcio-503": "signing bundle: error signing bundle: Fulcio returned 503: "
     '{"code": 503, "message": "synthetic outage"}',
     "fulcio-500": "signing bundle: error signing bundle: Fulcio returned 500: oops",
