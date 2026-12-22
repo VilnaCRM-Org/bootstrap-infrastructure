@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -356,6 +356,20 @@ def _walk(node: Any, path: str = "") -> Iterator[tuple[str, Any, Any]]:
             if isinstance(item, str):
                 yield f"{path}[{index}]", index, item
             yield from _walk(item, f"{path}[{index}]")
+
+
+def _objects(docs: Iterable[Any]) -> Iterator[dict[Any, Any]]:
+    """Yield every object of ``docs``, with the items of a List instead of the List.
+
+    Argo CD and kubectl apply the ``items`` of any object that has them, whatever
+    its kind, so a check that reads only the top level would miss a wrapped object.
+    """
+    for doc in docs:
+        items = _dig(doc, "items")
+        if isinstance(items, list):
+            yield from _objects(items)
+        elif isinstance(doc, dict):
+            yield doc
 
 
 def _merge(base: Any, overlay: Any) -> Any:
@@ -1151,6 +1165,13 @@ def _chart_internal(rel: str) -> bool:
     return vendored or templates or rel.startswith(f"{TENANCY_DIR}/templates/")
 
 
+def _names_argo_objects(rel: str, text: str) -> bool:
+    """Whether a template names Argo CD objects, apart from the Rollouts RBAC."""
+    if rel == ARGO_RBAC_FILE:
+        text = _ARGO_RBAC_GROUP.sub("", text)
+    return bool(_ARGO_TEXT.search(text))
+
+
 def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
     """PT012: add-on templates (not argocd) never mention Argo CD objects.
 
@@ -1169,16 +1190,14 @@ def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
             except (OSError, ValueError):
                 ck.add("PT012", rel, "", "template is not readable text")
                 continue
-            if rel == ARGO_RBAC_FILE:
-                text = _ARGO_RBAC_GROUP.sub("", text)
-            if _ARGO_TEXT.search(text):
+            if _names_argo_objects(rel, text):
                 ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
 def _check_stray_argo_objects(ck: Checker) -> None:
     """PT012: argoproj.io objects live only in projects, applicationsets, root."""
     for rel in _stray_candidates(ck):
-        if any(_argo_object(doc) for doc in ck.docs(rel) or []):
+        if any(_argo_object(doc) for doc in _objects(ck.docs(rel) or [])):
             ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
 
@@ -1317,8 +1336,8 @@ def rendered_priority_problems(
 ) -> list[str]:
     """Why the PriorityClasses of the rendered chart differ from the reviewed four."""
     got: dict[str, list[tuple[Any, ...]]] = {}
-    for doc in _yaml().safe_load_all(rendered):
-        if _dig(doc, "kind") == "PriorityClass":
+    for doc in _objects(_yaml().safe_load_all(rendered)):
+        if doc.get("kind") == "PriorityClass":
             name = str(_dig(doc, "metadata", "name"))
             got.setdefault(name, []).append(_priority_summary(doc))
     want = {
@@ -1342,8 +1361,8 @@ def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
     """Why the Prometheus operator CRDs of one render are not the reviewed set."""
     got = sorted(
         str(_dig(doc, "spec", "names", "plural"))
-        for doc in _yaml().safe_load_all(rendered)
-        if _dig(doc, "kind") == "CustomResourceDefinition"
+        for doc in _objects(_yaml().safe_load_all(rendered))
+        if doc.get("kind") == "CustomResourceDefinition"
         and _dig(doc, "spec", "group") == MONITORING_GROUP
     )
     want = list(MONITORING_PLURALS) if addon == MONITORING_CRDS_ADDON else []
@@ -2684,13 +2703,17 @@ def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Find
     return findings
 
 
-def _rbac_objects(docs: Sequence[Any], namespace: str) -> dict[tuple[str, ...], Any]:
-    """Return the RBAC fields of each object by kind, namespace and name."""
+def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], Any]:
+    """Return the RBAC fields of each object by kind, namespace and name.
+
+    A Namespace counts too: it decides which pods its namespace admits.
+    """
     found: dict[tuple[str, ...], list[Any]] = {}
-    for doc in docs:
-        if not str(_dig(doc, "apiVersion")).startswith(f"{RBAC_GROUP}/"):
+    for doc in _objects(docs):
+        rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
+        if not (rbac or doc.get("kind") == "Namespace"):
             continue
-        cluster = str(doc.get("kind")).startswith("Cluster")
+        cluster = not rbac or str(doc.get("kind")).startswith("Cluster")
         where = "" if cluster else _dig(doc, "metadata", "namespace") or namespace
         key = (str(doc.get("kind")), str(where), str(_dig(doc, "metadata", "name")))
         fields = {name: doc[name] for name in RBAC_FIELDS if name in doc}
@@ -2698,30 +2721,33 @@ def _rbac_objects(docs: Sequence[Any], namespace: str) -> dict[tuple[str, ...], 
     return found
 
 
+def _rendered_rbac(
+    root: Path, name: str, env: str, helm: str, runner: Runner
+) -> dict[tuple[str, ...], Any]:
+    """Return the RBAC of one add-on, rendered with ``enabled=true``."""
+    rendered = render_enabled_addon(root, name, env, helm, runner)
+    return _rbac_objects(_yaml().safe_load_all(rendered), name)
+
+
 def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT015: a pinned add-on renders exactly the reviewed RBAC objects.
+    """PT015: a pinned add-on renders exactly the reviewed RBAC and no Namespace.
 
     Every environment is rendered with ``enabled=true``, so prod is checked while
     the add-on is still off there.
     """
     findings = []
-    for name in RBAC_PINNED:
-        rel, chart = f"{RBAC_DIR}/{name}.yaml", root / ADDONS_DIR / name
-        if not chart.is_dir():
-            continue
+    present = [name for name in RBAC_PINNED if (root / ADDONS_DIR / name).is_dir()]
+    for name in present:
+        rel = f"{RBAC_DIR}/{name}.yaml"
         reviewed = _load_yaml_file(root / rel)
         for env in ENVIRONMENTS:
-            argv = [helm, "template", name, str(chart), "--namespace", name]
-            for item in ("values.yaml", f"values-{env}.yaml"):
-                argv += ["--values", str(chart / item)]
-            argv += ["--set", "enabled=true"]
-            docs = list(_yaml().safe_load_all(_helm_template(argv, runner)))
-            got = _rbac_objects(docs, name)
+            got = _rendered_rbac(root, name, env, helm, runner)
             want = _rbac_objects(reviewed.get(env) or [], name)
-            for key in sorted(got.keys() | want.keys()):
-                if got.get(key) != want.get(key):
-                    message = f"{'/'.join(filter(None, key))} differs from the render"
-                    findings.append(Finding("PT015", rel, env, message))
+            keys = got.keys() | want.keys()
+            changed = {key for key in keys if got.get(key) != want.get(key)}
+            for key in sorted(changed):
+                message = f"{'/'.join(filter(None, key))} differs from the render"
+                findings.append(Finding("PT015", rel, env, message))
     return findings
 
 
