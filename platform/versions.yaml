@@ -1,5 +1,21 @@
 # Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20; cloudflared verified against the release notes checksums and the cloudflared add-on image digest against the registry on 2026-12-21.
 schema_version: 1
+# One-time exception to the 14-day age rule PV007; docs/platform-versions.md, "Age
+# waiver". It fits exactly this release. A new version needs no waiver after 14 days.
+age_waiver:
+  addon: edge
+  chart:
+    version: 43.3.1
+    archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
+  image:
+    name: docker.io/traefik
+    tag: v3.8.3
+    digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+  released: 2026-12-17
+  approved_by: Kravalg
+  approved: 2026-12-22
+  reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
+  expires: 2026-12-31
 tools:
   helm:
     version: 3.22.1
@@ -138,7 +154,20 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:b451b3c376ae14e18e2caf845c6b7fedfcbdfb1091021ff212fcceb23a152e39
+      digest: sha256:b2c416c4a2f5ed74cd0768a0ee687be57f79a5b0e5ed25e0d633908fb7b75d93
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-22
+    images: []
+  admission-policies:
+    chart:
+      name: admission-policies
+      source: local
+      path: platform/addons/admission-policies
+      upstream: false
+      version: 0.1.0
+      digest: sha256:6c9897c1ee8c97d7b73e0508d52973af94972c3dd5dd1913cf9ab2395cd7970c
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -178,6 +207,21 @@ addons:
         # renovate: datasource=docker depName=docker.io/cloudflare/cloudflared addon=cloudflared
         tag: 2026.12.0
         digest: sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+  edge:
+    chart:
+      name: traefik
+      source: local
+      path: platform/addons/edge
+      # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
+      version: 43.3.1
+      digest: sha256:d6eed0f66fea156b8dfc1317e420f5e378042946e753e91b60246f39e1755406
+    released: 2026-12-17
+    adopted: 2026-12-22
+    images:
+      - name: docker.io/traefik
+        # renovate: datasource=docker depName=docker.io/traefik addon=edge
+        tag: v3.8.3
+        digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
   holding-page:
     chart:
       name: holding-page
@@ -185,7 +229,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:cbd2e37e5aaed26982d08d13c87b5c971690bfafd6e047c16ee01d7b6bf89a4a
+      digest: sha256:87898114ca1ebb40a6cf807e5d8ce85da0f951b230a9a2e53f7288428127c449
     released: 2026-11-15
     adopted: 2026-12-22
     images:

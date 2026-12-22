@@ -34,7 +34,9 @@ push an OCI Helm chart with the same two signatures. It is part of epic E6
 12. Signs and attests the image, then verifies everything (see "Signing").
 13. With a `chart`: pushes it to `oci://<registry>/charts`, signs it twice and
     verifies both signatures.
-14. Writes the job summary and removes the signing material.
+14. With a `chart`: tags image and chart with `source-<commit>`, the hint that
+    [`release-pr.yml`](service-release.md) looks for. Nothing trusts these tags.
+15. Writes the job summary and removes the signing material.
 
 Because a multi-platform build solves every platform before the exporter runs, a
 failure on either architecture pushes nothing. The self-test proves this with a
@@ -45,11 +47,10 @@ fixture that fails on `linux/arm64` only.
 Pin the workflow by the full 40-character commit SHA of this repository, never by a
 branch or tag. Give the calling job `contents: read`, `packages: write` and
 `id-token: write` (keyless signing), because a called workflow cannot exceed the
-permissions of its caller. Until S6.3, pass the two signing secrets explicitly through
-the `workflow_call` `secrets:` block shown below. From S6.3 the reusable workflow's
-publish job declares the protected `environment:` and reads that environment's secrets
-from the caller repository, so callers then stop passing them (environment secrets
-override passed ones). Use a workflow-level
+permissions of its caller. The publish job enters the environment `publish` of the
+calling repository on a real publish and reads the two signing secrets from there, so
+the caller passes no secrets. Pull requests, manual runs, other branches and the local
+target enter no environment. Use a workflow-level
 concurrency group that never cancels a publish on `main`.
 
 ```yaml
@@ -78,9 +79,6 @@ jobs:
       context: .
       dockerfile: Dockerfile
       # chart: charts/<service>   # optional, only for callers that publish a chart; the chart name must equal the repository name
-    secrets:
-      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
 ```
 
 Replace `<40-hex commit SHA>` with a reviewed commit of this repository. Do not copy
@@ -95,6 +93,8 @@ the placeholder.
 | `target` | `ghcr` | `ghcr` or `local`. See "Targets". |
 | `expect-build-failure` | `false` | Self-test mode, only with `target: local`. |
 | `chart` | empty | Chart directory relative to the repository root; empty publishes no chart. Same path rules as `context`. |
+| `build-args` | empty | One `NAME=value` per line, passed as `--build-arg`. See "Build arguments and named contexts". |
+| `build-contexts` | empty | One `name=docker-image://<registry>/<image>@sha256:<64 hex>` per line, passed as `--build-context`. |
 | `signing-key` | `auto` | `auto`, `secret` or `ephemeral`. See "Signing". |
 | `expect-signing-key-failure` | `false` | Self-test mode: needs `target: local`, `signing-key: secret` and `expect-build-failure: false`. |
 
@@ -106,6 +106,39 @@ missing; it fails closed when the effective key mode is `secret`.
 workspace; it must contain `Chart.yaml` and no symbolic link, and a path that resolves
 outside the workspace is rejected.
 
+A chart may depend on exactly one chart, the library `vilna-service` from
+`oci://ghcr.io/vilnacrm-org/charts` at an exact version. The chart directory then holds
+`Chart.lock` with the same entry and `vilna-service.digest` with the digest of that
+published version (`sha256:` and 64 hex). The workflow pulls the library, requires that
+digest, verifies the key signature and the keyless signature of
+`library-chart-publish.yml` on `main`, and packages it into the service chart. The
+published chart is therefore complete: Argo CD fetches one artifact by digest and
+resolves no dependency. Any other dependency, an alias, a condition, a version range or a
+committed `charts/` directory fails the job, and so does a chart with the library while
+the committed public key is empty. The work happens on a copy outside the workspace, so
+the library never reaches the build context of the image.
+
+The library is pulled after the workflow has logged in to `ghcr.io` with the job token
+(on the `ghcr` target; the Docker login is what `cosign` reads), before the chart is
+packaged. The token reads the library package when it is public or when the calling
+repository has read access to it (package settings, "Manage Actions access"). On the
+`local` target nothing is logged in, so the library must be public there. The owner makes
+the package public after the first publish (see
+[the library chart guide](vilna-service-chart.md#owner-steps-human-only)); until then a
+chart with the library fails at the pull, before anything is built or pushed.
+
+A Sigstore outage during the two `cosign verify` calls of the library fails the job
+before anything is pushed. The calls are not repeated: a re-run costs seconds, changes
+nothing in the registry and is safe. The retries of the signing steps exist because a
+failure after the build would otherwise repeat the whole build and leave partial
+signatures. The signing of the library itself (`library-chart-publish.yml`) is also
+resumable by a re-run, so a shared retry helper is not needed yet; revisit it when a
+third caller needs one.
+
+The step is also run with the real helm by `.github/workflows/service-publish-library-test.yml`
+(a small real library, the pinned registry image, a recording `cosign`). Helm stores a
+packaged dependency expanded under `charts/<name>/`, not as a nested archive.
+
 `context` and `dockerfile` must match `[A-Za-z0-9._/-]+`, must not start with `/`,
 must not contain a `..` segment and must not contain a segment that starts with `-`.
 Anything else fails in the first step, before any
@@ -113,6 +146,60 @@ build. There is no service-name input: the image name is
 `<registry>/<lowercased repository name>` (alphanumerics joined by `.`, `_`, `__` or one
 or more `-`, the Docker component grammar; other names fail closed), for example
 `ghcr.io/vilnacrm-org/website` for the repository `VilnaCRM-Org/Website`.
+
+### Build arguments and named contexts
+
+Both inputs are lists with one entry per line; empty lines are ignored. The first
+step validates every line and fails before any checkout or build when one does not
+match, so a caller cannot add `docker buildx` options:
+
+- `build-args`: the name is `[A-Za-z_][A-Za-z0-9_]*` and the value
+  `[A-Za-z0-9._:/@+-]*` (no whitespace). A name without `=` is refused, because
+  buildx would take its value from the runner environment. `BUILDKIT_*` (it can
+  select an unpinned frontend) and `*_PROXY` names are refused in any letter case.
+- `build-contexts`: the name is `[a-z][a-z0-9_-]*` (but not `context` or `dockerfile`) and the source is an image
+  pinned by digest. Local paths, URLs, `oci-layout://` and tags are refused.
+- A name may appear once in each list.
+
+Never pass a secret: the arguments are part of the public provenance. After the
+push the workflow fails unless the provenance of both platforms records every
+argument (`build-arg:<NAME>`) and every context (`context:<name>`) under
+`buildDefinition.externalParameters.request.args`; the attested provenance is the
+same document.
+
+The website's `Dockerfile` has a `predecessor` stage that is empty unless a named
+context of that name replaces it, and its build script (`scripts/ci/build-served-root-image.sh`
+of website PR 577) refuses an inconsistent set of inputs: a predecessor image needs
+`PREDECESSOR_DIGEST`, and a predecessor whose own entry is still open (it has not
+stopped serving) needs `PREDECESSOR_END_OF_SERVICE`. So there are two forms.
+
+The first release has no predecessor: pass only the commit, and no context.
+
+```yaml
+    with:
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+```
+
+Every later release passes the previous release image as the context and its digest
+(the same digest, not a tag) as an argument. While the previous release is still
+serving, also pass the time at which it stopped or will stop serving
+(`PREDECESSOR_END_OF_SERVICE`, an ISO-8601 time such as `2026-12-22T14:05:00Z`); leave
+that line out once the predecessor's entry is closed:
+
+```yaml
+    with:
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+        PREDECESSOR_DIGEST=sha256:<64 hex>
+        PREDECESSOR_END_OF_SERVICE=2026-12-22T14:05:00Z
+      build-contexts: |
+        predecessor=docker-image://ghcr.io/vilnacrm-org/website@sha256:<the same 64 hex>
+```
+
+The workflow does not compare the two digests; the caller passes the same value
+twice. The names `context` and `dockerfile` are reserved by buildx and refused as
+context names.
 
 ## Outputs
 
@@ -165,9 +252,9 @@ the public Rekor log too, which makes every use of the key visible.
 
 `secret` is therefore accepted only when the effective target is `ghcr` (a main
 push of a `vilnacrm-org` repository); a caller cannot sign pull request, branch or
-manual-run code with the production key by passing `signing-key: secret`. Keeping
-the secrets as environment secrets of a protected `publish` environment is deferred to S6.3,
-which adds the job-level `environment:`.
+manual-run code with the production key by passing `signing-key: secret`. The secrets
+live in the environment `publish`, which admits only `main`, so no other workflow run of
+the repository can read them.
 
 `auto` keeps the real key away from pull request runs: dry runs sign with a
 throwaway key. In `secret` mode the step "Require the signing key" fails the job
@@ -192,6 +279,27 @@ key and a wrong repository must be rejected with the expected error text; a succ
 or a different error (for example a network error) fails the step. cosign stores
 only the typed `buildDefinition` of a SLSA v1 predicate in the attestation, so the
 provenance comparison covers `buildDefinition`.
+
+### Outages of the public Sigstore services
+
+Rekor and Fulcio are public services, and cosign itself gives up after two attempts.
+The signing steps repeat a `cosign sign` or `cosign attest` call up to four times
+(waiting 10, 40 and 90 seconds) when its error line shows that a `*.sigstore.dev`
+service did not answer: HTTP 429 or 5xx (for Fulcio the line `Fulcio returned
+503: ...`, which cosign v3.1.6 prints without a URL; checked against the pinned
+binary with a stub Fulcio that answered 503, 429 and 400), a timeout, a broken
+connection, or a conflicting log entry that could not be read back. Fulcio's 400, 401
+and 404 are permanent. The workflow uses no timestamp authority, so none is matched. Every other failure stops at once,
+among them a rejected request, a TLS or signature verification error, a wrong key and
+any registry error. After the fourth attempt the job fails.
+
+A repetition cannot hide a missing or wrong signature. cosign uploads to the registry
+only after the log has answered, and a new attempt signs the same digest again with a
+new signature, so the log entry that caused a conflict does not come back. A repeated
+`sign --recursive` can leave a second valid signature on a digest that the failed
+attempt had already signed. The verify step does not use the result of the signing
+calls: it checks both methods on the index and on both platform manifests, and exactly
+two attestations of each type.
 
 ### Verifying as a client
 
@@ -228,12 +336,13 @@ Store the key only as environment secrets of a protected environment limited to
 `main`, never as organisation secrets: an organisation secret that is visible to a
 selected repository can be read by any workflow with write access in that
 repository, including pull request workflows, which bypasses the protected job.
-The service repositories get their environment when S6.3 adds the job-level
-`environment:` to this reusable workflow (GitHub then uses the secrets of that
-environment in the caller repository, and `on.workflow_call` cannot pass
-environment secrets); do not create their secrets before S6.3. The library chart
-workflow (`library-chart-publish.yml`, S7.11) already declares its environment
-`library-chart-publish`, so this repository can take the key now. Trade-off: the
+The job of this reusable workflow declares the environment `publish`; GitHub then
+uses the secrets of that environment in the caller repository, and
+`on.workflow_call` cannot pass environment secrets. Create `publish` in each
+publishing repository first, limited to `main` ([owner
+steps](service-release.md#owner-steps)). The library chart workflow
+(`library-chart-publish.yml`, S7.11) uses its own environment
+`library-chart-publish` in this repository. Trade-off: the
 shared key is copied into each environment, so a rotation must update every copy.
 
 Steps, in this order (all human-only).
@@ -245,8 +354,8 @@ checkout of `VilnaCRM-Org/bootstrap-infrastructure` on an up-to-date `main`. Run
 every command from the root of that checkout unless it says otherwise.
 
 **Rules for the key.** The private key and its password go only to the GitHub
-environment `library-chart-publish` and to the escrow copies held by the
-custodians (two custodians, each with one offline copy and the password through a
+environments `library-chart-publish` and `publish` and to the escrow copies held by
+the custodians (two custodians, each with one offline copy and the password through a
 separate channel: see the [custody record](cluster-secrets.md#custody-record)).
 They never go into git, a chat, an e-mail, a ticket or an AI agent, and never into
 a command-line argument (arguments are visible in the process list and the shell
@@ -317,6 +426,15 @@ gh secret set COSIGN_PRIVATE_KEY --env library-chart-publish \
   --repo VilnaCRM-Org/bootstrap-infrastructure < "$KEYDIR/vilnacrm-publish.key"
 gh secret set COSIGN_PASSWORD --env library-chart-publish \
   --repo VilnaCRM-Org/bootstrap-infrastructure          # asks for the password
+```
+
+Store the same two values in the environment `publish` of each publishing service
+repository, while the key is still on this computer:
+
+```bash
+gh secret set COSIGN_PRIVATE_KEY --env publish --repo VilnaCRM-Org/website \
+  < "$KEYDIR/vilnacrm-publish.key"
+gh secret set COSIGN_PASSWORD --env publish --repo VilnaCRM-Org/website
 ```
 
 Check (names and dates only, never values): both names must appear under the
@@ -483,8 +601,7 @@ newer commit of this repository.
 - Chart tags are mutable: pushing the same chart version again overwrites the tag
   (the signature is bound to the digest), and on GHCR `helm push` repoints the
   chart version tag on every main push when the chart's `version` in `Chart.yaml`
-  is unchanged. S7.11 owns tag immutability, and the S6.3 release PR bumps the
-  chart version.
+  is unchanged. Releases are not affected, because they name the chart digest.
 - The chart package step reads `Chart.yaml` with the system PyYAML of the
   `ubuntu-24.04` runner image, which this repository does not pin. A preflight
   (`python3 -I -c 'import yaml'`) fails the step closed with a clear error if it
@@ -530,15 +647,15 @@ newer commit of this repository.
   both platforms are covered: also check that every statement's subject is the
   index digest and that each type has one statement per platform (linux/amd64
   and linux/arm64) for each signing method, as the workflow's own verify step
-  does. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  does. Other handoffs: S6.3 (release PR), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
   rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
-- Image-name policy and vulnerability gating belong to S6.3.
+- Vulnerability gating belongs to S6.7.
 - arm64 runs through BuildKit's built-in emulator on an amd64 runner, which is slow
   for large services. A native runner build with the same no-partial-push rule is
   S24.2.
-- Provenance `mode=max` records build arguments. The workflow passes none, and
-  callers must not add secrets as build arguments.
+- Provenance `mode=max` records build arguments, so callers must not pass secrets in
+  `build-args`.
 
 ## Security notes
 

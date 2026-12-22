@@ -23,6 +23,7 @@ to undo.
 | PodDisruptionBudget | Prod only, `minAvailable: 1`. |
 | Service | ClusterIP, port 80 to the container port 8080. |
 | HTTPRoute | Explicit `hostnames`, `PathPrefix /`, attached to the edge Gateway. |
+| RoleBinding `edge-traefik` | Lets Traefik read this namespace through the ClusterRole `edgeRole`, which the edge add-on creates ([edge](edge.md), "Access of Traefik"). |
 | NetworkPolicy | Ingress only from the pods labelled `edgePodLabels` in namespace `gateway.namespace`, port 8080. No egress. |
 
 The image digest was resolved at `ghcr.io` for tag `2.44.3` on 2026-12-22. The
@@ -54,9 +55,8 @@ check under "Enable".
 | container port 8080 | fixed | The Traefik pods connect to the pod port, not the Service port. |
 
 The Gateway's `allowedRoutes` must also admit the `holding-page` namespace
-(the k3d harness admits namespaces by label). The names above are the harness
-values; S3.1 was not merged when this was written, so confirm them against its
-merged chart.
+(the k3d harness admits namespaces by label). The [edge add-on](edge.md) uses
+exactly these names and admits `holding-page` on all three hosts.
 
 ## Namespace
 
@@ -68,13 +68,10 @@ off in every environment: set `namespaces.holding-page.enabled: true` in
 
 ## Enable
 
-Test, in one reviewed change that sets `enabled: true` in
-`platform/addons/holding-page/values-test.yaml`, only when all hold:
-
-1. The Gateway API CRDs (`Gateway`, `HTTPRoute`) exist on the test cluster.
-2. The edge Gateway of S3.1 is merged, synced and `Programmed`, and its name,
-   namespace, listener and Traefik pod labels equal the values above.
-3. The namespace `holding-page` exists and the Gateway admits it.
+Enable it together with the edge, in the order of [edge](edge.md), "Enable". The two
+need each other: the page needs the Gateway API CRDs of the edge, and Traefik loads
+no route until the RoleBinding of the page exists. So the Gateway cannot be
+`Programmed` before the page is enabled.
 
 The holding page comes before the public hosts: enable it while the tunnel
 still answers 404, then open the hosts as described in "Public hosts (S3.10)"
@@ -84,8 +81,7 @@ Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
 open: `https://vilnacrmtest.com/` and `https://www.vilnacrmtest.com/` answer
 200 through the tunnel. Record the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a
-later change after test is proven; it needs the same three conditions on the
-prod cluster.
+later change after test is proven, in the same order.
 
 ## Hand over to the website
 

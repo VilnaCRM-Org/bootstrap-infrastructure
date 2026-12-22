@@ -34,6 +34,16 @@ on:
         type: string
         required: false
         default: ""
+      build-args:
+        description: One NAME=value per line; recorded in the public provenance, so never a secret.
+        type: string
+        required: false
+        default: ""
+      build-contexts:
+        description: One name=docker-image://<registry>/<image>@sha256:<digest> per line.
+        type: string
+        required: false
+        default: ""
       signing-key:
         description: auto (secret on ghcr, ephemeral on local), secret or ephemeral (never on ghcr).
         type: string
@@ -92,12 +102,18 @@ env:
   REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
   # Copy of platform/signing/cosign.pub (PV015); empty until the owner publishes the key (O1).
   COSIGN_PUBLIC_KEY: ""
+  # The only chart that a service chart may depend on, and the workflow that signs it.
+  LIBRARY_CHART: ghcr.io/vilnacrm-org/charts/vilna-service
+  LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
   publish:
     name: Build, attest and push
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Only a real publish enters the caller's environment `publish`, which holds the signing
+    # secrets and admits only main. Every other run gets no environment and no secret of it.
+    environment: ${{ inputs.target == 'ghcr' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'VilnaCRM-Org' && github.event.repository.fork == false && 'publish' || '' }}
     permissions:
       contents: read
       packages: write
@@ -118,6 +134,8 @@ jobs:
           INPUT_CONTEXT: ${{ inputs.context }}
           INPUT_DOCKERFILE: ${{ inputs.dockerfile }}
           INPUT_CHART: ${{ inputs.chart }}
+          INPUT_BUILD_ARGS: ${{ inputs.build-args }}
+          INPUT_BUILD_CONTEXTS: ${{ inputs.build-contexts }}
           INPUT_SIGNING_KEY: ${{ inputs.signing-key }}
           INPUT_EXPECT_KEY_FAILURE: ${{ inputs.expect-signing-key-failure }}
           EVENT_NAME: ${{ github.event_name }}
@@ -143,6 +161,37 @@ jobs:
           if [[ -n "$INPUT_CHART" ]]; then
             valid_path "$INPUT_CHART" || fail "chart must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
           fi
+          # Every accepted line is one NAME=value word without whitespace, so the build step can
+          # pass it as one argument. A bare NAME is refused because buildx would read the value
+          # from the runner environment. BUILDKIT_* selects the frontend or changes the solver,
+          # and the proxy arguments redirect the downloads of the build.
+          build_args=()
+          build_arg_names=" "
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=([A-Za-z0-9._:/@+-]*)$ ]] || fail "a build-args line must be NAME=value with a value of [A-Za-z0-9._:/@+-]"
+            arg_name="${BASH_REMATCH[1]}"
+            case "${arg_name^^}" in
+              BUILDKIT_* | *_PROXY) fail "build-args must not set BUILDKIT_* or a proxy variable" ;;
+            esac
+            [[ "$build_arg_names" != *" $arg_name "* ]] || fail "build-args sets $arg_name twice"
+            build_arg_names+="$arg_name "
+            build_args+=("$line")
+          done <<< "$INPUT_BUILD_ARGS"
+          build_contexts=()
+          build_context_names=" "
+          digest_pattern='sha256:[0-9a-f]{64}'
+          context_pattern="^([a-z][a-z0-9_-]*)=docker-image://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@${digest_pattern}\$"
+          while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            [[ "$line" =~ $context_pattern ]] || fail "a build-contexts line must be name=docker-image://<registry>/<image>@<sha256 digest>"
+            context_name="${BASH_REMATCH[1]}"
+            # buildx gives `context` and `dockerfile` a meaning of their own (the main context and the Dockerfile).
+            [[ "$context_name" != context && "$context_name" != dockerfile ]] || fail "build-contexts must not use the reserved name $context_name"
+            [[ "$build_context_names" != *" $context_name "* ]] || fail "build-contexts sets $context_name twice"
+            build_context_names+="$context_name "
+            build_contexts+=("$line")
+          done <<< "$INPUT_BUILD_CONTEXTS"
           case "$INPUT_TARGET" in
             ghcr | local) ;;
             *) fail "target must be ghcr or local" ;;
@@ -204,6 +253,8 @@ jobs:
             echo "dockerfile=$INPUT_DOCKERFILE"
             echo "expect_failure=$INPUT_EXPECT_FAILURE"
             echo "chart=$INPUT_CHART"
+            echo "build_args=${build_args[*]}"
+            echo "build_contexts=${build_contexts[*]}"
             echo "key_mode=$key_mode"
             echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
             echo "keyless_ok=$keyless_ok"
@@ -403,6 +454,22 @@ jobs:
           echo "::add-mask::$decoy_password"
           env "COSIGN_PASSWORD=$decoy_password" cosign generate-key-pair --output-key-prefix "$key_dir/decoy"
 
+      - name: Log in to GHCR
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Log helm in to the chart registry
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
       - name: Package the chart
         id: package
         if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.chart != ''
@@ -416,7 +483,74 @@ jobs:
             exit 1
           }
           python3 -I -c 'import yaml' 2> /dev/null || fail "python3 with PyYAML is required to read Chart.yaml but is not available on this runner"
-          helm package "$CHART" --destination "$RUNNER_TEMP/chart"
+          # Package a copy: the library must not appear in the build context of the image.
+          chart_copy="$RUNNER_TEMP/chart-source"
+          cp -R -- "$CHART" "$chart_copy"
+          library="$(python3 -I - "$chart_copy" "$LIBRARY_CHART" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          chart = pathlib.Path(sys.argv[1])
+          registry, name = sys.argv[2].rsplit("/", 1)
+          REPOSITORY = f"oci://{registry}"
+
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def dependencies(file):
+              path = chart / file
+              try:
+                  document = yaml.safe_load(path.read_text(encoding="utf-8"))
+                  return document.get("dependencies") or []
+              except (OSError, ValueError, AttributeError, yaml.YAMLError):
+                  fail(f"{file} is missing or not a mapping")
+
+
+          declared = dependencies("Chart.yaml")
+          if (chart / "charts").exists():
+              fail("the chart must not hold a charts directory; the workflow fetches the library")
+          if not declared:
+              sys.exit(0)
+          first = declared[0] if isinstance(declared, list) else None
+          version = first.get("version") if isinstance(first, dict) else None
+          wanted = [{"name": name, "version": version, "repository": REPOSITORY}]
+          if declared != wanted or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(version)):
+              fail(f"the only allowed dependency is {name} at an exact version from {REPOSITORY}")
+          if dependencies("Chart.lock") != wanted:
+              fail("Chart.lock does not match Chart.yaml")
+          try:
+              digest = (chart / f"{name}.digest").read_text(encoding="utf-8").strip()
+          except (OSError, ValueError):
+              digest = ""
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              fail(f"{name}.digest must hold the digest of the published library")
+          print(version, digest)
+          PY
+          )"
+          if [[ -n "$library" ]]; then
+            read -r library_version library_digest <<< "$library"
+            [[ -n "${COSIGN_PUBLIC_KEY//[[:space:]]/}" ]] || fail "the library chart cannot be verified without the committed public key"
+            printf '%s\n' "${COSIGN_PUBLIC_KEY%$'\n'}" > "$RUNNER_TEMP/library.pub"
+            mkdir "$RUNNER_TEMP/library"
+            # The version tag is only the way to the package; the recorded digest decides.
+            helm pull "oci://$LIBRARY_CHART" --version "$library_version" --destination "$RUNNER_TEMP/library" 2>&1 | tee "$RUNNER_TEMP/library.log"
+            grep -Fxq "Digest: $library_digest" "$RUNNER_TEMP/library.log" || fail "the registry serves the library $library_version with another digest than the recorded $library_digest"
+            cosign verify --key "$RUNNER_TEMP/library.pub" "$LIBRARY_CHART@$library_digest" > /dev/null
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$LIBRARY_SIGNER" \
+              --certificate-github-workflow-trigger push \
+              "$LIBRARY_CHART@$library_digest" > /dev/null
+            mkdir "$chart_copy/charts"
+            mv -- "$RUNNER_TEMP/library/${LIBRARY_CHART##*/}-$library_version.tgz" "$chart_copy/charts/"
+          fi
+          helm package "$chart_copy" --destination "$RUNNER_TEMP/chart"
           # Read the source file: helm re-marshals the chart, which would hide duplicate keys.
           cp -- "$CHART/Chart.yaml" "$RUNNER_TEMP/chart-metadata.yaml"
           # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
@@ -473,22 +607,6 @@ jobs:
           echo "::error::local registry did not become ready"
           exit 1
 
-      - name: Log in to GHCR
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Log helm in to the chart registry
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
       - name: Create the BuildKit builder
         if: steps.signing-key.outputs.key == 'present'
         run: |
@@ -514,13 +632,26 @@ jobs:
           CONTEXT: ${{ steps.resolve.outputs.context }}
           DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
           EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
+          BUILD_ARGS: ${{ steps.resolve.outputs.build_args }}
+          BUILD_CONTEXTS: ${{ steps.resolve.outputs.build_contexts }}
         run: |
           set -euo pipefail
+          # The resolve step validated both lists; no entry contains whitespace.
+          extra=()
+          read -r -a arg_items <<< "$BUILD_ARGS"
+          for item in "${arg_items[@]}"; do
+            extra+=(--build-arg "$item")
+          done
+          read -r -a context_items <<< "$BUILD_CONTEXTS"
+          for item in "${context_items[@]}"; do
+            extra+=(--build-context "$item")
+          done
           status=0
           docker buildx build \
             --builder publish \
             --platform linux/amd64,linux/arm64 \
             --file "${CONTEXT%/}/$DOCKERFILE" \
+            "${extra[@]}" \
             --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
             --attest type=provenance,mode=max,version=v1 \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -594,6 +725,8 @@ jobs:
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
+          BUILD_ARGS: ${{ steps.resolve.outputs.build_args }}
+          BUILD_CONTEXTS: ${{ steps.resolve.outputs.build_contexts }}
         run: |
           set -euo pipefail
           reference="$IMAGE@$DIGEST"
@@ -610,6 +743,22 @@ jobs:
             || { echo "::error::an SPDX SBOM is missing for a platform"; exit 1; }
           inspect '{{json .Provenance}}' | jq -e '(.["linux/amd64"].SLSA | type == "object") and (.["linux/arm64"].SLSA | type == "object")' > /dev/null \
             || { echo "::error::SLSA provenance is missing for a platform"; exit 1; }
+          # The provenance (mode=max) must record every build argument and named context.
+          provenance="$(inspect '{{json .Provenance}}')"
+          recorded() {
+            jq -e --arg key "$1" --arg value "$2" \
+              'all(.["linux/amd64", "linux/arm64"]; .SLSA.buildDefinition.externalParameters.request.args[$key] == $value)' \
+              <<< "$provenance" > /dev/null \
+              || { echo "::error::the provenance does not record $1"; exit 1; }
+          }
+          read -r -a arg_items <<< "$BUILD_ARGS"
+          for item in "${arg_items[@]}"; do
+            recorded "build-arg:${item%%=*}" "${item#*=}"
+          done
+          read -r -a context_items <<< "$BUILD_CONTEXTS"
+          for item in "${context_items[@]}"; do
+            recorded "context:${item%%=*}" "${item#*=}"
+          done
           echo "Verified $reference: linux/amd64 and linux/arm64, SPDX SBOM and SLSA provenance each."
 
       - name: Export per-platform SBOMs with syft
@@ -666,6 +815,33 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           # BuildKit v0.35.1 writes SLSA v1 provenance; read each platform predicate back from the index.
           inspected="$(docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
           for platform in linux/amd64 linux/arm64; do
@@ -683,20 +859,20 @@ jobs:
           differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
             || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
           load_key
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
           for platform in linux/amd64 linux/arm64; do
             slug="${platform//\//-}"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
           done
           signatures=key
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes --recursive "$reference"
+            sigstore sign --yes --recursive "$reference"
             for platform in linux/amd64 linux/arm64; do
               slug="${platform//\//-}"
-              cosign attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-              cosign attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+              sigstore attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+              sigstore attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
             done
             signatures=key+keyless
           fi
@@ -861,11 +1037,38 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           load_key
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes "$reference"
+            sigstore sign --yes "$reference"
           fi
           key_flags=(--key "$key_dir/cosign.pub")
           identity_flags=(
@@ -889,6 +1092,96 @@ jobs:
             fail "the decoy verification failed with an unexpected error"
           fi
           echo "Signed and verified $reference."
+
+      # The last step of a publish. release-pr.yml of bootstrap-infrastructure looks for these
+      # tags, so they exist only after everything was signed and verified. They are hints:
+      # that workflow verifies the digests behind them and trusts no tag.
+      - name: Tag the image and the chart with the source commit
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          CHART: ${{ steps.push.outputs.chart }}
+          CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          REGISTRY_TOKEN: ${{ steps.resolve.outputs.target == 'ghcr' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          INDEX = "application/vnd.oci.image.index.v1+json"
+          MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+          env = os.environ
+
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              """The token must never follow a redirect to another host."""
+
+              def redirect_request(self, *_args, **_kwargs):
+                  return None
+
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+
+          def call(url, headers, method="GET", data=None):
+              request = urllib.request.Request(url, data=data, method=method, headers=headers)
+              try:
+                  with opener.open(request, timeout=60) as response:
+                      return response.read()
+              except urllib.error.HTTPError as error:
+                  fail(f"{method} {url} answered HTTP {error.code}")
+              except OSError as error:
+                  fail(f"{method} {url} failed: {type(error).__name__}")
+
+
+          def authorization(host, name):
+              if env["TARGET"] == "local":
+                  return {}
+              login = f"{env['GITHUB_ACTOR']}:{env['REGISTRY_TOKEN']}".encode()
+              basic = {"Authorization": f"Basic {base64.b64encode(login).decode()}"}
+              scope = f"repository:{name}:pull,push"
+              answer = call(f"https://{host}/token?service={host}&scope={scope}", basic)
+              return {"Authorization": f"Bearer {json.loads(answer)['token']}"}
+
+
+          def tag(image, digest):
+              host, name = image.split("/", 1)
+              scheme = "http" if env["TARGET"] == "local" else "https"
+              base = f"{scheme}://{host}/v2/{name}/manifests"
+              headers = {"Accept": f"{INDEX}, {MANIFEST}", **authorization(host, name)}
+
+              def read(reference):
+                  body = call(f"{base}/{reference}", headers)
+                  if f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
+                      fail(f"{name}:{reference} does not have the digest {digest}")
+                  return body
+
+              body = read(digest)
+              # An index lists manifests; helm pushes a manifest with a config.
+              kind = INDEX if "manifests" in json.loads(body) else MANIFEST
+              source = f"source-{env['GITHUB_SHA']}"
+              # The same bytes under a tag keep their digest.
+              call(f"{base}/{source}", {**headers, "Content-Type": kind}, "PUT", body)
+              read(source)
+              print(f"Tagged {image} with {source}.")
+
+
+          tag(env["IMAGE"], env["DIGEST"])
+          tag(env["CHART"], env["CHART_DIGEST"])
+          PY
 
       - name: Write the job summary
         env:

@@ -52,6 +52,7 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
+| RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
@@ -243,15 +244,17 @@ the catalog; the root is their only writer.
 
 | Project | Writes |
 | --- | --- |
-| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, only in catalog namespaces |
-| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange |
+| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces |
+| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52) |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 
 Through Argo CD a service therefore cannot widen its own network or quota. A
-runtime RBAC path is separate: a service project may write Roles and
-RoleBindings, so a Role granting write on `networkpolicies` would let its pods
+runtime RBAC path is separate: a service project without `ingress.from: edge` may
+write Roles and RoleBindings, so a Role granting write on `networkpolicies` would let its pods
 widen egress. The control is the ValidatingAdmissionPolicy `vilna-tenancy-rbac`
-of S6.5 (amended 2026-12-20); no TN rule claims it.
+([admission policies](admission-policies.md)). It only audits in test and prod until an
+environment is switched to `Deny`, which must happen before the first service is deployed
+there; no TN rule claims it.
 
 ## Adding a tenant
 

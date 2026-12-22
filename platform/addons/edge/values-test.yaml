@@ -1,0 +1,14 @@
+enabled: false
+apiServer:
+  cidrs: [10.89.1.1/32]
+environment: test
+gateway:
+  # Only the holding page may own `app` until crm has its first release.
+  listeners:
+    apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
+    www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
+    app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [edge, holding-page, website-test]

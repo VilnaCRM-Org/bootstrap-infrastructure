@@ -1,0 +1,11 @@
+# the binding of the edge names a role that can write
+base: website
+patch:
+  - kind: RoleBinding
+    namespace: website
+    name: edge-traefik
+    op: set
+    path:
+      - roleRef
+      - name
+    value: cluster-admin
