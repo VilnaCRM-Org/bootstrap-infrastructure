@@ -173,6 +173,8 @@ class World:
         self.now = NOW
         self.root = root
         self.token = "test"
+        # What ``locate`` found; None follows from the file.
+        self.state_run: str | None = None
         self.capsys = capsys
         self.text = ""
         monkeypatch.setattr(pm, "Verifier", lambda *_args: self.verifier)
@@ -196,7 +198,10 @@ class World:
         argv += ["--github-output", str(self.root / "output")]
         if command == "select":
             state = str(self.root / "state.json")
-            argv += ["--state-in", state, "--state-out", state]
+            before = self.state_run
+            if before is None:
+                before = "7" if Path(state).exists() else ""
+            argv += ["--state-run", before, "--state-in", state, "--state-out", state]
             argv += ["--plan", str(self.root / "plan.json")]
         env = {"GH_TOKEN": self.token}
         env |= {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
@@ -478,13 +483,37 @@ def test_the_soak_is_never_shorter_than_an_hour() -> None:
 # The stored state
 
 
-@pytest.mark.parametrize("text", [b"{", b"\xff"])
-def test_an_unusable_state_starts_the_soak_again(world: World, text: bytes) -> None:
-    (world.root / "state.json").write_bytes(text)
-    assert world.run() == 0
-    assert "::warning::" in world.text
-    stored = (world.root / "state.json").read_text(encoding="utf-8")
-    assert st.load(stored, "website", NOW) == [st.Stretch(C3, NOW, NOW)]
+@pytest.mark.parametrize("text", [b"{", b"\xff", b"", None])
+def test_a_lost_state_fails_the_run_and_stores_nothing(
+    world: World, text: bytes | None
+) -> None:
+    state = world.root / "state.json"
+    if text is not None:
+        state.write_bytes(text)
+    world.state_run = "7"
+    assert world.run() == 1
+    assert "the observations of run 7 cannot be used" in world.text
+    assert (state.read_bytes() if state.exists() else None) == text
+    assert not (world.root / "output").exists()
+
+
+def test_a_release_survives_a_failed_download_and_many_interruptions(
+    world: World,
+) -> None:
+    world.serve(C2)
+    world.serve(C3, runs=2)
+    kept = (world.root / "state.json").read_bytes()
+    (world.root / "state.json").unlink()
+    world.state_run = "7"
+    assert world.run() == 1
+    # The next run downloads the same observations again.
+    (world.root / "state.json").write_bytes(kept)
+    world.state_run = None
+    for _ in range(st.KEEP + 5):
+        world.serve(C3)
+        world.serve(None)
+    assert world.serve(C3, runs=8) is None
+    assert world.serve(C3) == C3
 
 
 @pytest.mark.parametrize(

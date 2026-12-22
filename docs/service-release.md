@@ -73,6 +73,10 @@ Cloudflare cache (`CF-Cache-Status` is `DYNAMIC` or `BYPASS`, no `Age`) and name
 release on `main`. During a canary two commits answer, so a running rollout is not healthy. The run stores the
 observations in its artifact `promotion-state-<service>`, and accepts only an artifact of `promote.yml` on `main`.
 
+Only a run that finds no earlier artifact starts without observations. When the artifact exists but cannot be downloaded
+or read, the run fails and stores nothing, and the next run tries again. If it fails for hours with `the observations of
+run ... cannot be used`, delete that artifact. Test must then serve one more release before one can go to prod.
+
 The release passes when all of these are true:
 
 | Gate | Read from |
@@ -225,10 +229,19 @@ A proposal for `website`; nothing was changed. A bypass covers all rules of a ru
 
 | Ruleset | Rules | Bypass |
 | --- | --- | --- |
-| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`); no deletion; no force push | Nobody |
+| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`); no deletion; no force push | App `vilnacrm-app`, always |
 | `main: review` | Pull request with 1 approval, code owner, approval of the last push, stale approvals dismissed | App `vilna-release`, only for pull requests (`bypass_mode: pull_request`) |
 
-The App then skips the review and never the checks. The classic branch protection also asks for approvals, and it knows
+`vilna-release` then skips the review and never the checks.
+
+`vilnacrm-app` is in the first list because `autorelease.yml` pushes the changelog and the version number straight to
+`main`, without a pull request. It must never be in the bypass of the rulesets for `release/*`, `deploy/prod` and `prod/*`. The
+bypass also means that its key can push other code there without a check; the [check of the
+history](#who-may-merge-released-code) keeps that out of a release. **Open decision:** `main: review` asks for a pull request
+too, so it refuses the same push. Before it is switched on, either `vilnacrm-app` needs the bypass there as well, or
+`autorelease.yml` must open a pull request.
+
+The classic branch protection also asks for approvals, and it knows
 no such split: remove it when both rulesets are active, or add `vilna-release` to its list of actors that may bypass
 pull requests. The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
 has no pull request, so nothing after it can be released until `BASELINES` is moved.
