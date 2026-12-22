@@ -37,6 +37,8 @@ images:
   mode: Audit
   services:
     # The synthetic load of the library chart (charts/vilna-service, syntheticLoad.image).
+    # First the current image. After it older ones, as long as a service still uses an
+    # older library chart; each also needs its entry in OLDER_K6 of the unit test.
     - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
   holdingPage:
     # platform/addons/holding-page, image.

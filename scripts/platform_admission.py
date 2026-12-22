@@ -83,6 +83,7 @@ HOLDING_IMAGE = (
     "ghcr.io/static-web-server/static-web-server:2.44.3@sha256:"
     "ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717"
 )
+QUOTA_TEXT = "exceeded quota"
 POLL_SECONDS = 2.0
 
 
@@ -376,12 +377,17 @@ def _dry_run(kube: pt.Kube, verb: str, item: Mapping[str, Any]) -> tuple[bool, s
 def _violations(kube: pt.Kube, verb: str, item: Mapping[str, Any]) -> list[str]:
     """Return the lines in which a policy names ``item``, as a warning or a refusal.
 
-    Any other failure is an error, because it says nothing about the policies.
+    The API server asks the quota after the policies. So a refusal by a full quota that
+    names no policy means that none objects. Any other failure is an error, because it
+    says nothing about the policies.
     """
     admitted, text = _dry_run(kube, verb, item)
     lines = [line.strip() for line in text.splitlines() if POLICY_KIND in line]
     if not admitted and not lines:
-        raise pt.ToolError(f"cannot check {_label(item)}: {text}")
+        if QUOTA_TEXT not in text:
+            raise pt.ToolError(f"cannot check {_label(item)}: {text}")
+        space = item["metadata"]["namespace"]
+        print(f"admission: the quota of {space} is full; no policy objects", flush=True)
     return lines
 
 
@@ -459,10 +465,18 @@ def review(kube: pt.Kube) -> list[str]:
 
 
 def _images(item: Mapping[str, Any]) -> list[str]:
-    """Return every container image of a live pod."""
+    """Return every image of a live pod; the policy treats them all the same way."""
     kinds = ("containers", "initContainers", "ephemeralContainers")
     found = [entry for kind in kinds for entry in pt._dig(item, "spec", kind) or []]
-    return sorted({str(entry.get("image")) for entry in found})
+    names = {str(entry.get("image")) for entry in found}
+    # The new pod names the image of a volume as one of its containers.
+    volumes = pt._dig(item, "spec", "volumes") or []
+    names |= {
+        str(pt._dig(entry, "image", "reference"))
+        for entry in volumes
+        if "image" in entry
+    }
+    return sorted(names)
 
 
 def _review_pods(kube: pt.Kube, namespace: str) -> list[str]:

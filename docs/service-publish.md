@@ -619,8 +619,10 @@ newer commit of this repository.
   is missing.
 - The chart tag is pushed before the chart is signed (cosign needs the pushed
   digest). A signing failure can therefore leave a tagged, unsigned chart in the
-  registry. Consumers must verify the signature, S6.4 admission rejects unsigned
-  charts, and S7.11 covers chart tag immutability.
+  registry. Consumers must verify the signature: the release workflows do so before
+  a digest gets into `release.yaml`. Nothing in the cluster does: the image list of
+  S6.4 ([admission policies](admission-policies.md#images)) checks names and digests
+  only, and no policy looks at charts. S7.11 covers chart tag immutability.
 - Fork pull requests, Dependabot runs, forks of this repository and any other
   repository on the local target skip keyless signing and sign with the key only;
   only `VilnaCRM-Org/bootstrap-infrastructure` signs keylessly on the local target.

@@ -82,8 +82,12 @@ What runs there, from the charts on 2026-12-22:
   e2e does not try debug containers and image volumes.
 - **The lists follow the charts.** A unit test compares them with
   `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
-  service that still uses an older library chart runs an older k6, so list both digests until
-  every service has the new library.
+  service that still uses an older library chart runs an older k6. So when the digest
+  changes, put the new one first in `images.services`, keep the old one after it, and add the
+  old one to `OLDER_K6` in `tests/unit/test_platform_admission.py` with the version of its
+  library. Remove both when every service has the new library.
+- **Only the disposable clusters admit more:** the probe image and the Traefik image that
+  stands in for the website in the canary phase. A unit test keeps them out of test and prod.
 - **Own switch.** `images.mode` is separate from `mode`, so the other policies can go to `Deny`
   before the first service while this one still audits.
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
@@ -120,7 +124,9 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Changing an environment to Deny
 
-These steps are for `mode` and for `images.mode`.
+These steps are for `mode` and for `images.mode`. **Before `images.mode: Deny` in test,
+finish the [client address check](edge.md#check-the-client-address).** Its pod runs `alpine`,
+which the policy then refuses.
 
 A policy judges requests, not objects that already exist. Check the live objects first,
 with the real policies.
@@ -136,7 +142,9 @@ with the real policies.
 
    It sends every Role, RoleBinding and Service of the service namespaces and of
    `holding-page` back to the API server as a server-side dry run, so nothing changes. For
-   each pod it tries a new pod with the same images, also as a dry run. It lists the Secrets
+   each pod it tries a new pod with the same images, also as a dry run, and the image of a
+   volume counts as one of them. When the quota of a namespace is full, it says so and the
+   verdict of the policies still counts. It lists the Secrets
    of the route namespaces as a table without content and uses only the names. First it proves
    in each namespace that the policies react to an object that breaks them.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets

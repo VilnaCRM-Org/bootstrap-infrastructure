@@ -14,6 +14,10 @@ from test_platform_tree_support import ROOT, load, pt
 pa = importlib.import_module("platform_admission")
 tpt = importlib.import_module("platform_tenancy")
 ADDON = "platform/addons/admission-policies"
+# Reviewed older k6 images: image -> the library chart version that still runs it. When
+# a new library brings a new digest, keep the old image behind it in `images.services`
+# and name it here. Drop both when no service uses that library any more.
+OLDER_K6: dict[str, str] = {}
 TEXT = (ROOT / ADDON / "templates/tenancy-rbac.yaml").read_text(encoding="utf-8")
 WARNING = (
     "Warning: Validation failed for ValidatingAdmissionPolicy '{0}' with binding "
@@ -53,6 +57,7 @@ class Cluster:
         # Live pods; a list has no kind in its items.
         self.pods: dict[str, list[Any]] = {}
         self.inactive_for = 0
+        self.full_quota = ""
         self.existing: set[str] = set()
         self.broken = ""
         self.calls: list[str] = []
@@ -99,6 +104,8 @@ class Cluster:
             policy = ""
         if not policy and item["metadata"]["name"] in self.existing:
             return 1, "Error from server (AlreadyExists): it already exists"
+        if not policy and item["metadata"].get("namespace") == self.full_quota:
+            return 1, "Error from server (Forbidden): exceeded quota: tenancy"
         if not policy:
             return 0, ""
         if self.mode == "Audit":
@@ -345,15 +352,27 @@ def test_the_listed_images_are_the_ones_that_run_there() -> None:
     """A new digest of a chart must reach the policy in the same change."""
     images = load(ROOT, f"{ADDON}/values.yaml")["images"]
     k6 = load(ROOT, "charts/vilna-service/values.yaml")["syntheticLoad"]["image"]
-    assert images["services"] == [f"{k6['repository']}@{k6['digest']}"]
+    assert images["services"] == [f"{k6['repository']}@{k6['digest']}", *OLDER_K6]
     page = load(ROOT, "platform/addons/holding-page/values.yaml")["image"]
     pin = f"{page['repository']}:{page['tag']}@{page['digest']}"
     assert images["holdingPage"] == [pin]
     assert (pa.LOAD_IMAGE, pa.HOLDING_IMAGE) == (images["services"][0], pin)
-    # The disposable clusters also run the probe pods of the other phases.
+
+
+def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
+    """Traefik stands in for the website in the canary phase, alpine is the probe."""
+    listed = load(ROOT, f"{ADDON}/values.yaml")["images"]["services"]
+    pins = load(ROOT, "platform/versions.yaml")["addons"]["edge"]["images"]
+    stand_in = f"docker.io/library/traefik@{pins[0]['digest']}"
     local = load(ROOT, f"{ADDON}/values-local.yaml")["images"]
-    assert local["services"] == [*images["services"], tpt._probe_image(ROOT)]
+    assert local["services"] == [*listed, tpt._probe_image(ROOT), stand_in]
     assert "holdingPage" not in local
+    # The live clusters may change the mode of the images and nothing else.
+    for env in ("test", "prod"):
+        assert not {*load(ROOT, f"{ADDON}/values-{env}.yaml").get("images", {})} - {
+            "mode"
+        }
+    assert not [item for item in listed if "traefik" in item or "alpine" in item]
 
 
 @pytest.mark.parametrize("mode", ["Audit", "Deny"])
@@ -365,10 +384,14 @@ def test_the_review_tries_the_images_of_every_live_pod_again(
     bad = pa.pod(pa.OWN_IMAGE, namespace="website", init=[pa.FOREIGN_IMAGE])
     bad["metadata"]["name"] = "bad"
     bad["spec"]["ephemeralContainers"] = [{"name": "debug", "image": "alpine"}]
+    bad["spec"]["volumes"] = [
+        {"name": "tmp", "emptyDir": {}},
+        {"name": "data", "image": {"reference": "quay.io/data"}},
+    ]
     for item in (good, bad):
         del item["kind"]
     cluster.pods["website"] = [good, bad]
-    again = pa.pod(*sorted([pa.OWN_IMAGE, pa.FOREIGN_IMAGE, "alpine"]))
+    again = pa.pod(*sorted([pa.OWN_IMAGE, pa.FOREIGN_IMAGE, "alpine", "quay.io/data"]))
     again["metadata"]["namespace"] = "website"
     del again["spec"]["priorityClassName"]
     cluster.verdicts[key(again)] = pa.IMAGE_POLICY
@@ -377,6 +400,17 @@ def test_the_review_tries_the_images_of_every_live_pod_again(
     assert captured.err.count("violation: ") == 1
     assert "violation: website/Pod/bad: " in captured.err
     assert "checked 2 pods in website\n" in captured.out
+
+
+def test_a_full_quota_is_no_objection_of_a_policy(capsys: Any) -> None:
+    cluster = Cluster()
+    live = pa.pod(pa.OWN_IMAGE, namespace="website")
+    cluster.pods["website"] = [live]
+    cluster.full_quota = "website"
+    assert cluster.main("review") == 0
+    out = capsys.readouterr().out
+    assert "admission: the quota of website is full; no policy objects\n" in out
+    assert "checked 1 pods in website\n" in out
 
 
 def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
