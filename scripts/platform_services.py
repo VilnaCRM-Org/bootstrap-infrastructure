@@ -35,8 +35,16 @@ PINNED = (
     '| regexFind "^[0-9a-f]{64}$" }}'
 )
 CHART_VERSION = '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
+SOURCE_SHA = '{{ index . "source-sha" | toString | regexFind "^[0-9a-f]{40}$" }}'
+# What the Application deploys, from the deployed release record and never from the
+# head of a branch (S8.2). The state page of S8.4 shows the same values.
+ANNOTATIONS = {
+    "vilna.io/source-sha": SOURCE_SHA,
+    "vilna.io/artifact-digest": PINNED % "image",
+    "vilna.io/chart-version": CHART_VERSION,
+}
 # A placeholder has none of these keys. A missing key would also stop the set.
-RELEASE_KEYS = ("image.digest", "chart.digest", "chart.version")
+RELEASE_KEYS = ("source-sha", "image.digest", "chart.digest", "chart.version")
 DEPLOY_ENVS = ("test", "prod")
 # Admission policies that S6.5 must enforce before the first service is deployed.
 REQUIRED_POLICIES = (
@@ -109,7 +117,7 @@ def expected_appset() -> dict[str, Any]:
                 "metadata": {
                     "name": "{{ .tenant.name }}-{{ .values.env }}",
                     "namespace": pt.ARGOCD_NAMESPACE,
-                    "annotations": {"vilna.io/chart-version": CHART_VERSION},
+                    "annotations": ANNOTATIONS,
                 },
                 "spec": {
                     "project": NAMESPACE,
@@ -282,6 +290,17 @@ def pinned(digest: Any) -> str:
     return f"sha256:{found[0] if found else ''}"
 
 
+def expected_annotations(record: Mapping[str, Any]) -> dict[str, str]:
+    """Return the annotations that the template makes of a release record."""
+    sha = re.fullmatch("[0-9a-f]{40}", str(record["source-sha"]))
+    version = re.fullmatch("[0-9A-Za-z.-]{1,80}", str(record["chart"]["version"]))
+    return {
+        "vilna.io/source-sha": sha[0] if sha else "",
+        "vilna.io/artifact-digest": pinned(record["image"]["digest"]),
+        "vilna.io/chart-version": version[0] if version else "",
+    }
+
+
 def expected_source(service: str, env: str, record: Mapping[str, Any]) -> Any:
     """Return the source of one generated fixture Application."""
     return {
@@ -340,6 +359,22 @@ def _wait(session: Session) -> dict[str, Any]:
         session.deps.sleep(pt.POLL_SECONDS)
 
 
+def _check_discovered(name: str, app: Any, record: Mapping[str, Any]) -> None:
+    source = expected_source(name.removesuffix("-test"), "test", record)
+    want: dict[str, Any] = {
+        "project": name,
+        "source": source,
+        "destination": {"server": pt.IN_CLUSTER, "namespace": name},
+    }
+    got = {key: pt._dig(app, "spec", key) for key in want}
+    want["annotations"] = expected_annotations(record)
+    live = pt._dig(app, "metadata", "annotations") or {}
+    got["annotations"] = {key: live.get(key) for key in ANNOTATIONS}
+    if got != want:
+        raise pt.E2EError(f"{name}: expected {want}, got {got}")
+    print(f"e2e: {name} discovered at {source['targetRevision']}")
+
+
 def discovery_case(session: Session, records: Mapping[str, Any]) -> None:
     """The fixture catalog gives exactly the expected Applications.
 
@@ -354,16 +389,7 @@ def discovery_case(session: Session, records: Mapping[str, Any]) -> None:
     try:
         session.kube.run(*pt.APPLY, "-f", "-", input_text=text)
         for name, app in _wait(session).items():
-            service = name.removesuffix("-test")
-            want = {
-                "project": name,
-                "source": expected_source(service, "test", records[service]),
-                "destination": {"server": pt.IN_CLUSTER, "namespace": name},
-            }
-            got = {key: pt._dig(app, "spec", key) for key in want}
-            if got != want:
-                raise pt.E2EError(f"{name}: expected {want}, got {got}")
-            print(f"e2e: {name} discovered at {want['source']['targetRevision']}")
+            _check_discovered(name, app, records[name.removesuffix("-test")])
         print("e2e: svc-b-prod rejected without its AppProject", flush=True)
     finally:
         cleanup(session)

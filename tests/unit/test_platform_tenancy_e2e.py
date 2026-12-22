@@ -222,7 +222,11 @@ class Lab:
         }
         if self.discovered_edit:
             self.discovered_edit(spec)
-        return {"metadata": {"name": name}, "spec": spec, "status": {}}
+        notes = tps.expected_annotations(record)
+        if self.discovered_edit:
+            self.discovered_edit({**spec, "annotations": notes})
+        meta = {"name": name, "annotations": {"other": "x", **notes}}
+        return {"metadata": meta, "spec": spec, "status": {}}
 
     def managed(self, stem: str) -> list[Any]:
         return [
@@ -903,6 +907,14 @@ def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None
             "svc-a-test: expected",
         ),
         ({"discovered_edit": lambda s: s.update(project="x")}, "svc-a-test: expected"),
+        (
+            {
+                "discovered_edit": lambda s: s.get("annotations", {}).update(
+                    {"vilna.io/source-sha": "b" * 40}
+                )
+            },
+            "svc-a-test: expected",
+        ),
     ],
 )
 def test_wrong_service_discovery_fails_and_is_removed(

@@ -2242,6 +2242,7 @@ As a platform maintainer, I want the `vilna.io/source-sha` and `vilna.io/artifac
 
 - **Given** an Application, **When** read, **Then** `vilna.io/source-sha` and `vilna.io/artifact-digest` equal the `source-sha` and the image digest in the deployed `release.yaml`, also when `main` holds a newer code commit whose release PR is not merged
 - **Given** a chart whose digest differs from `release.yaml`, **When** the PreSync check runs, **Then** the sync fails
+- Amended by S8.2 (#458), 2026-12-22: Argo CD v3.6.3 pins an OCI chart by digest, so there is no PreSync check. The e2e proves that a digest deploys exactly its chart after the version tag has moved, and that an unknown digest deploys nothing. The SCM filter does not exist any more (see S8.1); TN011 and TN015 keep the catalog, the AppProjects and the ApplicationSet equal.
 
 **Verification:** kind test; CI equality check
 

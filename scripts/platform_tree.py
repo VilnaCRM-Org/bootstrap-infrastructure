@@ -2459,6 +2459,16 @@ def _tenancy_e2e(
     _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
 
 
+def _digest_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove that Argo CD deploys a chart by its digest (S8.2)."""
+    script = cfg.repo / "scripts" / "platform_digest_e2e.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--helm", state.tools["helm"], "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--run-name", cfg.name]
+    argv += ["--repo", str(cfg.repo), "--timeout", str(cfg.timeout)]
+    _phase(deps, "digest e2e", argv, cfg.timeout * 4)
+
+
 def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Prove the Roles of the argo-rollouts add-on on the same cluster (S4.3)."""
     script = cfg.repo / "scripts" / "platform_rollouts_smoke.py"
@@ -2500,6 +2510,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _digest_e2e(cfg, deps, state)
     _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
     print(

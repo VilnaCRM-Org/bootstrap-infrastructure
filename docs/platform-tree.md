@@ -335,6 +335,10 @@ noted.
    and CRD the run created, the sidecar, the listener container and the Docker
    network. The parent also removes everything labelled `vilna.io/e2e-run=<run>`.
 
+After the tenancy phase, `scripts/platform_digest_e2e.py` starts the pinned registry image
+in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest
+(S8.2). The teardown removes the container by its run label.
+
 ## Adding an add-on
 
 1. Create `platform/addons/<dir>/` with `Chart.yaml`, the vendored chart,

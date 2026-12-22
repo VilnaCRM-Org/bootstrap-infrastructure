@@ -37,6 +37,8 @@ spec:
                 - path: deploy/chart/release.yaml
             selector:
               matchExpressions:
+                - key: source-sha
+                  operator: Exists
                 - key: image.digest
                   operator: Exists
                 - key: chart.digest
@@ -51,6 +53,8 @@ spec:
       name: '{{ .tenant.name }}-{{ .values.env }}'
       namespace: argocd
       annotations:
+        vilna.io/source-sha: '{{ index . "source-sha" | toString | regexFind "^[0-9a-f]{40}$" }}'
+        vilna.io/artifact-digest: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
         vilna.io/chart-version: '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
     spec:
       project: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'

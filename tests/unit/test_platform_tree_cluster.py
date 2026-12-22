@@ -1566,6 +1566,26 @@ def test_rollouts_smoke_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
     assert flags["--timeout"] == "10"
 
 
+def test_digest_e2e_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    tenancy = next(i for i, c in enumerate(joined) if "platform_tenancy.py e2e" in c)
+    digest = next(i for i, c in enumerate(joined) if "platform_digest_e2e.py" in c)
+    assert tenancy < digest
+    argv = k3d.fake.calls[digest]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d" and flags["--repo"] == str(k3d.repo)
+    assert flags["--helm"].endswith("/tools/bin/helm")
+    assert flags["--run-name"].startswith("ptree-")
+
+
+def test_digest_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_digest_e2e.py e2e"] = done("", 1, "digest boom")
+    assert k3d.run() == 1
+    assert "digest e2e exited 1: digest boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
 def test_rollouts_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_rollouts_smoke.py e2e"] = done("", 1, "rbac boom")
     assert k3d.run() == 1

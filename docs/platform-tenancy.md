@@ -271,16 +271,29 @@ cluster creates only its own: the test cluster `<service>-test`, the prod cluste
 | Taken from | What |
 | --- | --- |
 | The catalog | Name, repository, chart repository, project, namespace, environment |
-| `release.yaml` | Digests of the chart and the image, chart version (an annotation) |
+| `release.yaml` | Digests of the chart and the image, and the annotations below |
 | The chart, by digest | Templates, `values.yaml`, `values-<env>.yaml` |
 
 The chart comes from the registry (`oci://ghcr.io/vilnacrm-org/charts/<service>`), not
 from git, and its digest is the `targetRevision`. Argo CD v3.6.3 supports that for OCI
-sources, so a chart with another digest cannot be deployed. The image digest is passed
-as the Helm value `vilna-service.image.digest`.
+sources, so a chart with another digest cannot be deployed and no PreSync check is
+needed. The e2e proves it (`scripts/platform_digest_e2e.py`, S8.2): after a version tag
+has moved to a second chart, the digest still deploys the first one, and a digest that the
+registry does not hold deploys nothing. The image digest is passed as the Helm value
+`vilna-service.image.digest`.
 
-Argo CD does not validate `release.yaml`, so the template checks both digests: anything
-but 64 hex characters becomes the bare prefix `sha256:`. The Application of that service
+Each Application states what it deploys. The values come from the deployed `release.yaml`
+and not from the head of the branch, so they do not change when newer code reaches `main`
+before its release:
+
+| Annotation | Value |
+| --- | --- |
+| `vilna.io/source-sha` | The commit that was built |
+| `vilna.io/artifact-digest` | The digest of the image |
+| `vilna.io/chart-version` | The version of the chart, for people |
+
+Argo CD does not validate `release.yaml`, so the template checks every value it takes.
+Anything but 64 hex characters in a digest becomes the bare prefix `sha256:`. The Application of that service
 then fails to pull its chart, and the other services are not affected. The check is needed
 for safety too. Argo CD passes Helm parameters with `--set`, and v3.6.3 does not escape a
 comma after a backslash, so an unchecked digest could add other Helm values. A unit test
