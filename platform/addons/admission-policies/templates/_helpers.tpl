@@ -1,0 +1,30 @@
+{{/*
+The binding of one policy. The policy itself selects the namespaces, so a binding
+cannot narrow it. A CEL error counts as a violation (failurePolicy Fail), and in
+Audit mode a violation never refuses a request.
+*/}}
+{{- define "admission-policies.binding" -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ .name }}
+spec:
+  policyName: {{ .name }}
+  validationActions: {{ if eq .mode "Deny" }}[Deny]{{ else }}[Warn, Audit]{{ end }}
+{{- end }}
+
+{{/*
+The namespaces that the tenancy policies cover, as policy name prefix and selector.
+Only the tenancy chart sets the label. The holding page is no service, so its namespace
+is selected by the name label, which the API server sets itself.
+*/}}
+{{- define "admission-policies.scopes" -}}
+- prefix: vilna-tenancy
+  selector:
+    matchLabels:
+      vilna.io/tier: service
+- prefix: vilna-holding-page
+  selector:
+    matchLabels:
+      kubernetes.io/metadata.name: holding-page
+{{- end }}

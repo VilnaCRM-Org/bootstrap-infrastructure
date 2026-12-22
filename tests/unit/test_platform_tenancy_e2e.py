@@ -1608,6 +1608,12 @@ def edit_live(env: Env, kind: str, name: str, change: Any) -> None:
             lambda i: i["metadata"]["labels"].update(extra="x"),
             "Namespace/website labels differ",
         ),
+        (
+            "RoleBinding",
+            "edge-traefik",
+            lambda i: i["subjects"].append({"kind": "Group", "name": "x"}),
+            "RoleBinding/website/edge-traefik role or subjects differ",
+        ),
         ("Namespace", "website", lambda i: False, "Namespace/website is missing"),
     ],
 )

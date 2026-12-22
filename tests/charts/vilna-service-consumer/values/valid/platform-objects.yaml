@@ -1,0 +1,9 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  egress:
+    classes: [kafka, databases]
+  platformObjects:
+    enabled: true

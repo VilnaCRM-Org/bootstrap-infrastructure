@@ -1,0 +1,3 @@
+# Audit until the live objects were checked (docs/admission-policies.md).
+enabled: true
+mode: Audit

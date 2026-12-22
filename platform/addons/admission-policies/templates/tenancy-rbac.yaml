@@ -1,0 +1,77 @@
+{{- if .Values.enabled }}
+{{- $platform := list }}
+{{- range .Values.platformBindings }}
+{{- $platform = append $platform (printf "%s %s %s" .name .role .account) }}
+{{- end }}
+{{- range (include "admission-policies.scopes" . | fromYamlArray) }}
+---
+# A service may write Roles and RoleBindings in its own namespace. This policy keeps
+# that path from changing the network, quota or RBAC objects of the platform there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .prefix }}-rbac
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      {{- toYaml .selector | nindent 6 }}
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [roles, rolebindings]
+  variables:
+    - name: subjects
+      expression: >-
+        request.resource.resource == 'rolebindings' && has(object.subjects) &&
+        object.subjects != null ? object.subjects : []
+    # The platform binds its own controllers in these namespaces (values.yaml). Name,
+    # role and the only subject must all match, so a copy of such a binding gives
+    # nothing to anyone but that controller.
+    - name: platformBinding
+      expression: >-
+        size(variables.subjects) == 1 &&
+        variables.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) &&
+        (object.metadata.name + ' ' + object.roleRef.kind + '/' + object.roleRef.name +
+        ' ' + s.namespace + '/' + s.name) in {{ $platform | toJson | replace "\"" "'" }})
+    - name: rules
+      expression: >-
+        request.resource.resource == 'roles' && has(object.rules) &&
+        object.rules != null ? object.rules : []
+  validations:
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        object.roleRef.kind == 'Role' ||
+        (object.roleRef.kind == 'ClusterRole' &&
+        (object.roleRef.name == 'view' || variables.platformBinding))
+      message: a RoleBinding in this namespace may name only a Role or the ClusterRole view
+      reason: Forbidden
+    - expression: >-
+        variables.platformBinding ||
+        variables.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) &&
+        s.namespace == request.namespace)
+      message: >-
+        a RoleBinding in this namespace may grant rights only to ServiceAccounts of the
+        same namespace
+      reason: Forbidden
+    - expression: >-
+        variables.rules.all(r,
+        !(has(r.apiGroups) && r.apiGroups.exists(g, g.contains('*'))) &&
+        !(has(r.resources) && r.resources.exists(x, x.contains('*'))))
+      message: a Role in this namespace may not use * in apiGroups or resources
+      reason: Forbidden
+    - expression: >-
+        variables.rules.all(r,
+        !(has(r.resources) && r.resources.exists(x,
+        x.matches('^(networkpolicies|resourcequotas|limitranges|roles|rolebindings)(/.*)?$'))) ||
+        !r.verbs.exists(v, v in ['create', 'update', 'patch', 'delete',
+        'deletecollection', 'bind', 'escalate', '*']))
+      message: >-
+        a Role in this namespace may not change networkpolicies, resourcequotas,
+        limitranges, roles or rolebindings
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" (printf "%s-rbac" .prefix) "mode" $.Values.mode) }}
+{{- end }}
+{{- end }}

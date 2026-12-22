@@ -48,6 +48,18 @@ API_SERVICE = "tcp://127.0.0.1:6443"
 CATCH_ALL = {"service": "http_status:404"}
 SESSION_DURATION = "8h"
 TUNNEL_DOMAIN = "cfargotunnel.com"
+# Public hosts (issue 416): fixed list, not configurable. Keys double as the
+# ``hosts`` entries and the ``zt-dns-public-<key>`` resource names.
+PUBLIC_LABELS = {"apex": None, "www": "www", "app": "app", "flags": "flags"}
+PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+EDGE_SERVICES = frozenset(
+    {
+        "http://traefik.edge.svc.cluster.local:80",
+    }
+)
+# OFREP bulk and single-flag evaluation; the first key character excludes
+# ``.`` and ``..`` segments.
+OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 
 
 def _is_set(value: Any) -> bool:
@@ -149,18 +161,152 @@ def _hostname(node: str, settings: dict[str, Any]) -> str:
     return f"kube-{node}.{settings['zoneName']}"
 
 
+def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the ``publicHosts`` object after the type checks, None if unset."""
+    raw = settings.get("publicHosts")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("zeroTrust.publicHosts must be an object")
+    unknown = sorted(str(key) for key in set(raw) - PUBLIC_SETTING_KEYS)
+    if unknown:
+        raise ValueError(
+            f"zeroTrust.publicHosts has unknown keys {unknown}; "
+            f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
+        )
+    return raw
+
+
+def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the validated ``publicHosts`` object, or None when it is off."""
+    raw = _public_object(settings) or {}
+    enabled = raw.get("enabled") is True
+    if raw.get("serve") is True and not enabled:
+        raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
+    if not enabled:
+        return None
+    _public_keys(raw)
+    if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
+        raise ValueError(
+            f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
+        )
+    return raw
+
+
+def _public_keys(public: dict[str, Any]) -> list[str]:
+    """Return the declared public host keys in fixed order.
+
+    ``hosts`` is required when the hosts are enabled: exposing a host is always
+    an explicit choice. The M-WEB value is apex, www and app; ``flags`` waits
+    for its own story (S9.6).
+    """
+    chosen = public.get("hosts")
+    if (
+        not isinstance(chosen, list)
+        or not chosen
+        or not all(isinstance(item, str) and item in PUBLIC_LABELS for item in chosen)
+        or len(set(chosen)) != len(chosen)
+    ):
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts must be a non-empty list of unique "
+            f"keys from {sorted(PUBLIC_LABELS)}"
+        )
+    return [key for key in PUBLIC_LABELS if key in chosen]
+
+
+def _public_fqdn(key: str, settings: dict[str, Any]) -> str:
+    """Return the name of a public host; the apex is the zone name."""
+    label = PUBLIC_LABELS[key]
+    zone = settings["zoneName"]
+    return zone if label is None else f"{label}.{zone}"
+
+
+def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]:
+    """Return the ingress rules of the public hosts, in match order."""
+    edge = public["edgeService"]
+    keys = _public_keys(public)
+    rules: list[dict[str, str]] = [
+        {"hostname": _public_fqdn(key, settings), "service": edge}
+        for key in keys
+        if key != "flags"
+    ]
+    if "flags" in keys:
+        flags = _public_fqdn("flags", settings)
+        rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
+        rules.append({"hostname": flags, **CATCH_ALL})
+    return rules
+
+
+def _ingress_rules(
+    settings: dict[str, Any], public: dict[str, Any] | None
+) -> list[Any]:
+    """Return the ingress tunnel rules: public rules when serving, then 404."""
+    if public is None or public.get("serve") is not True:
+        return [CATCH_ALL]
+    return [*_public_rules(public, settings), CATCH_ALL]
+
+
+def _public_records(
+    tunnel: Any,
+    public: dict[str, Any],
+    settings: dict[str, Any],
+    provider: Any,
+) -> list[str]:
+    """Declare one proxied CNAME per public host; return the names."""
+    if not _is_set(settings.get("zoneId")):
+        pulumi.log.warn(
+            "zeroTrust.publicHosts is enabled but zoneId is still a "
+            "REPLACE_WITH_ placeholder; no public DNS record is declared"
+        )
+        return []
+    names = []
+    for key in _public_keys(public):
+        name = _public_fqdn(key, settings)
+        cloudflare.DnsRecord(
+            f"zt-dns-public-{key}",
+            zone_id=settings["zoneId"],
+            name=name,
+            type="CNAME",
+            ttl=1,
+            proxied=True,
+            content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
+            opts=_protected(provider),
+        )
+        names.append(name)
+    return names
+
+
+def _warn_ignored_public_hosts(settings: dict[str, Any] | None) -> None:
+    """Warn when ``publicHosts`` is enabled but zeroTrust itself is off."""
+    public = (settings or {}).get("publicHosts")
+    if isinstance(public, dict) and public.get("enabled") is True:
+        pulumi.log.warn(
+            "zeroTrust.publicHosts.enabled is true but zeroTrust.enabled is "
+            "not; publicHosts is ignored and nothing is declared"
+        )
+
+
 def declare(
     provider: Any,
     account_id: str,
     stack: str,
     node_names: list[str],
     settings: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    """Declare the Zero Trust resources; return the tunnel ids, or None if off."""
+) -> tuple[dict[str, Any], list[str]] | None:
+    """Declare the Zero Trust resources.
+
+    Return the tunnel ids and the declared public host names, or None if off.
+    """
     if not settings or settings.get("enabled") is not True:
+        _warn_ignored_public_hosts(settings)
         return None
+    public = _public_settings(settings)
     ingress = _tunnel(
-        f"{stack}-ingress", f"{stack}-ingress", account_id, [CATCH_ALL], provider
+        f"{stack}-ingress",
+        f"{stack}-ingress",
+        account_id,
+        _ingress_rules(settings, public),
+        provider,
     )
     tunnels = {"ingress": ingress.id}
     hosts = {}
@@ -176,18 +322,23 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
+    names = (
+        _public_records(ingress, public, settings, provider)
+        if public is not None
+        else []
+    )
     if not all(
         _is_set(settings.get(key))
         for key in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
     ):
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
-            "accessGithubTeam is still a REPLACE_WITH_ placeholder; only the "
-            "tunnels and their configs are declared, with no Access policy, "
-            "application or DNS record"
+            "accessGithubTeam is still a REPLACE_WITH_ placeholder; no Access "
+            "policy, no Access application and no admin (kube-<node>) DNS "
+            "record is declared"
         )
-        return tunnels
+        return tunnels, names
     policy = _access(stack, account_id, settings, provider)
     for node, tunnel in hosts.items():
         _admin_hostname(node, tunnel, policy, account_id, settings, provider)
-    return tunnels
+    return tunnels, names

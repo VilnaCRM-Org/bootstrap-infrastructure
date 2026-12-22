@@ -1,0 +1,11 @@
+# expect-error: does not match pattern
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    A_FILE: a
+  configFiles:
+    - key: not-a-key
+      mountPath: /srv/app/a.txt

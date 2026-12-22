@@ -102,6 +102,9 @@ env:
   REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
   # Copy of platform/signing/cosign.pub (PV015); empty until the owner publishes the key (O1).
   COSIGN_PUBLIC_KEY: ""
+  # The only chart that a service chart may depend on, and the workflow that signs it.
+  LIBRARY_CHART: ghcr.io/vilnacrm-org/charts/vilna-service
+  LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
   publish:
@@ -451,6 +454,22 @@ jobs:
           echo "::add-mask::$decoy_password"
           env "COSIGN_PASSWORD=$decoy_password" cosign generate-key-pair --output-key-prefix "$key_dir/decoy"
 
+      - name: Log in to GHCR
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Log helm in to the chart registry
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
       - name: Package the chart
         id: package
         if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.chart != ''
@@ -464,7 +483,74 @@ jobs:
             exit 1
           }
           python3 -I -c 'import yaml' 2> /dev/null || fail "python3 with PyYAML is required to read Chart.yaml but is not available on this runner"
-          helm package "$CHART" --destination "$RUNNER_TEMP/chart"
+          # Package a copy: the library must not appear in the build context of the image.
+          chart_copy="$RUNNER_TEMP/chart-source"
+          cp -R -- "$CHART" "$chart_copy"
+          library="$(python3 -I - "$chart_copy" "$LIBRARY_CHART" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          chart = pathlib.Path(sys.argv[1])
+          registry, name = sys.argv[2].rsplit("/", 1)
+          REPOSITORY = f"oci://{registry}"
+
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def dependencies(file):
+              path = chart / file
+              try:
+                  document = yaml.safe_load(path.read_text(encoding="utf-8"))
+                  return document.get("dependencies") or []
+              except (OSError, ValueError, AttributeError, yaml.YAMLError):
+                  fail(f"{file} is missing or not a mapping")
+
+
+          declared = dependencies("Chart.yaml")
+          if (chart / "charts").exists():
+              fail("the chart must not hold a charts directory; the workflow fetches the library")
+          if not declared:
+              sys.exit(0)
+          first = declared[0] if isinstance(declared, list) else None
+          version = first.get("version") if isinstance(first, dict) else None
+          wanted = [{"name": name, "version": version, "repository": REPOSITORY}]
+          if declared != wanted or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(version)):
+              fail(f"the only allowed dependency is {name} at an exact version from {REPOSITORY}")
+          if dependencies("Chart.lock") != wanted:
+              fail("Chart.lock does not match Chart.yaml")
+          try:
+              digest = (chart / f"{name}.digest").read_text(encoding="utf-8").strip()
+          except (OSError, ValueError):
+              digest = ""
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              fail(f"{name}.digest must hold the digest of the published library")
+          print(version, digest)
+          PY
+          )"
+          if [[ -n "$library" ]]; then
+            read -r library_version library_digest <<< "$library"
+            [[ -n "${COSIGN_PUBLIC_KEY//[[:space:]]/}" ]] || fail "the library chart cannot be verified without the committed public key"
+            printf '%s\n' "${COSIGN_PUBLIC_KEY%$'\n'}" > "$RUNNER_TEMP/library.pub"
+            mkdir "$RUNNER_TEMP/library"
+            # The version tag is only the way to the package; the recorded digest decides.
+            helm pull "oci://$LIBRARY_CHART" --version "$library_version" --destination "$RUNNER_TEMP/library" 2>&1 | tee "$RUNNER_TEMP/library.log"
+            grep -Fxq "Digest: $library_digest" "$RUNNER_TEMP/library.log" || fail "the registry serves the library $library_version with another digest than the recorded $library_digest"
+            cosign verify --key "$RUNNER_TEMP/library.pub" "$LIBRARY_CHART@$library_digest" > /dev/null
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$LIBRARY_SIGNER" \
+              --certificate-github-workflow-trigger push \
+              "$LIBRARY_CHART@$library_digest" > /dev/null
+            mkdir "$chart_copy/charts"
+            mv -- "$RUNNER_TEMP/library/${LIBRARY_CHART##*/}-$library_version.tgz" "$chart_copy/charts/"
+          fi
+          helm package "$chart_copy" --destination "$RUNNER_TEMP/chart"
           # Read the source file: helm re-marshals the chart, which would hide duplicate keys.
           cp -- "$CHART/Chart.yaml" "$RUNNER_TEMP/chart-metadata.yaml"
           # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
@@ -520,22 +606,6 @@ jobs:
           done
           echo "::error::local registry did not become ready"
           exit 1
-
-      - name: Log in to GHCR
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr'
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-
-      - name: Log helm in to the chart registry
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.target == 'ghcr' && steps.resolve.outputs.chart != ''
-        env:
-          GHCR_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Create the BuildKit builder
         if: steps.signing-key.outputs.key == 'present'
@@ -745,6 +815,33 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           # BuildKit v0.35.1 writes SLSA v1 provenance; read each platform predicate back from the index.
           inspected="$(docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
           for platform in linux/amd64 linux/arm64; do
@@ -762,20 +859,20 @@ jobs:
           differs "$provenance_dir/linux-amd64.json" "$provenance_dir/linux-arm64.json" .buildDefinition \
             || fail "the provenance predicates of both platforms are equal; per-platform coverage cannot be proven"
           load_key
-          cosign sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --recursive --key env://COSIGN_PRIVATE_KEY "$reference"
           for platform in linux/amd64 linux/arm64; do
             slug="${platform//\//-}"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-            cosign attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+            sigstore attest --yes --key env://COSIGN_PRIVATE_KEY --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
           done
           signatures=key
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes --recursive "$reference"
+            sigstore sign --yes --recursive "$reference"
             for platform in linux/amd64 linux/arm64; do
               slug="${platform//\//-}"
-              cosign attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
-              cosign attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
+              sigstore attest --yes --type spdxjson --predicate "$sbom_dir/sbom-$slug-$SHORT.spdx.json" "$reference"
+              sigstore attest --yes --type slsaprovenance1 --predicate "$provenance_dir/$slug.json" "$reference"
             done
             signatures=key+keyless
           fi
@@ -940,11 +1037,38 @@ jobs:
               export "COSIGN_PASSWORD=$(cat "$key_dir/password")"
             fi
           }
+          # Repeat a cosign call that failed because a public Sigstore service did not answer: HTTP
+          # 429 or 5xx (also Fulcio's own "Fulcio returned 503: ..." line, which names no URL), a
+          # timeout or a broken connection. Every other failure stops at once. cosign
+          # uploads to the registry only after the transparency log answered, and each attempt makes
+          # a new signature over the same digest. A repetition can add a signature, never change what
+          # is signed, and the verify step still requires both methods and exact statement counts.
+          sigstore() {
+            local attempt status delay log="$RUNNER_TEMP/cosign-attempt.log"
+            local broken='context deadline exceeded|Client\.Timeout exceeded|i/o timeout|TLS handshake timeout|connection reset by peer|connection refused|EOF$'
+            local request='(Post|Get) "https://[a-z0-9.-]+\.sigstore\.dev/[^"]*": '
+            local answer='\[(POST|GET) /api/v1/log/entries[^]]*\]\[(429|5[0-9][0-9])\]|\[GET /api/v1/log/entries/[^]]*\]\[404\]'
+            local fulcio='Fulcio returned (429|5[0-9][0-9]): '
+            for attempt in 1 2 3 4; do
+              status=0
+              cosign "$@" 2> "$log" || status=$?
+              cat "$log" >&2
+              [[ "$status" -ne 0 ]] || return 0
+              grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
+                || return "$status"
+              [[ "$attempt" -lt 4 ]] || break
+              delay=$((attempt * attempt * 10))
+              echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
+              sleep "$delay"
+            done
+            echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
+            return "$status"
+          }
           load_key
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
+          sigstore sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
           if [[ "$KEYLESS" == yes ]]; then
             unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-            cosign sign --yes "$reference"
+            sigstore sign --yes "$reference"
           fi
           key_flags=(--key "$key_dir/cosign.pub")
           identity_flags=(

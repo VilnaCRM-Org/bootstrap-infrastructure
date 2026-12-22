@@ -1,0 +1,13 @@
+# One entry per namespace; the key is the namespace name and the only setting is
+# `enabled`. An environment turns a namespace on before or together with the add-on
+# that deploys into it. The project addon-namespaces lists the same names (PT014).
+namespaces:
+  argo-rollouts:
+    enabled: false
+  edge:
+    enabled: false
+  holding-page:
+    enabled: false
+# Turning an entry off or removing it never deletes the live namespace.
+annotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false

@@ -12,6 +12,6 @@ metadata:
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-automountServiceAccountToken: false
+automountServiceAccountToken: {{ .v.peerDiscovery.enabled | default false }}
 {{- end -}}
 {{- end -}}

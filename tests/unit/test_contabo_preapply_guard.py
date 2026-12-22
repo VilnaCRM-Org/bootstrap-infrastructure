@@ -3381,3 +3381,389 @@ def test_unknown_placeholder_is_pulumis_unknown_string() -> None:
     from pulumi.runtime import rpc
 
     assert guard.UNKNOWN_PLACEHOLDER == rpc.UNKNOWN
+
+
+# ----------------------------------------- public hosts (issue 416, S3.10)
+
+PUBLIC_EDGE = "http://traefik.edge.svc.cluster.local:80"
+
+
+def _public_config(**public: Any) -> Any:
+    return _zt_config(publicHosts={"enabled": True, **public})
+
+
+def test_public_hosts_off_by_default_and_when_not_a_true_boolean() -> None:
+    """The switches sit inside ``zeroTrust``, so Pulumi's top-level string
+    rewrite never reaches them; a string is off here exactly as in the program.
+    """
+    for public in (None, {}, {"enabled": False, "serve": False}, {"enabled": "true"}):
+        config = _zt_config() if public is None else _zt_config(publicHosts=public)
+        assert config.public_hosts == ()
+        assert config.public_serve is False
+        names = _expected_names(config)
+        assert not any(name.startswith("zt-dns-public") for name in names)
+
+
+@pytest.mark.parametrize("enabled", [False, None, "true"])
+def test_public_hosts_serve_without_enabled_is_refused(enabled: Any) -> None:
+    """The program raises for the same config (``_zero_trust._public_settings``)."""
+    with pytest.raises(guard.GuardInputError, match="serve requires enabled: true"):
+        _zt_config(publicHosts={"enabled": enabled, "serve": True})
+
+
+def test_public_hosts_all_four_in_program_order_when_listed() -> None:
+    config = _public_config(serve=False, hosts=["flags", "app", "www", "apex"])
+    assert config.public_hosts == ("apex", "www", "app", "flags")
+    assert config.public_serve is False
+    assert config.public_edge is None
+    assert _expected_names(config) >= {
+        f"zt-dns-public-{key}" for key in ("apex", "www", "app", "flags")
+    }
+
+
+def test_public_hosts_are_required_when_enabled() -> None:
+    with pytest.raises(guard.GuardInputError, match="publicHosts.hosts"):
+        _public_config(serve=False)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("extra", [{"host": ["apex"]}, {"importIds": {}}, {"x": 1}])
+def test_public_hosts_unknown_keys_are_refused_even_while_off(
+    enabled: bool, extra: dict[str, Any]
+) -> None:
+    with pytest.raises(guard.GuardInputError, match="unknown keys"):
+        _zt_config(publicHosts={"enabled": enabled, **extra})
+
+
+def test_public_hosts_must_be_an_object() -> None:
+    with pytest.raises(guard.GuardInputError, match="must be an object"):
+        _zt_config(publicHosts="enabled")
+
+
+def test_public_hosts_subset_is_ordered_and_leaves_flags_out() -> None:
+    config = _public_config(
+        serve=True, edgeService=PUBLIC_EDGE, hosts=["app", "apex", "www"]
+    )
+    assert config.public_hosts == ("apex", "www", "app")
+    assert config.public_edge == PUBLIC_EDGE
+    names = _expected_names(config)
+    assert "zt-dns-public-flags" not in names
+    assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
+    rules = guard.zero_trust_expected(config)[
+        (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")
+    ].inputs["config"]["ingresses"]
+    assert [rule.get("hostname") for rule in rules] == [
+        "example.test",
+        "www.example.test",
+        "app.example.test",
+        None,
+    ]
+    assert all(rule["service"] == PUBLIC_EDGE for rule in rules[:3])
+
+
+def test_public_hosts_flags_rules_are_the_ofrep_path_then_a_404() -> None:
+    config = _public_config(serve=True, edgeService=PUBLIC_EDGE, hosts=["flags"])
+    rules = guard.zero_trust_expected(config)[
+        (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")
+    ].inputs["config"]["ingresses"]
+    assert rules == [
+        {
+            "hostname": "flags.example.test",
+            "path": guard.OFREP_PATH,
+            "service": PUBLIC_EDGE,
+        },
+        {"hostname": "flags.example.test", "service": "http_status:404"},
+        {"service": "http_status:404"},
+    ]
+
+
+def test_public_records_need_only_the_zone_not_the_idp() -> None:
+    config = _zt_config(
+        publicHosts={"enabled": True, "hosts": ["apex"]},
+        accessIdentityProviderId="REPLACE_WITH_X",
+    )
+    names = _expected_names(config)
+    assert "zt-dns-public-apex" in names
+    assert not any(name.startswith(("zt-app", "zt-policy")) for name in names)
+    unzoned = _zt_config(
+        publicHosts={"enabled": True, "hosts": ["apex"]}, zoneId="REPLACE_WITH_ZONE_ID"
+    )
+    assert not any(n.startswith("zt-dns-public") for n in _expected_names(unzoned))
+
+
+def test_public_hosts_off_leaves_the_bare_catch_all_ingress() -> None:
+    expected = guard.zero_trust_expected(_zt_config())
+    rules = expected[(guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")]
+    assert rules.inputs["config"]["ingresses"] == [{"service": "http_status:404"}]
+
+
+@pytest.mark.parametrize(
+    "hosts", [[], "apex", ["apex", "apex"], ["apex", "mail"], [1], {}]
+)
+def test_public_hosts_bad_hosts_are_refused(hosts: Any) -> None:
+    with pytest.raises(guard.GuardInputError, match="publicHosts.hosts"):
+        _public_config(serve=False, hosts=hosts)
+
+
+@pytest.mark.parametrize("edge", [None, "http://other.svc:80", "https://x:443"])
+def test_public_hosts_serve_needs_the_exact_edge_service(edge: Any) -> None:
+    with pytest.raises(guard.GuardInputError, match="edgeService"):
+        _public_config(serve=True, edgeService=edge, hosts=["apex"])
+
+
+def _public_record_step(key: str, label: str, **inputs: Any) -> dict[str, Any]:
+    body = {
+        "zoneId": ZT_ZONE,
+        "name": f"{label}{ZT_ZONE_NAME}",
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": P,
+        **inputs,
+    }
+    step = _zt_content_step(guard.DNS_RECORD_TYPE, f"zt-dns-public-{key}", body)
+    return _bind(step, "content", guard.ZT_TUNNEL_TYPE, "zt-tunnel-main-ingress")
+
+
+def _public_check(steps: list[dict[str, Any]], config: Any) -> list[str]:
+    tunnel = _zt_content_step(
+        guard.ZT_TUNNEL_TYPE,
+        "zt-tunnel-main-ingress",
+        {"accountId": ZT_ACCOUNT, "name": "main-ingress", "configSrc": "cloudflare"},
+    )
+    return list(guard.check_zero_trust({"steps": [tunnel, *steps]}, config).findings)
+
+
+def test_public_record_matches_the_committed_host_and_is_refused_otherwise() -> None:
+    config = _public_config(serve=False, hosts=["apex", "www"])
+    assert _public_check([_public_record_step("www", "www.")], config) == []
+    undeclared = _public_check([_public_record_step("flags", "flags.")], config)
+    assert _has(undeclared, "is not a Zero Trust resource declared by")
+    wrong_name = _public_check(
+        [_public_record_step("www", "www.", name="evil.example.test")], config
+    )
+    assert _has(wrong_name, "name")
+    unproxied = _public_check(
+        [_public_record_step("www", "www.", proxied=False)], config
+    )
+    assert _has(unproxied, "proxied")
+
+
+def test_public_record_is_refused_while_public_hosts_are_off() -> None:
+    findings = _public_check([_public_record_step("apex", "")], _zt_config())
+    assert _has(findings, "is not a Zero Trust resource declared by")
+
+
+def test_committed_public_hosts_are_off_and_survive_a_preview_rewrite() -> None:
+    """Both stack files keep the switches off; flipping them yields the M-WEB set."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
+        text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
+        committed = guard.parse_stack_config(text, name)
+        assert committed.public_hosts == ()
+        assert committed.public_serve is False
+        assert not any(
+            n.startswith("zt-dns-public") for n in _expected_names(committed)
+        )
+        # Pulumi rewrites the file during a preview (top-level values become
+        # strings, comments are lost); the switches live below zeroTrust and
+        # stay booleans, so the flipped file parses to the same M-WEB set.
+        document = yaml.safe_load(text)
+        public = document["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
+        assert public["hosts"] == ["apex", "www", "app"]
+        public.update(enabled=True, serve=True)
+        if "contabo-clusters:clusterRebuild" in document["config"]:
+            document["config"]["contabo-clusters:clusterRebuild"] = "1"
+        flipped = guard.parse_stack_config(yaml.safe_dump(document), name)
+        assert flipped.public_hosts == ("apex", "www", "app")
+        assert flipped.zone_name == zone
+        names = _expected_names(flipped)
+        assert "zt-dns-public-flags" not in names
+        assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
+
+
+# ------------------------------------------- cache response rule (issue 694)
+
+CACHE_EXPRESSION = (
+    '(http.host in {"example.test" "www.example.test"} and '
+    'starts_with(http.request.uri.path, "/_next/static/") and '
+    "http.response.code ge 400)"
+)
+
+
+def _cache_config(enabled: Any = True, tls: Any = False) -> Any:
+    zero_trust = {"zoneId": EDGE_ZONE, "zoneName": "example.test"}
+    return guard.parse_stack_config(
+        _stack_yaml(
+            MAIN_NODES,
+            **{
+                "contabo-clusters:zeroTrust": zero_trust,
+                "contabo-clusters:edgeCache": {"enabled": enabled},
+                "contabo-clusters:edgeTls": {"enabled": tls},
+            },
+        ),
+        "main",
+    )
+
+
+def _cache_rule(**overrides: Any) -> dict[str, Any]:
+    rule = {
+        "action": "set_cache_control",
+        "actionParameters": {
+            "noStore": {"operation": "set"},
+            "public": {"operation": "remove"},
+            "immutable": {"operation": "remove"},
+            "maxAge": {"operation": "remove"},
+        },
+        "expression": CACHE_EXPRESSION,
+        "enabled": True,
+    }
+    return rule | overrides
+
+
+def _cache_ruleset(op: str = "create", **overrides: Any) -> Any:
+    values: dict[str, Any] = {
+        "zoneId": EDGE_ZONE,
+        "kind": "zone",
+        "phase": guard.CACHE_PHASE,
+        "rules": [_cache_rule()],
+    }
+    return _zt_step(guard.RULESET_TYPE, op, inputs=values | overrides)
+
+
+def test_cache_switch_parses_strictly() -> None:
+    assert _cache_config().edge_cache_enabled is True
+    for value in (False, "true", None):
+        assert _cache_config(enabled=value).edge_cache_enabled is False
+    plain = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
+    assert plain.edge_cache_enabled is False
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_cache_valid_ruleset_passes_with_only_its_own_switch(op: str) -> None:
+    assert _edge_findings(_cache_ruleset(op), _cache_config()) == []
+
+
+@pytest.mark.parametrize("enabled", [False, "true", None])
+def test_cache_ruleset_refused_while_its_switch_is_off(enabled: Any) -> None:
+    config = _cache_config(enabled=enabled, tls=True)
+    findings = guard.check_edge_tls({"steps": [_cache_ruleset()]}, config).findings
+    assert len(findings) == 1
+    assert "edgeCache.enabled is not true" in findings[0]
+
+
+def test_tls_ruleset_is_not_unlocked_by_the_cache_switch() -> None:
+    config = _cache_config(enabled=True, tls=False)
+    findings = guard.check_edge_tls({"steps": [_ruleset()]}, config).findings
+    assert "edgeTls.enabled is not true" in findings[0]
+
+
+def test_cache_expression_matches_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert guard.cache_expression("example.test") == CACHE_EXPRESSION
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
+    )
+    monkeypatch.setitem(sys.modules, "pulumi_cloudflare", types.ModuleType("c"))
+    monkeypatch.delitem(sys.modules, "_edge_cache", raising=False)
+    program = importlib.import_module("_edge_cache")
+    monkeypatch.delitem(sys.modules, "_edge_cache", raising=False)
+    assert program.expression("example.test") == CACHE_EXPRESSION
+    assert program.CACHE_PHASE == guard.CACHE_PHASE
+    camel = {
+        "".join(
+            part if i == 0 else part.capitalize()
+            for i, part in enumerate(key.split("_"))
+        ): value
+        for key, value in program.ACTION_PARAMETERS.items()
+    }
+    assert camel == guard.CACHE_ACTION_PARAMETERS
+
+
+@pytest.mark.parametrize(
+    ("override", "needle"),
+    [
+        ({"phase": "http_request_cache_settings"}, "phase"),
+        ({"kind": "root"}, "kind"),
+        ({"accountId": "acct"}, "accountId"),
+        ({"rules": []}, "exactly one rule"),
+        ({"rules": [_cache_rule(), _cache_rule()]}, "exactly one rule"),
+        ({"rules": ["x"]}, "'set_cache_control'"),
+        ({"rules": [_cache_rule(action="set_cache_settings")]}, "'set_cache_control'"),
+        ({"rules": [_cache_rule(enabled=False)]}, "enabled"),
+        ({"rules": [_cache_rule(actionParameters=None)]}, "actionParameters"),
+        (
+            {
+                "rules": [
+                    _cache_rule(actionParameters={"noStore": {"operation": "set"}})
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {
+                "rules": [
+                    _cache_rule(
+                        actionParameters={
+                            **_cache_rule()["actionParameters"],
+                            "sMaxage": {"operation": "set", "value": 1},
+                        }
+                    )
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {
+                "rules": [
+                    _cache_rule(
+                        actionParameters={
+                            **_cache_rule()["actionParameters"],
+                            "noStore": {"operation": "set", "cloudflareOnly": True},
+                        }
+                    )
+                ]
+            },
+            "actionParameters",
+        ),
+        (
+            {"rules": [_cache_rule(expression='(http.host eq "evil.test")')]},
+            "expression",
+        ),
+        (
+            {"rules": [_cache_rule(expression=CACHE_EXPRESSION.replace("400", "500"))]},
+            "expression",
+        ),
+        ({"zoneId": "zone-other"}, "zoneId"),
+    ],
+)
+def test_cache_bad_ruleset_refused(override: dict[str, Any], needle: str) -> None:
+    findings = _edge_findings(_cache_ruleset(**override), _cache_config())
+    assert any(needle in finding for finding in findings), findings
+
+
+def test_cache_snake_case_parameters_compare_equal() -> None:
+    rule = _cache_rule(
+        actionParameters={
+            "no_store": {"operation": "set"},
+            "public": {"operation": "remove"},
+            "immutable": {"operation": "remove"},
+            "max_age": {"operation": "remove"},
+        }
+    )
+    step = _cache_ruleset(rules=[rule])
+    assert _edge_findings(step, _cache_config()) == []
+
+
+@pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))
+def test_cache_destructive_steps_refused(op: str) -> None:
+    findings = _edge_findings(_cache_ruleset(op), _cache_config())
+    assert any("refused" in finding for finding in findings)
+
+
+@pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
+def test_cache_requires_protect_and_retain(missing: str) -> None:
+    step = _cache_ruleset()
+    step["newState"][missing] = False
+    assert any(missing in f for f in _edge_findings(step, _cache_config()))

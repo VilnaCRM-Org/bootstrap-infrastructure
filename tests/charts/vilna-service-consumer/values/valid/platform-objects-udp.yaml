@@ -1,0 +1,13 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  ports:
+    - name: http
+      port: 8080
+    - name: syslog
+      port: 5140
+      protocol: UDP
+  platformObjects:
+    enabled: true

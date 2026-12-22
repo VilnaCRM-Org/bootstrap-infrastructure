@@ -1019,6 +1019,116 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
   for months), and serving both sites first (crm needs the API path for its
   runtime config, which would pull the gateway into the first milestone).
 
+### ADR-52 Traefik is the edge behind the tunnel
+
+- Status: Accepted (2026-12-22, decision of the product owner, S26.5), knowing the
+  failed runs below. Condition: the errors just after a start or a weight change
+  (open point 4) are measured in test before prod. Replaces the candidate order of
+  ADR-5. The client address (open point 1) is not decided; it must be decided
+  before S3.1 closes, and until then ADR-43 stays as it is.
+- Context: the website (ADR-51) is the first user of the edge, so an edge is
+  needed before the comparison spikes S26.2 to S26.4 run. On 2026-12-17 the
+  product owner chose Traefik for S26.5 (decision record OQ-EDGE in
+  `specs/issue-623-edge-harness-traefik/research.md`). The S26.1 results on
+  Traefik came three days later, so this ADR puts them next to that choice.
+- Evidence: the S26.1 harness ran on a single-node k3d cluster (k3s v1.32.5) with
+  a curl pod in place of cloudflared. The table shows the accepted runs. Traefik
+  v3.8.3, chart 43.3.1 and Gateway API v1.7.0: CI run 50618658685, verdict
+  `pass`, `specs/issue-623-edge-harness-traefik/evidence/`. agentgateway v1.8.1:
+  CI run 49956490726, verdict `pass`, `specs/issue-623-edge-harness/evidence/`.
+- Earlier Traefik runs failed. Commit `7c03ea8` failed two blocking criteria: H2
+  (198 of 200 requests reached the new version at weight 100) and H6 (the website
+  first answered 503, and later 194 of 200 requests reached its new version at
+  weight 100). The harness then got waits before it samples: 5 seconds after a
+  weight change, up to 60 seconds at weight 0 or 100, and up to 90 seconds for
+  the first website answer. Commit `e49e490` failed only H1, on an image digest
+  that the harness expected wrongly. The accepted run needed 0.7 seconds for the
+  first website answer and 1.4 to 4.6 seconds at weight 100. The report of
+  the accepted agentgateway run records no such waits.
+
+| Criterion | Blocking | Traefik | agentgateway |
+| --- | --- | --- | --- |
+| H1 harness installs, runs and cleans up | harness | PASS | PASS |
+| H2 Rollouts weights 25, 50, 100 and abort | yes | PASS after waits were added | PASS |
+| H3 real client address reaches the backend | yes | PASS, only as `CF-Connecting-IP` | PASS, copied into `X-Real-IP` |
+| H4 forged address headers do not reach the backend as trusted | yes | PASS, `Forwarded` removed by a filter on each HTTPRoute of the harness; the edge add-on (#842) removes it with one entry point middleware, not run in the harness | PASS |
+| H5a NetworkPolicy admits only `cloudflared` | yes | PASS | PASS |
+| H5b forged `CF-Connecting-IP` without that policy | no | FINDING: accepted, so the policy is the only trust boundary | FINDING: the same |
+| H6 website hosts, assets, 404s, weights, route hijack refused | yes | PASS after waits were added | PASS |
+| H7a PROXY v2 from the client side (client switch) | no | FINDING: accepted, but a trusted source may omit the header | PASS, strict |
+| H7b PROXY v2 to the backend (client switch) | no | N/A through the Gateway API path | UNSUPPORTED |
+| H7c TLS passthrough by SNI (client switch) | no | FINDING: an unknown SNI gets a non-backend certificate | PASS |
+| H8 report written | harness | PASS | PASS |
+| H9 ClusterIP edge gives no answer on the node address | yes | PASS | PASS |
+| H10 `hostPort` and ServiceLB `Local` switches | no | PASS | PASS |
+| H11 two replicas and a PDB survive a rolling restart | no | PASS; spread across nodes not tested | PASS; the same limit |
+| H12 certificate reload | no | FINDING: rotation works; with a malformed Secret Traefik serves another certificate, not the previous one | FINDING: rotation works; with a malformed Secret the TLS handshake fails |
+| H13 backend admits only namespace `edge` | no | PASS | PASS |
+
+- Decision: Traefik v3.8 with the Gateway API provider is the edge. It
+  is a ClusterIP Service behind cloudflared (`edge.mode=tunnel`); `hostPort` and
+  ServiceLB stay client switches (S4.10). The gateway features that E16 verifies
+  are the trusted client address (S16.5), the PROXY v2 switch (S16.5) and
+  certificate reload (S16.6).
+- Not decided by the evidence: both candidates pass every blocking criterion, so
+  the harness does not favour Traefik. agentgateway did better on H3, H7a and
+  H7c. This is not the full comparison: Envoy
+  Gateway was not run, and S26.2 to S26.4 have not run.
+- Must be tested on Traefik before S0.9: SSE idle timeouts, the local rate limit,
+  arm64 images and Gateway API conformance. The epics do not ensure this: S26.2
+  tests only agentgateway, and S26.3 (the same matrix for Traefik) closes as not
+  needed when agentgateway passes. With this ADR, S26.3 must run whatever the
+  result of S26.2.
+- Open points:
+  1. Client address. S3.1 and ADR-43 say that the edge always overwrites the
+     client-address header from `CF-Connecting-IP`. Traefik v3.8.3 has no
+     built-in way to copy one header into another: `forwardedHeaders` knows only
+     trusted CIDRs, and the headers middleware sets fixed values. It drops
+     client-sent `X-Real-IP` and `X-Forwarded-*` and writes its own peer, the
+     cloudflared pod. Options: (a) backends read `CF-Connecting-IP` and never
+     `X-Real-IP` or `X-Forwarded-For`; (b) a Traefik plugin that copies the
+     header, which is third-party code on the hot path; (c) agentgateway, which
+     can copy the header. Proposed, not decided: (a). It also means amending the text of S3.1,
+     S16.5, ADR-43 and two places of this document: the `api.<domain>` row of the
+     host table and the "Hot path" paragraph. The static website does not use the
+     client address, so this does not block its release. S3.1 stays open until the
+     owner decides. Until then no backend behind Traefik may trust a
+     client-address header, `CF-Connecting-IP` included. Option (a) would need all
+     of this: only `CF-Connecting-IP`, only in tunnel mode with the connector-only
+     NetworkPolicy, a NetworkPolicy of the backend that admits only the Traefik
+     pods, and a passed header check in its environment.
+  2. The NetworkPolicy of namespace `edge` is the only thing that makes
+     `CF-Connecting-IP` trustworthy. Any pod in namespace `cloudflared`, or a
+     removed policy, breaks that trust.
+  3. Coraza (ADR-27, S36.7) is untested on Traefik. The edge must run it with the
+     OWASP Core Rule Set in blocking mode. Traefik has no built-in WAF, so it
+     would load Coraza as a plugin, the kind of third-party code that counts
+     against option (b) above. The fallback of this document is a Coraza proxy in
+     front of the static hosts. S36.7 has to prove one of the two.
+  4. A short lag after a pod starts or a weight changes, as in the failed runs: for
+     some seconds users can get a 503, or an answer of the old version. Nothing in
+     the platform prevents this yet. The readiness check of Traefik does not wait
+     for its routes, and the pauses and scale-down delay of the website Rollout
+     are not tuned for it. The website first serve in test must measure it under
+     load, during a rollout and during a restart of Traefik, before prod.
+  5. Not proven: that Cloudflare replaces a client-sent `CF-Connecting-IP`
+     through the real tunnel (S3.1 external probe, S16.11), proxies on different
+     nodes, and the k3s version of the clusters (v1.34).
+- Secret access: Traefik v3.8.3 loads no route until it can list and watch Secrets
+  in every namespace whose routes it serves, also without TLS. The product owner
+  accepted this on 2026-12-22 on one condition: no Secret is stored in the namespace
+  of the website or of the holding page. A compromised Traefik could read every
+  Secret, ConfigMap and Service in `edge` and those namespaces, and the traffic of
+  the public hosts, but no Secret elsewhere. CI enforces the condition for what Argo
+  CD deploys; the admission policy in the cluster comes with S6.5. Before a service
+  that needs Secrets goes behind this edge, for example the API gateway (E16), the
+  owner decides again.
+- Consequences: the platform owns the Gateway API CRDs, and every
+  Traefik upgrade has to match a Gateway API version; the harness criteria are
+  the regression test of an upgrade.
+- Fallback: agentgateway, which passed the same criteria. The tunnel target name
+  and the Gateway contract for routes do not depend on the product.
+
 ## Risk Register
 
 Mitigations are those of strategy §10.1. R16 to R20, R22 and R37 are superseded or closed by the hosting round of 2026-12-12; R1, R2, R14, R29, R30, R31, R36, R43 and R48 are superseded or closed by the greenfield round of 2026-12-12; R53 to R70 are new. Epics name where the mitigation is delivered; phases name the first check.
