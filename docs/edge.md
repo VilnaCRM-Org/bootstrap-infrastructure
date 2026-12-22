@@ -59,7 +59,8 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the website
   namespace may attach to it. The public Gateway `edge` stays as it is, so a route that
-  names `edge` without a `sectionName` never attaches to the load.
+  names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
+  Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
 - The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
   the website namespace. The connector is refused.
 - The website namespace needs its side as well: `syntheticLoad` of the tenant
