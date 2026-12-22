@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
-``check`` renders the add-on with ``enabled: true`` for test and prod, although
-the committed values keep it off, and reports rules ED001 to ED010. It renders each
+``check`` renders the add-on with ``enabled: true`` for test and prod, whatever the
+committed values say, and reports rules ED001 to ED010. It renders each
 environment twice: without and with the entry point of the synthetic load. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
 commit to the repository that Argo CD follows turns on the namespaces, a second one

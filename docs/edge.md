@@ -210,7 +210,11 @@ after every check has passed in test. The k3d end-to-end test enables the add-on
 the same order, through Argo CD.
 
 Before the start, the owner has accepted ADR-52, and no pod breaks the hostPort
-policy: run the command above, and give each pod it lists an exemption.
+policy. **For prod this check is required:** run the command above, and give each pod it
+lists an exemption. Test skips it, because nobody has kube credentials for that cluster.
+The risk there is a pod that breaks the policy: it keeps running, but cannot start again
+after a restart. Nothing that the platform tree deploys to test sets a hostPort or uses the
+node network; only a workload created by hand could.
 
 | Step | Action | Check |
 | --- | --- | --- |
@@ -226,7 +230,8 @@ CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, u
 every route namespace has its RoleBinding `edge-traefik`; the holding-page chart
 creates its own, the tenancy chart that of the website. Argo CD retries a failed
 first sync five times within 155 seconds. If an Application still fails, sync it by
-hand as shown in [Cloudflare access](cloudflare-access.md).
+hand as shown in [Cloudflare access](cloudflare-access.md). Without kubectl, any new
+commit on `main` also starts a new sync, because Argo CD tries each revision again.
 
 If the pods run but the Gateway never gets `Programmed`, read the Traefik log: a
 refused list call points to a missing RoleBinding, a timeout to the API server
@@ -285,6 +290,10 @@ To withdraw the edge, first take the hosts off the tunnel, then set
 once with prune, as described for the connector in
 [Cloudflare access](cloudflare-access.md). The Gateway API objects stay on
 purpose, and the Application shows OutOfSync because of them.
+
+That sync needs kubectl. Without it only the first part works: `serve: false` takes the
+hosts off the tunnel, and every host answers 404 again. The Traefik and holding page
+pods and the hostPort policy stay in the cluster, also after `enabled: false`.
 
 ## Gateway API CRDs
 
