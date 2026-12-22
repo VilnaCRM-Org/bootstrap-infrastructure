@@ -37,7 +37,7 @@ class Cluster:
         self.route_namespaces = load(ROOT, f"{ADDON}/values.yaml")["routeSecrets"]
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
-            self.verdicts[key(pa.secret(namespace))] = pa.SECRETS_POLICY
+            self.verdicts[key(pa.opaque(namespace))] = pa.ROUTE_POLICY
             admin = pa.binding("ClusterRole/admin", where=f"{namespace}/{pa.PROBE}")
             address = pa.service("198.51.100.7", namespace=namespace)
             self.verdicts[key(admin)] = pa.RBAC_POLICY
@@ -114,7 +114,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     cases = pa.cases()
     assert len({case.name for case in cases}) == len(cases)
     assert len({key(case.object) for case in cases}) == len(cases)
-    policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.SECRETS_POLICY}
+    policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 

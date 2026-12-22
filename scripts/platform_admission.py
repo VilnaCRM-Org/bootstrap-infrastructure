@@ -26,7 +26,7 @@ import platform_tree as pt
 
 RBAC_POLICY = "vilna-tenancy-rbac"
 IPS_POLICY = "vilna-tenancy-externalips"
-SECRETS_POLICY = "vilna-route-secrets"
+ROUTE_POLICY = "vilna-route-secrets"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
 REVIEWED = ("roles", "rolebindings", "services")
@@ -115,7 +115,7 @@ def service(*external: str, namespace: str = NAMESPACE) -> dict[str, Any]:
     return {"apiVersion": "v1", "kind": "Service", "metadata": meta, "spec": spec}
 
 
-def secret(namespace: str = NAMESPACE) -> dict[str, Any]:
+def opaque(namespace: str = NAMESPACE) -> dict[str, Any]:
     """Return a Secret without data."""
     meta = _meta(PROBE, namespace)
     return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": "Opaque"}
@@ -201,9 +201,9 @@ def _service_cases() -> Iterator[Case]:
     yield Case("Service with externalIPs outside the service namespaces", "", outside)
 
 
-def _secret_cases() -> Iterator[Case]:
-    yield Case("Secret in a route namespace", SECRETS_POLICY, secret())
-    outside = secret(OTHER_NAMESPACE)
+def _opaque_cases() -> Iterator[Case]:
+    yield Case("Secret in a route namespace", ROUTE_POLICY, opaque())
+    outside = opaque(OTHER_NAMESPACE)
     yield Case("Secret outside the route namespaces", "", outside)
 
 
@@ -214,7 +214,7 @@ def cases() -> list[Case]:
         _binding_cases,
         _rollouts_cases,
         _service_cases,
-        _secret_cases,
+        _opaque_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -269,7 +269,7 @@ def _require_active(
 
 def _route_namespaces(kube: pt.Kube) -> list[str]:
     """Return the existing namespaces that the Secret policy selects."""
-    policy = kube.json("get", "validatingadmissionpolicies", SECRETS_POLICY)
+    policy = kube.json("get", "validatingadmissionpolicies", ROUTE_POLICY)
     selector = pt._dig(policy, "spec", "matchConstraints", "namespaceSelector")
     names = [
         name
@@ -295,7 +295,7 @@ def _review_empty_namespaces(kube: pt.Kube) -> list[str]:
     """Return one line per object that ``vilna-route-secrets`` would refuse."""
     found = []
     for namespace in _route_namespaces(kube):
-        _require_active(kube, namespace, [(SECRETS_POLICY, secret(namespace))])
+        _require_active(kube, namespace, [(ROUTE_POLICY, opaque(namespace))])
         names = _object_names(kube, namespace, "secrets")
         found += [f"{namespace}/{name}: needs an exemption" for name in names]
         print(f"admission: {len(names)} objects of kind Secret in {namespace}")
@@ -326,7 +326,7 @@ def _review_tenancy(kube: pt.Kube) -> list[str]:
 
 def _wait_active(kube: pt.Kube) -> None:
     """A new policy needs a few seconds before it judges requests."""
-    probes = [*_tenancy_probes(NAMESPACE), (SECRETS_POLICY, secret())]
+    probes = [*_tenancy_probes(NAMESPACE), (ROUTE_POLICY, opaque())]
     end = kube.monotonic() + kube.timeout
     while True:
         try:
