@@ -1,0 +1,34 @@
+{{- if .Values.enabled }}
+# One listener per public host, and each admits only the namespaces that may own
+# its host. The listener port is the Traefik entry point port, not the Service port.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.gateway | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.traefik.gatewayClass.name }}
+  listeners:
+    {{- range $name, $listener := .Values.gateway.listeners }}
+    - name: {{ $name }}
+      protocol: HTTP
+      port: {{ $.Values.traefik.ports.web.port }}
+      hostname: {{ $listener.hostname | quote }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- toYaml $listener.namespaces | nindent 18 }}
+    {{- end }}
+{{- end }}

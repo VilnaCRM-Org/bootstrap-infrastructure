@@ -17,8 +17,18 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 A build that fails a check opens nothing and fails the run; other services are not affected. A service without
 `release.yaml` on `main`, without a newer build or without public packages is skipped with a message.
 
-The merge of a release pull request is a commit of `main` too. It is never released again, because it changes only
-`release.yaml`.
+**The publish workflow of a service must ignore the release file**, or every release merge builds and publishes the same
+code once more:
+
+```yaml
+on:
+  push:
+    branches: [main]
+    paths-ignore: [deploy/chart/release.yaml]
+```
+
+If a service forgets it, the build is wasted, but no further release starts: `release-pr.yml` compares the new build with
+the released commit and stops with `only the release file changed`.
 
 Closing a release pull request by hand rejects that build: it is not proposed again until a maintainer names it.
 

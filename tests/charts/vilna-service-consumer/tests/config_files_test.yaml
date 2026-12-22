@@ -1,0 +1,189 @@
+suite: config files (S7.14)
+templates:
+  - templates/all.yaml
+tests:
+  - it: leaves the pod unchanged without configFiles
+    values:
+      - ../values/valid/minimal.yaml
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+  - it: mounts one key read-only with subPath, as the website needs it
+    values:
+      - ../values/valid/config-files.yaml
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: config-files
+              mountPath: /srv/website/site/layout/runtime-config.js
+              subPath: RUNTIME_CONFIG_JS
+              readOnly: true
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: config-files
+            configMap:
+              name: website
+              defaultMode: 292
+              items:
+                - key: RUNTIME_CONFIG_JS
+                  path: RUNTIME_CONFIG_JS
+      - notExists:
+          path: spec.template.spec.initContainers
+  - it: renders the key into the chart's own ConfigMap
+    values:
+      - ../values/valid/config-files.yaml
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - equal:
+          path: data.RUNTIME_CONFIG_JS
+          value: 'window.__RUNTIME_CONFIG__ = JSON.parse("{}");'
+  - it: lists each key once and keeps the runtime-config mount first
+    values:
+      - ../values/valid/config-files-two.yaml
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: runtime-config
+              mountPath: /srv/runtime-config
+              readOnly: true
+            - name: config-files
+              mountPath: /srv/app/a.txt
+              subPath: A_FILE
+              readOnly: true
+            - name: config-files
+              mountPath: /srv/app/copy/a.txt
+              subPath: A_FILE
+              readOnly: true
+            - name: config-files
+              mountPath: /srv/app/b.txt
+              subPath: B_FILE
+              readOnly: true
+      - equal:
+          path: spec.template.spec.volumes[2].configMap.items
+          value:
+            - key: A_FILE
+              path: A_FILE
+            - key: B_FILE
+              path: B_FILE
+  - it: rolls the pods when the mounted content changes (subPath mounts do not follow updates)
+    values:
+      - ../values/valid/config-files.yaml
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: 169e47d1284f23f5932ec21db8e0623fa95047a44fc8f0e0f750210ba87262e4
+  - it: changes the checksum annotation with the mounted value
+    values:
+      - ../values/valid/config-files.yaml
+    set:
+      vilna-service.config.RUNTIME_CONFIG_JS: 'window.__RUNTIME_CONFIG__ = JSON.parse("{\"a\":1}");'
+    documentSelector:
+      path: kind
+      value: Rollout
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: 3a286e2395d8cbd3a9c1b5a065b3dbc96a29e7e8d9c4fdda92f8d0b8e6c96b5e
+  - it: rejects a key that is not in config
+    values:
+      - ../values/invalid/config-files-missing-key.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[0].key "NOPE" is not a key of config'
+  - it: rejects a file list without any config
+    values:
+      - ../values/invalid/config-files-without-config.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[0].key "A_FILE" is not a key of config'
+  - it: rejects a repeated mount path
+    values:
+      - ../values/invalid/config-files-duplicate-path.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[1].mountPath "/srv/app/a.txt" is used more than once'
+  - it: rejects a path inside another mounted file
+    values:
+      - ../values/invalid/config-files-nested-path.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[1].mountPath "/srv/app/a.txt/b" lies inside configFiles[0].mountPath "/srv/app/a.txt"'
+  - it: rejects a path that overlaps the runtime-config directory
+    values:
+      - ../values/invalid/config-files-overlaps-runtime-config.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[0].mountPath "/srv/runtime-config/x.js" overlaps runtimeConfig.mountPath "/srv/runtime-config"'
+  - it: rejects a path above the runtime-config directory
+    values:
+      - ../values/valid/config-files-two.yaml
+    set:
+      vilna-service.configFiles:
+        - key: A_FILE
+          mountPath: /srv
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: configFiles[0].mountPath "/srv" overlaps runtimeConfig.mountPath "/srv/runtime-config"'
+  - it: rejects a parent segment, a relative path and a system directory
+    values:
+      - ../values/invalid/config-files-parent-segment.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not match pattern"
+  - it: rejects a relative path
+    values:
+      - ../values/invalid/config-files-relative-path.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not match pattern"
+  - it: rejects a path under a system directory
+    values:
+      - ../values/invalid/config-files-system-path.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "'not' failed"
+  - it: rejects a null list, an unknown field and a bad key
+    values:
+      - ../values/invalid/config-files-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'configFiles'"
+  - it: rejects an unknown field of an entry
+    values:
+      - ../values/invalid/config-files-unknown-field.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "additional properties 'readOnly' not allowed"
+  - it: rejects a key that is not an environment-style name
+    values:
+      - ../values/invalid/config-files-bad-key.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "does not match pattern"

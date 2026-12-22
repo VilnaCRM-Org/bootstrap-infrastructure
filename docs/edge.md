@@ -1,0 +1,322 @@
+# Edge
+
+`platform/addons/edge` runs Traefik behind the Cloudflare Tunnel: the
+`cloudflared` pods send every public host to the Service
+`traefik.edge.svc.cluster.local:80`, and HTTPRoutes send it on to the website or
+the holding page. Stories: S3.1 (#407) and S4.10 (#428). The product choice is
+ADR-52 in the
+[architecture](../specs/issue-307-k8s-native-platform/architecture.md).
+
+The add-on is off in every environment. With `enabled: false` it renders
+nothing, the Gateway API CRDs included.
+
+## Contract for routes
+
+The Gateway is `edge` in namespace `edge`, in both environments.
+
+| Listener | Host in test | Host in prod | Namespaces that may attach |
+| --- | --- | --- | --- |
+| `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
+| `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
+| `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` |
+
+The website namespace is `website-test` in test and `website` in prod.
+
+- Only `HTTPRoute` may attach. Leave `sectionName` out: the route then attaches
+  to each listener whose host is in its `hostnames`.
+- The backend pods must listen on 8080. Another port needs an entry in
+  `gateway.backendPorts`, because the edge egress is limited to it.
+- The backend's own NetworkPolicy must admit pods labelled
+  `app.kubernetes.io/name: traefik` in namespace `edge`.
+- **Remaining overlap.** The holding page and the website may both claim the apex
+  and `www`. For equal matches Gateway API lets the older route win, so the
+  holding page keeps a host until it is removed from its `hostnames`
+  ([holding page](holding-page.md), "Hand over to the website"). A more specific
+  path of either route wins at once. When the hand-over is done for good, remove
+  `holding-page` from the two listeners.
+- A new route namespace needs its name in the listener's `namespaces` and in
+  `traefik.providers.kubernetesGateway.namespaces`, and a binding in that
+  namespace (see "Access of Traefik").
+
+## Client address
+
+**No backend may trust a client-address header behind this edge until the owner has
+decided how the address is passed on** (ADR-52, open point 1). That includes
+`CF-Connecting-IP`. The website is static and does not use the address.
+
+Traefik v3.8.3 has no built-in way to copy one header into another, so the S3.1
+wording "always overwrites the client-address header" is not met, and S3.1 stays open.
+The proposal is that a backend may read the address when all of these hold:
+
+- it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
+- the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
+- the NetworkPolicy of the backend admits only the Traefik pods;
+- a header check in its environment has passed.
+
+What a backend gets today:
+
+| Header sent by a client | What the backend gets |
+| --- | --- |
+| `X-Real-IP`, `X-Forwarded-*` | Dropped. Traefik writes its own peer, the connector pod. |
+| Aliases such as `X_Real_IP` | Dropped (`aliasHeadersStrategy: delete`). |
+| `Forwarded` | Dropped by the entry point middleware `drop-forwarded`, for every route. |
+| `CF-Connecting-IP` | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
+
+With that proposal, the trust would rest on the edge NetworkPolicy: in tunnel mode
+only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
+`cloudflared` can reach Traefik.
+
+## Exposure modes
+
+`edge.mode` names the mode, and the `traefik` values carry it out. The render
+fails when they do not match.
+
+| Mode | Traefik values | Use |
+| --- | --- | --- |
+| `tunnel` (default) | ClusterIP Service, no hostPort, no `websecure` | Our clusters |
+| `hostPort` | ClusterIP Service, hostPort 80 and 443, `maxSurge: 0` | Client switch |
+| `serviceLB` | LoadBalancer Service with `externalTrafficPolicy: Local` | Client switch |
+
+Complete examples are in `platform/addons/edge/tests/values/`. In the two client
+modes the NetworkPolicy admits every source, so `CF-Connecting-IP` must not be
+trusted there. `hostPort` mode also needs a namespace `edge` without the Pod
+Security level `baseline` or `restricted`, which both forbid hostPort.
+
+## Access of Traefik
+
+- **Kubernetes API.** The Traefik chart grants read access to every Secret in the
+  cluster, so its RBAC is off. Here Traefik lists and watches; it writes only the
+  status of the Gateway and the HTTPRoutes.
+- **Route namespaces.** The project `addon-edge` writes only in `edge`. The owner
+  of a route namespace creates the RoleBinding `edge-traefik` there, to the
+  ClusterRole `edge-traefik-<environment>`: the tenancy chart for the website,
+  the holding-page chart for its own namespace. A second cluster-wide role for
+  Services and EndpointSlices would not replace it, because of the next point.
+- **Secrets.** That role includes list and watch on Secrets, although no listener
+  uses TLS. Traefik v3.8.3 always starts a Secret watch in every namespace it
+  watches, and loads no route from any namespace until all watches have synced
+  ([`WatchAll`](https://github.com/traefik/traefik/blob/v3.8.3/pkg/provider/kubernetes/gateway/client.go)).
+  Routes and backends must be in watched namespaces, so `edge` alone is not
+  enough, and RBAC cannot narrow a list to some Secrets.
+
+  The owner accepted this on 2026-12-22 (ADR-52) on one condition: **no Secret is
+  stored in the namespace of the website or of the holding page.** Before a service
+  that needs Secrets goes behind this edge, the owner decides again.
+
+  A compromised Traefik could read every Secret, ConfigMap, Service, EndpointSlice
+  and Gateway API object in `edge` and the route namespaces, and the names and
+  labels of all namespaces. It could also see and change the traffic of the public
+  hosts, client addresses included. It cannot read Secrets of other namespaces, and
+  it writes nothing but the status of Gateways, HTTPRoutes and GatewayClasses.
+
+  CI enforces the condition for everything that Argo CD deploys (ED009): no project
+  that reaches these namespaces may write a kind outside its short list. No list
+  contains Secret, SealedSecret or a cert-manager Certificate, and a new kind, such as
+  one that creates a Secret, needs a reviewed change of the list. The check does not
+  stop somebody with cluster access. The admission policy for that is the follow-up in
+  S6.5.
+- **Network.** Egress is limited to kube-dns, the API server (TCP 6443 on the
+  WireGuard address of each k3s server, `apiServer.cidrs`) and TCP 8080 in the
+  route namespaces. A new server needs an entry there.
+- **Metrics.** Port 9100 serves Prometheus metrics by route and by backend Service,
+  on the separate ClusterIP Service `traefik-metrics`. Only pods labelled
+  `app.kubernetes.io/name: vmagent` in namespace `observability` may reach it. The
+  hosts, routes and Service names in them are not secret.
+- **Dashboard and API** are off, and no route can name an internal Traefik service.
+
+## hostPort policy
+
+The ValidatingAdmissionPolicy `edge-host-ports.vilnacrm.io` covers the whole
+cluster. A new pod may use a hostPort only for TCP 80 or 443 and only in
+namespace `edge`. Kubernetes copies `containerPort` to `hostPort` for pods on
+the node network, so those are refused as well when they declare a port. A pod
+on the node network that declares no port is not covered; Pod Security is the
+control for that.
+
+k3s runs ServiceLB pods in `kube-system` with hostPort. Only those of the edge
+Service pass: the DaemonSet controller must create the pod, and it must belong
+to a DaemonSet `svclb-traefik-*` with the labels of Service `edge/traefik`.
+Labels alone are refused. Someone who can create a DaemonSet in `kube-system`
+could still imitate one, but that right already means control of the cluster.
+
+**Exemptions.** A DaemonSet on the node network, such as a node exporter, gets an
+entry in `hostPortPolicy.exemptions` in the same pull request that adds it:
+
+```yaml
+hostPortPolicy:
+  exemptions:
+    - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+```
+
+The change needs the CODEOWNERS review of `/platform/`. A pod passes only when the
+DaemonSet controller creates it for exactly that DaemonSet, in that namespace and
+only with those TCP ports. A workload cannot claim this with a label, a name or an
+owner reference of its own. Use it only in a namespace where no tenant can create
+DaemonSets. Other workload kinds cannot be exempted.
+
+Running pods are not touched, but a pod that breaks the rule cannot be created
+again after a restart. List them before the first enable:
+
+```bash
+kubectl get pods --all-namespaces -o json | jq -r '.items[]
+  | . as $pod
+  | (.spec.containers + (.spec.initContainers // []))[].ports[]?
+  | select((.hostPort // 0) != 0)
+  | "\($pod.metadata.namespace)/\($pod.metadata.name) \(.hostPort) hostNetwork=\($pod.spec.hostNetwork // false)"'
+```
+
+Look for ServiceLB pods of other Services (`svclb-*`), node exporters and other
+monitoring agents on the node network, and storage or upgrade agents. None is
+expected today, but nobody has checked the live clusters. A pod that must stay
+needs a reviewed exemption first.
+
+`hostPortPolicy.enabled: false` removes only this policy.
+
+## Enable
+
+This is the only order; the other pages refer to it. Do test first, and prod only
+after every check has passed in test. The k3d end-to-end test enables the add-ons in
+the same order, through Argo CD.
+
+Before the start, the owner has accepted ADR-52, and no pod breaks the hostPort
+policy: run the command above, and give each pod it lists an exemption.
+
+| Step | Action | Check |
+| --- | --- | --- |
+| 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
+| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
+| 3 | From outside, request ports 80 and 443 of each node address | No answer |
+| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page |
+| 5 | In test only: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
+| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
+
+Step 2 is one change because each side needs the other. The holding page needs the
+CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
+every route namespace has its RoleBinding `edge-traefik`; the holding-page chart
+creates its own, the tenancy chart that of the website. Argo CD retries a failed
+first sync five times within 155 seconds. If an Application still fails, sync it by
+hand as shown in [Cloudflare access](cloudflare-access.md).
+
+If the pods run but the Gateway never gets `Programmed`, read the Traefik log: a
+refused list call points to a missing RoleBinding, a timeout to the API server
+egress.
+
+### Check the client address
+
+`tests/fixtures/platform/edge/header-echo.yaml` starts a small backend that answers
+with the request headers it received, on `https://www.vilnacrmtest.com/edge-echo`.
+Only this check and the end-to-end tests use the file; Argo CD does not deploy it.
+**Never run it in prod**: its answer shows a visitor all request headers. `<context>`
+is the kubectl context of the test cluster. Run all commands in one go, so that the
+last one deletes the backend right after the check.
+
+```bash
+F=tests/fixtures/platform/edge/header-echo.yaml
+kubectl --context <context> apply -f "$F"
+kubectl --context <context> -n website-test wait --for=condition=Ready pod/edge-echo
+curl -s https://www.vilnacrmtest.com/edge-echo | tr '|' '\n'
+curl -s https://www.vilnacrmtest.com/edge-echo -H 'CF-Connecting-IP: 198.51.100.66' \
+  -H 'X-Forwarded-For: 198.51.100.66' -H 'X-Real-IP: 198.51.100.66' \
+  -H 'Forwarded: for=198.51.100.66' | tr '|' '\n'
+kubectl --context <context> delete -f "$F"
+```
+
+- First request: `Cf-Connecting-Ip` is your own public address.
+- Second request: `198.51.100.66` appears nowhere, or Cloudflare refuses the request.
+- Always run the last command, also when a request fails. Everybody can reach the path
+  while the backend runs. Then
+  `kubectl --context <context> -n website-test get pod,service,httproute edge-echo`
+  must find nothing. The pod stops after 30 minutes, but the Service and the route stay.
+
+Prod has no backend that needs the address yet. The first one brings its own header
+check, which must not show headers to visitors.
+
+### Withdraw
+
+To withdraw the edge, first take the hosts off the tunnel, then set
+`enabled: false`. Argo CD does not empty an Application by itself, so sync it
+once with prune, as described for the connector in
+[Cloudflare access](cloudflare-access.md). The Gateway API objects stay on
+purpose, and the Application shows OutOfSync because of them.
+
+## Gateway API CRDs
+
+The add-on owns the CRDs of the cluster.
+`vendor/gateway-api-v1.7.0-standard-install.yaml.txt` is the unchanged v1.7.0
+release asset. Its URL and sha256 are in `gatewayApi` of `values.yaml`; a unit
+test and every enabled render compare the file with that sha256. The name ends in
+`.txt` because yamllint rejects the upstream indentation, and a reformatted file
+would no longer match the published checksum. The secret scanners still read it. Argo
+CD applies it in wave -3, before Traefik, and never prunes or deletes it,
+because deleting a CRD deletes every Gateway and HTTPRoute. No other add-on may
+ship Gateway API CRDs. When the add-on is on, Argo CD also installs the
+`traefik.io` and `hub.traefik.io` CRDs of the Traefik chart; nothing uses them.
+
+To upgrade:
+
+1. Read which Gateway API version the pinned Traefik release supports, and the
+   upgrade notes of every Gateway API version in between.
+2. Fetch the asset and compare both checksums, which must be equal. A reviewer
+   runs the same command and finds no difference with `git diff`:
+
+   ```bash
+   V=v1.7.0
+   F=platform/addons/edge/vendor/gateway-api-$V-standard-install.yaml.txt
+   curl -fsSL --proto '=https' -o "$F" \
+     "https://github.com/kubernetes-sigs/gateway-api/releases/download/$V/standard-install.yaml"
+   sha256sum "$F"
+   gh api "repos/kubernetes-sigs/gateway-api/releases/tags/$V" \
+     --jq '.assets[] | select(.name == "standard-install.yaml") | .digest'
+   ```
+
+3. Remove the old file, update `gatewayApi` in `values.yaml` and the version in
+   the chart tests, and compute the chart digest again.
+4. Let the k3d end-to-end test pass. `main` reaches both clusters at the same
+   time, so that test is the only rehearsal once prod is on.
+
+The bundle contains the policy `safe-upgrades.gateway.networking.k8s.io`, which
+refuses CRDs older than v1.7.0 and experimental ones. A downgrade therefore
+needs that policy removed by hand first.
+
+## Upgrade and roll back Traefik
+
+1. Read the release notes and the migration guide of every version in between, for
+   Traefik and for its chart. Check that the release supports the installed Gateway
+   API version; upgrade the CRDs first when it needs a newer one.
+2. Update the pins of `edge` in `platform/versions.yaml`. Both releases must be 14
+   days old; delete `age_waiver` if it is still there
+   ([platform versions](platform-versions.md#age-waiver)). Take the image digest from
+   `ghcr.io/traefik/traefik` and compare it with Docker Hub.
+3. Run `uv run python scripts/platform_tree.py vendor --addon edge`. It replaces the
+   archive in `charts/` and the versions. Compare the chart templates with the same
+   tag of `traefik/traefik-helm-chart`. Set `appVersion` in `Chart.yaml` and the
+   printed digest in the pin.
+4. Check again what the notes in this page say about this release: the Secret watch,
+   the `Forwarded` header and the header aliases.
+5. Let the k3d end-to-end test pass, and read the rendered difference of both
+   environments in the pull request.
+6. `main` reaches both clusters at the same time. To let test go first, set
+   `enabled: false` for prod only while prod does not serve users. After that, merge
+   when somebody can watch both: `kubectl -n edge rollout status deployment/traefik`,
+   the Gateway stays `Programmed`, and every public host answers.
+
+To roll back, revert the pull request. Argo CD then restores the old Deployment. With
+two replicas, `maxUnavailable: 0` and the PodDisruptionBudget, the old pods serve until
+the new ones are ready, in both directions. The Gateway API CRDs do not go back with
+it; an older Traefik works with newer CRDs of the same major version, but check the
+release notes. `kubectl rollout undo` does not last, because Argo CD restores the
+state of `main`.
+
+## Limits
+
+- **A restarted Traefik can answer 404 or 503 for a moment.** Its readiness check
+  `/ping` answers before the routes are loaded. The first check waits 10 seconds,
+  which makes this less likely and does not rule it out. Step 6 above measures it.
+- **S3.1 stays open.** Its criterion that the edge overwrites the client-address
+  header is not met. The owner has not decided yet whether backends read
+  `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
+  a client-address header.
+- The website is the first user, so there is no TLS listener. S3.2 adds the
+  origin HTTPS listener with its certificate.
+- Not proven before the first enable: the API server egress on the WireGuard
+  network, and two proxies on two real nodes.

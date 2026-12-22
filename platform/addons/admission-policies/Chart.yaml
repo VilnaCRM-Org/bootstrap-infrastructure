@@ -1,0 +1,5 @@
+apiVersion: v2
+name: admission-policies
+description: ValidatingAdmissionPolicies for the service namespaces (S6.5, issue 440). Local chart without an upstream and without images.
+type: application
+version: 0.1.0

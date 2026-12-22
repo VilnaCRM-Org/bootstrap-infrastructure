@@ -1,0 +1,21 @@
+{{- if .Values.enabled }}
+{{- if not .Values.edgeRole }}
+{{- fail "edgeRole is required when enabled" }}
+{{- end }}
+# Lets Traefik of the edge add-on read the route and the Service of this
+# namespace. Traefik loads no route at all until this binding exists.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  labels:
+    {{- include "holding-page.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Values.edgeRole | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: {{ .Values.gateway.namespace | quote }}
+{{- end }}

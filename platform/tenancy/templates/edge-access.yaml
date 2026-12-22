@@ -1,0 +1,22 @@
+{{- $t := .Values.tenant }}
+{{- if eq $t.ingress.from "edge" }}
+{{- range $env := list "prod" "test" }}
+---
+# Lets Traefik of the edge add-on read the routes and Services of this namespace.
+# The ClusterRole exists only in the cluster of the same environment and only while
+# the edge is on; without it this binding grants nothing.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  namespace: {{ include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edge-traefik-{{ $env }}
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge
+{{- end }}
+{{- end }}

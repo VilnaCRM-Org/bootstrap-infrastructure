@@ -74,6 +74,9 @@ changes the verdict. In particular:
 
 ## Header contract
 
+This is the contract that the spike tested. The owner has not adopted it yet: until
+then no backend may trust a client-address header, see [Edge](edge.md#client-address).
+
 `CF-Connecting-IP` is the only client-address header the backend may trust.
 Traefik does not copy it into `X-Real-IP`, so the contract is that the
 backend itself reads `CF-Connecting-IP`, never `X-Real-IP` or

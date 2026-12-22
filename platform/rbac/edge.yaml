@@ -1,0 +1,79 @@
+# The exact RBAC that the add-on edge may render, per environment (PT015). Labels and
+# annotations are not compared. ClusterRole edge-traefik-<env> also applies in every
+# namespace whose owner binds it (docs/edge.md, "Access of Traefik"), so a wider rule
+# here widens what Traefik reads there.
+test: &test
+  - &cluster-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: edge-traefik-cluster}
+    rules:
+      - apiGroups: ['']
+        resources: [namespaces]
+        verbs: [list, watch]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gatewayclasses]
+        verbs: [list, watch]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gatewayclasses/status]
+        verbs: [update]
+  - &cluster-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata: {name: edge-traefik-cluster}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: edge-traefik-cluster
+    subjects: &traefik
+      - kind: ServiceAccount
+        name: traefik
+        namespace: edge
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: edge-traefik-test}
+    rules: &watch-rules
+      - apiGroups: ['']
+        resources: [configmaps, secrets, services]
+        verbs: [list, watch]
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [list, watch]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources:
+          - backendtlspolicies
+          - gateways
+          - grpcroutes
+          - httproutes
+          - listenersets
+          - referencegrants
+          - tcproutes
+          - tlsroutes
+        verbs: [list, watch]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gateways/status, httproutes/status]
+        verbs: [update]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: edge-traefik, namespace: edge}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: edge-traefik-test
+    subjects: *traefik
+local: *test
+prod:
+  - *cluster-role
+  - *cluster-binding
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: edge-traefik-prod}
+    rules: *watch-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: edge-traefik, namespace: edge}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: edge-traefik-prod
+    subjects: *traefik

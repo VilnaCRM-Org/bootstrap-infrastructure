@@ -1,0 +1,180 @@
+name: Library Chart Publish
+
+# S7.11 (#454). Publish the vilna-service library chart (charts/vilna-service)
+# to oci://ghcr.io/vilnacrm-org/charts on a main push that changes it, sign the
+# pushed digest with the owner cosign key and keylessly, and verify both. It
+# fails closed: without the key secrets, the committed public key
+# (platform/signing/cosign.pub) or the OIDC token nothing is pushed.
+#
+# The steps live in scripts/library_chart_publish.py, which a separate workflow
+# (library-chart-publish-test.yml) runs for real against a throwaway registry.
+# A published version is immutable and the run is resumable: the package is built
+# deterministically, the expected manifest is rebuilt in a scratch registry, an
+# existing version must have exactly that manifest digest (else "bump version"),
+# and only the missing signature is made, for the key and keyless, then both are
+# verified. No digest is signed unless it is the expected one. Helm, cosign and
+# the registry image come from platform/versions.yaml, not from a copy. There is
+# no workflow_dispatch trigger. Committing platform/signing/cosign.pub or any
+# chart change starts a run; a re-run uses the same commit.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - charts/vilna-service/**
+      - platform/signing/cosign.pub
+      - .github/workflows/library-chart-publish.yml
+
+concurrency:
+  group: library-chart-publish
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CHART_DIR: charts/vilna-service
+  CHART_NAME: vilna-service
+  REGISTRY: ghcr.io/vilnacrm-org
+  PUBLIC_KEY_PATH: platform/signing/cosign.pub
+  IDENTITY: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
+
+jobs:
+  publish:
+    name: Package, push, sign and verify
+    if: github.repository == 'VilnaCRM-Org/bootstrap-infrastructure' && github.ref == 'refs/heads/main'
+    # The owner creates this environment (deployment branches: main only) and
+    # stores COSIGN_PRIVATE_KEY and COSIGN_PASSWORD in it; see
+    # docs/vilna-service-chart.md. Never use organisation secrets for them.
+    environment: library-chart-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Require the signing material
+        env:
+          HAS_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY != '' }}
+          HAS_PASSWORD: ${{ secrets.COSIGN_PASSWORD != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ "$HAS_PRIVATE_KEY" == true ]] || missing+=("secret COSIGN_PRIVATE_KEY")
+          [[ "$HAS_PASSWORD" == true ]] || missing+=("secret COSIGN_PASSWORD")
+          [[ -s "$PUBLIC_KEY_PATH" ]] || missing+=("the committed public key $PUBLIC_KEY_PATH")
+          [[ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || missing+=("the OIDC token endpoint (id-token: write)")
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            for item in "${missing[@]}"; do
+              echo "::error::missing $item"
+            done
+            echo "::error::refusing to publish without the cosign key"
+            exit 1
+          fi
+
+      - name: Install the pinned helm and cosign
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ARCH" != X64 ]]; then
+            echo "::error::only linux-amd64 runners are supported"
+            exit 1
+          fi
+          python3 -I -c 'import yaml' 2> /dev/null || { echo "::error::python3 with PyYAML is required to read the pin file"; exit 1; }
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
+          python3 -I scripts/library_chart_publish.py install-cosign --pins platform/versions.yaml --dest "$RUNNER_TEMP/bin"
+          ln -s "$RUNNER_TEMP/tools/bin/helm" "$RUNNER_TEMP/bin/helm"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/helm" version --short
+          "$RUNNER_TEMP/bin/cosign" version
+
+      - name: Check the key against the committed public key
+        env:
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          strip() {
+            tr -d '[:space:]'
+          }
+          # A wrong password or a damaged key fails here, before anything is pushed.
+          derived="$(cosign public-key --key env://COSIGN_PRIVATE_KEY | strip)"
+          [[ "$derived" == "$(strip < "$PUBLIC_KEY_PATH")" ]] || { echo "::error::the cosign key does not match $PUBLIC_KEY_PATH"; exit 1; }
+
+      - name: Log helm and Docker in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # cosign reads Docker's credentials, not Helm's.
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Start the scratch registry
+        run: |
+          set -euo pipefail
+          docker run -d --name scratch -p 127.0.0.1:5000:5000 "$(python3 -I scripts/library_chart_publish.py registry-image --pins platform/versions.yaml)"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --output /dev/null http://localhost:5000/v2/; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the scratch registry did not become ready"
+          exit 1
+
+      - name: Publish, sign what is missing and verify
+        id: publish
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+          COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/library_chart_publish.py publish \
+            --chart-dir "$CHART_DIR" \
+            --work "$RUNNER_TEMP/work" \
+            --registry "$REGISTRY" \
+            --scratch localhost:5000/scratch \
+            --public-key "$PUBLIC_KEY_PATH" \
+            --identity "$IDENTITY" \
+            --repository "$GITHUB_REPOSITORY" \
+            --packages-org "${REGISTRY#ghcr.io/}" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Write the job summary
+        env:
+          VERSION: ${{ steps.publish.outputs.version }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          STATE: ${{ steps.publish.outputs.state }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Library chart"
+            echo
+            echo "- Chart: \`$REGISTRY/charts/$CHART_NAME\`"
+            echo "- Version: \`$VERSION\` ($STATE)"
+            echo "- Digest: \`$DIGEST\`"
+            echo "- Signatures: key and keyless, both verified"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up
+        if: always()
+        run: |
+          set -euo pipefail
+          if command -v helm > /dev/null; then
+            helm registry logout ghcr.io || true
+          fi
+          docker logout ghcr.io || true
+          docker rm -f scratch > /dev/null 2>&1 || true
