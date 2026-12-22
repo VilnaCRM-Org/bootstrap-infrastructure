@@ -6,4 +6,28 @@ vilna-service:
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   metrics:
     enabled: false
-  analysis: {latencyCapSeconds: 0.07}
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+  canary:
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 5
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+      - analysis: *analysis
+  analysis:
+    enabled: true
+    minRequestRate: 0.5
+    latencyCapSeconds: 0.07

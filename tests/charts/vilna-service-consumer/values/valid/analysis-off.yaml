@@ -1,0 +1,12 @@
+# The limits of an analysis that is off are not compared with each other (VS35).
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  analysis:
+    enabled: false
+    maxErrorRatio: 0.05
+    latencyCapSeconds: 0.07

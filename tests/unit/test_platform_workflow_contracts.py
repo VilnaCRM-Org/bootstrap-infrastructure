@@ -263,12 +263,10 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     assert job["if"] == (
         "${{ !cancelled() && !github.event.pull_request.draft"
         " && (needs.changes.result != 'success'"
-        " || needs.changes.outputs.platform == 'true') }}"
+        " || needs.changes.outputs.cluster == 'true') }}"
     )
-    # The canary needs an hour: one analysis takes 10 minutes.
-    limit = "${{ matrix.cluster == 'canary' && 90 || 25 }}"
-    assert job["timeout-minutes"] == limit
-    matrix = {"cluster": ["k3d", "kind", "canary"]}
+    assert job["timeout-minutes"] == 25
+    matrix = {"cluster": ["k3d", "kind"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
     assert steps(job)[0]["with"] == {"persist-credentials": False}
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
@@ -295,6 +293,33 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     assert smoke["with"]["path"] == ".artifacts/platform-tree/**/chart-smoke.txt"
     assert smoke["with"]["name"] == "platform-chart-smoke-${{ matrix.cluster }}"
     assert smoke["with"]["retention-days"] == 7
+
+
+def test_canary_workflow_runs_nightly_or_by_hand_without_credentials() -> None:
+    path = PLATFORM_CI.with_name("canary-e2e.yml")
+    text = path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    # Pull requests are excluded: one analysis takes 10 minutes and there are several.
+    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    assert re.fullmatch(r"\d+ \d+ \* \* \*", workflow[True]["schedule"][0]["cron"])
+    assert workflow["permissions"] == {"contents": "read"}
+    jobs = workflow["jobs"]
+    assert list(jobs) == ["dispatch-guard", "canary_e2e"]
+    assert jobs["dispatch-guard"]["uses"] == "./.github/workflows/dispatch-guard.yml"
+    job = jobs["canary_e2e"]
+    assert job["needs"] == "dispatch-guard"
+    assert "github.triggering_actor == github.actor" in job["if"]
+    assert "permissions" not in job and "environment" not in job
+    assert job["timeout-minutes"] == 100
+    assert steps(job)[0]["with"] == {"persist-credentials": False}
+    cluster = steps(load_platform_ci()["jobs"]["cluster"])
+    assert steps(job)[1] == cluster[1], "both install uv in the same way"
+    runs = [step["run"] for step in steps(job) if "run" in step]
+    assert runs[-1] == "make test-platform-cluster CLUSTER=canary"
+    assert not any(EXPRESSION.search(run) for run in runs)
+    assert all(FULL_SHA.match(s["uses"]) for s in steps(job) if "uses" in s)
+    for word in ("secrets.", "vars.", "AWS_", "id-token", "github.token"):
+        assert word not in text, word
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:

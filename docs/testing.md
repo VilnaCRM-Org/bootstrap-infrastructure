@@ -201,7 +201,7 @@ Coverage:
 Set non-empty `MUTATION_*` overrides to customize the suite. Blank exports are
 ignored so the default mutation paths, coverage targets, and runner stay active.
 
-Mutation testing is the slowest suite and is usually best left to CI unless you are changing component logic directly.
+Mutation testing is the slowest suite. It runs only locally (`make test-mutation`, or `make ci`); no GitHub workflow runs it, so run it yourself when you change component logic.
 
 ## CLI tests
 
@@ -251,7 +251,7 @@ Coverage:
 
 `make test-edge-spike` runs the S26.1 k3d edge harness on the host (Docker,
 k3d, kubectl and helm required). It is not part of `make test`, `make ci-pr`
-or `make ci`. Run one k3d cluster at a time. See
+or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at a time. See
 [k3d edge harness](edge-spike.md).
 
 ## Full local run
@@ -270,13 +270,13 @@ a prerequisite sanity check. For the real non-mutation battery, run
 `make ci-pr`; when AWS-backed Pulumi variables are not configured, run
 `make ci-pr-unprivileged`, which mirrors the default pull-request fallback path.
 Before pushing, execute `make ci` to run the full local equivalent of every
-GitHub check, including the prerequisite check, Docker build, and mutation
+GitHub check plus mutation, including the prerequisite check, Docker build, and mutation
 suite.
 
-GitHub Actions now runs either `make ci-pr` or `make ci-pr-unprivileged`
-through the `Local Battery` job of the `PR Heavy Suites` workflow
-(`pr-heavy.yml`), while its `Mutation` job keeps mutation analysis isolated as
-a separate check. In the `PR Checks` workflow (`pr-checks.yml`), the `Policy`
+GitHub Actions runs the targets of `make ci-pr` as separate jobs. Its
+`Local Battery` job (`PR Heavy Suites`, `pr-heavy.yml`) runs only
+`make ci-guardrails` or `make ci-guardrails-unprivileged`, the part no other job
+runs. Mutation analysis does not run on GitHub at all. In the `PR Checks` workflow (`pr-checks.yml`), the `Policy`
 job runs the policy-pack coverage suite, and the Ruff, Ty, Maintainability,
 Architecture, Dependency Hygiene and Coverage jobs run the Python quality
 gates. `Pulumi PR Guardrails` runs preview,

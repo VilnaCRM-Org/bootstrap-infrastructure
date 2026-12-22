@@ -740,7 +740,7 @@ test: ## Run the faster developer battery without the image build or mutation su
 	$(MAKE) doctor
 	$(MAKE) test-battery
 
-ci-pr: ## Run the GitHub PR battery except the dedicated mutation workflow.
+ci-pr: ## Run the full PR battery locally (GitHub splits it into jobs); mutation excluded.
 	$(MAKE) doctor
 	$(MAKE) build
 	$(MAKE) test-battery
@@ -764,7 +764,17 @@ ci-pr-unprivileged: ## Run the PR battery without AWS-backed Pulumi credentials.
 	$(MAKE) test-security
 	$(MAKE) test-guardrails-unprivileged
 
-ci: ## Run the full local equivalent of all GitHub checks, including mutation.
+# The Local Battery check on GitHub runs only what no other required check
+# runs: the preview guardrails. Everything else in ci-pr is its own job.
+ci-guardrails:
+	$(MAKE) doctor
+	$(MAKE) test-guardrails
+
+ci-guardrails-unprivileged:
+	$(MAKE) doctor
+	$(MAKE) test-guardrails-unprivileged
+
+ci: ## Run the full local battery, including mutation, which never runs on GitHub.
 	$(MAKE) ci-pr
 	$(MAKE) test-mutation
 

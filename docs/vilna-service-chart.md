@@ -99,7 +99,7 @@ must name the current library version.
 | `analysis.errorRatioCap` | number | yes | More than 0, at most 0.1, and at least `maxErrorRatio` (VS35). Default `0.02`. No canary may have more, however bad stable is. |
 | `analysis.maxLatencyFactor` | number | yes | 1 to 5. Default `1.5`. |
 | `analysis.latencyFloorSeconds` | number | yes | 0 to 1. Default `0.05`. |
-| `analysis.latencyCapSeconds` | number | yes | More than 0, at most 10. Default `1`. No canary may be slower at p95, however slow stable is. |
+| `analysis.latencyCapSeconds` | number | yes | More than 0, at most 10, and at least `maxLatencyFactor` times `latencyFloorSeconds` (VS35). Default `1`. No canary may be slower at p95, however slow stable is. |
 | `analysis.maxVisitorErrors` | integer | yes | 0 to 10. Default `1`. Only with `syntheticLoad`. |
 | `syntheticLoad.enabled` | boolean | yes | Default `false`. See [Synthetic load](#synthetic-load-s99). Rules VS28 to VS33. |
 | `syntheticLoad.continuous` | boolean | yes | Default `false`. The same load every hour, in a `-test` namespace only. |
@@ -380,7 +380,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS32 | `syntheticLoad.enabled` and `platformObjects.enabled` are not both true. | `syntheticLoad.enabled cannot be combined with platformObjects.enabled; the chart policies do not cover the load pods` |
 | VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
-| VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` |
+| VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -968,15 +968,33 @@ or `401`, both handled), that the job token may call the Packages API after a
 `401`, the keyless signature and its Rekor entry, and `docker login` reaching
 cosign on the runner.
 
-### First published version
+### Published versions
 
-The first version published is the one in `Chart.yaml` when the owner's key PR
-merges, and the workflow publishes only the version of the commit it runs on.
-If the S9.9 PRs merge before that, the library starts at 0.8.0 and no earlier version
-is ever published, so the website must pin 0.8.0. An earlier version in the registry would do
-no harm: versions are immutable and independent. Until the owner has
-created the environment, the secrets and `platform/signing/cosign.pub`, every run
-fails closed and nothing is published.
+| Version | Digest | State |
+| --- | --- | --- |
+| 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
+| 0.8.0 | From the job summary of its publish run | Published when the change to `Chart.yaml` is on `main` |
+
+A published version never changes. A service moves to a newer one with a pull request of
+its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
+of the edge.
+
+### Upgrade from 0.7.0 to 0.8.0
+
+1. Pin the version and its digest, as in
+   [Consume it from a service chart](#consume-it-from-a-service-chart).
+2. Remove `syntheticLoad.sectionName`; the schema refuses it. The load has a Gateway of
+   its own, `syntheticLoad.gateway`, by default `edge-load` in the namespace `edge`. The
+   edge must run with its load on, see [edge](edge.md).
+3. An entry of `httpRoute.parentRefs` no longer needs a `sectionName`. With
+   `syntheticLoad.enabled` it must not name the Gateway of the load (VS33).
+4. With `analysis.enabled` two absolute limits now apply: `errorRatioCap` 0.02 and
+   `latencyCapSeconds` 1. A `maxErrorRatio` above 0.02 needs a higher `errorRatioCap`,
+   or the render fails (VS35). A service that is slower than 1 second at p95 needs a
+   higher `latencyCapSeconds`, or its canary fails or waits for a person.
+5. Leave `canary.fastRollbackMinutes` at 0.
+
+With the analysis and the load off, the manifests are the same as with 0.7.0.
 
 ### Deferred
 

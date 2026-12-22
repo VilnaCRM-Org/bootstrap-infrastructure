@@ -266,7 +266,7 @@ that dir as the `platform-tree-<cluster>` artifact.
 The `Platform tree checks` job (`.github/workflows/pr-checks.yml`) runs
 `make test-platform-tree` for every pull request and every push to `main`. The
 `Argo CD e2e` matrix (`.github/workflows/pr-heavy.yml`) runs the e2e on both k3d
-and kind, and the canary run as `Argo CD e2e (canary)`. It skips draft pull requests.
+and kind. It skips draft pull requests.
 
 ## Canary run
 
@@ -277,6 +277,14 @@ of the tenant through Argo CD. The website is the library chart with the project
 `website-test`, the `ignoreDifferences` and the `syncPolicy` of the ApplicationSet
 `services`, and the pinned Traefik image as web server. A good release answers 200, a bad
 one 502. The run prints the seconds from the commit to the end of each case.
+
+It takes about an hour, so it does not run on pull requests. `.github/workflows/canary-e2e.yml`
+runs it every night on `main`, and a failed night opens an issue. **Run it by hand on the
+branch before a merge that changes the analysis, the Rollout templates or the load:**
+
+```bash
+gh workflow run canary-e2e.yml --ref <branch>
+```
 
 | Case | Must happen |
 | --- | --- |

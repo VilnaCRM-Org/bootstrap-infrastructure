@@ -37,7 +37,7 @@ must never be redated or presented as current evidence.
 
 | ID | Required evidence |
 | --- | --- |
-| SEC-NFR1 | Required repository quality, security, policy, structural, unit, integration, CLI and mutation checks pass for the final commit. Retain 100% covered branch/line thresholds; do not suppress findings to make a gate green. |
+| SEC-NFR1 | Required repository quality, security, policy, structural, unit, integration, CLI and mutation checks pass for the final commit. Retain 100% covered branch/line thresholds; do not suppress findings to make a gate green. Since 2026-12-22 mutation tests run only locally (owner decision, PR 875). |
 | SEC-NFR2 | Meaningful positive, negative, edge, replay, race, corrupt-artifact, wrong-account, wrong-role and denied-permission cases execute with traceable outcomes. Static workflow assertions are supporting evidence only. |
 | SEC-NFR3 | Real test and prod OIDC runs use the intended roles/accounts, apply only reviewed plans, and finish with no unexpected drift. Repeat no-op execution demonstrates idempotence. |
 | SEC-NFR4 | IAM Access Analyzer and effective-policy tests cover cross-repo isolation, self-escalation, secret reads, state integrity and boundary changes. Record simulator limitations separately from real STS/CloudTrail evidence. |

@@ -56,8 +56,8 @@ That is all you need to begin iterating on the sample AWS instance or adapting t
 ```text
 all               Display help (default goal).
 build             Build the Pulumi development image used by local and CI checks.
-ci                Run the full local equivalent of all GitHub checks, including mutation.
-ci-pr             Run the non-mutation GitHub pull-request battery locally.
+ci                Run the full local battery, including mutation, which never runs on GitHub.
+ci-pr             Run the full PR battery locally (GitHub splits it into jobs); mutation excluded.
 doctor            Check local prerequisites and effective paths without printing secrets.
 help              Print the available make targets.
 nightly-quality   Run the scheduled quality-report battery locally.
@@ -131,10 +131,11 @@ Ruff and Ty as fast Rust-based quality gates.
 
 CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
-- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: Pulumi structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
-- `pr-heavy.yml` ("PR Heavy Suites") holds Mutation, Integration, `make ci-pr` (Local Battery) and the Argo CD e2e matrix. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
+- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: Pulumi structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Integration suite, the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
+- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the preview guardrails) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
-- `k8s-edge-spike.yml` runs the informational k3d edge harness on the host for edge-harness PRs; it is not a required check (see [k3d edge harness](edge-spike.md)).
+- `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
+- `k8s-edge-spike.yml` runs the informational k3d edge harness on the host nightly and by `workflow_dispatch`, never on pull requests; a failed nightly run opens an issue through `nightly-failure-alert.yml`; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
 These checks do not require AWS or Pulumi credentials by default. They use
 concurrency groups, bounded job timeouts, pinned actions, and a shared
@@ -259,18 +260,18 @@ Continuous integration runs automatically on every pull request. You can also va
 - Start with `make doctor` if you need a quick sanity check of Docker, Compose, and the effective env file.
 - Use the focused suites when you only need one slice: `make build`, `make test-pulumi`, `make test-repository-fanout`, `make test-policy`, `make test-crossguard`, `make test-quality`, `make test-repo-hygiene`, `make test-unit`, `make test-integration`, `make test-coverage`, `make test-mutation`, `make test-cli`, `make test-security`, `make test-guardrails`.
 - Use `make test-policy` when you are changing guardrails or adding new AWS resource types that should be covered by the policy pack.
-- `make test-mutation` intentionally uses the focused `pulumi/app` unit-test surface by default so the PR mutation check stays fast; override `MUTATION_TEST_TARGETS` or `MUTATION_TESTS_DIR` only when you explicitly need a broader, slower mutation run.
+- `make test-mutation` intentionally uses the focused `pulumi/app` unit-test surface by default so the local mutation run stays fast; override `MUTATION_TEST_TARGETS` or `MUTATION_TESTS_DIR` only when you explicitly need a broader, slower mutation run.
 - `make pulumi-preview` and `make pulumi-up-plan` sync the shared `uv` environment if needed, refresh `policy/.venv`, and then run Pulumi with the repository policy pack enabled.
 - Run `make test` to execute the faster structural, policy, quality, repo-hygiene, unit, integration, coverage, and CLI checks together after a prerequisite sanity check.
-- Use `make ci-pr` to mirror the non-mutation GitHub pull-request battery, including the prerequisite check, image build, security scans, preview generation, and policy suite.
-- Execute `make ci` to run the full local equivalent of all GitHub checks, including the prerequisite check, image build, and mutation suite.
+- Use `make ci-pr` to run the whole non-mutation pull-request battery locally (GitHub splits it into jobs), including the prerequisite check, image build, security scans, preview generation, and policy suite.
+- Execute `make ci` to run the full local battery, which adds mutation (never run on GitHub), including the prerequisite check, image build, and mutation suite.
 - Run `make report-quality` or `make nightly-quality` when you want the scheduled maintainability, dead-code, docstring, and SBOM reports locally.
 - If Pulumi plugin downloads hit GitHub rate limits locally, pass
   `GITHUB_TOKEN="$(gh auth token)"` explicitly to the preview-oriented target
   you are running instead of exporting it globally.
 - `make pulumi-preview` to review planned resources before applying.
 - `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
-- GitHub Actions mirrors `make ci-pr` through the `Local Battery` job of `pr-heavy.yml`, while mutation remains isolated in the `Mutation` job of `pr-heavy.yml`.
+- GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the preview guardrails (`make ci-guardrails`). Mutation runs only locally through `make ci`.
 - The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
 
 ## Kubernetes Platform

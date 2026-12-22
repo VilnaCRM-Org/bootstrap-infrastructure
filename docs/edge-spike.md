@@ -143,10 +143,12 @@ heavy test runs.
 
 ## CI job
 
-`.github/workflows/k8s-edge-spike.yml` runs on pull requests that change
-`tests/k3d/edge-spike/**` (manifests and Helm values included),
-`scripts/k8s_edge_spike.py`, `scripts/_k8s_edge_spike_*.py`,
-the workflow itself, `Makefile`, `pyproject.toml` or `uv.lock`. It is
+`.github/workflows/k8s-edge-spike.yml` runs nightly (schedule) and on demand
+(`workflow_dispatch`, dispatch-guarded), never on pull requests: it is a
+load-style suite that takes about ten runner minutes. A failed scheduled run
+opens or updates one `Nightly failed: Edge Spike (k3d)` issue through
+`nightly-failure-alert.yml`. A change to the harness is proven by running the
+workflow from the branch with `workflow_dispatch` before merge. The workflow is
 informational and **not a required check**. The job:
 
 1. checks out without persisted credentials and sets up the pinned `uv`;
@@ -158,7 +160,7 @@ informational and **not a required check**. The job:
 4. runs `make test-edge-spike` with `EDGE_SPIKE_STRICT_TOOLS=1`, so a kubectl
    or helm version that differs from the pin stops the run with exit code 2
    before a cluster is created, and with `EDGE_SPIKE_COMMIT_SHA` set to the
-   pull request head;
+   run's commit (`github.sha`);
 5. uploads `.artifacts/edge-spike` as the `edge-spike-report` artifact (always,
    kept for 30 days).
 

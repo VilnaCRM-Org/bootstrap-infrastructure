@@ -86,11 +86,13 @@ proves that somebody measured the canary.
 {{- end -}}
 {{- end -}}
 {{- $analysis := $v.analysis -}}
+{{- if $analysis.enabled -}}
 {{- if lt (float64 $analysis.errorRatioCap) (float64 $analysis.maxErrorRatio) -}}
 {{- fail (printf "vilna-service: analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)" $analysis.errorRatioCap $analysis.maxErrorRatio) -}}
 {{- end -}}
 {{- if lt (float64 $analysis.latencyCapSeconds) (mulf $analysis.maxLatencyFactor $analysis.latencyFloorSeconds) -}}
 {{- fail (printf "vilna-service: analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds" $analysis.latencyCapSeconds) -}}
+{{- end -}}
 {{- end -}}
 {{- if and $v.analysis.enabled (not $judged) -}}
 {{- fail (printf "vilna-service: analysis.enabled needs a step in canary.steps after the last setWeight whose analysis has the templates %s; without it a canary could be promoted unmeasured" (join ", " $own)) -}}
