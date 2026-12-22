@@ -38,7 +38,7 @@ class Cluster:
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
             self.verdicts[key(pa.secret(namespace))] = pa.SECRETS_POLICY
-            admin = pa.binding("ClusterRole", "admin", namespace=namespace)
+            admin = pa.binding("ClusterRole/admin", where=f"{namespace}/{pa.PROBE}")
             address = pa.service("198.51.100.7", namespace=namespace)
             self.verdicts[key(admin)] = pa.RBAC_POLICY
             self.verdicts[key(address)] = pa.IPS_POLICY
@@ -97,7 +97,7 @@ class Cluster:
 def test_the_e2e_tries_every_case_and_reviews_the_live_objects(capsys: Any) -> None:
     cluster = Cluster()
     cluster.inactive_for = 3
-    cluster.live["website"] = [pa.binding("Role", "x", namespace="website")]
+    cluster.live["website"] = [pa.binding("Role/x", where="website/y")]
     assert cluster.main("e2e") == 0
     out = capsys.readouterr().out
     for case in pa.cases():
@@ -116,6 +116,17 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     assert len({key(case.object) for case in cases}) == len(cases)
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.SECRETS_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
+
+
+def test_the_rollouts_cases_equal_the_reviewed_binding() -> None:
+    reviewed = {
+        (item["kind"], item["metadata"]["name"]): item
+        for item in load(ROOT, "platform/rbac/argo-rollouts.yaml")["test"]
+    }
+    want = reviewed["RoleBinding", "argo-rollouts-workloads"]
+    cases = {case.name: case.object for case in pa.cases()}
+    got = cases["RoleBinding of Argo Rollouts"]
+    assert {key: got[key] for key in want} == want
 
 
 def test_the_cases_name_what_the_policy_text_names() -> None:
@@ -159,8 +170,8 @@ def test_the_review_reports_live_objects_that_break_a_policy(
     mode: str, capsys: Any
 ) -> None:
     cluster = Cluster(mode)
-    bad = pa.binding("ClusterRole", "admin", namespace="website")
-    cluster.live["website"] = [pa.binding("Role", "x", namespace="website"), bad]
+    bad = pa.binding("ClusterRole/admin", where=f"website/{pa.PROBE}")
+    cluster.live["website"] = [pa.binding("Role/x", where="website/y"), bad]
     assert cluster.main("review") == 1
     err = capsys.readouterr().err
     assert err.count("violation: ") == 1
@@ -175,11 +186,19 @@ def test_the_review_reports_secrets_in_route_namespaces_by_name(capsys: Any) -> 
     captured = capsys.readouterr()
     found = [line for line in captured.err.splitlines() if "violation" in line]
     assert [line.split(": ")[1] for line in found] == [
-        "website/Secret/one",
-        "website/Secret/two",
+        "website/one",
+        "website/two",
     ]
+    # Names only: no output format, because each of them downloads the content, and no
+    # other column of the table is passed on.
+    listing = [call for call in cluster.calls if "get secrets" in call]
+    assert listing == [
+        f"kc --kubeconfig cfg --namespace {namespace} get secrets --no-headers"
+        for namespace in ("website", "website-test")
+    ]
+    assert "Opaque" not in captured.err + captured.out
     # holding-page is in the list, but this cluster does not have it.
-    assert "0 Secrets in website-test" in captured.out
+    assert "0 objects of kind Secret in website-test" in captured.out
     assert "holding-page" not in captured.out
 
 
@@ -196,7 +215,7 @@ def test_the_route_namespaces_are_the_edge_tenants_and_the_holding_page() -> Non
 
 def test_the_review_changes_nothing(capsys: Any) -> None:
     cluster = Cluster("Audit")
-    cluster.live["website-test"] = [pa.service(), pa.binding("ClusterRole", "view")]
+    cluster.live["website-test"] = [pa.service(), pa.binding("ClusterRole/view")]
     assert cluster.main("review") == 0
     writes = [call for call in cluster.calls if " get " not in call]
     assert writes and all("--dry-run=server" in call for call in writes)

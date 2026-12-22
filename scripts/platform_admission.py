@@ -90,14 +90,13 @@ def role(group: str, resource: str, *verbs: str) -> dict[str, Any]:
 
 
 def binding(
-    kind: str,
-    target: str,
+    role_ref: str,
     subjects: Sequence[Mapping[str, str]] = (OWN,),
-    *,
-    name: str = PROBE,
-    namespace: str = NAMESPACE,
+    where: str = f"{NAMESPACE}/{PROBE}",
 ) -> dict[str, Any]:
-    """Return a RoleBinding to one Role or ClusterRole."""
+    """Return the RoleBinding ``where`` to ``role_ref`` (``Kind/name``)."""
+    namespace, name = where.split("/")
+    kind, target = role_ref.split("/")
     return {
         "apiVersion": f"{RBAC_GROUP}/v1",
         "kind": "RoleBinding",
@@ -143,26 +142,56 @@ def _role_cases() -> Iterator[Case]:
 
 
 def _binding_cases() -> Iterator[Case]:
-    yield Case("RoleBinding to a Role", "", binding("Role", PROBE))
-    yield Case("RoleBinding to view", "", binding("ClusterRole", "view"))
+    yield Case("RoleBinding to a Role", "", binding(f"Role/{PROBE}"))
+    yield Case("RoleBinding to view", "", binding("ClusterRole/view"))
     for name in ("edit", "admin", "cluster-admin"):
-        item = binding("ClusterRole", name)
+        item = binding(f"ClusterRole/{name}")
         yield Case(f"RoleBinding to {name}", RBAC_POLICY, item)
-    outside = binding("ClusterRole", "admin", namespace=OTHER_NAMESPACE)
+    outside = binding("ClusterRole/admin", where=f"{OTHER_NAMESPACE}/{PROBE}")
     yield Case("RoleBinding to admin outside the service namespaces", "", outside)
-    edge = "edge-traefik"
+    edge = "ClusterRole/edge-traefik"
+    place = f"{NAMESPACE}/edge-traefik"
     for env in ("test", "prod"):
-        item = binding("ClusterRole", f"{edge}-{env}", [TRAEFIK], name=edge)
-        yield Case(f"RoleBinding of Traefik to {edge}-{env}", "", item)
-    for what, subjects, name, target in (
-        ("another subject", [OWN], edge, f"{edge}-test"),
-        ("a second subject", [TRAEFIK, OWN], edge, f"{edge}-test"),
-        ("no subject", [], edge, f"{edge}-test"),
-        ("another name", [TRAEFIK], PROBE, f"{edge}-test"),
-        ("another ClusterRole", [TRAEFIK], edge, "admin"),
+        item = binding(f"{edge}-{env}", [TRAEFIK], place)
+        yield Case(f"RoleBinding of Traefik for {env}", "", item)
+    other = {**TRAEFIK, "namespace": NAMESPACE}
+    user = {"kind": "User", "name": "traefik", "apiGroup": RBAC_GROUP}
+    for what, item in (
+        ("another subject", binding(f"{edge}-test", [OWN], place)),
+        ("the subject of another namespace", binding(f"{edge}-test", [other], place)),
+        ("a user of the same name", binding(f"{edge}-test", [user], place)),
+        ("a second subject", binding(f"{edge}-test", [TRAEFIK, OWN], place)),
+        ("no subject", binding(f"{edge}-test", [], place)),
+        ("another name", binding(f"{edge}-test", [TRAEFIK])),
+        ("another ClusterRole", binding("ClusterRole/admin", [TRAEFIK], place)),
+        ("the cluster-wide role", binding(f"{edge}-cluster", [TRAEFIK], place)),
     ):
-        item = binding("ClusterRole", target, subjects, name=name)
         yield Case(f"RoleBinding of Traefik with {what}", RBAC_POLICY, item)
+
+
+def _rollouts_cases() -> Iterator[Case]:
+    """The Role that Argo Rollouts needs in a service namespace, and near misses."""
+    name = "argo-rollouts-workloads"
+    subject = {"kind": "ServiceAccount", "name": "argo-rollouts"}
+    item = binding(
+        f"Role/{name}",
+        [{**subject, "namespace": "argo-rollouts"}],
+        f"{NAMESPACE}/{name}",
+    )
+    yield Case("RoleBinding of Argo Rollouts", "", item)
+    near = binding(
+        f"ClusterRole/{name}",
+        [{**subject, "namespace": "argo-rollouts"}],
+        f"{NAMESPACE}/{name}",
+    )
+    yield Case("RoleBinding of Argo Rollouts to a ClusterRole", RBAC_POLICY, near)
+    workloads = role("apps", "replicasets", "create", "update", "patch", "delete")
+    routes = role("gateway.networking.k8s.io", "httproutes", "get", "update")
+    workloads["rules"] += routes["rules"]
+    yield Case("Role that writes ReplicaSets and HTTPRoutes", "", workloads)
+    policies = role("networking.k8s.io", "networkpolicies", "update")
+    wider = {**workloads, "rules": [*workloads["rules"], *policies["rules"]]}
+    yield Case("the same Role with NetworkPolicies", RBAC_POLICY, wider)
 
 
 def _service_cases() -> Iterator[Case]:
@@ -180,7 +209,13 @@ def _secret_cases() -> Iterator[Case]:
 
 def cases() -> list[Case]:
     """Return every case of the e2e."""
-    kinds = (_role_cases, _binding_cases, _service_cases, _secret_cases)
+    kinds = (
+        _role_cases,
+        _binding_cases,
+        _rollouts_cases,
+        _service_cases,
+        _secret_cases,
+    )
     return [case for kind in kinds for case in kind()]
 
 
@@ -218,7 +253,7 @@ def _label(item: Mapping[str, Any]) -> str:
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
     return [
-        (RBAC_POLICY, binding("ClusterRole", "admin", namespace=namespace)),
+        (RBAC_POLICY, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
         (IPS_POLICY, service("198.51.100.7", namespace=namespace)),
     ]
 
@@ -246,29 +281,30 @@ def _route_namespaces(kube: pt.Kube) -> list[str]:
     return [name for name in names if name in existing]
 
 
-def _review_secrets(kube: pt.Kube) -> list[str]:
-    """Return one line per Secret in a route namespace.
+def _object_names(kube: pt.Kube, namespace: str, resource: str) -> list[str]:
+    """Return the names of the objects of one kind, and nothing else about them.
 
-    ``get`` without ``-o`` asks the API server for a table, which holds names, types
-    and sizes but no data.
+    Without ``-o`` the API server answers with a table: name, type, size and age, but
+    no content. With any ``-o``, also ``-o name``, kubectl downloads whole objects.
     """
+    table = kube.run("--namespace", namespace, "get", resource, "--no-headers")
+    return [line.split(maxsplit=1)[0] for line in table.splitlines() if line.strip()]
+
+
+def _review_empty_namespaces(kube: pt.Kube) -> list[str]:
+    """Return one line per object that ``vilna-route-secrets`` would refuse."""
     found = []
     for namespace in _route_namespaces(kube):
         _require_active(kube, namespace, [(SECRETS_POLICY, secret(namespace))])
-        table = kube.run("--namespace", namespace, "get", "secrets", "--no-headers")
-        names = [line.split()[0] for line in table.splitlines() if line.strip()]
-        found += [
-            f"{namespace}/Secret/{name}: {SECRETS_POLICY} allows it only with an "
-            "exemption"
-            for name in names
-        ]
-        print(f"admission: {len(names)} Secrets in {namespace}", flush=True)
+        names = _object_names(kube, namespace, "secrets")
+        found += [f"{namespace}/{name}: needs an exemption" for name in names]
+        print(f"admission: {len(names)} objects of kind Secret in {namespace}")
     return found
 
 
 def review(kube: pt.Kube) -> list[str]:
     """Return one line per live object that breaks a policy."""
-    return _review_tenancy(kube) + _review_secrets(kube)
+    return _review_tenancy(kube) + _review_empty_namespaces(kube)
 
 
 def _review_tenancy(kube: pt.Kube) -> list[str]:

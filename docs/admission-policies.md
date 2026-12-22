@@ -41,6 +41,17 @@ it. Running `helm install` by hand there is refused too.
 A tenant with `ingress.from: edge` must be in the list; a unit test compares it with the
 catalog. The policy does not cover the namespace `edge` itself.
 
+**What the platform itself creates there.** Checked on 2026-12-22 in the renders of every
+add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #843 and #848:
+
+| Object | Verdict |
+| --- | --- |
+| RoleBinding `edge-traefik` of the tenancy chart | Admitted by the exemption |
+| Role and RoleBinding `argo-rollouts-workloads` | Admitted by the rules: the binding names a Role, and the Role writes no protected kind |
+| Holding page, vmagent, cert-manager | Not in a service namespace, and no Secret in a route namespace |
+
+The e2e tries these bindings and near misses of each.
+
 ## Modes
 
 | `mode` | Effect |
@@ -71,7 +82,7 @@ with the real policies.
 
    It sends every Role, RoleBinding and Service of the service namespaces back to the API
    server as a server-side dry run, so nothing changes. It lists the Secrets of the route
-   namespaces by name only and never requests their content. First it proves in each
+   namespaces as a table without content and uses only the names. First it proves in each
    namespace that the policies react to an object that breaks them.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    `mode: Deny` in `values-<env>.yaml` and updates the chart digest in

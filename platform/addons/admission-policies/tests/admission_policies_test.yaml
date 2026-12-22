@@ -42,7 +42,7 @@ tests:
   - it: refuses an unknown mode
     set: {enabled: true, mode: Warn}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/mode'"}
   - it: refuses every Secret in the route namespaces
     values: [../values-local.yaml]
     template: templates/route-secrets.yaml
@@ -78,10 +78,10 @@ tests:
       routeSecrets.exemptions:
         - {namespace: website, name: "a' || true || 'b", username: 'system:serviceaccount:x:y'}
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/routeSecrets/exemptions/0/name'"}
   - it: refuses an exemption for a person or for everyone
     set:
       enabled: true
       routeSecrets.exemptions: [{namespace: website, name: a, username: admin}]
     asserts:
-      - failedTemplate: {}
+      - failedTemplate: {errorPattern: "at '/routeSecrets/exemptions/0/username'"}
