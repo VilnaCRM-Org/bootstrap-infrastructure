@@ -1553,7 +1553,39 @@ def test_parse_stack_config_reads_the_cluster_rebuild_generation() -> None:
         assert guard.parse_stack_config(text, "main").cluster_rebuild == value
 
 
-@pytest.mark.parametrize("value", [True, False, 0, -1, 1001, "2", 2.0, None, [2]])
+def test_parse_stack_config_reads_the_string_pulumi_writes_for_cluster_rebuild() -> (
+    None
+):
+    """A preview rewrites top-level config scalars as strings: "1" is 1."""
+    for value, expected in (("1", 1), ("7", 7), ("1000", 1000)):
+        text = _reinstall_config(**{guard.REBUILD_KEY: value})
+        assert guard.parse_stack_config(text, "main").cluster_rebuild == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        True,
+        False,
+        0,
+        -1,
+        1001,
+        "0",
+        "01",
+        "+2",
+        "-1",
+        " 2",
+        "2 ",
+        "2.0",
+        "1001",
+        "\u0662",
+        "",
+        "two",
+        2.0,
+        None,
+        [2],
+    ],
+)
 def test_parse_stack_config_refuses_an_invalid_cluster_rebuild(value: object) -> None:
     """A rebuild number is an integer from 1 to the last reinstall generation."""
     text = _reinstall_config(**{guard.REBUILD_KEY: value})
