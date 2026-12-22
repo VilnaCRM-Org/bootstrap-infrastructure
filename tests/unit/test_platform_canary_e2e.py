@@ -355,6 +355,20 @@ def test_the_values_of_the_website_are_those_of_the_documentation() -> None:
     assert dynamic["routers"]["site"]["service"] == "ping@internal"
 
 
+def test_a_moved_release_changes_only_its_route() -> None:
+    moved = ce.replace(ce.V6, moved=True)
+    before, after = (
+        ce.chart_values("repo/x@sha256:1", release)["vilna-service"]
+        for release in (ce.V6, moved)
+    )
+    route = after.pop("httpRoute")
+    assert before.pop("httpRoute") != route and before == after
+    assert route["hostnames"] == [ce.HOST]
+    # The schema of the chart wants a list, as Gateway API does.
+    headers = route["rules"][1]["responseHeaders"]
+    assert headers == {"set": [{"name": "X-Moved", "value": "yes"}]}
+
+
 def test_the_stand_in_is_the_pinned_traefik_image() -> None:
     image = ce.web_image(ROOT)
     pins = load(ROOT, "platform/versions.yaml")["addons"]["edge"]["images"]

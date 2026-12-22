@@ -171,7 +171,7 @@ def chart_values(image: str, release: Release) -> dict[str, Any]:
     rules: list[dict[str, Any]] = [{"port": "http"}]
     if release.moved:
         path = {"path": {"type": "PathPrefix", "value": MOVED}}
-        header = {"set": {"X-Moved": "yes"}}
+        header = {"set": [{"name": "X-Moved", "value": "yes"}]}
         rules.append({"port": "http", "matches": [path], "responseHeaders": header})
     judge = {"templates": [{"templateName": name} for name in TEMPLATES]}
     config = {
@@ -575,9 +575,10 @@ def _move(run: Run, moved: bool, weights: tuple[int, int]) -> None:
     found = (MOVED in text, "X-Moved" in text, f"www.{HOST}" not in text)
     if set(found) != {moved}:
         raise pt.E2EError(f"the change of the route did not arrive: {text}")
+    _took(run, start, "the changed route is in the cluster")
     what = f"the changed route has the weights {weights} again"
     _wait(run, what, lambda _ro: _weights(run) == {weights}, VERDICT_SECONDS)
-    _took(run, start, f"route change arrived with the weights {weights}")
+    _took(run, start, f"the weights {weights} after a changed route")
 
 
 def _halfway(run: Run, release: Release) -> str:
