@@ -332,9 +332,10 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "scripts/platform_tenancy.py" in block
     include = (
         "--include='scripts/platform_tree.py,scripts/platform_tenancy.py,"
-        "scripts/platform_services.py,scripts/platform_chart_smoke.py,"
-        "scripts/platform_rollouts_smoke.py,scripts/platform_edge.py,"
-        "scripts/platform_canary_e2e.py,scripts/platform_admission.py,"
+        "scripts/platform_services.py,scripts/platform_digest_e2e.py,"
+        "scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,"
+        "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
+        "scripts/platform_admission.py,"
         "scripts/platform_observability.py'"
     )
     assert f"{include} --fail-under=100" in block
@@ -344,6 +345,7 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
     assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_services.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_digest_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_admission.py" in tests.group(1).split()
     assert "tests/unit/test_platform_chart_smoke.py" in tests.group(1).split()
     assert "tests/unit/test_platform_edge.py" in tests.group(1).split()

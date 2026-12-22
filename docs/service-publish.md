@@ -61,6 +61,8 @@ name: Publish image
 on:
   push:
     branches: [main]
+    # A release merge changes only this file and needs no new build.
+    paths-ignore: [deploy/chart/release.yaml]
   pull_request:
 
 concurrency:

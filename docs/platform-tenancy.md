@@ -279,16 +279,29 @@ cluster creates only its own: the test cluster `<service>-test`, the prod cluste
 | Taken from | What |
 | --- | --- |
 | The catalog | Name, repository, chart repository, project, namespace, environment |
-| `release.yaml` | Digests of the chart and the image, chart version (an annotation) |
+| `release.yaml` | Digests of the chart and the image, and the annotations below |
 | The chart, by digest | Templates, `values.yaml`, `values-<env>.yaml` |
 
 The chart comes from the registry (`oci://ghcr.io/vilnacrm-org/charts/<service>`), not
 from git, and its digest is the `targetRevision`. Argo CD v3.6.3 supports that for OCI
-sources, so a chart with another digest cannot be deployed. The image digest is passed
-as the Helm value `vilna-service.image.digest`.
+sources, so a chart with another digest cannot be deployed and no PreSync check is
+needed. The e2e proves it (`scripts/platform_digest_e2e.py`, S8.2): after a version tag
+has moved to a second chart, the digest still deploys the first one, and a digest that the
+registry does not hold deploys nothing. The image digest is passed as the Helm value
+`vilna-service.image.digest`.
 
-Argo CD does not validate `release.yaml`, so the template checks both digests: anything
-but 64 hex characters becomes the bare prefix `sha256:`. The Application of that service
+Each Application states what it deploys. The values come from the deployed `release.yaml`
+and not from the head of the branch, so they do not change when newer code reaches `main`
+before its release:
+
+| Annotation | Value |
+| --- | --- |
+| `vilna.io/source-sha` | The commit that was built |
+| `vilna.io/artifact-digest` | The digest of the image |
+| `vilna.io/chart-version` | The version of the chart, for people |
+
+Argo CD does not validate `release.yaml`, so the template checks every value it takes.
+Anything but 64 hex characters in a digest becomes the bare prefix `sha256:`. The Application of that service
 then fails to pull its chart, and the other services are not affected. The check is needed
 for safety too. Argo CD passes Helm parameters with `--set`, and v3.6.3 does not escape a
 comma after a backslash, so an unchecked digest could add other Helm values. A unit test
@@ -324,16 +337,22 @@ give the clusters a read-only credential before prod.
 
 **Measure it in test** before `deploy.prod: true`, five times, each under 180 seconds:
 
-1. Let a release start its canary in test and note that `/version.json` names both commits.
-2. Merge the revert of `deploy/chart/release.yaml` on `main`. The start is the time of
-   the merge.
+1. Let release A start its canary in test and note that `/version.json` names its commit
+   and the old one.
+2. Merge the release pull request of a newer version. The start is the time of the merge.
 3. Ask `/version.json` on a new connection every second. The end is the first of 20
-   answers in a row that name only the old commit.
+   answers in a row that do not name A.
 4. For the parts, compare `status.operationState.startedAt` and `finishedAt` of the
    Application `<service>-test` with the two times.
 
-Measure once more after a canary has finished. Argo Rollouts then runs all canary steps
-for the old version too, unless the Rollout has a `rollbackWindow`.
+This is not a rollback, but it takes the same way through Argo CD. Test has no rollback:
+nobody can put an older `release.yaml` back on `main`, because the check `Release shape`
+admits only newer releases from the release App. In prod the workflow **Service rollback**
+writes the older record to `deploy/prod`. Measure that once during the canary of the
+second prod release.
+
+After a canary has finished, Argo Rollouts runs all canary steps for the old version too,
+unless the Rollout has a `rollbackWindow`.
 
 ### Weights of a canary
 
@@ -342,7 +361,9 @@ Application therefore ignores exactly these weights, and `ApplyOutOfSyncOnly=tru
 a route alone in which nothing else has changed. The first sync creates the route with the
 weights of the chart (100 and 0). A change of another field is applied as a whole, with the
 weights 100 and 0; a canary that runs at that moment gets no traffic until Argo Rollouts
-sets its weight again at its next look at the Rollout.
+sets its weight again at its next look at the Rollout. **Every new version of the service
+chart is such a change,** because the label `helm.sh/chart` on the route contains the
+version. That is harmless: the same sync starts a new canary, which begins at 0 anyway.
 
 Do not use `RespectIgnoreDifferences=true` here. It copies the ignored value from the
 cluster, but the rules of an HTTPRoute are one atomic list, so Argo CD v3.6.3 copies the

@@ -371,6 +371,11 @@ After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of
 [admission policies](admission-policies.md) with server-side dry runs, and then checks the
 Roles, RoleBindings and Services that the platform itself created.
 
+After that, `scripts/platform_digest_e2e.py` starts the pinned registry image
+in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest
+(S8.2). The phase removes the container at its end; the teardown also removes everything with
+the run label.
+
 ## Adding an add-on
 
 1. Create `platform/addons/<dir>/` with `Chart.yaml`, the vendored chart,

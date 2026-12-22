@@ -221,9 +221,11 @@ class Lab:
             "destination": {"server": pt.IN_CLUSTER, "namespace": name},
             "ignoreDifferences": [tps.ROUTE_WEIGHTS, tps.SERVICE_SELECTOR],
         }
+        notes = {"other": "x", **tps.expected_annotations(record)}
         if self.discovered_edit:
-            self.discovered_edit(spec)
-        return {"metadata": {"name": name}, "spec": spec, "status": {}}
+            self.discovered_edit(spec, notes)
+        meta = {"name": name, "annotations": notes}
+        return {"metadata": meta, "spec": spec, "status": {}}
 
     def managed(self, stem: str) -> list[Any]:
         return [
@@ -900,10 +902,25 @@ def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None
         ({"set_errors": []}, "no error"),
         ({"set_errors": ["something else"]}, "something else"),
         (
-            {"discovered_edit": lambda s: s["source"].update(targetRevision="1.2.3")},
+            {
+                "discovered_edit": lambda s, _: s["source"].update(
+                    targetRevision="1.2.3"
+                )
+            },
             "svc-a-test: expected",
         ),
-        ({"discovered_edit": lambda s: s.update(project="x")}, "svc-a-test: expected"),
+        (
+            {"discovered_edit": lambda s, _: s.update(project="x")},
+            "svc-a-test: expected",
+        ),
+        (
+            {
+                "discovered_edit": lambda _, notes: notes.update(
+                    {"vilna.io/source-sha": "b" * 40}
+                )
+            },
+            "svc-a-test: expected",
+        ),
     ],
 )
 def test_wrong_service_discovery_fails_and_is_removed(

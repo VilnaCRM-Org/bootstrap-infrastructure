@@ -2,6 +2,7 @@
 # escape a comma after a backslash, so an unchecked image digest would add a value.
 schemaVersion: 1
 service: svc-a
+source-sha: "main\nx: y"
 tenant:
   name: svc-a
 values:
