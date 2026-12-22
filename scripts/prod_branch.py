@@ -15,18 +15,18 @@ Standard library only: the job that holds the App token installs nothing.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from _release_history import Releases
 from _release_http import GitHub, HttpError, default_opener
+from _run_plan import PlanError, unseal
 from release_pr import RefusedError, descends, main_commit
 from release_record import RELEASE_PATH, SERVICE_RE, RecordError, ReleaseRecord
 
@@ -34,7 +34,6 @@ PROD_BRANCH = "deploy/prod"
 HOLD_LABEL = "hold-prod"
 TAG_RE = re.compile(r"refs/tags/prod/([0-9]{8})\.([1-9][0-9]*)")
 PAGE = 100
-MAX_AGE = 20 * 60
 
 
 def open_holds(github: GitHub, repo: str) -> list[int]:
@@ -47,40 +46,17 @@ def open_holds(github: GitHub, repo: str) -> list[int]:
     return [item["number"] for item in issues]
 
 
-def run_name(env: Mapping[str, str]) -> str:
-    """Return the run and the attempt of this workflow, for example ``123.1``."""
-    name = f"{env.get('GITHUB_RUN_ID', '')}.{env.get('GITHUB_RUN_ATTEMPT', '')}"
-    if not re.fullmatch(r"[0-9]+\.[0-9]+", name):
-        raise RefusedError("GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT are not set")
-    return name
-
-
 @dataclass(frozen=True)
 class Promotion:
-    """A verified release, valid only for one run and one state of ``deploy/prod``."""
+    """A verified release, and the commit of ``deploy/prod`` it was verified for."""
 
     record: ReleaseRecord
     prod: str | None
-    run: str
-    made: int
-
-    def dump(self) -> str:
-        """Return the plan file."""
-        return json.dumps(asdict(self))
-
-    def check(self, run: str, now: float) -> None:
-        """Refuse a plan of another run or attempt, or an old one."""
-        if self.run != run:
-            raise RefusedError(f"the plan is of run {self.run}, this is run {run}")
-        if not 0 <= now - self.made <= MAX_AGE:
-            raise RefusedError("the plan is too old; the next run plans again")
 
 
-def load_promotion(text: str) -> Promotion:
-    """Read a plan that an earlier job of the same run wrote."""
-    plan = json.loads(text)
-    record = ReleaseRecord(**plan["record"])
-    return Promotion(record, plan["prod"], plan["run"], plan["made"])
+def load_promotion(plan: Mapping[str, Any]) -> Promotion:
+    """Read a plan that an earlier job of the same run made."""
+    return Promotion(ReleaseRecord(**plan["record"]), plan["prod"])
 
 
 @dataclass(frozen=True)
@@ -144,14 +120,28 @@ class ProdBranch:
         return str(self._call("POST", "commits", commit)["sha"])
 
     def _move(self, parent: str | None, commit: str, day: str) -> str:
-        """Make ``commit`` the head, if ``parent`` still is; return its tag."""
-        if parent is None:
-            ref = f"refs/heads/{PROD_BRANCH}"
-            self._call("POST", "refs", {"ref": ref, "sha": commit})
-        else:
-            update = {"sha": commit, "force": False}
-            self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
-        return self.tag(commit, day)
+        """Make ``commit`` the head, if ``parent`` still is; return its tag.
+
+        The answer of GitHub may be lost although the branch has moved. So after an
+        error the branch itself says what happened.
+        """
+        print(f"{PROD_BRANCH}: {parent} is replaced by {commit}", flush=True)
+        try:
+            if parent is None:
+                ref = f"refs/heads/{PROD_BRANCH}"
+                self._call("POST", "refs", {"ref": ref, "sha": commit})
+            else:
+                update = {"sha": commit, "force": False}
+                self._call("PATCH", f"refs/heads/{PROD_BRANCH}", update)
+        except HttpError:
+            if self.head() != commit:
+                raise
+        try:
+            return self.tag(commit, day)
+        except HttpError as error:
+            # The deployment counts, with or without its tag.
+            print(f"::warning::{error}; the next deployment adds the tag")
+            return "a commit without a tag"
 
     def promote(self, plan: Promotion, day: str) -> str:
         """Deploy the planned release to prod; return what was done."""
@@ -237,8 +227,8 @@ def _run(
     day = time.strftime("%Y%m%d", time.gmtime(now))
     if args.command == "rollback":
         return branch.rollback(args.tag, day)
-    plan = load_promotion(args.plan.read_text(encoding="utf-8"))
-    plan.check(run_name(env), now)
+    text = args.plan.read_text(encoding="utf-8")
+    plan = load_promotion(unseal(text, env, now))
     return branch.promote(plan, day)
 
 
@@ -253,7 +243,7 @@ def main(
     github = GitHub(env.get("GH_TOKEN", ""), opener or default_opener())
     try:
         print(_run(args, github, env, time.time() if now is None else now))
-    except (RefusedError, RecordError, HttpError) as error:
+    except (RefusedError, PlanError, RecordError, HttpError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
     return 0

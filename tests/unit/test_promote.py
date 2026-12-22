@@ -213,7 +213,9 @@ class World:
         if not plan.exists():
             assert "nothing to promote: " in self.text
             return None
-        return json.loads(plan.read_text(encoding="utf-8"))["record"]["source_sha"]
+        return json.loads(plan.read_text(encoding="utf-8"))["plan"]["record"][
+            "source_sha"
+        ]
 
     def release(self, *commits: str) -> None:
         """Let ``main`` name one release after another."""
@@ -240,8 +242,8 @@ def test_the_release_of_main_is_chosen_after_the_whole_soak(
     assert origins == [] and world.verifier.calls == []
     assert world.serve(C3) == C3
     plan = json.loads((world.root / "plan.json").read_text(encoding="utf-8"))
-    assert plan.pop("made") == world.now
-    assert plan == {"record": asdict(record(C3)), "prod": None, "run": "77.1"}
+    want = {"record": asdict(record(C3)), "prod": None}
+    assert plan == {"run": "77.1", "made": world.now, "plan": want}
     assert origins == [C3]
     assert world.verifier.calls == [
         (

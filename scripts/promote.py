@@ -24,7 +24,7 @@ import os
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +34,7 @@ from _release_history import Releases
 from _release_http import GitHub, HttpError, Opener, default_opener
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
+from _run_plan import PlanError, seal
 from _site_probe import SITES, StateError, observe
 from _soak import SoakError, Stretch, advance, dump, load, soaked
 from prod_branch import (
@@ -42,7 +43,6 @@ from prod_branch import (
     ProdBranch,
     Promotion,
     open_holds,
-    run_name,
 )
 from release_pr import RefusedError, descends, main_commit, prove
 from release_record import ORG, RecordError, ReleaseRecord
@@ -52,7 +52,14 @@ WORKFLOW = ".github/workflows/promote.yml"
 SOAK = 2 * 60 * 60
 CHART_DIR = "deploy/chart"
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, ChangeError, HttpError)
+EXPECTED_ERRORS = (
+    RefusedError,
+    PlanError,
+    RecordError,
+    SignatureError,
+    ChangeError,
+    HttpError,
+)
 
 
 # --------------------------------------------------------------- stored state
@@ -246,8 +253,8 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     # ``release.yaml`` may be forged, so the checks of the release are repeated.
     prove(github, selector.verifier, release)
     print(f"{release.source_sha} passes every gate")
-    plan = Promotion(release, prod, run_name(world.env), now)
-    args.plan.write_text(plan.dump(), encoding="utf-8")
+    plan = asdict(Promotion(release, prod))
+    args.plan.write_text(seal(plan, world.env, now), encoding="utf-8")
     _output(args.github_output, "promote", "true")
 
 

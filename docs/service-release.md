@@ -220,9 +220,8 @@ design note, "Before the key exists".
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
-   the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and
-   set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
+   other value stops every job that has not started yet. For merges without a person, set `RELEASE_AUTO_MERGE` to `true`
+   too; that needs the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
    tenant catalog only after that, because Argo CD stops the whole set when the branch is missing.
 
 ### Rulesets for the App
