@@ -327,17 +327,16 @@ def _ensure_namespaces(session: Session, names: Sequence[str]) -> None:
             session.kube.run("create", "namespace", name)
 
 
-def _api_server(session: Session) -> dict[str, Any]:
-    """The API server address behind the Service, which differs per cluster."""
+def _api_server(session: Session) -> list[str]:
+    """The API server addresses behind the Service, which differ per cluster."""
     data = session.kube.json("--namespace", "default", "get", "endpoints", "kubernetes")
     subset = _list(data.get("subsets"))[0]
-    cidrs = [f"{item['ip']}/32" for item in subset["addresses"]]
-    return {"cidrs": cidrs, "port": subset["ports"][0]["port"]}
+    return [f"{item['ip']}/32" for item in subset["addresses"]]
 
 
 def _install(session: Session) -> Docs:
     """Install the test render: the CRDs first, then the rest."""
-    values = {"enabled": True, "networkPolicy": {"apiServer": _api_server(session)}}
+    values = {"enabled": True, "apiServer": {"cidrs": _api_server(session)}}
     docs = render(session.helm, session.repo, "test", values, session.kube.runner)
     crds = [doc for doc in docs if doc.get("kind") == CRD_KIND]
     _apply(session, crds)

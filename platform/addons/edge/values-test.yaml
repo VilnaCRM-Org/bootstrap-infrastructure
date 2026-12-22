@@ -1,4 +1,6 @@
 enabled: false
+apiServer:
+  cidrs: [10.89.1.1/32]
 gateway:
   hostnames:
     apex: vilnacrmtest.com

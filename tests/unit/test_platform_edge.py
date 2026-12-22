@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
 import json
 import subprocess  # nosec B404
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -15,9 +15,7 @@ import pytest
 import yaml
 from test_platform_tree_support import ROOT, pt
 
-sys.path.insert(0, str(ROOT / "pulumi/clusters"))
 pe = importlib.import_module("platform_edge")
-cluster_network = importlib.import_module("cluster_network")
 
 LABELS = {
     "app.kubernetes.io/name": "traefik",
@@ -235,11 +233,22 @@ def test_one_replica_without_a_budget_is_fine_in_test() -> None:
     assert rules_of(docs, "test") == set()
 
 
-def test_the_api_server_egress_matches_the_cluster_network() -> None:
-    values = pt._load_yaml_file(ROOT / pe.CHART / "values.yaml")
-    api = values["networkPolicy"]["apiServer"]
-    assert api["cidrs"] == [str(cluster_network.WIREGUARD_NETWORK)]
-    assert str(api["port"]) in cluster_network.K3S_TCP_PORTS
+@pytest.mark.parametrize(("env", "stack"), [("test", "rehearsal"), ("prod", "main")])
+def test_the_api_server_egress_names_every_k3s_server(env: str, stack: str) -> None:
+    config = pt._load_yaml_file(ROOT / f"pulumi/clusters/Pulumi.{stack}.yaml")
+    nodes = config["config"]["contabo-clusters:nodes"]
+    values = pt._load_yaml_file(ROOT / pe.CHART / f"values-{env}.yaml")
+    assert values["apiServer"]["cidrs"] == [f"{n['wireguardIp']}/32" for n in nodes]
+
+
+def test_the_gateway_api_bundle_is_the_pinned_release_asset() -> None:
+    bundle = pt._load_yaml_file(ROOT / pe.CHART / "values.yaml")["gatewayApi"]
+    data = (ROOT / pe.CHART / bundle["file"]).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == bundle["sha256"]
+    version = (
+        f"gateway.networking.k8s.io/bundle-version: {bundle['source'].split('/')[-2]}"
+    )
+    assert version in data.decode("utf-8")
 
 
 # ----------------------------------------------------------- a scripted cluster
@@ -359,7 +368,7 @@ def test_e2e_installs_the_enabled_test_render_with_crds_first(cluster: Cluster) 
     assert cluster.run() == 0
     assert cluster.values == {
         "enabled": True,
-        "networkPolicy": {"apiServer": {"cidrs": ["10.0.0.9/32"], "port": 6443}},
+        "apiServer": {"cidrs": ["10.0.0.9/32"]},
     }
     first, second, probes = cluster.applied
     assert {doc["kind"] for doc in first} == {pe.CRD_KIND}

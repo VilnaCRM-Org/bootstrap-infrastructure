@@ -4,9 +4,9 @@
 The Gateway API standard bundle, byte for byte as released, plus the
 annotations of syncAnnotations.gatewayApi.
 */}}
-{{- $bundle := .Files.Get "vendor/gateway-api-standard-install.yaml" }}
+{{- $bundle := .Files.Get .Values.gatewayApi.file }}
 {{- if ne (sha256sum $bundle) .Values.gatewayApi.sha256 }}
-{{- fail "vendor/gateway-api-standard-install.yaml does not match gatewayApi.sha256" }}
+{{- fail (printf "%s does not match gatewayApi.sha256" .Values.gatewayApi.file) }}
 {{- end }}
 {{- range $text := splitList "\n---\n" $bundle }}
 {{- $doc := fromYaml $text }}

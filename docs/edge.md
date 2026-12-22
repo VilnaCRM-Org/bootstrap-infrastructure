@@ -72,7 +72,8 @@ Security level `baseline` or `restricted`, which both forbid hostPort.
   the route namespaces. It does not start without that right, also when no
   route uses TLS.
 - **Network.** Egress is limited to kube-dns, the API server (TCP 6443 on the
-  WireGuard network `10.89.0.0/16`) and TCP 8080 in the route namespaces.
+  WireGuard address of each k3s server, `apiServer.cidrs`) and TCP 8080 in the
+  route namespaces. A new server needs an entry there.
 - **Dashboard and API** are off, and no route can name an internal Traefik service.
 
 ## hostPort policy
@@ -116,8 +117,10 @@ Before the start:
 
 - the NetworkPolicy rule that lets `cloudflared` reach Traefik is on `main`;
 - the owner has accepted ADR-52;
-- the namespaces `edge` and `holding-page` exist (S4.3); `website-test` and
-  `website` come from the tenancy chart. A missing one makes the sync fail.
+- the namespaces `edge` and `holding-page` exist. The add-on `namespaces` (S4.3)
+  creates them once both are listed there and enabled for the environment;
+  `website-test` and `website` come from the tenancy chart. A missing one makes
+  the sync fail.
 
 | Step | Action | Check |
 | --- | --- | --- |
@@ -140,8 +143,12 @@ purpose, and the Application shows OutOfSync because of them.
 
 ## Gateway API CRDs
 
-The add-on owns the CRDs of the cluster. `vendor/gateway-api-standard-install.yaml`
-is the unchanged v1.7.0 release asset, checked by sha256 at every render. Argo
+The add-on owns the CRDs of the cluster.
+`vendor/gateway-api-v1.7.0-standard-install.yaml.txt` is the unchanged v1.7.0
+release asset. Its URL and sha256 are in `gatewayApi` of `values.yaml`; a unit
+test and every enabled render compare the file with that sha256. The name ends in
+`.txt` because yamllint rejects the upstream indentation, and a reformatted file
+would no longer match the published checksum. The secret scanners still read it. Argo
 CD applies it in wave -3, before Traefik, and never prunes or deletes it,
 because deleting a CRD deletes every Gateway and HTTPRoute. No other add-on may
 ship Gateway API CRDs. When the add-on is on, Argo CD also installs the
@@ -151,10 +158,21 @@ To upgrade:
 
 1. Read which Gateway API version the pinned Traefik release supports, and the
    upgrade notes of every Gateway API version in between.
-2. Download `standard-install.yaml` from the Gateway API release and compare its
-   sha256 with the digest that GitHub shows for the asset.
-3. Replace the file, set `gatewayApi.sha256`, update the version in the chart
-   tests and compute the chart digest again.
+2. Fetch the asset and compare both checksums, which must be equal. A reviewer
+   runs the same command and finds no difference with `git diff`:
+
+   ```bash
+   V=v1.7.0
+   F=platform/addons/edge/vendor/gateway-api-$V-standard-install.yaml.txt
+   curl -fsSL --proto '=https' -o "$F" \
+     "https://github.com/kubernetes-sigs/gateway-api/releases/download/$V/standard-install.yaml"
+   sha256sum "$F"
+   gh api "repos/kubernetes-sigs/gateway-api/releases/tags/$V" \
+     --jq '.assets[] | select(.name == "standard-install.yaml") | .digest'
+   ```
+
+3. Remove the old file, update `gatewayApi` in `values.yaml` and the version in
+   the chart tests, and compute the chart digest again.
 4. Let the k3d end-to-end test pass. `main` reaches both clusters at the same
    time, so that test is the only rehearsal once prod is on.
 

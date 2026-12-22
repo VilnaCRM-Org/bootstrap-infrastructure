@@ -15,12 +15,9 @@ gateway:
   # Pod ports that Traefik may reach in those namespaces.
   backendPorts: [8080]
 
-networkPolicy:
-  # The API server as a pod sees it after Service translation: k3s advertises the
-  # WireGuard address of each node (scripts/contabo_cloud_init.py).
-  apiServer:
-    cidrs: [10.89.0.0/16]
-    port: 6443
+apiServer:
+  # WireGuard address of every k3s server, set per environment.
+  cidrs: []
 
 hostPortPolicy:
   # Cluster-wide: hostPort only for 80 and 443, only in this namespace. List the
@@ -40,7 +37,11 @@ syncAnnotations:
     argocd.argoproj.io/sync-wave: "1"
 
 gatewayApi:
-  # sha256 of vendor/gateway-api-standard-install.yaml, the unchanged v1.7.0 asset.
+  # The unchanged release asset, and the sha256 that GitHub shows for it. The file
+  # name ends in .txt because the YAML linters reject the upstream indentation.
+  # docs/edge.md has the command that fetches and compares it.
+  source: https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+  file: vendor/gateway-api-v1.7.0-standard-install.yaml.txt
   sha256: 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1
 
 traefik:

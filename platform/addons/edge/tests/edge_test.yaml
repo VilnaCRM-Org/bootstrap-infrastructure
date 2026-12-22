@@ -63,7 +63,7 @@ tests:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
                   podSelector: {matchLabels: {k8s-app: kube-dns}}
               ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
-            - to: [{ipBlock: {cidr: 10.89.0.0/16}}]
+            - to: [{ipBlock: {cidr: 10.89.0.1/32}}, {ipBlock: {cidr: 10.89.0.2/32}}, {ipBlock: {cidr: 10.89.0.3/32}}]
               ports: [{protocol: TCP, port: 6443}]
             - to:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
