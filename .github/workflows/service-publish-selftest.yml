@@ -55,6 +55,11 @@ jobs:
       target: local
       # The fixture chart is named like this repository; a renamed fork publishes no chart.
       chart: ${{ github.event.repository.name == 'bootstrap-infrastructure' && 'tests/fixtures/service-publish/chart' || '' }}
+      # The fixture fails to build without both values.
+      build-args: |
+        COMMIT_SHA=${{ github.sha }}
+      build-contexts: |
+        predecessor=docker-image://docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 
   arm64-fails:
     needs: changes

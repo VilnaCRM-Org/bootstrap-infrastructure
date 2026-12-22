@@ -1297,6 +1297,15 @@ def test_vendor_unrewritten_image_fails_and_changes_nothing(
     assert pt.tree_digest(tree / ADDON) == before
 
 
+def test_vendor_rewrites_a_split_registry_and_repository(tmp_path: Path) -> None:
+    values = tmp_path / "values.yaml"
+    head = "image:\n  registry: docker.io\n  repository: traefik\n  tag: "
+    values.write_text(f"{head}v1.0.0@sha256:old\nother:\n  tag: keep\n")
+    image = {"name": "docker.io/traefik", "tag": "v1.0.1", "digest": "sha256:new"}
+    text = pt._rewrite_image_tags(values, [image])
+    assert text == f"{head}v1.0.1@sha256:new\nother:\n  tag: keep\n"
+
+
 def test_vendor_creates_charts_dir(tree: Path) -> None:
     bump_pin(tree)
     (tree / ADDON / "charts/argo-cd-10.20.2.tgz").unlink()

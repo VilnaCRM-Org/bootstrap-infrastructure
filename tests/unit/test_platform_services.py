@@ -342,6 +342,28 @@ def test_tn016_only_a_closed_policy_bound_with_deny_counts(
     assert len(found) == 1 and "['vilna-tenancy-rbac'] with Deny in test" in found[0]
 
 
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_tn016_the_real_addon_passes_only_with_deny() -> None:
+    def render(mode: str) -> Any:
+        def run(name: str, chart: Path, values: Path) -> str:
+            assert name == "admission-policies"
+            argv = [str(HELM), "template", name, str(chart), "-f", str(values)]
+            done = subprocess.run(  # nosec B603
+                [*argv, "--set", f"mode={mode}"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return done.stdout
+
+        return run
+
+    for env in tps.DEPLOY_ENVS:
+        assert tps.enforced_policies(ROOT, env, render("Audit")) == set()
+        found = tps.enforced_policies(ROOT, env, render("Deny"))
+        assert found == set(tps.REQUIRED_POLICIES)
+
+
 def test_tn016_a_failed_render_is_a_finding(site: Path) -> None:
     deploy(site, ON)
     add_policy_addon(site)

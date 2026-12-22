@@ -81,6 +81,12 @@ CLUSTER_KIND_CRD = ("apiextensions.k8s.io", "CustomResourceDefinition")
 CLUSTER_KIND_ROLE = ("rbac.authorization.k8s.io", "ClusterRole")
 CLUSTER_KIND_BINDING = ("rbac.authorization.k8s.io", "ClusterRoleBinding")
 CLUSTER_KIND_PRIORITY = ("scheduling.k8s.io", "PriorityClass")
+CLUSTER_KIND_GATEWAY_CLASS = ("gateway.networking.k8s.io", "GatewayClass")
+CLUSTER_KIND_POLICY = ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy")
+CLUSTER_KIND_POLICY_BINDING = (
+    "admissionregistration.k8s.io",
+    "ValidatingAdmissionPolicyBinding",
+)
 # The reviewed policy of cluster-scoped kinds per add-on dir. An add-on story
 # appends its own entry in a reviewed pull request (CODEOWNERS gates platform/).
 # A kind outside the entry fails PT008; Namespace and wildcards never pass.
@@ -93,8 +99,26 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             CLUSTER_KIND_PRIORITY,
         }
     ),
+    "edge": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            CLUSTER_KIND_GATEWAY_CLASS,
+            CLUSTER_KIND_POLICY,
+            CLUSTER_KIND_POLICY_BINDING,
+        }
+    ),
     "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "admission-policies": frozenset(
+        {
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy"),
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicyBinding"),
+        }
+    ),
 }
+# Local add-ons that run no pod, so their pin has no image (PT009).
+ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
@@ -102,7 +126,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts",)
+RBAC_PINNED = ("argo-rollouts", "edge")
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
 # The add-on that creates the namespaces of other add-ons. Its project may hold
@@ -589,8 +613,9 @@ def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
 
 
 def _has_no_image(name: str, base: Mapping[Any, Any], pin: Mapping[Any, Any]) -> bool:
-    """Whether this is the add-on ``namespaces``, the only one without an image."""
-    return name == NAMESPACES_ADDON and not pin.get("images") and "image" not in base
+    """Whether this is a reviewed add-on without an image, in its pin and values."""
+    reviewed = name in ADDONS_WITHOUT_IMAGE
+    return reviewed and not pin.get("images") and "image" not in base
 
 
 def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
@@ -1539,15 +1564,22 @@ def _dump_chart(chart: Mapping[Any, Any]) -> str:
 
 
 def _rewrite_image_tags(values: Path, images: Sequence[Any]) -> str:
-    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image."""
+    """Return values.yaml with ``tag: <tag>@<digest>`` set for each pinned image.
+
+    The tag follows either ``repository: <name>`` or, for charts that split the
+    name, ``registry: <host>`` and ``repository: <rest>``.
+    """
     text = values.read_text(encoding="utf-8")
     for image in images:
         if not isinstance(image, dict):
             continue
         name = str(image.get("name"))
         ref = f"{image.get('tag')}@{image.get('digest')}"
+        host, _, rest = name.partition("/")
+        split = rf"registry:[ \t]*{re.escape(host)}[ \t]*\n[ \t]*repository:[ \t]*"
         pattern = re.compile(
-            rf"(^[ \t]*repository:[ \t]*{re.escape(name)}[ \t]*\n[ \t]*tag:[ \t]*)\S+",
+            rf"(^[ \t]*(?:repository:[ \t]*{re.escape(name)}|{split}{re.escape(rest)})"
+            r"[ \t]*\n[ \t]*tag:[ \t]*)\S+",
             re.MULTILINE,
         )
         text, count = pattern.subn(lambda match, ref=ref: match.group(1) + ref, text)
@@ -2021,8 +2053,8 @@ def _gateway(cfg: E2EConfig, deps: Deps) -> str:
     raise ToolError(f"docker network {network} has no IPv4 gateway")
 
 
-def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
-    sha = _call(deps.runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
+def _commit_sha(runner: Runner, git: Sequence[str], what: str) -> str:
+    sha = _call(runner, [*git, "rev-parse", "HEAD"], timeout=60).stdout.strip()
     if not re.fullmatch(r"[\da-f]{40}", sha):
         raise ToolError(f"{what} HEAD is not a commit SHA: {sha!r}")
     return sha
@@ -2031,7 +2063,7 @@ def _commit_sha(deps: Deps, git: Sequence[str], what: str) -> str:
 def _source_state(cfg: E2EConfig, deps: Deps) -> tuple[str, str]:
     """Record the tested checkout: its HEAD and ``clean`` or ``dirty``."""
     git = ["git", "-C", str(cfg.repo)]
-    sha = _commit_sha(deps, git, "source")
+    sha = _commit_sha(deps.runner, git, "source")
     status = _call(deps.runner, [*git, "status", "--porcelain"], timeout=60)
     return sha, "dirty" if status.stdout.strip() else "clean"
 
@@ -2073,17 +2105,25 @@ def _append_source(cfg: E2EConfig, deps: Deps, url: str) -> None:
     print(_call(deps.runner, argv, timeout=cfg.timeout).stdout, end="", flush=True)
 
 
-def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
-    srv = cfg.srv
+def _git_argv(srv: Path) -> list[str]:
     git = ["git", "-C", str(srv), "-c", "user.name=platform-tree"]
     git += ["-c", "user.email=platform-tree@invalid", "-c", "commit.gpgsign=false"]
-    git += ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
-    init = ["git", "init", "--quiet", "--initial-branch=main", str(srv)]
+    return git + ["-c", f"core.excludesFile={os.devnull}", "-c", "core.autocrlf=false"]
+
+
+def commit_served(srv: Path, runner: Runner, message: str) -> str:
+    """Commit every change of the repository that the daemon serves; return HEAD."""
+    git = _git_argv(srv)
+    _call(runner, [*git, "add", "--all"], timeout=60)
+    commit = [*git, "commit", "--quiet", "--no-verify", "-m", message]
+    _call(runner, commit, timeout=60)
+    return _commit_sha(runner, git, "snapshot")
+
+
+def _commit_snapshot(cfg: E2EConfig, deps: Deps) -> str:
+    init = ["git", "init", "--quiet", "--initial-branch=main", str(cfg.srv)]
     _call(deps.runner, init, timeout=60)
-    _call(deps.runner, [*git, "add", "--all"], timeout=60)
-    commit = [*git, "commit", "--quiet", "--no-verify", "-m", "platform snapshot"]
-    _call(deps.runner, commit, timeout=60)
-    return _commit_sha(deps, git, "snapshot")
+    return commit_served(cfg.srv, deps.runner, "platform snapshot")
 
 
 def _snapshot(cfg: E2EConfig, deps: Deps, url: str, helm: str) -> str:
@@ -2461,6 +2501,14 @@ def _tenancy_e2e(
     _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
 
 
+def _admission_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the admission policies of the service namespaces (S6.5)."""
+    script = cfg.repo / "scripts" / "platform_admission.py"
+    argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--timeout", str(cfg.timeout)]
+    _phase(deps, "admission e2e", argv, cfg.timeout * 4)
+
+
 def _digest_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Prove that Argo CD deploys a chart by its digest (S8.2)."""
     script = cfg.repo / "scripts" / "platform_digest_e2e.py"
@@ -2491,6 +2539,20 @@ def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _phase(deps, "chart smoke", argv, cfg.timeout * 4)
 
 
+def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Turn on the edge and the holding page through Argo CD and probe them.
+
+    It runs last: it leaves the Gateway API CRDs behind, which the smoke refuses,
+    and it stops Argo CD at its end.
+    """
+    script = cfg.repo / "scripts" / "platform_edge.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--root", str(cfg.srv), "--timeout", str(cfg.timeout)]
+    _phase(deps, "edge e2e", argv, cfg.timeout * 8)
+
+
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     state.tools = _install_tools(cfg, deps)
     _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
@@ -2512,9 +2574,11 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _admission_e2e(cfg, deps, state)
     _digest_e2e(cfg, deps, state)
     _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
+    _edge_e2e(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,

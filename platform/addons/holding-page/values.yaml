@@ -27,6 +27,9 @@ gateway:
   name: edge
   namespace: edge
   sectionName: ""
+# ClusterRole that the edge add-on creates for its environment (docs/edge.md, "Access
+# of Traefik"). Set per environment.
+edgeRole: ""
 # Pods allowed to reach the page: the edge proxy pods in `gateway.namespace`.
 # `edgePodLabels` MUST match the labels of the Traefik pods of S3.1.
 edgePodLabels:

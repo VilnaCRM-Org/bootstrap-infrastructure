@@ -8,6 +8,7 @@ import hashlib
 import importlib
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -1659,3 +1660,137 @@ def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> Non
     found = pv.signing_key_findings(signing_root(tmp_path, text, text))
     assert [item.rule for item in found] == ["PV015"]
     assert "exactly one PEM" in found[0].message
+
+
+# --- PV016: the one-time age waiver -------------------------------------------
+
+WAIVER_DAY = dt.date(2026, 12, 22)
+WAIVER_END = dt.date(2026, 12, 31)
+
+
+def waiver_findings(
+    change: Callable[[Any], Any] = lambda _doc: None,
+    today: dt.date = WAIVER_DAY,
+    **context: Any,
+) -> list[str]:
+    """Rules and paths for the committed pins after ``change``."""
+    doc = real_pins_document()
+    change(doc)
+    ctx = pv.Context("pins", today, context.get("root", ROOT), False)
+    found = pv.check_document(ctx, doc, None)
+    return [f"{item.rule} {item.path}" for item in found if item.rule != "PV008"]
+
+
+VOID = ["PV016 age_waiver", "PV007 addons.edge.adopted"]
+
+
+def test_the_committed_waiver_covers_exactly_the_edge_pin() -> None:
+    assert waiver_findings() == []
+    without = waiver_findings(lambda doc: doc.pop("age_waiver"))
+    assert without == ["PV007 addons.edge.adopted"]
+
+
+def edge(doc: Any) -> Any:
+    return doc["addons"]["edge"]
+
+
+WAIVER_CHANGES: dict[str, Callable[[Any], Any]] = {
+    "chart version": lambda d: d["age_waiver"]["chart"].update(version="43.3.0"),
+    "chart archive": lambda d: d["age_waiver"]["chart"].update(archive_sha256="a"),
+    "image tag": lambda d: d["age_waiver"]["image"].update(tag="v3.8.2"),
+    "image digest": lambda d: d["age_waiver"]["image"].update(
+        digest="sha256:" + "a" * 64
+    ),
+    "release date": lambda d: d["age_waiver"].update(released=dt.date(2026, 12, 16)),
+    "end date": lambda d: d["age_waiver"].update(expires=dt.date(2027, 1, 31)),
+    "approval in the future": lambda d: d["age_waiver"].update(
+        approved=dt.date(2026, 12, 23)
+    ),
+    "approval before the release": lambda d: d["age_waiver"].update(
+        approved=dt.date(2026, 12, 16)
+    ),
+    "pinned digest": lambda d: edge(d)["images"][0].update(digest="sha256:" + "b" * 64),
+    "second image": lambda d: edge(d)["images"].append(
+        {"name": "x/y", "tag": "1.0.0", "digest": "sha256:" + "c" * 64}
+    ),
+    "other add-on": lambda d: d["age_waiver"].update(addon="cloudflared"),
+    "unknown add-on": lambda d: d["age_waiver"].update(addon="nothing"),
+}
+
+
+@pytest.mark.parametrize("name", WAIVER_CHANGES)
+def test_a_waiver_that_does_not_match_is_void_and_reported(name: str) -> None:
+    assert waiver_findings(WAIVER_CHANGES[name]) == VOID
+
+
+def test_a_new_pinned_version_leaves_the_waiver_stale() -> None:
+    def bump(doc: Any) -> None:
+        edge(doc).update(released=dt.date(2026, 12, 20))
+        edge(doc)["chart"]["version"] = "43.4.0"
+
+    assert waiver_findings(bump) == VOID
+
+
+def test_a_changed_chart_archive_voids_the_waiver(tmp_path: Path) -> None:
+    chart = tmp_path / "platform/addons/edge/charts"
+    chart.mkdir(parents=True)
+    (chart / "traefik-43.3.1.tgz").write_bytes(b"other")
+    assert set(VOID) <= set(waiver_findings(root=tmp_path))
+
+
+def test_a_second_young_add_on_still_fails() -> None:
+    def young(doc: Any) -> None:
+        doc["addons"]["cloudflared"]["released"] = dt.date(2026, 12, 20)
+
+    assert waiver_findings(young) == ["PV007 addons.cloudflared.adopted"]
+
+
+def test_a_later_adoption_makes_the_waiver_stale_but_meets_the_rule() -> None:
+    def adopt(doc: Any) -> None:
+        edge(doc)["adopted"] = WAIVER_END
+
+    assert waiver_findings(adopt, WAIVER_END) == ["PV016 age_waiver"]
+
+    def remove(doc: Any) -> None:
+        adopt(doc)
+        doc.pop("age_waiver")
+
+    assert waiver_findings(remove, WAIVER_END) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "path"),
+    [
+        (lambda w: w.pop("approved_by"), "age_waiver.approved_by"),
+        (lambda w: w.update(extra=1), "age_waiver"),
+        (lambda w: w["image"].pop("digest"), "age_waiver.image.digest"),
+        (lambda w: w.update(chart="43.3.1"), "age_waiver.chart"),
+        (
+            lambda w: w.update(expires=dt.datetime(2026, 12, 31, 1)),
+            "age_waiver.expires",
+        ),
+    ],
+)
+def test_a_malformed_waiver_waives_nothing(change: Any, path: str) -> None:
+    found = waiver_findings(lambda doc: change(doc["age_waiver"]))
+    assert found == [f"PV001 {path}", "PV007 addons.edge.adopted"]
+
+
+def test_the_waiver_must_be_one_mapping_in_the_real_pin_file() -> None:
+    found = waiver_findings(lambda d: d.update(age_waiver=[d["age_waiver"]]))
+    assert found == ["PV001 age_waiver", "PV007 addons.edge.adopted"]
+    doc = {**fixture_doc(), "age_waiver": {}}
+    ctx = pv.Context("pins", TODAY, ROOT, True)
+    assert "PV001" in {item.rule for item in pv.check_document(ctx, doc, None)}
+
+
+def test_the_end_date_warns_and_never_fails_by_itself(capsys: Any) -> None:
+    for today in (WAIVER_END, dt.date(2027, 3, 1)):
+        assert waiver_findings(today=today) == []
+    argv = ["check", "--pins", str(ROOT / pv.PINS_PATH), "--repo-root", str(ROOT)]
+    assert pv.main(argv, clock=lambda: WAIVER_DAY) == 0
+    assert "::warning" not in capsys.readouterr().out
+    assert pv.main(argv, clock=lambda: WAIVER_END) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("::warning file=platform/versions.yaml::PV016 the age waiver")
+    assert "delete the age_waiver block" in out and "addons.edge.adopted" in out
