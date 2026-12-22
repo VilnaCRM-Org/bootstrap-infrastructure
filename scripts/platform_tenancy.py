@@ -220,6 +220,14 @@ BLACKLIST = [
     {"group": "", "kind": "ResourceQuota"},
     {"group": "", "kind": "LimitRange"},
 ]
+# Traefik can read every Secret of a namespace that the edge serves, so none may be
+# stored there (ADR-52, owner decision of 2026-12-22). A SealedSecret and a
+# Certificate become a Secret.
+SECRET_KINDS = [
+    {"group": "", "kind": "Secret"},
+    {"group": "bitnami.com", "kind": "SealedSecret"},
+    {"group": "cert-manager.io", "kind": "Certificate"},
+]
 KAFKA_WHITELIST = [
     {"group": "batch", "kind": "Job"},
     {"group": "", "kind": "ConfigMap"},
@@ -1408,12 +1416,12 @@ def _destination(namespace: str) -> dict[str, str]:
     return {"server": IN_CLUSTER, "namespace": namespace}
 
 
-def _service_project(name: str, namespace: str) -> dict[str, Any]:
+def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
     spec = {
         "sourceRepos": [TENANT_SOURCE.format(name=name)],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
-        "namespaceResourceBlacklist": BLACKLIST,
+        "namespaceResourceBlacklist": BLACKLIST + (SECRET_KINDS if edge else []),
     }
     text = f"Workloads of service {name} in namespace {namespace}"
     return _project(namespace, text, spec)
@@ -1430,16 +1438,24 @@ def _kafka_project(name: str, project: str, namespace: str) -> dict[str, Any]:
     return _project(project, text, spec)
 
 
-def tenant_projects(name: str, kafka: bool) -> dict[str, dict[str, Any]]:
+def tenant_projects(
+    name: str, kafka: bool, edge: bool = False
+) -> dict[str, dict[str, Any]]:
     """Return the R9 AppProjects of one tenant keyed by project name."""
     found = {
-        _env_ns(name, env): _service_project(name, _env_ns(name, env)) for env in ENVS
+        _env_ns(name, env): _service_project(name, _env_ns(name, env), edge)
+        for env in ENVS
     }
     for env in ENVS if kafka else ():
         project = f"{_env_ns(name, env)}-kafka"
         namespace = "kafka" if env == "prod" else "kafka-test"
         found[project] = _kafka_project(name, project, namespace)
     return found
+
+
+def _catalog_projects(tenant: Tenant) -> dict[str, dict[str, Any]]:
+    edge = tenant.data["ingress"]["from"] == "edge"
+    return tenant_projects(tenant.name, tenant.data["kafka"], edge)
 
 
 def tenancy_project(tenants: Sequence[Tenant]) -> dict[str, Any]:
@@ -1558,7 +1574,7 @@ def _check_projects(ck: Collector, tenants: Sequence[Tenant]) -> None:
     }
     wanted: dict[str, dict[str, Any]] = {}
     for tenant in tenants:
-        wanted.update(tenant_projects(tenant.name, tenant.data["kafka"]))
+        wanted.update(_catalog_projects(tenant))
     listed = _listed(ck)
     for name, doc in sorted(wanted.items()):
         _check_project(ck, name, doc, found, listed)
@@ -1771,7 +1787,7 @@ def generated_files(root: Path, tenants: Sequence[Tenant]) -> dict[str, str]:
     }
     listed = [f"{TENANCY_PROJECT}.yaml"]
     for tenant in sorted(tenants, key=lambda item: item.name):
-        for name, doc in tenant_projects(tenant.name, tenant.data["kafka"]).items():
+        for name, doc in _catalog_projects(tenant).items():
             header = _tenant_header(tenant.name, name, name.endswith("-kafka"))
             files[f"{PROJECTS_DIR}/{name}.yaml"] = header + _dump(doc)
             listed.append(f"{name}.yaml")

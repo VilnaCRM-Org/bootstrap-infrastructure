@@ -1110,11 +1110,20 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
   5. Not proven: that Cloudflare replaces a client-sent `CF-Connecting-IP`
      through the real tunnel (S3.1 external probe, S16.11), proxies on different
      nodes, and the k3s version of the clusters (v1.34).
+- Secret access: Traefik v3.8.3 loads no route until it can list and watch Secrets
+  in every namespace whose routes it serves, also without TLS. The product owner
+  accepted this on 2026-12-22 on one condition: no Secret is stored in the namespace
+  of the website or of the holding page. A compromised Traefik could read every
+  Secret, ConfigMap and Service in `edge` and those namespaces, and the traffic of
+  the public hosts, but no Secret elsewhere. CI enforces the condition for what Argo
+  CD deploys; the admission policy in the cluster comes with S6.5. Before a service
+  that needs Secrets goes behind this edge, for example the API gateway (E16), the
+  owner decides again.
 - Consequences: the platform owns the Gateway API CRDs, and every
   Traefik upgrade has to match a Gateway API version; the harness criteria are
   the regression test of an upgrade.
-- Fallback: agentgateway, which passed the same criteria. The tunnel target name and the Gateway
-  contract for routes do not depend on the product.
+- Fallback: agentgateway, which passed the same criteria. The tunnel target name
+  and the Gateway contract for routes do not depend on the product.
 
 ## Risk Register
 

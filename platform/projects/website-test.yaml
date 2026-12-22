@@ -27,3 +27,9 @@ spec:
       kind: ResourceQuota
     - group: ''
       kind: LimitRange
+    - group: ''
+      kind: Secret
+    - group: bitnami.com
+      kind: SealedSecret
+    - group: cert-manager.io
+      kind: Certificate

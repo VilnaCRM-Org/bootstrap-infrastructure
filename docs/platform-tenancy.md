@@ -244,7 +244,7 @@ the catalog; the root is their only writer.
 | Project | Writes |
 | --- | --- |
 | `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces |
-| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange |
+| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` also no Secret, SealedSecret or Certificate, because Traefik can read Secrets there (ADR-52) |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 
 Through Argo CD a service therefore cannot widen its own network or quota. A

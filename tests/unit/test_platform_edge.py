@@ -382,6 +382,13 @@ def done(stdout: str = "", code: int = 0, stderr: str = "") -> Any:
     return subprocess.CompletedProcess([], code, stdout, stderr)
 
 
+def requested(script: str) -> tuple[str, str]:
+    """The Host header and the path of the request that a probe script sends."""
+    lines = script.partition("'")[2].partition("'")[0].split("\\r\\n")
+    headers = dict(line.split(": ", 1) for line in lines[1:] if line)
+    return headers["Host"], lines[0].split(" ")[1]
+
+
 class Cluster:
     """A scripted git, helm and kubectl; time moves only in ``sleep``."""
 
@@ -389,6 +396,7 @@ class Cluster:
         self.root = root
         self.now = 0.0
         self.docs = {env: documents(env) for env in ("test", "prod")}
+        self.holding = [obj("v1", "ConfigMap", "holding-page")]
         self.calls: list[list[str]] = []
         self.commits: list[dict[str, Any]] = []
         self.applied: list[Any] = []
@@ -424,7 +432,7 @@ class Cluster:
         self.calls.append(list(argv))
         if argv[0] == "helm":
             env = Path(argv[-3]).stem.removeprefix("values-")
-            docs = self.docs[env]
+            docs = self.docs[env] if argv[2] == "edge" else self.holding
             return done("".join(f"---\n{yaml.safe_dump(d)}" for d in docs) + "---\n")
         if argv[0] == "git":
             return self.git(list(argv))
@@ -443,7 +451,7 @@ class Cluster:
         if args[:2] == ["get", "namespace"]:
             labels = {pe.PSA_ENFORCE: self.enforce}
             return done(json.dumps({"metadata": {"labels": labels}}))
-        if "applications.argoproj.io" in args:
+        if args[2:4] == ["get", f"applications.{pt.ARGOPROJ}"]:
             return done(json.dumps({"items": self.applications()}))
         if "endpoints" in args:
             return done(json.dumps(ENDPOINTS))
@@ -467,12 +475,13 @@ class Cluster:
     def answer(self, script: str) -> str:
         if "nc -z" in script:
             return self.intruder
-        if "unknown.example" in script:
+        host, path = requested(script)
+        if host not in HOSTS:
             return self.unknown
         if self.starting:
             self.starting -= 1
             return "HTTP/1.1 503 Service Unavailable\r\n\r\n"
-        return self.echo if f"GET {pe.ECHO_PATH} " in script else self.page
+        return self.echo if path == pe.ECHO_PATH else self.page
 
     def dry_run(self, pod: Any, controller: bool) -> Any:
         if self.policy_delay:
@@ -537,6 +546,8 @@ def test_e2e_routes_only_the_echo_path_away_from_the_page(cluster: Cluster) -> N
     assert cluster.run() == 0
     namespace, probes = cluster.applied
     assert namespace[0]["metadata"]["name"] == "cloudflared"
+    echo = next(doc for doc in probes if doc["metadata"]["name"] == "edge-echo")
+    assert echo["spec"]["containers"][0]["image"] == pe.tpt._probe_image(ROOT)
     route = next(doc for doc in probes if doc["kind"] == "HTTPRoute")
     assert route["spec"]["hostnames"] == [WWW]
     match = route["spec"]["rules"][0]["matches"][0]["path"]
@@ -554,7 +565,9 @@ def test_e2e_stops_argo_cd_before_it_opens_the_namespace(cluster: Cluster) -> No
 
 def test_e2e_request_carries_every_forged_header(cluster: Cluster) -> None:
     assert cluster.run() == 0
-    script = next(c[-1] for c in cluster.calls if "exec" in c and WWW in c[-1])
+    scripts = [c[-1] for c in cluster.calls if "exec" in c and "GET " in c[-1]]
+    assert {requested(item)[0] for item in scripts} == {*HOSTS, "unknown.example"}
+    script = next(item for item in scripts if requested(item) == (WWW, "/"))
     for name in pe.FORGED_HEADERS:
         assert f"\\r\\n{name}: " in script
     assert script.count(pe.FORGED_ADDRESS) == len(pe.FORGED_HEADERS)
@@ -618,8 +631,64 @@ def test_e2e_diagnostics_never_hide_the_failure(cluster: Cluster, capsys: Any) -
 def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     argv = ["check", "--helm", "helm", "--root", str(ROOT)]
     assert pe.main(argv, pe.Deps(cluster)) == 0
-    files = [Path(c[-3]).name for c in cluster.calls]
-    assert files == ["values-test.yaml", "values-prod.yaml"]
+    files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
+    assert files == [
+        ("edge", "values-test.yaml"),
+        ("holding-page", "values-test.yaml"),
+        ("edge", "values-prod.yaml"),
+        ("holding-page", "values-prod.yaml"),
+    ]
+
+
+def test_a_secret_in_the_holding_page_render_is_reported(
+    cluster: Cluster, capsys: Any
+) -> None:
+    cluster.holding.append(obj("bitnami.com/v1alpha1", "SealedSecret", "x"))
+    argv = ["check", "--helm", "helm", "--root", str(ROOT)]
+    assert pe.main(argv, pe.Deps(cluster)) == 1
+    err = capsys.readouterr().err
+    assert "ED009 holding-page render[test]: SealedSecret is not allowed" in err
+
+
+@pytest.mark.parametrize(
+    ("project", "change", "expected"),
+    [
+        ("website", lambda s: s["namespaceResourceBlacklist"].pop(), "Certificate"),
+        (
+            "website-test",
+            lambda s: s.pop("namespaceResourceBlacklist"),
+            "Secret, SealedSecret, Certificate",
+        ),
+        (
+            "addon-holding-page",
+            lambda s: s["namespaceResourceWhitelist"].append(
+                {"group": "", "kind": "Secret"}
+            ),
+            "Secret",
+        ),
+        (
+            "addon-argo-rollouts",
+            lambda s: s.pop("namespaceResourceWhitelist"),
+            "Secret, SealedSecret, Certificate",
+        ),
+        ("addon-argocd", lambda s: s.pop("namespaceResourceBlacklist"), ""),
+    ],
+)
+def test_no_project_may_store_a_secret_in_a_route_namespace(
+    tmp_path: Path, project: str, change: Any, expected: str
+) -> None:
+    shutil.copytree(ROOT / pt.PROJECTS_DIR, tmp_path / pt.PROJECTS_DIR)
+    assert pe.secret_findings(tmp_path) == []
+    path = tmp_path / pt.PROJECTS_DIR / f"{project}.yaml"
+    doc = load(path)
+    change(doc["spec"])
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    messages = [item.message for item in pe.secret_findings(tmp_path)]
+    if expected:
+        assert len(messages) == 1
+        assert messages[0].startswith(f"must not allow {expected} in")
+    else:
+        assert messages == []
 
 
 def test_check_prints_findings_and_fails(cluster: Cluster, capsys: Any) -> None:

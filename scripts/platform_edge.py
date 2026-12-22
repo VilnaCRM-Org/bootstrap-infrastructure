@@ -2,7 +2,7 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, although
-the committed values keep it off, and reports rules ED001 to ED008. ``e2e`` is a
+the committed values keep it off, and reports rules ED001 to ED009. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
 commit to the repository that Argo CD follows turns on the namespaces, a second one
 the edge and the holding page. Both must become Synced and Healthy. Then it requests
@@ -39,6 +39,13 @@ CONNECTOR_NAMESPACE = "cloudflared"
 CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
+HOLDING = "holding-page"
+ROUTE_NAMESPACES = {HOLDING, "website", "website-test"}
+SECRETS = {
+    ("", "Secret"),
+    ("bitnami.com", "SealedSecret"),
+    ("cert-manager.io", "Certificate"),
+}
 ZONES = {"test": "vilnacrmtest.com", "prod": "vilnacrm.com"}
 WEBSITES = {"test": "website-test", "prod": "website"}
 CLUSTER_KINDS = pt.ADDON_CLUSTER_KINDS[ADDON]
@@ -59,13 +66,13 @@ def _group_kind(doc: Mapping[str, Any]) -> tuple[str, str]:
     return (version.rpartition("/")[0], str(doc.get("kind")))
 
 
-def render(helm: str, root: Path, env: str, values: Any, runner: pt.Runner) -> Docs:
-    """Render the add-on as its Application does, with ``values`` on top."""
-    chart = root / CHART
+def render(helm: str, root: Path, env: str, addon: str, runner: pt.Runner) -> Docs:
+    """Render an add-on as its Application does, with ``enabled: true`` on top."""
+    chart = root / pt.ADDONS_DIR / addon
     with tempfile.TemporaryDirectory(prefix="platform-edge-") as home:
         extra = Path(home) / "values.json"
-        extra.write_text(json.dumps(values), encoding="utf-8")
-        argv = [helm, "template", ADDON, str(chart), "--namespace", ADDON]
+        extra.write_text(json.dumps({"enabled": True}), encoding="utf-8")
+        argv = [helm, "template", addon, str(chart), "--namespace", addon]
         for item in (chart / "values.yaml", chart / f"values-{env}.yaml", extra):
             argv += ["--values", str(item)]
         stdio = pt.Stdio(env=pt._helm_env(Path(home)))
@@ -333,15 +340,46 @@ def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
     ]
 
 
+def _allows(spec: Any, kind: tuple[str, str]) -> bool:
+    """Whether an AppProject lets an Application write a namespaced kind."""
+    allowed = _dig(spec, "namespaceResourceWhitelist")
+    listed = allowed is None or kind in pt._kinds(allowed)
+    return listed and kind not in pt._kinds(_dig(spec, "namespaceResourceBlacklist"))
+
+
+def secret_findings(root: Path) -> list[pt.Finding]:
+    """ED009: no project may write a Secret where Traefik can read it.
+
+    The owner accepted Traefik's Secret access only while the route namespaces hold
+    no Secret (ADR-52). SealedSecret and Certificate end up as a Secret.
+    """
+    found = []
+    for path in sorted((root / pt.PROJECTS_DIR).glob("*.yaml")):
+        spec = _dig(pt._load_yaml_file(path), "spec")
+        targets = {item.get("namespace") for item in _list(_dig(spec, "destinations"))}
+        kinds = sorted(kind for kind in SECRETS if _allows(spec, kind))
+        if targets & ROUTE_NAMESPACES and kinds:
+            names = ", ".join(kind for _group, kind in kinds)
+            where = f"{pt.PROJECTS_DIR}/{path.name}"
+            message = f"must not allow {names} in {sorted(targets & ROUTE_NAMESPACES)}"
+            found.append(pt.Finding("ED009", where, "spec", message))
+    return found
+
+
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     """Render test and prod with ``enabled: true`` and check the result."""
     pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
     project = pt._load_yaml_file(root / PROJECT)
     found = []
     for env in CHECKED_ENVIRONMENTS:
-        docs = render(helm, root, env, {"enabled": True}, runner)
+        docs = render(helm, root, env, ADDON, runner)
         found += findings(env, docs, pin, project)
-    return found
+        page = render(helm, root, env, HOLDING, runner)
+        found += [
+            pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
+            for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
+        ]
+    return found + secret_findings(root)
 
 
 # ----------------------------------------------------------------------- e2e
@@ -355,24 +393,16 @@ FORGED_HEADERS = (
     "X_Forwarded_For",
     "Forwarded",
 )
-ROUTE_NAMESPACE = "website-test"
-HOLDING = "holding-page"
 HOLDING_TEXT = "VilnaCRM is being prepared"
 NAMESPACES = pt.NAMESPACES_ADDON
 REFRESH = f"{pt.ARGOPROJ}/refresh=hard"
 PSA_ENFORCE = "pod-security.kubernetes.io/enforce"
 ECHO_PATH = "/edge-echo"
 EXEMPTION = {"namespace": "default", "daemonSet": "edge-agent", "ports": [9100]}
-ECHO = "edge-echo"
+ECHO_MANIFEST = "tests/fixtures/platform/edge/header-echo.yaml"
 EDGE_HOST = f"{TRAEFIK}.{ADDON}.svc.cluster.local"
 DENIED = "hostPort is allowed only for TCP 80 and 443"
 DAEMON_SET_CONTROLLER = "system:serviceaccount:kube-system:daemon-set-controller"
-# One request per connection: read the headers, then answer with them.
-ECHO_HANDLER = (
-    'h=""; while IFS= read -r l; do [ "${#l}" -le 1 ] && break; h="$h$l|"; done; '
-    "printf 'HTTP/1.1 200 OK\\r\\nConnection: close\\r\\n\\r\\n'; echo \"$h\""
-)
-ECHO_SCRIPT = 'exec nc -lk -p 8080 -e /bin/sh -c "$HANDLER"'
 POLL_SECONDS = 2.0
 
 
@@ -382,6 +412,7 @@ class Session:
 
     kube: pt.Kube
     root: Path
+    repo: Path
     cluster: str
     image: str
 
@@ -467,47 +498,24 @@ def _api_server(session: Session) -> list[str]:
 
 
 def _pod(
-    session: Session, namespace: str, name: str, labels: Mapping[str, str], script: str
+    session: Session, name: str, labels: Mapping[str, str], script: str
 ) -> dict[str, Any]:
-    priority = tpt.TEST_PRIORITY if namespace == ROUTE_NAMESPACE else None
-    spec = tpt._pod_spec(session.image, script, "Never", priority)
-    meta = {"name": name, "namespace": namespace, "labels": dict(labels)}
+    spec = tpt._pod_spec(session.image, script, "Never")
+    meta = {"name": name, "namespace": CONNECTOR_NAMESPACE, "labels": dict(labels)}
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
-def _route(host: str) -> list[dict[str, Any]]:
-    """The backend Service and the HTTPRoute, attached without a listener name."""
-    meta = {"name": ECHO, "namespace": ROUTE_NAMESPACE}
-    ports = [{"port": 80, "targetPort": 8080}]
-    parent = {"name": ADDON, "namespace": ADDON}
-    match = {"path": {"type": "PathPrefix", "value": ECHO_PATH}}
-    rules = [{"matches": [match], "backendRefs": [{"name": ECHO, "port": 80}]}]
-    return [
-        {
-            "apiVersion": "v1",
-            "kind": "Service",
-            "metadata": meta,
-            "spec": {"selector": {"app": ECHO}, "ports": ports},
-        },
-        {
-            "apiVersion": "gateway.networking.k8s.io/v1",
-            "kind": "HTTPRoute",
-            "metadata": meta,
-            "spec": {"parentRefs": [parent], "hostnames": [host], "rules": rules},
-        },
-    ]
-
-
-def _start(session: Session, host: str) -> None:
-    echo = _pod(session, ROUTE_NAMESPACE, ECHO, {"app": ECHO}, ECHO_SCRIPT)
-    echo["spec"]["containers"][0]["env"] = [{"name": "HANDLER", "value": ECHO_HANDLER}]
+def _start(session: Session) -> None:
+    """Start the header echo of docs/edge.md, the connector and an intruder."""
+    text = (session.repo / ECHO_MANIFEST).read_text(encoding="utf-8")
+    objects = list(yaml.safe_load_all(text))
     idle = "exec sleep 3600"
     pods = [
-        echo,
-        _pod(session, CONNECTOR_NAMESPACE, "connector", CONNECTOR, idle),
-        _pod(session, CONNECTOR_NAMESPACE, "intruder", {"app": "intruder"}, idle),
+        next(item for item in objects if item["kind"] == "Pod"),
+        _pod(session, "connector", CONNECTOR, idle),
+        _pod(session, "intruder", {"app": "intruder"}, idle),
     ]
-    _apply(session, [*pods, *_route(host)])
+    _apply(session, [*objects, *pods[1:]])
     end = session.deadline()
     for pod in pods:
         meta = pod["metadata"]
@@ -751,7 +759,7 @@ def run_e2e(session: Session) -> None:
     www = next(host for host in hosts if host.startswith("www."))
     try:
         _install(session)
-        _start(session, www)
+        _start(session)
         _check_holding_page(session, hosts)
         _check_headers(session, www)
         _check_intruder(session)
@@ -792,8 +800,9 @@ def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
         deps.sleep,
         deps.monotonic,
     )
-    image = tpt._probe_image(Path(args.repo))
-    run_e2e(Session(kube, Path(args.root), args.cluster, image))
+    repo = Path(args.repo)
+    image = tpt._probe_image(repo)
+    run_e2e(Session(kube, Path(args.root), repo, args.cluster, image))
     return 0
 
 

@@ -603,3 +603,4 @@ enable order and hostPort policy are in [edge](edge.md).
 | ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
 | ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |
 | ED008 | The listeners are not exactly `apex`, `www` and `app`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
+| ED009 | A project may write a Secret, SealedSecret or Certificate in `holding-page`, `website` or `website-test`, or the holding-page chart renders one. Traefik can read Secrets there (ADR-52). |

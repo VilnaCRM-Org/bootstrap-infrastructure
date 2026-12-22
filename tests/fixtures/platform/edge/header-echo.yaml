@@ -1,0 +1,79 @@
+# A backend that answers with the request headers it received, on
+# https://www.vilnacrmtest.com/edge-echo. For the client-address check in docs/edge.md
+# and for the k3d end-to-end test. Not part of the platform: delete it after the check.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: edge-echo
+  namespace: website-test
+  labels:
+    app: edge-echo
+spec:
+  automountServiceAccountToken: false
+  priorityClassName: vilna-test
+  restartPolicy: Never
+  # The pod stops after 30 minutes if nobody deletes it.
+  activeDeadlineSeconds: 1800
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: echo
+      image: alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+      command: [sh, -c, 'exec nc -lk -p 8080 -e /bin/sh -c "$HANDLER"']
+      env:
+        # One request per connection: read the headers, then answer with them.
+        - name: HANDLER
+          value: |
+            h=""
+            while IFS= read -r l; do
+              [ "${#l}" -le 1 ] && break
+              h="$h$l|"
+            done
+            printf 'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n'
+            echo "$h"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests:
+          cpu: 5m
+          memory: 8Mi
+        limits:
+          memory: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-echo
+  namespace: website-test
+spec:
+  selector:
+    app: edge-echo
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: edge-echo
+  namespace: website-test
+spec:
+  parentRefs:
+    - name: edge
+      namespace: edge
+  hostnames:
+    - www.vilnacrmtest.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /edge-echo
+      backendRefs:
+        - name: edge-echo
+          port: 80
