@@ -1433,7 +1433,10 @@ def test_flags_not_found_rule_precedes_the_catch_all(
     assert rules[-1] == {"service": "http_status:404"}
 
 
-def test_guard_ofrep_path_matches_the_program() -> None:
+def test_guard_ofrep_path_matches_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _run(monkeypatch, _settings(publicHosts=_public()))  # loads the fake SDK first
     scripts = str(Path(__file__).resolve().parents[2] / "scripts")
     sys.path.insert(0, scripts)
     sys.path.insert(0, str(CLUSTERS_DIR))

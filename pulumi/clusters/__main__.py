@@ -35,6 +35,11 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   object has ``enabled: true`` and ``zeroTrust.zoneId`` is set. They are then
   exported as ``edgeTls``.
 
+* One Cloudflare cache response rule that keeps static 404s out of the cache
+  (issue 694; module ``_edge_cache.py``), declared only when the committed
+  ``edgeCache`` object has ``enabled: true`` and ``zeroTrust.zoneId`` is set.
+  It is then exported as ``edgeCache``.
+
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
 this module against fake SDK modules (no provider, no network).
@@ -44,6 +49,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import _edge_cache
 import _edge_tls
 import _zero_trust
 import cluster_network
@@ -206,6 +212,14 @@ def main() -> None:
     )
     if edge_tls is not None:
         pulumi.export("edgeTls", edge_tls)
+    edge_cache = _edge_cache.declare(
+        provider,
+        layout_key(pulumi.get_stack()),
+        config.get_object("edgeCache"),
+        config.get_object("zeroTrust"),
+    )
+    if edge_cache is not None:
+        pulumi.export("edgeCache", edge_cache)
 
 
 main()

@@ -61,6 +61,12 @@ resources:
   limits:
     memory: 256Mi
 config: {}
+# Mount single keys of `config` as read-only files into the main container
+# (S7.14). A subPath mount does not follow ConfigMap updates; the pod template
+# carries a checksum of `config`, so a change rolls the pods.
+# - key: RUNTIME_CONFIG_JS
+#   mountPath: /srv/website/site/layout/runtime-config.js
+configFiles: []
 # Web services only. An init container runs the main image once per pod and
 # writes runtime files into an emptyDir that the main container mounts
 # read-only at the same path.
