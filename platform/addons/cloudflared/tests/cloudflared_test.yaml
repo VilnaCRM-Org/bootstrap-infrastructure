@@ -4,13 +4,8 @@ templates:
   - templates/poddisruptionbudget.yaml
   - templates/networkpolicy.yaml
 tests:
-  - it: renders nothing with the committed values of every environment
+  - it: renders nothing with the default values
     values: [../values.yaml]
-    asserts:
-      - hasDocuments:
-          count: 0
-  - it: renders nothing with the committed prod values
-    values: [../values.yaml, ../values-prod.yaml]
     asserts:
       - hasDocuments:
           count: 0
@@ -32,9 +27,8 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: prod enabled runs two replicas with required anti-affinity
+  - it: prod is enabled with two replicas and required anti-affinity
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
     template: templates/deployment.yaml
     asserts:
       - equal: {path: spec.replicas, value: 2}
@@ -43,9 +37,8 @@ tests:
           value: kubernetes.io/hostname
       - equal: {path: spec.strategy.rollingUpdate.maxUnavailable, value: 0}
       - equal: {path: spec.strategy.rollingUpdate.maxSurge, value: 1}
-  - it: prod enabled has a PodDisruptionBudget with minAvailable 1
+  - it: prod has a PodDisruptionBudget with minAvailable 1
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
     template: templates/poddisruptionbudget.yaml
     asserts:
       - isKind: {of: PodDisruptionBudget}
