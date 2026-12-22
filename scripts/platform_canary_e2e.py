@@ -491,6 +491,9 @@ def _deploy(run: Run) -> None:
     checksum = _write(run, V1)
     pt.commit_served(run.session.root, run.kube.runner, "release v1")
     pe._apply(run.session, [project, application(source)])
+    exists = ("wait", "--for=create", f"{rs.ROLLOUTS}/{NAME}")
+    end = run.session.deadline()
+    run.kube.retry("--namespace", NAMESPACE, *exists, deadline=end)
     _wait(run, "v1 is stable", lambda ro: _stable(ro, checksum), run.kube.timeout * 2)
     if _weights(run) != {ALL}:
         raise pt.E2EError(f"the first sync made the weights {_weights(run)}")
