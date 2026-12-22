@@ -515,8 +515,18 @@ def _wait_active(kube: pt.Kube) -> None:
         kube.sleep(POLL_SECONDS)
 
 
+def _only_exists(text: str) -> bool:
+    """The API server looks for an object of that name only after the admission.
+
+    The platform itself creates some of these objects. The refused cases with the same
+    names prove the order: they must name the policy, not the existing object.
+    """
+    return "(AlreadyExists)" in text and POLICY_KIND not in text
+
+
 def _check_case(kube: pt.Kube, case: Case, verb: str = "create") -> None:
     admitted, text = _dry_run(kube, verb, case.object)
+    admitted = admitted or _only_exists(text)
     if case.policy:
         passed = not admitted and POLICY_KIND in text and case.policy in text
     else:
