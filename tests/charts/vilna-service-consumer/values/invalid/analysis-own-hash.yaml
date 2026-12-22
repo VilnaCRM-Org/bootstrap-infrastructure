@@ -1,0 +1,35 @@
+# expect-error: vilna-service: canary.steps[1].analysis must not set the argument "canary-hash"
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+  canary:
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 5
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+          args:
+            - name: canary-hash
+              value: other
+      - setWeight: 50
+      - analysis: *analysis
+  analysis:
+    enabled: true
+    minRequestRate: 0.5

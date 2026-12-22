@@ -92,12 +92,39 @@ spec:
     canary:
       maxUnavailable: 0
       maxSurge: {{ int $v.canary.maxSurge }}
-      {{- with $v.canary.analysis }}
+      {{- if $v.canary.trafficRouting.enabled }}
+      stableService: {{ include "vilna-service.name" . | quote }}
+      canaryService: {{ include "vilna-service.canaryname" . | quote }}
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            {{- if $v.syntheticLoad.enabled }}
+            httpRoutes:
+              - name: {{ include "vilna-service.name" . | quote }}
+              - name: {{ printf "%s-synthetic" $v.name | quote }}
+            {{- else }}
+            httpRoute: {{ include "vilna-service.name" . | quote }}
+            {{- end }}
+            namespace: {{ .root.Release.Namespace | quote }}
+      {{- end }}
+      {{- $background := $v.canary.analysis }}
+      {{- if $v.syntheticLoad.enabled }}
+      {{- $background = deepCopy ($background | default dict) }}
+      {{- $_ := set $background "templates" (append ($background.templates | default list) (dict "templateName" "synthetic-load")) }}
+      {{- end }}
+      {{- with $background }}
       analysis:
-        {{- toYaml . | nindent 8 }}
+        {{- include "vilna-service.analysisref" (dict "v" $v "ref" .) | nindent 8 }}
       {{- end }}
       steps:
-        {{- toYaml $v.canary.steps | nindent 8 }}
+        {{- range $step := $v.canary.steps }}
+        {{- if $step.analysis }}
+        - analysis:
+            {{- include "vilna-service.analysisref" (dict "v" $v "ref" $step.analysis) | nindent 12 }}
+        {{- else }}
+        {{- toYaml (list $step) | nindent 8 }}
+        {{- end }}
+        {{- end }}
   template:
     metadata:
       labels:

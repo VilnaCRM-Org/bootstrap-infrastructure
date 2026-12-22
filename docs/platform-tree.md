@@ -432,9 +432,9 @@ add-on is Healthy before the Gateway API CRDs exist.
 - The project may write no ClusterRole and no ClusterRoleBinding. PT015 pins the
   Roles and RoleBindings in `platform/rbac/argo-rollouts.yaml`, so any other RBAC
   object or rule fails CI in every environment, also while the add-on is off.
-- The NetworkPolicy accepts no connection and allows only DNS and the API server
-  (see below). An AnalysisTemplate that queries a metrics store needs one more
-  egress rule.
+- The NetworkPolicy accepts no connection and allows only DNS, the API server (see
+  below) and the metrics store of the add-on `observability` (TCP 8428), which the
+  AnalysisTemplates of the chart `vilna-service` query.
 - The CRDs carry `Prune=false,Delete=false`, so turning the add-on off never
   deletes a Rollout.
 

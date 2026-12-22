@@ -1,0 +1,39 @@
+# expect-error: vilna-service: syntheticLoad.host "example.com" must be one of httpRoute.hostnames
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+        sectionName: website
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+  canary:
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 20
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+      - analysis: *analysis
+  analysis:
+    enabled: true
+    minRequestRate: 0.5
+  syntheticLoad:
+    enabled: true
+    host: example.com
+    paths:
+      - /
+      - /swagger

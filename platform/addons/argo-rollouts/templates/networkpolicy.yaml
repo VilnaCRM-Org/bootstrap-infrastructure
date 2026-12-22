@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
-# The controller writes workloads in the service namespace, so it reaches only DNS
-# and the API server and accepts no connection. Kubelet probes come from the node,
-# which kube-router accepts.
+# The controller writes workloads in the service namespace, so it reaches only DNS,
+# the API server and the metrics store that an AnalysisRun queries, and accepts no
+# connection. Kubelet probes come from the node, which kube-router accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -13,4 +13,15 @@ spec:
     - Egress
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
+    # VictoriaMetrics of the add-on observability. Without it the rule matches nothing.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmsingle
+      ports:
+        - protocol: TCP
+          port: 8428
 {{- end }}

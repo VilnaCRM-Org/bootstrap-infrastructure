@@ -148,11 +148,12 @@ pre-upgrade hook that Argo CD runs as PreSync, before the Sync-phase classes
 exist, so on a running cluster it would wait on a missing class and block the
 upgrade.
 
-Load-test window: k6 load tests run only between 01:00 and 05:00 UTC daily, as
-Jobs in test namespaces at `vilna-test` priority. The k6 Jobs belong to S9.9
-(issue 476, continuous synthetic load in test), which also owns the k6 run in
-the window with the prod probes (FR-106 acceptance); this section records the
-agreed window.
+Load-test window: heavy k6 load tests run only between 01:00 and 05:00 UTC daily,
+as Jobs in test namespaces at `vilna-test` priority. The window does not apply to the
+synthetic load of the chart `vilna-service` (S9.9, issue 476): a few requests per
+second at `vilna-test` priority, in test and, during a canary only, in prod (agreed
+by the owner on 2026-12-22). The k6 run in the window with the prod probes (FR-106
+acceptance) is not done yet.
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
