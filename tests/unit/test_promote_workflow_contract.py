@@ -18,11 +18,24 @@ TEXT = (ROOT / pm.WORKFLOW).read_text(encoding="utf-8")
 DOCUMENT: dict[Any, Any] = yaml.safe_load(TEXT)
 JOBS: dict[str, dict[str, Any]] = DOCUMENT["jobs"]
 SELECT = JOBS["select"]
+PROMOTE = JOBS["promote"]
 STEPS: list[dict[str, Any]] = SELECT["steps"]
 
 
-def step(prefix: str) -> dict[str, Any]:
-    found = [item for item in STEPS if item.get("uses", "").startswith(prefix)]
+DOWNLOAD, UPLOAD = ("actions/download-artifact@", "actions/upload-artifact@")
+SAME_ACTOR = (
+    "(github.event_name != 'workflow_dispatch' "
+    "|| github.triggering_actor == github.actor)"
+)
+
+
+def step(prefix: str, name: str | None = None) -> dict[str, Any]:
+    found = [
+        item
+        for item in STEPS
+        if item.get("uses", "").startswith(prefix)
+        and (name is None or item["with"]["name"] == name)
+    ]
     assert len(found) == 1
     return found[0]
 
@@ -39,43 +52,70 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
     assert SELECT["if"] == (
         "vars.PROMOTION_AUTOMATION_ENABLED == 'true' "
         "&& github.ref == 'refs/heads/main' "
-        "&& (github.event_name != 'workflow_dispatch' "
-        "|| github.triggering_actor == github.actor)"
+        f"&& {SAME_ACTOR}"
     )
 
 
-def test_it_reads_only_and_holds_no_secret() -> None:
-    assert set(JOBS) == {"dispatch-guard", "select"}
+def test_the_selection_reads_only_and_holds_no_secret() -> None:
+    assert set(JOBS) == {"dispatch-guard", "select", "promote"}
     assert DOCUMENT["permissions"] == JOBS["dispatch-guard"]["permissions"] == {}
     assert SELECT["permissions"] == {"actions": "read", "contents": "read"}
-    assert "environment" not in SELECT
-    assert "secrets." not in TEXT
+    assert "environment" not in SELECT and "secrets." not in str(SELECT)
 
 
-def test_every_site_is_selected_one_run_at_a_time() -> None:
-    assert SELECT["strategy"]["matrix"] == {"service": sorted(st.SITES)}
-    assert SELECT["concurrency"] == {
-        "group": "promote-select-${{ matrix.service }}",
-        "cancel-in-progress": False,
+def test_the_one_service_is_the_same_everywhere() -> None:
+    assert [DOCUMENT["env"]["SERVICE"]] == list(st.SITES) == ["website"]
+    for job in (SELECT, PROMOTE):
+        assert "strategy" not in job and "SERVICE" not in str(job.get("env"))
+        assert job["concurrency"]["cancel-in-progress"] is False
+
+
+def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
+    assert PROMOTE["needs"] == ["dispatch-guard", "select"]
+    assert PROMOTE["if"] == f"needs.select.outputs.promote == 'true' && {SAME_ACTOR}"
+    assert SELECT["outputs"] == {"promote": "${{ steps.select.outputs.promote }}"}
+    hand = step(UPLOAD, "promotion-plan")
+    assert hand["if"] == "steps.select.outputs.promote == 'true'"
+    take = PROMOTE["steps"][2]
+    assert take["uses"].startswith(DOWNLOAD)
+    # No run-id: the plan can only come from this run.
+    assert set(take["with"]) == {"name", "path"}
+    assert take["with"]["name"] == "promotion-plan"
+
+
+def test_the_token_may_only_write_contents_of_the_service() -> None:
+    assert PROMOTE["environment"] == "release"
+    assert PROMOTE["permissions"] == {"contents": "read"}
+    assert TEXT.count("secrets.") == 1
+    mint = PROMOTE["steps"][3]
+    assert mint["with"] == {
+        "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
+        "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+        "owner": "VilnaCRM-Org",
+        "repositories": "website",
+        "permission-contents": "write",
     }
+    for item in PROMOTE["steps"]:
+        for word in ("pip ", "uv ", "curl", "npm", "docker", "cosign"):
+            assert word not in item.get("run", "")
 
 
 def test_the_state_comes_only_from_the_located_run() -> None:
     names = [item.get("id") for item in STEPS]
     assert names.index("locate") < names.index("select")
-    take, store = step("actions/download-artifact@"), step("actions/upload-artifact@")
+    take, store = step(DOWNLOAD), step(UPLOAD, "promotion-state-website")
     assert take["if"] == "steps.locate.outputs.run-id != ''"
     assert take["with"]["run-id"] == "${{ steps.locate.outputs.run-id }}"
     assert take["with"]["path"] == "${{ runner.temp }}/before"
     assert take["with"]["name"] == store["with"]["name"]
-    assert store["with"]["name"] == "promotion-state-${{ matrix.service }}"
+    assert store["with"]["name"] == "promotion-state-website"
     assert store["with"]["path"] == "${{ runner.temp }}/after/state.json"
     # A refusal must not cost the soak.
     assert store["if"] == "${{ !cancelled() }}"
 
 
 def test_values_reach_scripts_only_through_the_environment() -> None:
-    for item in STEPS:
+    for item in [*STEPS, *PROMOTE["steps"]]:
         assert "${{" not in item.get("run", "")
 
 

@@ -1,8 +1,9 @@
 name: Promote
 
-# S8.4 and S8.5 (issues 460 and 461). Observes the test site from outside, keeps how
-# long it served each release, and selects the release that may go to prod.
-# It moves nothing yet: the job that writes `deploy/prod` comes with S8.7.
+# S8.4, S8.5 and S8.7 (issues 460, 461 and 463). Observes the test site from outside,
+# keeps how long it served each release, and decides whether the release that `main`
+# names may go to prod. The job `promote` then adds one commit to `deploy/prod` of the
+# service, which Argo CD of the prod cluster follows.
 # See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED is `true`.
 
 on:
@@ -11,6 +12,10 @@ on:
   workflow_dispatch:
 
 permissions: {}
+
+env:
+  # The only service so far. scripts/_site_probe.py knows its hosts.
+  SERVICE: website
 
 defaults:
   run:
@@ -25,30 +30,26 @@ jobs:
       allowlist: Kravalg,dmytrocraft
 
   select:
-    name: Select the release of ${{ matrix.service }}
+    name: Check the release of main
     needs: dispatch-guard
     if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     # A second run would read the state before the first one has stored it.
     concurrency:
-      group: promote-select-${{ matrix.service }}
+      group: promote-select
       cancel-in-progress: false
     permissions:
       # Reads the stored observations of earlier runs.
       actions: read
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        service:
-          - website
+    outputs:
+      promote: ${{ steps.select.outputs.promote }}
     env:
       # Copy of tools.cosign in platform/versions.yaml.
       COSIGN_VERSION: 3.1.6
       COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
       UV_VERSION: 0.9.21
-      SERVICE: ${{ matrix.service }}
     steps:
       - name: Check out main with its history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -89,7 +90,7 @@ jobs:
         continue-on-error: true
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
         with:
-          name: promotion-state-${{ matrix.service }}
+          name: promotion-state-website
           path: ${{ runner.temp }}/before
           run-id: ${{ steps.locate.outputs.run-id }}
           github-token: ${{ github.token }}
@@ -109,7 +110,60 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: promotion-state-${{ matrix.service }}
+          name: promotion-state-website
           path: ${{ runner.temp }}/after/state.json
           if-no-files-found: ignore
           retention-days: 7
+      - name: Hand the verified release to the job with the App token
+        if: steps.select.outputs.promote == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: promotion-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  promote:
+    name: Deploy the release to prod
+    needs:
+      - dispatch-guard
+      - select
+    if: needs.select.outputs.promote == 'true' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Admits only main; holds the key of the release App.
+    environment: release
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Take the verified release
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: promotion-plan
+          path: ${{ runner.temp }}/plan
+      - name: Mint a token for this one repository
+        id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: website
+          permission-contents: write
+      - name: Move deploy/prod and tag it
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/prod_branch.py promote --service "$SERVICE" \
+            --plan "$RUNNER_TEMP/plan/plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
