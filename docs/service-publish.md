@@ -308,6 +308,31 @@ attempt had already signed. The verify step does not use the result of the signi
 calls: it checks both methods on the index and on both platform manifests, and exactly
 two attestations of each type.
 
+### GHCR does not find the manifest to tag
+
+Right after GHCR creates a new package, `helm push` can fail with
+`Error: failed to perform "Tag" on destination: sha256:<digest>: not found`. Helm
+stores the manifest by digest and then fetches it by digest to tag it. For a short
+time GHCR answers 404 to that fetch. Helm prints no `Digest:` line in this case. Both
+the "Push the chart" step and the library publish helper repeat the push for exactly
+this line, with 4 attempts in all and pauses of 5, 15 and 45 seconds. Every other
+error stops at once.
+
+Before each repetition the step looks up the version tag. A version is never
+overwritten:
+
+- A tag that points to the digest named in the error means the earlier push landed.
+  The run continues with that digest.
+- A tag that points to another digest stops the run. Bump the chart version.
+- A lookup that cannot say stops the run.
+- An absent tag means the manifest is stored but untagged. An untagged manifest does
+  not publish a version, and a repeated push is content-addressed, so it stores the
+  same bytes and the same digest. If all four attempts fail, the untagged manifest
+  stays in the package. The next run pushes the same content and tags it. A run with
+  other content under the same version also works, because only a tag publishes a
+  version. The step still reports exactly one digest, and after a repetition it must
+  be the digest from the error.
+
 ### Verifying as a client
 
 Key (works against the committed public key, also offline with `--offline=true`):

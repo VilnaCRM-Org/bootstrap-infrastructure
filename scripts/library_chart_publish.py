@@ -40,6 +40,7 @@ import shutil
 import subprocess  # nosec B404
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,6 +53,13 @@ import yaml
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 DIGEST = re.compile(r"^Digest: (sha256:[0-9a-f]{64})$", re.MULTILINE)
+TAG_LAG = re.compile(
+    r'^Error: failed to perform "Tag" on destination: '
+    r"(sha256:[0-9a-f]{64}): not found$",
+    re.MULTILINE,
+)
+# Pauses (seconds) before the 2nd, 3rd and 4th ``helm push``: 4 attempts in all.
+PUSH_PAUSES = (5, 15, 45)
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", re.ASCII)
 CHART_NAME = "vilna-service"
 # Helm copies the archive file time into the OCI "created" annotation. A fixed
@@ -76,6 +84,14 @@ MANIFEST_TYPES = ", ".join(
 )
 Runner = Callable[..., Any]
 Fetch = Callable[[str, dict[str, str]], tuple[int, dict[str, str], bytes]]
+
+
+class TagLag(Exception):
+    """``helm push`` stored the manifest but the registry did not find it to tag."""
+
+    def __init__(self, digest: str, detail: str):
+        super().__init__(detail)
+        self.digest = digest
 
 
 class PublishError(Exception):
@@ -277,8 +293,10 @@ class Publisher:
         runner: Runner = _run,
         fetch: Fetch = _fetch,
         env: dict[str, str] | None = None,
+        pause: Callable[[float], None] = time.sleep,
     ):
         self.config = config
+        self.pause = pause
         self.run = runner
         self.fetch = fetch
         self.env = dict(os.environ if env is None else env)
@@ -335,11 +353,49 @@ class Publisher:
         ]
         if plain_http:
             argv.append("--plain-http")
-        result = self._tool(argv, "helm push failed")
+        result = self.run(argv, env=self._clean_env())
+        if result.returncode != 0:
+            detail = (result.stderr or "") + (result.stdout or "")
+            lag = TAG_LAG.search(detail)
+            if lag:
+                raise TagLag(lag.group(1), _tail(detail))
+            raise PublishError(f"helm push failed: {_tail(detail)}")
         digests = DIGEST.findall((result.stderr or "") + (result.stdout or ""))
         if len(digests) != 1:
             raise PublishError("helm push did not report exactly one digest")
         return digests[0]
+
+    def _push_published(self, package: Package) -> str:
+        """Push to the target registry; repeat only when the registry lags.
+
+        GHCR can answer 404 to the tag request right after it created a new
+        package, although the manifest was just stored by digest. Helm reports
+        exactly ``failed to perform "Tag" on destination: <digest>: not found``.
+        Nothing else is repeated. Before each repeat the version is looked up:
+        a tag that appeared with other content stops the run (a version is never
+        overwritten); a tag with this manifest means the earlier attempt landed.
+        An untagged manifest does not publish a version, and the same push is
+        content-addressed, so a repeat stores the same bytes.
+        """
+        pauses = iter(PUSH_PAUSES)
+        while True:
+            try:
+                return self._push(package, self.config.registry, self.config.plain_http)
+            except TagLag as lag:
+                published = self.lookup(package)
+                if published == lag.digest:
+                    return published
+                if published is not None:
+                    raise PublishError(
+                        f"version {package.version} appeared with a different manifest "
+                        f"({published}) while the push was repeated; bump version"
+                    ) from lag
+                pause = next(pauses, None)
+                if pause is None:
+                    raise PublishError(
+                        f"helm push failed after {len(PUSH_PAUSES) + 1} attempts: {lag}"
+                    ) from lag
+                self.pause(pause)
 
     def expected_digest(self, package: Package) -> str:
         """Rebuild the manifest from this commit in the scratch registry."""
@@ -436,7 +492,7 @@ class Publisher:
         if digest is None:
             if self.lookup(package) is not None:
                 raise PublishError("the version appeared while this run was starting")
-            pushed = self._push(package, self.config.registry, self.config.plain_http)
+            pushed = self._push_published(package)
             if pushed != expected:
                 raise PublishError("the pushed manifest is not the rebuilt manifest")
             digest, state = pushed, "pushed"
