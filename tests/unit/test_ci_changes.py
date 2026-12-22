@@ -236,7 +236,8 @@ def _with_changes_job():
 
 def test_changes_job_is_unprivileged_and_pinned_everywhere():
     workflows = _with_changes_job()
-    assert len(workflows) >= 14
+    assert len(workflows) >= 4
+    assert {"pr-checks.yml", "pr-heavy.yml"} <= set(workflows)
     for name, workflow in workflows.items():
         job = workflow["jobs"]["changes"]
         assert job["name"] == "Detect changes", name
@@ -275,9 +276,91 @@ def test_service_publish_fixture_group():
 
 
 def test_never_skipped_security_jobs_are_not_gated():
-    security = yaml.safe_load((WORKFLOWS[0].parent / "security-scans.yml").read_text())
+    security = yaml.safe_load((WORKFLOWS[0].parent / "pr-checks.yml").read_text())
     for key in ("secrets", "dependency_review"):
         assert "needs.changes" not in str(security["jobs"][key].get("if", ""))
         assert "changes" not in security["jobs"][key].get("needs", [])
     codeql = yaml.safe_load((WORKFLOWS[0].parent / "codeql.yml").read_text())
     assert "changes" not in codeql["jobs"]
+
+
+PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
+DRAFT_GUARD = "!github.event.pull_request.draft"
+# Required checks: on drafts they must fail, never skip (issue #257).
+REQUIRED_DEFERRED = {
+    "mutation": "Mutation",
+    "integration": "Integration",
+    "local_battery": "Local Battery",
+}
+# Informational jobs: drafts may skip them.
+OPTIONAL_DEFERRED = {
+    "pr-heavy.yml": "cluster",
+    "k8s-edge-spike.yml": "k8s_edge_spike",
+}
+HEAVY = "pr-heavy.yml"
+CHECKS = "pr-checks.yml"
+
+
+def _workflow(name):
+    return yaml.safe_load((WORKFLOWS[0].parent / name).read_text())
+
+
+def _pr_types(workflow):
+    return workflow.get("on", workflow.get(True))["pull_request"]["types"]
+
+
+def test_required_heavy_checks_fail_on_drafts_and_run_when_ready():
+    """A draft can never leave a passing required heavy check behind."""
+    workflow = _workflow(HEAVY)
+    assert _pr_types(workflow) == PR_TYPES
+    changes_if = workflow["jobs"]["changes"]["if"]
+    assert changes_if == "${{ " + DRAFT_GUARD + " }}"
+    for key, check in REQUIRED_DEFERRED.items():
+        job = workflow["jobs"][key]
+        assert job["name"] == check
+        # No draft guard on the job: a skipped job would report as passing.
+        assert "draft" not in job["if"], key
+        assert job["if"].startswith("${{ !cancelled() && (needs.changes.result"), key
+        stub = job["steps"][0]
+        assert stub["if"] == "${{ github.event.pull_request.draft }}", key
+        assert stub["run"].rstrip().endswith("exit 1"), key
+        assert job["steps"][1]["uses"].startswith("actions/checkout@"), key
+
+
+def test_informational_heavy_jobs_skip_on_drafts():
+    for name, key in OPTIONAL_DEFERRED.items():
+        workflow = _workflow(name)
+        assert _pr_types(workflow) == PR_TYPES, name
+        assert DRAFT_GUARD in workflow["jobs"][key]["if"], name
+    checks = _workflow(CHECKS)["jobs"]
+    assert "if" not in checks["changes"]
+    assert DRAFT_GUARD not in checks["static"]["if"]
+
+
+def test_fast_checks_still_run_on_every_draft_push():
+    workflow = _workflow(CHECKS)
+    triggers = workflow.get("on", workflow.get(True))
+    assert triggers["pull_request"] is None
+    jobs = workflow["jobs"]
+    assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
+    deferred = {HEAVY, "k8s-edge-spike.yml"}
+    per_push = []
+    for path in WORKFLOWS:
+        loaded = yaml.safe_load(path.read_text())
+        on = loaded.get("on", loaded.get(True))
+        if isinstance(on, dict) and "pull_request" in on and path.name not in deferred:
+            per_push.append(path.name)
+    assert {CHECKS, "well-architected-evidence.yml", "codeql.yml"} <= set(per_push)
+    for name in per_push:
+        text = (WORKFLOWS[0].parent / name).read_text()
+        assert "pull_request.draft" not in text, name
+        assert "ready_for_review" not in text, name
+    # The fast jobs must never move into the draft-aware heavy workflow.
+    heavy_keys = set(_workflow(HEAVY)["jobs"])
+    assert heavy_keys == {
+        "changes",
+        "mutation",
+        "integration",
+        "local_battery",
+        "cluster",
+    }

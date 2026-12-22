@@ -72,7 +72,10 @@ kind. `contabo-pulumi.yml` (`workflow_dispatch` only, dispatched by intake)
 reads four Contabo secrets, `CONTABO_CLIENT_ID`, `CONTABO_CLIENT_SECRET`,
 `CONTABO_API_USER` and `CONTABO_API_PASSWORD`. They map to the provider's
 `CNTB_OAUTH2_*` environment variables only on the one credentialed step of
-each credentialed job (`preview-run`, `apply-plan`, `apply-run`).
+each credentialed job (`preview-run`, `apply-plan`, `apply-run`, `reinstall-run`, `idempotence`)
+and on the one credentialed step of `contabo-drift.yml` (`drift`), which holds
+`contents: read` only and no environment. Issue writes of the drift check happen
+in its `report` job, which holds no secret.
 
 The four Contabo credentials are organization secrets with visibility
 limited to `VilnaCRM-Org/bootstrap-infrastructure`. Any workflow in this
@@ -85,8 +88,9 @@ no migration to environment secrets is planned.
 Issue 386 adds a Cloudflare token for the R2 buckets of `pulumi/clusters`.
 `contabo-pulumi.yml` maps it to `CLOUDFLARE_API_TOKEN` and reads it from two
 places. The organization secret `CLOUDFLARE_R2_READ_TOKEN` (selected
-repository: this one) goes to the Pulumi step of `preview-run` and
-`apply-plan`. Issue 752 adds one more consumer of the read token: the fetch
+repository: this one) goes to the Pulumi step of `preview-run`,
+`apply-plan`, `idempotence` and the nightly `drift` job of
+`contabo-drift.yml`. Issue 752 adds one more consumer of the read token: the fetch
 step of `r2-backup-inventory.yml`, which lists bucket metadata daily and
 uploads no artifact. `preview-run` also uses the same token for its inventory
 fetch, inside the same Pulumi step. The environment secret `CLOUDFLARE_R2_ADMIN_TOKEN`, stored in
@@ -96,13 +100,23 @@ fetch, inside the same Pulumi step. The environment secret `CLOUDFLARE_R2_ADMIN_
 same two environments and are not read by any workflow yet. The bootstrap
 project writes all of them; see `docs/r2-buckets.md`.
 
+Issue 751 adds the read-only Cloudflare edge token `CLOUDFLARE_EDGE_READ_TOKEN`
+(Tunnel, Access, Zone, DNS, Zone Settings and Zone WAF Read; no write and no
+R2 group). It is an environment secret of `contabo-test-drift` and
+`contabo-prod-drift` only: environments with no required reviewer whose only
+deployment branch policy is `main`, so only default-branch code reads it. Its
+one consumer is the edge pass of the nightly `drift` job of
+`contabo-drift.yml`, which checks that branch policy before reading it. See
+`docs/cloudflare-access.md`, "Tokens".
+
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
 risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).
 The bootstrap project `pulumi/state-backend/` writes them; nobody pastes a
 value. They map to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
 `PULUMI_CONFIG_PASSPHRASE` only on the same credentialed steps of
-`contabo-pulumi.yml` and on the export step of `contabo-state-backup.yml`.
+`contabo-pulumi.yml`, on the `drift` step of `contabo-drift.yml` and on the
+export step of `contabo-state-backup.yml`.
 `PULUMI_ACCESS_TOKEN` and `vars.PULUMI_BACKEND_URL` are not read. See
 `docs/state-backend.md`.
 

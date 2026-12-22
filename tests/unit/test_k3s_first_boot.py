@@ -1619,3 +1619,12 @@ def test_cloudflared_checksum_mismatch_and_unit_failure(
     other.fail[("systemctl", "enable", "--now", "vilna-host-tunnel.service")] = 1
     assert other.main() == 1
     assert "systemctl enable host tunnel failed (exit 1)" in capsys.readouterr().err
+
+
+def test_k3s_unit_starts_a_plain_server_without_a_restore() -> None:
+    """Issue 751: first boot never passes cluster-reset or a restore path to k3s."""
+    exec_lines = [
+        line for line in fb.K3S_UNIT_TEXT.splitlines() if line.startswith("ExecStart=")
+    ]
+    assert exec_lines == ["ExecStart=/usr/local/bin/k3s server"]
+    assert "cluster-reset" not in fb.K3S_UNIT_TEXT

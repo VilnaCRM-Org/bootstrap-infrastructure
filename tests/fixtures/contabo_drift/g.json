@@ -1,0 +1,150 @@
+{
+ "changeSummary": {
+  "same": 3
+ },
+ "steps": [
+  {
+   "detailedDiff": null,
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+   },
+   "op": "refresh",
+   "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+  },
+  {
+   "detailedDiff": null,
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "r2",
+    "inputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "r2",
+    "inputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+   },
+   "op": "refresh",
+   "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+  },
+  {
+   "detailedDiff": null,
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": false,
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi:pulumi:Stack",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::tgtexp::pulumi:pulumi:Stack::tgtexp-dev"
+  },
+  {
+   "detailedDiff": null,
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "inputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "r2",
+    "inputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "tag": "r2",
+     "v": "x"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::r2one"
+  },
+  {
+   "detailedDiff": null,
+   "newState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "inputs": {
+     "tag": "edge",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "tag": "edge",
+     "v": "x"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::edgeone"
+   },
+   "oldState": {
+    "created": "0001-01-01T00:00:00Z",
+    "custom": true,
+    "id": "edge",
+    "inputs": {
+     "tag": "edge",
+     "v": "x"
+    },
+    "modified": "0001-01-01T00:00:00Z",
+    "outputs": {
+     "tag": "edge",
+     "v": "x"
+    },
+    "type": "pulumi-python:dynamic:Resource",
+    "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::edgeone"
+   },
+   "op": "same",
+   "urn": "urn:pulumi:dev::tgtexp::pulumi-python:dynamic:Resource::edgeone"
+  }
+ ]
+}

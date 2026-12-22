@@ -10,8 +10,9 @@ config:
   contabo-clusters:productId: V167
   # The rehearsal attach is the statefulness canary (issue 792). This is a
   # one-node stack, so the firewall has no accept rule and drops all inbound
-  # traffic. Admin access is Cloudflare Access (S38.3) or the Contabo VNC
-  # console. To undo: a reviewed revert plus `/pulumi test up`. That is an API
+  # traffic. Admin access is the Contabo rescue system plus VNC console until
+  # zeroTrust is enabled and the node is reinstalled; then Cloudflare Access
+  # (S38.3, docs/cloudflare-access.md). To undo: a reviewed revert plus `/pulumi test up`. That is an API
   # call and needs no node access (see docs/k3s-node-bootstrap.md).
   contabo-clusters:firewallAttach: true
   # Reinstall inputs (issue 389, S1.8); all non-secret. A `reinstall` entry is
@@ -20,22 +21,30 @@ config:
   contabo-clusters:etcdS3Bucket: backups-etcd-rehearsal
   contabo-clusters:sealingCertSha256: 9129d91f8e3a79bc30d496d7f8677cede2035b6b1fb7fdca8ca4607957e43084
   contabo-clusters:sshKeySecretIds: []
-  # Cloudflare Tunnel and Access (issue 751, S38.3). Off until the zone is
-  # active (#763) and the owner set the ids; see docs/cloudflare-access.md.
+  # Cloudflare Tunnel and Access (issue 751, S38.3). Enabled on rehearsal
+  # first (owner step 5); see docs/cloudflare-access.md.
   contabo-clusters:zeroTrust:
-    enabled: false
+    enabled: true
     zoneName: vilnacrmtest.com
-    zoneId: REPLACE_WITH_ZONE_ID
-    accessIdentityProviderId: REPLACE_WITH_IDP_ID
-    accessGithubTeam: platform-admins
-    # Public hosts (issue 416, S3.10): apex, www, app and flags. Off until the
-    # owner enables them; see docs/cloudflare-access.md. importIds keys are
-    # apex, www, app, flags; values are existing Cloudflare record ids.
+    zoneId: d8065539a4e1bf7bbeae51f9af365e3f
+    accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
+    accessGithubTeam: infra-admins
+    # Public hosts (issue 416, S3.10). Off until the owner enables them in two
+    # reviewed steps (records, then serve); see docs/cloudflare-access.md.
+    # hosts picks from apex, www, app, flags (unset means all four): M-WEB
+    # leaves flags out until S9.6. importIds keys are the same names; values
+    # are existing Cloudflare record ids.
     publicHosts:
       enabled: false
       serve: false
+      hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
       importIds: {}
+  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
+  # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
+  # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
+  contabo-clusters:edgeTls:
+    enabled: false
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
@@ -43,12 +52,12 @@ config:
       importId: "203859965"
       wireguardIp: 10.89.1.1
       wireguardPublicKey: ia6BZAH4QfMsWjjgIZZG1KtISNTWRfcN9+3PjTxQoko=
-      # Generation 2 (issue 792, firewall attach step 3): reinstall rehearsal-1
-      # under the attached cluster firewall. A done report "ok" proves that
-      # first boot (R2, GitHub, apt, DNS, NTP) survives the firewall. Apply
-      # only after the rehearsal attach is applied; RI018 refuses both in one
-      # apply. DESTRUCTIVE: wipes the disk. Needs the label
+      # Generation 3 (issue 751, Zero Trust owner step 6): reinstall rehearsal-1
+      # to install the host cloudflared connector for the tunnel created by
+      # the zeroTrust apply. RI020 refuses it until that tunnel exists.
+      # Generation 2 (issue 792) proved first boot under the cluster firewall.
+      # DESTRUCTIVE: wipes the disk. Needs the label
       # allow-destructive-infra-change and the reinstall-run approval.
       reinstall:
-        generation: 2
+        generation: 3
         role: init

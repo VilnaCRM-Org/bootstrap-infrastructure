@@ -27,17 +27,18 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | `zeroTrust` state | Declared |
 | --- | --- |
 | `enabled: false` (committed default) | nothing |
-| `enabled: true`, `zoneId` or `accessIdentityProviderId` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
+| `enabled: true`, `zoneId`, `accessIdentityProviderId` or `accessGithubTeam` still `REPLACE_WITH_` | the tunnels and their remote configs only (no hostname resolves) |
 | `enabled: true`, everything set | tunnels, configs, the `<stack>-admins` Access policy, one Access application per admin hostname, and one proxied CNAME per hostname |
 
 - The pre-apply guard (`scripts/contabo_preapply_guard.py`) allows these
   five Cloudflare types (tunnel, tunnel config, Access policy, Access
   application, `DnsRecord`) only as create, update or import with `protect`
   and `retainOnDelete`, refuses any delete or replace, and requires each
-  `DnsRecord` to be a proxied CNAME of a zone-aware known name whose content is
-  strictly `<tunnel id>.cfargotunnel.com` (the unknown placeholder only on a
-  create alongside a tunnel create). It also checks the tunnel ingress rules;
-  see the public hosts section below.
+  `DnsRecord` to be a proxied CNAME ending in `.cfargotunnel.com`. Its
+  `zero-trust` check (below) also pins the contents of every such step and
+  refuses any input key the program does not set. With `publicHosts` (below)
+  the same check expects the public records and ingress rules the committed
+  config declares and nothing else.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -55,19 +56,146 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | Token | Holder | Scope | Used by |
 | --- | --- | --- | --- |
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
-| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
 
-Residual risk: Tunnel and Access permissions are account-wide on the one Free
-account, so the test token can change prod tunnels and Access objects. Keep
-the `contabo-test` approval as strict as `contabo-prod`.
+The two `-drift` environments have no required reviewer, so the nightly runs
+unattended, and their only deployment branch policy is the default branch
+(`main`), with administrator bypass off. GitHub enforces that policy before a
+job starts, so a pull request branch, or a dispatch of `contabo-drift.yml` from
+any other ref, cannot read the edge token; that is the control. The drift job
+also checks both settings through the API before it reads the token, but that
+step runs from the workflow file of the run's own ref, so it only detects a
+misconfigured environment on a default-branch run. The
+`contabo-test`/`contabo-prod` environments are not used for it: their
+required reviewer would hold every nightly run. Tunnel Read and Access Read
+exist only at account scope, so the test edge token can also read (never
+change) prod tunnels and Access objects; it cannot fetch a connector token.
+Zone Read is held at the owner's request; no refreshed type is known to need
+it, so it may be dropped if the first live nightly passes without it.
+
+### Test token reach and its mitigations
+
+What can and cannot be narrowed (Cloudflare API token model; confirm at the
+first `make state-backend-preview`):
+
+| Grant | Narrowed? | Why |
+| --- | --- | --- |
+| DNS, Zone Settings, Zone WAF Write | yes, to that environment's zone | zone-scoped policy |
+| Workers R2 Storage Write | no | bucket-scoped tokens cover only object read/write; the clusters stack creates buckets and lifecycle rules, which needs the account-level group |
+| Cloudflare Tunnel Write, Access: Apps and Policies Write | no | these groups exist only at account scope; Cloudflare has no per-tunnel or per-application token scope |
+
+So a run in `contabo-test` holds a token that could, by direct API calls,
+change prod tunnels, Access objects or R2 buckets. The controls that remain:
+
+- Every `/pulumi test up` replays a reviewed saved plan, and the pre-apply
+  guard (`scripts/contabo_preapply_guard.py`, check `zero-trust`) compares each
+  Zero Trust step with an expected set it builds from the committed
+  `Pulumi.<stack>.yaml` alone (account id, `zeroTrust`, the stack's nodes; not
+  from the program it checks):
+  - a step must be one of the expected (type, name) pairs: tunnels
+    `<stack>-ingress` and `<stack>-host-<node>`, their configs, policy
+    `<stack>-admins`, and per declared node one application and one DNS record
+    on `kube-<node>.<zone>`. `zeroTrust.enabled: false` expects nothing, and a
+    placeholder `zoneId`, identity provider or team expects tunnels and
+    configs only; a placeholder `cloudflareAccountId` or `zoneName` expects
+    nothing;
+  - it must be a top-level resource of project `contabo-clusters` in this
+    stack's URN segment (`main`/`prod`, `rehearsal`/`test`), appear once, and
+    not be a read or external resource;
+  - every create, update or import carries exactly the expected inputs, no
+    more and no fewer: an `allow` policy with only the `VilnaCRM-Org` /
+    team / identity-provider include, an application with the pinned settings
+    and one `{id, precedence: 1}` policy entry (no inline rules), the reviewed
+    ingress rules, a proxied CNAME on the committed zone, the committed
+    account id. Any other key (destination, origin request, session or
+    approval setting, comment, `tunnelSecret`) fails closed; snake/camel
+    twins are refused;
+  - the config `tunnelId`, the DNS content and the application's policy id
+    must be the real id of the paired expected resource, or the unknown
+    placeholder only on a create while that resource is created in the same
+    preview and the step's `propertyDependencies` entry for that input (else
+    its `dependencies`) lists the target. That shows only that the value
+    depends on the target, not that the applied value is the target's id: a
+    crafted computed value such as `tunnel.id.apply(lambda _: "<other id>")`
+    is caught by the apply approver's review of the program diff on
+    first-enable and add-node applies, and by the next
+    preview, which compares the `same` step with its literal ids. A unit test
+    lints, by `ast`, the three reference fields of
+    `pulumi/clusters/_zero_trust.py` (config `tunnel_id`, application
+    `policies[0].id`, DNS `content`) against accidental or careless changes: it
+    flags rebinding of `tunnel`, `policy` or `hosts`, extra `return`s in the
+    pinned functions, `.apply`, lambdas, some dynamic access, a
+    `pulumi.Output.<x>` call spelled through the module other than the one
+    `Output.format` the program uses, and Zero Trust or DNS constructors in
+    other `pulumi/clusters` modules. It
+    is a best-effort lint, not a security boundary: deliberate Python
+    indirection defeats it. The apply-time boundaries are the runtime
+    exact-match guard, `same`-step detection on the next preview and the
+    `contabo-<env>` environment approval of the apply (below);
+  - findings never print an input's actual value (the check runs on the raw
+    preview): they give the property path, the expected value from the
+    committed config and the actual value's type, and for references only
+    "is not the id of <target>";
+  - CI checks the redacted preview, so redaction keeps a secret- or
+    token-named key with the value `[redacted]` rather than dropping it.
+  `same` steps are compared like the rest (inputs from the new state, else
+  the old state; none is refused) with literal ids, so a value that differs
+  from the committed config in the Pulumi state shows in the next preview.
+  The PR preview and the post-apply idempotence preview do not refresh, so
+  they compare the program with the state only and never see an out-of-band
+  change of a live Cloudflare object. The live verification is the edge pass
+  of the nightly drift check (`contabo-drift.yml`, see
+  `docs/contabo-provider.md`, "Drift and idempotence"): it refreshes every
+  tunnel, tunnel config, Access policy and application, DNS record, WAF
+  ruleset and zone setting with the read-only edge token and opens the drift
+  issue on any difference (a `test` drift issue also blocks `/pulumi prod
+  up`). R2 steps are limited to the stack's own
+  bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
+  refused.
+- What the guard trusts. `/pulumi test|prod up` dispatches
+  `contabo-pulumi.yml` at the PR head ref, so plan and apply run the
+  unmerged PR-head program and the PR-head `Pulumi.<stack>.yaml`. The guard's
+  "committed config" is therefore the PR head's stack file: a PR can change
+  `zoneName`, `accessGithubTeam`, the nodes or the account id, and the guard
+  follows it. CODEOWNERS and branch protection are a merge gate only. The
+  apply-time boundaries are the runtime exact-match guard and the
+  `contabo-<env>` environment approval of the apply (required reviewer), which
+  is meaningful only if the approver reviews the PR diff including the
+  `Pulumi.<stack>.yaml` diff before approving. The guard itself
+  (`scripts/`) and the workflows (`.github/workflows/`) also run from the PR
+  head, so the approver must review changes there too; against a
+  write-access author the environment approval is the only boundary.
+- The token lives only in the `contabo-test` environment secret, read only by
+  jobs that need the environment's approval.
+- Owner decision, 2026-12-21 (applied live by the owner, not by this PR):
+  Kravalg is the sole required reviewer on both `contabo-test` and
+  `contabo-prod`; dmytrocraft was removed from `contabo-prod`. Both admin
+  tokens reach the whole Cloudflare account, so both environments hold the
+  same bar. "Prevent self-review" stays off by owner choice, because one
+  person runs every apply; administrator bypass stays on; no
+  deployment-branch policy is set. A `main`-only deployment-branch rule would
+  block every apply, because applies run from the PR head branch. To review:
+  Settings, Environments, `<env>`, "Required reviewers".
+- A separate Cloudflare account for test removes the cross-environment reach;
+  it is listed under follow-ups.
 
 Tunnel tokens are never stored in GitHub or git. `reinstall-run` fetches the
 node's host tunnel token (and, for the init node, the ingress token) from the
-Cloudflare API during its environment check (finding `RI018` on failure;
+Cloudflare API during its environment check (finding `RI020` on failure;
 `RI008` when `CLOUDFLARE_API_TOKEN` is missing), before any ledger write or
 wipe, masks them, and puts them only into the per-node bootstrap object (deleted by
 first boot, expires within 24 hours). The init node stores the ingress token
 in the Secret `cloudflared/tunnel-token` (etcd secrets encryption is on).
+
+Namespace: the add-on's Argo CD Application exists in every environment, and
+every template is gated by `enabled`. Test is enabled and renders the
+Deployment and NetworkPolicy; prod and local stay disabled and render nothing. The
+`cloudflared` namespace is created by first boot on the init node together
+with the Secret (step `tunnel_secret`), before the add-on is enabled, so the
+shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
+were enabled on a cluster without that namespace, the sync fails visibly in
+Argo CD rather than creating an empty namespace without the Secret.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
@@ -90,25 +218,39 @@ the network path only. Use another node's hostname if one node is down.
 
 ## Owner steps
 
-1. Zero Trust: create the organization on the Free plan (team domain).
-2. Add the GitHub login method (an OAuth app of `VilnaCRM-Org`). Create the
-   admin team. Commit its slug as `accessGithubTeam` (the slug, not the
-   display name) and the login method id as `accessIdentityProviderId` in both
-   stack files.
-3. Commit the zone ids in `pulumi/state-backend/Pulumi.state.yaml`
-   (`zoneIds.test`, `zoneIds.prod`) once #763 has made the zones active. Run
-   `make state-backend-preview`: it must show only creates (two tokens and two
-   environment secrets) and no change to an existing token. Then run
-   `make state-backend-up`.
-4. Confirm that `contabo-test` requires the same reviewer as `contabo-prod`.
-5. In a reviewed PR set `zeroTrust.zoneId` and `zeroTrust.enabled: true`
-   (rehearsal first), then `/pulumi test preview` and the approved `up`.
+1. Done 2026-12-21: Zero Trust organization on the Free plan, team domain
+   `billowing-feather-7733.cloudflareaccess.com` (account
+   `fb15399f7f93bedd6ccff4e5b0f27f43`).
+2. Done 2026-12-21: GitHub login method (an OAuth app of `VilnaCRM-Org`,
+   connection test passed) and the admin team `infra-admins`. Both stack files
+   carry `accessGithubTeam: infra-admins` (the slug, not the display name) and
+   `accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f`. None of
+   these values is secret.
+3. Done 2026-12-21 (#823, `make state-backend-up`: 4 created, 5 updated in
+   place). Once #763 has made the zones active, commit the zone ids in one reviewed
+   PR, in both places a unit test requires to match: `zoneIds.test` /
+   `zoneIds.prod` in `pulumi/state-backend/Pulumi.state.yaml` and
+   `zeroTrust.zoneId` in `pulumi/clusters/Pulumi.rehearsal.yaml` /
+   `Pulumi.main.yaml` (keep `enabled: false`). Then run
+   `make state-backend-preview`: the first run shows only creates (two tokens
+   and two environment secrets) and no change to an existing token. Then run
+   `make state-backend-up`. If the tokens were already created while the ids
+   were placeholders (no zone grants), this preview instead updates the two
+   admin tokens in place to add the zone grants.
+4. Done 2026-12-21: the owner set Kravalg as the sole required reviewer on both environments (see "Test token reach and its mitigations").
+5. Rehearsal done 2026-12-22 (#824). Prod: in a reviewed PR set `zeroTrust.enabled: true` in `Pulumi.main.yaml`, then `/pulumi prod preview` and the approved `up`.
    While `enabled` is true, every reinstall is refused until `up` has created
    the tunnels.
 6. Reinstall the node (docs/k3s-node-bootstrap.md) to install the host
-   connector. For the ingress connector, set `enabled: true` in
+   connector. The rehearsal Contabo firewall is attached (#792), so first
+   prove the connector under it: on rehearsal-1, `cloudflared tunnel info`
+   (or the dashboard) must show connected edge connections; record the
+   protocol (QUIC on UDP 7844, or http2 on TCP 7844/443). If QUIC fails, note
+   it in the issue and keep the add-on disabled until it is understood.
+   For the ingress connector, set `enabled: true` in
    `platform/addons/cloudflared/values-<env>.yaml` after the init node has the
-   Secret.
+   Secret. Test is enabled (#751); prod stays disabled until the test connector
+   is Healthy in Cloudflare and its pod runs.
 7. Run the three checks below and record the results in the issue.
 
 ## Checks
@@ -167,6 +309,104 @@ the node's disk is readable without any Cloudflare service. A console login
 on the running node itself (a reviewed `rootPassword` or user path) is a
 follow-up decision for the owner.
 
+## Withdrawal (reverting `zeroTrust`)
+
+Owner: Kravalg (the sole approver of `contabo-test` and `contabo-prod`, and
+the holder of the Cloudflare account and the Contabo panel). Nobody else runs
+these steps; the agent or maintainer who opened the revert PR prepares it and
+hands over. Record each step with date and outcome in the issue.
+
+A revert is never just `zeroTrust.enabled: false`. Every Zero Trust object and
+DNS record is `protect`ed and `retainOnDelete`, and the pre-apply guard
+refuses every Cloudflare delete, so with the objects still in the Pulumi state
+a preview of the revert fails on the protected deletes, and with them removed
+from the state the live objects stay as they are. Both sides below are
+explicit, ordered owner steps. Work on `test` (`rehearsal`) first, then
+`prod` (`main`).
+
+### Pause instead of withdraw
+
+If the goal is only to stop the admin path for a while, disable the host
+connectors and keep everything else: through the rescue system (step 2,
+second option) delete only the link
+`/mnt/etc/systemd/system/multi-user.target.wants/vilna-host-tunnel.service`
+and boot normally; the unit stays installed but does not start. The
+hostnames keep their Access applications, so nothing becomes reachable; they
+answer with a Cloudflare tunnel error. Connector state is not drift (the
+nightly ignores a tunnel's connection outputs). The same rule means the
+nightly does not notice a rogue connector run elsewhere with a leaked tunnel
+token; that residual risk is watched only in the dashboard (the tunnel's
+connector origins) and closed by rotating the tunnel secret. Re-create the link
+(pointing to `/etc/systemd/system/vilna-host-tunnel.service`) the same way
+to resume.
+
+### Withdraw
+
+1. **Freeze.** Make sure no `/pulumi <env> up` or reinstall is queued or
+   waiting for approval, and run `contabo-state-backup.yml` by hand so a fresh
+   encrypted export of the stack exists.
+2. **Connectors.** First the ingress connector, while the admin path still
+   works: set `enabled: false` in
+   `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR). The disabled
+   chart renders no objects, and Argo CD's automated prune refuses to empty an
+   Application's whole live set (`allowEmpty` is not set), so the pods stay.
+   Run a manual sync with prune for the `cloudflared` Application in the
+   Argo CD UI, or `argocd app sync cloudflared --prune`. Confirm that
+   `kubectl -n cloudflared get pods` shows none and that the `<stack>-ingress`
+   connector shows no connections in Cloudflare. Then delete the Secret
+   `cloudflared/tunnel-token`. Then the host connectors: each node runs the
+   systemd unit `vilna-host-tunnel.service`, installed by first boot
+   (`scripts/k3s_first_boot.py`, step `host_tunnel`), with the binary
+   `/usr/local/bin/cloudflared`, the unit file
+   `/etc/systemd/system/vilna-host-tunnel.service` and the token file
+   `/etc/vilna/cloudflared/host.token`. Remove them on every node, one node at
+   a time on `main` so etcd keeps quorum, either:
+   - through the rescue system of the break-glass drill (below): mount the
+     root filesystem and delete
+     `/mnt/etc/systemd/system/multi-user.target.wants/vilna-host-tunnel.service`,
+     `/mnt/etc/systemd/system/vilna-host-tunnel.service` and
+     `/mnt/etc/vilna/cloudflared/host.token`, then boot normally; or
+   - by a reinstall (`docs/k3s-node-bootstrap.md`) once steps 3 and 5 are
+     done: with `enabled: false` the reinstall fetches no tunnel token and
+     first boot skips `host_tunnel`, so the new system has no connector. On
+     this route, do step 4's tunnel deletions only after the reinstalls.
+
+   The admin path through Access ends here; from now on a node is reached
+   only through the Contabo console. In the dashboard (Zero Trust, Networks,
+   Tunnels) every `<stack>-host-<node>` and `<stack>-ingress` tunnel must
+   show no active connector before its deletion in step 4.
+3. **Pulumi state.** On the owner's workstation, in a shell prepared like the
+   manual session of `docs/state-backend.md` section 5 but for the stack
+   `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
+   environment variables, never typed on a command line), for each Zero
+   Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
+   first, then applications, the policy, the tunnel configs and the tunnels:
+   `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
+   change only the state; no Cloudflare API call is made and the live
+   objects stay.
+4. **Live Cloudflare objects.** In the Cloudflare dashboard, in this order,
+   delete each object that step 3 removed from the state: the proxied CNAME
+   records `kube-<node>.<zone>` (DNS), then the Access applications for those
+   hostnames, then the reusable Access policy `<stack>-admins`, then the
+   tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
+   deleted only without an active connector, hence step 2 first). Deleting
+   the DNS record first means no hostname resolves while Access is being
+   removed. To keep objects, keep a dependency-closed set and record it in the
+   issue: never delete an Access application while its DNS record is kept
+   (the hostname would route to the tunnel without the Access gate), and keep
+   a tunnel only after rotating its secret (Rotation, above), because the old
+   token still sits on node disks and in etcd snapshots. A kept object is
+   unmanaged and the nightly no longer watches it.
+5. **Revert PR.** Merge the reviewed PR that sets `zeroTrust.enabled: false`
+   in `pulumi/clusters/Pulumi.<stack>.yaml`. `/pulumi <env> preview` on it
+   must show no Cloudflare Zero Trust or DNS step. If the Pulumi state step
+   came first, the nightly between steps 3 and 5 reports at most pending
+   creates, which do not block prod; if the PR merges first, the nightly
+   fails on the protected deletes and a `test` failure blocks prod.
+6. **Verify.** The next nightly `contabo-drift.yml` (or a manual dispatch)
+   is clean for the environment, the dashboard lists none of the objects of
+   step 4, and `kube-<node>.<zone>` no longer resolves.
+
 ## Public hosts (S3.10)
 
 Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
@@ -176,12 +416,13 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 
 | Key | Meaning |
 | --- | --- |
-| `enabled` | Declares one proxied CNAME per host (apex, `www`, `app`, `flags`) to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId`. |
+| `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
+| `hosts` | Optional list from `apex`, `www`, `app`, `flags` (order is ignored; unset means all four). The committed value is `[apex, www, app]`: `flags` stays out until S9.6. Adding `flags` later is one reviewed change that adds its record and its two rules. |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 | `importIds` | Existing record ids to adopt, keyed `apex`, `www`, `app`, `flags`. |
 
-The host list is fixed in code. The HTTPRoutes for these hosts belong to other
+The four names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
 stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
 
 Enable order, per stack (rehearsal first, then main):
@@ -189,36 +430,38 @@ Enable order, per stack (rehearsal first, then main):
 1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
 2. Install the edge Service (S3.1) and a route that answers the apex, `www`
    and `app`.
-3. In the Cloudflare dashboard, look up the four names. Delete a conflicting
+3. In the Cloudflare dashboard, look up the listed names. Delete a conflicting
    A, AAAA or CNAME record by hand, or commit the id of a record that already
    points at this tunnel in `importIds`. The import succeeds only when the
    live record matches the declared one exactly; on a mismatch the preview
    shows the diff or warning, `up` fails and nothing is overwritten. Do not touch MX or TXT
    records, and check that no MX target or SPF `a` mechanism uses one of the
    four names (proxying changes their A and AAAA answers).
-4. Set `enabled: true` and `serve: true`, run `/pulumi <env> preview` (expect
-   one tunnel config update and four record creates or imports, no delete or
-   replace), then the approved `up`.
-5. Check: `dig +short` returns Cloudflare addresses; `curl -sI
-   https://flags.<zone>/` gives 404; `curl -s -o /dev/null -w '%{http_code}'
-   -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives 404 until the
-   relay route of S9.6 exists. The apex, `www` and `app` answer from
-   the holding-page route. An external scan of the four names finds no Argo CD,
-   Grafana or kube API.
+4. Set `enabled: true` and `serve: true` (keep `hosts: [apex, www, app]`), run
+   `/pulumi <env> preview` (expect one tunnel config update and three record
+   creates or imports, no delete or replace), then the approved `up`.
+5. Check: `dig +short` returns Cloudflare addresses for the apex, `www` and
+   `app`, and they answer from the holding-page route. `flags.<zone>` has no
+   record and does not resolve. An external scan of the names finds no Argo
+   CD, Grafana or kube API. With `flags` listed (S9.6): `curl -sI
+   https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w
+   '%{http_code}' -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives
+   404 until the relay route exists.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched. The pre-apply guard refuses
 every DNS delete, so removing a record is a manual dashboard step followed by
-`pulumi state delete` of the protected resource. The guard also checks each
-tunnel config and fails closed on anything unknown. Names are checked against
-the stack zone (`vilnacrm.com` for main/prod, `vilnacrmtest.com` for
-rehearsal/test): every rule but the last has a hostname, the last is exactly a
-hostless, pathless `http_status:404`, public hosts appear only in the stack's
-ingress config and route to 404 or the edge Service (flags: the 404, or the
-exact OFREP path) with no `originRequest`, admin hosts only to
-`tcp://127.0.0.1:6443` in their own host config. A DNS record must be the zone,
-`www.`, `app.`, `flags.` or `kube-<node>.` of the zone and point at
-`<tunnel id>.cfargotunnel.com`.
+`pulumi state delete` of the protected resource. The pre-apply guard builds the
+expected set from the committed config (`public_hosts`, `public_serve`,
+`public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
+proxied CNAMEs of the zone's names that point at the ingress tunnel id, and
+the ingress tunnel config as exactly the public rules in program order
+(apex, `www`, `app`, then for `flags` the OFREP-path rule and a 404 for the
+rest of that host) followed by the catch-all 404. Any other record, rule,
+service, path or `originRequest` key is refused; with `publicHosts` off the
+ingress config must be the bare 404. The nightly drift edge pass already
+covers `DnsRecord` and tunnel config URNs, so the new resources are checked
+without a change to the token.
 
 ## Follow-ups
 
@@ -226,9 +469,7 @@ exact OFREP path) with no `originRequest`, admin hosts only to
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
-- Bind `tunnel_id` and `zone_id` in the guard once the zone ids are committed.
-- Origin TLS to the edge (S3.2): the https edge form together with the guard's
-  `originRequest` allowance, in one reviewed change.
-- Edge installation and routes for the public hosts (S3.1, S7.8, S39.12).
-- Attaching the Contabo firewall (#792); check it keeps outbound 7844 and 443.
+- Edge Service and routes for the public hosts (S3.1, S7.8, S39.12); `flags`
+  host and OFREP relay (S9.6).
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.
+- Edge TLS settings and managed WAF: see [Cloudflare edge TLS](cloudflare-edge-tls.md).

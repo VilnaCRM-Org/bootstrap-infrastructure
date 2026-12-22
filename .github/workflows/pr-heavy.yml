@@ -1,0 +1,231 @@
+name: PR Heavy Suites
+
+# Issue #257: on a draft PR the required Mutation, Integration and Local Battery
+# jobs only run a stub step that fails at once, so the check can never pass
+# before the real suite ran. The informational Argo CD e2e matrix skips on
+# drafts and Detect changes is skipped on drafts. `ready_for_review` runs the
+# real suites on the same head SHA.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+# actions: read lets the dev image restore check the pull request cache scope.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  changes:
+    name: Detect changes
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      platform: ${{ steps.detect.outputs.platform }}
+      bats: ${{ steps.detect.outputs.bats }}
+      docker: ${{ steps.detect.outputs.docker }}
+      yaml: ${{ steps.detect.outputs.yaml }}
+      evidence: ${{ steps.detect.outputs.evidence }}
+      service_publish: ${{ steps.detect.outputs.service_publish }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: detect
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci_changes.py
+
+  mutation:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    name: Mutation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+    steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Mutation runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      # No cached image here: Mutation is the one required Docker check that
+      # Local Battery's fresh build does not repeat, so it always builds.
+      - name: Start development environment
+        run: make start
+
+      - name: Run mutation suite inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: make test-mutation
+
+      - name: Upload semantic security mutation evidence
+        if: ${{ always() && !github.event.pull_request.draft }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: semantic-security-mutation
+          path: .artifacts/security-mutation
+          if-no-files-found: warn
+          retention-days: 7
+
+  integration:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    name: Integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
+    steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Integration runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
+      - name: Start development environment
+        run: make start
+
+      - name: Run integration suite inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: |
+          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
+            make test-integration
+          else
+            make test-integration-unprivileged
+          fi
+
+  local_battery:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true' || needs.changes.outputs.evidence == 'true') }}
+    name: Local Battery
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
+    steps:
+      - name: Wait for ready for review
+        if: ${{ github.event.pull_request.draft }}
+        run: |
+          echo "::error::Draft PR: Local Battery runs when the PR is marked ready for review (issue #257)."
+          exit 1
+
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      # No cached image here: make ci-pr runs make build, which would rebuild
+      # a loaded image from scratch; building in make start warms the layer cache.
+      - name: Start development environment
+        run: make start
+
+      - name: Run non-mutation PR battery inside Docker
+        env:
+          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        run: |
+          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
+            make ci-pr
+          else
+            make ci-pr-unprivileged
+          fi
+
+  cluster:
+    needs: changes
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+    name: Argo CD e2e (${{ matrix.cluster }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster:
+          - k3d
+          - kind
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      - name: Run the disposable-cluster e2e
+        env:
+          CLUSTER: ${{ matrix.cluster }}
+        run: make test-platform-cluster
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-tree-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload netpol matrix evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-tenancy-netpol-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/**/netpol.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload library chart smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-chart-smoke-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/**/chart-smoke.txt
+          if-no-files-found: ignore
+          retention-days: 7

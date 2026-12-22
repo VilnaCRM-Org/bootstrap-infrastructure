@@ -1,7 +1,8 @@
 # State-backend runbook (issue 749, S38.1, FR-12..FR-16)
 
 This runbook covers the Cloudflare R2 state backend that
-`contabo-pulumi.yml` and `contabo-state-backup.yml` use, and the one
+`contabo-pulumi.yml`, `contabo-drift.yml` (read-only nightly preview) and
+`contabo-state-backup.yml` use, and the one
 bootstrap Pulumi project (`pulumi/state-backend/`) that creates it. Every
 step is owner-run on the owner's workstation. **Never run the bootstrap stack
 in CI.** Follow the sections in order; each command is complete as written.
@@ -167,23 +168,70 @@ including the secret-name check and the first `/pulumi` runs, is in
 The bootstrap project also creates two account-owned tokens,
 `contabo-clusters-test-admin` and `contabo-clusters-prod-admin`: Workers R2
 Storage Write, Cloudflare Tunnel Write and Access: Apps and Policies Write on
-the account, plus DNS Write on only that environment's zone. Each is stored as
+the account, plus DNS Write, Zone Settings Write and Zone WAF Write (#691) on only that environment's zone. Each is stored as
 the environment secret `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` of `contabo-test` and
-`contabo-prod`. Existing tokens and secrets do not change, so the preview must
-show only creates (two tokens, two environment secrets).
+`contabo-prod`. Existing tokens and secrets do not change, so the first
+preview must show only creates (two tokens, two environment secrets). Tokens
+created while `zoneIds` were placeholders are updated in place once the ids are
+committed.
 
 - New config `contabo-state-backend:zoneIds` with `test` and `prod` in
   `pulumi/state-backend/Pulumi.state.yaml`, both `REPLACE_WITH_` placeholders
   until the Cloudflare zones exist (#763). While one is a placeholder, that
-  token is declared without its DNS policy and the preview warns; commit the
+  token is declared without its zone policy (DNS, Zone Settings and Zone WAF
+  Write) and the preview warns; commit the
   zone id and run `make state-backend-up` again to add it.
 - Permission groups are matched by name and scope
   (`com.cloudflare.api.account` or `com.cloudflare.api.account.zone`), exactly
-  once each; a missing or duplicate match fails the run. The exact scope strings
-  are confirmed at the first preview.
-- Residual risk: Tunnel and Access permissions are account-wide, so the test
-  token can change prod tunnels and Access objects. Keep the `contabo-test`
-  approval as strict as `contabo-prod`. Details in `docs/r2-buckets.md`.
+  once each; a missing or duplicate match fails the run, including the two
+  #691 groups (Zone Settings Write, Zone WAF Write), so a wrong name blocks the
+  #751 token creates too. The exact names and scope strings are confirmed at
+  the first preview.
+- Residual risk: R2 Storage Write, Tunnel Write and Access Write cannot be
+  narrowed below the account, so the test token can reach prod tunnels,
+  Access objects and R2 buckets by direct API calls. Reviewed plans are held
+  to the stack's own resources by the pre-apply guard, which runs from the PR
+  head, so the environment approval of the apply, after reviewing the whole
+  diff, is the boundary against a write-access author. Mitigations and the
+  owner's environment settings: `docs/cloudflare-access.md`, "Test token reach
+  and its mitigations".
+
+## 2c. Issue 751 additions (edge drift read tokens)
+
+The bootstrap project also creates, per environment (`test`, `prod`):
+
+- the GitHub environment `contabo-<env>-drift` of this repository: no
+  required reviewer, administrator bypass off, and one deployment branch
+  policy, the branch `main` (`custom_branch_policies: true`,
+  `protected_branches: false`);
+- the account-owned, read-only token `contabo-clusters-<env>-edge-read`:
+  Cloudflare Tunnel Read and Access: Apps and Policies Read on the account,
+  and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only that
+  environment's zone (the zone policy is left out, with a warning, while
+  `zoneIds.<env>` is a placeholder). It holds no write group and no R2 group,
+  and never Tunnel Write, which can read connector tokens;
+- the environment secret `CLOUDFLARE_EDGE_READ_TOKEN` of
+  `contabo-<env>-drift`, read only by the edge pass of the nightly `drift`
+  job of `contabo-drift.yml` (`docs/contabo-provider.md`, "Drift and
+  idempotence").
+
+The six groups are matched by name and scope exactly once each, like the
+admin groups; `Access: Apps and Policies Read` also exists at zone scope,
+which is why the scope is part of the match. The names come from the
+Cloudflare API token permissions reference (checked 2026-12-22); the scope
+strings are confirmed at the first preview.
+
+Owner step: run `make state-backend-preview` from the PR head. It must show
+only creates: two environments, two deployment branch policies, two tokens
+and two environment secrets, and no change to any existing token or secret.
+Then `make state-backend-up`, then the offline export (section 4). The
+nightly drift job fails closed (both legs `failed`, and a `test` failure
+blocks `/pulumi prod up`) until the environment, its branch policy and the
+secret exist, so apply this before the PR merges or right after it. To
+confirm without reading a value: Settings, Environments, `contabo-<env>-drift`
+lists `main` under "Deployment branches and tags" and the secret
+`CLOUDFLARE_EDGE_READ_TOKEN`; the next nightly (or a manual dispatch of
+`contabo-drift.yml` from `main`) reaches the analysis for both environments.
 
 ## 3. Passphrases and salts
 

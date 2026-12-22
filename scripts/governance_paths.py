@@ -64,6 +64,9 @@ GOVERNANCE_PATH_GLOBS: tuple[str, ...] = (
     "/.github/workflows/governance-promotion.yml",
     "/.github/workflows/pulumi-pr-command-runner.yml",
     "/.github/workflows/pulumi-pr-commands.yml",
+    "/tests/unit/test_contabo_preapply_guard.py",
+    "/tests/unit/test_contabo_clusters_zero_trust_program.py",
+    "/tests/unit/test_contabo_stack.py",
 )
 
 

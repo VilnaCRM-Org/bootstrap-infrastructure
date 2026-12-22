@@ -1,4 +1,4 @@
-# a prod namespace carries deny-prod-priority
+# a prod namespace carries deny-other-priority
 base: website
 patch:
   - op: add
@@ -6,7 +6,7 @@ patch:
       apiVersion: v1
       kind: ResourceQuota
       metadata:
-        name: deny-prod-priority
+        name: deny-other-priority
         namespace: website
       spec:
         hard:
@@ -14,6 +14,6 @@ patch:
         scopeSelector:
           matchExpressions:
             - scopeName: PriorityClass
-              operator: In
+              operator: NotIn
               values:
-                - vilna-prod
+                - vilna-test

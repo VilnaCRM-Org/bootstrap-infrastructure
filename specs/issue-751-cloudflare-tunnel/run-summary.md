@@ -54,7 +54,57 @@ the same briefs.
 | --- | --- | --- | --- |
 | 1 | FAIL: F1 Zero Trust resources lacked `retainOnDelete` (guard would refuse `up`); F2 VNC runbook assumed a console login that does not exist; F3 probe risk (known); F4 empty log | not run (fr-nfr failed first) | 5dbe007 |
 | 2 | PASS (static; F1/F2 fixed, F3 probe risk stays an owner pre-enable check) | PASS (1444 touched-suite tests run by the reviewer) | e5e4f80 |
+| 3 | FAIL: F1 RI018 reused (main's #792 attach code); F2 #792 attach still listed as follow-up, no 7844/443 check under the firewall; F3 two docs claim Access works today | FAIL: same RI018 clash (953 tests pass) | 8e6254c (merge of #804/#817) |
+| 4 | FAIL: N1 docs/k3s-node-bootstrap.md admin-access section and host-layer check still claimed Access works after any reinstall; N2 stale `ri018` test name; N3 blank line split this table; N4 architecture scope note | PASS (2227 tests run serially by the reviewer) | d6a9e62 |
+| 5 | FAIL: F1 host-layer check row named the rescue system, which cannot load the node ruleset, and Access gives no host shell; A1 advisory VNC wording | PASS at round 4; diff since is docs only | 924d785 |
+| 6 (loop 4/5) | PASS (static; advisories A2 VNC wording in design summaries, A3 debug image to pin with the credentials follow-up) | PASS carried from round 4: the diff since d6a9e62 is docs, specs and one test rename | 132b854 |
+| C1 (combined #751 + #691 gate, loop 1/5) | FAIL: F1 Access owner step 3 committed state `zoneIds` without clusters `zeroTrust.zoneId`, which fails `test_committed_zone_ids_match_the_clusters_zone`; F2 token scope docs lacked Zone Settings/WAF Write; F3 first preview 'creates' vs 'updates in place' | FAIL: same docs contradiction (2250 tests pass, no code bug) | d9fd4e8 |
+| C2 (loop 2/5) | FAIL: same r2-buckets.md rows/R3, 751 D5 note, and this log's 'everywhere' claim | FAIL: docs/r2-buckets.md token rows and R3 still listed DNS Write as the only zone grant; Pulumi.state.yaml comment and 751 architecture note likewise (67 tests pass) | b8e5d7f |
+| C3 (loop 3/5) | FAIL: #691 spec owner step 1 'merge #808, then this PR' and D8 retarget note (fixed in c7ee63e) | FAIL at 8f4a6ca on the same line; PASS at c7ee63e (575 tests) | 8f4a6ca / c7ee63e |
+| C4 (loop 4/5) | PASS (static; both stories' ACs traced, no contradictions) | PASS carried from C3 at c7ee63e (diff since: this log only) | 4ea2fab |
 
-Round 2 is the final gate. The next commit changes only this log and one
-docstring line (RI018 belongs to `apply`, as the reviewer noted); CI must be
-green on that head before the PR is marked ready.
+Round 2 passed on e5e4f80. Merging main (#792/#817/#804) reopened the gate.
+Round 3 fixes: the tunnel token check is now RI020; owner step 6 in
+docs/cloudflare-access.md proves the host connector under the attached
+rehearsal firewall (record QUIC or http2); the rehearsal stack comment and
+docs/k3s-node-bootstrap.md now say Access applies only after zeroTrust is
+enabled and the node is reinstalled. A generic one-code-one-meaning test was
+not added: codes are plain string literals, and the reviewers' grep is the
+cheaper check (decision: keep scope small).
+
+Round 4 fixes: the admin-access section and host-layer check in
+docs/k3s-node-bootstrap.md and two rows in docs/contabo-provider.md now say
+Access applies once `zeroTrust` is enabled, else the rescue system plus VNC;
+the test is renamed to `..._are_ri020_...`; the table is joined; the
+architecture scope note records the attached rehearsal firewall.
+
+Round 5 fixes: the host-layer row now names `kubectl debug node` over the
+Access kube path once admin kube credentials exist, and PENDING until then;
+the first-boot recovery line says rescue system plus VNC. Loop count: rounds
+3-5 are loops 1-3 of the gate requested after the #804 merge (rounds 1-2 were
+the earlier gate), so round 6 is loop 4 of 5.
+
+Round 6 is the final gate for the post-merge head. This commit changes only
+this log; CI must be green on it.
+
+Combined head. The owner merged #820 (#691 edge TLS) into this branch as
+b319c65, and 8128804 committed the owner's non-secret Access values
+(`accessIdentityProviderId`, `accessGithubTeam: infra-admins`; `enabled` stays
+false) and merged main (#815). Round C1 fixes (docs only, plus one warning
+string and its test): one PR commits the zone ids in both stacks; the admin
+token scope lists DNS, Zone Settings and Zone WAF Write in the Access,
+edge-TLS and state-backend docs (C2 then found r2-buckets.md, the state stack
+comment and the 751 D5 note, fixed in the next commit); the first
+state-backend preview shows creates, and only already-existing tokens update
+in place. The combined head opened a new gate (C1, C2, ...), as the owner's
+coordinator asked for one gate over the combined diff.
+
+C4 is the final combined gate. The next commit changes only this log; CI
+must be green on it.
+
+Merge of main #753 (shared-cluster isolation) after the combined gate:
+conflicts only in the `test-platform-tenancy` help text, the PT012/PT013 rows
+of docs/platform-tree.md and appended tests in tests/unit/test_platform_tree.py;
+both sides kept. No #751/#691 behaviour changed, so the gate verdict stands.
+Platform suites: 784 passed, platform_tree and platform_tenancy at 100% line
+and branch.

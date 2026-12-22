@@ -51,3 +51,8 @@
 /pulumi/infra/github_identity.py                 @Kravalg
 /pulumi/infra/platform_control_iam.py            @Kravalg
 /pulumi/infra/platform_iam.py                    @Kravalg
+
+# Zero Trust pre-apply guard, redaction and reference-pin tests (#751)
+/tests/unit/test_contabo_preapply_guard.py       @Kravalg
+/tests/unit/test_contabo_clusters_zero_trust_program.py @Kravalg
+/tests/unit/test_contabo_stack.py                @Kravalg

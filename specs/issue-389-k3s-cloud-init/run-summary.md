@@ -120,8 +120,109 @@ Decisions:
 - The committed-config firewall guard reports as `firewall-config`.
 
 Follow-ups (low): a report key outside the node-name pattern is dropped from
-the projection rather than counted; a non-mapping `applications` container
-renders `missing` rather than `invalid`.
+the projection rather than counted. The non-mapping `applications` case was
+resolved in #816: the projection now shows it as `invalid/invalid`. Only the
+raw, unprojected summary path still renders `missing`.
+
+## Follow-up PR #814: redact hidden values in the done-report projection
+
+A security review of merged #799 found that `project_reports` checked the
+node-written fields only against their allowlist patterns. Unlike
+`_report_field` on the summary path, it did not check them against the run
+credentials. #814 passes every run credential (the `PREVIEW_SCRUB_ENV` set:
+Contabo, R2, Pulumi passphrase, Cloudflare token) into the projection. A field that
+equals or contains a credential becomes `invalid`, and a node name that does
+is dropped. The apply re-preview now projects inside its credentialed step,
+after the plaintext plan is shredded.
+
+| Iteration | Head | FR/NFR reviewer | Code review (high) | Fixed next |
+| --- | --- | --- | --- | --- |
+| 1/5 | 36c39b2 | CONDITIONAL: F1 medium (apply re-preview projected without credentials), F2 low (wording), F3 info (falsy `failedCheck`) | PASS | 7612800 |
+| 2/5 | 7612800 | CONDITIONAL: R1 low (runbook wording on dropped names), R2 low (projection before `shred`) | PASS | fbe20f5 |
+| 3/5 | fbe20f5 | PASS | PASS | none |
+| 4/5 | 15c99c3 | CONDITIONAL: C1 medium (coverage evidence without invocation, exit code and hash), P1 medium (gate count restarted at 1/5), L1–L3 low (test covered 3 of 8 credentials; stale evidence; wording) | PASS | 67d63b4 |
+| 5/5 | 67d63b4 | PASS (low: summary CLI test covered one credential; stale evidence line) | PASS (low: date of the summary fix) | test and log text only |
+
+Iteration 4 follows two changes: CodeRabbit asked for every run credential to
+be scrubbed (1736532), and #816 was merged into this branch (561f830). From
+1736532 on `project-reports`, and from 67d63b4 on `summarize`, scrub the full
+`PREVIEW_SCRUB_ENV` set (Contabo OAuth2 values, R2 keys, Pulumi passphrase,
+Cloudflare token) through `_run_secret_values`, the same helper as the redacted
+preview. The `project-reports` and `summarize` CLI tests both run every name in
+that set.
+
+Local evidence at 67d63b4 (cwd: the #814 worktree):
+- `uv run pytest -q -p no:cacheprovider tests/unit/test_contabo_{stack,reinstall,workflow_contract,preapply_guard}.py --cov=scripts --cov-branch --cov-report=json:…`
+  exited 0 with 804 passed. Coverage: `contabo_stack.py` 701 statements and
+  222 branches, 0 missed; `contabo_reinstall.py` 881 and 212, 0 missed.
+  coverage.json sha256 starts with `d8de18ff08157a6c`.
+- `-k "contabo or k3s or cluster or doc or workflow" tests/unit` exited 0
+  with 2125 passed.
+- `ruff check scripts tests` and `xenon -b B -m B -a A` on both scripts
+  exited 0.
+- CI on 67d63b4: 49 checks passed. The owner cancelled Ruff, Architecture and
+  Dependency Hygiene when PR CI was paused for deployments. These lanes must
+  run again after the pause.
+
+Iteration 5/5 passed both reviews. Its low findings change only test and log
+text, not behaviour.
+
+Earlier local evidence, at fbe20f5: 212 passed in the two contabo test files, with
+`scripts/contabo_stack.py` at 100% line and branch coverage (687 statements,
+216 branches). ruff, xenon B/B/A, actionlint, yamllint and gitleaks are clean.
+ty with the Make flags shows only the existing `deployment_controller.py:397`
+warning.
+
+Decisions:
+- A node name that holds a credential is dropped, not renamed. A key renamed to
+  `invalid` could collide with another key.
+- The rule is "contains", not only "equals", to match `_scrub`/`redact_text`.
+- An empty credential value is ignored, because it would otherwise invalidate
+  every field.
+
+Follow-ups (low, not blocking):
+- No live workflow run yet shows that the artifact and both comments hold no
+  credential substring.
+- In apply-plan, a failure of `fetch` or `gpg` before the shred still leaves
+  the plaintext `plan.json` on the runner (pre-existing). An EXIT trap that
+  shreds it would close this.
+- `result` and `generation` take only fixed values and are not checked
+  against credentials. The risk is negligible.
+
+## Follow-up PR #816: n/a for join-node applications
+
+The rollout is complete. #802 merged at 12:40:45Z (16:40 Tbilisi), and the
+#802 preview shows `Verified nodes: main-1, main-2, main-3`. A join node checks
+no Argo CD Applications, so the main-2 report read `root missing, argocd
+missing`, which looks like a failure. #816 adds `joinNodes` (the ledger's
+join-role nodes) to the hashed reinstall plan. The summary shows
+`applications n/a (join)` for such a node when its report names no
+application. The role comes from the reviewed ledger, never from the node. A
+malformed applications value is now projected as `invalid/invalid`, never
+n/a.
+
+| Iteration | Head | FR/NFR reviewer | Code review (high) | Fixed next |
+| --- | --- | --- | --- | --- |
+| 1/5 | 99f8eca | PASS (low: malformed value read as n/a; docs on hashing) | PASS (low: tests not tied to their node line) | 766cc69 |
+| 2/5 | 766cc69 | PASS | PASS | none |
+
+Local evidence at 766cc69: 795 tests passed in the four contabo unit files,
+with `contabo_stack.py` and `contabo_reinstall.py` at 100% line and branch
+coverage. The wider `-k` set passed 2077. ruff and xenon B/B/A are clean.
+
+Decisions:
+- The role comes from the ledger through the plan, not from the committed
+  stack config. The ledger records the role applied for the generation that
+  reported.
+- The first `up` after this merges needs a fresh preview, because the plan hash
+  now includes `joinNodes`. No reinstall is pending.
+
+Follow-ups (low):
+- A raw, unprojected report with a non-mapping applications value still
+  renders `missing` in `summarize`. CI always passes the projection, so the
+  comment is not affected.
+- The main-cluster firewall attach (#806 step 5) is unblocked, because all
+  three main nodes are verified.
 
 ## Owner steps
 

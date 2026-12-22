@@ -46,7 +46,7 @@ false positives around `Output.apply` and the coverage bootstrap shim.
 
 ## CI coverage
 
-GitHub Actions now includes a dedicated `python-quality.yml` workflow that runs:
+GitHub Actions now includes dedicated Python quality jobs in `pr-checks.yml` that runs:
 
 - `make test-ruff`
 - `make test-ty`
@@ -55,7 +55,7 @@ GitHub Actions now includes a dedicated `python-quality.yml` workflow that runs:
 - `make test-dependency-hygiene`
 - `make test-coverage`
 
-The aggregate `pulumi-local.yml` workflow also covers the quality gates by
+The aggregate `Local Battery` job in `pr-heavy.yml` also covers the quality gates by
 running `make ci-pr`, which includes the non-mutation structural, quality, unit,
 integration, and CLI checks while keeping mutation isolated in its dedicated
 workflow.

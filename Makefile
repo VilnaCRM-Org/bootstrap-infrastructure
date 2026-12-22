@@ -226,21 +226,21 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	$(COMPOSE) run --rm $(CHARTS_COMPOSE_SERVICE) uv run python ./scripts/platform_library_chart.py ci \
 		--repo-root . --output-dir .artifacts/platform-library-chart
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_chart_smoke.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 CLUSTER ?= k3d
 
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT012) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT013) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_chart_smoke.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) and unit-test the cloudflared add-on chart with the pinned helm and helm-unittest.
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN014) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013); unit-test the cloudflared add-on chart with helm-unittest.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
@@ -249,6 +249,8 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind.
 	uv run python ./scripts/platform_tree.py e2e --cluster $(CLUSTER)
@@ -698,6 +700,12 @@ edge-spike-render: ## Validate edge harness pins and render its manifests.
 
 edge-spike-report: ## Recompute the verdict of a saved edge harness report.
 	uv run python scripts/k8s_edge_spike.py report --report-dir $(EDGE_SPIKE_REPORT_DIR)
+
+# Read-only external probe of Cloudflare edge TLS (issue 691): HOST=<hostname>.
+.PHONY: edge-tls-probe
+
+edge-tls-probe: ## Probe a hostname for HTTPS redirect, TLS 1.2 floor and h2 (HOST=example.com, WAF=1 adds the managed-WAF probe).
+	uv run python scripts/edge_tls_probe.py --host "$(HOST)"$(if $(WAF), --waf)
 
 test-battery:
 	$(MAKE) test-pulumi

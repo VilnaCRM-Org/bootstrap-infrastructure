@@ -38,8 +38,8 @@ Names only. No value is ever written down, printed or committed.
 | `vilnacrm-pulumi-state-r2` (existing) | Item Read/Write on `vilnacrm-pulumi-state` (eu) | org `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | unchanged |
 | `contabo-clusters-r2-read` | Workers R2 Storage Read, account | org `CLOUDFLARE_R2_READ_TOKEN` | selected: this repository |
 | `contabo-clusters-r2-admin` | Workers R2 Storage Write, account | env `CLOUDFLARE_R2_ADMIN_TOKEN` | `contabo-test`, `contabo-prod` |
-| `contabo-clusters-test-admin` (issue 751) | Workers R2 Storage Write, Cloudflare Tunnel Write, Access: Apps and Policies Write (account) plus DNS Write on the test zone only | env `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` | `contabo-test` |
-| `contabo-clusters-prod-admin` (issue 751) | same, DNS Write on the prod zone only | same name | `contabo-prod` |
+| `contabo-clusters-test-admin` (issue 751) | Workers R2 Storage Write, Cloudflare Tunnel Write, Access: Apps and Policies Write (account) plus DNS Write, Zone Settings Write and Zone WAF Write (#691) on the test zone only | env `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` | `contabo-test` |
+| `contabo-clusters-prod-admin` (issue 751) | same, the three zone grants on the prod zone only | same name | `contabo-prod` |
 | `k3s-etcd-main` | Item Read/Write on `backups-etcd` | env `K3S_ETCD_S3_ACCESS_KEY_ID`, `K3S_ETCD_S3_SECRET_ACCESS_KEY` | `contabo-prod` |
 | `k3s-etcd-rehearsal` | Item Read/Write on `backups-etcd-rehearsal` | same names | `contabo-test` |
 
@@ -59,6 +59,13 @@ In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
   PR-head code).
 - `r2-backup-inventory.yml`: from `CLOUDFLARE_R2_READ_TOKEN`, on the fetch
   step only. It lists object metadata and uploads no artifact.
+- `contabo-pulumi.yml` `idempotence` and `contabo-drift.yml` `drift`: from
+  `CLOUDFLARE_R2_READ_TOKEN`, on their one Pulumi preview step. The nightly
+  drift R2 pass excludes the Zero Trust, DNS, ruleset and zone setting types
+  the token cannot read; its edge pass refreshes only those types with the
+  separate read-only `CLOUDFLARE_EDGE_READ_TOKEN` of `contabo-<env>-drift`
+  (issue 751; `docs/contabo-provider.md`, "Drift and idempotence"). Each
+  Pulumi process gets exactly one of the two tokens.
 - No other job or step holds either secret. The Pulumi program never passes the
   token to the provider, so it is not in state or in the plan digest. The
   preview redaction also scrubs it.
@@ -189,12 +196,16 @@ Limits:
   later pg backups hold customer data, so before those buckets hold data enable
   k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
   S1.8 and follow-up #796).
-- R3 (issue 751): Tunnel and Access permissions are account-wide on one Free
-  account, so the test token (`contabo-clusters-test-admin`) can still change
-  prod tunnels and Access applications; only DNS Write is limited to one zone.
+- R3 (issue 751): R2 Storage Write, Tunnel Write and Access Write are
+  account-wide on one Free account, so the test token
+  (`contabo-clusters-test-admin`) can reach prod buckets, tunnels and Access
+  applications by direct API calls; only the zone grants (DNS, Zone Settings
+  and Zone WAF Write) are limited to one zone. The pre-apply guard holds every
+  reviewed plan to the stack's own resources (docs/cloudflare-access.md, "Test
+  token reach and its mitigations").
   Keep the `contabo-test` environment approval as strict as `contabo-prod`. The
   zone ids come from the state-backend config `zoneIds` (`test`, `prod`); while
-  one is a `REPLACE_WITH_` placeholder that token is created without its DNS
+  one is a `REPLACE_WITH_` placeholder that token is created without its zone
   policy and a warning is shown.
 - The provider behaviour (permission group names, `location` casing, lock
   condition fields) is verified only by the first owner preview.

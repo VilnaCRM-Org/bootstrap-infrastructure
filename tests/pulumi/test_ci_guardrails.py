@@ -35,7 +35,7 @@ def _triggers(workflow: dict) -> dict:
 
 def test_security_scan_workflow_runs_repo_make_targets() -> None:
     """Keep the security-scan workflow easy to reproduce locally."""
-    workflow = _workflow("security-scans.yml")
+    workflow = _workflow("pr-checks.yml")
     jobs = workflow["jobs"]
 
     assert jobs["secrets"]["timeout-minutes"] == 10
@@ -205,7 +205,8 @@ def test_guardrail_docs_are_indexed_from_root_docs() -> None:
 def test_new_workflows_keep_actions_pinned_to_full_shas() -> None:
     """Avoid drifting back to mutable action tags in the new workflows."""
     for workflow_name in (
-        "security-scans.yml",
+        "pr-checks.yml",
+        "pr-heavy.yml",
         "codeql.yml",
         "scorecard.yml",
         "well-architected-evidence.yml",

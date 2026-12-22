@@ -12,10 +12,11 @@ config:
   github:owner: VilnaCRM-Org
   contabo-state-backend:accountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-state-backend:repositoryId: "1098568429"
-  # Cloudflare zone ids (issue 751) for the DNS Write policy of the per-
-  # environment clusters admin tokens. While a value is a placeholder, the
-  # token is declared without its DNS policy and a warning is shown.
+  # Cloudflare zone ids (issues 751, 691) for the zone policy (DNS, Zone
+  # Settings and Zone WAF Write) of the per-environment clusters admin tokens.
+  # While a value is a placeholder, the token is declared without its zone
+  # policy and a warning is shown.
   contabo-state-backend:zoneIds:
-    test: REPLACE_WITH_TEST_ZONE_ID
-    prod: REPLACE_WITH_PROD_ZONE_ID
+    test: d8065539a4e1bf7bbeae51f9af365e3f
+    prod: ab691b1703ae35c31088fc45151b08fb
 encryptionsalt: v1:kcKiDF20AlI=:v1:vrg7zHusKYfRZDy3:N7MouJhhvBpl2q1pi6H3DWWtptXheg==

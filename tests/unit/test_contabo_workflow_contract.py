@@ -38,7 +38,13 @@ PINNED_ACTIONS = {
     "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
     "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065",
 }
-CREDENTIALED_JOBS = {"preview-run", "apply-plan", "apply-run", "reinstall-run"}
+CREDENTIALED_JOBS = {
+    "preview-run",
+    "apply-plan",
+    "apply-run",
+    "idempotence",
+    "reinstall-run",
+}
 CREDENTIAL_FREE_JOBS = {"preview-check", "apply-guard"}
 SECRET_STEPS = {
     (
@@ -47,6 +53,10 @@ SECRET_STEPS = {
     ),
     ("apply-plan", "Log in, re-preview, check and save the plan with credentials"),
     ("apply-run", "Apply only the re-verified saved plan"),
+    (
+        "idempotence",
+        "Preview again after the apply and require no changes with credentials",
+    ),
     (
         "reinstall-run",
         "Reinstall the approved pending node with the bootstrap secrets",
@@ -85,6 +95,7 @@ R2_SECRETS = {
 CLOUDFLARE_TOKEN_BY_JOB = {
     "preview-run": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
     "apply-plan": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
+    "idempotence": "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}",
     # Issue 751: the per-environment clusters admin token; the fallback to the
     # old shared R2 admin token lasts until `make state-backend-up` has run.
     "apply-run": (
@@ -417,7 +428,7 @@ def test_pulumi_cloudflare_tokens_are_mapped_per_job_on_the_pulumi_step_only() -
         assert "CLOUDFLARE" not in yaml.safe_dump(job.get("outputs", {})), name
     for name in set(PULUMI_JOBS) - CREDENTIALED_JOBS:
         assert "CLOUDFLARE" not in yaml.safe_dump(PULUMI_JOBS[name]), name
-    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 2
+    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 3
     assert PULUMI_TEXT.count("CLOUDFLARE_R2_ADMIN_TOKEN") == 1
 
 
@@ -436,6 +447,7 @@ def test_pulumi_permissions_are_least_privilege() -> None:
         "pull-requests": "read",
     }
     assert PULUMI_JOBS["preview-run"]["permissions"] == {"contents": "read"}
+    assert PULUMI_JOBS["idempotence"]["permissions"] == {"contents": "read"}
     assert PULUMI_JOBS["preview-check"]["permissions"] == {
         "contents": "read",
         "actions": "read",
@@ -493,6 +505,7 @@ def test_pulumi_every_job_has_exactly_one_checkout_pinned_to_github_sha() -> Non
         "apply-plan",
         "apply-guard",
         "apply-run",
+        "idempotence",
         "reinstall-run",
     ]
     for job in checkout_jobs:
@@ -571,6 +584,11 @@ def test_pulumi_apply_is_split_into_plan_guard_and_run() -> None:
     )["run"]
     for command in (" pin ", " nodes", " firewall ", " preview ", " unset "):
         assert command in guard_run
+    assert (
+        '"${guard[@]}" preview --input "${preview}" --stack-config "${config}"'
+        in guard_run
+    )
+    assert 'preview="${out}/preview.redacted.json"' in guard_run
     assert "--skip-product" in guard_run
     assert guard_run.count("--operation up") == 2  # unset and check, both apply-only
     assert PULUMI_JOBS["apply-guard"]["env"]["PREVIEW_DIGEST"] == (
@@ -673,12 +691,13 @@ def _secret_step(job: str) -> dict[str, Any]:
 def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> None:
     """Fix 2/H3: never the raw preview, never plan.json in clear, never discover."""
     uploads = _uploads()
-    assert len(uploads) == 3
+    assert len(uploads) == 4
     names = {upload["with"]["name"] for upload in uploads}
     assert names == {
         "contabo-preview-${{ github.run_id }}-${{ github.run_attempt }}",
         "contabo-apply-plan-${{ github.run_id }}-${{ github.run_attempt }}",
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}",
+        "contabo-idempotence-${{ github.run_id }}-${{ github.run_attempt }}",
     }
     files = {upload["with"]["name"]: _upload_files(upload) for upload in uploads}
     temp = "${{ runner.temp }}/contabo"
@@ -705,6 +724,10 @@ def test_pulumi_artifacts_carry_only_redacted_preview_and_encrypted_plan() -> No
         },
         "contabo-summary-${{ github.run_id }}-${{ github.run_attempt }}": {
             f"{temp}/summary/summary.md"
+        },
+        "contabo-idempotence-${{ github.run_id }}-${{ github.run_attempt }}": {
+            "${{ runner.temp }}/contabo-idempotence/"
+            "${{ needs.verify.outputs.environment }}.report.json"
         },
     }
     assert PULUMI_TEXT.count("instances.json") == 8  # written and read, never uploaded
@@ -784,6 +807,7 @@ def test_pulumi_every_preview_and_up_selects_the_same_config_file() -> None:
     assert sorted(found) == [
         ("apply-plan", "preview"),
         ("apply-run", "up"),
+        ("idempotence", "preview"),
         ("preview-run", "preview"),
     ]
 
@@ -878,8 +902,8 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
     )
     calls = re.findall(r"contabo_stack\.py \\\s*\n\s*backend-url", PULUMI_TEXT)
     assert (
-        len(calls) == 4
-    )  # preview-run, apply-plan, apply-run and reinstall-run rechecks
+        len(calls) == 5
+    )  # preview-run, apply-plan, apply-run, idempotence and reinstall-run rechecks
     assert "vars.PULUMI_BACKEND_URL" not in PULUMI_TEXT
     assert (
         PULUMI_JOBS["preview-run"]["env"]["R2_ACCOUNT_ID"]
@@ -891,7 +915,7 @@ def test_pulumi_backend_url_is_built_once_and_output_by_preview() -> None:
     assert (
         PULUMI_JOBS["apply-run"]["env"]["R2_ACCOUNT_ID"] == "${{ vars.R2_ACCOUNT_ID }}"
     )
-    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 4
+    assert PULUMI_TEXT.count("${{ vars.R2_ACCOUNT_ID }}") == 5
 
 
 def test_pulumi_apply_plan_fails_unless_its_backend_url_matches_preview() -> None:
@@ -1354,7 +1378,8 @@ def test_pulumi_preview_fetches_the_backup_inventory_without_gating_the_step() -
     assert '--account-id "${R2_ACCOUNT_ID}"' in run
     assert "backup-inventory.json.sha256" in run
     assert PULUMI_TEXT.count("r2_backup_inventory.py fetch") == 1
-    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 2
+    # preview-run, apply-plan and idempotence (issue 770); never apply-run.
+    assert PULUMI_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 3
 
 
 def test_pulumi_preview_check_verifies_and_renders_the_backup_inventory() -> None:
@@ -1396,9 +1421,16 @@ def test_apply_plan_summary_shows_projected_reports() -> None:
         if s.get("name")
         == "Render the re-preview summary and digest without credentials"
     )["run"]
-    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in run
-    assert "contabo_stack.py project-reports" in run
-    assert '--output "${out}/done-reports.json"' in run
+    # The projection runs with the credentials, so their values are redacted.
+    assert "project-reports" not in run
+    assert 'if [ -f "${out}/done-reports.json" ]' in run
     assert '--done-reports "${out}/done-reports.json"' in run
     assert "${{" not in run
-    assert run.index("project-reports") < run.index("contabo_stack.py summarize")
+    secret = _secret_step("apply-plan")
+    assert "CNTB_OAUTH2_PASS" in secret["env"]
+    project = secret["run"].index("contabo_stack.py project-reports")
+    assert 'if [ -f "${out}/reinstall/done-reports.json" ]' in secret["run"]
+    assert '--output "${out}/done-reports.json"' in secret["run"][project:]
+    assert secret["run"].index("contabo_reinstall.py plan") < project
+    # The plaintext plan is encrypted and shredded before the projection runs.
+    assert secret["run"].index('shred -u "${out}/plan.json"') < project

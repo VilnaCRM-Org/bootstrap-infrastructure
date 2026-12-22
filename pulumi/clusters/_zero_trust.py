@@ -5,9 +5,9 @@ Gated by the committed non-secret stack config object ``zeroTrust`` (see
 the stack, so no API token enters Pulumi state.
 
 * ``enabled`` false (the default): nothing is declared.
-* ``enabled`` true with a ``REPLACE_WITH_`` ``zoneId`` or
-  ``accessIdentityProviderId``: only the tunnels and their configs, plus a
-  warning; no Access application and no DNS record.
+* ``enabled`` true with a ``REPLACE_WITH_`` ``zoneId``,
+  ``accessIdentityProviderId`` or ``accessGithubTeam``: only the tunnels and
+  their configs, plus a warning; no Access policy, application or DNS record.
 * everything set: tunnels, tunnel configs, one reusable Access policy, one
   Access application per admin hostname and one proxied CNAME per hostname.
 
@@ -79,8 +79,8 @@ def _protected(provider: Any, **extra: Any) -> Any:
 
 def _tunnel(
     key: str, name: str, account_id: str, ingresses: list[dict[str, str]], provider: Any
-) -> tuple[Any, Any]:
-    """Declare one remotely managed tunnel; return it and its configuration."""
+) -> Any:
+    """Declare one remotely managed tunnel and its ingress configuration."""
     tunnel = cloudflare.ZeroTrustTunnelCloudflared(
         f"zt-tunnel-{key}",
         account_id=account_id,
@@ -88,14 +88,14 @@ def _tunnel(
         config_src="cloudflare",
         opts=_protected(provider),
     )
-    config = cloudflare.ZeroTrustTunnelCloudflaredConfig(
+    cloudflare.ZeroTrustTunnelCloudflaredConfig(
         f"zt-config-{key}",
         account_id=account_id,
         tunnel_id=tunnel.id,
         config={"ingresses": ingresses},
         opts=_protected(provider, depends_on=[tunnel]),
     )
-    return tunnel, config
+    return tunnel
 
 
 def _access(
@@ -183,11 +183,34 @@ def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
     unknown = sorted(set(raw.get("importIds") or {}) - set(PUBLIC_LABELS))
     if unknown:
         raise ValueError(f"zeroTrust.publicHosts.importIds has unknown keys {unknown}")
+    _public_keys(raw)
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
             f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
         )
     return raw
+
+
+def _public_keys(public: dict[str, Any]) -> list[str]:
+    """Return the declared public host keys in fixed order.
+
+    ``hosts`` is optional; unset means all four. A subset lets the owner serve
+    apex, www and app while ``flags`` waits for its own story (S9.6).
+    """
+    chosen = public.get("hosts")
+    if chosen is None:
+        return list(PUBLIC_LABELS)
+    if (
+        not isinstance(chosen, list)
+        or not chosen
+        or not all(isinstance(item, str) and item in PUBLIC_LABELS for item in chosen)
+        or len(set(chosen)) != len(chosen)
+    ):
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts must be a non-empty list of unique "
+            f"keys from {sorted(PUBLIC_LABELS)}"
+        )
+    return [key for key in PUBLIC_LABELS if key in chosen]
 
 
 def _public_fqdn(key: str, settings: dict[str, Any]) -> str:
@@ -200,13 +223,16 @@ def _public_fqdn(key: str, settings: dict[str, Any]) -> str:
 def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]:
     """Return the ingress rules of the public hosts, in match order."""
     edge = public["edgeService"]
+    keys = _public_keys(public)
     rules: list[dict[str, str]] = [
         {"hostname": _public_fqdn(key, settings), "service": edge}
-        for key in ("apex", "www", "app")
+        for key in keys
+        if key != "flags"
     ]
-    flags = _public_fqdn("flags", settings)
-    rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
-    rules.append({"hostname": flags, **CATCH_ALL})
+    if "flags" in keys:
+        flags = _public_fqdn("flags", settings)
+        rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
+        rules.append({"hostname": flags, **CATCH_ALL})
     return rules
 
 
@@ -221,7 +247,6 @@ def _ingress_rules(
 
 def _public_records(
     tunnel: Any,
-    config: Any,
     public: dict[str, Any],
     settings: dict[str, Any],
     provider: Any,
@@ -234,9 +259,9 @@ def _public_records(
         )
         return []
     names = []
-    for key in PUBLIC_LABELS:
+    for key in _public_keys(public):
         name = _public_fqdn(key, settings)
-        extra: dict[str, Any] = {"depends_on": [config]}
+        extra: dict[str, Any] = {}
         record_id = (public.get("importIds") or {}).get(key)
         if record_id:
             extra["import_"] = f"{settings['zoneId']}/{record_id}"
@@ -279,7 +304,7 @@ def declare(
         _warn_ignored_public_hosts(settings)
         return None
     public = _public_settings(settings)
-    ingress, ingress_config = _tunnel(
+    ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
@@ -289,7 +314,7 @@ def declare(
     tunnels = {"ingress": ingress.id}
     hosts = {}
     for node in node_names:
-        hosts[node], _config = _tunnel(
+        hosts[node] = _tunnel(
             f"host-{node}",
             f"{stack}-host-{node}",
             account_id,
@@ -301,18 +326,19 @@ def declare(
         )
         tunnels[f"host-{node}"] = hosts[node].id
     names = (
-        _public_records(ingress, ingress_config, public, settings, provider)
+        _public_records(ingress, public, settings, provider)
         if public is not None
         else []
     )
-    if not (
-        _is_set(settings.get("zoneId"))
-        and _is_set(settings.get("accessIdentityProviderId"))
+    if not all(
+        _is_set(settings.get(key))
+        for key in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
     ):
         pulumi.log.warn(
-            "zeroTrust is enabled but zoneId or accessIdentityProviderId is "
-            "still a REPLACE_WITH_ placeholder; no Access application and no "
-            "admin (kube-<node>) DNS record is declared"
+            "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
+            "accessGithubTeam is still a REPLACE_WITH_ placeholder; no Access "
+            "policy, no Access application and no admin (kube-<node>) DNS "
+            "record is declared"
         )
         return tunnels, names
     policy = _access(stack, account_id, settings, provider)

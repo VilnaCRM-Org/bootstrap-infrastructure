@@ -8,8 +8,11 @@ the devops-sdlc implementer needs a host-policy attestation, as in #808).
 
 - Task `issue-416`, target `pulumi/clusters` (stacks rehearsal = test zone
   `vilnacrmtest.com`, main = prod zone `vilnacrm.com`) and the pre-apply guard.
-- Branch `claude/416-public-hosts-4d23dd`, based on PR #808 head `49110ad`
-  (S38.3 tunnel, unmerged). Rebase onto `main` after #808 merges.
+- Branch `claude/416-public-hosts-4d23dd`. It was stacked on PR #808, which has
+  merged; `origin/main` (91935fe, #835) was merged in on 2026-12-22 (no rebase).
+  The own changes were re-applied on main's versions: the guard now extends
+  main's exact-match Zero Trust model (see `architecture.md` D7b), and the new
+  `publicHosts.hosts` list keeps `flags` out of M-WEB (D7e).
 
 ## Stages
 

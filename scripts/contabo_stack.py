@@ -181,23 +181,35 @@ def _scrub(value: str, hidden: tuple[str, ...]) -> str:
     return REDACTED if any(item in value for item in hidden) else value
 
 
-def _redact(value: object, hidden: tuple[str, ...]) -> object:
+def _redact(value: object, hidden: tuple[str, ...], keep: bool = False) -> object:
     """Recursively drop sensitive keys and scrub secret-bearing strings.
 
     A known credential value is scrubbed wherever it appears, including as a
-    mapping key (not only as a value), at every nesting level.
+    mapping key (not only as a value), at every nesting level. With ``keep`` a
+    sensitive key stays with the fixed marker as its value (a null value is
+    dropped), so a guard still sees that the key was set; the value never
+    survives.
     """
     if isinstance(value, Mapping):
         return {
-            _scrub(str(key), hidden): _redact(item, hidden)
+            _scrub(str(key), hidden): _redact_item(key, item, hidden, keep)
             for key, item in value.items()
-            if not _is_sensitive(str(key))
+            if keep and item is not None or not _is_sensitive(str(key))
         }
     if isinstance(value, (list, tuple)):
-        return [_redact(item, hidden) for item in value]
+        return [_redact(item, hidden, keep) for item in value]
     if isinstance(value, str):
         return _scrub(value, hidden)
     return value
+
+
+def _redact_item(
+    key: object, item: object, hidden: tuple[str, ...], keep: bool
+) -> object:
+    """Return the redacted value of one mapping entry."""
+    if keep and _is_sensitive(str(key)):
+        return REDACTED
+    return _redact(item, hidden, keep)
 
 
 def redact(value: object, secret_values: Iterable[str] = ()) -> object:
@@ -223,7 +235,7 @@ def _redact_step(step: object, hidden: tuple[str, ...]) -> object:
                 for path, diff in value.items()
             }
         elif not _is_sensitive(name):
-            redacted[_scrub(name, hidden)] = _redact(value, hidden)
+            redacted[_scrub(name, hidden)] = _redact(value, hidden, keep=True)
     return redacted
 
 
@@ -231,10 +243,12 @@ def redact_preview(document: object, secret_values: Iterable[str] = ()) -> objec
     """Return the trusted redacted copy of ``pulumi preview --json`` output.
 
     Sensitive keys (``userData``, ``sshKeys``, ``rootPassword`` and any key
-    matching secret/token/password) are dropped from every resource state;
-    strings holding a known credential value are scrubbed. Only the
-    ``detailedDiff`` property-path names are kept, because the guards and the
-    digest need them and they carry no value.
+    matching secret/token/password) keep their name inside every resource
+    state but their value becomes ``[redacted]`` (D2: the Zero Trust guard must
+    still see that a program set ``tunnelSecret``); strings holding a known
+    credential value are scrubbed. Only the ``detailedDiff`` property-path
+    names are kept, because the guards and the digest need them and they carry
+    no value.
     """
     steps = guard.preview_steps(document)
     mapping = cast("Mapping[str, Any]", document)
@@ -774,6 +788,8 @@ def run_checks(
         guard.check_preview(preview),
         guard.check_creates(preview, config),
         guard.check_firewall_steps(preview, config),
+        guard.check_edge_tls(preview, config),
+        guard.check_zero_trust(preview, config),
         guard.check_unset_import(config, operation),
         guard.check_unset_product(config, operation),
     ]
@@ -878,7 +894,17 @@ def escape_markdown(value: object) -> str:
     return text
 
 
-def _result_lines(results: Any) -> list[str]:
+def _safe(value: object, hidden: tuple[str, ...]) -> str:
+    """Redact a value against the run credentials, then escape it.
+
+    Redaction must come first: escaping changes characters such as ``|`` or
+    ``&``, and a credential containing one would no longer match afterwards.
+    """
+    text = redact_text(str(value), hidden)
+    return text if text == REDACTED else escape_markdown(text)
+
+
+def _result_lines(results: Any, hidden: tuple[str, ...] = ()) -> list[str]:
     """Render guard results from ``check --output`` JSON, every value escaped."""
     if not isinstance(results, list):
         return ["Guard results: not available."]
@@ -887,10 +913,10 @@ def _result_lines(results: Any) -> list[str]:
         if not isinstance(result, Mapping):
             continue
         state = "ok" if result.get("ok") is True else "FAILED"
-        lines.append(f"- `{escape_markdown(result.get('check'))}`: {state}")
+        lines.append(f"- `{_safe(result.get('check'), hidden)}`: {state}")
         findings = result.get("findings")
         for finding in findings if isinstance(findings, list) else []:
-            lines.append(f"  - {escape_markdown(finding)}")
+            lines.append(f"  - {_safe(finding, hidden)}")
     return lines or ["Guard results: none."]
 
 
@@ -900,7 +926,7 @@ UNAVAILABLE_WIPE_LINE = "Reinstall: unavailable (plan could not be computed)"
 DURABLE_BACKEND = "durable"
 
 
-def _wipe_lines(plan: object) -> list[str]:
+def _wipe_lines(plan: object, hidden: tuple[str, ...] = ()) -> list[str]:
     """Render the pending-wipe block of ``reinstall-plan.json``, every value escaped.
 
     A missing, unreadable or empty plan renders ``Reinstall: none`` (``summarize``
@@ -911,7 +937,7 @@ def _wipe_lines(plan: object) -> list[str]:
     pending = plan.get("pending") if isinstance(plan, Mapping) else None
     rows = [item for item in pending or [] if isinstance(item, Mapping)]
     if not rows:
-        return [NO_WIPE_LINE, *_wipe_findings(plan)]
+        return [NO_WIPE_LINE, *_wipe_findings(plan, hidden)]
     lines = [
         f"**{DESTRUCTIVE_HEADLINE}** on these nodes; the label "
         "`allow-destructive-infra-change` and a second approval are required:",
@@ -919,19 +945,19 @@ def _wipe_lines(plan: object) -> list[str]:
         "| node | instance | generation | role | join server |",
         "| --- | --- | --- | --- | --- |",
     ]
-    lines.extend(_wipe_row(row) for row in rows)
-    return lines + _wipe_findings(plan)
+    lines.extend(_wipe_row(row, hidden) for row in rows)
+    return lines + _wipe_findings(plan, hidden)
 
 
-def _wipe_row(row: Mapping[str, Any]) -> str:
-    """Render one pending node as a escaped table row."""
+def _wipe_row(row: Mapping[str, Any], hidden: tuple[str, ...]) -> str:
+    """Render one pending node as a redacted, escaped table row."""
     keys = ("node", "instanceId", "generation", "role", "joinServer")
-    cells = (escape_markdown(row.get(key) or "-") for key in keys)
+    cells = (_safe(row.get(key) or "-", hidden) for key in keys)
     return "| " + " | ".join(cells) + " |"
 
 
-def _wipe_findings(plan: object) -> list[str]:
-    """Render the plan findings as escaped bullet lines."""
+def _wipe_findings(plan: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the plan findings as redacted, escaped bullet lines."""
     findings = plan.get("findings") if isinstance(plan, Mapping) else None
     lines = []
     for item in findings if isinstance(findings, list) else []:
@@ -939,7 +965,7 @@ def _wipe_findings(plan: object) -> list[str]:
             text = (
                 f"{item.get('code')} {item.get('node') or '-'}: {item.get('message')}"
             )
-            lines.append(f"- {escape_markdown(text)}")
+            lines.append(f"- {_safe(text, hidden)}")
     return lines
 
 
@@ -1018,8 +1044,23 @@ def _report_applications(value: object, hidden: tuple[str, ...]) -> str:
     return ", ".join(parts)
 
 
-def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
-    """Render one node's done report from allowlisted fields only."""
+def _no_applications(value: object) -> bool:
+    """Return True when a report names none of the reviewed applications."""
+    if value is None:
+        return True
+    return isinstance(value, Mapping) and all(
+        value.get(name) is None for name in REPORT_APPLICATIONS
+    )
+
+
+def _report_line(
+    node: object, report: object, hidden: tuple[str, ...], join: bool = False
+) -> str:
+    """Render one node's done report from allowlisted fields only.
+
+    ``join`` comes from the plan's ledger roles. A join node never reports
+    applications, so their absence reads ``n/a (join)``, not ``missing``.
+    """
     name = _report_field(node, _REPORT_NODE, hidden)
     if report is None:
         return f"- {name}: no report yet"
@@ -1031,6 +1072,8 @@ def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
         f"sealing {_report_seal(report.get('sealingFingerprint'), hidden)}",
         f"applications {_report_applications(report.get('applications'), hidden)}",
     ]
+    if join and _no_applications(report.get("applications")):
+        fields[-1] = "applications n/a (join)"
     failed = report.get("failedCheck")
     if failed not in (None, ""):
         fields.insert(1, f"failed check {_report_field(failed, _REPORT_CHECK, hidden)}")
@@ -1038,7 +1081,21 @@ def _report_line(node: object, report: object, hidden: tuple[str, ...]) -> str:
     return f"- {name} generation {generation}: " + ", ".join(fields)
 
 
-def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
+def _join_nodes(plan: object) -> frozenset[str]:
+    """Return the plan's join-role node names; empty without a valid list."""
+    names = plan.get("joinNodes") if isinstance(plan, Mapping) else None
+    if not isinstance(names, list):
+        return frozenset()
+    return frozenset(
+        name for name in names if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+    )
+
+
+def _report_lines(
+    reports: object,
+    hidden: tuple[str, ...] = (),
+    join_nodes: frozenset[str] = frozenset(),
+) -> list[str]:
     """Render the first-boot reports block; nothing when the file is absent."""
     if reports is NO_REPORTS:
         return []
@@ -1049,7 +1106,8 @@ def _report_lines(reports: object, hidden: tuple[str, ...] = ()) -> list[str]:
     nodes = sorted(reports, key=str)
     lines = [REPORTS_TITLE]
     lines.extend(
-        _report_line(node, reports[node], hidden) for node in nodes[:REPORT_NODE_LIMIT]
+        _report_line(node, reports[node], hidden, node in join_nodes)
+        for node in nodes[:REPORT_NODE_LIMIT]
     )
     if len(nodes) > REPORT_NODE_LIMIT:
         lines.append(f"- … {len(nodes) - REPORT_NODE_LIMIT} more")
@@ -1070,24 +1128,39 @@ def _verified_lines(plan: object, hidden: tuple[str, ...]) -> list[str]:
     return [f"Verified nodes: {shown}{suffix}"]
 
 
-def _public_text(value: object, pattern: re.Pattern[str]) -> str | None:
-    """Return a node-written string only if it matches its allowlist, else invalid."""
+def _holds_secret(value: str, hidden: tuple[str, ...]) -> bool:
+    """Return True when the value equals or contains a hidden secret value."""
+    return any(item in value for item in hidden)
+
+
+def _public_text(
+    value: object, pattern: re.Pattern[str], hidden: tuple[str, ...]
+) -> str | None:
+    """Return a node-written string only if it matches its allowlist, else invalid.
+
+    A value that equals or contains a hidden secret is invalid too, the same
+    rule the summary applies, so the artifact never carries a secret.
+    """
     if value is None:
         return None
     if not isinstance(value, str) or len(value) > REPORT_VALUE_LIMIT:
         return REPORT_INVALID
-    return value if pattern.fullmatch(value) else REPORT_INVALID
+    if _holds_secret(value, hidden) or not pattern.fullmatch(value):
+        return REPORT_INVALID
+    return value
 
 
-def _public_application(value: object) -> dict[str, str | None] | None:
+def _public_application(
+    value: object, hidden: tuple[str, ...]
+) -> dict[str, str | None] | None:
     """Project one application state to its sync and health words."""
     if value is None:
         return None
     if not isinstance(value, Mapping):
         return {"sync": REPORT_INVALID, "health": REPORT_INVALID}
     return {
-        "sync": _public_text(value.get("sync"), _REPORT_STATE),
-        "health": _public_text(value.get("health"), _REPORT_STATE),
+        "sync": _public_text(value.get("sync"), _REPORT_STATE, hidden),
+        "health": _public_text(value.get("health"), _REPORT_STATE, hidden),
     }
 
 
@@ -1098,40 +1171,85 @@ def _public_generation(value: object) -> object:
     return REPORT_INVALID
 
 
-def _public_report(report: object) -> object:
+def _public_report(report: object, hidden: tuple[str, ...]) -> object:
     """Project one done report to the allowlisted fields; never copy anything else."""
     if report is None or not isinstance(report, Mapping):
         return None if report is None else "unreadable"
     applications = report.get("applications")
-    states = applications if isinstance(applications, Mapping) else {}
+    # A non-mapping applications value is malformed: show each application as
+    # invalid rather than absent, so it never reads as "no applications".
+    malformed = {name: "malformed" for name in REPORT_APPLICATIONS}
+    states = (
+        applications
+        if isinstance(applications, Mapping)
+        else {}
+        if applications is None
+        else malformed
+    )
     result = report.get("result")
+    failed = report.get("failedCheck")
     return {
         "generation": _public_generation(report.get("generation")),
         "result": result if result in ("ok", "failed") else REPORT_INVALID,
-        "failedCheck": _public_text(report.get("failedCheck") or None, _REPORT_CHECK),
-        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION),
+        # An empty failed check means none; any other non-string is invalid.
+        "failedCheck": None
+        if failed == ""
+        else _public_text(failed, _REPORT_CHECK, hidden),
+        "k3sVersion": _public_text(report.get("k3sVersion"), _REPORT_VERSION, hidden),
         "sealingFingerprint": _public_text(
-            report.get("sealingFingerprint"), _REPORT_SEAL
+            report.get("sealingFingerprint"), _REPORT_SEAL, hidden
         ),
         "applications": {
-            name: _public_application(states.get(name)) for name in REPORT_APPLICATIONS
+            name: _public_application(states.get(name), hidden)
+            for name in REPORT_APPLICATIONS
         },
     }
 
 
-def project_reports(reports: object) -> object:
+def project_reports(reports: object, secret_values: Iterable[str] = ()) -> object:
     """Return the public projection of the node-written done reports.
 
     Only allowlisted keys survive and every value is validated, so the 7-day
-    artifact never holds a raw node-written byte beyond those fields.
+    artifact never holds a raw node-written byte beyond those fields. A value
+    that equals or contains one of ``secret_values`` becomes ``invalid``, as on
+    the summary path. A node name that does is dropped, so that node does not
+    appear in a comment built from the projection.
     """
     if not isinstance(reports, Mapping):
         return None
+    hidden = tuple(item for item in secret_values if item)
     return {
-        name: _public_report(report)
+        name: _public_report(report, hidden)
         for name, report in sorted(reports.items(), key=lambda item: str(item[0]))
-        if isinstance(name, str) and _REPORT_NODE.fullmatch(name)
+        if isinstance(name, str)
+        and _REPORT_NODE.fullmatch(name)
+        and not _holds_secret(name, hidden)
     }
+
+
+def _digest_rows(preview: object, hidden: tuple[str, ...]) -> list[str]:
+    """Render the operation table rows, every cell redacted then escaped."""
+    rows = []
+    for op, type_token, urn, changed, import_id in digest_entries(preview):
+        cells = (
+            op,
+            type_token,
+            guard.resource_name(urn),
+            ", ".join(changed) or "-",
+            import_id or "-",
+        )
+        rows.append("| " + " | ".join(_safe(c, hidden) for c in cells) + " |")
+    return rows
+
+
+def _wipe_block(
+    plan: object, header: Mapping[str, str], hidden: tuple[str, ...]
+) -> list[str]:
+    """Render the reinstall block, or the unavailable line on a durable backend."""
+    if plan is None and header.get("backend", "").startswith(DURABLE_BACKEND):
+        # The durable backend always yields a plan; none means fetch or plan failed.
+        return [UNAVAILABLE_WIPE_LINE]
+    return _wipe_lines(plan, hidden)
 
 
 def summarize(
@@ -1142,8 +1260,13 @@ def summarize(
     wipe_plan: object = None,
     done_reports: object = NO_REPORTS,
 ) -> str:
-    """Return the redacted Markdown PR comment for one preview."""
-    head = {key: escape_markdown(value) for key, value in header.items()}
+    """Return the redacted Markdown PR comment for one preview.
+
+    Every value is redacted before it is escaped (``_safe``); the final
+    line-level redaction is a second layer, not the only one.
+    """
+    hidden = tuple(item for item in secret_values if item)
+    head = {key: _safe(value, hidden) for key, value in header.items()}
     lines = [
         f"### Contabo `/pulumi {head['environment']} {head['action']}` "
         f"(stack `{head['stack']}`)",
@@ -1154,27 +1277,15 @@ def summarize(
         "",
         "| op | type | resource | changed properties | import id |",
         "| --- | --- | --- | --- | --- |",
+        *_digest_rows(preview, hidden),
+        "",
+        *_wipe_block(wipe_plan, header, hidden),
     ]
-    for op, type_token, urn, changed, import_id in digest_entries(preview):
-        cells = (
-            op,
-            type_token,
-            guard.resource_name(urn),
-            ", ".join(changed) or "-",
-            import_id or "-",
-        )
-        lines.append("| " + " | ".join(escape_markdown(c) for c in cells) + " |")
-    if wipe_plan is None and header.get("backend", "").startswith(DURABLE_BACKEND):
-        # The durable backend always yields a plan; none means fetch or plan failed.
-        lines.extend(["", UNAVAILABLE_WIPE_LINE])
-    else:
-        lines.extend(["", *_wipe_lines(wipe_plan)])
-    hidden = tuple(secret_values)
     lines.extend(_verified_lines(wipe_plan, hidden))
-    report_lines = _report_lines(done_reports, hidden)
+    report_lines = _report_lines(done_reports, hidden, _join_nodes(wipe_plan))
     if report_lines:
         lines.extend(["", *report_lines])
-    lines.extend(["", "Guards:", *_result_lines(results)])
+    lines.extend(["", "Guards:", *_result_lines(results, hidden)])
     return "\n".join(redact_text(line, hidden) for line in lines) + "\n"
 
 
@@ -1429,11 +1540,14 @@ def _run_check(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK if all(result.ok for result in results) else EXIT_FINDINGS
 
 
+def _run_secret_values(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """Return every run credential value that is set, for scrubbing."""
+    return tuple(environ[name] for name in PREVIEW_SCRUB_ENV if environ.get(name))
+
+
 def _run_redact_preview(args: argparse.Namespace, context: Context) -> int:
     """Write the redacted preview; nothing of the preview reaches the log."""
-    hidden = tuple(
-        context.environ[name] for name in PREVIEW_SCRUB_ENV if context.environ.get(name)
-    )
+    hidden = _run_secret_values(context.environ)
     _write_json(args.output, redact_preview(guard.read_json(args.input), hidden))
     print(f"wrote the redacted preview to {args.output}")
     return EXIT_OK
@@ -1478,7 +1592,7 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
         guard.read_json(args.preview),
         results,
         header,
-        context.hidden,
+        _run_secret_values(context.environ),
         wipe_plan,
         _read_done_reports(args.done_reports),
     )
@@ -1487,9 +1601,13 @@ def _run_summarize(args: argparse.Namespace, context: Context) -> int:
     return EXIT_OK
 
 
-def _run_project_reports(args: argparse.Namespace, _context: Context) -> int:
-    """Write the allowlisted projection of the node-written done reports."""
-    projection = project_reports(_read_done_reports(args.input))
+def _run_project_reports(args: argparse.Namespace, context: Context) -> int:
+    """Write the allowlisted, redacted projection of the node-written done reports."""
+    # Scrub the same run credentials as the preview: Contabo, R2, the Pulumi
+    # passphrase and the Cloudflare token.
+    projection = project_reports(
+        _read_done_reports(args.input), _run_secret_values(context.environ)
+    )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(projection, sort_keys=True, separators=(",", ":")) + "\n",

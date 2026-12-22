@@ -81,7 +81,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "deployment_account_barrier",
         "deployment_contract_io",
         "contabo_cloud_init",
+        "contabo_drift",
         "contabo_network_check",
+        "edge_tls_probe",
         "contabo_preapply_guard",
         "contabo_reinstall",
         "contabo_stack",
@@ -109,7 +111,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "operator_plan_validation",
         "operator_seed_installation",
         "operator_seed_observation",
+        "platform_library_chart",
         "platform_library_chart_crd",
+        "platform_tenancy",
         "platform_tree",
         "platform_versions",
         "pulumi_command_preflight",
@@ -221,7 +225,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
 
 def test_security_scan_workflow_covers_repo_hygiene_and_dependency_review() -> None:
     """Keep the blocking security workflow aligned with the new safety gates."""
-    workflow = _workflow("security-scans.yml")
+    workflow = _workflow("pr-checks.yml")
     jobs = workflow["jobs"]
     dependency_review_steps = jobs["dependency_review"]["steps"]
     checkout_index = next(
@@ -384,8 +388,8 @@ def test_quality_docs_and_configs_are_present_and_indexed() -> None:
 def test_quality_related_actions_are_pinned_to_full_shas() -> None:
     """Avoid mutable action references in the new quality workflows."""
     workflow_names = (
-        "python-quality.yml",
-        "security-scans.yml",
+        "pr-checks.yml",
+        "pr-heavy.yml",
         "nightly-quality.yml",
     )
     for workflow_name in workflow_names:
@@ -394,6 +398,9 @@ def test_quality_related_actions_are_pinned_to_full_shas() -> None:
             for step in job.get("steps", []):
                 uses = step.get("uses")
                 if uses is None:
+                    continue
+                if uses.startswith("./"):
+                    assert uses == "./.github/actions/dev-image", workflow_name
                     continue
                 assert ACTION_SHA_REF.match(uses), (
                     f"{workflow_name} must pin `{uses}` to a full commit SHA"

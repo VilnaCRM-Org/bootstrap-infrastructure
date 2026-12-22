@@ -162,10 +162,10 @@ Attaching (issue 792): `firewallAttach: true` in `Pulumi.rehearsal.yaml`
 attaches the firewall to the rehearsal node. This is the statefulness canary:
 Contabo does not document whether replies to outbound connections pass, so the
 first attach is on a disposable one-node stack. That stack has no accept rule,
-so all inbound traffic is dropped. `Pulumi.main.yaml` stays `false`. `main`
-attaches in its own later one-line PR, after main-1, main-2 and main-3 are
-verified and the rehearsal generation 2 reinstall under the attached firewall
-passed. The reinstall plan enforces the order: RI018 refuses an attach in the
+so all inbound traffic is dropped. `Pulumi.main.yaml` sets
+`firewallAttach: true` in its own PR, after main-1, main-2 and main-3 are
+verified; apply it with `/pulumi prod up` only after the rehearsal generation 2
+reinstall under the attached firewall passed. The reinstall plan enforces the order: RI018 refuses an attach in the
 same apply as a pending reinstall, and RI019 refuses an attach while a
 configured node is not verified. Both block an `up` even when no node is
 pending. The order, the live checks and the recovery are in
@@ -203,10 +203,9 @@ server (runbook in the same document).
 | Change | Effect on live servers | Lockout risk |
 | --- | --- | --- |
 | Firewall rules replaced | In-place update of the firewall; on `rehearsal` it is attached and has no accept rule | None while the change adds no accept rule for an admin port |
-| `firewallAttach` stays false on `main` | No `main` instance is filtered | None |
-| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access or VNC |
-| `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 or VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
-| Later `firewallAttach: true` on `main` | Everything except UDP 51820 from peers is dropped | Same; RI019 refuses it until all main nodes are verified |
+| Host policy files | Loaded only after S1.8 builds or reinstalls a node | After that: no SSH; admin via Cloudflare Access once `zeroTrust` is enabled, else the rescue system plus VNC |
+| `firewallAttach: true` on `rehearsal` (issue 792) | All inbound traffic to the rehearsal node is dropped (no accept rule) | SSH from the internet stops; needs S38.3 (once enabled) or the rescue system plus VNC. Undo: reviewed revert plus `/pulumi test up` (API only) |
+| `firewallAttach: true` on `main` (issue 792) | Everything except UDP 51820 from the main peers is dropped | SSH from the internet stops; needs S38.3 (once enabled) or the rescue system plus VNC. RI019 refuses it until all main nodes are verified. Undo: reviewed revert plus `/pulumi prod up` (API only) |
 
 S1.8 consumes the policy through
 `scripts/contabo_node_network.node_network(stack, node, environ, peers)`. `peers`
@@ -449,6 +448,221 @@ on every `pulumi preview` and `pulumi up`.
   running the Pulumi program from a trusted, non-PR-authored copy, or moving
   the credentials into environment secrets) is a separate follow-up.
 
+## Drift and idempotence
+
+Issues 707 (FR-88) and 770 (FR-115, NFR-44). Two read-only checks prove the
+Pulumi stacks and the live servers agree. Neither runs `up`, a writing
+`refresh`, `import`, `stack init` or a reinstall.
+
+- **Nightly check** (`.github/workflows/contabo-drift.yml`, 01:43 UTC plus a
+  guarded `workflow_dispatch`, one fixed concurrency group). For each
+  environment of the scope map (`contabo_stack.ENVIRONMENT_STACKS`: `test`
+  with `Pulumi.rehearsal.yaml`, `prod` with `Pulumi.main.yaml`) the `drift`
+  job runs `pulumi preview --refresh --expect-no-changes --json --show-sames`
+  against the R2 state, in two passes (below). It uses the preview-only
+  secrets of `preview-run` (the R2 read Cloudflare token) plus the read-only
+  edge token `CLOUDFLARE_EDGE_READ_TOKEN`, with `contents: read` and
+  `actions: read`. The edge token is an environment secret of
+  `contabo-<env>-drift` (issue 751), an environment with no required reviewer
+  whose only deployment branch policy is the default branch, with
+  administrator bypass off. GitHub enforces that policy before the job
+  starts; the job's own API check of both settings only detects a
+  misconfigured environment on a default-branch run. It never uses
+  `contabo-test`/`contabo-prod`, whose approval would hold every nightly run.
+  Only the schedule is guaranteed to run default-branch code; a manual
+  dispatch runs the workflow file of the chosen ref, and the branch policy
+  refuses a dispatch of any other ref before the edge token is read (the
+  other secrets are repository-level already). The first step writes a
+  failed placeholder report, so a leg that dies early reports failed.
+  `scripts/contabo_drift.py analyse` writes a report of resource URNs, types,
+  operations, kinds and changed property names; values and Pulumi messages are
+  never stored (error diagnostics go to the log only, scrubbed and truncated)
+  and the raw preview is shredded. An unset `vars.R2_ACCOUNT_ID`, a missing
+  stack, a failed login or any Pulumi error fails the job; nothing is skipped.
+  Refresh changes of the reinstall properties of an Instance (`userData`,
+  `imageId`, `rootPassword`, `sshKeys`, `region`) are ignored, as the program
+  ignores them.
+- **Drift versus pending.** A change is `drift` when the refresh changed the
+  state of its resource (out-of-band change): Pulumi shows the refreshed state
+  as the `oldState` of the resource's next step, so the analyser compares the
+  `inputs` and `outputs` of the refresh step with that step, and a resource
+  that vanished (a `create` after the refresh) counts too. An unknown step
+  operation is drift (fail closed). It is `pending` when only a plan
+  step differs: the code on the default branch and the state disagree, for
+  example a pull request that was applied with `/pulumi test up` but is not
+  merged yet, or a merged change not yet applied. Status precedence is failed (an
+  unreadable preview or any error diagnostic, whatever else was found), then
+  drift, then pending, then clean. Failed, drift and pending all keep the
+  run red.
+- **Issues and labels.** The `report` job (`issues: write`, no secret) uses
+  the exact artifact of the current run attempt; a missing artifact is a failed
+  report. Drift or failed keeps one issue titled `Contabo drift: stack
+  <environment>` with labels `contabo-drift` and `contabo-drift-<environment>`.
+  Pending keeps a separate issue `Contabo state differs from main: stack
+  <environment>` with labels `contabo-drift` and `contabo-drift-pending`.
+  Each run comments on the applicable issue and closes the other one; a clean
+  run closes both. The `gap` job opens an issue labelled `contabo-drift-gap`
+  when the previous scheduled run is missing, older than 30 hours (measured
+  from this run's own start) or ended `cancelled`, `skipped`,
+  `startup_failure` or `stale`; a later run without a gap closes it. The report
+  job builds its environment list itself, so a failed scope job still raises an
+  issue per environment.
+- **Prod block.** `apply-plan` of `contabo-pulumi.yml` refuses a `/pulumi prod
+  up` while any open issue carries `contabo-drift-test`, which only drift or
+  failed on `test` carries; pending does not. So the promotion flow, `/pulumi
+  test up` then `/pulumi prod up` on the same PR, is not blocked by the pending
+  difference of that unmerged PR; it is blocked by out-of-band drift or a
+  failed test check. The block runs from the dispatched PR head and the labels
+  are maintainer-editable, so a maintainer can remove it; this is accepted
+  residual risk, and the `contabo-prod` environment approval still applies.
+  The block is checked in `apply-plan` only: a test-drift issue opened while
+  `apply-run` waits for approval is not re-checked, so the approver must look at
+  the open `contabo-drift-test` issues. To
+  clear it, fix the drift (reconcile the code or the server), then wait for the
+  next clean nightly run or start `contabo-drift.yml` by hand; a clean run
+  closes the issue and the next `/pulumi prod up` passes.
+- **Idempotence.** After `apply-run` succeeded and `reinstall-run` finished or
+  was skipped (so the preview never runs beside a reinstall), the `idempotence`
+  job previews the same commit again with `--expect-no-changes` and no refresh
+  or exclude (the second run of unchanged code, so every resource is planned)
+  against the planned backend, using the read token and no environment. Any
+  non-clean status (drift, pending or failed) fails the job and is named in its
+  log (URN, type, operation, kind, property names), and the apply comment
+  reports `idempotence=<result>`. It does not undo the apply. It is not in the
+  `contabo-apply` concurrency group, because a pending approval holds that
+  group and GitHub cancels older pending jobs in a group.
+
+Reinstall-managed Instance properties (`userData`, `imageId`, `rootPassword`,
+`sshKeys`, `region`) are deliberately not drift: a reinstall changes them and
+drift never writes state. The residual risk is that an out-of-band change of
+`sshKeys` or `imageId` is not reported.
+
+Residual risks: a schedule that GitHub disables (after 60 days without
+repository activity) cannot report its own gap; the gap check covers skipped,
+cancelled and late runs only. A nightly preview that overlaps an `up` can see
+in-flight changes and open a transient issue that the next clean run closes.
+The live nightly run on R2 state is verified by the owner after merge.
+
+To re-run a nightly drift run, use "Re-run all jobs". "Re-run failed jobs"
+keeps the passing leg's report under the earlier attempt number, so the report
+job counts that leg as failed (fail closed: a test leg would then block prod).
+A future `Resource.get` in `pulumi/clusters` would show as a `read` step, which
+the analyser counts as pending; revisit the classification before adding one.
+
+The R2 read token never gains a Zone, DNS, Tunnel or Access permission
+(`docs/r2-buckets.md`), and a refresh of the Cloudflare edge types would fail
+with it. The nightly therefore runs two previews per environment, and each
+Pulumi process sees exactly one Cloudflare token:
+
+1. **R2 pass**: the R2 read token, with `--exclude` for the Cloudflare Zero
+   Trust, DNS record, ruleset and zone setting resources
+   (`contabo_drift.py refresh-excludes`). Excluded resources are neither
+   refreshed nor planned in this pass.
+2. **Edge pass** (issue 751): the read-only edge token
+   `contabo-clusters-<env>-edge-read` as `CLOUDFLARE_API_TOKEN`, with
+   `--target` for exactly the same patterns (`contabo_drift.py edge-targets`),
+   so only the edge types are refreshed and planned. An out-of-band change of
+   a live tunnel, tunnel config, Access policy or application, DNS record, WAF
+   ruleset or zone setting is reported as drift, and an unapplied create or
+   update of one as pending.
+
+`contabo_drift.py analyse` takes both previews (`--preview` and
+`--pulumi-status` in pairs) and writes one report; a pass that is unreadable,
+has an error diagnostic or exits non-zero without a change makes the report
+failed. The real Pulumi v3.223.0 captures `tests/fixtures/contabo_drift/g.json`
+and `h.json` show that `--exclude` and `--target` scope the refresh itself, so
+neither pass reads a resource its token cannot read. A missing edge token
+fails the leg (fail closed), so it must exist before this runs: see
+`docs/state-backend.md`, section 2c. The idempotence preview has no refresh
+and no exclude, so it still plans every resource with the R2 read token. A
+unit test fails when `pulumi/clusters` adds a Cloudflare type that is neither
+R2 nor an edge type, and another when an edge type has no read group of the
+edge token.
+
+The edge token's permission groups are the read twins of the admin token's
+edge groups: Cloudflare Tunnel Read and Access: Apps and Policies Read on the
+account, and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only
+that environment's zone. It never holds Tunnel Write, which can read connector
+tokens, nor any R2 group. Tunnel Read and Access Read exist only at account
+scope, so the test edge token can also read prod tunnels and Access objects
+(read only; no connector token).
+
+A tunnel's connection-state outputs (`connections`, `connsActiveAt`,
+`connsInactiveAt`, `status`) change whenever a connector reconnects, so the
+analyser does not count them as drift (`contabo_drift.VOLATILE_PROPERTIES`).
+Consequence: a rogue connector run elsewhere with a leaked tunnel token is not
+reported by the nightly. The nightly also refreshes only managed objects, so a
+new, unmanaged DNS record, Access application or bypass policy in the zone or
+account is not reported either.
+
+The first nightly with the edge pass (run 50919380569) also showed four kinds
+of refresh noise, which the analyser now ignores, each by its narrowest path:
+
+- a Contabo firewall's `instancesStatuses` changing between two healthy
+  lists, the per-node apply status Contabo reports after an attach (the
+  provider stores `[]` until it first reads the firewall). A list is healthy
+  when every entry has only `instanceId`, `status` and `errorMessage`, status
+  `ok` (the API enum: `ok`, `processing`, `deleting`, `error_processing`,
+  `error_deleting`) and no error message, and its instance ids are exactly
+  the firewall's `instanceIds`. An empty list is healthy in the stored state,
+  but in the refreshed state only when no instance is attached. A failed,
+  processing, partial or foreign status, or an unknown entry shape, is still
+  drift (names only, never the message). `instanceIds` is always compared;
+  the provider's read (`terraform-provider-contabo` v0.1.44,
+  `AddFirewallToData`) sets it and `rules` from the live firewall, so a
+  detach stays drift;
+- Contabo's own default inbound rule after the reviewed rules. Contabo reads
+  back a trailing rule "Block all traffic" (action `drop`, protocol any, port
+  any, source any; its panel states that all inbound traffic is blocked by
+  default), so the live prod `rules` were the reviewed UDP 51820 rule plus
+  that rule (confirmed read-only in the panel on 2026-12-22). The refreshed
+  `rules` are compared without exactly one such trailing rule, and the
+  `update` of `rules` the provider then plans is ignored when the live rules
+  are the program's plus exactly that rule. This equivalence is the
+  nightly's policy only (`analyse --nightly-equivalence`), and it applies
+  only when the same preview's refresh produced the trailing rule: a refresh
+  step of the firewall precedes the update, its stored rules do not end with
+  the default rule, and the refreshed ones do. The post-apply idempotence
+  check never passes the flag, so any planned firewall update fails it. Port and source lists are sets
+  in the provider schema, so they compare sorted. Every source entry is
+  compared with both address families as explicit lists: the provider sends
+  an unset family as `[]` (`getSrcCidrIpv6Addresses` returns an empty list)
+  and stores both as sets, so the state outputs hold `ipv6s: []` where the
+  program sets only `ipv4s`. A missing family therefore counts as `[]`, and
+  `None` or any address (`AnyIPv6`, `::/0`) still differs. Any other extra,
+  missing, reordered or changed rule, a second default rule, a default rule
+  that is not trailing, or a vanished default rule in the stored state is
+  still drift. Residual risk: while the stored state holds only the reviewed
+  rule, a default rule that disappears from the live firewall is not
+  reported (the live rules then equal the stored ones), exactly as before
+  this change. The Contabo panel states that inbound traffic is blocked by
+  default, so the rule appears to display the policy rather than enforce it;
+  a separate check that the attached firewall ends with exactly one default
+  rule is a possible follow-up;
+- the entries (`obj.ps.<name>` and `obj.renamed.<name>`) in
+  `__pulumi_raw_state_delta`, the raw Terraform shape bookkeeping of the
+  bridged providers, of the tunnel's volatile properties and of firewall
+  statuses and rules whose normalised values are equal. Any other entry of
+  the delta is still compared;
+- a letter-case-only difference of an R2 bucket's `location`: the program
+  sets the lower-case hint `weur`, the Cloudflare API reports locations in
+  upper case, and the provider plans no change for it. Another location is
+  still drift.
+
+A default-rule `update` still makes `pulumi preview --expect-no-changes` exit
+non-zero. The nightly counts that exit as explained, so the report is clean
+rather than failed, only when it is provably the expect-no-changes
+assertion: the preview JSON is complete (it has `changeSummary` and
+`duration`) and has no error diagnostic, and the pass's captured stderr
+(`--pulumi-stderr`, never printed by the analyser and shredded afterwards)
+holds `no changes were expected but changes were proposed` and no other
+line. An interrupted, incomplete or otherwise failed preview, or any other
+non-zero exit without a change, is still failed.
+
+A `/pulumi <env> up` previews without `--refresh`, so it plans against the
+state, not the live object: it does not undo a live change the nightly found
+unless that change is first refreshed into the state.
+
 ## Cost
 
 - Existing servers are kept. The benchmark VPS and the UK VPS are already
@@ -484,5 +698,5 @@ on every `pulumi preview` and `pulumi up`.
   `main-1`).
 - Firewall source: resolved by S1.3 (#384). `main` accepts only UDP 51820
   from the main peers (derived from the instance addresses), `rehearsal` has
-  no rule. The firewall is attached on `rehearsal` only (issue 792); the
-  `main` attach is a later PR after the joins (RI019).
+  no rule. Both stacks attach the firewall (issue 792): `rehearsal` first as
+  the canary, `main` after its joins (RI019).

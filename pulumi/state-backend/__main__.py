@@ -72,6 +72,28 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
     ``com.cloudflare.api.account.zone.<zone id>``. The new tokens
     ``contabo-clusters-test-admin``/``-prod-admin`` and the environment secrets
     ``CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`` appear only as creates in the preview.
+14. (Issue 691) Permission groups ``Zone Settings Write`` and ``Zone WAF Write``
+    are expected to have scope ``com.cloudflare.api.account.zone`` and each
+    matches exactly once by name and scope (the names and scope strings are NOT
+    verified). They sit in the admin tokens' zone policy next to ``DNS Write``:
+    created with them, or updated in place if the tokens already exist.
+15. (Issue 751, edge drift read) Permission groups ``Cloudflare Tunnel Read``
+    and ``Access: Apps and Policies Read`` are expected with scope
+    ``com.cloudflare.api.account``, and ``Zone Read``, ``DNS Read``, ``Zone
+    Settings Read`` and ``Zone WAF Read`` with scope
+    ``com.cloudflare.api.account.zone``; each matches exactly once by name and
+    scope (``Access: Apps and Policies Read`` also exists at zone scope, which
+    is why the scope is part of the match). The names were checked against
+    the Cloudflare API token permissions reference on 2026-12-22; the scope
+    strings are NOT verified. ``github.RepositoryEnvironment(repository=...,
+    environment=..., can_admins_bypass=False,
+    deployment_branch_policy={"protected_branches": False,
+    "custom_branch_policies": True})`` and
+    ``github.RepositoryEnvironmentDeploymentPolicy(repository=...,
+    environment=..., branch_pattern="main")`` exist in ``pulumi-github==6.13.1``.
+    The two drift environments, their branch policies, the two
+    ``contabo-clusters-<env>-edge-read`` tokens and the two
+    ``CLOUDFLARE_EDGE_READ_TOKEN`` environment secrets appear only as creates.
 """
 
 from __future__ import annotations
@@ -110,6 +132,25 @@ ALL_GROUP_NAMES = (
 TUNNEL_WRITE_GROUP = "Cloudflare Tunnel Write"
 ACCESS_WRITE_GROUP = "Access: Apps and Policies Write"
 DNS_WRITE_GROUP = "DNS Write"
+ZONE_SETTINGS_WRITE_GROUP = "Zone Settings Write"
+ZONE_WAF_WRITE_GROUP = "Zone WAF Write"
+ZONE_WRITE_GROUPS = (DNS_WRITE_GROUP, ZONE_SETTINGS_WRITE_GROUP, ZONE_WAF_WRITE_GROUP)
+# Issue 751, edge drift read: the read-only twins of the admin token's edge
+# groups, one per Cloudflare edge type the nightly drift pass refreshes, plus
+# Zone Read. Never Tunnel Write: it can read the connector tokens.
+TUNNEL_READ_GROUP = "Cloudflare Tunnel Read"
+ACCESS_READ_GROUP = "Access: Apps and Policies Read"
+ZONE_READ_GROUP = "Zone Read"
+DNS_READ_GROUP = "DNS Read"
+ZONE_SETTINGS_READ_GROUP = "Zone Settings Read"
+ZONE_WAF_READ_GROUP = "Zone WAF Read"
+EDGE_ACCOUNT_READ_GROUPS = (TUNNEL_READ_GROUP, ACCESS_READ_GROUP)
+EDGE_ZONE_READ_GROUPS = (
+    ZONE_READ_GROUP,
+    DNS_READ_GROUP,
+    ZONE_SETTINGS_READ_GROUP,
+    ZONE_WAF_READ_GROUP,
+)
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 # Groups matched by name AND scope (a name can exist under several scopes).
@@ -117,8 +158,13 @@ SCOPED_GROUPS = (
     (TUNNEL_WRITE_GROUP, ACCOUNT_SCOPE),
     (ACCESS_WRITE_GROUP, ACCOUNT_SCOPE),
     (DNS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_SETTINGS_WRITE_GROUP, ZONE_SCOPE),
+    (ZONE_WAF_WRITE_GROUP, ZONE_SCOPE),
+    *((name, ACCOUNT_SCOPE) for name in EDGE_ACCOUNT_READ_GROUPS),
+    *((name, ZONE_SCOPE) for name in EDGE_ZONE_READ_GROUPS),
 )
 REPOSITORY = "bootstrap-infrastructure"
+DEFAULT_BRANCH = "main"
 TEST_ENVIRONMENT = "contabo-test"
 PROD_ENVIRONMENT = "contabo-prod"
 
@@ -292,15 +338,20 @@ def account_token(
     )
 
 
-def environment_secret(environment: str, secret_name: str, value: Any) -> Any:
+def environment_secret(
+    environment: str, secret_name: str, value: Any, depends_on: Any = None
+) -> Any:
     """Return a protected bootstrap-infrastructure environment secret."""
+    options = {"protect": True}
+    if depends_on is not None:
+        options["depends_on"] = depends_on
     return github.ActionsEnvironmentSecret(
         f"env-secret-{environment}-{secret_name.lower().replace('_', '-')}",
         repository=REPOSITORY,
         environment=environment,
         secret_name=secret_name,
         value=pulumi.Output.secret(value),
-        opts=pulumi.ResourceOptions(protect=True),
+        opts=pulumi.ResourceOptions(**options),
     )
 
 
@@ -335,31 +386,89 @@ r2_read_secret = github.ActionsOrganizationSecret(
 )
 
 # Issue 751: one account-owned token per environment for the clusters stack
-# (R2 write, Tunnel write, Access apps and policies write, and DNS write on
-# only that environment's zone). Tunnel and Access permissions are account-wide
-# on one Free account, so the test token can still change prod tunnels and
-# Access objects; keep the contabo-test approval as strict as contabo-prod.
+# (R2 write, Tunnel write, Access apps and policies write, and DNS write,
+# Zone Settings write and Zone WAF write on only that environment's zone).
+# R2 Storage Write, Tunnel Write and Access Write have no narrower token scope
+# that still lets the stack create buckets, tunnels and Access objects, so the
+# test token can reach prod by direct API calls. The pre-apply guard limits
+# every reviewed plan to resources named for its own stack, and the
+# contabo-test approval should be as strict as contabo-prod (see
+# docs/cloudflare-access.md, "Test token reach and its mitigations").
 zone_ids = config.require_object("zoneIds")
+
+
+def zone_policies(
+    token_name: str, environment_key: str, group_names: tuple[str, ...]
+) -> tuple[dict[str, object], ...]:
+    """Return the zone policy of one environment's token, or none (warned).
+
+    A placeholder zone id declares the token without its zone policy.
+    """
+    zone_id = zone_ids[environment_key]
+    if is_placeholder(zone_id):
+        pulumi.log.warn(
+            f"zoneIds.{environment_key} is still {zone_id}; the {token_name} "
+            "token is declared without its zone policy until the zone id is "
+            "committed"
+        )
+        return ()
+    return (scoped_policy(group_names, zone_resource_key(zone_id)),)
 
 
 def clusters_admin_token(environment_key: str) -> Any:
     """Return the clusters admin token of one environment ("test" or "prod")."""
-    zone_id = zone_ids[environment_key]
-    zone_policies: tuple[dict[str, object], ...] = ()
-    if is_placeholder(zone_id):
-        pulumi.log.warn(
-            f"zoneIds.{environment_key} is still {zone_id}; the "
-            f"contabo-clusters-{environment_key}-admin token is declared "
-            "without its DNS Write policy until the zone id is committed"
-        )
-    else:
-        zone_policies = (scoped_policy((DNS_WRITE_GROUP,), zone_resource_key(zone_id)),)
+    name = f"contabo-clusters-{environment_key}-admin"
     return account_token(
-        f"contabo-clusters-{environment_key}-admin",
+        name,
         (ACCOUNT_WRITE_GROUP, TUNNEL_WRITE_GROUP, ACCESS_WRITE_GROUP),
         account_key,
-        zone_policies,
+        zone_policies(name, environment_key, ZONE_WRITE_GROUPS),
     )
+
+
+def edge_read_token(environment_key: str) -> Any:
+    """Return the read-only edge token of one environment's nightly drift pass.
+
+    Tunnel Read and Access: Apps and Policies Read on the account (no
+    narrower scope exists), and Zone, DNS, Zone Settings and Zone WAF Read on
+    only that environment's zone. No write group and no R2 group.
+    """
+    name = f"contabo-clusters-{environment_key}-edge-read"
+    return account_token(
+        name,
+        EDGE_ACCOUNT_READ_GROUPS,
+        account_key,
+        zone_policies(name, environment_key, EDGE_ZONE_READ_GROUPS),
+    )
+
+
+def drift_environment(environment: str) -> list[Any]:
+    """Return the protected drift environment and its default-branch policy.
+
+    It has no required reviewer, so the nightly drift job runs unattended,
+    and its only deployment branch policy is the default branch, so no PR
+    branch and no dispatch of another ref can read its secret.
+    """
+    name = f"{environment}-drift"
+    created = github.RepositoryEnvironment(
+        f"env-{name}",
+        repository=REPOSITORY,
+        environment=name,
+        can_admins_bypass=False,
+        deployment_branch_policy={
+            "protected_branches": False,
+            "custom_branch_policies": True,
+        },
+        opts=pulumi.ResourceOptions(protect=True),
+    )
+    policy = github.RepositoryEnvironmentDeploymentPolicy(
+        f"env-{name}-branch-{DEFAULT_BRANCH}",
+        repository=REPOSITORY,
+        environment=name,
+        branch_pattern=DEFAULT_BRANCH,
+        opts=pulumi.ResourceOptions(protect=True, depends_on=[created]),
+    )
+    return [created, policy]
 
 
 clusters_admin_secrets = [
@@ -374,6 +483,22 @@ clusters_admin_secrets = [
 admin_secrets = [
     environment_secret(environment, "CLOUDFLARE_R2_ADMIN_TOKEN", r2_admin_token.value)
     for environment in (TEST_ENVIRONMENT, PROD_ENVIRONMENT)
+]
+# Issue 751, edge drift read: one read-only edge token per environment, in
+# the environment secret CLOUDFLARE_EDGE_READ_TOKEN of contabo-<env>-drift,
+# read only by the drift job of contabo-drift.yml on the default branch.
+EDGE_READ_ENV_NAME = "CLOUDFLARE_EDGE_READ_TOKEN"
+edge_read_secrets = [
+    environment_secret(
+        f"{environment}-drift",
+        EDGE_READ_ENV_NAME,
+        edge_read_token(key).value,
+        depends_on=drift_environment(environment),
+    )
+    for environment, key in (
+        (TEST_ENVIRONMENT, "test"),
+        (PROD_ENVIRONMENT, "prod"),
+    )
 ]
 etcd_secrets = [
     environment_secret(environment, secret_name, value)

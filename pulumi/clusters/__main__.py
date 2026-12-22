@@ -15,8 +15,8 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   read from the instance outputs by ``cluster_network``; a one-node stack has
   no rule. It is attached to the instances only when the committed boolean
   ``firewallAttach`` is true (default false); attaching is a reviewed change
-  (issue 792). ``rehearsal`` attaches first as the statefulness canary and
-  ``main`` attaches later, after its nodes are verified.
+  (issue 792). ``rehearsal`` attached first as the statefulness canary;
+  ``main`` attaches after its nodes are verified (RI019).
 
 * the R2 buckets of the stack (issue 386, S1.5; layout in ``_r2_layout.py``),
   each with a lifecycle that only aborts stale multipart uploads (a follow-up
@@ -30,6 +30,11 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   ``enabled: true``. The tunnel ids (not secret) are then exported as
   ``tunnelIds``; the declared public host names (issue 416) as ``publicHosts``.
 
+* Cloudflare edge TLS settings and the Free managed WAF ruleset (issue 691,
+  S36.9; module ``_edge_tls.py``), declared only when the committed ``edgeTls``
+  object has ``enabled: true`` and ``zeroTrust.zoneId`` is set. They are then
+  exported as ``edgeTls``.
+
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
 this module against fake SDK modules (no provider, no network).
@@ -39,6 +44,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import _edge_tls
 import _zero_trust
 import cluster_network
 import pulumi_cloudflare as cloudflare
@@ -192,6 +198,14 @@ def main() -> None:
         pulumi.export("tunnelIds", tunnel_ids)
         if public_hosts:
             pulumi.export("publicHosts", public_hosts)
+    edge_tls = _edge_tls.declare(
+        provider,
+        layout_key(pulumi.get_stack()),
+        config.get_object("edgeTls"),
+        config.get_object("zeroTrust"),
+    )
+    if edge_tls is not None:
+        pulumi.export("edgeTls", edge_tls)
 
 
 main()

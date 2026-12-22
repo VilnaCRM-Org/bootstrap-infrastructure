@@ -123,35 +123,27 @@ D7. **Zone ids stay owner steps.** Zone ids are not credentials, but this
 session cannot read them (no Cloudflare token), and #808 already defines
 `zeroTrust.zoneId` as the owner's commit. No new zone-id key is added.
 
-D7b. **Guard rules (gate R1 finding 2; zone-aware and fail-closed after the
-post-implementation review).** `scripts/contabo_preapply_guard.py` maps the
-stack in the resource URN (`main`/`prod` to `vilnacrm.com`, `rehearsal`/`test`
-to `vilnacrmtest.com`, in step with `_r2_layout.STACK_LAYOUTS` and the committed
-`zoneName`; a unit test keeps both in sync); an unknown stack is a finding.
-Every create/update/import of a `ZeroTrustTunnelCloudflaredConfig` is checked:
-every entry but the last has a non-empty string hostname; the last is exactly
-`http_status:404` with no hostname and no path; a non-mapping entry is refused.
-Public hostnames are the exact names of the stack zone (apex, `www.`, `app.`,
-`flags.`) and are allowed only in `zt-config-<stack file name>-ingress`; their
-service is `http_status:404` or one of the two edge services, with no path and
-no `originRequest`/`origin_request` key (so no `bastionMode`, `httpHostHeader`
-or `originServerName`). The `config` must be a mapping whose only key is
-`ingresses` (a config-level `originRequest`, `warpRouting` or any other key is
-refused, even as the unknown placeholder), and `originRequest`/`origin_request`
-is refused on every rule, the catch-all and `kube-` rules included. The `flags.` rule is either the 404 or an edge service
-whose `path` equals `OFREP_PATH` exactly (mirrored from `_zero_trust.py`; a
-test keeps them equal). A `kube-<node>.<zone>` hostname (`<node>` is
-`[a-z0-9-]+`) has service `tcp://127.0.0.1:6443` and appears only in
-`zt-config-host-<node>`; wildcards and any other hostname are refused. Unknown
-(preview placeholder) config, ingresses, hostname, service or path values are
-findings: the guard fails closed. A `DnsRecord` name must be exactly the zone,
-`www.`, `app.`, `flags.` or `kube-<node>.` of the stack zone, and its content
-must match `<36 hex-or-dash characters>.cfargotunnel.com`. The unknown
-placeholder is accepted as content only for a `create` step in a preview that
-also creates a `ZeroTrustTunnelCloudflared` (first enable, tunnel id not yet
-known); on update, import or without a tunnel create the id is known and must be
-concrete. Binding `zoneId` and the tunnel id to the committed values is deferred
-until the zone ids are committed (follow-up).
+D7b. **Guard rules (updated after #808, #827 to #834 merged).** Main's
+exact-match Zero Trust model in `scripts/contabo_preapply_guard.py` replaces
+the earlier per-rule checks of this PR. `parse_stack_config` reads
+`zeroTrust.publicHosts` (`enabled` and `serve` only when the boolean `true`,
+as the program tests `is True`; a string is off in both; `hosts`; and the
+exact `edgeService` when serving) into `public_hosts`, `public_serve` and
+`public_edge`. `zero_trust_expected` then adds the records
+`zt-dns-public-<key>` (proxied CNAME of the zone's name, content the ingress
+tunnel id, which needs only a committed `zoneId`) and, when serving, the
+ingress config as exactly the public rules in program order plus the
+catch-all 404. The flags rule is the OFREP path (mirrored `OFREP_PATH`, kept
+equal by a test). Any other record, rule, key or `originRequest` is refused by
+the exact comparison; with the switches off the ingress config must be the
+bare 404. A parity test feeds the program's own resources for each switch
+combination through the guard builder and `check_zero_trust`.
+
+D7e. **`hosts` subset (M-WEB).** `flags` is out of scope for M-WEB until S9.6.
+`publicHosts.hosts` (optional, unset means all four) lists the declared
+hosts; the committed value is `[apex, www, app]`, so enabling creates no
+`flags` record and no `flags` rule. Adding `flags` later is a reviewed config
+change. The edge target stays `http://traefik.edge.svc.cluster.local:80`.
 
 D7c. **Ownership with S3.7.** S3.7 (#413) reuses these resource names
 (`zt-dns-public-apex`, `-www`, `-app`, `-flags`) and adds only `api` and
@@ -180,8 +172,8 @@ D8. **Export.** `publicHosts` (list of FQDNs) is exported when declared.
    (proxying changes their A/AAAA answers to Cloudflare addresses); for a matching record commit its id in
    `importIds`, delete or keep a conflicting one by hand.
 5. Set `publicHosts.enabled: true` and `serve: true` on rehearsal, `/pulumi test preview`
-   (expect: 1 tunnel-config update, 4 DnsRecord creates or imports, no
-   delete or replace), approved `up`; run the checks below. Then repeat on
+   (expect: 1 tunnel-config update, 3 DnsRecord creates or imports with
+   `hosts: [apex, www, app]`, no delete or replace), approved `up`; run the checks below. Then repeat on
    main with `/pulumi prod preview`.
 
 ## Verification
