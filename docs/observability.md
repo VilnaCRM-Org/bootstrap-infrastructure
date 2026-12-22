@@ -7,8 +7,7 @@ the VictoriaMetrics operator, and kube-state-metrics for container restarts.
 charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
 in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
-Both add-ons are on in the local end-to-end run. In test the CRDs are on and
-`observability` is off; in prod both are off.
+Both add-ons are on in test and in the local end-to-end run, and off in prod.
 
 | Setting | Test | Prod |
 | --- | --- | --- |
@@ -171,8 +170,8 @@ inconclusive. The fixtures prove it for counters that do not move, for missing s
 and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
 canary runs, so something has to send requests:
 the synthetic load of S9.9 does, in test and prod, while a canary is in progress
-([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). It is off by default. Until
-it is on, a canary of a quiet site pauses.
+([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). It is off by default. Where
+it is off, a canary of a quiet site pauses.
 
 ## Access
 
@@ -208,6 +207,11 @@ it is on, a canary of a quiet site pauses.
 The architecture plans about 3.0 GB for all platform components of the main
 cluster. These numbers are estimates until the add-on has run.
 
+The one node of the test cluster has 24 GB. With this add-on, its add-ons request 788 MiB
+together and may use 2432 MiB; Argo CD sets neither and is planned with 0.45 GB. The quota of
+`website-test` adds at most 1 GiB. With 2.35 GB for k3s and the system this stays below
+7 GB, even when every limit is reached and Argo CD uses what is planned.
+
 ## Enable
 
 Do test first, with two pull requests for the environment.
@@ -236,7 +240,10 @@ A new service needs an entry in `services` and, for its namespace, an entry in
 Without the CRDs the sync of `observability` fails, and Argo CD retries it five times
 within 155 seconds. That is intended: the operator looks for them only when it starts.
 
-Check that the pods run, and that the query `up` returns 1 for every target.
+Check that the pods run, and that the query `up` returns 1 for every target. Both need kube
+credentials, which nobody has for the live clusters yet ([Edge](edge.md#enable)). Without
+them the first proof is the canary of the second release: when metrics or load are missing,
+it pauses. The first release has no canary, so it proves nothing here.
 
 Turning the add-on off leaves the volume and the CRDs in place.
 

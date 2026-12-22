@@ -38,10 +38,6 @@ LOAD = "load"
 LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
 LOAD_GATEWAY = f"{ADDON}-{LOAD}"
 LOAD_PODS = {"vilna.io/egress-synthetic-load": "true"}
-LOAD_VALUES = {
-    "ports": {LOAD: {"enabled": True}},
-    "service": {"additionalServices": {LOAD: {"enabled": True}}},
-}
 METRICS_PORT = 9100
 METRICS_PORT_NAME = "metrics"
 CHECKED_ENVIRONMENTS = ("test", "prod")
@@ -482,6 +478,12 @@ def secret_findings(root: Path) -> list[pt.Finding]:
     return found
 
 
+def _load_values(load: bool) -> dict[str, Any]:
+    """Turn the load on or off, whatever the values of the environment say."""
+    switch = {LOAD: {"enabled": load}}
+    return {TRAEFIK: {"ports": switch, "service": {"additionalServices": switch}}}
+
+
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     """Render test and prod with ``enabled: true`` and check the result."""
     pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
@@ -489,8 +491,7 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     found = []
     for env in CHECKED_ENVIRONMENTS:
         for load in (False, True):
-            more = {TRAEFIK: LOAD_VALUES} if load else None
-            docs = render(helm, root, env, ADDON, runner, more)
+            docs = render(helm, root, env, ADDON, runner, _load_values(load))
             found += findings(env, docs, pin, project, load)
         page = render(helm, root, env, HOLDING, runner)
         found += [

@@ -12,7 +12,7 @@ release:
   name: observability
   namespace: observability
 tests:
-  - it: is off with the base values and in prod and test
+  - it: is off with the base values
     values: [../values.yaml]
     template: templates/metrics.yaml
     asserts:
@@ -22,19 +22,21 @@ tests:
     templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in test
+  - it: scrapes the edge and Argo Rollouts in test
     values: [../values.yaml, ../values-test.yaml]
-    templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
+    template: templates/servicemonitors.yaml
     asserts:
-      - hasDocuments: {count: 0}
-  - it: test keeps metrics for 3 days (FR-50)
+      - hasDocuments: {count: 4}
+      - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: traefik}, documentIndex: 3}
+  - it: test keeps metrics for 3 days on a 2 GB volume (FR-50)
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true}
     template: templates/metrics.yaml
     documentIndex: 0
     asserts:
       - isKind: {of: VMSingle}
       - equal: {path: spec.retentionPeriod, value: 3d}
+      - equal: {path: spec.storage.resources.requests.storage, value: 2Gi}
   - it: prod keeps metrics for 7 days on a 10 GB volume (FR-50)
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
