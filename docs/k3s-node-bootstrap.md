@@ -162,8 +162,10 @@ and RI017 refuses a former member that re-joins.
 
 The reviewed trigger is the stack key `contabo-clusters:clusterRebuild: N` in
 `Pulumi.main.yaml`. N is the rebuild number, an integer from 1 to 1000. Use 1
-for the first rebuild and a higher number for each restart. The stack file parser
-refuses the key in any other stack, so `rehearsal` keeps its rules.
+for the first rebuild and a higher number for each restart. Pulumi rewrites
+top-level config values as strings during a preview, so the parser also accepts
+the exact decimal string (`"1"`) and refuses any other string. The stack file
+parser refuses the key in any other stack, so `rehearsal` keeps its rules.
 
 The rebuild in force is N while the key is set. Without the key, it is the
 highest `rebuildMember` in the ledger, so a recorded rebuild stays in force

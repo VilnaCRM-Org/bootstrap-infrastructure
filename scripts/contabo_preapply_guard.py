@@ -1067,6 +1067,9 @@ def _parse_rebuild(config: Mapping[str, Any], stack: str, label: str) -> int | N
 
     It is an integer from 1 to the last reinstall generation; only ``main``
     may set it. The reinstall helper records it as ``rebuildMember``.
+    Pulumi stores top-level config values as strings and rewrites the stack
+    file during a preview, so the canonical decimal string (``"1"``, no sign,
+    space or leading zero) is the same number; any other string is refused.
     """
     if REBUILD_KEY not in config:
         return None
@@ -1075,6 +1078,9 @@ def _parse_rebuild(config: Mapping[str, Any], stack: str, label: str) -> int | N
             f"{label} {REBUILD_KEY} is allowed only on {REBUILD_STACK}"
         )
     value = config[REBUILD_KEY]
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        if str(int(value)) == value:
+            value = int(value)
     if (
         not isinstance(value, int)
         or isinstance(value, bool)
