@@ -139,15 +139,22 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = ("argo-rollouts", "edge", "observability", "status-page")
+# A second render of an add-on whose rights depend on a switch: the pins of
+# `<environment>-<variant>` are its RBAC with these values.
+RBAC_VARIANTS: dict[str, dict[str, tuple[str, ...]]] = {
+    "status-page": {"logs": ("logs.enabled=true",)},
+}
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
 # PT017: the status page shows logs, so only the test cluster may have it. Each entry is
 # an add-on and the switch in its values that must stay off in prod.
 TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
+    ("argocd", ("argo-cd", "statusPageReader", "logs")),
     ("cloudflared", ("statusPage", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
     ("status-page", ("enabled",)),
+    ("status-page", ("logs", "enabled")),
 )
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
@@ -1849,13 +1856,19 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
 def render_enabled_addon(
     root: Path, name: str, env: str, helm: str, runner: Runner
 ) -> str:
-    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed.
+
+    ``env`` can be ``<environment>-<variant>`` with a variant of ``RBAC_VARIANTS``.
+    """
+    env, _, variant = env.partition("-")
+    extra = RBAC_VARIANTS[name][variant] if variant else ()
     chart = root / ADDONS_DIR / name
     argv = [helm, "template", name, str(chart), "--namespace", name]
     argv += ["--include-crds"]
     for file in ("values.yaml", f"values-{env}.yaml"):
         argv += ["--values", str(chart / file)]
-    argv += ["--set", "enabled=true"]
+    for setting in ("enabled=true", *extra):
+        argv += ["--set", setting]
     return _helm_template(argv, runner)
 
 
@@ -2906,11 +2919,8 @@ def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], 
     return found
 
 
-def _rendered_objects(
-    root: Path, name: str, env: str, helm: str, runner: Runner
-) -> list[dict[Any, Any]]:
-    """Return the objects of one add-on, rendered with ``enabled=true``."""
-    rendered = render_enabled_addon(root, name, env, helm, runner)
+def _rendered_objects(rendered: str) -> list[dict[Any, Any]]:
+    """Return the objects of a rendered add-on."""
     return list(_objects(_yaml().safe_load_all(rendered)))
 
 
@@ -2939,6 +2949,12 @@ def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]
     return problems
 
 
+def _rbac_pins(name: str) -> list[str]:
+    """Return the name of every pinned render, ``test`` or ``test-logs``."""
+    suffixes = ["", *(f"-{variant}" for variant in RBAC_VARIANTS.get(name, {}))]
+    return [f"{env}{suffix}" for env in ENVIRONMENTS for suffix in suffixes]
+
+
 def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     """PT015: reviewed RBAC only, and nothing else outside the own namespace.
 
@@ -2946,17 +2962,18 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     kinds of an AppProject apply in all its destinations, so the project alone would
     also let the add-on write, for example, a NetworkPolicy in a service namespace.
     Every environment is rendered with ``enabled=true``, so prod is checked while
-    the add-on is still off there.
+    the add-on is still off there. ``RBAC_VARIANTS`` adds the renders with a switch on.
     """
     findings = []
     names = sorted({*RBAC_PINNED, *ADDON_EXTRA_NAMESPACES})
     for name in (item for item in names if (root / ADDONS_DIR / item).is_dir()):
         rel = f"{RBAC_DIR}/{name}.yaml"
         reviewed = _load_yaml_file(root / rel)
-        for env in ENVIRONMENTS:
-            docs = _rendered_objects(root, name, env, helm, runner)
-            for message in _pinned_problems(docs, reviewed.get(env), name):
-                findings.append(Finding("PT015", rel, env, message))
+        for pin in _rbac_pins(name):
+            text = render_enabled_addon(root, name, pin, helm, runner)
+            docs = _rendered_objects(text)
+            for message in _pinned_problems(docs, reviewed.get(pin), name):
+                findings.append(Finding("PT015", rel, pin, message))
     return findings
 
 

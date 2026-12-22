@@ -1,3 +1,9 @@
 # Audit until the live objects were checked (docs/admission-policies.md).
 enabled: true
 mode: Audit
+# The status page reads the state of the namespaces (platform/rbac/status-page.yaml). Prod
+# never has the page (PT017), so its policies refuse this binding.
+environmentBindings:
+  - name: status-page-reader
+    role: Role/status-page-reader
+    account: status-page/status-page

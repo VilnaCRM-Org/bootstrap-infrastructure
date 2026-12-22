@@ -2384,6 +2384,53 @@ def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
     assert "PT010" in capsys.readouterr().err
 
 
+# ---------------------------------------- PT017, the parts that prod never has
+
+
+@pytest.fixture
+def switches(tmp_path: Path) -> Path:
+    for name, _path in pt.TEST_ONLY_SWITCHES:
+        for file in ("values.yaml", "values-prod.yaml"):
+            target = tmp_path / "platform/addons" / name / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "platform/addons" / name / file, target)
+    return tmp_path
+
+
+def pt017(root: Path) -> list[str]:
+    checker = pt.Checker(root)
+    pt._check_test_only(checker)
+    return [item.render() for item in checker.findings]
+
+
+@pytest.mark.parametrize("file", ["values.yaml", "values-prod.yaml"])
+@pytest.mark.parametrize("value", [True, "true", 1])
+@pytest.mark.parametrize(("name", "path"), pt.TEST_ONLY_SWITCHES)
+def test_pt017_refuses_every_part_in_prod(
+    switches: Path, name: str, path: tuple[str, ...], value: Any, file: str
+) -> None:
+    assert pt017(switches) == []
+    if file == "values.yaml":
+        prod = switches / "platform/addons" / name / "values-prod.yaml"
+        prod.write_text("{}\n", encoding="utf-8")
+    target = switches / "platform/addons" / name / file
+    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    node = data
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = value
+    target.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert pt017(switches) == [
+        f"PT017 platform/addons/{name}/values-prod.yaml {'.'.join(path)}: must stay "
+        "false: the status page is only for the test cluster"
+    ]
+
+
+def test_pt017_is_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pt, "TEST_ONLY_SWITCHES", (("cloudflared", ("enabled",)),))
+    assert "PT017" in {item.rule for item in pt.run_check(ROOT)}
+
+
 # ------------------------------------------------------------ PT015, pinned RBAC
 
 ROLLOUTS = "platform/addons/argo-rollouts"
@@ -2418,6 +2465,34 @@ def pinned(tree: Path) -> Path:
 
 def test_pt015_reviewed_rbac_passes(pinned: Path) -> None:
     assert rbac_messages(pinned, role(["list"])) == []
+
+
+def test_pt015_pins_both_states_of_a_switch(
+    pinned: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A variant has its own pins, so a right cannot move into the default render."""
+    monkeypatch.setattr(
+        pt, "RBAC_VARIANTS", {"argo-rollouts": {"logs": ("logs.enabled=true",)}}
+    )
+    pins = {env: [role(["list"])] for env in pt.ENVIRONMENTS}
+    pins |= {f"{env}-logs": [role(["get"])] for env in pt.ENVIRONMENTS}
+    write(pinned, RBAC_FILE, pins)
+
+    def messages(default: Any, logs: Any) -> list[str]:
+        def runner(argv: Any, **kwargs: Any) -> Any:
+            doc = logs if "logs.enabled=true" in argv else default
+            return fake_helm(yaml.safe_dump_all([doc]))(argv, **kwargs)
+
+        return [item.render() for item in pt._rbac_findings(pinned, "helm", runner)]
+
+    assert messages(role(["list"]), role(["get"])) == []
+    differs = "Role/website/controller differs from the render"
+    assert messages(role(["get"]), role(["get"])) == [
+        f"PT015 {RBAC_FILE} {env}: {differs}" for env in pt.ENVIRONMENTS
+    ]
+    assert messages(role(["list"]), role(["list"])) == [
+        f"PT015 {RBAC_FILE} {env}-logs: {differs}" for env in pt.ENVIRONMENTS
+    ]
 
 
 def test_pt015_an_absent_addon_is_skipped(tree: Path) -> None:

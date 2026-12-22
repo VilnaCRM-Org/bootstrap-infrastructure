@@ -21,15 +21,16 @@ policies select it by `kubernetes.io/metadata.name`, a label that the API server
 nobody can change.
 
 **The bindings of the platform.** Platform controllers need rights in these namespaces, so
-the policy admits exactly the RoleBindings listed in `platformBindings`. The name, the role
-and the only subject must all match:
+the policy admits exactly the RoleBindings listed in `platformBindings`, and those of one
+environment in `environmentBindings` of its values file. The name, the role and the only
+subject must all match:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
 | `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
 | `argo-rollouts-workloads` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
-| `status-page-reader` | Role of the same name | `status-page/status-page` |
+| `status-page-reader`, not in prod | Role of the same name | `status-page/status-page` |
 
 A service that copies one of them gives rights to that controller only, and nothing to
 itself. A service never gets an entry.
@@ -63,7 +64,7 @@ add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #8
 | RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
 | Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
-| Role and RoleBinding `status-page-reader` (#384, off) | Admitted by `platformBindings`; the Role only reads |
+| Role and RoleBinding `status-page-reader` (#384, off) | Admitted by `environmentBindings` in test and in the local e2e, refused in prod; the Role only reads |
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager | In none of these namespaces |
 

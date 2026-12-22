@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import http.client
 import json
-import shutil
 import ssl
+import time
 import types
 from datetime import datetime, timezone
 from pathlib import Path
@@ -52,34 +52,41 @@ rp = load_report()
 # ------------------------------------------------------------------------- rights
 
 
-def argocd_role() -> list[dict[str, Any]]:
+def argocd_role(logs: bool) -> list[dict[str, Any]]:
     """The rules of the Role in ``argocd``, from the values of the add-on argocd."""
     (text,) = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    before, _if, rest = text.partition("  {{- if .Values.statusPageReader.logs }}\n")
+    inside, _end, after = rest.partition("  {{- end }}\n")
+    assert "pods/log" in inside and "pods/log" not in before + after
+    text = f"{before}{inside if logs else ''}{after}"
     lines = [line for line in text.splitlines() if not line.startswith("{{")]
     role, binding = yaml.safe_load_all("\n".join(lines))
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
     return role["rules"]
 
 
-def all_rules() -> list[dict[str, Any]]:
-    pins = load("platform/rbac/status-page.yaml")
-    roles = [item for item in pins["test"] if item["kind"] == "Role"]
-    return [rule for role in roles for rule in role["rules"]] + argocd_role()
+def all_rules(logs: bool) -> list[dict[str, Any]]:
+    pins = load("platform/rbac/status-page.yaml")["test-logs" if logs else "test"]
+    roles = [item for item in pins if item["kind"] == "Role"]
+    return [rule for role in roles for rule in role["rules"]] + argocd_role(logs)
 
 
-def test_rights_are_read_only_and_only_the_agreed_kinds() -> None:
+@pytest.mark.parametrize("logs", [False, True])
+def test_rights_are_read_only_and_only_the_agreed_kinds(logs: bool) -> None:
     granted = set()
-    for rule in all_rules():
+    for rule in all_rules(logs):
         assert set(rule) == {"apiGroups", "resources", "verbs"}
         assert set(rule["verbs"]) <= READ_ONLY
         for group in rule["apiGroups"]:
             granted |= {(group, name) for name in rule["resources"]}
-    assert granted == ALLOWED
+    assert granted == (ALLOWED if logs else ALLOWED - {("", "pods/log")})
 
 
 def test_the_page_has_no_cluster_wide_right_and_none_outside_test() -> None:
     pins = load("platform/rbac/status-page.yaml")
-    assert pins["prod"] == pins["local"] == []
+    names = {f"{env}{suffix}" for env in pt.ENVIRONMENTS for suffix in ("", "-logs")}
+    assert set(pins) == names
+    assert all(pins[name] == [] for name in names - {"test", "test-logs"})
     assert {item["kind"] for item in pins["test"]} == {"Role", "RoleBinding"}
     assert "status-page" not in pt.ADDON_CLUSTER_KINDS
     where = {item["metadata"]["namespace"] for item in pins["test"]}
@@ -93,8 +100,8 @@ def test_the_page_has_no_cluster_wide_right_and_none_outside_test() -> None:
 
 def test_the_report_asks_only_for_kinds_that_the_roles_allow() -> None:
     asked = {("", "events"), ("", "pods/log"), ("argoproj.io", "applications")}
-    for _kind, version, plural, _describe in rp.KINDS:
-        asked.add((version.rpartition("/")[0], plural))
+    for kind in rp.KINDS:
+        asked.add((kind.version.rpartition("/")[0], kind.plural))
     assert asked == ALLOWED
 
 
@@ -112,53 +119,10 @@ def test_both_images_equal_the_pins() -> None:
 def test_every_environment_keeps_the_page_off() -> None:
     for name, path in pt.TEST_ONLY_SWITCHES:
         base = load(f"platform/addons/{name}/values.yaml")
+        assert pt._dig(base, *path) is False, name
         for env in pt.ENVIRONMENTS:
             values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
             assert pt._dig(values, *path) is False, (name, env)
-
-
-@pytest.fixture
-def addons(tmp_path: Path) -> Path:
-    for name, _path in pt.TEST_ONLY_SWITCHES:
-        for file in ("values.yaml", "values-prod.yaml"):
-            target = tmp_path / "platform/addons" / name / file
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / "platform/addons" / name / file, target)
-    return tmp_path
-
-
-def pt017(root: Path) -> list[str]:
-    checker = pt.Checker(root)
-    pt._check_test_only(checker)
-    return [item.render() for item in checker.findings]
-
-
-@pytest.mark.parametrize("file", ["values.yaml", "values-prod.yaml"])
-@pytest.mark.parametrize("value", [True, "true", 1])
-@pytest.mark.parametrize(("name", "path"), pt.TEST_ONLY_SWITCHES)
-def test_pt017_refuses_every_part_in_prod(
-    addons: Path, name: str, path: tuple[str, ...], value: Any, file: str
-) -> None:
-    assert pt017(addons) == []
-    if file == "values.yaml":
-        prod = addons / "platform/addons" / name / "values-prod.yaml"
-        prod.write_text("{}\n", encoding="utf-8")
-    target = addons / "platform/addons" / name / file
-    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
-    node = data
-    for key in path[:-1]:
-        node = node.setdefault(key, {})
-    node[path[-1]] = value
-    target.write_text(yaml.safe_dump(data), encoding="utf-8")
-    assert pt017(addons) == [
-        f"PT017 platform/addons/{name}/values-prod.yaml {'.'.join(path)}: must stay "
-        "false: the status page is only for the test cluster"
-    ]
-
-
-def test_pt017_is_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(pt, "TEST_ONLY_SWITCHES", (("cloudflared", ("enabled",)),))
-    assert "PT017" in {item.rule for item in pt.run_check(ROOT)}
 
 
 # ---------------------------------------------------------------------- redaction
@@ -171,7 +135,17 @@ GITHUB = "gh" + "p_" + "a1" * 18
 @pytest.mark.parametrize(
     ("line", "hidden"),
     [
+        (r"{\"password\":\"hunter2 x\",\"a\":1}", "hunter2 x"),
+        (r"{\\\"api_key\\\":\\\"hunter2\\\"}", "hunter2"),
+        (r'{"password":"hun\"ter2","a":1}', "ter2"),
+        (r"{\"password\":\"hun\\\"ter2\"}", "ter2"),
+        (r"{\"Cookie\":\"sid=hunter2; b=c\"}", "hunter2"),
+        (r"{\"authorization\": \"Custom hunter2\"}", "hunter2"),
+        ('"tokens": ["hunter2", "b"]', "hunter2"),
+        ('secret="never closed hunter2', "hunter2"),
+        (f"key {'Ab1+' * 12} in a line", "Ab1+Ab1+"),
         (f"got {JWT} from it", JWT),
+        (rf"line\n{JWT}", JWT),
         (f"clone with {GITHUB}", GITHUB),
         ("Authorization: Bearer abcdefghijkl", "abcdefghijkl"),
         ("sent bearer abcdefghijkl now", "abcdefghijkl"),
@@ -206,15 +180,83 @@ def test_clean_keeps_what_a_diagnosis_needs(line: str) -> None:
     assert rp.clean(line) == line
 
 
+def test_clean_ends_at_the_value_and_keeps_the_rest() -> None:
+    line = r'{\"token\":\"a b\",\"error\":\"no route\"} token: "c" done'
+    want = r'{\"token\":[hidden]\",\"error\":\"no route\"} token: [hidden]" done'
+    assert rp.clean(line) == want
+
+
+LONG = 200_000
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["a", "token", "eyJ", "\\", '\\"', "a@", "a.", "password=", "://", "1:", "1.", "?"]
+    + [
+        "-----BEGIN ",
+        "-----END ",
+        "A",
+        "bearer ",
+        "cookie",
+        'token:"\\',
+        "gha_",
+        " = ",
+    ],
+)
+def test_a_very_long_line_takes_linear_time(
+    part: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cut is lifted here: a quadratic pattern would need minutes."""
+    monkeypatch.setattr(rp, "MAX_RAW_CHARS", LONG)
+    line = (part * LONG)[:LONG]
+    start = time.process_time()
+    rp.clean(line)
+    rp.clean_log(line)
+    assert time.process_time() - start < 5
+
+
 def test_clean_returns_one_short_ascii_line() -> None:
     assert rp.clean("a\tb\n\x1b[1;31mc\x00d \u0457") == "a b cd \\u0457"
-    assert rp.clean("x" * 5000) == "x" * rp.MAX_LINE_CHARS + "..."
+    assert rp.clean("x." * 5000) == ("x." * 5000)[: rp.MAX_LINE_CHARS] + "..."
 
 
-def test_clean_log_leaves_out_a_private_key() -> None:
-    kind = "RSA PRIVATE" + " KEY"
-    text = f"one\n-----BEGIN {kind}-----\nabc\n-----END {kind}-----\ntwo"
-    assert rp.clean_log(text) == ["one", "[hidden]", "two"]
+KEY = "RSA PRIVATE" + " KEY"
+BEGIN, END = f"-----BEGIN {KEY}-----", f"-----END {KEY}-----"
+BODY = "MIIEow" + "Ab1+" * 14
+HEX = "0a" * 32
+PATH = "/apis/apps/v1/namespaces/edge/deployments/traefik"
+
+
+@pytest.mark.parametrize(
+    ("lines", "shown"),
+    [
+        (["one", BEGIN, BODY, "abc=", END, "two"], ["one", "[hidden]", "two"]),
+        (["one", BEGIN, BODY], ["one", "[hidden]"]),
+        # The window begins inside the key.
+        (["short", BODY, "abc=", END, "two"], ["[hidden]", "two"]),
+        ([BEGIN, "x", END, "one", "y", END, "two"], ["[hidden]", "two"]),
+        # Neither marker is in the window.
+        (
+            ["one", BODY, BODY, "abc=", "it is over"],
+            ["one", "[hidden]", "[hidden]", "[hidden]", "it is over"],
+        ),
+        ([HEX], ["[hidden]"]),
+        ([f"pulled sha256:{HEX}"], [f"pulled sha256:{HEX}"]),
+        ([f"GET {PATH} failed"], [f"GET {PATH} failed"]),
+        ([f"\x1b[31m{BEGIN}\\n{BODY}\\n{END}", "two"], ["[hidden]", "two"]),
+    ],
+)
+def test_clean_log_leaves_out_a_private_key(lines: list[str], shown: list[str]) -> None:
+    got = rp.clean_log("\n".join(lines))
+    assert got[: len(shown)] == shown
+    assert BODY not in "".join(got) and "Ab1+" not in "".join(got)
+
+
+@pytest.mark.parametrize("parts", [(BEGIN, BODY, END), (BODY, END), (BEGIN, BODY)])
+def test_clean_leaves_out_a_private_key_in_one_message(parts: tuple[str, ...]) -> None:
+    for joint in ("\n", "\\n"):
+        shown = rp.clean(joint.join(("failed: ", *parts, " after")))
+        assert "Ab1+" not in shown and "MIIE" not in shown and "[hidden]" in shown
 
 
 # ------------------------------------------------------------------------- report
@@ -408,6 +450,35 @@ def test_report_answers_the_open_checks_of_the_edge() -> None:
     assert "never-shown" not in text
 
 
+def test_report_asks_for_no_log_while_logs_are_off() -> None:
+    api = FakeApi()
+    text = rp.report(api, ["edge"], 0, NOW)
+    assert api.logs == []
+    assert text.endswith("\n== Logs are off (docs/status-page.md)\n")
+    assert "Log " not in text
+
+
+def test_every_message_of_the_api_is_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Messages of conditions, events, exits, syncs and metrics can hold values too."""
+    leak = r"{\"password\":\"hunter2\"} for jane.doe@example.org"
+
+    def poison(item: Any) -> Any:
+        if isinstance(item, list):
+            return [poison(part) for part in item]
+        if not isinstance(item, dict):
+            return item
+        poisoned = {key: poison(value) for key, value in item.items()}
+        if poisoned.keys() & {"reason", "message", "phase", "exitCode", "type"}:
+            poisoned["message"] = leak
+        return poisoned
+
+    monkeypatch.setitem(globals(), "OBJECTS", poison(OBJECTS))
+    text = rp.report(FakeApi(), ["edge"], 0, NOW)
+    # One count per place: sync, condition, health, events, exits, metric, conditions.
+    assert text.count(r"{\"password\":[hidden]") >= 15
+    assert "hunter2" not in text and "jane.doe" not in text
+
+
 def test_report_shows_the_log_before_a_restart_without_credentials() -> None:
     api = FakeApi()
     text = rp.report(api, ["edge"], 7, NOW)
@@ -420,7 +491,7 @@ def test_report_shows_the_log_before_a_restart_without_credentials() -> None:
 
 
 def test_report_says_what_it_cannot_read() -> None:
-    plurals = [kind[2] for kind in rp.KINDS]
+    plurals = [kind.plural for kind in rp.KINDS]
     text = rp.report(FakeApi("applications", "events", *plurals), ["edge"], 7, NOW)
     for kind in ("Application", "Pod", "Gateway", "Events", "Logs"):
         assert f"\n{kind}: not allowed\n" in text
@@ -428,7 +499,7 @@ def test_report_says_what_it_cannot_read() -> None:
 
 def test_report_says_when_a_kind_has_no_object() -> None:
     lines = rp.report(FakeApi(), ["empty"], 7, NOW).splitlines()
-    assert {f"{kind[0]}: none" for kind in rp.KINDS} <= set(lines)
+    assert {f"{kind.name}: none" for kind in rp.KINDS} <= set(lines)
 
 
 def test_report_has_a_largest_size(monkeypatch: pytest.MonkeyPatch) -> None:

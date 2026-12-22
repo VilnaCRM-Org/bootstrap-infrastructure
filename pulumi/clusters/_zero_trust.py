@@ -60,8 +60,8 @@ EDGE_SERVICES = frozenset(
     }
 )
 # The status page of the test cluster (issue 384). Fixed host and origin; it goes past
-# Traefik, so it also answers while the edge is broken. It shows logs, so the stack of
-# the prod cluster refuses it.
+# Traefik, so it also answers while the edge is broken. It can show logs, so the stack
+# of the prod cluster refuses it.
 STATUS_KEY = "status-page"
 STATUS_LABEL = "status"
 STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
@@ -137,10 +137,9 @@ def _admin_hostname(
     account_id: str,
     settings: dict[str, Any],
     provider: Any,
-    host: str = "",
 ) -> None:
     """Declare the Access application, then the DNS record of one hostname."""
-    hostname = host or _hostname(node, settings)
+    hostname = _hostname(node, settings)
     app = cloudflare.ZeroTrustAccessApplication(
         f"zt-app-{node}",
         account_id=account_id,
@@ -167,13 +166,9 @@ def _admin_hostname(
 
 
 def _hostname(node: str, settings: dict[str, Any]) -> str:
-    """Return the first-level admin hostname of a node."""
-    return f"kube-{node}.{settings['zoneName']}"
-
-
-def _status_host(settings: dict[str, Any]) -> str:
-    """Return the first-level hostname of the status page."""
-    return f"{STATUS_LABEL}.{settings['zoneName']}"
+    """Return the first-level hostname of a node, or of the status page."""
+    label = STATUS_LABEL if node == STATUS_KEY else f"kube-{node}"
+    return f"{label}.{settings['zoneName']}"
 
 
 def _access_ready(settings: dict[str, Any]) -> bool:
@@ -285,7 +280,8 @@ def _ingress_rules(
     if public is not None and public.get("serve") is True:
         rules += _public_rules(public, settings)
     if status:
-        rules.append({"hostname": _status_host(settings), "service": STATUS_SERVICE})
+        host = _hostname(STATUS_KEY, settings)
+        rules.append({"hostname": host, "service": STATUS_SERVICE})
     return [*rules, CATCH_ALL]
 
 
@@ -383,8 +379,5 @@ def declare(
     for node, tunnel in hosts.items():
         _admin_hostname(node, tunnel, policy, account_id, settings, provider)
     if status:
-        host = _status_host(settings)
-        _admin_hostname(
-            STATUS_KEY, ingress, policy, account_id, settings, provider, host
-        )
+        _admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, provider)
     return tunnels, names

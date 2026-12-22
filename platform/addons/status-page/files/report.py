@@ -14,6 +14,7 @@ import re
 import ssl
 import sys
 import time
+from collections import namedtuple
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
@@ -33,36 +34,76 @@ GATEWAY = "gateway.networking.k8s.io/v1"
 TBILISI = timezone(timedelta(hours=4))
 HIDDEN = "[hidden]"
 
-# What a log line may show of a credential or a person. This is a best effort and no
-# proof: Cloudflare Access is the control, and services must not log such values.
+# What a line may show of a credential or a person. This is a best effort and no proof:
+# Cloudflare Access is the control, logs are off by default, and services must not log
+# such values. Every pattern takes linear time: repeats are bounded or cannot fail late.
+QUOTE = r"\\{0,16}[\"']"
+SEPARATOR = rf"(?:{QUOTE})?\s?[:=]\s?"
+BLOCK = r"[A-Z0-9 ]{0,40}PRIVATE KEY"
 SECRET_PATTERNS = (
-    (re.compile(r"eyJ[\w-]{5,}\.[\w-]+(\.[\w-]*)?"), HIDDEN),
-    (
-        re.compile(r"\b(gh[a-z]_|github_pat_|xox[a-z]-|glpat-|AKIA|ASIA)[\w-]{10,}"),
-        HIDDEN,
-    ),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[\w.~+/=-]{8,}"), rf"\1 {HIDDEN}"),
-    (
-        re.compile(r"(?i)((?:set-)?cookie|authorization)([\"']?\s*[:=]\s*).*"),
-        rf"\1\2{HIDDEN}",
-    ),
-    (
-        re.compile(
-            r"(?i)([\w.-]*(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]*"
-            r"[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&\"']+)"
-        ),
-        rf"\1{HIDDEN}",
-    ),
+    # A private key on one line, also when its first or last line is missing.
+    (re.compile(rf"-----BEGIN {BLOCK}.*?(?:-----END {BLOCK}[-]*|$)"), HIDDEN),
+    (re.compile(rf"^.*-----END {BLOCK}[-]*"), HIDDEN),
+    (re.compile(r"eyJ[\w-]{5,}(?:\.[\w-]*){0,4}"), HIDDEN),
+    (re.compile(r"(?:gh[a-z]_|github_pat_|xox[a-z]-|glpat-)[\w-]{10,}"), HIDDEN),
+    (re.compile(r"(?:AKIA|ASIA)[A-Z0-9]{12,}"), HIDDEN),
+    (re.compile(r"(?i)(bearer|basic)\s[\w.~+/=-]{8,}"), rf"\1 {HIDDEN}"),
+    (re.compile(rf"(?i)((?:cookies?|authorization){SEPARATOR}).*"), rf"\1{HIDDEN}"),
+)
+PERSON_PATTERNS = (
     (re.compile(r"://[^/\s@]+@"), f"://{HIDDEN}@"),
     (re.compile(r"\?[^\s\"']+"), f"?{HIDDEN}"),
-    (re.compile(r"[\w.%+-]+@[\w-]+(\.[\w-]+)+"), HIDDEN),
+    (re.compile(r"[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), HIDDEN),
 )
-KEY_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")
-KEY_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY")
+PAIR = re.compile(
+    r"(?i)(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,40}"
+    + SEPARATOR
+)
+OPEN_QUOTE = re.compile(r"(\\{0,16})([\"'])")
+BARE_VALUE = re.compile(r"[\[{].*|[^\s\"']*")
+BASE64_LINE = re.compile(r"\s*[A-Za-z0-9+/]{40,}={0,2}\s*")
+BASE64_REST = re.compile(r"\s*[A-Za-z0-9+/]+={0,2}\s*")
+BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
+NO_CAPITAL = re.compile(r"[^A-Z]+")
+KEY_BEGIN = re.compile(rf"-----BEGIN {BLOCK}")
+KEY_END = re.compile(rf"-----END {BLOCK}")
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 ADDRESS = re.compile(
-    r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)"
+    r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]{0,40}:[0-9A-Fa-f:.]{1,40})"
 )
+
+
+def closing_quote(text, start, level, quote):
+    """Return where a quoted value ends; a quote with more backslashes is inside it."""
+    slashes = 0
+    for place in range(start, len(text)):
+        if text[place] == quote and slashes <= level:
+            return place - slashes
+        slashes = slashes + 1 if text[place] == "\\" else 0
+    return len(text)
+
+
+def value_end(text, start):
+    """Return where the value that begins at ``start`` ends."""
+    opened = OPEN_QUOTE.match(text, start)
+    if opened:
+        return closing_quote(text, opened.end(), len(opened[1]), opened[2])
+    return BARE_VALUE.match(text, start).end()
+
+
+def hide_pairs(text):
+    """Hide the value after each name such as ``password``, also in escaped JSON."""
+    parts, place = [], 0
+    while found := PAIR.search(text, place):
+        parts += [text[place : found.end()], HIDDEN]
+        place = value_end(text, found.end())
+    return "".join([*parts, text[place:]])
+
+
+def hide_run(match):
+    """Hide a long base64 run; keep a digest or a path, which has no capital."""
+    text = match.group()
+    return text if NO_CAPITAL.fullmatch(text) else HIDDEN
 
 
 def hide_address(match):
@@ -77,27 +118,34 @@ def hide_address(match):
 
 def clean(value):
     """Return ``value`` as one printable ASCII line without credentials."""
-    # Cut first: the time that the patterns need grows with the square of the length.
     text = " ".join(str(value)[:MAX_RAW_CHARS].split())
     text = "".join(filter(str.isprintable, COLOUR.sub("", text)))
     for pattern, replacement in SECRET_PATTERNS:
         text = pattern.sub(replacement, text)
-    text = ADDRESS.sub(hide_address, text)
+    text = hide_pairs(text)
+    for pattern, replacement in PERSON_PATTERNS:
+        text = pattern.sub(replacement, text)
+    text = BASE64_RUN.sub(hide_run, ADDRESS.sub(hide_address, text))
     text = text.encode("ascii", "backslashreplace").decode("ascii")
     return text if len(text) <= MAX_LINE_CHARS else f"{text[:MAX_LINE_CHARS]}..."
 
 
 def clean_log(text):
-    """Return the lines of a log; a private key block is left out as a whole."""
-    lines, inside = [], False
-    for line in text.splitlines():
-        if KEY_BEGIN.search(line):
-            inside = True
-            lines.append(HIDDEN)
+    """Return the lines of a log without private keys.
+
+    The log is the end of a longer one, so a key can begin before the first line. An end
+    without a begin hides everything before it. Without both, a line that is only a long
+    base64 run is hidden, and so are the base64 lines after it.
+    """
+    lines, inside, body = [], False, False
+    for line in COLOUR.sub("", text).splitlines():
+        begins, ends = bool(KEY_BEGIN.search(line)), bool(KEY_END.search(line))
+        body = bool((BASE64_REST if body else BASE64_LINE).fullmatch(line))
         if not inside:
-            lines.append(clean(line))
-        if KEY_END.search(line):
-            inside = False
+            if ends and not begins:
+                lines.clear()
+            lines.append(HIDDEN if any((begins, ends, body)) else clean(line))
+        inside = (inside or begins) and not ends
     return lines
 
 
@@ -249,17 +297,19 @@ def http_route(item):
         yield from conditions(parent.get("conditions"))
 
 
-# Kind, API version, plural and the lines of one object. RBAC allows exactly these.
+Kind = namedtuple("Kind", "name version plural describe")
+# RBAC allows exactly these kinds; ``describe`` yields the lines of one object.
 KINDS = (
-    ("Deployment", "apps/v1", "deployments", deployment),
-    ("Pod", "v1", "pods", pod),
-    ("Job", "batch/v1", "jobs", job),
-    ("Rollout", ARGO, "rollouts", rollout),
-    ("AnalysisRun", ARGO, "analysisruns", analysis_run),
-    ("Gateway", GATEWAY, "gateways", gateway),
-    ("HTTPRoute", GATEWAY, "httproutes", http_route),
-    ("Service", "v1", "services", service),
+    Kind("Deployment", "apps/v1", "deployments", deployment),
+    Kind("Pod", "v1", "pods", pod),
+    Kind("Job", "batch/v1", "jobs", job),
+    Kind("Rollout", ARGO, "rollouts", rollout),
+    Kind("AnalysisRun", ARGO, "analysisruns", analysis_run),
+    Kind("Gateway", GATEWAY, "gateways", gateway),
+    Kind("HTTPRoute", GATEWAY, "httproutes", http_route),
+    Kind("Service", "v1", "services", service),
 )
+APPLICATION = Kind("Application", ARGO, "applications", application)
 ANSWERS = {403: "not allowed", 404: "kind not installed"}
 
 
@@ -310,18 +360,18 @@ class Api:
         return found.get("items") or []
 
 
-def object_lines(api, namespace, kind, version, plural, describe):
+def object_lines(api, namespace, kind):
     """Yield the lines of every object of one kind."""
     try:
-        items = api.items(version, namespace, plural)
+        items = api.items(kind.version, namespace, kind.plural)
     except ApiError as error:
-        yield f"{kind}: {error}"
+        yield f"{kind.name}: {error}"
         return
     if not items:
-        yield f"{kind}: none"
+        yield f"{kind.name}: none"
     for item in items:
-        first, *rest = describe(item)
-        yield f"{kind} {dig(item, 'metadata', 'name')}: {first}"
+        first, *rest = kind.describe(item)
+        yield f"{kind.name} {dig(item, 'metadata', 'name')}: {first}"
         yield from rest
 
 
@@ -346,8 +396,17 @@ def event_lines(api, namespace):
         yield f"  {event_time(item)} {text}: {item.get('message')}"
 
 
-def container_log(api, path, name, lines, previous):
-    """Return the last lines of one container as report lines."""
+def container_runs(item):
+    """Yield name and run of every container; a restart adds the run before it."""
+    for key in ("initContainerStatuses", "containerStatuses"):
+        for part in dig(item, "status", key) or []:
+            if part.get("restartCount"):
+                yield part["name"], True
+            yield part["name"], False
+
+
+def container_log(api, path, name, previous, lines):
+    """Return the last lines of one run of a container as report lines."""
     query = {"container": name, "tailLines": lines, "limitBytes": MAX_LOG_BYTES}
     if previous:
         query["previous"] = "true"
@@ -367,13 +426,20 @@ def log_lines(api, namespace, lines):
     for item in items:
         name = dig(item, "metadata", "name")
         path = f"/api/v1/namespaces/{namespace}/pods/{name}"
-        for key in ("initContainerStatuses", "containerStatuses"):
-            for part in dig(item, "status", key) or []:
-                runs = (True, False) if part.get("restartCount") else (False,)
-                for previous in runs:
-                    which = "the run before" if previous else "now"
-                    yield f"Log {name} {part['name']}, {which}:"
-                    yield from container_log(api, path, part["name"], lines, previous)
+        for container, previous in container_runs(item):
+            which = "the run before" if previous else "now"
+            yield f"Log {name} {container}, {which}:"
+            yield from container_log(api, path, container, previous, lines)
+
+
+def log_part(api, namespaces, lines):
+    """Yield the logs of all namespaces; 0 lines means that logs are off."""
+    if not lines:
+        yield from ("", "== Logs are off (docs/status-page.md)")
+        return
+    for namespace in namespaces:
+        yield from ("", f"== Logs of {namespace}")
+        yield from log_lines(api, namespace, lines)
 
 
 def report(api, namespaces, log_tail, now):
@@ -382,20 +448,17 @@ def report(api, namespaces, log_tail, now):
     lines = [
         "VilnaCRM platform status, TEST cluster",
         f"Written {local:%Y-%m-%d %H:%M:%S} Tbilisi ({now:%H:%M:%S} UTC).",
-        "Internal: the logs may hold personal data. Do not copy them elsewhere.",
+        "Internal: it may hold personal data. Do not copy it to a public place.",
         "",
         "== Applications",
     ]
-    argocd = ("Application", ARGO, "applications", application)
-    lines += map(clean_line, object_lines(api, "argocd", *argocd))
+    lines += map(clean_line, object_lines(api, "argocd", APPLICATION))
     for namespace in namespaces:
         lines += ["", f"== {namespace}"]
         for kind in KINDS:
-            lines += map(clean_line, object_lines(api, namespace, *kind))
+            lines += map(clean_line, object_lines(api, namespace, kind))
         lines += map(clean_line, event_lines(api, namespace))
-    for namespace in namespaces:
-        lines += ["", f"== Logs of {namespace}"]
-        lines += log_lines(api, namespace, log_tail)
+    lines += log_part(api, namespaces, log_tail)
     text = "\n".join(lines)
     if len(text) > MAX_REPORT_CHARS:
         text = f"{text[:MAX_REPORT_CHARS]}\n[the report is cut here]"

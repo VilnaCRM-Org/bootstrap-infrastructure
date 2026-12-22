@@ -58,7 +58,7 @@ WRITE_VERBS = (
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
-# the same name (platformBindings in the values of the add-on).
+# the same name (platformBindings and environmentBindings in the values of the add-on).
 CONTROLLERS = (
     ("Argo Rollouts", "argo-rollouts-workloads", "argo-rollouts/argo-rollouts"),
     (

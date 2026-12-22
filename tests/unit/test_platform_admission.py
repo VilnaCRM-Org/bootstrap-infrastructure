@@ -158,8 +158,23 @@ def test_the_admitted_foreign_bindings_are_the_reviewed_ones() -> None:
             role = f"{item['roleRef']['kind']}/{item['roleRef']['name']}"
             account = f"{foreign[0]['namespace']}/{foreign[0]['name']}"
             admitted.add((item["metadata"]["name"], role, account))
+    # The e2e runs with the local values.
     values = load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+    values += load(ROOT, f"{ADDON}/values-local.yaml")["environmentBindings"]
     assert admitted == {(b["name"], b["role"], b["account"]) for b in values}
+
+
+def test_prod_admits_no_binding_of_the_status_page() -> None:
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    prod = {**base, **load(ROOT, f"{ADDON}/values-prod.yaml")}
+    assert prod["environmentBindings"] == []
+    assert not [b for b in prod["platformBindings"] if "status-page" in str(b)]
+    extra = {
+        env: load(ROOT, f"{ADDON}/values-{env}.yaml")["environmentBindings"]
+        for env in ("test", "local")
+    }
+    assert extra["test"] == extra["local"]
+    assert [b["name"] for b in extra["test"]] == ["status-page-reader"]
 
 
 def test_the_e2e_lends_the_holding_page_a_namespace_only_when_it_has_none(

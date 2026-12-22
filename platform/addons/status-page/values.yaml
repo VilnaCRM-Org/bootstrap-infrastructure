@@ -21,9 +21,15 @@ apiServer:
 # The Role for `argocd` is in the add-on argocd (statusPageReader), because no other
 # add-on may write there.
 namespaces: []
-# Seconds between two reports, and the last log lines of each container.
+# Seconds between two reports.
 intervalSeconds: 60
-logLines: 40
+# Off also while the page is on: a log can hold tokens and personal data, and hiding them is
+# a best effort. Without it no Role has `pods/log` and the script asks for no log. Turn it
+# on only for a search, and off again after it (docs/status-page.md, "Logs").
+logs:
+  enabled: false
+  # The last lines of each container.
+  lines: 40
 resources:
   reporter:
     requests: {cpu: 10m, memory: 32Mi}

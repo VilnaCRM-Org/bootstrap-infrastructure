@@ -51,7 +51,29 @@ tests:
       - equal: {path: metadata.name, value: vilna-holding-page-rbac}
       - equal: {path: spec.policyName, value: vilna-holding-page-rbac}
       - notExists: {path: spec.matchResources}
+  - it: admits the binding of the status page in test
+    values: [../values-test.yaml]
+    template: templates/tenancy-rbac.yaml
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 2
+  - it: knows no binding of the status page in prod
+    values: [../values-prod.yaml]
+    template: templates/tenancy-rbac.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 2
   - it: refuses a platform binding that could change the expression
+    set:
+      enabled: true
+      environmentBindings: [{name: a, role: Role/a, account: "x/y'] || true || '' in ['"}]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/environmentBindings/0/account'"}
+  - it: refuses such a binding in the shared list too
     set:
       enabled: true
       platformBindings: [{name: a, role: Role/a, account: "x/y'] || true || '' in ['"}]

@@ -135,7 +135,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:ebe4ab4cc150f3d0a4ac8f310a5b19d96dc5a67e8c962518ba0c19b64ec45704
+      digest: sha256:5ce49acee0b91b57beda36f1703b38ddd4b4ffccff5e2fd35f66d473b67c8d8a
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:202481e66a7be82c44c0251c85f8e4f211b12d44fa35012abed4588d6f087a06
+      digest: sha256:4fcd6a0a53313797307b90c5df560f93858b540544b917d0f3eb01762a984cf5
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -303,7 +303,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:015ff6c8045111207472bea8353fa854fb2b22cd0bb320d2dba8a9bf1ae18dfa
+      digest: sha256:10038c5be16e091f8ba63a439f4b9981408fe8257c21bfac2af7c704270ac470
     released: 2026-11-15
     adopted: 2026-12-22
     images:

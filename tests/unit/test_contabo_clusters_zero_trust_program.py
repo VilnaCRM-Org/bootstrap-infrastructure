@@ -825,8 +825,7 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "for node, tunnel in hosts.items():",
         "_admin_hostname(node, tunnel, policy, account_id, settings, provider)",
         "ingress = _tunnel(",
-        "_admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, "
-        "provider, host)",
+        "_admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, provider)",
         "return tunnel",
     )
     problems = [f"missing {text!r}" for text in needed if text not in source]
@@ -960,7 +959,6 @@ EXPECTED_RETURNS = {
     "_access": 1,
     "_admin_hostname": 0,
     "_hostname": 1,
-    "_status_host": 1,
     "_access_ready": 1,
     "_status_enabled": 3,
     "_public_object": 2,
