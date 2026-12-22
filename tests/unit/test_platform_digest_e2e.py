@@ -66,7 +66,7 @@ class Lab:
         }
         if self.late:
             apps[de.PINNED] = ("OutOfSync", None, None, [])
-            self.late -= "applications.argoproj.io" in argv
+            self.late -= argv.count("applications.argoproj.io")
         if self.edit:
             self.edit(apps)
         items = []
