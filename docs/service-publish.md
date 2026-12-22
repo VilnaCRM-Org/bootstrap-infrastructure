@@ -392,8 +392,14 @@ the run fails, fix the cause and re-run it from the Actions page; it is resumabl
 
 ```bash
 gh run list --workflow library-chart-publish.yml --repo VilnaCRM-Org/bootstrap-infrastructure --limit 3
-gh run view <run id> --repo VilnaCRM-Org/bootstrap-infrastructure   # shows the job summary with the digest
+gh run view <run id> --repo VilnaCRM-Org/bootstrap-infrastructure --web   # the job summary shows the digest
 ```
+
+A package that `helm push` creates is private, so make it public before you check
+it: in GitHub open the organisation `VilnaCRM-Org`, Packages,
+`charts/vilna-service`, Package settings, change the visibility to public, and keep
+the repository linked with write access for Actions. An organisation policy that
+forbids public packages blocks this.
 
 Check without any secret: the run is green, and the published digest verifies with
 the public key.
@@ -418,12 +424,7 @@ Check: the last command before `unset` prints `GONE`. (`shred` cannot wipe copie
 that an SSD or a backup tool already made; the encrypted key is useless without
 the password, which is why the password never touches a file.)
 
-### 9. Make the package public and record the result
-
-A package that `helm push` creates is private. In GitHub open the organisation
-`VilnaCRM-Org`, Packages, `charts/vilna-service`, Package settings, change the
-visibility to public, and keep the repository linked with write access for
-Actions. An organisation policy that forbids public packages blocks this.
+### 9. Check the public package and record the result
 
 Check without logging in:
 
