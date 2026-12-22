@@ -1050,3 +1050,585 @@ def test_volatile_properties_apply_only_to_their_type() -> None:
         "status"
     ]
     assert drift.state_diff(old, new, None) == ["status"]
+
+
+# Run 50919380569, the first nightly with the edge pass: shapes of the states
+# it refreshed (values are stand-ins; the real ones never leave the runner).
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+
+
+def _delta(ps: dict[str, Any], renamed: dict[str, str] | None = None) -> Any:
+    """Build a ``__pulumi_raw_state_delta`` of the bridged providers."""
+    obj: dict[str, Any] = {"ps": ps}
+    if renamed is not None:
+        obj["renamed"] = renamed
+    return {"obj": obj}
+
+
+def _firewall_state(
+    statuses: list[dict[str, Any]], inbounds: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Build a Contabo firewall state with its raw state delta."""
+    rules = [{"inbounds": inbounds}]
+    status_delta = {"arr": {"el": {str(i): {"obj": {}} for i in range(len(statuses))}}}
+    rules_delta = {
+        "arr": {"el": {"0": {"obj": {"ps": {"inbounds": {"arr": len(inbounds)}}}}}}
+    }
+    return {
+        "inputs": {"instanceIds": [1, 2, 3], "rules": rules, "status": "active"},
+        "outputs": {
+            "instanceIds": [1, 2, 3],
+            "rules": rules,
+            "status": "active",
+            "instancesStatuses": statuses,
+            drift.RAW_STATE_DELTA: _delta(
+                {
+                    "instanceIds": {"arr": {}},
+                    "instancesStatuses": status_delta,
+                    "rules": rules_delta,
+                },
+                {"instancesStatuses": "instances_status"},
+            ),
+        },
+    }
+
+
+ACCEPT = {"protocol": "udp", "destPorts": ["51820"], "action": "accept"}
+PEERS = ["185.177.116.94/32", "212.90.121.155/32", "217.76.61.160/32"]
+# The reviewed prod rule as the program sets it (inputs) and as the provider
+# reads it back (outputs: every source set present, sets in hash order).
+DESIRED_RULE = {
+    "action": "accept",
+    "destPorts": ["51820"],
+    "protocol": "udp",
+    "srcCidrs": [{"ipv4s": PEERS}],
+    "status": "active",
+}
+LIVE_RULE = {
+    **DESIRED_RULE,
+    "srcCidrs": [{"ipv4s": [PEERS[2], PEERS[0], PEERS[1]], "ipv6s": []}],
+}
+# Contabo's own default rule as the provider reads it back.
+DEFAULT_RULE = {
+    "action": "drop",
+    "destPorts": [],
+    "protocol": "",
+    "srcCidrs": [{"ipv4s": [], "ipv6s": []}],
+    "status": "active",
+}
+REPORTED = [
+    {"instanceId": node, "status": "ok", "errorMessage": ""} for node in (3, 1, 2)
+]
+
+
+def test_r2_location_hint_case_is_not_drift_but_another_location_is(
+    tmp_path: Path,
+) -> None:
+    """Cloudflare returns the hint ``weur`` as ``WEUR``; ``enam`` is drift."""
+    hint = {"inputs": {"location": "weur"}, "outputs": {"location": "weur"}}
+    upper = {"inputs": {"location": "WEUR"}, "outputs": {"location": "WEUR"}}
+    steps = _refreshed(hint, upper, R2_BUCKET_TYPE)
+    code, report = _analyse(tmp_path, _preview(*steps))
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    moved = {"inputs": {"location": "ENAM"}, "outputs": {"location": "ENAM"}}
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(hint, moved, R2_BUCKET_TYPE))
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert report["changes"][0]["properties"] == ["location"]
+    gone = {"inputs": {}, "outputs": {"location": None}}
+    assert drift.state_diff(hint, gone, R2_BUCKET_TYPE) == ["location"]
+    assert drift.state_diff(hint, upper, "cloudflare:index/dnsRecord:DnsRecord") == [
+        "location"
+    ]
+
+
+def test_firewall_node_statuses_and_their_delta_are_not_drift(tmp_path: Path) -> None:
+    """The test leg: nodes reported after the attach; rules are unchanged."""
+    old = _firewall_state([], [ACCEPT])
+    new = _firewall_state(REPORTED, [ACCEPT])
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(old, new, drift.FIREWALL_TYPE))
+    )
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+
+
+def test_firewall_rules_and_attachment_changes_stay_drift(tmp_path: Path) -> None:
+    """The prod leg: a live rule change is drift, and so is a detach."""
+    old = _firewall_state([], [ACCEPT])
+    extra = {"protocol": "tcp", "destPorts": ["22"], "action": "accept"}
+    new = _firewall_state(REPORTED, [ACCEPT, extra])
+    steps = _refreshed(old, new, drift.FIREWALL_TYPE)
+    plan = {
+        **steps[1],
+        "op": "update",
+        "diffs": ["rules"],
+        "newState": steps[0]["oldState"],
+    }
+    code, report = _analyse(tmp_path, _preview(steps[0], plan))
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert [(c["op"], c["kind"], c["properties"]) for c in report["changes"]] == [
+        ("refresh", "drift", [drift.RAW_STATE_DELTA, "rules"]),
+        ("update", "drift", ["rules"]),
+    ]
+    detached = _firewall_state([], [ACCEPT])
+    detached["inputs"]["instanceIds"] = []
+    detached["outputs"]["instanceIds"] = []
+    assert drift.state_diff(old, detached, drift.FIREWALL_TYPE) == ["instanceIds"]
+    stale = _firewall_state(REPORTED, [ACCEPT])
+    stale["outputs"]["instanceIds"] = []
+    healthy = _firewall_state(REPORTED, [ACCEPT])
+    # Unchanged statuses are not a change; the detach itself is the drift.
+    assert drift.state_diff(healthy, stale, drift.FIREWALL_TYPE) == ["instanceIds"]
+
+
+def _status_drift(statuses: list[Any]) -> list[str]:
+    """Return the drifted names when the statuses replace a healthy list."""
+    return drift.state_diff(
+        _firewall_state(REPORTED, [ACCEPT]),
+        _firewall_state(statuses, [ACCEPT]),
+        drift.FIREWALL_TYPE,
+    )
+
+
+def test_a_failed_or_pending_firewall_apply_is_drift(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A node whose firewall failed or is pending stays drift, names only."""
+    failed = [dict(REPORTED[0], status="error", errorMessage=SECRET_VALUE)]
+    failed += REPORTED[1:]
+    expected = [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    assert _status_drift(failed) == ["instancesStatuses"]
+    pending = [dict(entry, status="processing") for entry in REPORTED]
+    assert _status_drift(pending) == ["instancesStatuses"]
+    old = _firewall_state([], [ACCEPT])
+    steps = _refreshed(old, _firewall_state(failed, [ACCEPT]), drift.FIREWALL_TYPE)
+    code, report = _analyse(tmp_path, _preview(*steps))
+    assert code == drift.EXIT_FINDINGS
+    assert report["changes"][0]["properties"] == expected
+    assert SECRET_VALUE not in json.dumps(report)
+    assert SECRET_VALUE not in capsys.readouterr().out
+
+
+def test_partial_foreign_or_unknown_firewall_statuses_are_drift() -> None:
+    """Statuses must cover exactly instanceIds, in the known entry shape."""
+    assert _status_drift(REPORTED[:2]) == [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    foreign = [*REPORTED[:2], dict(REPORTED[2], instanceId=9)]
+    assert _status_drift(foreign) == ["instancesStatuses"]
+    extra_key = [dict(REPORTED[0], note="x"), *REPORTED[1:]]
+    assert _status_drift(extra_key) == ["instancesStatuses"]
+    assert _status_drift(["active", *REPORTED[1:]]) == ["instancesStatuses"]
+    vanished = [drift.RAW_STATE_DELTA, "instancesStatuses"]
+    assert _status_drift([]) == vanished
+    unattached = _firewall_state([], [ACCEPT])
+    unattached["outputs"]["instanceIds"] = []
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), unattached, drift.FIREWALL_TYPE
+    ) == ["instanceIds"]
+    no_ids = _firewall_state(REPORTED, [ACCEPT])
+    no_ids["outputs"]["instanceIds"] = None
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), no_ids, drift.FIREWALL_TYPE
+    ) == [drift.RAW_STATE_DELTA, "instanceIds", "instancesStatuses"]
+    shapeless = _firewall_state([], [ACCEPT])
+    shapeless["outputs"]["instancesStatuses"] = None
+    assert drift.state_diff(
+        _firewall_state([], [ACCEPT]), shapeless, drift.FIREWALL_TYPE
+    ) == ["instancesStatuses"]
+
+
+def test_tunnel_connection_delta_is_not_drift_but_other_delta_entries_are(
+    tmp_path: Path,
+) -> None:
+    """A connector coming up changes the tunnel delta; ``deletedAt`` does not."""
+    tunnel = drift.TUNNEL_TYPE
+    inactive = {
+        "outputs": {
+            "name": "rehearsal-host-rehearsal-1",
+            "connections": [],
+            drift.RAW_STATE_DELTA: _delta(
+                {"connections": {"arr": {}}, "connsActiveAt": 0, "deletedAt": 0}
+            ),
+        }
+    }
+    connected = {
+        "outputs": {
+            "name": "rehearsal-host-rehearsal-1",
+            "connections": [{"colo_name": "fra"}],
+            drift.RAW_STATE_DELTA: _delta({"deletedAt": 0}),
+        }
+    }
+    code, report = _analyse(
+        tmp_path, _preview(*_refreshed(inactive, connected, tunnel))
+    )
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    deleted = {
+        "outputs": {
+            **connected["outputs"],
+            drift.RAW_STATE_DELTA: _delta({"deletedAt": 1}),
+        }
+    }
+    assert drift.state_diff(inactive, deleted, tunnel) == [drift.RAW_STATE_DELTA]
+
+
+def test_raw_delta_pruning_keeps_every_other_shape() -> None:
+    """Only the ``ps``/``renamed`` entries of the volatile names are dropped."""
+    names = frozenset({"v"})
+    assert drift._raw_delta_without({"obj": {"ps": {"v": 1}}}, frozenset()) == {
+        "obj": {"ps": {"v": 1}}
+    }
+    assert drift._raw_delta_without(None, names) is None
+    assert drift._raw_delta_without({"arr": {}}, names) == {"arr": {}}
+    assert drift._raw_delta_without({"obj": {"ps": "x", "renamed": {}}}, names) == {
+        "obj": {"ps": "x"}
+    }
+    assert drift._raw_delta_without(
+        {"obj": {"ps": {"v": 1, "k": 2}, "renamed": {"v": "w"}}}, names
+    ) == {"obj": {"ps": {"k": 2}}}
+    delta = {"obj": {"ps": {"v": 1}}}
+    assert drift.state_diff(
+        {"outputs": {drift.RAW_STATE_DELTA: delta}},
+        {"outputs": {drift.RAW_STATE_DELTA: {"obj": {}}}},
+        None,
+    ) == [drift.RAW_STATE_DELTA]
+
+
+def _rules(*inbounds: dict[str, Any]) -> list[dict[str, Any]]:
+    """Wrap inbound rules as a firewall ``rules`` value."""
+    return [{"inbounds": list(inbounds)}]
+
+
+def _prod_firewall(
+    inputs: list[dict[str, Any]], outputs: list[dict[str, Any]], statuses: list[Any]
+) -> dict[str, Any]:
+    """Build a prod firewall state with the given rules and statuses."""
+    state = _firewall_state(statuses, [])
+    state["inputs"]["rules"] = inputs
+    state["outputs"]["rules"] = outputs
+    count = len(outputs[0]["inbounds"]) if outputs else 0
+    delta = state["outputs"][drift.RAW_STATE_DELTA]["obj"]["ps"]["rules"]
+    delta["arr"]["el"]["0"]["obj"]["ps"]["inbounds"]["arr"] = count
+    return state
+
+
+def _prod_leg(*live: dict[str, Any], diffs: tuple[str, ...] = ("rules",)) -> Any:
+    """Build the prod refresh and plan steps of run 50919380569.
+
+    The stored state holds the reviewed rule (applied without a read back);
+    the refresh reads ``live`` and the node statuses; the plan updates
+    ``rules`` back to the program's inputs.
+    """
+    stored = _prod_firewall(_rules(DESIRED_RULE), _rules(LIVE_RULE), [])
+    refreshed = _prod_firewall(_rules(*live), _rules(*live), REPORTED)
+    steps = _refreshed(stored, refreshed, drift.FIREWALL_TYPE)
+    plan = {**steps[1], "op": "update", "diffs": list(diffs)}
+    plan["newState"] = {**steps[0]["oldState"], "outputs": {}}
+    return {**_preview(steps[0], plan), "duration": 1987664023}
+
+
+# The stderr of run 50919380569's prod R2 pass (its only stderr line).
+EXPECT_STDERR = "error: error: no changes were expected but changes were proposed\n"
+
+
+def _analyse_nightly(
+    tmp_path: Path,
+    document: object,
+    status: int = 255,
+    stderr: str | None = EXPECT_STDERR,
+) -> tuple[int, dict[str, Any]]:
+    """Run ``analyse`` as the nightly does: equivalence on, stderr captured."""
+    preview = _write(tmp_path / "preview.json", document)
+    captured = tmp_path / "preview.stderr"
+    captured.unlink(missing_ok=True)
+    if stderr is not None:
+        captured.write_text(stderr, encoding="utf-8")
+    output = tmp_path / "report.json"
+    code = drift.main(
+        [
+            "analyse",
+            "--nightly-equivalence",
+            "--preview",
+            str(preview),
+            "--pulumi-status",
+            str(status),
+            "--pulumi-stderr",
+            str(captured),
+            "--environment",
+            "prod",
+            "--output",
+            str(output),
+        ]
+    )
+    return code, json.loads(output.read_text(encoding="utf-8"))
+
+
+def test_contabo_default_rule_after_the_reviewed_rule_is_not_drift(
+    tmp_path: Path,
+) -> None:
+    """The prod leg: reviewed rule plus Contabo's trailing default rule."""
+    code, report = _analyse_nightly(tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE))
+    assert code == drift.EXIT_OK
+    assert report["status"] == "clean"
+    named = {**DEFAULT_RULE, "displayName": "Block all traffic"}
+    code, report = _analyse_nightly(tmp_path, _prod_leg(LIVE_RULE, named))
+    assert (code, report["status"]) == (drift.EXIT_OK, "clean")
+    coloured = (
+        "\x1b[31merror: \x1b[0mno changes were expected but changes were proposed"
+    )
+    code, report = _analyse_nightly(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE), stderr=f"\n{coloured}\n\n"
+    )
+    assert (code, report["status"]) == (drift.EXIT_OK, "clean")
+
+
+def test_the_idempotence_check_keeps_the_default_rule_update(tmp_path: Path) -> None:
+    """Without ``--nightly-equivalence`` every planned operation counts."""
+    code, report = _analyse(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE), status=255, env="prod"
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert [(c["op"], c["properties"]) for c in report["changes"]] == [
+        ("update", ["rules"])
+    ]
+    plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"][1]
+    code, report = _analyse(tmp_path, _preview(plan), status=255, env="prod")
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
+
+
+def test_a_default_rule_update_needs_the_refresh_to_produce_it(
+    tmp_path: Path,
+) -> None:
+    """No refresh before it, or a stored rule set already ending with it."""
+    plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"][1]
+    lone = {**_preview(plan), "duration": 1}
+    code, report = _analyse_nightly(tmp_path, lone)
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
+    document = _prod_leg(LIVE_RULE, DEFAULT_RULE)
+    refresh = document["steps"][0]
+    refresh["oldState"]["outputs"]["rules"] = _rules(LIVE_RULE, DEFAULT_RULE)
+    assert drift.default_rule_updates(document) == []
+    refresh["oldState"] = None
+    assert drift.default_rule_updates(document) == []
+
+
+@pytest.mark.parametrize(
+    ("document_change", "status", "stderr"),
+    [
+        ({}, 255, None),
+        ({}, 255, ""),
+        ({}, 255, EXPECT_STDERR + "error: preview interrupted\n"),
+        ({}, 255, "error: an unhandled error occurred\n"),
+        ({"duration": None}, 255, EXPECT_STDERR),
+        ({"duration": True}, 255, EXPECT_STDERR),
+        ({"changeSummary": None}, 255, EXPECT_STDERR),
+        ({"diagnostics": [{"severity": "error", "message": "x"}]}, 255, EXPECT_STDERR),
+    ],
+)
+def test_only_the_proven_expect_no_changes_exit_is_explained(
+    tmp_path: Path,
+    document_change: dict[str, Any],
+    status: int,
+    stderr: str | None,
+) -> None:
+    """An interrupted, incomplete or otherwise failed preview stays failed."""
+    document = {**_prod_leg(LIVE_RULE, DEFAULT_RULE), **document_change}
+    code, report = _analyse_nightly(tmp_path, document, status, stderr)
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "failed")
+
+
+def test_expected_exit_needs_a_complete_mapping_document() -> None:
+    """A non-mapping document never proves the expected exit."""
+    assert not drift.expected_no_changes_exit(["x"], EXPECT_STDERR)
+    complete = {"changeSummary": {}, "duration": 1}
+    assert drift.expected_no_changes_exit(complete, EXPECT_STDERR)
+    assert not drift.expected_no_changes_exit(complete, " \n")
+
+
+def test_unpaired_stderr_files_are_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--pulumi-stderr`` repeats once per ``--preview`` when given."""
+    preview = _write(tmp_path / "p.json", _preview())
+    code = drift.main(
+        [
+            "analyse",
+            "--preview",
+            str(preview),
+            "--preview",
+            str(preview),
+            "--pulumi-stderr",
+            str(tmp_path / "missing.stderr"),
+            "--environment",
+            "test",
+            "--output",
+            str(tmp_path / "r.json"),
+        ]
+    )
+    assert code == drift.EXIT_REFUSED
+    assert "one --pulumi-stderr per --preview" in capsys.readouterr().err
+    assert drift._read_stderr(tmp_path / "missing.stderr") is None
+    binary = tmp_path / "binary.stderr"
+    binary.write_bytes(b"\xff\xfe")
+    assert drift._read_stderr(binary) is None
+
+
+@pytest.mark.parametrize(
+    "live",
+    [
+        (LIVE_RULE, {**DEFAULT_RULE, "protocol": "tcp", "destPorts": ["22"]}),
+        (LIVE_RULE, {**DEFAULT_RULE, "action": "accept"}),
+        (LIVE_RULE, {**DEFAULT_RULE, "srcCidrs": [{"ipv4s": ["AnyIPv4"]}]}),
+        (LIVE_RULE, {**DEFAULT_RULE, "displayName": "Allow all traffic"}),
+        (LIVE_RULE, DEFAULT_RULE, DEFAULT_RULE),
+        (DEFAULT_RULE, LIVE_RULE),
+        (LIVE_RULE, {**ACCEPT, "destPorts": ["22"]}, DEFAULT_RULE),
+        ({**LIVE_RULE, "status": "inactive"}, DEFAULT_RULE),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS[:2]}]}, DEFAULT_RULE),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ["AnyIPv6"]}]},),
+        (
+            {**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ["::/0"]}]},
+            DEFAULT_RULE,
+        ),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": None}]}, DEFAULT_RULE),
+        ({**LIVE_RULE, "srcCidrs": [{"ipv6s": []}]}, DEFAULT_RULE),
+        (
+            {**LIVE_RULE, "srcCidrs": [{"ipv4s": ["AnyIPv4"], "ipv6s": []}]},
+            DEFAULT_RULE,
+        ),
+        (DEFAULT_RULE,),
+    ],
+)
+def test_any_other_live_rule_difference_stays_drift(
+    tmp_path: Path, live: tuple[dict[str, Any], ...]
+) -> None:
+    """An extra, missing, reordered or changed rule is drift, both steps."""
+    code, report = _analyse_nightly(tmp_path, _prod_leg(*live))
+    assert code == drift.EXIT_FINDINGS
+    assert report["status"] == "drift"
+    assert [(c["op"], "rules" in c["properties"]) for c in report["changes"]] == [
+        ("refresh", True),
+        ("update", True),
+    ]
+
+
+def test_a_default_rule_update_needs_rules_only_on_a_firewall(tmp_path: Path) -> None:
+    """Another changed property, type, op or shape keeps the update."""
+    code, report = _analyse_nightly(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE, diffs=("rules", "name"))
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert [(c["op"], c["kind"]) for c in report["changes"]] == [("update", "pending")]
+    refresh, plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"]
+    stored = refresh["oldState"]
+    assert drift.default_rule_update(plan, stored)
+    assert not drift.default_rule_update(plan, None)
+    wrong = {**plan, "newState": {**plan["newState"], "type": INSTANCE_TYPE}}
+    assert not drift.default_rule_update(wrong, stored)
+    assert not drift.default_rule_update({**plan, "op": "replace"}, stored)
+    assert not drift.default_rule_update({**plan, "diffs": []}, stored)
+    broken = {**plan, "oldState": {**plan["oldState"], "outputs": {"rules": None}}}
+    assert not drift.default_rule_update(broken, stored)
+    no_inputs = {**plan, "newState": {**plan["newState"], "inputs": {}}}
+    assert not drift.default_rule_update(no_inputs, stored)
+    assert not drift.default_rule_update(plan, {**stored, "outputs": {}})
+
+
+def test_a_vanished_default_rule_or_an_unexplained_exit_is_not_clean(
+    tmp_path: Path,
+) -> None:
+    """Only the live side drops a default rule; a bare bad exit still fails."""
+    stored = _prod_firewall(_rules(DESIRED_RULE), _rules(LIVE_RULE, DEFAULT_RULE), [])
+    live = _prod_firewall(_rules(DESIRED_RULE), _rules(LIVE_RULE), [])
+    assert drift.state_diff(stored, live, drift.FIREWALL_TYPE) == [
+        drift.RAW_STATE_DELTA,
+        "rules",
+    ]
+    clean = _preview(*_refreshed(stored, stored, drift.FIREWALL_TYPE))
+    code, report = _analyse(tmp_path, clean, status=255)
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "failed")
+
+
+def test_firewall_rule_canonical_form_keeps_unknown_shapes() -> None:
+    """Unknown shapes are returned as they are, so they are compared whole."""
+    canonical = drift._firewall_rules
+    assert canonical(None, live=True) is None
+    assert canonical(["x"], live=True) == ["x"]
+    assert canonical([{"inbounds": "x"}], live=True) == [{"inbounds": "x"}]
+    assert canonical([{"inbounds": ["x"]}], live=True) == [{"inbounds": ["x"]}]
+    odd = {"srcCidrs": "x", "destPorts": [1, "2"]}
+    assert canonical(_rules(odd), live=True) == _rules(odd)
+    assert canonical(_rules({"srcCidrs": ["x"]}), live=True) == _rules(
+        {"srcCidrs": ["x"]}
+    )
+    two_groups = [*_rules(LIVE_RULE, DEFAULT_RULE), *_rules(DEFAULT_RULE)]
+    expected = [*_rules(LIVE_RULE, DEFAULT_RULE), *_rules(DEFAULT_RULE)]
+    assert canonical(two_groups, live=True) == canonical(expected, live=False)
+    assert canonical(_rules(), live=True) == _rules()
+    assert canonical(_rules(DEFAULT_RULE), live=True) == _rules()
+    assert canonical(_rules(DEFAULT_RULE), live=False) != _rules()
+
+
+def test_a_missing_address_family_is_an_explicit_empty_set() -> None:
+    """Absent equals ``[]`` in both directions; any address or None differs."""
+    canonical = drift._firewall_rules
+    peers_only = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS}]}
+    explicit = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": []}]}
+    assert canonical(_rules(peers_only), live=False) == canonical(
+        _rules(explicit), live=True
+    )
+    assert canonical(_rules(explicit), live=False) == canonical(
+        _rules(peers_only), live=True
+    )
+    for ipv6 in (["2001:db8::/32"], ["AnyIPv6"], None):
+        wider = {**DESIRED_RULE, "srcCidrs": [{"ipv4s": PEERS, "ipv6s": ipv6}]}
+        assert canonical(_rules(peers_only), live=False) != canonical(
+            _rules(wider), live=True
+        )
+        assert canonical(_rules(wider), live=False) != canonical(
+            _rules(peers_only), live=True
+        )
+    bare_default = {**DEFAULT_RULE, "srcCidrs": [{}]}
+    assert canonical(_rules(LIVE_RULE, bare_default), live=True) == canonical(
+        _rules(DESIRED_RULE), live=False
+    )
+
+
+def test_a_declared_default_rule_keeps_a_second_live_one_visible(
+    tmp_path: Path,
+) -> None:
+    """A program rule set ending in a default rule gets no allowance.
+
+    A trailing live default rule is then not Contabo's addition: the refresh
+    reports it and the planned update stays a change, even in the nightly.
+    """
+    declared = _rules(LIVE_RULE, DEFAULT_RULE)
+    stored = _prod_firewall(declared, declared, [])
+    refreshed = _prod_firewall(
+        declared, _rules(LIVE_RULE, DEFAULT_RULE, DEFAULT_RULE), REPORTED
+    )
+    steps = _refreshed(stored, refreshed, drift.FIREWALL_TYPE)
+    plan = {**steps[1], "op": "update", "diffs": ["rules"]}
+    plan["newState"] = {**steps[0]["oldState"], "outputs": {}}
+    document = {**_preview(steps[0], plan), "duration": 1}
+    code, report = _analyse_nightly(tmp_path, document)
+    assert code == drift.EXIT_FINDINGS
+    assert [(c["op"], "rules" in c["properties"]) for c in report["changes"]] == [
+        ("refresh", True),
+        ("update", True),
+    ]
+    assert drift.default_rule_updates(document) == []
+
+
+def test_ends_with_default_rule_refuses_unknown_shapes() -> None:
+    """Only one rule group whose last inbound rule is the default counts."""
+    assert drift._ends_with_default_rule(_rules(LIVE_RULE, DEFAULT_RULE))
+    assert not drift._ends_with_default_rule(_rules(LIVE_RULE))
+    assert not drift._ends_with_default_rule(_rules())
+    assert not drift._ends_with_default_rule([*_rules(), *_rules(DEFAULT_RULE)])
+    assert not drift._ends_with_default_rule([{"inbounds": None}])
+    assert not drift._ends_with_default_rule(["x"])
+    assert not drift._ends_with_default_rule(None)

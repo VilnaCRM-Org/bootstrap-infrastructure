@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
@@ -56,6 +57,7 @@ KIND_PENDING = "pending"
 OP_SAME = "same"
 OP_REFRESH = "refresh"
 OP_CREATE = "create"
+OP_UPDATE = "update"
 # Every step operation Pulumi documents; an operation outside this set is
 # treated as drift (fail closed) rather than as a code-only difference.
 KNOWN_OPS = frozenset(
@@ -63,7 +65,7 @@ KNOWN_OPS = frozenset(
         OP_SAME,
         OP_REFRESH,
         OP_CREATE,
-        "update",
+        OP_UPDATE,
         "delete",
         "replace",
         "create-replacement",
@@ -115,6 +117,72 @@ VOLATILE_PROPERTIES: dict[str, frozenset[str]] = {
         {"connections", "connsActiveAt", "connsInactiveAt", "status"}
     ),
 }
+# A Contabo firewall's ``instancesStatuses`` output is the per-node apply
+# status Contabo reports once the firewall is attached (API enum ``ok``,
+# ``processing``, ``deleting``, ``error_processing``, ``error_deleting``); the
+# provider stores ``[]`` until its first read. A status list counts as healthy
+# when every entry has exactly the known keys, status ``ok`` and no error
+# message, and its instance ids are exactly the firewall's ``instanceIds``. An
+# empty list is healthy in the stored (pre-refresh) state, but in the
+# refreshed state only when no instance is attached. Two healthy lists compare
+# equal; any other list is compared as it is, so a change to it is drift.
+FIREWALL_TYPE = "contabo:index/firewall:Firewall"
+FIREWALL_STATUSES = "instancesStatuses"
+FIREWALL_STATUS_KEYS = frozenset({"instanceId", "status", "errorMessage"})
+FIREWALL_STATUS_HEALTHY = "ok"
+# Contabo reads back its own default inbound rule ("Block all traffic": drop,
+# any protocol, any port, any source) after the rules a firewall was given;
+# its panel states that all inbound traffic is blocked by default. A live
+# ``rules`` list is compared without exactly one such trailing rule, so the
+# reviewed rules plus that rule equal the reviewed rules. Any other extra,
+# missing, reordered or changed rule is still drift. The port and source
+# lists are sets in the provider schema, so they compare sorted. Every source
+# entry carries both address families as explicit lists: the provider always
+# sends both (an unset one as ``[]``) and stores both as sets, so a missing
+# family is filled in as ``[]`` and any other value (``None``, a non-empty
+# list) is compared as it is.
+FIREWALL_RULES = "rules"
+FIREWALL_INBOUNDS = "inbounds"
+FIREWALL_SET_KEYS = ("destPorts",)
+FIREWALL_CIDR_KEYS = ("ipv4s", "ipv6s")
+FIREWALL_DEFAULT_RULE: dict[str, Any] = {
+    "action": "drop",
+    "protocol": "",
+    "destPorts": [],
+    "srcCidrs": [{"ipv4s": [], "ipv6s": []}],
+    "status": "active",
+}
+FIREWALL_DEFAULT_RULE_NAME = "Block all traffic"
+# The default-rule equivalence is the nightly's policy only (``analyse
+# --nightly-equivalence``): the post-apply idempotence check promises zero
+# planned operations and never passes the flag. Even then an update counts as
+# the default rule only when this preview's refresh read the rule from
+# Contabo (the stored rules lack it, the refreshed ones end with it), and its
+# non-zero exit counts as explained only when it is provably the
+# ``--expect-no-changes`` assertion: a complete preview (``changeSummary``
+# and ``duration``) with no error diagnostic, whose stderr holds that one
+# message and nothing else.
+EXPECT_NO_CHANGES_LINE = re.compile(
+    r"(?:error: )+no changes were expected but changes were proposed"
+)
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+_HEALTHY = object()
+# The bridged Terraform providers keep ``__pulumi_raw_state_delta``, the shape
+# of each output as raw Terraform state (array lengths, renamed keys). It is
+# bookkeeping derived from the outputs, so the entries (``obj.ps.<name>`` and
+# ``obj.renamed.<name>``) of a volatile property, and of a normalised property
+# whose normalised values are equal, are left out; every other entry of the
+# delta is still compared.
+RAW_STATE_DELTA = "__pulumi_raw_state_delta"
+RAW_DELTA_SECTIONS = ("ps", "renamed")
+# Properties Cloudflare reads back in another letter case than the program
+# sets: the program sets the R2 location hint ``weur``, the API reports
+# locations in upper case, and the provider plans no change for it. Only a
+# case difference is ignored; any other location difference is still drift.
+R2_BUCKET_TYPE = "cloudflare:index/r2Bucket:R2Bucket"
+CASE_INSENSITIVE_PROPERTIES: dict[str, frozenset[str]] = {
+    R2_BUCKET_TYPE: frozenset({"location"}),
+}
 # The edge token reaches the edge pass as CLOUDFLARE_API_TOKEN; this name holds
 # it in the analysis step only, so its value is scrubbed from the log too.
 EDGE_READ_ENV = "CLOUDFLARE_EDGE_READ_TOKEN"
@@ -154,6 +222,239 @@ def _section(state: object, name: str) -> Mapping[str, Any]:
     return {}
 
 
+def _raw_delta_without(delta: object, names: frozenset[str]) -> object:
+    """Return a raw state delta without the ``ps``/``renamed`` entries of names.
+
+    Any other shape is returned unchanged, so it is still compared whole.
+    """
+    if not names or not isinstance(delta, Mapping):
+        return delta
+    obj = cast("Mapping[str, Any]", delta).get("obj")
+    if not isinstance(obj, Mapping):
+        return delta
+    pruned = dict(cast("Mapping[str, Any]", obj))
+    for section in RAW_DELTA_SECTIONS:
+        entries = pruned.get(section)
+        if not isinstance(entries, Mapping):
+            continue
+        kept = {
+            key: value
+            for key, value in cast("Mapping[str, Any]", entries).items()
+            if key not in names
+        }
+        if kept:
+            pruned[section] = kept
+        else:
+            del pruned[section]
+    return {**cast("Mapping[str, Any]", delta), "obj": pruned}
+
+
+def _healthy_entry(entry: object) -> bool:
+    """Return True for one active, error-free status entry of known shape."""
+    if not isinstance(entry, Mapping):
+        return False
+    status = cast("Mapping[str, Any]", entry)
+    return (
+        set(status) == FIREWALL_STATUS_KEYS
+        and status["status"] == FIREWALL_STATUS_HEALTHY
+        and status["errorMessage"] in ("", None)
+    )
+
+
+def _firewall_statuses(
+    value: object, section: Mapping[str, Any], stored: bool
+) -> object:
+    """Return ``_HEALTHY`` for a healthy firewall status list, else the value.
+
+    ``stored`` is True for the pre-refresh state, where the provider keeps
+    ``[]`` until it first reads the firewall.
+    """
+    if not isinstance(value, list):
+        return value
+    ids = section.get("instanceIds")
+    if not value:
+        return _HEALTHY if stored or not ids else value
+    return _HEALTHY if _statuses_cover(value, ids) else value
+
+
+def _statuses_cover(statuses: list[Any], ids: object) -> bool:
+    """Return True when healthy entries report exactly the attached ids."""
+    if not isinstance(ids, list) or not all(_healthy_entry(e) for e in statuses):
+        return False
+    reported = sorted(str(entry["instanceId"]) for entry in statuses)
+    return reported == sorted(str(i) for i in ids)
+
+
+def _sorted_set(value: object) -> object:
+    """Return a list of strings sorted (a provider set); any other value as is."""
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return sorted(value)
+    return value
+
+
+def _canonical_cidr(cidr: object) -> object:
+    """Return a source entry with both address families as sorted sets.
+
+    A family the entry leaves out is an explicit ``[]``; a present value is
+    kept (sorted when it is a list of strings), so ``None`` or any address
+    still differs from ``[]``.
+    """
+    if not isinstance(cidr, Mapping):
+        return cidr
+    entry = {key: [] for key in FIREWALL_CIDR_KEYS}
+    entry.update(cast("Mapping[str, Any]", cidr))
+    return {
+        key: _sorted_set(value) if key in FIREWALL_CIDR_KEYS else value
+        for key, value in entry.items()
+    }
+
+
+def _canonical_rule(rule: object) -> object:
+    """Return an inbound rule with its port and source sets in sorted order."""
+    if not isinstance(rule, Mapping):
+        return rule
+    canonical = {
+        key: _sorted_set(value) if key in FIREWALL_SET_KEYS else value
+        for key, value in cast("Mapping[str, Any]", rule).items()
+    }
+    sources = canonical.get("srcCidrs")
+    if isinstance(sources, list):
+        canonical["srcCidrs"] = [_canonical_cidr(cidr) for cidr in sources]
+    return canonical
+
+
+def _is_default_rule(rule: object) -> bool:
+    """Return True for Contabo's own default rule in its canonical form."""
+    if not isinstance(rule, Mapping):
+        return False
+    fields = dict(cast("Mapping[str, Any]", rule))
+    if fields.pop("displayName", FIREWALL_DEFAULT_RULE_NAME) != (
+        FIREWALL_DEFAULT_RULE_NAME
+    ):
+        return False
+    return fields == FIREWALL_DEFAULT_RULE
+
+
+def _ends_with_default_rule(rules: object) -> bool:
+    """Return True when rules hold one group ending with the default rule."""
+    if not isinstance(rules, list) or len(rules) != 1:
+        return False
+    group = rules[0]
+    inbounds = group.get(FIREWALL_INBOUNDS) if isinstance(group, Mapping) else None
+    if not isinstance(inbounds, list) or not inbounds:
+        return False
+    return _is_default_rule(_canonical_rule(inbounds[-1]))
+
+
+def _firewall_rules(value: object, live: bool) -> object:
+    """Return firewall rules in canonical form; an unknown shape as is.
+
+    ``live`` is True for rules read from the live firewall: exactly one
+    trailing Contabo default rule is then left out.
+    """
+    if not isinstance(value, list):
+        return value
+    groups = []
+    for group in value:
+        inbounds = group.get(FIREWALL_INBOUNDS) if isinstance(group, Mapping) else None
+        if not isinstance(inbounds, list):
+            return value
+        rules = [_canonical_rule(rule) for rule in inbounds]
+        groups.append({**group, FIREWALL_INBOUNDS: rules})
+    if live and len(groups) == 1:
+        rules = groups[0][FIREWALL_INBOUNDS]
+        if rules and _is_default_rule(rules[-1]):
+            groups[0] = {**groups[0], FIREWALL_INBOUNDS: rules[:-1]}
+    return groups
+
+
+def _comparable(
+    key: str,
+    value: object,
+    type_token: object,
+    section: Mapping[str, Any],
+    stored: bool,
+) -> object:
+    """Return the value of one property as the drift comparison sees it."""
+    if type_token == FIREWALL_TYPE and key == FIREWALL_STATUSES:
+        return _firewall_statuses(value, section, stored)
+    if type_token == FIREWALL_TYPE and key == FIREWALL_RULES:
+        return _firewall_rules(value, live=not stored)
+    if (
+        isinstance(type_token, str)
+        and key in CASE_INSENSITIVE_PROPERTIES.get(type_token, frozenset())
+        and isinstance(value, str)
+    ):
+        return value.casefold()
+    return value
+
+
+def _section_diff(
+    before: Mapping[str, Any], after: Mapping[str, Any], type_token: object
+) -> set[str]:
+    """Return the names that differ in one section, before any is ignored."""
+    was = {
+        str(k): _comparable(str(k), v, type_token, before, True)
+        for k, v in before.items()
+    }
+    now = {
+        str(k): _comparable(str(k), v, type_token, after, False)
+        for k, v in after.items()
+    }
+    _keep_declared_default(before, after, now, type_token)
+    quiet = _quiet_names(was, now, type_token)
+    for state in (was, now):
+        if RAW_STATE_DELTA in state:
+            state[RAW_STATE_DELTA] = _raw_delta_without(state[RAW_STATE_DELTA], quiet)
+    # A value equal before normalising is never a change (a refresh step
+    # repeats the stored state as its own new state).
+    return {
+        key
+        for key in was.keys() | now.keys()
+        if before.get(key, _ABSENT) != after.get(key, _ABSENT)
+        and was.get(key, _ABSENT) != now.get(key, _ABSENT)
+    }
+
+
+def _keep_declared_default(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    now: dict[str, Any],
+    type_token: object,
+) -> None:
+    """Compare the live firewall rules in full when the stored ones end in a default.
+
+    A trailing live default rule is then not Contabo's addition, so nothing
+    is left out of ``now``.
+    """
+    if (
+        type_token == FIREWALL_TYPE
+        and FIREWALL_RULES in after
+        and _ends_with_default_rule(before.get(FIREWALL_RULES))
+    ):
+        now[FIREWALL_RULES] = _firewall_rules(after[FIREWALL_RULES], live=False)
+
+
+def _quiet_names(
+    was: Mapping[str, Any], now: Mapping[str, Any], type_token: object
+) -> frozenset[str]:
+    """Return the names whose raw-delta entries are left out of a comparison.
+
+    Always those of a volatile property, and the firewall status and rules
+    entries only while their normalised values are equal.
+    """
+    quiet: set[str] = set()
+    if isinstance(type_token, str):
+        quiet |= VOLATILE_PROPERTIES.get(type_token, frozenset())
+    if type_token == FIREWALL_TYPE:
+        quiet |= {
+            name
+            for name in (FIREWALL_STATUSES, FIREWALL_RULES)
+            if name in was and was[name] == now.get(name, _ABSENT)
+        }
+    return frozenset(quiet)
+
+
 def state_diff(old: object, new: object, type_token: object) -> list[str]:
     """Return the top-level names whose inputs or outputs differ between states.
 
@@ -161,7 +462,10 @@ def state_diff(old: object, new: object, type_token: object) -> list[str]:
     source positions differ between runs). The reinstall properties of a
     contabo Instance are skipped: the program ignores them and a reinstall
     changes them, so a difference is not drift. So are the connection-state
-    properties of a Cloudflare tunnel (``VOLATILE_PROPERTIES``).
+    properties of a Cloudflare tunnel (``VOLATILE_PROPERTIES``). A Contabo
+    firewall's healthy status lists compare equal (``_firewall_statuses``), an
+    R2 location compares without letter case, and the raw state delta drops
+    the entries of the properties found equal that way.
     """
     ignored: set[str] = set()
     if guard.is_contabo_type(type_token, "Instance"):
@@ -170,13 +474,10 @@ def state_diff(old: object, new: object, type_token: object) -> list[str]:
         ignored |= VOLATILE_PROPERTIES.get(type_token, frozenset())
     names: set[str] = set()
     for section in ("inputs", "outputs"):
-        before = _section(old, section)
-        after = _section(new, section)
-        for key in before.keys() | after.keys():
-            if key in ignored:
-                continue
-            if before.get(key, _ABSENT) != after.get(key, _ABSENT):
-                names.add(str(key))
+        changed = _section_diff(
+            _section(old, section), _section(new, section), type_token
+        )
+        names |= changed - ignored
     return sorted(names)
 
 
@@ -238,6 +539,52 @@ def step_change(
     }
 
 
+def default_rule_update(
+    step: Mapping[str, Any], stored: Mapping[str, Any] | None
+) -> bool:
+    """Return True for a firewall update planned only for the default rule.
+
+    After a refresh the provider plans to replace the live ``rules`` (the
+    oldState outputs, read from Contabo) with the program's (the newState
+    inputs). ``stored`` is the URN's state before that refresh (the refresh
+    step's oldState). The update is refresh noise only when it changes nothing
+    but ``rules``, the refresh produced the trailing default rule (the stored
+    and program rules do not end with it, the live ones do), and the live
+    rules without it equal the program's.
+    """
+    if _step_op(step) != OP_UPDATE or guard.changed_properties(step) != {
+        FIREWALL_RULES
+    }:
+        return False
+    if guard.step_state(step).get("type") != FIREWALL_TYPE or stored is None:
+        return False
+    live = _section(step.get("oldState"), "outputs").get(FIREWALL_RULES)
+    desired = _section(step.get("newState"), "inputs").get(FIREWALL_RULES)
+    before = _section(stored, "outputs").get(FIREWALL_RULES)
+    if not all(isinstance(rules, list) for rules in (live, desired, before)):
+        return False
+    if not _ends_with_default_rule(live) or any(
+        _ends_with_default_rule(rules) for rules in (before, desired)
+    ):
+        return False
+    return _firewall_rules(live, live=True) == _firewall_rules(desired, live=False)
+
+
+def default_rule_updates(document: object) -> list[Mapping[str, Any]]:
+    """Return the default-rule updates of a preview, each after its refresh."""
+    stored: dict[str, Mapping[str, Any]] = {}
+    found = []
+    for step in guard.preview_steps(document):
+        urn = guard.step_urn(step)
+        if _step_op(step) == OP_REFRESH:
+            old = step.get("oldState")
+            if isinstance(old, Mapping):
+                stored.setdefault(urn, cast("Mapping[str, Any]", old))
+        elif default_rule_update(step, stored.get(urn)):
+            found.append(step)
+    return found
+
+
 def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Mark every change of a drifted URN as drift; return them sorted."""
     drifted = {c["urn"] for c in changes if c["kind"] == KIND_DRIFT}
@@ -247,9 +594,14 @@ def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
 
 
-def collect_changes(document: object) -> list[dict[str, Any]]:
-    """Return the sorted change records of a ``pulumi preview --json`` document."""
+def collect_changes(document: object, nightly: bool = False) -> list[dict[str, Any]]:
+    """Return the sorted change records of a ``pulumi preview --json`` document.
+
+    With ``nightly`` the default-rule updates (``default_rule_updates``) are
+    left out; without it every step counts (the idempotence check).
+    """
     steps = guard.preview_steps(document)
+    skipped = [id(step) for step in default_rule_updates(document)] if nightly else []
     following: dict[str, Mapping[str, Any]] = {}
     for step in steps:
         if _step_op(step) != OP_REFRESH:
@@ -257,7 +609,9 @@ def collect_changes(document: object) -> list[dict[str, Any]]:
     changes = [
         change
         for change in (
-            step_change(step, following.get(guard.step_urn(step))) for step in steps
+            step_change(step, following.get(guard.step_urn(step)))
+            for step in steps
+            if id(step) not in skipped
         )
         if change is not None
     ]
@@ -287,26 +641,65 @@ def _status(changes: Sequence[Mapping[str, Any]], failed: bool) -> str:
     return STATUS_PENDING if changes else STATUS_CLEAN
 
 
+def _complete_preview(document: object) -> bool:
+    """Return True for a preview document Pulumi finished writing."""
+    if not isinstance(document, Mapping):
+        return False
+    preview = cast("Mapping[str, Any]", document)
+    duration = preview.get("duration")
+    return (
+        isinstance(preview.get("changeSummary"), Mapping)
+        and isinstance(duration, int)
+        and not isinstance(duration, bool)
+    )
+
+
+def expected_no_changes_exit(document: object, stderr: str | None) -> bool:
+    """Return True when a preview's non-zero exit is ``--expect-no-changes``.
+
+    The preview must be complete (a ``changeSummary`` mapping and a numeric
+    ``duration``) and its stderr must hold the expect-no-changes message and
+    no other non-blank line. Anything else, including a missing stderr, is
+    an unsuccessful preview.
+    """
+    if stderr is None or not _complete_preview(document):
+        return False
+    lines = [ANSI_ESCAPE.sub("", line).strip() for line in stderr.splitlines()]
+    lines = [line for line in lines if line]
+    return bool(lines) and all(EXPECT_NO_CHANGES_LINE.fullmatch(x) for x in lines)
+
+
 def _part_findings(
-    document: object | None, pulumi_status: int
+    document: object | None,
+    pulumi_status: int,
+    nightly: bool = False,
+    stderr: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]], bool]:
     """Return the changes, error diagnostics and failed flag of one preview."""
     try:
-        changes = [] if document is None else collect_changes(document)
+        changes = [] if document is None else collect_changes(document, nightly)
+        noise = (
+            nightly and document is not None and bool(default_rule_updates(document))
+        )
         readable = document is not None
     except ValueError:
-        changes, readable = [], False
+        changes, noise, readable = [], False, False
     errors = _diagnostics(document)
     # Failed whenever the check is incomplete: an unreadable preview, any
-    # error diagnostic, or a bad exit that no change explains. The changes
-    # found stay in the report.
-    failed = not readable or bool(errors) or (not changes and pulumi_status != 0)
+    # error diagnostic, or a bad exit that no change explains. A nightly
+    # default-rule update explains only the proven ``--expect-no-changes``
+    # exit. The changes found stay in the report.
+    explained = noise and expected_no_changes_exit(document, stderr)
+    unexplained = not changes and not explained and pulumi_status != 0
+    failed = not readable or bool(errors) or unexplained
     return changes, errors, failed
 
 
 def build_report(
     environment: str,
     parts: Sequence[tuple[object | None, int]],
+    nightly: bool = False,
+    stderrs: Sequence[str | None] | None = None,
 ) -> dict[str, Any]:
     """Build one report from (preview document, Pulumi exit status) pairs.
 
@@ -316,13 +709,17 @@ def build_report(
     that is a part has no steps, carries an error diagnostic, or exited
     non-zero with no change that explains it. ``pulumi_status`` is the first
     non-zero exit status, else 0. The report keeps only the count and URNs of
-    error diagnostics, never their messages.
+    error diagnostics, never their messages. ``nightly`` and ``stderrs`` (one
+    stderr text, or None, per part) apply the nightly equivalence policy.
     """
     changes: list[dict[str, Any]] = []
     errors: list[Mapping[str, Any]] = []
     failed = False
-    for document, pulumi_status in parts:
-        part_changes, part_errors, part_failed = _part_findings(document, pulumi_status)
+    texts = list(stderrs) if stderrs is not None else [None] * len(parts)
+    for (document, pulumi_status), stderr in zip(parts, texts, strict=True):
+        part_changes, part_errors, part_failed = _part_findings(
+            document, pulumi_status, nightly, stderr
+        )
         changes += part_changes
         errors += part_errors
         failed = failed or part_failed
@@ -380,13 +777,39 @@ def _read_preview(path: Path) -> object | None:
     return document
 
 
+def _read_stderr(path: Path | None) -> str | None:
+    """Return a captured Pulumi stderr; None when not given or unreadable.
+
+    The text is only matched, never printed: it may carry provider messages.
+    """
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _per_preview(args: argparse.Namespace, flag: str, default: object) -> list[Any]:
+    """Return one ``--pulumi-<flag>`` value per ``--preview``, or the defaults."""
+    given = getattr(args, f"pulumi_{flag}") or [default] * len(args.preview)
+    if len(given) != len(args.preview):
+        raise DriftError(f"give one --pulumi-{flag} per --preview")
+    return list(given)
+
+
 def _run_analyse(args: argparse.Namespace) -> int:
     """Write the report of one or more previews and name every change in the log."""
-    statuses = args.pulumi_status or [0] * len(args.preview)
-    if len(statuses) != len(args.preview):
-        raise DriftError("give one --pulumi-status per --preview")
+    statuses = _per_preview(args, "status", 0)
+    stderr_paths = _per_preview(args, "stderr", None)
     documents = [_read_preview(path) for path in args.preview]
-    report = build_report(args.environment, list(zip(documents, statuses)))
+    texts = [_read_stderr(path) for path in stderr_paths]
+    report = build_report(
+        args.environment,
+        list(zip(documents, statuses)),
+        nightly=args.nightly_equivalence,
+        stderrs=texts,
+    )
     _write_json(args.output, report)
     print(f"contabo drift: {args.environment} is {report['status']}")
     for change in report["changes"]:
@@ -707,6 +1130,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--environment", choices=sorted(stack.ENVIRONMENT_STACKS), required=True
     )
     analyse.add_argument("--pulumi-status", type=int, action="append")
+    analyse.add_argument("--pulumi-stderr", type=Path, action="append")
+    analyse.add_argument(
+        "--nightly-equivalence",
+        action="store_true",
+        help="nightly only: treat a refreshed Contabo default firewall rule as noise",
+    )
     analyse.add_argument("--output", type=Path, required=True)
     body = commands.add_parser("issue-body", help="render a report as Markdown")
     body.add_argument("--report", type=Path, required=True)
