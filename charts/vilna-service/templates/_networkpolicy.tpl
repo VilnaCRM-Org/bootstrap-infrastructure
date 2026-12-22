@@ -41,11 +41,18 @@ external:
 {{- if or .class.shared (ne .env "test") }}{{ .class.namespace }}{{ else }}{{ .class.namespace }}-test{{ end -}}
 {{- end -}}
 
-{{/* Ports as NetworkPolicy ports. Arg: list of ints. */}}
+{{/*
+Ports as NetworkPolicy ports. Arg: list of ints (TCP) or dicts with "port" and
+"protocol".
+*/}}
 {{- define "vilna-service.netPorts" -}}
 {{- $ports := list -}}
 {{- range . -}}
+{{- if kindIs "map" . -}}
+{{- $ports = append $ports (dict "protocol" .protocol "port" (int .port)) -}}
+{{- else -}}
 {{- $ports = append $ports (dict "protocol" "TCP" "port" (int .)) -}}
+{{- end -}}
 {{- end -}}
 {{- toYaml $ports -}}
 {{- end -}}
@@ -94,7 +101,7 @@ the external rule needs egress.external. Several documents, "---" separated.
 {{- end -}}
 {{- $servePorts := list -}}
 {{- range $p := $v.ports -}}
-{{- $servePorts = append $servePorts (default $p.port $p.containerPort) -}}
+{{- $servePorts = append $servePorts (dict "port" (default $p.port $p.containerPort) "protocol" (default "TCP" $p.protocol)) -}}
 {{- end -}}
 {{- $in := dict "from" (list (include "vilna-service.nsPeer" $fromNs | fromYaml)) "ports" (include "vilna-service.netPorts" $servePorts | fromYamlArray) -}}
 {{- $docs = append $docs (include "vilna-service.policy" (dict "ctx" . "suffix" (printf "ingress-%s" $from) "spec" (dict "policyTypes" (list "Ingress") "ingress" (list $in)))) -}}
