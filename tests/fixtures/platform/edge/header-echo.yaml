@@ -1,6 +1,7 @@
 # A backend that answers with the request headers it received, on
 # https://www.vilnacrmtest.com/edge-echo. For the client-address check in docs/edge.md
-# and for the k3d end-to-end test. Not part of the platform: delete it after the check.
+# and for the end-to-end tests. Never for prod: it shows a visitor all request headers.
+# Not part of the platform: delete it right after the check.
 apiVersion: v1
 kind: Pod
 metadata:

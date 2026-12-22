@@ -1093,7 +1093,10 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
      host table and the "Hot path" paragraph. The static website does not use the
      client address, so this does not block its release. S3.1 stays open until the
      owner decides. Until then no backend behind Traefik may trust a
-     client-address header, `CF-Connecting-IP` included.
+     client-address header, `CF-Connecting-IP` included. Option (a) would need all
+     of this: only `CF-Connecting-IP`, only in tunnel mode with the connector-only
+     NetworkPolicy, a NetworkPolicy of the backend that admits only the Traefik
+     pods, and a passed header check in its environment.
   2. The NetworkPolicy of namespace `edge` is the only thing that makes
      `CF-Connecting-IP` trustworthy. Any pod in namespace `cloudflared`, or a
      removed policy, breaks that trust.

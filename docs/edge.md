@@ -46,8 +46,14 @@ decided how the address is passed on** (ADR-52, open point 1). That includes
 
 Traefik v3.8.3 has no built-in way to copy one header into another, so the S3.1
 wording "always overwrites the client-address header" is not met, and S3.1 stays open.
-The proposal is that backends read `CF-Connecting-IP` and never `X-Real-IP` or
-`X-Forwarded-For`. Today a backend gets:
+The proposal is that a backend may read the address when all of these hold:
+
+- it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
+- the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
+- the NetworkPolicy of the backend admits only the Traefik pods;
+- a header check in its environment has passed.
+
+What a backend gets today:
 
 | Header sent by a client | What the backend gets |
 | --- | --- |
@@ -104,9 +110,11 @@ Security level `baseline` or `restricted`, which both forbid hostPort.
   it writes nothing but the status of Gateways, HTTPRoutes and GatewayClasses.
 
   CI enforces the condition for everything that Argo CD deploys (ED009): no project
-  may write a Secret, SealedSecret or cert-manager Certificate in these namespaces,
-  and the holding-page chart renders none. It does not stop somebody with cluster
-  access. The admission policy for that is the follow-up in S6.5.
+  that reaches these namespaces may write a kind outside its short list. No list
+  contains Secret, SealedSecret or a cert-manager Certificate, and a new kind, such as
+  one that creates a Secret, needs a reviewed change of the list. The check does not
+  stop somebody with cluster access. The admission policy for that is the follow-up in
+  S6.5.
 - **Network.** Egress is limited to kube-dns, the API server (TCP 6443 on the
   WireGuard address of each k3s server, `apiServer.cidrs`) and TCP 8080 in the
   route namespaces. A new server needs an entry there.
@@ -175,7 +183,7 @@ policy: run the command above, and give each pod it lists an exemption.
 | 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
 | 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page |
-| 5 | Check the client address, see below | The backend sees the real address and no forged one |
+| 5 | In test only: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
 | 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
 Step 2 is one change because each side needs the other. The holding page needs the
@@ -193,8 +201,10 @@ egress.
 
 `tests/fixtures/platform/edge/header-echo.yaml` starts a small backend that answers
 with the request headers it received, on `https://www.vilnacrmtest.com/edge-echo`.
-The k3d end-to-end test uses the same file. `<context>` is the kubectl context of the
-cluster.
+Only this check and the end-to-end tests use the file; Argo CD does not deploy it.
+**Never run it in prod**: its answer shows a visitor all request headers. `<context>`
+is the kubectl context of the test cluster. Run all commands in one go, so that the
+last one deletes the backend right after the check.
 
 ```bash
 F=tests/fixtures/platform/edge/header-echo.yaml
@@ -209,12 +219,13 @@ kubectl --context <context> delete -f "$F"
 
 - First request: `Cf-Connecting-Ip` is your own public address.
 - Second request: `198.51.100.66` appears nowhere, or Cloudflare refuses the request.
-- Always run the last command. Everybody can reach the path while the backend runs,
-  and its answer shows the caller's own request headers.
+- Always run the last command, also when a request fails. Everybody can reach the path
+  while the backend runs. Then
+  `kubectl --context <context> -n website-test get pod,service,httproute edge-echo`
+  must find nothing. The pod stops after 30 minutes, but the Service and the route stay.
 
-For prod, use a copy of the file made with
-`sed -e 's/website-test/website/' -e 's/vilnacrmtest/vilnacrm/' -e 's/vilna-test/vilna-prod/'`,
-and the prod host in the commands.
+Prod has no backend that needs the address yet. The first one brings its own header
+check, which must not show headers to visitors.
 
 ### Withdraw
 
