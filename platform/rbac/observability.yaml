@@ -1,7 +1,8 @@
 # The exact RBAC that the add-on observability may render, per environment (PT015).
-# Labels and annotations are not compared. A namespace in `watch` adds the Roles
-# observability-operator and observability-scrape there, with the same rules as below;
-# a service in `services` adds the Role kube-state-metrics in its namespace.
+# Labels and annotations are not compared. A namespace in `watch` adds the Role
+# observability-operator there, one in `targets` the Role observability-scrape, both
+# with the same rules as below. A service in `services` adds the Role
+# kube-state-metrics in its namespace.
 test: &test
   - &victoria-metrics-operator-role
     apiVersion: rbac.authorization.k8s.io/v1

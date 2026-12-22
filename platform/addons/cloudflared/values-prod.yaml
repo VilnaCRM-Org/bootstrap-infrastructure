@@ -1,4 +1,5 @@
-enabled: false
+# Enabled after the test connector was Healthy in Cloudflare (docs/cloudflare-access.md).
+enabled: true
 replicas: 2
 antiAffinity:
   required: true

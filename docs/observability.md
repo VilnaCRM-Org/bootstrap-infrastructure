@@ -37,7 +37,7 @@ keeps it off. Request metrics therefore come from Traefik v3.8.3.
 
 ### What the edge add-on must set
 
-The ServiceMonitor for Traefik exists as soon as `watch` names `edge`. The edge
+The ServiceMonitor for Traefik exists as soon as `targets` names `edge`. The edge
 add-on has to expose the metrics:
 
 ```yaml
@@ -134,12 +134,15 @@ canary runs, so something has to send requests:
 
 - **Kubernetes API.** The upstream operator chart grants every verb on every Secret
   and ClusterRoleBinding of the cluster, so its RBAC is off. The operator and
-  vmagent have Roles only in `observability` and in the namespaces of `watch`, and
+  vmagent have Roles only in `observability` and in the namespaces of `watch`
+  (operator) and `targets` (vmagent), and
   the operator reads Secrets only in `observability`. PT015 pins every rule in
-  `platform/rbac/observability.yaml`, so a new entry in `watch` changes that file too.
-- **ServiceMonitors** count for their own namespace only. vmagent sets the
-  `namespace` label itself, so a service cannot report under another name. A
-  `namespace` label of the target becomes `exported_namespace`.
+  `platform/rbac/observability.yaml`, so a new entry in either list changes that file too.
+- **ServiceMonitors.** vmagent sets the `namespace` label to the namespace of the
+  ServiceMonitor, not of the target, so a service cannot report under another name.
+  The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
+  in another namespace. A `namespace` label of the target becomes
+  `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
   control. It admits vmagent, vmalert and the Argo Rollouts controller, on port 8428. The
   controller's own NetworkPolicy needs the matching egress rule. Nothing is exposed
@@ -167,9 +170,10 @@ Do test first. In one pull request for the environment:
 
 1. Set `observability: {enabled: true}` in the add-on `namespaces`.
 2. Set `enabled: true` in `monitoring-crds` and in `observability`.
-3. Add a namespace to `watch`, and to `victoria-metrics-operator.watchNamespaces`,
-   only when it exists: `edge` with port 9100 after the edge is on, and a service
-   namespace when its chart ships a ServiceMonitor. The project `addon-observability`
+3. Add `{namespace: edge, ports: [9100]}` to `targets` after the edge is on. When a
+   service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
+   exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
 
 A new service needs an entry in `services` and, for its namespace, an entry in

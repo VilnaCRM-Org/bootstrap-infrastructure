@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
-# The controller can read every Secret, so it reaches only DNS and the API server
-# and accepts no connection. Kubelet probes come from the node, which kube-router
-# accepts.
+# The controller writes workloads in the service namespace, so it reaches only DNS
+# and the API server and accepts no connection. Kubelet probes come from the node,
+# which kube-router accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

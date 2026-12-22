@@ -1,0 +1,8 @@
+# expect-error: at '/platformObjects/nodeCidrs/0'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  platformObjects:
+    nodeCidrs: [not-a-cidr]

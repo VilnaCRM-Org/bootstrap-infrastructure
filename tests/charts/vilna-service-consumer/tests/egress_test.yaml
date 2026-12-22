@@ -1,0 +1,416 @@
+suite: egress labels and platform objects (S7.3)
+templates:
+  - templates/all.yaml
+tests:
+  - it: sets no egress label and renders no policy or namespace object by default
+    values:
+      - ../values/valid/minimal.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - notExists:
+          path: spec.template.metadata.labels["vilna.io/egress"]
+        documentSelector:
+          path: kind
+          value: Rollout
+      - notExists:
+          path: spec.template.metadata.labels["vilna.io/egress-kafka"]
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+        documentSelector:
+          path: kind
+          value: ServiceAccount
+  - it: renders no NetworkPolicy, ResourceQuota, LimitRange or Namespace by default
+    values:
+      - ../values/valid/egress-labels.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+  - it: sets the class labels and the external label from values on the pod only
+    values:
+      - ../values/valid/egress-labels.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["vilna.io/egress-kafka"]
+          value: "true"
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: spec.template.metadata.labels["vilna.io/egress-databases"]
+          value: "true"
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: spec.template.metadata.labels["vilna.io/egress"]
+          value: external
+        documentSelector:
+          path: kind
+          value: Rollout
+      - notExists:
+          path: spec.selector.matchLabels["vilna.io/egress-kafka"]
+        documentSelector:
+          path: kind
+          value: Rollout
+      - notExists:
+          path: metadata.labels["vilna.io/egress-kafka"]
+        documentSelector:
+          path: kind
+          value: Service
+  - it: sets no external label when external is false
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.labels["vilna.io/egress"]
+        documentSelector:
+          path: kind
+          value: Rollout
+  - it: renders Namespace, quota and limit range with platformObjects.enabled
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["pod-security.kubernetes.io/enforce"]
+          value: restricted
+        documentSelector:
+          path: kind
+          value: Namespace
+      - equal:
+          path: metadata.labels["vilna.io/env"]
+          value: prod
+        documentSelector:
+          path: kind
+          value: Namespace
+      - equal:
+          path: spec.hard
+          value:
+            requests.cpu: "1"
+            requests.memory: 1Gi
+            limits.memory: 2Gi
+            pods: "20"
+            services.loadbalancers: "0"
+            services.nodeports: "0"
+        documentSelector:
+          path: kind
+          value: ResourceQuota
+      - equal:
+          path: spec.limits[0].max.memory
+          value: 2Gi
+        documentSelector:
+          path: kind
+          value: LimitRange
+      - equal:
+          path: spec.limits[0].defaultRequest
+          value:
+            cpu: 50m
+            memory: 64Mi
+        documentSelector:
+          path: kind
+          value: LimitRange
+  - it: names only the kafka and databases namespaces and ports in egress
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: kafka
+              ports:
+                - protocol: TCP
+                  port: 9093
+        documentSelector:
+          path: metadata.name
+          value: website-egress-kafka
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: databases
+              ports:
+                - protocol: TCP
+                  port: 5432
+        documentSelector:
+          path: metadata.name
+          value: website-egress-databases
+      - equal:
+          path: spec.podSelector.matchLabels["vilna.io/egress-kafka"]
+          value: "true"
+        documentSelector:
+          path: metadata.name
+          value: website-egress-kafka
+  - it: renders no external rule for a pod without the external label
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - hasDocuments:
+          count: 12
+      - isNull:
+          path: spec.egress[0].to[0].ipBlock
+        documentSelector:
+          path: metadata.name
+          value: website-egress-kafka
+  - it: renders default-deny, DNS and edge ingress as exact specs
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress, Egress]
+        documentSelector:
+          path: metadata.name
+          value: website-default-deny
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                    podSelector:
+                      matchLabels:
+                        k8s-app: kube-dns
+                ports:
+                  - protocol: UDP
+                    port: 53
+                  - protocol: TCP
+                    port: 53
+        documentSelector:
+          path: metadata.name
+          value: website-allow-dns
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: edge
+                ports:
+                  - protocol: TCP
+                    port: 8080
+        documentSelector:
+          path: metadata.name
+          value: website-ingress-edge
+  - it: carries the UDP protocol of a service port into the ingress rule
+    values:
+      - ../values/valid/platform-objects-udp.yaml
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 8080
+            - protocol: UDP
+              port: 5140
+        documentSelector:
+          path: metadata.name
+          value: website-ingress-edge
+  - it: renders the external rule with the reserved ranges and node CIDRs
+    values:
+      - ../values/valid/platform-objects-external.yaml
+    asserts:
+      - equal:
+          path: spec.egress[0].to[0].ipBlock
+          value:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              - 85.190.234.133/32
+        documentSelector:
+          path: metadata.name
+          value: website-egress-external
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - protocol: TCP
+              port: 443
+            - protocol: TCP
+              port: 587
+        documentSelector:
+          path: metadata.name
+          value: website-egress-external
+      - equal:
+          path: spec.podSelector.matchLabels["vilna.io/egress"]
+          value: external
+        documentSelector:
+          path: metadata.name
+          value: website-egress-external
+  - it: uses test namespaces for data classes, the shared observability namespace and the gateway ingress in test
+    values:
+      - ../values/valid/platform-objects-external.yaml
+    asserts:
+      - equal:
+          path: spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: observability
+        documentSelector:
+          path: metadata.name
+          value: website-egress-observability
+      - equal:
+          path: spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: valkey-test
+        documentSelector:
+          path: metadata.name
+          value: website-egress-valkey-history
+      - equal:
+          path: spec.egress[0].ports[1].port
+          value: 16379
+        documentSelector:
+          path: metadata.name
+          value: website-egress-valkey-history
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: api-gateway-test
+              ports:
+                - protocol: TCP
+                  port: 8080
+        documentSelector:
+          path: metadata.name
+          value: website-ingress-api-gateway
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: observability
+                ports:
+                  - protocol: TCP
+                    port: 9090
+        documentSelector:
+          path: metadata.name
+          value: website-ingress-observability
+  - it: fails external egress with platform objects and no node CIDRs
+    values:
+      - ../values/invalid/external-without-node-cidrs.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: platformObjects.nodeCidrs must list the node CIDRs when egress.external and platformObjects.enabled are both true; the external rule must exclude the node addresses"
+  - it: rejects an unknown egress class naming the allowed ones
+    values:
+      - ../values/invalid/egress-unknown-class.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/egress/classes/0': value must be one of"
+  - it: rejects a repeated egress class
+    values:
+      - ../values/invalid/egress-duplicate-class.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "items at 0 and 1 are equal"
+  - it: rejects egress labels set through commonLabels
+    values:
+      - ../values/invalid/egress-label-in-common-labels.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'vilna.io/egress-kafka'"
+  - it: rejects the external label set through commonLabels
+    values:
+      - ../values/invalid/egress-external-label-in-common-labels.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "invalid propertyName 'vilna.io/egress'"
+  - it: rejects a bad quota quantity, node CIDR and ingress source
+    values:
+      - ../values/invalid/platform-objects-bad-quantity.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/platformObjects/quota/cpu': 'lots' does not match pattern"
+  - it: rejects a malformed node CIDR
+    values:
+      - ../values/invalid/platform-objects-bad-cidr.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "at '/platformObjects/nodeCidrs/0': 'not-a-cidr' does not match pattern"
+  - it: rejects an unknown ingress source
+    values:
+      - ../values/invalid/platform-objects-unknown-ingress.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "value must be one of 'edge', 'api-gateway'"
+  - it: refuses a production env in a test namespace
+    release:
+      namespace: website-test
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: platformObjects.env \"prod\" must be \"test\" in the namespace \"website-test\"; a \"-test\" namespace must not open the production data namespaces"
+  - it: accepts the test env in a test namespace and opens only test data namespaces
+    release:
+      namespace: website-test
+    values:
+      - ../values/valid/platform-objects.yaml
+    set:
+      vilna-service.platformObjects.env: test
+    asserts:
+      - equal:
+          path: spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: kafka-test
+        documentSelector:
+          path: metadata.name
+          value: website-egress-kafka
+  - it: refuses peer discovery together with chart-owned policies
+    values:
+      - ../values/invalid/peer-discovery-with-platform-objects.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role"
+  - it: fails a null egress, quota or quota field with a missing-property message
+    values:
+      - ../values/invalid/egress-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'egress'"
+  - it: fails a null quota
+    values:
+      - ../values/invalid/platform-objects-quota-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'quota'"
+  - it: fails a null quota field
+    values:
+      - ../values/invalid/platform-objects-quota-field-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'cpu'"

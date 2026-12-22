@@ -35,5 +35,12 @@ restarts every pod through a canary.
   "app.kubernetes.io/managed-by" .root.Release.Service
   "app.kubernetes.io/part-of" "vilnacrm"
 -}}
+{{- $egress := .v.egress | default dict -}}
+{{- range $class := $egress.classes | default list -}}
+{{- $_ := set $standard (printf "vilna.io/egress-%s" $class) "true" -}}
+{{- end -}}
+{{- if $egress.external -}}
+{{- $_ := set $standard "vilna.io/egress" "external" -}}
+{{- end -}}
 {{- toYaml (merge $standard (omit (default (dict) .v.commonLabels) "helm.sh/chart")) -}}
 {{- end -}}

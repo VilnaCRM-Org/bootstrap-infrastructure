@@ -8,25 +8,25 @@ tests:
   - name: stable and canary are measured apart
     interval: 1m
     input_series:
-      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+590x30
-      - series: traefik_router_requests_total{namespace="edge",code="502",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+10x30
-      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
         values: 0+480x30
-      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+110x30
-      - series: traefik_service_requests_total{namespace="edge",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+10x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
         values: 0+480x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
         values: 0+480x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+0x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.1",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="0.1",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+120x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+120x30
       - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-aaaa-x1y2z",exported_container="website"}
         values: 0x30
@@ -69,13 +69,13 @@ tests:
   - name: counters that do not move are no data
     interval: 1m
     input_series:
-      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 500x30
-      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 500x30
-      - series: traefik_service_requests_total{namespace="edge",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 5x30
-      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 505x30
     metricsql_expr_test:
       - expr: '{__name__=~"service:.+"}'
@@ -110,11 +110,11 @@ tests:
   - name: a canary without a ready pod has no data, and the site shows the errors
     interval: 1m
     input_series:
-      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+80x30
-      - series: traefik_router_requests_total{namespace="edge",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+20x30
-      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
         values: 0+80x30
     metricsql_expr_test:
       - expr: round(service:http_error_ratio:rate5m, 0.01)
@@ -153,9 +153,9 @@ tests:
   - name: both burn-rate alerts fire on lasting errors
     interval: 1m
     input_series:
-      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+90x400
-      - series: traefik_router_requests_total{namespace="edge",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+10x400
     alert_rule_test:
       - eval_time: 390m
@@ -180,9 +180,9 @@ tests:
   - name: a few failed requests of a quiet site fire nothing
     interval: 1m
     input_series:
-      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+0x380 1x20
-      - series: traefik_router_requests_total{namespace="edge",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+      - series: traefik_router_requests_total{namespace="observability",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
         values: 0+0x385 1 2 3x15
     alert_rule_test:
       - eval_time: 390m

@@ -2,4 +2,4 @@ apiVersion: v2
 name: vilna-service
 description: Shared library chart for VilnaCRM services. Service charts include vilna-service.all and set their values under the vilna-service key.
 type: library
-version: 0.3.0
+version: 0.4.0

@@ -26,17 +26,19 @@ spec:
   endpoints:
     - port: http
 {{- end }}
-{{- range .Values.watch }}
+{{- range .Values.targets }}
 {{- if eq .namespace "edge" }}
 ---
 # Requests by route and by backend Service, the only request metrics of a static
-# site. Traefik series that no rule uses are dropped.
+# site. Traefik series that no rule uses are dropped. The object stays here because
+# an add-on may write only RBAC into another namespace (PT015).
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: traefik
-  namespace: edge
 spec:
+  namespaceSelector:
+    matchNames: [edge]
   selector:
     matchLabels:
       app.kubernetes.io/name: traefik

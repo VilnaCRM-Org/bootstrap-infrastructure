@@ -1,8 +1,7 @@
 # Project of the add-on Application `observability` (issue 468). Its only
 # cluster-scoped kind is CustomResourceDefinition (the operator's own kinds): the
-# add-on has no ClusterRole. The other namespaces receive the Roles by which the
-# operator and vmagent work there, and `edge` the ServiceMonitor of Traefik. A Role
-# write can escalate inside these namespaces; CODEOWNERS review of /platform/ is
+# add-on has no ClusterRole. The other namespaces receive only the Roles by which the
+# operator and vmagent work there (PT015). A Role write can escalate inside these namespaces; CODEOWNERS review of /platform/ is
 # the control. It may not write a Secret.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
