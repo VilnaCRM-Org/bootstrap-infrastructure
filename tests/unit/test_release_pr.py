@@ -254,8 +254,9 @@ def test_an_unreadable_package_is_named_and_not_released(name: str) -> None:
 
 def test_an_artifact_that_is_not_proven_is_refused() -> None:
     # Cross-service, wrong signer, missing attestation: all of them end here.
-    with pytest.raises(sig.SignatureError):
-        planner(released(), FakeRegistry(C4), FakeVerifier("no")).plan("website")
+    with pytest.raises(sig.SignatureError, match="not proven"):
+        verifier = FakeVerifier("not proven")
+        planner(released(), FakeRegistry(C4), verifier).plan("website")
 
 
 def test_a_release_that_does_not_descend_from_the_current_one_is_refused() -> None:
@@ -287,33 +288,47 @@ def test_a_maintainer_may_name_an_older_commit_of_main() -> None:
     assert head.record is not None and head.record["source_sha"] == C4
 
 
-@pytest.mark.parametrize("sha", [ELSEWHERE, "main", C2[:12], C2 + "?x"])
-def test_a_named_commit_must_be_on_main(sha: str) -> None:
-    with pytest.raises(rp.RefusedError):
+@pytest.mark.parametrize(
+    ("sha", "reason"),
+    [
+        (ELSEWHERE, "is not a commit of main"),
+        ("main", "must be a full lowercase SHA"),
+        (C2[:12], "must be a full lowercase SHA"),
+        (C2 + "?x", "must be a full lowercase SHA"),
+    ],
+)
+def test_a_named_commit_must_be_on_main(sha: str, reason: str) -> None:
+    with pytest.raises(rp.RefusedError, match=reason):
         planner(released(), FakeRegistry(sha)).plan("website", sha)
 
 
 @pytest.mark.parametrize(
-    "notes",
+    ("notes", "reason"),
     [
-        None,
-        {rp.TITLE_ANNOTATION: "crm", rp.VERSION_ANNOTATION: "1.2.3"},
-        {rp.TITLE_ANNOTATION: "website"},
-        {rp.TITLE_ANNOTATION: "website", rp.VERSION_ANNOTATION: "latest"},
+        (None, "not named like the service"),
+        (
+            {rp.TITLE_ANNOTATION: "crm", rp.VERSION_ANNOTATION: "1.2.3"},
+            "not named like the service",
+        ),
+        ({rp.TITLE_ANNOTATION: "website"}, "invalid chart version"),
+        (
+            {rp.TITLE_ANNOTATION: "website", rp.VERSION_ANNOTATION: "latest"},
+            "invalid chart version",
+        ),
     ],
 )
 def test_the_chart_must_name_the_service_and_a_version(
-    notes: dict[str, str] | None,
+    notes: dict[str, str] | None, reason: str
 ) -> None:
     registry = FakeRegistry(C4)
     registry.notes = notes
-    with pytest.raises((rp.RefusedError, rr.RecordError)):
+    with pytest.raises((rp.RefusedError, rr.RecordError), match=reason):
         planner(released(), registry).plan("website")
 
 
 def test_an_edited_release_file_stops_the_service() -> None:
     github = FakeGitHub(record().render() + "extra: 1\n")
-    with pytest.raises(rr.RecordError):
+    with pytest.raises(rr.RecordError, match="not in a canonical form"):
         planner(github, FakeRegistry(C4)).plan("website")
 
 
@@ -432,9 +447,9 @@ def catalog(root: Path, *names: str) -> Path:
 
 def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
     assert rp.catalog_services(ROOT) == ["website"]
-    with pytest.raises(rp.RefusedError):
+    with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(tmp_path)
-    with pytest.raises(rp.RefusedError):
+    with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(catalog(tmp_path, "Bad_Name"))
 
 
@@ -495,12 +510,22 @@ def test_plan_can_be_limited_to_one_service_and_commit(
 
 
 @pytest.mark.parametrize(
-    "argv", [("--service", "unknown"), ("--service", "../x"), ("--source-sha", C3)]
+    ("argv", "reason"),
+    [
+        (("--service", "unknown"), "not in the tenant catalog"),
+        (("--service", "../x"), "not in the tenant catalog"),
+        (("--source-sha", C3), "a source commit needs a service"),
+    ],
 )
 def test_plan_refuses_a_selection_outside_the_catalog(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: tuple[str, ...]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: tuple[str, ...],
+    reason: str,
 ) -> None:
     assert run_plan(tmp_path, monkeypatch, *argv) == (1, {})
+    assert reason in capsys.readouterr().err
 
 
 def test_open_reads_the_plan_and_reports(

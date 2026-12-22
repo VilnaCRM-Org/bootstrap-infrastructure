@@ -3,16 +3,17 @@
 Issue 438 (S6.3), with the design for S8.1, S8.2, S8.4, S8.5, S8.7 and S8.8. Written 2026-12-22 against `main` at `106b1cd`.
 The operator steps are in [docs/service-release.md](../../docs/service-release.md).
 
-## Decision for the owner: which keys
+## Which keys (accepted by the owner on 2026-12-22)
 
-On 2026-12-17 the owner chose one App, `vilnacrm-app`, over the plan's six identities (issues 370 and 728). The stories
-below still assume the split. This design needs **one new narrow App and no key in a cluster or a service repository**.
+The plan has six GitHub identities. On 2026-12-17 the owner chose one App, `vilnacrm-app`, instead (issues 370 and
+728). On 2026-12-22 the owner accepted this design: **one new narrow App for the website, and no GitHub key in a cluster
+or a service repository**.
 
 | Identity of the plan | Needed for the first website release? | Instead |
 | --- | --- | --- |
 | Org App that writes releases and `deploy/prod` | **Yes** | New App `vilna-release`, on `website` only, key in the environment `release` of this repository |
 | `vilna-release-trigger` | No | `release-pr.yml` looks for new builds on a schedule; nothing dispatches it from outside |
-| `vilna-status` | No, if the deploy state is pulled | A read-only page per cluster that `promote.yml` reads (below) |
+| `vilna-status` | No | A read-only state page per cluster, which `promote.yml` reads |
 | Read-only Argo CD App | No | The service repositories are public; discovery reads the tenant catalog (S8.1) |
 | `vilna-dispatch`, `vilna-hook-relay`, `vilna-qa` | No | Used only by the verify plugin, flags and QA hooks, which are not in M-WEB |
 
@@ -37,44 +38,78 @@ merge a pull request in `website` as the App. Owner step 6 of the runbook remove
 
 ### Reading the deploy state without a key
 
-S8.4 wants Argo CD Notifications to post commit statuses with the App `vilna-status`. That puts one key into both
-clusters, so a compromised test cluster could also write prod statuses.
+S8.4 wanted Argo CD Notifications to post commit statuses with the App `vilna-status`. That would put one key into both
+clusters, so a compromised test cluster could also write prod statuses. Instead each cluster serves a small read-only
+page about its own services, and `promote.yml` reads it. There is nothing to steal, and the page shows what is public
+already, except the health.
 
-| | A. Pulled state (recommended) | B. App `vilna-status` as planned |
-| --- | --- | --- |
-| New keys | None | One App key, sealed into two clusters |
-| In the cluster | A small pod that may `get` the service's Application and Rollout and serves their state as JSON on the environment's own host name | Notifications configuration and a SealedSecret |
-| On GitHub | `promote.yml` reads the page over TLS and records `deploy/test` and `deploy/prod` with the `vilna-release` token | `promote.yml` reads statuses and checks their creator |
-| A thief gains | Nothing to steal | May set any status on `website` commits, also one that a ruleset requires |
-| Who can fake "test is healthy" | Whoever controls the test cluster or the Cloudflare zone | The same, and whoever holds the key |
-| Published | Service name, commit, digests, health, times. All of it is in the public repository already, except the health | Commit statuses |
-| Effort beyond the plan | About 2 days: one add-on from two pinned upstream images, a route, a NetworkPolicy | None |
-
-In both variants a faked "healthy" can only promote early. It cannot promote other code: `promote.yml` moves `deploy/prod`
-only to a commit of `main` whose release it verifies again.
-
-Variant A changes the text of S8.4 and the creator rule of S8.5 (`deploy/*` statuses come from `vilna-release`, and any
-other creator still blocks). Work on S8.4 starts after the owner's choice. The fast abort does not depend on it: Argo
-Rollouts aborts inside the cluster.
+A false "healthy" can only promote early. It cannot promote other code: `promote.yml` moves `deploy/prod` only to a
+commit of `main` whose release it verifies again. S8.4 designs how a page is checked for origin and age.
 
 ### The one App, exactly
 
 | | |
 | --- | --- |
 | Name | `vilna-release` |
-| Repository permissions | Contents write, Pull requests write, Issues write, Commit statuses write, Metadata read. S6.3 alone needs Contents and Pull requests |
+| Repository permissions now (S6.3) | Contents write, Pull requests write, Metadata read |
+| Added later, each with its story | Issues write with S8.8 (`hold-prod`). Commit statuses write only if S8.5 cannot do without it: a status can satisfy a required check that is not pinned to its App |
 | Not granted | Workflows, Actions, Secrets, Environments, Administration, every organisation permission |
 | Installed on | `VilnaCRM-Org/website` only |
 | Key | Environment secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure; `main` only, no administrator bypass, no reviewer |
-| A stolen key could | Push branches to `website`, open and merge pull requests as far as the rulesets of `main` allow, move `deploy/prod` to any commit and set statuses |
-| It could not | Change a workflow file, a ruleset or a secret, reach another repository, sign an image, or make Argo CD deploy an artifact whose digest is not named in a `release.yaml` |
+| A stolen key could | Push branches to `website`, and open and merge pull requests as far as the rules of `main` allow. Once the App may write `deploy/prod` (S8.7), it could also move prod, see below |
+| It could not | Change a workflow file, a ruleset or a secret, reach another repository, or sign an image |
 
 The environment has no reviewer because a reviewer would have to approve every scheduled run. Metrics gate the
 promotion, as the owner decided.
 
-The digest rule alone does not prove a signature: with a stolen key a thief could write a `release.yaml` that names an
-unsigned chart. The clusters refuse that only when the policy-controller (S6.4) enforces signatures. S6.4 is not in
-M-WEB.
+**What the key means once the App may write `deploy/prod`.** Whoever holds it can push an unreviewed commit and move
+`deploy/prod` to it. The `release.yaml` of that commit can name any chart digest in the package
+`ghcr.io/vilnacrm-org/charts/website`, signed or not, and every workflow of `website` with `packages: write` can push a
+chart there. Argo CD would deploy it: it follows the branch and checks no signature. Our workflows verify signatures, but
+a thief would not use them. **The clusters check no signature until S6.4.** The policies of S6.5 and the AppProject still
+limit what such a chart can create.
+
+So the key must not exist before the settings below are in place.
+
+### Before the key exists
+
+| # | Setting | Exactly |
+| --- | --- | --- |
+| 1 | Rules of `main` in `website` | Pull request with at least one approval, code-owner review, approval of the last push, and stale approvals dismissed. Nobody on the bypass list: not `vilna-release`, not `vilnacrm-app`, no person. Required checks listed by name, each with `integration_id: 15368` (GitHub Actions), so that no other App can report them |
+| 2 | Ruleset `deploy/prod: only the release App` | Branch `refs/heads/deploy/prod`; rules "restrict creations" and "restrict updates"; bypass only the App `vilna-release` |
+| 3 | Ruleset `deploy/prod: fast-forward only` | The same branch; rules "restrict deletions" and "block force pushes"; **no** bypass. It must be separate, because a bypass covers every rule of its ruleset |
+| 4 | Two rulesets for tags `refs/tags/prod/*` | Like 2 for creations with the App as the only bypass; like 3 for updates and deletions without any bypass |
+| 5 | Environment `release` in this repository | Deployment branches: `main` only. No administrator bypass. One secret |
+| 6 | `VILNACRM_APP_PRIVATE_KEY` | `website` removed from the repositories that can read it |
+| 7 | S8.3 | The shape check runs on every pull request to `main` and is one of the required checks of row 1 |
+| 8 | S6.5 | The admission policies are in `Deny` in the cluster that would deploy |
+
+Rows 2 to 4 belong to S8.7, and row 3 conflicts with FR-47: a rollback resets `deploy/prod` to an older tag, which is
+not a fast-forward. S8.8 has to solve that, either with a rollback commit whose tree equals the older tag, or with a
+force push that only the App may do. Until then no force push is allowed at all.
+
+Row 1 needs one correction in `website`: its `config/main-ruleset.json` pins the checks to GitHub Actions, but it gives
+an App the bypass mode `always`. That entry must go before the file is applied.
+
+### What protects `main` of `website` today
+
+Read on 2026-12-22. Two mechanisms apply together:
+
+| | Classic branch protection | Ruleset 29735634 |
+| --- | --- | --- |
+| Pull request | 3 approvals, code owner, approval of the last push, stale approvals dismissed | Required, with 0 approvals |
+| Also | Signed commits, resolved conversations, no force push, no deletion | No force push, no deletion |
+| Required checks | None: the list is empty | None |
+| Who is exempt | Administrators (it is not enforced for them); `@Kravalg` and the App `vilnacrm-app` skip the review | Nobody |
+
+| Who | What the two really ask of a change to `main` |
+| --- | --- |
+| A person with write access | A pull request with 3 approvals, one of them from the code owner. No check has to pass |
+| An administrator | A pull request. No approval, no check |
+| `vilnacrm-app` | A pull request. No approval, no check. It can open and merge it alone |
+
+The last row is the gap. The App's key is an organisation secret that a workflow on any branch of `website` can read, so
+**everyone with write access can merge unreviewed code by using the App.** Rows 1 and 6 above close it.
 
 ## The release record
 
@@ -135,7 +170,7 @@ is a question for S8.3.
 
 | # | Step | Runs in | Identity | Trusts | Proves before it acts |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Merge a code change | `website` | A person | The rulesets of `main` | Review, once the owner requires one |
+| 1 | Merge a code change | `website` | A person | The rules of `main` | Three approvals, except for administrators and `vilnacrm-app` |
 | 2 | Build, sign, publish, tag `source-<sha>` | `website`, reusable `service-publish.yml` pinned by commit | `GITHUB_TOKEN`, cosign key in the environment `publish`, OIDC | The pinned workflow | Both signatures and all attestations verify |
 | 3 | Find the build, open the release PR | bootstrap `release-pr.yml`, every 15 minutes | Plan job: read-only token. Open job: `vilna-release` | This repository's `main`, the tenant catalog, `cosign.pub`. No tag and no text of the service repository | See "What is verified" |
 | 4 | Merge the release PR | `website` | A person, or the App after S8.3 | Step 3 | S8.3 adds the shape check |
@@ -173,8 +208,8 @@ repository and two permissions.
 
 | Could | Could not |
 | --- | --- |
-| Today, merge any change to `main` alone: the ruleset requires a pull request but **no approval**. That change is then built, signed, released and promoted like any other. This is the largest gap; owner step 5 closes it | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
-| Read the `vilnacrm-app` key until owner step 6 is done | Read the cosign key or the `vilna-release` key: both environments admit only `main`, and the second one is in another repository |
+| Today, read the `vilnacrm-app` key with a workflow on a branch and merge any change to `main` as that App, without a review. The change is then built, signed, released and promoted like any other. This is the largest gap; rows 1 and 6 of "Before the key exists" close it | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
+| Merge without a passing check once three people approved: no check is required | Read the cosign key or the `vilna-release` key: both environments admit only `main`, and the second one is in another repository |
 | Move or delete `source-*` tags, which delays releases or makes the check refuse them | Release another service's artifact, or an older one |
 | Edit `release.yaml` in a pull request, until S8.3 checks the author. The file parser refuses other forms, but a well-formed record with a foreign digest would reach **test** | Reach prod that way: `promote.yml` verifies the signatures of the record again |
 | Close release PRs | Move `deploy/prod` or its tags |
@@ -191,16 +226,12 @@ could dispatch `release-pr.yml` and get a pull request for a build that passes e
 
 | Dependency | State | Effect |
 | --- | --- | --- |
-| S6.5 (#440), Deny-mode `vilna-tenancy-rbac` and `vilna-tenancy-externalips` | Not started; has no M-WEB label, although S8.1 depends on it | **Still required before the first deployment.** S8.1 refuses `deploy.test: true` and `deploy.prod: true` in CI until both policies exist |
+| S6.5 (#440), the admission policies in `Deny` | Pull request #856, in Audit mode; no M-WEB label, although S8.1 depends on it | **Required before the first deployment.** S8.1 refuses `deploy.test: true` and `deploy.prod: true` in CI until the policies are in `Deny` there |
 | S8.3 (#459), shape check and merge by the App | Not in M-WEB | Until then a person merges each release PR, and step 5 has no author check. The owner wants an automatic chain, so it belongs in the milestone |
 | S6.4 (#439), signature check in the cluster | Not in M-WEB | Signatures are checked by our workflows, not by the cluster |
 | S7.11 (#840) | Draft | The website chart needs the published library chart |
 | S4.3 (#841), S7.4, S9.1, S9.2, S9.9 | Drafts or other agents | No canary, metrics or soak; `promote.yml` then finds nothing to promote |
 | `deploy/verify` and `deploy/test-e2e` gates of S8.5 | S37.x, not in M-WEB | The website has no org-wide e2e status. S8.5 must treat a missing required gate as "not eligible", so the gate list for the website needs an owner decision |
-
-S6.5 for this purpose is two ValidatingAdmissionPolicies with their bindings, an add-on project that may write those two
-kinds, and fixtures for both the k3d run and helm-unittest: about 1 day. Its other policies start in warn mode and can
-follow.
 
 ## Where the plan assumes one shared cluster
 
@@ -209,13 +240,13 @@ The implementation has two clusters: test is the rehearsal cluster, prod the mai
 - ADR-42 and strategy 3.4 put test and prod into one cluster as namespaces. Strategy 4.3, ADR-8 and FR-44 already say
   "each cluster runs its own Argo CD".
 - S8.1 says "Applications `<service>-<env>`" without saying where. Each cluster creates only its own.
-- S8.4 speaks of "the cluster" and one key. With two clusters the key would exist twice.
+- S8.4 spoke of "the cluster" and one key. With two clusters the key would exist twice; the state page has none.
 - S38.5 and FR-29 protect prod from test load inside one cluster. That protection is not needed between two clusters.
 - Both clusters still create both namespaces of every tenant (`website` and `website-test`). It is harmless and is not
   changed here.
 - `platform/` itself reaches both clusters from `main` at once. The platform promotion of S8.10 does not exist yet.
 
-## Changes to the acceptance criteria of S6.3
+## Changes to the acceptance criteria of S6.3 (accepted by the owner on 2026-12-22)
 
 | Criterion | Now |
 | --- | --- |

@@ -5,12 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import http.server
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess  # nosec B404
 import threading
+import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -1841,69 +1844,102 @@ def test_tags_point_at_the_exact_published_bytes(
         image: "application/vnd.oci.image.index.v1+json",
         chart: "application/vnd.oci.image.manifest.v1+json",
     }
-    assert not list((tmp_path / "runner").glob("tag.*"))
+
+
+def tag_failure(tmp_path: Path, env: dict[str, str]) -> str:
+    """Run the tag step, which must fail by itself, and return its error line."""
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr == ""
+    errors = [line for line in result.stdout.splitlines() if "::error::" in line]
+    assert len(errors) == 1
+    return errors[0].removeprefix("::error::")
+
+
+def test_tagging_fails_when_the_digest_does_not_exist(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    url = f"http://{env['IMAGE'].replace('/', '/v2/', 1)}/manifests/{env['DIGEST']}"
+    assert tag_failure(tmp_path, env) == f"GET {url} answered HTTP 404"
+    assert handler.manifests == {}
 
 
 def test_tagging_fails_when_the_registry_returns_other_bytes(
     tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
 ) -> None:
     host, handler = tag_registry
+    wrong = "sha256:" + "0" * 64
+    env = tag_env(host, DIGEST=wrong)
+    seed_tags(handler, env)
+    message = f"does not have the digest {wrong}"
+    assert tag_failure(tmp_path, env) == f"vilnacrm-org/website:{wrong} {message}"
+    assert not any("source-" in path for path in handler.manifests)
     env = tag_env(host)
-    assert run_step(tmp_path, TAG_STEP, env)[0].returncode != 0  # digest not found
-    seed_tags(handler, {**env, "DIGEST": "sha256:" + "0" * 64})
-    wrong = {**env, "DIGEST": "sha256:" + "0" * 64}
-    assert run_step(tmp_path, TAG_STEP, wrong)[0].returncode != 0
-    assert not any(path.endswith(f"source-{SHA}") for path in handler.manifests)
     seed_tags(handler, env)
     handler.corrupt = True
-    assert run_step(tmp_path, TAG_STEP, env)[0].returncode != 0
+    message = f"does not have the digest {env['DIGEST']}"
+    assert tag_failure(tmp_path, env).endswith(f"website:source-{SHA} {message}")
 
 
-CURL_STUB = r"""
-printf '%s\n' "curl $*" >> "$STUB_LOG"
-output=/dev/stdout
-url="${@: -1}"
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --output) output="$2" ;;
-    --config) config="$2" ;;
-  esac
-  shift
-done
-case "$url" in
-  *"/token?"*)
-    grep -Fxq 'user = "someone:registry-SENTINEL"' "$config" || exit 22
-    echo '{"token": "bearer-SENTINEL"}'
-    ;;
-  *)
-    grep -Fxq 'header = "Authorization: Bearer bearer-SENTINEL"' "$config" || exit 22
-    case "$url" in
-      */charts/*) printf '%s' "$STUB_CHART" > "$output" ;;
-      *) printf '%s\n' "$STUB_INDEX" > "$output" ;;
-    esac
-    ;;
-esac
-"""
+def test_tagging_fails_when_the_registry_is_unreachable(tmp_path: Path) -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        env = tag_env(f"127.0.0.1:{probe.getsockname()[1]}")
+        assert tag_failure(tmp_path, env).endswith("failed: URLError")
 
 
-def test_the_ghcr_token_never_reaches_a_command_line(tmp_path: Path) -> None:
-    write_stub(tmp_path / "bin", "curl", CURL_STUB)
-    log = tmp_path / "curl.log"
-    env = tag_env(
-        "ghcr.io",
-        TARGET="ghcr",
-        REGISTRY_TOKEN="registry-SENTINEL",
-        STUB_LOG=str(log),
-        STUB_INDEX=INDEX_BYTES.decode().rstrip("\n"),
-        STUB_CHART=CHART_BYTES.decode(),
-    )
-    result, _ = run_step(tmp_path, TAG_STEP, env)
-    assert result.returncode == 0, result.stderr
-    calls = log.read_text(encoding="utf-8")
-    assert "SENTINEL" not in calls + result.stdout + result.stderr
-    assert "scope=repository:vilnacrm-org/website:pull,push" in calls
-    assert "scope=repository:vilnacrm-org/charts/website:pull,push" in calls
-    assert "http://" not in calls
+class Registry:
+    """A stand-in for ghcr.io behind the opener of the tag step."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+
+    def open(self, request: Any, timeout: float) -> io.BytesIO:
+        assert timeout == 60
+        url, header = request.full_url, request.get_header("Authorization")
+        self.calls.append((request.get_method(), url, header))
+        if "/token?" in url:
+            return io.BytesIO(b'{"token": "bearer-SENTINEL"}')
+        return io.BytesIO(CHART_BYTES if "/charts/" in url else INDEX_BYTES)
+
+
+def test_ghcr_gets_a_scoped_token_for_each_package(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry = Registry()
+    env = tag_env("ghcr.io", TARGET="ghcr", REGISTRY_TOKEN="registry-SENTINEL")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: registry)
+    script = step(TAG_STEP)["run"].split("<<'PY'\n")[1].split("\nPY")[0]
+    exec(compile(script, TAG_STEP, "exec"), {"__name__": "tag"})  # nosec B102
+    basic = base64.b64encode(b"someone:registry-SENTINEL").decode()
+    scope = "https://ghcr.io/token?service=ghcr.io&scope=repository:vilnacrm-org"
+    for package in ("website", "charts/website"):
+        base = f"https://ghcr.io/v2/vilnacrm-org/{package}/manifests"
+        token = ("GET", f"{scope}/{package}:pull,push", f"Basic {basic}")
+        assert registry.calls.count(token) == 1
+        tagged = f"{base}/source-{SHA}"
+        assert ("PUT", tagged, "Bearer bearer-SENTINEL") in registry.calls
+    assert all(url.startswith("https://ghcr.io/") for _m, url, _h in registry.calls)
+    out = capsys.readouterr()
+    assert "SENTINEL" not in out.out + out.err
+
+
+def test_the_tag_step_sends_the_token_to_no_redirect(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+
+    def redirect(self: TagRegistry) -> None:
+        self.send_response(302)
+        self.send_header("Location", f"http://{host}/elsewhere")
+        self.end_headers()
+
+    handler.do_GET = redirect  # type: ignore[method-assign]
+    assert tag_failure(tmp_path, tag_env(host)).endswith("answered HTTP 302")
 
 
 def test_tagging_is_the_last_registry_write_and_needs_a_chart() -> None:

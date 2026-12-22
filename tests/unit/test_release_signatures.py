@@ -158,7 +158,7 @@ def test_nothing_is_released_without_the_public_key(tmp_path: Path) -> None:
     ],
 )
 def test_every_single_failure_refuses_the_release(root: Path, fail: str) -> None:
-    with pytest.raises(sig.SignatureError):
+    with pytest.raises(sig.SignatureError, match=r"^(git -C|cosign verify\S*) failed$"):
         verify(root, FakeRunner(fail=fail))
 
 

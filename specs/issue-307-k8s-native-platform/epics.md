@@ -1860,7 +1860,7 @@ As a release manager, I want a bootstrap-infrastructure workflow `release-pr.yml
 - **Given** a dispatch for service X whose attestation subject or signer belongs to another service, **When** the workflow runs, **Then** it opens nothing (cross-service fixture)
 - **Given** a digest whose `source-sha` does not descend from the `source-sha` of the current release, **When** the workflow runs, **Then** it refuses the dispatch and opens nothing (anti-downgrade fixture)
 - **Given** a dispatch of `release-pr.yml` by an actor that is not the `vilna-release-trigger` bot or a maintainer, **When** the guard job runs, **Then** the workflow refuses and does nothing (the workflow is on the guarded inventory of S37.2)
-- Amended by S6.3 (#438), 2026-12-22 (proposed, needs the owner's decision): no App `vilna-release-trigger` and no trigger job. `release-pr.yml` looks for new builds on a schedule, finds them by the registry tags `source-<sha>` and trusts only the verified digests; maintainers may dispatch it with a service and a source commit, never with a digest. The release PR is opened by the App `vilna-release`, whose key lives in the environment `release` of bootstrap-infrastructure. Reasons and the remaining criteria: `specs/issue-438-release-pr/architecture.md`.
+- Amended by the owner, 2026-12-22 (S6.3, #438): no App `vilna-release-trigger` and no trigger job. `release-pr.yml` looks for new builds on a schedule, finds them by the registry tags `source-<sha>` and trusts only the verified digests; maintainers may dispatch it with a service and a source commit, never with a digest. The release PR is opened by the App `vilna-release`, whose key lives in the environment `release` of bootstrap-infrastructure. Reasons and the remaining criteria: `specs/issue-438-release-pr/architecture.md`.
 
 **Verification:** Workflow test with fixtures for a cross-service dispatch and for a downgrade
 
@@ -2282,6 +2282,7 @@ As a platform maintainer, I want Argo CD Notifications in the cluster posting `d
 - **Given** a healthy test sync, **When** it completes, **Then** `deploy/test=success` is set on the source SHA
 - **Given** a stalled sync, **When** time passes, **Then** the status is pending or failure, never success
 - **Given** the credential of the notifications, **When** it is inspected, **Then** it is the `vilna-status` key held as a SealedSecret with statuses write only, no org App key is in the cluster, and `vilna-dispatch` has no statuses write
+- Amended by the owner, 2026-12-22 (S8.4, #460): no App `vilna-status` and no GitHub key in any cluster. Each cluster serves a read-only state page for its own services (service, source SHA, image and chart digest, health, since when), and `promote.yml` reads it. A missing, old or malformed page means "not healthy", and a false page alone can never promote something that was not signed and released. The two criteria above about statuses and the key of the notifications no longer apply. S8.5 and S8.7 use the App `vilna-release` where they name the org App.
 
 **Verification:** kind test with a GitHub mock
 
