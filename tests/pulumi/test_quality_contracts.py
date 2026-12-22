@@ -103,6 +103,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "deployment_worker_runtime",
         "governance_paths",
         "k3s_first_boot",
+        "library_chart_publish",
         "operator_aws_read",
         "operator_enrollment_runtime",
         "operator_execution_runtime",

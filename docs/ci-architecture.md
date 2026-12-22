@@ -124,6 +124,8 @@ grouped by trigger profile:
   `charts/vilna-service/**`, holds `packages: write` and `id-token: write` in a
   protected environment and fails closed without the cosign key
   ([docs/vilna-service-chart.md](vilna-service-chart.md)).
+  `library-chart-publish-test.yml` runs the same helper for real on pull
+  requests against a throwaway registry with no secrets and `contents: read`.
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
 

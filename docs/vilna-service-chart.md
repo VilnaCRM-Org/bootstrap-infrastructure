@@ -576,40 +576,62 @@ It has no `workflow_dispatch` trigger. Committing the public key starts the
 first run, so commit it last (see the owner steps); a failed run is re-run from
 the Actions UI on the same commit.
 
-It fails closed. Nothing is pushed unless the secrets `COSIGN_PRIVATE_KEY` and
-`COSIGN_PASSWORD`, the public key `platform/signing/cosign.pub` and the OIDC
-token endpoint all exist, and the secret key derives exactly that public key.
-Helm comes from `scripts/platform_versions.py install-tools` and cosign from the
-pin in `platform/versions.yaml` (sha256 verified); the workflow holds no copy of
-a pin. Helm and Docker both log in to `ghcr.io` with the job token on stdin,
-because cosign reads Docker's credentials.
+The workflow is thin: it checks that the signing material exists, installs the
+pinned helm and cosign, logs Helm and Docker in to `ghcr.io` (cosign reads
+Docker's credentials, not Helm's), starts a scratch registry from the image
+pinned in `platform/versions.yaml` and calls `scripts/library_chart_publish.py`.
+It fails closed: without `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD`,
+`platform/signing/cosign.pub` and the OIDC token endpoint nothing is pushed, and
+the secret key must derive exactly the committed public key.
 
-The package is deterministic: `helm package` stamps the build time, so the
-workflow repacks the archive with sorted entries, fixed owner, mode and mtime
-and `gzip -n`, and sets the file time to the commit time (Helm copies it into the
-OCI `created` annotation). The same commit gives the same bytes. (`helm package`
-alone gave different digests for the same source two seconds apart.)
+What the helper does, in order:
 
-A version is immutable and the run is resumable. If the version does not exist
-the job pushes it, signs it with the key and keylessly, and verifies both. If it
-exists, nothing is pushed: the published layer must equal the bytes built from
-this commit, otherwise the run fails with `bump version`. When the layers match,
-the job signs only the signature that is missing (a run that failed between push
-and signing finishes on re-run), then verifies both. It never signs a digest
-whose content it did not reproduce. Change `charts/vilna-service/Chart.yaml`
-`version` with every library change. GHCR has no tag immutability setting, so
-this check and the digest are the control.
+1. **Deterministic package.** `helm package` stamps the build time, so the
+   archive is rebuilt with sorted entries, fixed owner, group, mode and mtime and
+   a gzip header without name or time; the file time is fixed (2000-01-01),
+   which Helm copies into the OCI `created` annotation. The same chart gives the
+   same bytes. That holds for the same Python (zlib) and Helm: an upgrade of
+   either, or of the gzip level, can change the bytes of an unchanged chart, and
+   then the next run for an already published version stops with `bump version`.
+   Bump the version in that case.
+2. **Expected manifest.** The package is pushed to the scratch registry with
+   `helm push`; the digest it reports is the manifest digest this commit must
+   have in the real registry (same config, layer and annotations).
+3. **Lookup.** The helper asks the registry for the manifest of the version. A
+   `404` with `MANIFEST_UNKNOWN` or `NAME_UNKNOWN` means absent. A `401` or `403`
+   (GHCR can answer so for an absent package) is ambiguous: only the GitHub
+   Packages API answering `404` then counts as absent. That cannot cause an
+   overwrite: a token that cannot see the package cannot push to it either, and
+   the lookup is repeated right before the push. Any other answer stops the run.
+4. **Push or resume.** An absent version is pushed and must equal the expected
+   digest. An existing version must have exactly the expected manifest digest,
+   otherwise the run fails with `bump version`; so a manifest with an extra
+   layer, another config or other annotations is never signed.
+5. **Sign what is missing, then verify.** For the key signature and the keyless
+   one it verifies, signs only when cosign reports no signature (`no signatures
+   found`, `no matching signatures` or `no matching attestations`), and verifies
+   again. Any other cosign error stops the run. A run that failed between push
+   and signing therefore finishes on re-run.
 
-A package that does not exist yet: `helm pull` reports a registry 404 as
-`...: not found`, which means "new version". GHCR can answer `401` for an absent
-package, so any other helm error is checked against the GitHub Packages API
-(`GET /orgs/<org>/packages/container/charts%2Fvilna-service`); only its own `404`
-means the package is absent, and `401`, `403`, `5xx` or a failed call stop the
-run. Unproven until the first real run: that GHCR answers helm with `404` or
-`401` (both handled) for an absent package, and that the job token may read the
-Packages API for it. If the API refuses the token, the first publish stops with
-a clear error and the owner pushes nothing by hand; the fix is to grant the job
-`packages: read` on the package or to adjust the check.
+Change `charts/vilna-service/Chart.yaml` `version` with every library change.
+GHCR has no tag immutability setting, so these checks and the digest are the
+control.
+
+### Tests
+
+`tests/unit/test_library_chart_publish.py` covers the helper offline.
+`.github/workflows/library-chart-publish-test.yml` runs it for real on pull
+requests: the pinned helm and cosign, the pinned registry image as a throwaway
+registry and a key generated in the job. Scenarios: first publish, a signing
+failure followed by a re-run, a re-run on the same commit, an unchanged chart in
+a later commit, a chart change without a version bump and a tampered manifest.
+The job has no secrets and no write permissions and never runs on the publish
+trigger. The keyless signature needs GitHub's OIDC token and cannot run there.
+
+Only the first real publish proves: GHCR's answer for an absent package (`404`
+or `401`, both handled), that the job token may call the Packages API after a
+`401`, the keyless signature and its Rekor entry, and `docker login` reaching
+cosign on the runner.
 
 ### Deferred
 
@@ -622,21 +644,20 @@ a clear error and the owner pushes nothing by hand; the fix is to grant the job
 
 ### Owner steps (human only)
 
-Do them in this order.
+The complete sequence, with the commands, is in
+[service-publish.md](service-publish.md#owner-key-set-up-human-only). In short,
+in this order:
 
-1. Create the GitHub environment `library-chart-publish` in
-   `VilnaCRM-Org/bootstrap-infrastructure` first, with deployment branches
-   limited to `main`, before this PR is merged. GitHub creates a missing
-   environment on first use without any protection.
-2. Create the cosign key (the steps in
-   [service-publish.md](service-publish.md#owner-key-set-up-human-only); it is
-   the same key as the image signing key) and store `COSIGN_PRIVATE_KEY` and
-   `COSIGN_PASSWORD` in that environment as environment secrets, not
-   organisation secrets.
-3. Open a PR that adds the public half as `platform/signing/cosign.pub`. Merging
-   it starts the first publish, so it comes after steps 1 and 2.
-4. After the first successful run, open the package `charts/vilna-service` in
-   the organisation packages, set its visibility to public (a package that
+1. Create the GitHub environment `library-chart-publish` (deployment branches:
+   `main`) before the workflow PR is merged; a missing environment is created
+   without protection.
+2. Generate the cosign key, store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
+   secrets of that environment and keep the escrow copy.
+3. Open and merge the PR that adds `platform/signing/cosign.pub` together with the
+   same text in `COSIGN_PUBLIC_KEY` of `service-publish.yml` (PV015). The merge
+   starts the first publish.
+4. After the first successful run, open the package `charts/vilna-service` in the
+   organisation packages, set its visibility to public (a package that
    `helm push` creates is private) and keep the repository linked with write
    access for Actions. An organisation policy that forbids public packages
    blocks this.

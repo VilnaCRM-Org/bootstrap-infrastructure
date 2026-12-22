@@ -221,39 +221,56 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 
 ### Owner key set-up (human only)
 
-The key does not exist yet. Until the owner completes these steps the GHCR path
-cannot publish (it fails closed) and the public key pin stays empty.
+The key does not exist yet. Until the owner completes these steps nothing is
+published with it (every path fails closed) and the public key pin stays empty.
 
-Do not create the signing secrets (O1) until S6.3 adds the job-level protected
-`environment:` limited to `main` to this workflow. Store them as environment secrets
-of that environment in each publishing repository, never as organisation secrets: an
-organisation secret that is visible to a selected repository can be read by any
-workflow with write access in that repository, including pull request workflows,
-which bypasses the protected job. GitHub semantics: when the reusable workflow's job
-declares `environment:`, the secrets of that environment in the caller repository are
-used, and `on.workflow_call` cannot pass environment secrets. Trade-off: the shared
-key is copied into each repository's environment, so a rotation must update every
-copy. Until S6.3 the GHCR path stays fail-closed (no public key is committed and no
-secret exists).
+Store the key only as environment secrets of a protected environment limited to
+`main`, never as organisation secrets: an organisation secret that is visible to a
+selected repository can be read by any workflow with write access in that
+repository, including pull request workflows, which bypasses the protected job.
+The service repositories get their environment when S6.3 adds the job-level
+`environment:` to this reusable workflow (GitHub then uses the secrets of that
+environment in the caller repository, and `on.workflow_call` cannot pass
+environment secrets); do not create their secrets before S6.3. The library chart
+workflow (`library-chart-publish.yml`, S7.11) already declares its environment
+`library-chart-publish`, so this repository can take the key now. Trade-off: the
+shared key is copied into each environment, so a rotation must update every copy.
 
-Steps:
+Steps, in this order (all human-only):
 
-1. On a trusted workstation, download cosign `tools.cosign.version` from
-   `platform/versions.yaml` and check its sha256.
-2. In an empty directory run `cosign generate-key-pair --output-key-prefix
-   vilnacrm-publish` and type a strong password at the prompt.
-3. Store the key and password as environment secrets `COSIGN_PRIVATE_KEY` and
-   `COSIGN_PASSWORD` of the protected main-only environment in each publishing
-   service repository and in `ui-toolkit` (`gh secret set ... --env <environment>
-   --repo VilnaCRM-Org/<repo>`), not as organisation secrets.
-4. Keep an escrow copy of the encrypted key and the password in the locked key
-   escrow (or an offline store until it exists).
-5. Open a PR that adds `vilnacrm-publish.pub` as `platform/signing/cosign.pub` and
-   pastes the same text into `COSIGN_PUBLIC_KEY` of `service-publish.yml`; rule
-   PV015 checks that both agree.
-6. Delete the local key files and close the shell.
-7. After the first service main push, record the key and keyless verification
-   output in issue #437.
+1. In `VilnaCRM-Org/bootstrap-infrastructure` create the environment
+   `library-chart-publish` (Settings, Environments, New environment) and limit
+   its deployment branches to `main`. Do this before anything else and before the
+   PR of the library chart workflow is merged: GitHub creates a missing
+   environment on first use without protection.
+2. On a trusted workstation download cosign `tools.cosign.version` from
+   `platform/versions.yaml` and check its sha256 against
+   `tools.cosign.sha256.linux-amd64` in the same file.
+3. In an empty directory run `cosign generate-key-pair --output-key-prefix
+   vilnacrm-publish` and type a strong password at the prompt. It writes
+   `vilnacrm-publish.key` (encrypted) and `vilnacrm-publish.pub`.
+4. Store the secrets in the environment: `gh secret set COSIGN_PRIVATE_KEY --env
+   library-chart-publish --repo VilnaCRM-Org/bootstrap-infrastructure <
+   vilnacrm-publish.key`, then `gh secret set COSIGN_PASSWORD --env
+   library-chart-publish --repo VilnaCRM-Org/bootstrap-infrastructure` (it asks
+   for the password). Check that both appear under the environment, not under
+   the repository or the organisation.
+5. Keep an escrow copy of the encrypted key and the password in the locked key
+   escrow (or an offline store until it exists). Do this before step 8: the
+   secrets cannot be read back.
+6. Open a PR that adds the text of `vilnacrm-publish.pub` as
+   `platform/signing/cosign.pub` and pastes the same text into `COSIGN_PUBLIC_KEY`
+   of `.github/workflows/service-publish.yml` (rule PV015 fails when the two
+   differ or one is missing). With the key committed and no service secrets yet,
+   the service publish path still fails closed on the missing secrets.
+7. Merge that PR. It changes `platform/signing/cosign.pub`, which starts the
+   first library chart publish, so it comes after steps 1 to 5. If the run fails,
+   fix the cause and re-run it from the Actions UI; it is resumable.
+8. Delete the local key files and close the shell.
+9. After the first run, make the package `charts/vilna-service` public (see
+   [the library chart guide](vilna-service-chart.md#owner-steps-human-only)),
+   and after the first service main push (S6.3) record the key and keyless
+   verification output in issue #437.
 
 ## Self-test
 
