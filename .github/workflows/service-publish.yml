@@ -92,6 +92,9 @@ env:
   REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
   # Copy of platform/signing/cosign.pub (PV015); empty until the owner publishes the key (O1).
   COSIGN_PUBLIC_KEY: ""
+  # The only chart that a service chart may depend on, and the workflow that signs it.
+  LIBRARY_CHART: ghcr.io/vilnacrm-org/charts/vilna-service
+  LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
   publish:
@@ -416,7 +419,74 @@ jobs:
             exit 1
           }
           python3 -I -c 'import yaml' 2> /dev/null || fail "python3 with PyYAML is required to read Chart.yaml but is not available on this runner"
-          helm package "$CHART" --destination "$RUNNER_TEMP/chart"
+          # Package a copy: the library must not appear in the build context of the image.
+          chart_copy="$RUNNER_TEMP/chart-source"
+          cp -R -- "$CHART" "$chart_copy"
+          library="$(python3 -I - "$chart_copy" "$LIBRARY_CHART" <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          chart = pathlib.Path(sys.argv[1])
+          registry, name = sys.argv[2].rsplit("/", 1)
+          REPOSITORY = f"oci://{registry}"
+
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              sys.exit(1)
+
+
+          def dependencies(file):
+              path = chart / file
+              try:
+                  document = yaml.safe_load(path.read_text(encoding="utf-8"))
+                  return document.get("dependencies") or []
+              except (OSError, ValueError, AttributeError, yaml.YAMLError):
+                  fail(f"{file} is missing or not a mapping")
+
+
+          declared = dependencies("Chart.yaml")
+          if (chart / "charts").exists():
+              fail("the chart must not hold a charts directory; the workflow fetches the library")
+          if not declared:
+              sys.exit(0)
+          first = declared[0] if isinstance(declared, list) else None
+          version = first.get("version") if isinstance(first, dict) else None
+          wanted = [{"name": name, "version": version, "repository": REPOSITORY}]
+          if declared != wanted or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", str(version)):
+              fail(f"the only allowed dependency is {name} at an exact version from {REPOSITORY}")
+          if dependencies("Chart.lock") != wanted:
+              fail("Chart.lock does not match Chart.yaml")
+          try:
+              digest = (chart / f"{name}.digest").read_text(encoding="utf-8").strip()
+          except (OSError, ValueError):
+              digest = ""
+          if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+              fail(f"{name}.digest must hold the digest of the published library")
+          print(version, digest)
+          PY
+          )"
+          if [[ -n "$library" ]]; then
+            read -r library_version library_digest <<< "$library"
+            [[ -n "${COSIGN_PUBLIC_KEY//[[:space:]]/}" ]] || fail "the library chart cannot be verified without the committed public key"
+            printf '%s\n' "${COSIGN_PUBLIC_KEY%$'\n'}" > "$RUNNER_TEMP/library.pub"
+            mkdir "$RUNNER_TEMP/library"
+            # The version tag is only the way to the package; the recorded digest decides.
+            helm pull "oci://$LIBRARY_CHART" --version "$library_version" --destination "$RUNNER_TEMP/library" 2>&1 | tee "$RUNNER_TEMP/library.log"
+            grep -Fxq "Digest: $library_digest" "$RUNNER_TEMP/library.log" || fail "the registry serves the library $library_version with another digest than the recorded $library_digest"
+            cosign verify --key "$RUNNER_TEMP/library.pub" "$LIBRARY_CHART@$library_digest" > /dev/null
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$LIBRARY_SIGNER" \
+              --certificate-github-workflow-trigger push \
+              "$LIBRARY_CHART@$library_digest" > /dev/null
+            mkdir "$chart_copy/charts"
+            mv -- "$RUNNER_TEMP/library/${LIBRARY_CHART##*/}-$library_version.tgz" "$chart_copy/charts/"
+          fi
+          helm package "$chart_copy" --destination "$RUNNER_TEMP/chart"
           # Read the source file: helm re-marshals the chart, which would hide duplicate keys.
           cp -- "$CHART/Chart.yaml" "$RUNNER_TEMP/chart-metadata.yaml"
           # A YAML-aware read: quoted values and trailing comments are fine, duplicate or missing keys fail.
