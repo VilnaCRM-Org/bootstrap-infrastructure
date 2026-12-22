@@ -63,6 +63,10 @@ NO_SIGNATURE = re.compile(
     r"no matching signatures|no matching attestations|no signatures found",
     re.IGNORECASE,
 )
+# Secrets that only specific commands may see: the key and its password go to
+# the key-based cosign sign, the registry token to in-process registry requests.
+KEY_SECRETS = ("COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD")
+TOKEN_SECRETS = ("REGISTRY_USER", "REGISTRY_PASSWORD")
 ABSENT_CODES = frozenset({"MANIFEST_UNKNOWN", "NAME_UNKNOWN"})
 MANIFEST_TYPES = ", ".join(
     (
@@ -95,7 +99,9 @@ def _run(argv: Sequence[str], **kwargs: Any) -> Any:
 
 def _fetch(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
     """GET without following the registry's own error handling."""
-    if not url.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+    parts = urllib.parse.urlsplit(url)
+    local = parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost")
+    if parts.scheme != "https" and not local:
         raise PublishError(f"refusing a non-TLS request to {_safe(url)}")
     request = urllib.request.Request(url, headers=headers)  # noqa: S310  # nosec B310
     try:
@@ -141,6 +147,8 @@ class Registry:
     """Minimal OCI registry client for manifest lookups with bearer auth."""
 
     def __init__(self, host: str, plain_http: bool, fetch: Fetch, env: dict[str, str]):
+        self.host = host
+        self.plain_http = plain_http
         self.base = f"{'http' if plain_http else 'https'}://{host}"
         self.fetch = fetch
         self.user = env.get("REGISTRY_USER", "")
@@ -149,6 +157,7 @@ class Registry:
     def _token(self, challenge: str) -> dict[str, str]:
         fields = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
         realm = fields.get("realm", "")
+        self._pin_realm(realm)
         query = urllib.parse.urlencode(
             {k: v for k, v in fields.items() if k in ("service", "scope")}
         )
@@ -161,6 +170,28 @@ class Registry:
             return {}
         token = json.loads(body).get("token") or json.loads(body).get("access_token")
         return {"Authorization": f"Bearer {token}"} if token else {}
+
+    def _pin_realm(self, realm: str) -> None:
+        """Send credentials only to the registry's own token endpoint.
+
+        The realm comes from a response header. It must be HTTPS on the registry
+        host (ghcr.io); the plain-HTTP scratch registry of the tests may use HTTP
+        on its own host and port.
+        """
+        parts = urllib.parse.urlsplit(realm)
+        try:
+            port = parts.port
+        except ValueError:
+            port = -1
+        if self.plain_http:
+            allowed = parts.scheme == "http" and parts.netloc == self.host
+        else:
+            own = parts.hostname == self.host.split(":")[0]
+            allowed = parts.scheme == "https" and own and port in (None, 443)
+        if not allowed:
+            raise PublishError(
+                f"refusing a token realm outside the registry host {self.host}"
+            )
 
     def manifest(self, path: str, tag: str) -> tuple[int, dict[str, str], bytes]:
         """GET a manifest, answering one bearer challenge."""
@@ -252,8 +283,13 @@ class Publisher:
         self.fetch = fetch
         self.env = dict(os.environ if env is None else env)
 
+    def _clean_env(self) -> dict[str, str]:
+        """The environment without the key, its password and the registry token."""
+        drop = {*KEY_SECRETS, *TOKEN_SECRETS}
+        return {k: v for k, v in self.env.items() if k not in drop}
+
     def _tool(self, argv: Sequence[str], error: str) -> Any:
-        result = self.run(argv, env=self.env)
+        result = self.run(argv, env=self._clean_env())
         if result.returncode != 0:
             detail = _tail(result.stderr or result.stdout or "")
             raise PublishError(f"{error}: {detail}")
@@ -358,7 +394,7 @@ class Publisher:
             ]
         else:
             argv += ["--key", str(self.config.public_key)]
-        result = self.run([*argv, reference], env=self.env)
+        result = self.run([*argv, reference], env=self._clean_env())
         if result.returncode == 0:
             return True
         text = result.stderr or ""
@@ -368,12 +404,10 @@ class Publisher:
 
     def _sign(self, reference: str, keyless: bool) -> None:
         argv = ["cosign", "sign", "--yes"]
-        env = dict(self.env)
-        if keyless:
-            env.pop("COSIGN_PRIVATE_KEY", None)
-            env.pop("COSIGN_PASSWORD", None)
-        else:
+        env = self._clean_env()
+        if not keyless:
             argv += ["--key", "env://COSIGN_PRIVATE_KEY"]
+            env.update({k: self.env[k] for k in KEY_SECRETS if k in self.env})
         result = self.run([*argv, reference], env=env)
         if result.returncode != 0:
             raise PublishError(f"cosign sign failed: {_tail(result.stderr or '')}")

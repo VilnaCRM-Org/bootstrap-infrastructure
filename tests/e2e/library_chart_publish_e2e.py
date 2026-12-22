@@ -141,14 +141,14 @@ def main() -> int:
         "a change without a version bump is refused",
     )
 
-    bad = copy_chart(tmp, "resumable", "0.4.1")
+    bad = copy_chart(tmp, "resumable", "99.0.1")
     wrong = {**env, "COSIGN_PASSWORD": "wrong-password"}
     check(
         "cosign sign failed" in stops(bad, tmp / "w5", key, wrong),
         "a signing failure stops after the push",
     )
     unsigned = lcp.Registry(REGISTRY, True, lcp._fetch, {}).lookup(
-        "vilnacrm-org/charts/vilna-service", "0.4.1"
+        "vilnacrm-org/charts/vilna-service", "99.0.1"
     )
     check(unsigned is not None, "the pushed version stays in the registry")
     missing = verify(f"{base}@{unsigned}", key, env)
@@ -167,7 +167,7 @@ def main() -> int:
         "the resumed signature verifies",
     )
 
-    evil = tamper("0.4.1")
+    evil = tamper("99.0.1")
     check(
         "bump version" in stops(bad, tmp / "w7", key, env),
         "a tampered manifest is refused",

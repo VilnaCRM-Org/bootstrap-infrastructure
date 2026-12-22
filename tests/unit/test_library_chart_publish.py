@@ -12,6 +12,7 @@ import os
 import sys
 import tarfile
 import threading
+import urllib.parse
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -154,8 +155,14 @@ def test_fetch_returns_status_headers_and_body_and_refuses_plain_remote_http() -
         assert lcp._fetch(f"{base}/missing", {})[0] == 404
     finally:
         server.shutdown()
-    with pytest.raises(lcp.PublishError, match="non-TLS"):
-        lcp._fetch("http://example.com/x", {})
+    for url in (
+        "http://example.com/x",
+        "http://localhost.evil.example/x",
+        "http://127.0.0.1.evil.example/x",
+        "ftp://localhost/x",
+    ):
+        with pytest.raises(lcp.PublishError, match="non-TLS"):
+            lcp._fetch(url, {})
 
 
 def test_download_requires_https_and_returns_the_body(
@@ -180,6 +187,10 @@ def test_download_requires_https_and_returns_the_body(
 
 def registry(fetch: Registry, **env: str) -> Any:
     return lcp.Registry("localhost:5000", True, fetch, env)
+
+
+def ghcr(fetch: Registry, **env: str) -> Any:
+    return lcp.Registry("ghcr.io", False, fetch, env)
 
 
 def test_lookup_reads_the_digest_header_or_hashes_the_body() -> None:
@@ -223,23 +234,19 @@ def test_other_answers_are_ambiguous(answer: Any, status: int) -> None:
     assert str(raised.value) == f"the registry answered {status}"
 
 
-def challenge() -> Any:
-    header = (
-        'Bearer realm="https://auth.example/token",service="svc",scope="repo:p:pull"'
-    )
+def challenge(realm: str = "https://ghcr.io/token") -> Any:
+    header = f'Bearer realm="{realm}",service="svc",scope="repo:p:pull"'
     return reply(401, www_authenticate=header)
 
 
 def test_a_bearer_challenge_is_answered_with_the_token() -> None:
     fetch = Registry()
     fetch.on("/manifests/", challenge(), present())
-    fetch.on("auth.example", reply(200, {"token": "T"}))
-    assert (
-        registry(fetch, REGISTRY_USER="u", REGISTRY_PASSWORD="p").lookup("p", "1")
-        == DIGEST
-    )
+    fetch.on("/token", reply(200, {"token": "T"}))
+    client = ghcr(fetch, REGISTRY_USER="u", REGISTRY_PASSWORD="p")
+    assert client.lookup("p", "1") == DIGEST
     token_url, token_headers = fetch.requests[1]
-    assert token_url == "https://auth.example/token?service=svc&scope=repo%3Ap%3Apull"
+    assert token_url == "https://ghcr.io/token?service=svc&scope=repo%3Ap%3Apull"
     assert token_headers["Authorization"].startswith("Basic ")
     assert fetch.requests[2][1]["Authorization"] == "Bearer T"
 
@@ -247,8 +254,8 @@ def test_a_bearer_challenge_is_answered_with_the_token() -> None:
 def test_an_anonymous_token_request_sends_no_basic_header() -> None:
     fetch = Registry()
     fetch.on("/manifests/", challenge(), present())
-    fetch.on("auth.example", reply(200, {"access_token": "A"}))
-    assert registry(fetch).lookup("p", "1") == DIGEST
+    fetch.on("/token", reply(200, {"access_token": "A"}))
+    assert ghcr(fetch).lookup("p", "1") == DIGEST
     assert "Authorization" not in fetch.requests[1][1]
     assert fetch.requests[2][1]["Authorization"] == "Bearer A"
 
@@ -257,10 +264,46 @@ def test_an_anonymous_token_request_sends_no_basic_header() -> None:
 def test_a_failed_token_request_leaves_the_challenge_unanswered(answer: Any) -> None:
     fetch = Registry()
     fetch.on("/manifests/", challenge())
-    fetch.on("auth.example", answer)
+    fetch.on("/token", answer)
     with pytest.raises(lcp.AmbiguousRegistry):
-        registry(fetch).lookup("p", "1")
+        ghcr(fetch).lookup("p", "1")
     assert "Authorization" not in fetch.requests[-1][1]
+
+
+@pytest.mark.parametrize(
+    "realm",
+    [
+        "https://evil.example/token",
+        "https://ghcr.io.evil.example/token",
+        "http://ghcr.io/token",
+        "https://ghcr.io:8443/token",
+        "https://ghcr.io:bad/token",
+        "https://user@evil.example/token",
+        "",
+    ],
+)
+def test_a_token_realm_off_the_registry_host_gets_no_credentials(realm: str) -> None:
+    fetch = Registry()
+    fetch.on("/manifests/", challenge(realm))
+    client = ghcr(fetch, REGISTRY_USER="u", REGISTRY_PASSWORD="secret")
+    with pytest.raises(lcp.PublishError, match="outside the registry host ghcr.io"):
+        client.lookup("p", "1")
+    assert [url for url, _ in fetch.requests] == ["https://ghcr.io/v2/p/manifests/1"]
+
+
+def test_the_local_registry_may_use_its_own_http_realm_only() -> None:
+    fetch = Registry()
+    fetch.on("/manifests/", challenge("http://localhost:5000/token"), present())
+    fetch.on("/token", reply(200, {"token": "T"}))
+    assert registry(fetch).lookup("p", "1") == DIGEST
+    other = Registry()
+    other.on("/manifests/", challenge("http://localhost:6000/token"))
+    with pytest.raises(lcp.PublishError, match="outside the registry host"):
+        registry(other).lookup("p", "1")
+    secure = Registry()
+    secure.on("/manifests/", challenge("https://localhost:5000/token"))
+    with pytest.raises(lcp.PublishError, match="outside the registry host"):
+        registry(secure).lookup("p", "1")
 
 
 # --- deterministic archive -----------------------------------------------------
@@ -552,16 +595,64 @@ def test_the_keyless_signature_is_skipped_when_disabled(tmp_path: Path) -> None:
     assert "--key" in signed
 
 
-def test_the_key_signature_gets_the_key_and_the_keyless_one_does_not(
-    tmp_path: Path,
-) -> None:
-    runner = cosign(set())
-    signer(tmp_path, runner).sign_missing(
-        SimpleNamespace(name="vilna-service"), DIGEST, DIGEST
+SECRETS = {
+    "COSIGN_PRIVATE_KEY",
+    "COSIGN_PASSWORD",
+    "REGISTRY_USER",
+    "REGISTRY_PASSWORD",
+}
+
+
+def secret_env(tmp: Path, runner: FakeRunner) -> Any:
+    return lcp.Publisher(
+        config(tmp),
+        runner=runner,
+        fetch=Registry(),
+        env={
+            "PATH": "/bin",
+            "HOME": "/h",
+            "ACTIONS_ID_TOKEN_REQUEST_URL": "u",
+            "COSIGN_PRIVATE_KEY": "k",
+            "COSIGN_PASSWORD": "p",
+            "REGISTRY_USER": "me",
+            "REGISTRY_PASSWORD": "tok",
+        },
     )
-    envs = [e for c, e in zip(runner.calls, runner.envs, strict=True) if c[1] == "sign"]
-    assert "COSIGN_PRIVATE_KEY" in envs[0] and "COSIGN_PRIVATE_KEY" not in envs[1]
-    assert "COSIGN_PASSWORD" not in envs[1]
+
+
+def test_each_command_gets_only_the_secrets_it_needs(tmp_path: Path) -> None:
+    runner = cosign(set())
+    runner.handlers["helm"] = packager().handlers["helm"]
+    pub = secret_env(tmp_path, runner)
+    pkg = pub.package()
+    pub.expected_digest(pkg)
+    pub._push(pkg, "ghcr.io/vilnacrm-org", False)
+    pub.sign_missing(pkg, DIGEST, DIGEST)
+    seen: dict[str, set[str]] = {}
+    for argv, env in zip(runner.calls, runner.envs, strict=True):
+        keyed = argv[0] == "cosign" and argv[1] == "sign" and "--key" in argv
+        seen[" ".join(argv[:2]) + (" key" if keyed else "")] = SECRETS & set(env)
+        assert {"PATH", "HOME", "ACTIONS_ID_TOKEN_REQUEST_URL"} <= set(env)
+    assert seen["helm package"] == seen["helm push"] == set()
+    assert seen["cosign verify"] == set()
+    assert seen["cosign sign key"] == {"COSIGN_PRIVATE_KEY", "COSIGN_PASSWORD"}
+    assert seen["cosign sign"] == set()  # the keyless signature gets no secret
+
+
+def test_the_registry_token_is_used_in_process_only(tmp_path: Path) -> None:
+    fetch = Registry()
+    fetch.on("/manifests/", reply(401))
+    fetch.on("api.github.com", reply(404))
+    runner = packager()
+    pub = lcp.Publisher(
+        config(tmp_path, packages_org="o"),
+        runner=runner,
+        fetch=fetch,
+        env={"REGISTRY_PASSWORD": "tok", "REGISTRY_USER": "me"},
+    )
+    pub.lookup(pub.package())
+    assert fetch.requests[-1][1]["Authorization"] == "Bearer tok"
+    assert all("REGISTRY_PASSWORD" not in env for env in runner.envs)
 
 
 @pytest.mark.parametrize(
@@ -622,8 +713,10 @@ def test_keyless_verification_pins_issuer_identity_and_repository(
     runner = cosign({"keyless"})
     signer(tmp_path, runner)._verify(REFERENCE, True)
     argv = runner.calls[0]
-    assert argv[argv.index("--certificate-oidc-issuer") + 1].endswith(
-        "githubusercontent.com"
+    issuer = urllib.parse.urlsplit(argv[argv.index("--certificate-oidc-issuer") + 1])
+    assert (issuer.scheme, issuer.hostname) == (
+        "https",
+        "token.actions.githubusercontent.com",
     )
     assert (
         argv[argv.index("--certificate-identity") + 1]
