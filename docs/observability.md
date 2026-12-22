@@ -1,0 +1,224 @@
+# Observability
+
+`platform/addons/observability` stores the metrics that canaries and alerts are
+judged by: VictoriaMetrics (one node), vmagent, vmalert and Alertmanager, all run by
+the VictoriaMetrics operator, and kube-state-metrics for container restarts.
+`platform/addons/monitoring-crds` installs the two CRDs that service
+charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
+in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
+
+Both add-ons are off in test and prod, and on in the local end-to-end run.
+
+| Setting | Test | Prod |
+| --- | --- | --- |
+| Retention | 3 days | 7 days |
+| Volume | 2 GB | 10 GB |
+
+## Where request metrics come from
+
+The website is served by static-web-server 2.44.4. Its `/metrics` endpoint counts
+requests, but it answers without authentication on the public port, so the website
+keeps it off. Request metrics therefore come from Traefik v3.8.3.
+
+- Traefik counts each request under a `service` label that it builds from the
+  route and from the Kubernetes Service named in the `backendRef`
+  (`loadService` in `pkg/provider/kubernetes/gateway/httproute.go`):
+  `<route part>-svc-<namespace>-<service name>-<index>@kubernetesgateway`.
+- Canary and stable are therefore told apart only when the HTTPRoute names two
+  Services. The chart `vilna-service` renders one Service and one `backendRef`
+  today, so Traefik would mix both versions. S7.4 adds the canary Service. The
+  Gateway API plugin of Argo Rollouts needs the same: it changes the weights only of
+  a rule that names both Services.
+- A request that finds no ready pod is answered by Traefik itself. It is counted
+  for the router and not for the service, so whole-site availability is measured on
+  `traefik_router_requests_total`.
+- The default buckets of Traefik (0.1, 0.3, 1.2 and 5 seconds) are too coarse for
+  the p95 of a static site. The edge sets finer ones.
+
+### What the edge add-on must set
+
+The ServiceMonitor for Traefik exists as soon as `targets` names `edge`. The edge
+add-on has to expose the metrics:
+
+```yaml
+traefik:
+  metrics:
+    prometheus:
+      entryPoint: metrics
+      addEntryPointsLabels: false
+      addRoutersLabels: true
+      addServicesLabels: true
+      buckets: "0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10"
+      service:
+        enabled: true
+  ports:
+    metrics:
+      port: 9100
+      expose:
+        default: false
+```
+
+Its NetworkPolicy for the Traefik pods needs this ingress rule:
+
+```yaml
+- from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: vmagent
+  ports:
+    - protocol: TCP
+      port: 9100
+```
+
+## Rules
+
+Each entry of `services` gets these series, with `service="<name>"`:
+
+| Series | Labels | Meaning |
+| --- | --- | --- |
+| `service:http_error_ratio:rate5m` | `revision`, `source` | Share of requests answered with 5xx |
+| `service:http_server_request_duration_seconds:p95_5m` | `revision`, `source` | 95th percentile of the latency |
+| `service:http_requests:rate5m` | `revision`, `source` | Requests per second; an analysis takes its minimum traffic from it |
+| `service:http_errors:increase15m` | `revision`, `source` | Number of 5xx answers in 15 minutes |
+| `service:container_restarts:increase15m` | `pod_template_hash` | Container restarts in 15 minutes |
+
+`revision` is `all`, `stable` or `canary`. `all` counts at the router, so it includes
+requests that found no ready pod. The other two count at the Kubernetes Service. A
+canary is judged by its own restarts through the hash of its ReplicaSet.
+
+`source` is `visitors` or `synthetic`. A load test sends its requests through its own
+HTTPRoute `<name>-synthetic`, which has the same two Services and weights. Traefik
+puts the name of the route into its labels, so the two are counted apart, and
+successes of the load test cannot hide errors of visitors. Only the entry point `load`
+counts as synthetic; the tunnel cannot reach it. The alerts look only at visitors.
+
+Without traffic the ratio and the latency have no value, and the number of requests and
+of errors is 0. That 0 exists only while every Traefik target is up. When one is down,
+or none is known, these series are absent, so an analysis can tell "no visitor saw an
+error" from "nobody measured".
+
+Two alerts per service watch the error budget of NFR-1 (99.5 percent):
+
+| Alert | Fires when the 5xx ratio is above | Severity |
+| --- | --- | --- |
+| `ErrorBudgetBurnFast` | 7.2 percent over 1 hour and over 5 minutes | critical |
+| `ErrorBudgetBurnSlow` | 3 percent over 6 hours and over 30 minutes | warning |
+
+Both need at least 50 requests in the long window. `MetricsSourceMissing` fires when
+Traefik or kube-state-metrics is not scraped for 10 minutes. Alerts are also stored
+as the series `ALERTS`, so an analysis can read them.
+
+vmalert sets the `namespace` label of every result to the namespace of its rule.
+Consumers must select `namespace="observability"`: a service may bring its own
+PrometheusRule, but it cannot produce that label.
+
+`make test-platform-tenancy` runs the rules with `vmalert-tool` on the fixtures in
+`tests/fixtures/platform/observability/`. The fixtures hold the label values as
+Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
+
+## Alerts reach nobody yet
+
+Alertmanager has the receiver `none`, which has no target. This does not affect the
+analysis of a canary, which reads the store. While it is so, the alert
+`AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
+to another name fails the render.
+
+Owner step, before prod is turned on: choose the Slack channel (ADR-30) and create an
+incoming webhook for it. The follow-up change then adds the receiver, the reference to
+a sealed Secret with the webhook address, and an egress rule for Alertmanager. The
+address must not be put in a values file.
+
+## No data is never success
+
+A query without traffic returns nothing, not 0, and an analysis must treat that as
+inconclusive. The fixtures prove it for counters that do not move, for missing series
+and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
+canary runs, so something has to send requests:
+
+- **Test:** the synthetic load of S9.9.
+- **Prod:** nothing yet. S9.9 covers test only, and the probe fallback of S36.6 is
+  not in M-WEB. Until that is decided, a canary in prod pauses.
+
+## Access
+
+- **Kubernetes API.** The upstream operator chart grants every verb on every Secret
+  and ClusterRoleBinding of the cluster, so its RBAC is off. The operator and
+  vmagent have Roles only in `observability` and in the namespaces of `watch`
+  (operator) and `targets` (vmagent), and
+  the operator reads Secrets only in `observability`. PT015 pins every rule in
+  `platform/rbac/observability.yaml`, so a new entry in either list changes that file too.
+- **ServiceMonitors.** vmagent sets the `namespace` label to the namespace of the
+  ServiceMonitor, not of the target, so a service cannot report under another name.
+  The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
+  in another namespace. A `namespace` label of the target becomes
+  `exported_namespace`.
+- **Network.** The store has no authentication; its NetworkPolicy is the only access
+  control. It admits vmagent, vmalert and the Argo Rollouts controller, on port 8428. The
+  controller's own NetworkPolicy needs the matching egress rule. Nothing is exposed
+  outside the cluster. To query by hand, run `wget` inside the pod
+  `vmsingle-metrics`.
+
+## Memory
+
+| Pod | Request, test | Limit, test | Request, prod | Limit, prod |
+| --- | --- | --- | --- | --- |
+| Operator | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
+| VictoriaMetrics | 192 MiB | 384 MiB | 256 MiB | 512 MiB |
+| vmagent and its sidecar | 80 MiB | 256 MiB | 80 MiB | 256 MiB |
+| vmalert and its sidecar | 64 MiB | 192 MiB | 64 MiB | 192 MiB |
+| Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
+| kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
+| Total | 480 MiB | 1344 MiB | 544 MiB | 1472 MiB |
+
+The architecture plans about 3.0 GB for all platform components of the main
+cluster. These numbers are estimates until the add-on has run.
+
+## Enable
+
+Do test first. In one pull request for the environment:
+
+1. Set `observability: {enabled: true}` in the add-on `namespaces`.
+2. Set `enabled: true` in `monitoring-crds` and in `observability`.
+3. Add `{namespace: edge, ports: [9100]}` to `targets` after the edge is on. When a
+   service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
+   exist before it is named. The project `addon-observability`
+   and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
+
+A new service needs an entry in `services` and, for its namespace, an entry in
+`ADDON_EXTRA_NAMESPACES`, in the project and in `platform/rbac/observability.yaml`.
+
+The sync of `observability` fails and is retried until the CRDs exist. That is
+intended: the operator looks for them only when it starts.
+
+Check that the pods run, and that the query `up` returns 1 for every target.
+
+Turning the add-on off leaves the volume and the CRDs in place.
+
+## Limits
+
+- One node and one local volume: when the node is down, metrics stop, and a canary
+  becomes inconclusive.
+- The image of the configuration sidecar is pinned by digest in `values.yaml` but
+  not in `platform/versions.yaml`: rule PV004 refuses its tag
+  (`config-reloader-v0.76.0`). A unit test ties it to the operator version, and
+  Renovate does not update it.
+- The CRDs of the operator chart accept any field under `spec`, so neither
+  kubeconform nor the API server finds a misspelled one. The operator does: it sets
+  `status.updateStatus: failed` and changes nothing. Before a change, validate
+  every `VM` object against `config/crd/overlay/crd.yaml` of the operator
+  release, which has the full schema.
+- Rule PV020 does not see the images of custom resources; a unit test compares them
+  with the pins.
+
+## Upgrade
+
+Replace the archive in `charts/` and compare its sha256 with the digest that GitHub
+shows for the release asset. Then set the version and the annotation in `Chart.yaml`,
+the images in `values.yaml` and the pins. Compare each image digest on Docker Hub
+with the one on quay.io. Read the operator changelog for new controllers: each one
+that is not used belongs in `controller.disableReconcileFor`, or the operator does
+not start without access to its kind.

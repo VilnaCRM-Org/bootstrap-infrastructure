@@ -84,7 +84,7 @@ dispatch never cancels running work.
 
 ## Allowlists
 
-All existing dispatchable workflows, `release-pr.yml` among them, use the maintainers `Kravalg,dmytrocraft`
+All existing dispatchable workflows, `release-pr.yml` and `promote.yml` among them, use the maintainers `Kravalg,dmytrocraft`
 (see `AGENTS.md`).
 
 The org currently uses the single existing App `vilnacrm-app` (bot login
@@ -95,7 +95,6 @@ the App must dispatch. Maintainers are always `Kravalg,dmytrocraft`.
 | Future workflow | Allowlist |
 | --- | --- |
 | `flag-kill.yml` | `vilna-dispatch[bot]`, `vilna-hook-relay[bot]` + maintainers |
-| `promote.yml` | maintainers |
 | `service-rollback.yml` | maintainers |
 
 Each of these three workflows must call the guard first, and every later job must

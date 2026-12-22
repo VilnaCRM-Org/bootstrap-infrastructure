@@ -1369,6 +1369,41 @@ def test_signal_group_reaches_forked_children(tmp_path: Path) -> None:
 # ----------------------------------------------------------------- signals
 
 
+def scrape(*values: str) -> str:
+    series = [{"metric": {}, "value": [1, value]} for value in values]
+    return json.dumps({"status": "success", "data": {"result": series}})
+
+
+@pytest.mark.parametrize("answer", [scrape(), scrape("1", "0"), "refused", "{}"])
+def test_scrape_check_never_accepts_a_missing_or_down_target(answer: str) -> None:
+    clock = Clock()
+    deps = pt.Deps(sleep=clock.sleep, monotonic=clock.monotonic)
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=answer, stderr="")
+
+    kube = pt.Kube("kubectl", None, runner, 5)
+    with pytest.raises(pt.E2EError, match="no scraped target or no evaluated rule"):
+        pt._wait_scrape(kube, deps, ["observability"], 12)
+    assert len(calls) > 1 and calls[0][1:3] == ["--namespace", "observability"]
+
+
+def test_scrape_check_retries_until_the_target_is_up(capsys: Any) -> None:
+    clock = Clock()
+    deps = pt.Deps(sleep=clock.sleep, monotonic=clock.monotonic)
+    answers = [(1, ""), (0, scrape("0")), (0, scrape("1"))]
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        code, text = answers.pop(0)
+        return subprocess.CompletedProcess(argv, code, stdout=text, stderr="down")
+
+    kube = pt.Kube("kubectl", None, runner, 5)
+    pt._wait_scrape(kube, deps, ["observability"], 60)
+    assert answers == [] and "vmalert evaluates" in capsys.readouterr().out
+
+
 def test_signal_handler_raises_system_exit() -> None:
     with pytest.raises(SystemExit) as raised:
         pt._on_signal(signal.SIGTERM, None)
@@ -1425,9 +1460,10 @@ def fixture_cases() -> list[str]:
 def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
     assert k3d.run() == 0
     cases = fixture_cases()
+    apps = (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+    # "services" is the input of the discovery case, which builds its own objects.
     assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
-        path.stem
-        for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+        ["services", *(path.stem for path in apps)]
     )
     assert k3d.fake.events == [
         f"stage rewritten=False cases={cases}",
@@ -1589,6 +1625,26 @@ def test_admission_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_admission.py e2e"] = done("", 1, "policy boom")
     assert k3d.run() == 1
     assert "admission e2e exited 1: policy boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
+def test_digest_e2e_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    tenancy = next(i for i, c in enumerate(joined) if "platform_tenancy.py e2e" in c)
+    digest = next(i for i, c in enumerate(joined) if "platform_digest_e2e.py" in c)
+    assert tenancy < digest
+    argv = k3d.fake.calls[digest]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d" and flags["--repo"] == str(k3d.repo)
+    assert flags["--helm"].endswith("/tools/bin/helm")
+    assert flags["--run-name"].startswith("ptree-")
+
+
+def test_digest_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_digest_e2e.py e2e"] = done("", 1, "digest boom")
+    assert k3d.run() == 1
+    assert "digest e2e exited 1: digest boom" in capsys.readouterr().err
     assert_cleaned(k3d)
 
 

@@ -14,7 +14,7 @@ spec:
   generators:
     - git:
         repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-        revision: main
+        revision: refs/heads/main
         files:
           - path: platform/tenancy/tenants/*.yaml
   syncPolicy:
@@ -27,7 +27,7 @@ spec:
       project: platform-tenancy
       source:
         repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-        targetRevision: main
+        targetRevision: refs/heads/main
         path: platform/tenancy
         helm:
           releaseName: 'tenancy-{{ .tenant.name }}'

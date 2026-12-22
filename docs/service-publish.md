@@ -48,8 +48,10 @@ Pin the workflow by the full 40-character commit SHA of this repository, never b
 branch or tag. Give the calling job `contents: read`, `packages: write` and
 `id-token: write` (keyless signing), because a called workflow cannot exceed the
 permissions of its caller. The publish job enters the environment `publish` of the
-calling repository on a real publish and reads the two signing secrets from there, so
-the caller passes no secrets. Pull requests, manual runs, other branches and the local
+calling repository on a real publish and reads the two signing secrets from there. The
+caller must still pass both secrets by name, as in the example: without the `secrets:`
+block they arrive empty, and the step "Require the signing key" stops the publish.
+Never use `secrets: inherit`. Pull requests, manual runs, other branches and the local
 target enter no environment. Use a workflow-level
 concurrency group that never cancels a publish on `main`.
 
@@ -59,6 +61,8 @@ name: Publish image
 on:
   push:
     branches: [main]
+    # A release merge changes only this file and needs no new build.
+    paths-ignore: [deploy/chart/release.yaml]
   pull_request:
 
 concurrency:
@@ -79,6 +83,9 @@ jobs:
       context: .
       dockerfile: Dockerfile
       # chart: charts/<service>   # optional, only for callers that publish a chart; the chart name must equal the repository name
+    secrets: # the values come from the environment `publish`
+      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
+      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
 ```
 
 Replace `<40-hex commit SHA>` with a reviewed commit of this repository. Do not copy
@@ -329,16 +336,22 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 
 ### Owner key set-up (human only)
 
-The key does not exist yet. Until the owner completes these steps nothing is
-published with it (every path fails closed) and the public key pin stays empty.
+The key exists since 2026-12-22: its public half is `platform/signing/cosign.pub`, and
+the private half is stored in the two environments of step 4 and in the owner's
+backup (step 5). The steps below stay as the procedure for a new key. Without the
+secrets or the public key every path fails closed.
 
 Store the key only as environment secrets of a protected environment limited to
 `main`, never as organisation secrets: an organisation secret that is visible to a
 selected repository can be read by any workflow with write access in that
 repository, including pull request workflows, which bypasses the protected job.
 The job of this reusable workflow declares the environment `publish`; GitHub then
-uses the secrets of that environment in the caller repository, and
-`on.workflow_call` cannot pass environment secrets. Create `publish` in each
+uses the secrets of that environment in the caller repository. The caller names both
+secrets in its `secrets:` block, also when they exist only in the environment; the
+value of the environment wins over a repository or organisation secret with the same
+name ([GitHub
+documentation](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows)).
+Create `publish` in each
 publishing repository first, limited to `main` ([owner
 steps](service-release.md#owner-steps)). The library chart workflow
 (`library-chart-publish.yml`, S7.11) uses its own environment
@@ -477,13 +490,15 @@ git switch -c chore/cosign-public-key origin/main
 cp "$KEYDIR/vilnacrm-publish.pub" platform/signing/cosign.pub
 python3 - <<'PY'
 import pathlib
+import re
 
 pub = pathlib.Path("platform/signing/cosign.pub").read_text(encoding="utf-8")
 workflow = pathlib.Path(".github/workflows/service-publish.yml")
 text = workflow.read_text(encoding="utf-8")
 block = "  COSIGN_PUBLIC_KEY: |\n" + "".join(f"    {line}\n" for line in pub.splitlines())
-assert '  COSIGN_PUBLIC_KEY: ""\n' in text, "COSIGN_PUBLIC_KEY is already set"
-workflow.write_text(text.replace('  COSIGN_PUBLIC_KEY: ""\n', block, 1), encoding="utf-8")
+text, count = re.subn(r"  COSIGN_PUBLIC_KEY: \|\n(?:    .*\n)+", lambda _: block, text)
+assert count == 1, "COSIGN_PUBLIC_KEY was not found exactly once"
+workflow.write_text(text, encoding="utf-8")
 PY
 uv run python scripts/platform_versions.py check --repo-root .
 git add platform/signing/cosign.pub .github/workflows/service-publish.yml
@@ -548,7 +563,7 @@ Check without logging in:
 
 ```bash
 helm registry logout ghcr.io
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.5.0 --destination "$(mktemp -d)"
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.7.0 --destination "$(mktemp -d)"
 ```
 
 It must print `Pulled:` and `Digest:`. After the first service main push (S6.3)

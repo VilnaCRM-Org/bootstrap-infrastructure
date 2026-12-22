@@ -31,8 +31,16 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
         "vars.RELEASE_AUTOMATION_ENABLED == 'true' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
+    assert JOBS["refused"]["if"] == (
+        f"needs.plan.outputs.refused != '[]' && {SAME_ACTOR}"
+    )
+    # The switch is read again when the job with the key starts.
+    assert JOBS["open"]["if"] == (
+        "vars.RELEASE_AUTOMATION_ENABLED == 'true' "
+        "&& needs.plan.outputs.open != '[]' "
+        f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    )
     for name in ("open", "refused"):
-        assert JOBS[name]["if"] == f"needs.plan.outputs.{name} != '[]' && {SAME_ACTOR}"
         assert JOBS[name]["needs"] == ["dispatch-guard", "plan"]
 
 
@@ -62,6 +70,12 @@ def test_the_app_key_is_only_in_the_job_that_opens_the_pull_request() -> None:
         "Open the release PR and close older ones"
     ]
     assert "VILNACRM_APP" not in TEXT
+
+
+def test_a_person_merges_until_the_owner_switches_it_on() -> None:
+    last = steps("open")[-1]
+    assert last["env"]["AUTO_MERGE"] == "${{ vars.RELEASE_AUTO_MERGE }}"
+    assert '--auto-merge "$AUTO_MERGE"' in last["run"]
 
 
 def test_the_job_with_the_key_builds_and_installs_nothing() -> None:

@@ -30,6 +30,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 pv = importlib.import_module("platform_versions")
 
 PUBLISH_WORKFLOW = ROOT / ".github/workflows/service-publish.yml"
+PUBLIC_KEY = ROOT / "platform/signing/cosign.pub"
 
 
 def _latest_real_adoption() -> dt.date:
@@ -304,6 +305,8 @@ def make_repo(
     )
     (root / ".github/workflows").mkdir()
     shutil.copy(PUBLISH_WORKFLOW, root / ".github/workflows/service-publish.yml")
+    (root / "platform/signing").mkdir(parents=True)
+    shutil.copy(PUBLIC_KEY, root / "platform/signing/cosign.pub")
     _align_helm_pin(root / ".github/workflows/service-publish.yml")
     published = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
     publish_tools = ("syft", "buildx", "cosign")
@@ -1946,7 +1949,8 @@ def test_ci_accepts_a_real_pin_adopted_after_the_old_frozen_date(
 def _declare_public_key(root: Path) -> None:
     target = root / ".github/workflows/service-publish.yml"
     before = target.read_text(encoding="utf-8")
-    after = before.replace('COSIGN_PUBLIC_KEY: ""', "COSIGN_PUBLIC_KEY: unexpected")
+    # One changed character of the copy, so that it differs from the committed key.
+    after = before.replace("    MFkwEwYH", "    MFkwEwYX")
     assert after != before
     target.write_text(after, encoding="utf-8")
 

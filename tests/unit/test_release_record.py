@@ -74,6 +74,7 @@ def test_the_placeholder_holds_no_release() -> None:
         {"image_digest": "sha256:" + "b" * 63},
         {"chart_version": ""},
         {"chart_version": "1.2"},
+        {"chart_version": "1.2.\u0663"},
         {"chart_version": "1.2.3+build"},
         {"chart_version": '1.2.3"\nx: y'},
         {"chart_version": None},

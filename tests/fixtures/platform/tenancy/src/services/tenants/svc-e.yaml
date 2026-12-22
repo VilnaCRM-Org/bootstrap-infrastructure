@@ -1,0 +1,5 @@
+tenant:
+  name: svc-e
+  deploy:
+    test: true
+    prod: false

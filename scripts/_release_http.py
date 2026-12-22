@@ -17,6 +17,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from release_record import SHA_RE
+
 GITHUB_API = "https://api.github.com"
 REGISTRY = "https://ghcr.io"
 TIMEOUT = 30
@@ -102,9 +104,29 @@ class GitHub:
         data = request(self.opener, call)
         return json.loads(data) if data else None
 
-    def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
+    def branch(self, repo: str, name: str) -> str | None:
+        """Return the commit of a branch, or ``None`` when it is absent.
+
+        Every other call takes this commit and no name: GitHub also accepts a tag where
+        it accepts a branch, and a tag may be called ``main``.
+        """
+        full = f"refs/heads/{name}"
+        try:
+            found = self.call("GET", f"repos/{repo}/git/ref/heads/{name}")
+        except HttpError as error:
+            if error.status == 404:
+                return None
+            raise
+        kind, sha = found["object"]["type"], found["object"]["sha"]
+        if found["ref"] != full or kind != "commit" or not SHA_RE.fullmatch(sha):
+            raise HttpError(0, f"{full} names no commit")
+        return str(sha)
+
+    def file(self, repo: str, path: str, commit: str) -> tuple[str, str] | None:
         """Return ``(text, blob sha)`` of a file, or ``None`` when it is absent."""
-        query = urllib.parse.urlencode({"ref": ref})
+        if not SHA_RE.fullmatch(commit):
+            raise ValueError("a file is read at a commit, never at a branch or tag")
+        query = urllib.parse.urlencode({"ref": commit})
         try:
             document = self.call("GET", f"repos/{repo}/contents/{path}?{query}")
         except HttpError as error:

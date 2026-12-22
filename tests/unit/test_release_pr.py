@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -19,10 +20,13 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _release_http as web  # noqa: E402
+import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
 import release_pr as rp  # noqa: E402
 import release_record as rr  # noqa: E402
+from _run_plan import seal, unseal  # noqa: E402
 
+RUN = {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
 BOT = "release-app[bot]"
 REPO = "VilnaCRM-Org/website"
 # Commits of the service main, oldest first: C1 is released, C4 is the head.
@@ -53,25 +57,38 @@ class FakeGitHub:
         if release is not None:
             self.files["main"][rr.RELEASE_PATH] = release
         self.pulls: list[dict[str, Any]] = []
+        self.heads: dict[str, str] = {}
         self.writes: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.extra_file: str | None = None
+        self.mode = ""
+        self.commits = 1
+        self.reads = 0
+        self.push_after = 0
+        self.refusal = 0
+        self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO and path == rr.RELEASE_PATH
-        text = self.files.get(ref, {}).get(path)
-        return None if text is None else (text, f"blob-{ref}")
+        name = self.heads.get(ref, "main" if ref == self.history[-1] else "")
+        text = self.files.get(name, {}).get(path)
+        return None if text is None else (text, f"blob-{name}")
+
+    def branch(self, repo: str, name: str) -> str | None:
+        assert repo == REPO and name == "main"
+        return self.history[-1] if self.history else None
 
     def add_pull(self, sha: str, **overrides: Any) -> int:
         branch = overrides.pop("branch", f"release/{sha}")
         number = len(self.pulls) + 1
+        head = f"{number:040x}"
+        self.heads[head] = branch
         pull = {
             "number": number,
             "state": "open",
             "user": {"login": BOT},
-            "head": {"ref": branch, "repo": {"full_name": REPO}},
-            "commits": 1,
+            "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": head},
             **overrides,
         }
         self.pulls.append(pull)
@@ -87,14 +104,13 @@ class FakeGitHub:
         return getattr(self, f"_{method.lower()}")(tail, payload)
 
     def _get(self, path: str, _payload: Any) -> Any:
+        if path.startswith("git/trees/"):
+            return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
         if path.startswith("commits?"):
+            assert path.startswith(f"commits?sha={self.history[-1]}&per_page=")
             return [{"sha": item} for item in reversed(self.history)]
-        if path == "commits/main":
-            return {"sha": self.history[-1]}
-        if path == "git/ref/heads/main":
-            return {"object": {"sha": self.history[-1]}}
         if path.startswith("pulls?"):
             query = path.removeprefix("pulls?").split("&")
             assert "base=main" in query and "per_page=100" in query
@@ -107,17 +123,39 @@ class FakeGitHub:
                     pulls = [item for item in pulls if item["head"]["ref"] == branch]
             return pulls
         number = int(path.split("/")[1])
-        if path.endswith("/files"):
-            names = [rr.RELEASE_PATH, *([self.extra_file] if self.extra_file else [])]
-            return [{"filename": name} for name in names]
-        return self.pulls[number - 1]
+        pull = self.pulls[number - 1]
+        found = {**pull, "head": dict(pull["head"])}
+        self.reads += 1
+        if self.reads == self.push_after:
+            # Somebody pushes after this read.
+            pull["head"]["sha"] = "f" * 40
+            self.heads["f" * 40] = pull["head"]["ref"]
+        return found
 
-    def _compare(self, base: str, head: str) -> dict[str, str]:
+    def _tree(self, commit: str) -> dict[str, Any]:
+        branch = self.heads.get(commit, "main")
+        names = {"src/a.ts": "a", **self.files[branch]}
+        if branch != "main" and self.extra_file:
+            names[self.extra_file] = "x"
+        tree = [
+            {"path": name, "mode": "100644", "sha": text, "type": "blob"}
+            for name, text in names.items()
+        ]
+        if branch != "main" and self.mode:
+            tree = [{**item, "mode": self.mode} for item in tree]
+        return {"tree": tree, "truncated": False}
+
+    def _compare(self, base: str, head: str) -> dict[str, Any]:
+        if head in self.heads:
+            assert base == self.history[-1]
+            commits = [{"sha": head, "parents": [{"sha": base}]}] * self.commits
+            return {"merge_base_commit": {"sha": base}, "commits": commits}
         if base not in self.history or head not in self.history:
             raise web.HttpError(404, "compare")
         order = self.history.index(head) - self.history.index(base)
         names = {0: "identical", 1: "ahead", -1: "behind"}
-        return {"status": names[(order > 0) - (order < 0)]}
+        files = [{"filename": name} for name in self.changed]
+        return {"status": names[(order > 0) - (order < 0)], "files": files}
 
     def _post(self, path: str, payload: Any) -> Any:
         if path == "git/refs":
@@ -137,6 +175,13 @@ class FakeGitHub:
         return None
 
     def _put(self, path: str, payload: Any) -> None:
+        if path.endswith("/merge"):
+            pull = self.pulls[int(path.split("/")[1]) - 1]
+            assert payload == {"sha": pull["head"]["sha"], "merge_method": "squash"}
+            if self.refusal:
+                raise web.HttpError(self.refusal, path)
+            pull["state"] = "closed"
+            return
         assert path == f"contents/{rr.RELEASE_PATH}"
         assert payload["sha"] == "blob-main"
         text = base64.b64decode(payload["content"]).decode()
@@ -189,6 +234,20 @@ class FakeVerifier:
             raise sig.SignatureError(self.error)
 
 
+@pytest.fixture(autouse=True)
+def checked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The commits whose origin was checked; test_release_origin.py has the rules."""
+    seen: list[str] = []
+
+    def check(self: ro.Origin, head: str) -> int:
+        assert self.repo == REPO
+        seen.append(head)
+        return 1
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    return seen
+
+
 def planner(
     github: FakeGitHub, registry: FakeRegistry, verifier: FakeVerifier | None = None
 ) -> rp.Planner:
@@ -202,12 +261,15 @@ def released(sha: str = C1) -> FakeGitHub:
 # Plan
 
 
-def test_the_newest_finished_publish_is_verified_and_planned() -> None:
+def test_the_newest_finished_publish_is_verified_and_planned(
+    checked: list[str],
+) -> None:
     registry = FakeRegistry(C2, C3, C4)
     registry.chart.discard(f"source-{C4}")  # still publishing
     verifier = FakeVerifier()
     plan = planner(released(), registry, verifier).plan("website")
     assert plan == rp.Plan("website", "open", "verified", C1, asdict(record(C3)))
+    assert checked == [C3]
     assert verifier.calls == [
         (
             "website",
@@ -252,11 +314,32 @@ def test_an_unreadable_package_is_named_and_not_released(name: str) -> None:
     assert plan.action == "none" and "not public" in plan.reason
 
 
+def test_the_merge_of_a_release_does_not_cause_the_next_one() -> None:
+    github = released()
+    github.changed = [rr.RELEASE_PATH]
+    plan = planner(github, FakeRegistry(C2)).plan("website")
+    assert (plan.action, plan.reason) == ("none", "only the release file changed")
+    assert plan.current == C1
+
+
 def test_an_artifact_that_is_not_proven_is_refused() -> None:
     # Cross-service, wrong signer, missing attestation: all of them end here.
     with pytest.raises(sig.SignatureError, match="not proven"):
         verifier = FakeVerifier("not proven")
         planner(released(), FakeRegistry(C4), verifier).plan("website")
+
+
+def test_a_commit_of_an_untrusted_origin_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def check(_self: ro.Origin, head: str) -> int:
+        raise ro.OriginError(f"commit {head} has no merged pull request")
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    verifier = FakeVerifier()
+    with pytest.raises(ro.OriginError, match="has no merged pull request"):
+        planner(released(), FakeRegistry(C4), verifier).plan("website")
+    assert verifier.calls == []
 
 
 def test_a_release_that_does_not_descend_from_the_current_one_is_refused() -> None:
@@ -324,6 +407,13 @@ def test_the_chart_must_name_the_service_and_a_version(
     registry.notes = notes
     with pytest.raises((rp.RefusedError, rr.RecordError), match=reason):
         planner(released(), registry).plan("website")
+
+
+def test_a_repository_without_main_is_refused() -> None:
+    github = released()
+    github.history = []
+    with pytest.raises(rp.RefusedError, match="has no branch main"):
+        planner(github, FakeRegistry(C4)).plan("website")
 
 
 def test_an_edited_release_file_stops_the_service() -> None:
@@ -395,7 +485,10 @@ def test_a_pull_request_with_anything_else_is_closed() -> None:
         github.extra_file = "src/index.ts"
 
     def more_commits(github: FakeGitHub) -> None:
-        github.pulls[0]["commits"] = 2
+        github.commits = 2
+
+    def a_link(github: FakeGitHub) -> None:
+        github.mode = "120000"
 
     def other_content(github: FakeGitHub) -> None:
         github.files[f"release/{C3}"] = {rr.RELEASE_PATH: record(C4).render()}
@@ -403,7 +496,7 @@ def test_a_pull_request_with_anything_else_is_closed() -> None:
     def no_file(github: FakeGitHub) -> None:
         github.files[f"release/{C3}"] = {}
 
-    for change in (more_files, more_commits, other_content, no_file):
+    for change in (more_files, more_commits, a_link, other_content, no_file):
         github = released()
         github.add_pull(C3)
         change(github)
@@ -419,6 +512,57 @@ def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) ->
     with pytest.raises(rp.RefusedError, match="changed after the plan"):
         publish(github, open_plan())
     assert github.writes == []
+
+
+def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
+    def merge(github: FakeGitHub) -> str:
+        publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+        return publisher.open(open_plan())
+
+    github = released()
+    for status in (405, 409):
+        github.refusal = status
+        assert merge(github) == "release pull request #1 is open"
+    github.refusal = 500
+    with pytest.raises(web.HttpError):
+        merge(github)
+    github.refusal = 0
+    github.writes.clear()
+    assert merge(github) == "release pull request #1 is merged"
+    assert github.writes == [f"PUT repos/{REPO}/pulls/1/merge"]
+    github = released()
+    github.add_pull(C3)
+    github.extra_file = "src/index.ts"
+    with pytest.raises(rp.RefusedError, match="not exactly the release"):
+        merge(github)
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_a_push_during_the_check_stops_the_merge() -> None:
+    github = released()
+    github.add_pull(C3)
+    github.push_after = 1
+    publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+    with pytest.raises(rp.RefusedError, match="changed while it was checked"):
+        publisher.open(open_plan())
+    assert github.writes == []
+    # After the last read, GitHub compares the commit of the merge call itself.
+    github = released()
+    github.add_pull(C3)
+    seen: list[Any] = []
+    real = github.call
+
+    def call(method: str, path: str, payload: Any = None) -> Any:
+        if path.endswith("/merge"):
+            seen.append(payload["sha"])
+            raise web.HttpError(409, path)
+        return real(method, path, payload)
+
+    github.push_after = 2
+    github.call = call  # type: ignore[method-assign]
+    publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+    assert publisher.open(open_plan()) == "release pull request #1 is open"
+    assert seen == [f"{1:040x}"]
 
 
 def test_a_plan_without_a_release_opens_nothing() -> None:
@@ -483,7 +627,7 @@ def run_plan(
             str(output),
             *argv,
         ],
-        env={"GH_TOKEN": "read-token"},
+        env={"GH_TOKEN": "read-token", **RUN},
     )
     lines = output.read_text().splitlines() if output.exists() else []
     return code, {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
@@ -496,8 +640,8 @@ def test_plan_reports_open_and_refused_services(
     assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
     assert "::error::crm: no" in capsys.readouterr().out
     assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
-    plan = rp.load_plan(tmp_path / "plans/website.json")
-    assert plan == open_plan()
+    text = (tmp_path / "plans/website.json").read_text(encoding="utf-8")
+    assert rp.Plan(**unseal(text, RUN, time.time())) == open_plan()
 
 
 def test_plan_can_be_limited_to_one_service_and_commit(
@@ -532,17 +676,31 @@ def test_open_reads_the_plan_and_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "plan.json"
-    path.write_text(json.dumps(asdict(open_plan())), encoding="utf-8")
+    path.write_text(seal(asdict(open_plan()), RUN, time.time()), encoding="utf-8")
     seen: list[Any] = []
 
     def fake_open(self: rp.Publisher, plan: rp.Plan) -> str:
-        seen.append((self.bot, self.github.token, plan))
+        seen.append((self.bot, self.github.token, self.auto_merge, plan))
         return "done"
 
     monkeypatch.setattr(rp.Publisher, "open", fake_open)
     argv: Sequence[str] = ["open", "--plan", str(path), "--bot", BOT]
-    assert rp.main(argv, env={"GH_TOKEN": "app-token"}) == 0
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 0
     assert capsys.readouterr().out == "done\n"
-    assert seen == [(BOT, "app-token", open_plan())]
+    for value in ("", "false", "True", "true"):
+        call = [*argv, "--auto-merge", value]
+        assert rp.main(call, env={"GH_TOKEN": "app-token", **RUN}) == 0
+    assert seen == [
+        (BOT, "app-token", merge, open_plan())
+        for merge in (False, False, False, False, True)
+    ]
+    capsys.readouterr()
     assert rp.main(argv, env={}) == 1
     assert "GH_TOKEN is not set" in capsys.readouterr().err
+    seen.clear()
+    again = {"GH_TOKEN": "app-token", **RUN, "GITHUB_RUN_ATTEMPT": "2"}
+    assert rp.main(argv, env=again) == 1
+    assert "this is run 77.2" in capsys.readouterr().err
+    path.write_text(seal(asdict(open_plan()), RUN, time.time() - 3600))
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 1
+    assert "too old" in capsys.readouterr().err and seen == []
