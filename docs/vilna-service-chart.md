@@ -567,7 +567,9 @@ vilna-service:
               value: noindex, nofollow
 ```
 
-The route attaches to the plain-HTTP `http` listener of the `edge` Gateway.
+The example names a listener `http`. The Gateway of the
+[edge add-on](edge.md) has one listener per host instead, so leave
+`sectionName` out there.
 The Cloudflare tunnel ends TLS at Cloudflare and sends plain HTTP to the edge
 Service `traefik.edge.svc.cluster.local:80`. The tunnel passes the original
 `Host` header, so the `hostnames` above still match.
@@ -713,6 +715,12 @@ What the helper does, in order:
    found`, `no matching signatures` or `no matching attestations`), and verifies
    again. Any other cosign error stops the run. A run that failed between push
    and signing therefore finishes on re-run.
+
+A Sigstore outage while signing or verifying needs no retry loop here: the run is
+resumable, so a re-run on the same commit signs only what is missing, costs seconds
+and changes nothing else (the local-registry test covers it). The retries of
+`service-publish.yml` exist because a failure after an image build would repeat the
+whole build; a shared retry helper is not needed until a third caller wants one.
 
 Change `charts/vilna-service/Chart.yaml` `version` with every library change.
 GHCR has no tag immutability setting, so these checks and the digest are the

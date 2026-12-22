@@ -1,0 +1,161 @@
+name: Release PR
+
+# S6.3 (issue 438). Looks for newly published commits of the services in the
+# tenant catalog, verifies their signatures and attestations and opens a pull
+# request in the service repository that changes only deploy/chart/release.yaml.
+# Pull based: a service repository holds no key that can start this workflow.
+# See docs/service-release.md. Off until RELEASE_AUTOMATION_ENABLED is `true`.
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      service:
+        description: One service of the tenant catalog; empty checks all of them.
+        type: string
+        required: false
+        default: ''
+      source-sha:
+        description: A published commit of main to release instead of the newest one; needs a service.
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  plan:
+    name: Verify the newest builds
+    needs: dispatch-guard
+    if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      open: ${{ steps.plan.outputs.open }}
+      refused: ${{ steps.plan.outputs.refused }}
+    env:
+      # Copy of tools.cosign in platform/versions.yaml.
+      COSIGN_VERSION: 3.1.6
+      COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+    steps:
+      - name: Check out main with its history
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install the pinned cosign
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            --output "$RUNNER_TEMP/bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  $RUNNER_TEMP/bin/cosign" | sha256sum --check --strict -
+          chmod 0755 "$RUNNER_TEMP/bin/cosign"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Find and verify the releases
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVICE: ${{ inputs.service }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_pr.py plan --service "$SERVICE" \
+            --source-sha "$SOURCE_SHA" --output-dir "$RUNNER_TEMP/plans" \
+            --github-output "$GITHUB_OUTPUT" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Hand the plans to the job with the App token
+        if: steps.plan.outputs.open != '[]'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-plans
+          path: ${{ runner.temp }}/plans/
+          if-no-files-found: error
+          retention-days: 7
+
+  refused:
+    name: Report refused builds
+    needs:
+      - dispatch-guard
+      - plan
+    if: needs.plan.outputs.refused != '[]' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail the run
+        env:
+          REFUSED: ${{ needs.plan.outputs.refused }}
+        run: |
+          echo "::error::no release PR for $REFUSED; the plan job says why"
+          exit 1
+
+  open:
+    name: Open the release PR of ${{ matrix.service }}
+    needs:
+      - dispatch-guard
+      - plan
+    if: needs.plan.outputs.open != '[]' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Admits only main; holds the key of the release App.
+    environment: release
+    permissions:
+      contents: read
+    concurrency:
+      group: release-pr-${{ matrix.service }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJSON(needs.plan.outputs.open) }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Take the verified plans
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: release-plans
+          path: ${{ runner.temp }}/plans
+      - name: Mint a token for this one repository
+        id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: ${{ matrix.service }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the release PR and close older ones
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_pr.py open \
+            --plan "$RUNNER_TEMP/plans/$SERVICE.json" --bot "$BOT" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -109,6 +109,12 @@ one consumer is the edge pass of the nightly `drift` job of
 `contabo-drift.yml`, which checks that branch policy before reading it. See
 `docs/cloudflare-access.md`, "Tokens".
 
+Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
+`RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its one consumer is the
+job `open` of `release-pr.yml`. The repository variables `RELEASE_APP_CLIENT_ID` and
+`RELEASE_AUTOMATION_ENABLED` are not secret. See
+[service-release.md](service-release.md).
+
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and
 risk acceptance) and the organization variable `R2_ACCOUNT_ID` (not secret).

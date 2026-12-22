@@ -1,0 +1,74 @@
+{{- if and .Values.enabled .Values.hostPortPolicy.enabled }}
+# hostPort only for TCP 80 and 443, only in the edge namespace (S4.10). The API
+# server copies containerPort to hostPort for hostNetwork pods before this check,
+# so a hostNetwork pod that declares another port is refused as well.
+#
+# Two kinds of pods are exempt: ServiceLB pods of the edge Service, which k3s runs
+# in kube-system with hostPort 80 and 443, and the DaemonSets listed in
+# hostPortPolicy.exemptions. Labels are not enough: the DaemonSet controller must
+# create the pod for that DaemonSet, which needs write access to its namespace.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: edge-host-ports.vilnacrm.io
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Equivalent
+    namespaceSelector: {}
+    objectSelector: {}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+        scope: "*"
+  variables:
+    - name: hostPorts
+      expression: >-
+        (object.spec.containers +
+        (has(object.spec.initContainers) ? object.spec.initContainers : []))
+        .filter(c, has(c.ports)).map(c, c.ports.filter(p,
+        has(p.hostPort) && p.hostPort != 0))
+    - name: onlyWebPorts
+      expression: >-
+        variables.hostPorts.all(ports, ports.all(p, p.hostPort in [80, 443] &&
+        (!has(p.protocol) || p.protocol == 'TCP')))
+    - name: daemonSets
+      expression: >-
+        (request.userInfo.username == 'system:serviceaccount:kube-system:daemon-set-controller' &&
+        has(object.metadata.ownerReferences)) ?
+        object.metadata.ownerReferences.filter(o, o.apiVersion == 'apps/v1' &&
+        o.kind == 'DaemonSet' && has(o.controller) && o.controller).map(o, o.name) : []
+    - name: exempt
+      expression: >-
+        {{- include "edge.hostPortExemptions" . | nindent 8 }}
+    - name: edgeServiceLB
+      expression: >-
+        request.namespace == 'kube-system' &&
+        variables.daemonSets.exists(name, name.startsWith('svclb-traefik-')) &&
+        has(object.metadata.labels) &&
+        'svccontroller.k3s.cattle.io/svcname' in object.metadata.labels &&
+        object.metadata.labels['svccontroller.k3s.cattle.io/svcname'] == 'traefik' &&
+        'svccontroller.k3s.cattle.io/svcnamespace' in object.metadata.labels &&
+        object.metadata.labels['svccontroller.k3s.cattle.io/svcnamespace'] == '{{ .Release.Namespace }}'
+  validations:
+    - expression: >-
+        variables.hostPorts.all(ports, size(ports) == 0) || variables.exempt ||
+        (variables.onlyWebPorts &&
+        (request.namespace == '{{ .Release.Namespace }}' || variables.edgeServiceLB))
+      message: hostPort is allowed only for TCP 80 and 443 in namespace {{ .Release.Namespace }}
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: edge-host-ports.vilnacrm.io
+  labels:
+    {{- include "edge.labels" . | nindent 4 }}
+spec:
+  policyName: edge-host-ports.vilnacrm.io
+  validationActions: [Deny]
+{{- end }}
