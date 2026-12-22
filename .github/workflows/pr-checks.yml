@@ -505,6 +505,19 @@ jobs:
     env:
       PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
     steps:
+      # A failed or skipped suite must fail Coverage, whatever data exists.
+      - name: Require the measured suites to have passed
+        env:
+          UNIT_RESULT: ${{ needs.unit.result }}
+          POLICY_RESULT: ${{ needs.policy.result }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
+        run: |
+          set -euo pipefail
+          echo "unit=${UNIT_RESULT} policy=${POLICY_RESULT} integration=${INTEGRATION_RESULT}"
+          [ "${UNIT_RESULT}" = success ]
+          [ "${POLICY_RESULT}" = success ]
+          [ "${INTEGRATION_RESULT}" = success ]
+
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           persist-credentials: false
@@ -516,6 +529,10 @@ jobs:
 
       - name: Start development environment
         run: make start
+
+      # Only the data uploaded by this run may count, never a committed file.
+      - name: Remove coverage data from the checkout
+        run: rm -f .coverage .coverage.*
 
       - name: Download coverage data
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e

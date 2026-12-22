@@ -66,11 +66,14 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
     assert triggers["workflow_run"]["workflows"] == ["Edge Spike (k3d)"]
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}
-    assert "conclusion == 'failure'" in job["if"]
+    for conclusion in ("failure", "timed_out", "cancelled"):
+        assert f'"{conclusion}"' in job["if"]
     assert "event == 'schedule'" in job["if"]
     text = ALERT_PATH.read_text(encoding="utf-8")
     assert "actions/checkout" not in text
     assert "gh issue create" in text and "gh issue comment" in text
+    # An issue that somebody else opened with the same title is never reused.
+    assert '--author "app/github-actions"' in text
     assert _workflow()["name"] == "Edge Spike (k3d)"
 
 

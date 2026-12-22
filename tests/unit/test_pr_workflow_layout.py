@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -220,6 +222,39 @@ def test_mutation_is_not_a_github_job() -> None:
     assert _job_names()["Mutation"] == 0
     for path in WORKFLOWS.glob("*.yml"):
         assert "test-mutation" not in path.read_text(encoding="utf-8"), path.name
+
+
+def _run_coverage_gate(script: str, **results: str) -> int:
+    return subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": os.environ["PATH"], **results},
+        capture_output=True,
+        check=False,
+    ).returncode
+
+
+def test_coverage_fails_unless_every_measured_suite_passed() -> None:
+    job = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]
+    gate = job["steps"][0]
+    assert gate["env"] == {
+        "UNIT_RESULT": "${{ needs.unit.result }}",
+        "POLICY_RESULT": "${{ needs.policy.result }}",
+        "INTEGRATION_RESULT": "${{ needs.integration.result }}",
+    }
+    assert "if" not in gate and "continue-on-error" not in gate
+    passed = dict.fromkeys(gate["env"], "success")
+    assert _run_coverage_gate(gate["run"], **passed) == 0
+    for name in passed:
+        for result in ("failure", "cancelled", "skipped", ""):
+            assert _run_coverage_gate(gate["run"], **{**passed, name: result}) != 0
+
+
+def test_coverage_uses_only_data_uploaded_by_the_run() -> None:
+    steps = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]["steps"]
+    names = [step.get("name") for step in steps]
+    clean = names.index("Remove coverage data from the checkout")
+    assert steps[clean]["run"] == "rm -f .coverage .coverage.*"
+    assert names[clean + 1 :] == ["Download coverage data", "Enforce combined coverage"]
 
 
 def test_dev_image_restore_failure_is_soft() -> None:
