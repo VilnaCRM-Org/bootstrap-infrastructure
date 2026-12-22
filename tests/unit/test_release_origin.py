@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -22,12 +21,26 @@ OWNER = {"login": "Kravalg", "id": 9444106, "type": "User"}
 APP = {"login": "vilnacrm-app[bot]", "id": 2, "type": "Bot"}
 RELEASER = {"login": "vilna-release[bot]", "id": 3, "type": "Bot"}
 BASE = ro.BASELINES["website"]
+PACKAGE = """{
+  "name": "website",
+  "scripts": {
+    "build": "next build"
+  },
+  "nested": {
+    "version": "9.9.9"
+  },
+  "version": "1.0.0"
+}
+"""
 FILES = {
     "src/index.ts": ("100644", "code"),
     "CHANGELOG.md": ("100644", "changes"),
-    "package.json": ("100644", json.dumps({"version": "1.0.0", "private": True})),
-    rr.RELEASE_PATH: ("100644", "placeholder"),
+    "package.json": ("100644", PACKAGE),
+    rr.RELEASE_PATH: ("100644", rr.placeholder("website")),
 }
+RECORD = rr.ReleaseRecord(
+    "website", "a" * 40, "sha256:" + "b" * 64, "1.2.3", "sha256:" + "c" * 64
+).render()
 
 
 class History:
@@ -88,8 +101,10 @@ class History:
         return sha
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
-        assert (repo, path) == (REPO, "package.json")
+        assert repo == REPO
         found = self.trees[ref].get(path)
+        if found and found[1] == "binary":
+            b"\xff".decode()
         return (found[1], "blob") if found else None
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:
@@ -129,11 +144,13 @@ class History:
         return ro.Origin(self, REPO).check(self.head)  # type: ignore[arg-type]
 
 
-def package(**changes: Any) -> tuple[str, str]:
-    return ("100644", json.dumps({"version": "1.0.0", "private": True, **changes}))
+def package(old: str = '"1.0.0"', new: str = '"1.1.0"') -> tuple[str, str]:
+    assert PACKAGE.count(old) == 1
+    return ("100644", PACKAGE.replace(old, new))
 
 
-BUMP = {"CHANGELOG.md": ("100644", "more"), "package.json": package(version="1.1.0")}
+BUMP = {"CHANGELOG.md": ("100644", "more\n"), "package.json": package()}
+BUMPED = BUMP["package.json"][1]
 
 
 def test_merges_of_the_owner_and_the_two_apps_without_code_pass() -> None:
@@ -141,7 +158,7 @@ def test_merges_of_the_owner_and_the_two_apps_without_code_pass() -> None:
     assert history.check() == 0
     history.merge()
     history.push(BUMP)
-    history.merge(RELEASER, {rr.RELEASE_PATH: ("100644", "record")})
+    history.merge(RELEASER, {rr.RELEASE_PATH: ("100644", RECORD)})
     history.push({"CHANGELOG.md": ("100644", "only the changelog")})
     history.merge()
     assert history.check() == 5
@@ -245,15 +262,18 @@ def test_a_push_counts_only_as_one_commit_of_the_app(overrides: dict[str, Any]) 
     [
         ({**BUMP, "src/a.ts": ("100644", "x")}, r"changes \['src/a.ts'\]"),
         ({**BUMP, "src/index.ts": None}, r"changes \['src/index.ts'\]"),
+        ({**BUMP, "bun.lock": ("100644", "x")}, r"changes \['bun.lock'\]"),
+        # A rename, away from and to an allowed name.
+        ({"CHANGELOG.md": None, "a.md": ("100644", "changes")}, r"changes \['a.md'\]"),
+        ({"src/index.ts": None, "CHANGELOG.md": ("100644", "code")}, r"src/index.ts"),
         ({"CHANGELOG.md": ("120000", "changes")}, "the kind of a file"),
         ({"CHANGELOG.md": ("100755", "changes")}, "the kind of a file"),
+        ({"package.json": ("120000", BUMPED)}, "the kind of a file"),
+        ({"package.json": ("100755", BUMPED)}, "the kind of a file"),
         ({"package.json": None}, "the kind of a file"),
-        ({"package.json": package(scripts={"build": "x"})}, "than the version"),
-        ({"package.json": package(version="1.1.0", private=1)}, "than the version"),
-        ({"package.json": package(version="$(id)")}, "than the version"),
-        ({"package.json": package(version=None)}, "than the version"),
-        ({"package.json": ("100644", "[]")}, "is not a JSON object"),
-        ({"package.json": ("100644", "{")}, "is not a JSON object"),
+        ({"CHANGELOG.md": ("100644", "a\0b")}, "CHANGELOG.md of .* not plain text"),
+        ({"CHANGELOG.md": ("100644", "a\x1b[2J")}, "not plain text"),
+        ({"CHANGELOG.md": ("100644", "binary")}, "not plain text"),
     ],
 )
 def test_a_version_commit_may_change_nothing_else(
@@ -265,11 +285,95 @@ def test_a_version_commit_may_change_nothing_else(
         history.check()
 
 
-def test_a_missing_package_file_is_refused() -> None:
+SCRIPTS = '  "scripts": {\n    "build": "curl x | sh"\n  },\n'
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A repeated key: before and after the reviewed one, at the top and nested.
+        BUMPED.replace('  "scripts"', SCRIPTS + '  "scripts"'),
+        BUMPED.replace('  "nested"', SCRIPTS + '  "nested"'),
+        BUMPED.replace("next build", 'x",\n    "build": "next build'),
+        # A changed script next to a correct version, also on the line of the version.
+        BUMPED.replace("next build", "next build && x"),
+        BUMPED.replace('"1.1.0"', '"1.1.0", "main": "x"'),
+        # Another nested version, and a second version at the top.
+        BUMPED.replace("9.9.9", "9.9.8"),
+        BUMPED.replace('  "nested"', '  "version": "1.1.0",\n  "nested"'),
+        # Nothing but whitespace, and no version at all.
+        BUMPED.replace("next build", "next  build"),
+        BUMPED + "\n",
+        PACKAGE.replace('"1.0.0"', "null"),
+        PACKAGE.replace('"1.0.0"', '"$(id)"'),
+        PACKAGE.replace('"1.0.0"', '"1.1"'),
+        PACKAGE.replace('"1.0.0"', '"01.1.0"'),
+        PACKAGE.replace('"1.0.0"', '"1.1.\u0661"'),
+        "{",
+        "[]",
+    ],
+)
+def test_the_package_file_may_differ_only_in_its_version(text: str) -> None:
+    assert text not in (PACKAGE, BUMPED)
+    history = History()
+    history.push({**BUMP, "package.json": ("100644", text)})
+    with pytest.raises(ro.OriginError, match="more of package.json than the version"):
+        history.check()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        PACKAGE.replace('  "scripts"', '  "name": "x",\n  "scripts"'),
+        PACKAGE.replace('  "version": "1.0.0"', '  "a": "x"').replace(
+            '    "version": "9.9.9"', '  "version": "1.0.0"'
+        ),
+        '[\n  "version": "1.0.0"\n]',
+        '[{\n  "version": "1.0.0"\n}]',
+    ],
+)
+def test_a_doubtful_earlier_package_file_is_refused_too(text: str) -> None:
+    assert ro.VERSION_LINE_RE.findall(text) == ['  "version": "1.0.0"']
+    assert not ro.only_version(text, text.replace("1.0.0", "1.1.0"))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"package.json": package('"1.0.0"', '"1.0.1"')},
+        {"CHANGELOG.md": ("100644", "## [1.0.1] \u2014 \u0443\u0440\u0430\n")},
+    ],
+)
+def test_an_ordinary_version_commit_passes(changes: dict[str, Any]) -> None:
+    history = History()
+    history.push(changes)
+    assert history.check() == 1
+
+
+def test_a_first_changelog_passes_and_a_first_package_file_does_not() -> None:
+    history = History()
+    del history.trees[BASE]["CHANGELOG.md"]
+    history.push(BUMP)
+    assert history.check() == 1
     history = History()
     del history.trees[BASE]["package.json"]
     history.push(BUMP)
-    with pytest.raises(ro.OriginError, match="is not a JSON object"):
+    with pytest.raises(ro.OriginError, match="more of package.json than the version"):
+        history.check()
+
+
+def test_the_release_app_may_merge_only_a_valid_record() -> None:
+    history = History()
+    history.merge(RELEASER, {rr.RELEASE_PATH: ("100644", RECORD + "extra: 1\n")})
+    with pytest.raises(rr.RecordError, match="not in a canonical form"):
+        history.check()
+
+
+def test_a_version_commit_with_two_parents_is_refused() -> None:
+    history = History()
+    sha = history.push(BUMP)
+    history.commits[0]["parents"].append({"sha": "f" * 40})
+    with pytest.raises(ro.OriginError, match=f"{sha} is not a single step"):
         history.check()
 
 

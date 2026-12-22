@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from _release_http import GitHub
-from release_record import RELEASE_PATH, SHA_RE
+from release_record import RELEASE_PATH, SHA_RE, parse
 
 # Who may merge code that is released: account id and login. The id decides, because a
 # login can be given up and registered again by somebody else.
@@ -28,7 +28,11 @@ VERSION_BOT = "vilnacrm-app[bot]"
 RELEASE_BOT = "vilna-release[bot]"
 CHANGELOG = "CHANGELOG.md"
 VERSION_FILE = "package.json"
-VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+# The whole line of the only top-level version, as the changelog action writes it.
+VERSION_LINE_RE = re.compile(
+    r'^  "version": "(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}"', re.MULTILINE
+)
+CONTROL_RE = re.compile(r"[^\t\n\r\x20-\x7e\xa0-\U0010ffff]")
 # The history of a service up to this commit of its main is accepted as it is. Move it
 # forward by a reviewed change before the range gets longer than MAX_COMMITS.
 BASELINES = {"website": "80f7d411dbc76690fb3a7e662a682472a8a968ba"}
@@ -123,8 +127,17 @@ class Origin:
         # Another mode would turn a file into a link or a program.
         if any(after.get(name, ("", ""))[0] != "100644" for name in changed):
             return "is by an App and changes the kind of a file"
-        if VERSION_FILE in changed and not self._only_version(parent, sha):
+        texts = {
+            name: (
+                self._text(name, parent) if name in before else "",
+                self._text(name, sha),
+            )
+            for name in sorted(changed)
+        }
+        if VERSION_FILE in changed and not only_version(*texts[VERSION_FILE]):
             return f"is by an App and changes more of {VERSION_FILE} than the version"
+        if RELEASE_PATH in changed:
+            parse(texts[RELEASE_PATH][1], self.repo.rpartition("/")[2])
         return ""
 
     def _pushed_by_version_bot(self, sha: str, parent: str) -> bool:
@@ -149,19 +162,40 @@ class Origin:
             if item["type"] != "tree"
         }
 
-    def _only_version(self, parent: str, sha: str) -> bool:
-        documents = [self._package(ref) for ref in (parent, sha)]
-        versions = [str(document.pop("version", "")) for document in documents]
-        # As text, because Python calls 1 and true equal.
-        same = json.dumps(documents[0]) == json.dumps(documents[1])
-        return same and bool(VERSION_RE.fullmatch(versions[1]))
-
-    def _package(self, ref: str) -> dict[str, Any]:
-        found = self.github.file(self.repo, VERSION_FILE, ref)
+    def _text(self, name: str, ref: str) -> str:
+        """Return a file as text; raise when it is absent or no plain text."""
         try:
-            document = json.loads(found[0] if found else "")
-        except ValueError:
-            document = None
-        if not isinstance(document, dict):
-            raise OriginError(f"{VERSION_FILE} of {ref} is not a JSON object")
-        return document
+            found = self.github.file(self.repo, name, ref)
+        except UnicodeDecodeError:
+            found = None
+        if found is None or CONTROL_RE.search(found[0]):
+            raise OriginError(f"{name} of {ref} is missing or not plain text")
+        return found[0]
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build an object; refuse a repeated key, because parsers differ about it."""
+    document = dict(pairs)
+    if len(document) != len(pairs):
+        raise ValueError("repeated key")
+    return document
+
+
+def only_version(before: str, after: str) -> bool:
+    """Return whether two ``package.json`` texts differ only in the top version.
+
+    The texts are compared, not the parsed documents: two parsers may read the same
+    text differently, for example when a key is repeated.
+    """
+    old, new = VERSION_LINE_RE.findall(before), VERSION_LINE_RE.findall(after)
+    if len(old) != 1 or len(new) != 1:
+        return False
+    expected = VERSION_LINE_RE.sub(lambda _: new[0], before)
+    try:
+        documents = [
+            json.loads(text, object_pairs_hook=_unique) for text in (before, after)
+        ]
+        versions = [f'  "version": "{item["version"]}"' for item in documents]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return after == expected and versions == [old[0], new[0]]

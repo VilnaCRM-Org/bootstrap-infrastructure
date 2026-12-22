@@ -26,7 +26,7 @@ A release is refused unless every commit of `main` up to it is one of these:
 | Commit | Accepted when |
 | --- | --- |
 | Merge of a pull request to `main` | A person in `MERGERS` of `scripts/_release_origin.py` merged it, and not through auto-merge. An approval is not required |
-| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only `CHANGELOG.md` and the `version` in `package.json` |
+| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
 The check starts at the reviewed commit in `BASELINES`, not at the last released one: `release.yaml` lies on `main`
