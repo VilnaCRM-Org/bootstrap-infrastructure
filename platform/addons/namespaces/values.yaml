@@ -4,6 +4,8 @@
 namespaces:
   argo-rollouts:
     enabled: false
+  edge:
+    enabled: false
   holding-page:
     enabled: false
   observability:

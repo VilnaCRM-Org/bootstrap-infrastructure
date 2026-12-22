@@ -7,7 +7,9 @@ resources:
   - addon-namespaces.yaml
   - addon-monitoring-crds.yaml
   - addon-observability.yaml
+  - addon-admission-policies.yaml
   - addon-cloudflared.yaml
+  - addon-edge.yaml
   - addon-holding-page.yaml
   - platform-tenancy.yaml
   - website.yaml

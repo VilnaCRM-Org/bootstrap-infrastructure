@@ -26,6 +26,11 @@ spec:
             type: PathPrefix
             value: /
       backendRefs:
-        - name: holding-page
+        # group, kind and weight are the server defaults. They are set because Argo CD
+        # compares this list as a whole and would report a difference forever.
+        - group: ""
+          kind: Service
+          name: holding-page
           port: 80
+          weight: 1
 {{- end }}

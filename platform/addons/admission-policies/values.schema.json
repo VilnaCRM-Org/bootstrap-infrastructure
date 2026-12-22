@@ -1,0 +1,97 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "enabled",
+    "mode",
+    "routeSecrets",
+    "platformBindings"
+  ],
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "mode": {
+      "enum": [
+        "Audit",
+        "Deny"
+      ]
+    },
+    "global": {
+      "type": "object"
+    },
+    "platformBindings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "role",
+          "account"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^(Role|ClusterRole)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          }
+        }
+      }
+    },
+    "routeSecrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespaces",
+        "exemptions"
+      ],
+      "properties": {
+        "namespaces": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          }
+        },
+        "exemptions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "namespace",
+              "name",
+              "username"
+            ],
+            "properties": {
+              "namespace": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+              },
+              "username": {
+                "type": "string",
+                "pattern": "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

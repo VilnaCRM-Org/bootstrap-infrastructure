@@ -22,6 +22,7 @@ platform/
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
 │   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
+│   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
 │   ├── kustomization.yaml
@@ -60,7 +61,8 @@ its own entry in a reviewed pull request. Wildcards are never allowed.
 `addon-namespaces` (see [Namespaces of the add-ons](#namespaces-of-the-add-ons)).
 `argocd` may write `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`
 and `scheduling.k8s.io/PriorityClass`; `argo-rollouts`, `monitoring-crds` and
-`observability` only `CustomResourceDefinition`.
+`observability` only `CustomResourceDefinition`; `edge` the first three,
+`GatewayClass`, `ValidatingAdmissionPolicy` and its binding (see [edge](edge.md)).
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -328,6 +330,10 @@ noted.
    and CRD the run created, the sidecar, the listener container and the Docker
    network. The parent also removes everything labelled `vilna.io/e2e-run=<run>`.
 
+After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of the
+[admission policies](admission-policies.md) with server-side dry runs, and then checks the
+Roles, RoleBindings and Services that the platform itself created.
+
 ## Adding an add-on
 
 1. Create `platform/addons/<dir>/` with `Chart.yaml`, the vendored chart,
@@ -584,5 +590,34 @@ k3s kube-router accepting node-local sources.
 `platform/addons/holding-page` is the second plain local chart (issue 772,
 S39.12): a static holding page for the apex, `www` and `app` hosts, disabled in
 every environment. Its project `addon-holding-page` allows ConfigMap, Service,
-Deployment, PodDisruptionBudget, NetworkPolicy and Gateway API `HTTPRoute` in
-the `holding-page` namespace; see [holding page](holding-page.md).
+Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
+`HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
+
+## Edge add-on
+
+`platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored
+Traefik chart, switched by `enabled` and off in every environment. Its contract,
+enable order and hostPort policy are in [edge](edge.md).
+
+- `scripts/platform_edge.py check --helm PATH` renders test and prod with
+  `enabled: true`, although the committed values keep the add-on off. It runs in
+  `make test-platform-tenancy` after the chart's helm-unittest suites.
+- `scripts/platform_edge.py e2e` is the last phase of the e2e above. It turns on the
+  namespaces, then the edge and the holding page, with two commits to the served
+  repository, and waits until Argo CD has them Synced and Healthy. Then it requests
+  all three hosts and expects the text of the holding page, sends forged address
+  headers, checks that only the connector pod gets in (k3d only) and tries the pods
+  of the hostPort policy as server dry-runs. For these it stops the Argo CD
+  controller and lifts the profile `restricted` in `edge`.
+
+| Rule | Fails when |
+| --- | --- |
+| ED001 | The Traefik image is not the pinned one. |
+| ED002 | The Service is not a ClusterIP with only port 80, does not select the pods, or a pod uses a hostPort, the node network or another web port. Or the metrics lack the route or Service labels or their own ClusterIP Service. |
+| ED003 | Prod has fewer than two replicas, no required hostname anti-affinity that selects its own pods, or no PodDisruptionBudget that selects them and allows one eviction. |
+| ED004 | The NetworkPolicy does not select the pods or admits anything but the connector pods on the web port and vmagent on 9100, or egress is more than kube-dns, single API servers on 6443 and port 8080 of the route namespaces. |
+| ED005 | A cluster-wide role can read Secrets, or a role can do more than read and update status. |
+| ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
+| ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |
+| ED008 | The listeners are not exactly `apex`, `www` and `app`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
+| ED009 | A project that reaches `holding-page`, `website` or `website-test` has no list of allowed kinds, or the list has a wildcard, Secret, SealedSecret or Certificate. Or the holding-page chart renders one of these three. Traefik can read Secrets there (ADR-52). |
