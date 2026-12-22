@@ -107,12 +107,18 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             CLUSTER_KIND_POLICY_BINDING,
         }
     ),
-    "argo-rollouts": frozenset(
-        {CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}
-    ),
+    "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
 }
-# Extra destination namespaces per add-on dir (reviewed policy); none for now.
-ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+# Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
+# writes one Role and RoleBinding in the namespace whose Rollouts it runs.
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
+    "argo-rollouts": ("website", "website-test"),
+}
+# Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
+RBAC_DIR = "platform/rbac"
+RBAC_PINNED = ("argo-rollouts",)
+RBAC_GROUP = "rbac.authorization.k8s.io"
+RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
 # The add-on that creates the namespaces of other add-ons. Its project may hold
 # the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
 # and it refuses CreateNamespace=true in a project without the kind.
@@ -287,6 +293,10 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# PT012 lets this one file name the API group of the Rollouts CRDs, and only as the
+# apiGroups of a rule; PT015 pins the resources and verbs of these rules.
+ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
+_ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 Opener = Callable[[str, int], bytes]
@@ -843,9 +853,12 @@ def _check_namespaces_values(ck: Checker) -> None:
     base = _values(ck, NAMESPACES_ADDON)
     names = _namespace_names(ck)
     known = {*_addon_dirs(ck.root), *sum(ADDON_EXTRA_NAMESPACES.values(), ())}
+    known -= PROTECTED_NAMESPACES | {NAMESPACES_ADDON} | _tenant_projects(ck.root)
     for name in names:
-        if name not in known - PROTECTED_NAMESPACES - {NAMESPACES_ADDON}:
-            message = "must be the namespace of another add-on and not protected"
+        if name not in known:
+            message = (
+                "must be the namespace of another add-on, not protected or a tenant"
+            )
             ck.add("PT014", rel, f"namespaces.{name}", message)
     for env in ENVIRONMENTS:
         file = f"{ADDONS_DIR}/{NAMESPACES_ADDON}/values-{env}.yaml"
@@ -1155,6 +1168,8 @@ def _check_local_templates(ck: Checker, dirs: Sequence[str]) -> None:
             except (OSError, ValueError):
                 ck.add("PT012", rel, "", "template is not readable text")
                 continue
+            if rel == ARGO_RBAC_FILE:
+                text = _ARGO_RBAC_GROUP.sub("", text)
             if _ARGO_TEXT.search(text):
                 ck.add("PT012", rel, "", "argoproj.io objects are not allowed here")
 
@@ -1667,6 +1682,11 @@ def render_argocd(
         argv += ["--kube-version", cluster.kube_version]
         for version in cluster.api_versions:
             argv += ["--api-versions", version]
+    return _helm_template(argv, runner)
+
+
+def _helm_template(argv: list[str], runner: Runner) -> str:
+    """Run one ``helm template`` with an empty helm home and return its output."""
     with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
         env_vars = _helm_env(Path(home))
         stdio = Stdio(env=env_vars)
@@ -2388,6 +2408,15 @@ def _tenancy_e2e(
     _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
 
 
+def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the Roles of the argo-rollouts add-on on the same cluster (S4.3)."""
+    script = cfg.repo / "scripts" / "platform_rollouts_smoke.py"
+    argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--timeout", str(cfg.timeout)]
+    _phase(deps, "rollouts smoke", argv, cfg.timeout * 4)
+
+
 def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Run the vilna-service web-profile smoke (S7.8) on the same cluster."""
     script = cfg.repo / "scripts" / "platform_chart_smoke.py"
@@ -2433,6 +2462,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
     _edge_e2e(cfg, deps, state)
     print(
@@ -2600,12 +2630,54 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
+def _rbac_objects(docs: Sequence[Any], namespace: str) -> dict[tuple[str, ...], Any]:
+    """Return the RBAC fields of each object by kind, namespace and name."""
+    found: dict[tuple[str, ...], list[Any]] = {}
+    for doc in docs:
+        if not str(_dig(doc, "apiVersion")).startswith(f"{RBAC_GROUP}/"):
+            continue
+        cluster = str(doc.get("kind")).startswith("Cluster")
+        where = "" if cluster else _dig(doc, "metadata", "namespace") or namespace
+        key = (str(doc.get("kind")), str(where), str(_dig(doc, "metadata", "name")))
+        fields = {name: doc[name] for name in RBAC_FIELDS if name in doc}
+        found.setdefault(key, []).append(fields)
+    return found
+
+
+def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT015: a pinned add-on renders exactly the reviewed RBAC objects.
+
+    Every environment is rendered with ``enabled=true``, so prod is checked while
+    the add-on is still off there.
+    """
+    findings = []
+    for name in RBAC_PINNED:
+        rel, chart = f"{RBAC_DIR}/{name}.yaml", root / ADDONS_DIR / name
+        if not chart.is_dir():
+            continue
+        reviewed = _load_yaml_file(root / rel)
+        for env in ENVIRONMENTS:
+            argv = [helm, "template", name, str(chart), "--namespace", name]
+            for item in ("values.yaml", f"values-{env}.yaml"):
+                argv += ["--values", str(chart / item)]
+            argv += ["--set", "enabled=true"]
+            docs = list(_yaml().safe_load_all(_helm_template(argv, runner)))
+            got = _rbac_objects(docs, name)
+            want = _rbac_objects(reviewed.get(env) or [], name)
+            for key in sorted(got.keys() | want.keys()):
+                if got.get(key) != want.get(key):
+                    message = f"{'/'.join(filter(None, key))} differs from the render"
+                    findings.append(Finding("PT015", rel, env, message))
+    return findings
+
+
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     findings = run_check(Path(args.root))
     if args.helm:
         if not Path(args.helm).is_file():
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
+        findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0
