@@ -29,6 +29,7 @@ class Lab:
         self.push_log = "Pushed: x\nDigest: {}\n"
         self.late = 0
         self.edit: Any = None
+        self.deleted: list[str] = []
         self.now = 0.0
 
     def runner(self, argv: list[str], **kwargs: Any) -> Any:
@@ -38,6 +39,7 @@ class Lab:
 
     def docker(self, argv: list[str], _kwargs: Any) -> tuple[int, str, str]:
         answers = {"run": "id\n", "port": self.ports, "inspect": "172.18.0.9\n"}
+        answers["rm"] = "run-registry\n"
         return 0, answers[argv[1]], ""
 
     def helm(self, argv: list[str], _kwargs: Any) -> tuple[int, str, str]:
@@ -51,6 +53,9 @@ class Lab:
         return 0, "", self.push_log.format(self.digests[len(self.charts) - 1])
 
     def kubectl(self, argv: list[str], kwargs: Any) -> tuple[int, str, str]:
+        if "delete" in argv:
+            self.deleted = argv[argv.index("delete") + 1 :]
+            return 0, "", ""
         if "apply" in argv:
             self.applied = json.loads(kwargs["input_text"])["items"]
             return 0, "", ""
@@ -109,6 +114,18 @@ def test_the_pin_holds_after_the_tag_moved(
     assert all("oci://127.0.0.1:40001/charts" in call for call in pushes)
 
 
+REMOVE = ["docker", "rm", "--force", "--volumes", "run-registry"]
+
+
+def test_the_registry_is_removed_by_name_after_the_applications() -> None:
+    lab = Lab()
+    assert lab.main() == 0
+    names = (de.PINNED, de.TAGGED, de.UNKNOWN)
+    assert lab.deleted == [f"applications.argoproj.io/{name}" for name in names]
+    assert lab.calls[-1] == REMOVE
+    assert lab.calls[0][lab.calls[0].index("--name") + 1] == REMOVE[-1]
+
+
 def test_the_applications_differ_only_in_the_revision() -> None:
     lab = Lab()
     assert lab.main() == 0
@@ -161,6 +178,7 @@ def test_any_other_outcome_fails(
     lab.edit = edit
     assert lab.main() == 1
     assert message in capsys.readouterr().err
+    assert lab.calls[-1] == REMOVE
 
 
 def test_equal_charts_prove_nothing(capsys: pytest.CaptureFixture[str]) -> None:
@@ -186,3 +204,4 @@ def test_broken_tools_are_tool_errors(
         setattr(lab, name, value)
     assert lab.main() == 3
     assert message in capsys.readouterr().err
+    assert lab.calls[-1] == REMOVE

@@ -337,7 +337,8 @@ noted.
 
 After the tenancy phase, `scripts/platform_digest_e2e.py` starts the pinned registry image
 in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest
-(S8.2). The teardown removes the container by its run label.
+(S8.2). The phase removes the container at its end; the teardown also removes everything with
+the run label.
 
 ## Adding an add-on
 

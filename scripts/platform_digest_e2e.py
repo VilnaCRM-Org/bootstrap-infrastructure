@@ -68,6 +68,11 @@ class Session:
         done = pt._call(self.kube.runner, argv, timeout=self.kube.timeout + 60)
         return f"{done.stdout}\n{done.stderr or ''}"
 
+    @property
+    def registry(self) -> str:
+        """Return the name of the registry container of this run."""
+        return f"{self.run}-registry"
+
 
 def registry_image(repo: Path) -> str:
     """Return the pinned registry image."""
@@ -77,7 +82,7 @@ def registry_image(repo: Path) -> str:
 
 def _start_registry(session: Session) -> tuple[str, str]:
     """Return the registry address on this host and the one inside the cluster."""
-    name = f"{session.run}-registry"
+    name = session.registry
     network = f"k3d-{session.run}" if session.cluster == "k3d" else "kind"
     argv = ["docker", "run", "-d", "--name", name, "--network", network]
     argv += ["--label", f"{pt.E2E_LABEL}={session.run}"]
@@ -205,6 +210,18 @@ def problems(state: Mapping[str, Any], first: str, second: str) -> list[str]:
 
 
 def run_e2e(session: Session) -> None:
+    """Prove the pin, then remove the registry, whatever the outcome.
+
+    The parent also removes every container with the label of the run, for the case
+    that this process is killed.
+    """
+    try:
+        _prove(session)
+    finally:
+        session.call("docker", "rm", "--force", "--volumes", session.registry)
+
+
+def _prove(session: Session) -> None:
     """Publish both charts and wait for the three outcomes."""
     host, address = _start_registry(session)
     with tempfile.TemporaryDirectory(prefix="digest-probe-") as work:
@@ -224,6 +241,9 @@ def run_e2e(session: Session) -> None:
         if session.kube.monotonic() >= deadline:
             raise pt.E2EError("; ".join(left))
         session.kube.sleep(pt.POLL_SECONDS)
+    # They would only report errors after the registry is gone.
+    names = [f"applications.argoproj.io/{name}" for name in (PINNED, TAGGED, UNKNOWN)]
+    session.kube.run("--namespace", pt.ARGOCD_NAMESPACE, "delete", *names)
     print(f"digest: {first} deployed the first chart after its tag had moved")
     print(f"digest: tag {VERSION} deploys the second chart at {second}")
     print("digest: an unknown digest deploys nothing", flush=True)
