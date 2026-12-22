@@ -150,8 +150,10 @@ live unless the steps below are followed, in order, per environment:
    The "Withdraw" section of [cloudflare-access.md](cloudflare-access.md) uses
    the same manual sync with prune for `cloudflared`, and shows how to read the
    result of the sync.
-3. Verify: `kubectl --context <cluster-context> -n holding-page get all,httproute,networkpolicy`
-   shows no object of the add-on, and the hosts no longer answer with the
+3. Verify: `kubectl --context <cluster-context> -n holding-page get all,httproute,networkpolicy,configmap,pdb`
+   shows no object of the add-on (`kube-root-ca.crt` is created by Kubernetes
+   and stays), and the hosts no longer answer with the
    holding page.
-4. Only then delete `platform/addons/holding-page/` and its project and pin in a
+4. Only after steps 1 to 3 are verified in both test and prod, delete the
+   shared directory `platform/addons/holding-page/` and its project and pin in a
    later change.

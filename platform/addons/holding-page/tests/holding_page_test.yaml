@@ -264,10 +264,16 @@ tests:
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[1].name", value: config}
       - equal: {path: "spec.template.spec.containers[0].volumeMounts[1].mountPath", value: /etc/static-web-server}
       - equal: {path: "spec.template.spec.volumes[0].name", value: content}
+      - equal: {path: "spec.template.spec.volumes[0].configMap.name", value: holding-page}
+      - equal: {path: "spec.template.spec.volumes[0].configMap.items[0].key", value: index.html}
       - equal: {path: "spec.template.spec.volumes[0].configMap.items[0].path", value: index.html}
       - equal: {path: "spec.template.spec.volumes[1].name", value: config}
+      - equal: {path: "spec.template.spec.volumes[1].configMap.name", value: holding-page}
+      - equal: {path: "spec.template.spec.volumes[1].configMap.items[0].key", value: static-web-server.toml}
       - equal: {path: "spec.template.spec.volumes[1].configMap.items[0].path", value: static-web-server.toml}
       - equal: {path: "spec.template.spec.containers[0].args[1]", value: /etc/static-web-server/static-web-server.toml}
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet", value: {path: /health, port: http}}
+      - equal: {path: "spec.template.spec.containers[0].livenessProbe.httpGet", value: {path: /health, port: http}}
   - it: the server root and port in the config match the mounts and the container port
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
@@ -275,3 +281,5 @@ tests:
     asserts:
       - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'root = "/public"'}
       - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'health = true'}
+      - equal: {path: metadata.name, value: holding-page}
+      - exists: {path: 'data["index.html"]'}
