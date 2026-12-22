@@ -198,6 +198,14 @@ shared add-on ApplicationSet needs no `CreateNamespace` option. If the add-on
 were enabled on a cluster without that namespace, the sync fails visibly in
 Argo CD rather than creating an empty namespace without the Secret.
 
+Origin: besides DNS and the Cloudflare endpoints, the connector's NetworkPolicy
+allows one in-cluster destination: TCP 8000 on pods labelled
+`app.kubernetes.io/name: traefik` in namespace `edge`. The tunnel target is the
+Service `traefik.edge.svc.cluster.local:80`; the policy names the pod port,
+because k3s checks a NetworkPolicy after the Service address is translated. The
+rule matches nothing until the edge add-on (S3.1) runs, and changing the policy
+does not restart the connector pods.
+
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
 tunnel) or the init node (ingress tunnel). The old connector stops when its
