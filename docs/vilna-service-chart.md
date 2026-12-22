@@ -571,41 +571,76 @@ proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
 
 `.github/workflows/library-chart-publish.yml` publishes the library to
 `oci://ghcr.io/vilnacrm-org/charts/vilna-service` on a push to `main` that
-changes `charts/vilna-service/**` or the workflow. It has no `workflow_dispatch`
-trigger; after the owner steps below, re-run the failed run from the Actions UI.
+changes `charts/vilna-service/**`, `platform/signing/cosign.pub` or the workflow.
+It has no `workflow_dispatch` trigger. Committing the public key starts the
+first run, so commit it last (see the owner steps); a failed run is re-run from
+the Actions UI on the same commit.
 
 It fails closed. Nothing is pushed unless the secrets `COSIGN_PRIVATE_KEY` and
 `COSIGN_PASSWORD`, the public key `platform/signing/cosign.pub` and the OIDC
 token endpoint all exist, and the secret key derives exactly that public key.
 Helm comes from `scripts/platform_versions.py install-tools` and cosign from the
 pin in `platform/versions.yaml` (sha256 verified); the workflow holds no copy of
-a pin. Then it packages the chart, pushes it, signs the pushed digest with the
-key and keylessly, and verifies both (key online and offline, keyless with the
-issuer, this workflow's identity at `refs/heads/main` and the repository).
+a pin. Helm and Docker both log in to `ghcr.io` with the job token on stdin,
+because cosign reads Docker's credentials.
 
-A version is immutable. If the version already exists the job pushes nothing,
-fails with `bump version` when the source differs from the published chart, and
-re-verifies both signatures of the published digest. Change
-`charts/vilna-service/Chart.yaml` `version` with every library change. GHCR has
-no tag immutability setting, so this workflow check and the digest are the
-control.
+The package is deterministic: `helm package` stamps the build time, so the
+workflow repacks the archive with sorted entries, fixed owner, mode and mtime
+and `gzip -n`, and sets the file time to the commit time (Helm copies it into the
+OCI `created` annotation). The same commit gives the same bytes. (`helm package`
+alone gave different digests for the same source two seconds apart.)
+
+A version is immutable and the run is resumable. If the version does not exist
+the job pushes it, signs it with the key and keylessly, and verifies both. If it
+exists, nothing is pushed: the published layer must equal the bytes built from
+this commit, otherwise the run fails with `bump version`. When the layers match,
+the job signs only the signature that is missing (a run that failed between push
+and signing finishes on re-run), then verifies both. It never signs a digest
+whose content it did not reproduce. Change `charts/vilna-service/Chart.yaml`
+`version` with every library change. GHCR has no tag immutability setting, so
+this check and the digest are the control.
+
+A package that does not exist yet: `helm pull` reports a registry 404 as
+`...: not found`, which means "new version". GHCR can answer `401` for an absent
+package, so any other helm error is checked against the GitHub Packages API
+(`GET /orgs/<org>/packages/container/charts%2Fvilna-service`); only its own `404`
+means the package is absent, and `401`, `403`, `5xx` or a failed call stop the
+run. Unproven until the first real run: that GHCR answers helm with `404` or
+`401` (both handled) for an absent package, and that the job token may read the
+Packages API for it. If the API refuses the token, the first publish stops with
+a clear error and the owner pushes nothing by hand; the fix is to grant the job
+`packages: read` on the package or to adjust the check.
+
+### Deferred
+
+- The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
+  by the live admission policies) depends on S6.4 and S6.5, which are outside
+  M-WEB and not in `platform/`. The offline admission checker below stands in
+  until they land.
+- `vilna-platform` ("both charts" of the story) is published with S7.9, the
+  umbrella chart. This workflow publishes `vilna-service` only.
 
 ### Owner steps (human only)
 
-1. Create the cosign key and publish its public half as
-   `platform/signing/cosign.pub` (the steps in
-   [service-publish.md](service-publish.md#owner-key-set-up-human-only)); this
-   is the same key as the image signing key.
-2. Create the GitHub environment `library-chart-publish` in
-   `VilnaCRM-Org/bootstrap-infrastructure`, limited to the `main` branch, and
-   store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` in it as environment
-   secrets (not organisation secrets).
-3. After the first successful run, open the package `charts/vilna-service` in
+Do them in this order.
+
+1. Create the GitHub environment `library-chart-publish` in
+   `VilnaCRM-Org/bootstrap-infrastructure` first, with deployment branches
+   limited to `main`, before this PR is merged. GitHub creates a missing
+   environment on first use without any protection.
+2. Create the cosign key (the steps in
+   [service-publish.md](service-publish.md#owner-key-set-up-human-only); it is
+   the same key as the image signing key) and store `COSIGN_PRIVATE_KEY` and
+   `COSIGN_PASSWORD` in that environment as environment secrets, not
+   organisation secrets.
+3. Open a PR that adds the public half as `platform/signing/cosign.pub`. Merging
+   it starts the first publish, so it comes after steps 1 and 2.
+4. After the first successful run, open the package `charts/vilna-service` in
    the organisation packages, set its visibility to public (a package that
    `helm push` creates is private) and keep the repository linked with write
    access for Actions. An organisation policy that forbids public packages
    blocks this.
-4. Record the first digest from the job summary.
+5. Record the first digest from the job summary.
 
 ### Consume it from a service chart
 
@@ -630,8 +665,9 @@ build`:
 
 ```bash
 cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
+# helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
 helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.4.0 \
-  --destination "$RUNNER_TEMP" | tee pull.log
+  --destination "$RUNNER_TEMP" > pull.log 2>&1
 grep -qx "Digest: $DIGEST" pull.log
 ```
 
@@ -673,10 +709,9 @@ every valid fixture render and over the built-in cases in
 per denial, each changing a single field. The cases are Python data, so no
 manifest scanner reads insecure samples.
 
-The cluster half of S7.11 (a minimal render admitted and a `:latest` render
-denied by the live policies in k3d) needs the S6.4 and S6.5 policies, which
-`platform/` does not carry yet. Add it to the k3d suite when they land; the
-cases in `platform_chart_admission_cases.py` are the manifests to apply.
+The cluster half of S7.11 is deferred (see above). Add it to the k3d suite when
+the S6.4 and S6.5 policies land; the cases in
+`platform_chart_admission_cases.py` are the manifests to apply.
 
 ## Add a component
 

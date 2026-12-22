@@ -6,11 +6,16 @@ name: Library Chart Publish
 # fails closed: without the key secrets, the committed public key
 # (platform/signing/cosign.pub) or the OIDC token nothing is pushed.
 #
-# A published version is immutable: when the version already exists the job
-# pushes nothing, fails if the source differs from the published chart (bump
-# `version` in Chart.yaml), and re-verifies both signatures of the existing
-# digest. Helm and cosign pins come from platform/versions.yaml, not from a copy.
-# There is no workflow_dispatch trigger; re-run a failed run from the Actions UI.
+# A published version is immutable and the run is resumable. The package is
+# built deterministically (sorted tar entries, fixed owner, mode and mtime,
+# gzip without a name or time), so the same source gives the same bytes. When
+# the version already exists the job pushes nothing: it requires the published
+# chart layer to equal the bytes built from this commit (else "bump version"),
+# signs only the signature that is missing, then verifies both. It never signs a
+# digest whose content this run did not reproduce. Helm and cosign pins come
+# from platform/versions.yaml, not from a copy. There is no workflow_dispatch
+# trigger. Committing platform/signing/cosign.pub, or any chart change, starts a
+# run; re-running a failed run uses the same commit.
 
 on:
   push:
@@ -18,6 +23,7 @@ on:
       - main
     paths:
       - charts/vilna-service/**
+      - platform/signing/cosign.pub
       - .github/workflows/library-chart-publish.yml
 
 concurrency:
@@ -35,6 +41,7 @@ env:
   CHART_NAME: vilna-service
   REGISTRY: ghcr.io/vilnacrm-org
   PUBLIC_KEY_PATH: platform/signing/cosign.pub
+  IDENTITY: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
   publish:
@@ -118,7 +125,7 @@ jobs:
           derived="$(cosign public-key --key env://COSIGN_PRIVATE_KEY | strip)"
           [[ "$derived" == "$(strip < "$PUBLIC_KEY_PATH")" ]] || { echo "::error::the cosign key does not match $PUBLIC_KEY_PATH"; exit 1; }
 
-      - name: Package the chart
+      - name: Package the chart deterministically
         id: package
         run: |
           set -euo pipefail
@@ -137,59 +144,84 @@ jobs:
             echo "::error::the chart directory must not contain symbolic links"
             exit 1
           fi
-          helm package "$CHART_DIR" --destination "$RUNNER_TEMP/package"
+          helm package "$CHART_DIR" --destination "$RUNNER_TEMP/raw"
+          raw="$RUNNER_TEMP/raw/$name-$version.tgz"
+          [[ -f "$raw" ]] || { echo "::error::helm package did not write $raw"; exit 1; }
+          # helm stamps the build time into the archive. Repack it with fixed
+          # metadata so the same commit always yields the same bytes.
+          mkdir -p "$RUNNER_TEMP/unpacked" "$RUNNER_TEMP/package"
+          tar -xzf "$raw" -C "$RUNNER_TEMP/unpacked"
           package="$RUNNER_TEMP/package/$name-$version.tgz"
-          [[ -f "$package" ]] || { echo "::error::helm package did not write $package"; exit 1; }
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' \
+            -cf - -C "$RUNNER_TEMP/unpacked" "$name" | gzip -n -9 > "$package"
+          # helm records the file time as the OCI created annotation.
+          touch -d "@$(git log -1 --format=%ct)" "$package"
           {
             echo "package=$package"
             echo "version=$version"
+            echo "layer=sha256:$(sha256sum "$package" | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Log helm in to GHCR
+      - name: Log helm and Docker in to GHCR
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # cosign reads Docker's credentials, not Helm's.
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
       - name: Find an already published version
         id: existing
         env:
           VERSION: ${{ steps.package.outputs.version }}
+          GHCR_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/existing.log"
           status=0
           helm pull "oci://$REGISTRY/charts/$CHART_NAME" --version "$VERSION" --destination "$RUNNER_TEMP/published" > "$log" 2>&1 || status=$?
           if [[ "$status" -eq 0 ]]; then
+            # helm prints Pulled and Digest on stderr; the log holds both streams.
             mapfile -t digests < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$log")
             [[ "${#digests[@]}" -eq 1 ]] || { cat "$log" >&2; echo "::error::helm pull did not report exactly one digest"; exit 1; }
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "digest=${digests[0]}" >> "$GITHUB_OUTPUT"
-          # Only a plain "not found" means the version is new; any other error stops the run.
-          elif grep -Eq ': not found$' "$log"; then
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          else
-            cat "$log" >&2
-            echo "::error::could not tell whether version $VERSION is already published"
-            exit 1
+            exit 0
           fi
+          # helm reports a registry 404 as "...: not found" and nothing else does.
+          if grep -Eq ': not found$' "$log"; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # GHCR may answer 401 for a package that does not exist yet. Ask the
+          # GitHub Packages API: only its own 404 means the package is absent.
+          cat "$log" >&2
+          package="charts%2F$CHART_NAME"
+          code="$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header @- --header 'Accept: application/vnd.github+json' \
+            "https://api.github.com/orgs/${REGISTRY#ghcr.io/}/packages/container/$package" <<< "Authorization: Bearer $GHCR_TOKEN")" || code=000
+          if [[ "$code" == 404 ]]; then
+            echo "The package does not exist yet; this is the first publish."
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "::error::could not tell whether version $VERSION is already published (helm failed; the Packages API answered $code)"
+          exit 1
 
-      - name: Require identical content for a published version
+      - name: Require the published layer to equal this commit's package
         if: steps.existing.outputs.exists == 'true'
         env:
-          PACKAGE: ${{ steps.package.outputs.package }}
           VERSION: ${{ steps.package.outputs.version }}
+          LAYER: ${{ steps.package.outputs.layer }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cmp/local" "$RUNNER_TEMP/cmp/published"
-          tar -xzf "$PACKAGE" -C "$RUNNER_TEMP/cmp/local"
-          tar -xzf "$RUNNER_TEMP/published/$CHART_NAME-$VERSION.tgz" -C "$RUNNER_TEMP/cmp/published"
-          if ! diff -r "$RUNNER_TEMP/cmp/local" "$RUNNER_TEMP/cmp/published" > /dev/null; then
-            echo "::error::version $VERSION is already published with different content; bump version in $CHART_DIR/Chart.yaml"
+          published="sha256:$(sha256sum "$RUNNER_TEMP/published/$CHART_NAME-$VERSION.tgz" | cut -d' ' -f1)"
+          if [[ "$published" != "$LAYER" ]]; then
+            echo "::error::version $VERSION is already published with different content ($published, this commit builds $LAYER); bump version in $CHART_DIR/Chart.yaml"
             exit 1
           fi
-          echo "Version $VERSION is already published with identical content; nothing is pushed."
+          echo "Version $VERSION is already published with the content of this commit; nothing is pushed."
 
       - name: Push the chart
         id: push
@@ -205,18 +237,31 @@ jobs:
           [[ "${#digests[@]}" -eq 1 ]] || { echo "::error::helm push did not report exactly one chart digest"; exit 1; }
           echo "digest=${digests[0]}" >> "$GITHUB_OUTPUT"
 
-      - name: Sign the chart with the key and keylessly
-        if: steps.existing.outputs.exists == 'false'
+      - name: Sign what is missing
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.existing.outputs.exists == 'true' && steps.existing.outputs.digest || steps.push.outputs.digest }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
         run: |
           set -euo pipefail
+          # Reached only for a digest pushed by this run or a published one whose
+          # layer equals this commit's package (the step above fails otherwise).
           reference="$REGISTRY/charts/$CHART_NAME@$DIGEST"
-          cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
+          log="$RUNNER_TEMP/signed.log"
+          signed() {
+            if cosign verify "$@" "$reference" > /dev/null 2> "$log"; then
+              return 0
+            fi
+            grep -Eq 'no matching signatures' "$log" || { cat "$log" >&2; echo "::error::verification failed for a reason other than a missing signature"; exit 1; }
+            return 1
+          }
+          signed --key "$PUBLIC_KEY_PATH" || cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$reference"
           unset COSIGN_PRIVATE_KEY COSIGN_PASSWORD
-          cosign sign --yes "$reference"
+          signed \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "$IDENTITY" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            || cosign sign --yes "$reference"
 
       - name: Verify both signatures
         id: verify
@@ -230,7 +275,7 @@ jobs:
           cosign verify --key "$PUBLIC_KEY_PATH" --offline=true "$reference" > /dev/null
           cosign verify \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main" \
+            --certificate-identity "$IDENTITY" \
             --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
             "$reference" > /dev/null
           {
@@ -249,3 +294,4 @@ jobs:
           if command -v helm > /dev/null; then
             helm registry logout ghcr.io || true
           fi
+          docker logout ghcr.io || true
