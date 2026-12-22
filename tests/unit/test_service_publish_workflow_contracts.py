@@ -1820,7 +1820,8 @@ OUTAGES = {
     "fulcio-503": "signing bundle: error signing bundle: Fulcio returned 503: "
     '{"code": 503, "message": "synthetic outage"}',
     "fulcio-500": "signing bundle: error signing bundle: Fulcio returned 500: oops",
-    "fulcio-429": "signing bundle: error signing bundle: Fulcio returned 429: slow down",
+    "fulcio-429": "signing bundle: error signing bundle: Fulcio returned 429: "
+    "slow down",
 }
 PERMANENT = {
     "bad-request": "[POST /api/v1/log/entries][400] createLogEntryBadRequest {}",
@@ -1838,7 +1839,8 @@ PERMANENT = {
     '{"code": 400, "message": "bad token"}',
     "fulcio-401": "signing bundle: error signing bundle: Fulcio returned 401: no",
     "fulcio-404": "signing bundle: error signing bundle: Fulcio returned 404: no",
-    "fulcio-four-digits": "signing bundle: error signing bundle: Fulcio returned 5030: x",
+    "fulcio-four-digits": "signing bundle: error signing bundle: "
+    "Fulcio returned 5030: x",
     "fulcio-prefix": "signing bundle: error signing bundle: Fulcio returned 1503: x",
     "fulcio-no-colon": "signing bundle: error signing bundle: Fulcio returned 503",
     "other-line": "wrong password\n"
