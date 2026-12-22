@@ -1185,6 +1185,10 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     """
     raw = _public_settings(config, label)
     if raw.get("enabled") is not True:
+        if raw.get("serve") is True:
+            raise GuardInputError(
+                f"{label} zeroTrust.publicHosts.serve requires enabled: true"
+            )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
     serve = raw.get("serve") is True
