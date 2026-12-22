@@ -20,6 +20,10 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
+    # The App key and id live in this environment (branch policy: main only), so
+    # only a job on main can mint the App token (#370). The environment has a
+    # required reviewer: each scheduled sync waits for approval.
+    environment: org-deploy-app
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
