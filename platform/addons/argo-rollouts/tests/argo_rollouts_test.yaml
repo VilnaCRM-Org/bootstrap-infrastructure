@@ -1,7 +1,10 @@
 suite: argo-rollouts
 templates:
   - templates/networkpolicy.yaml
+  - templates/rbac.yaml
   - charts/argo-rollouts/templates/controller/clusterrole.yaml
+  - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+  - charts/argo-rollouts/templates/aggregate-roles.yaml
   - charts/argo-rollouts/templates/controller/configmap.yaml
   - charts/argo-rollouts/templates/controller/deployment.yaml
   - charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
@@ -37,20 +40,70 @@ tests:
       - equal:
           path: data.trafficRouterPlugins
           value: "- location: file:///plugins/gatewayapi\n  name: argoproj-labs/gatewayAPI"
-  - it: Gateway API access is get, list and update of HTTPRoutes only
+  - it: the chart renders no cluster-wide RBAC
     values: [../values.yaml, ../values-test.yaml]
-    template: charts/argo-rollouts/templates/controller/clusterrole.yaml
+    templates:
+      - charts/argo-rollouts/templates/controller/clusterrole.yaml
+      - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+      - charts/argo-rollouts/templates/aggregate-roles.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the controller has Roles in its own namespace and in the service namespace only
+    values: [../values.yaml, ../values-test.yaml]
+    release: {namespace: argo-rollouts}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - matchRegex: {path: kind, pattern: '^Role(Binding)?$'}
+      - matchRegex: {path: metadata.namespace, pattern: '^(argo-rollouts|website-test)$'}
+      - equal: {path: metadata.namespace, value: website-test}
+        documentIndex: 0
+  - it: the service namespace Role has no Secret, no Job creation and no Deployment
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: rules, count: 12}
+      - notContains: {path: rules, content: {resources: [secrets]}, any: true}
+      - notContains: {path: rules, content: {resources: [deployments]}, any: true}
+      - contains:
+          path: rules
+          content: {apiGroups: [batch], resources: [jobs], verbs: [list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get, update]}
+  - it: the only readable Secret is the notification Secret by name
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 2
     asserts:
       - contains:
           path: rules
           content:
-            apiGroups: [gateway.networking.k8s.io]
-            resources: [httproutes]
-            verbs: [get, list, update]
-      - contains:
-          path: rules
-          content: {apiGroups: [""], resources: [configmaps], verbs: [get, list, watch]}
-      - lengthEqual: {path: rules, count: 15}
+            apiGroups: [""]
+            resources: [secrets]
+            resourceNames: [argo-rollouts-notification-secret]
+            verbs: [list, watch]
+          count: 1
+  - it: the controller watches the namespace of its Role
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespaced}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespace=website}
+  - it: a controller that is not limited to the namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {argo-rollouts.controller.extraArgs: []}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
+  - it: a controller limited to another namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {serviceNamespace: website}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
   - it: the CRDs survive a disabled or deleted add-on
     values: [../values.yaml, ../values-test.yaml]
     template: charts/argo-rollouts/templates/crds/rollout-crd.yaml
@@ -90,14 +143,14 @@ tests:
               - ipBlock: {cidr: 10.89.0.3/32}
             ports: [{protocol: TCP, port: 6443}]
   - it: an enabled add-on without API server endpoints does not render
-    values: [../values.yaml]
-    set: {enabled: true}
+    values: [../values.yaml, ../values-test.yaml]
+    set: {apiServer.cidrs: []}
     template: templates/networkpolicy.yaml
     asserts:
       - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
   - it: an open range does not render
-    values: [../values.yaml]
-    set: {enabled: true, apiServer.cidrs: [10.89.1.1/32, 0.0.0.0/0]}
+    values: [../values.yaml, ../values-test.yaml]
+    set: {apiServer.cidrs: [10.89.1.1/32, 0.0.0.0/0]}
     template: templates/networkpolicy.yaml
     asserts:
       - failedTemplate:

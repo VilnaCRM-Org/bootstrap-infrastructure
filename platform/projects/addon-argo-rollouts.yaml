@@ -1,9 +1,10 @@
-# Project of the add-on Application `argo-rollouts` (issue 421). It needs three
-# cluster-scoped kinds: CustomResourceDefinition (Rollout, AnalysisRun and the
-# other upstream CRDs), ClusterRole and ClusterRoleBinding (the controller works in
-# every service namespace). Like addon-argocd, a change here can therefore grant
-# any permission; CODEOWNERS review of /platform/ is the control. It may not write
-# a Secret, a Role or its own Namespace. Argo CD's own objects are blacklisted.
+# Project of the add-on Application `argo-rollouts` (issue 421). Its only
+# cluster-scoped kind is CustomResourceDefinition (Rollout, AnalysisRun and the
+# other upstream CRDs). It may write no ClusterRole and no ClusterRoleBinding, so
+# it cannot grant rights outside its destinations: its own namespace and the
+# website namespaces, where the controller has one Role. The RBAC objects are
+# pinned in platform/rbac/argo-rollouts.yaml (PT015). It may not write a Secret or
+# a Namespace. Argo CD's own objects are blacklisted.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -16,13 +17,13 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: argo-rollouts
+    - server: https://kubernetes.default.svc
+      namespace: website
+    - server: https://kubernetes.default.svc
+      namespace: website-test
   clusterResourceWhitelist:
     - group: apiextensions.k8s.io
       kind: CustomResourceDefinition
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRole
-    - group: rbac.authorization.k8s.io
-      kind: ClusterRoleBinding
   namespaceResourceWhitelist:
     - group: apps
       kind: Deployment
@@ -30,6 +31,10 @@ spec:
       kind: ConfigMap
     - group: ''
       kind: ServiceAccount
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
     - group: policy
       kind: PodDisruptionBudget
     - group: networking.k8s.io
