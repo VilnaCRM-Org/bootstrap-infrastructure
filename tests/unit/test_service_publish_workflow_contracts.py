@@ -1067,8 +1067,8 @@ def test_secrets_reach_only_the_signing_steps_and_only_in_secret_mode() -> None:
 
 def test_signing_steps_use_the_key_before_the_keyless_flow() -> None:
     for name, keyless_marker in (
-        ("Sign and attest the image", 'cosign sign --yes --recursive "$reference"'),
-        ("Sign and verify the chart", 'cosign sign --yes "$reference"'),
+        ("Sign and attest the image", 'sigstore sign --yes --recursive "$reference"'),
+        ("Sign and verify the chart", 'sigstore sign --yes "$reference"'),
     ):
         script = step(name)["run"]
         first_keyless = script.index(keyless_marker)
@@ -1483,6 +1483,11 @@ case "$cmd" in
     ;;
   *)
     echo "$cmd $* key=${COSIGN_PRIVATE_KEY:+set}" >> "$log"
+    count="$(grep -Ec '^(sign|attest) ' "$log" || true)"
+    if [[ -n "${STUB_DIR:-}" && -f "$STUB_DIR/fail-$count" ]]; then
+      cat "$STUB_DIR/fail-$count" >&2
+      exit 1
+    fi
     ;;
 esac
 """
@@ -2013,6 +2018,124 @@ def test_signing_accepts_identical_package_lists_on_both_platforms(
 
 
 # Verify the image signatures and attestations (stub cosign and docker)
+
+
+REKOR = "https://rekor.sigstore.dev/api/v1/log/entries"
+SIGNING = f"signing [{IMAGE}@{INDEX_DIGEST}]: recursively signing: signing digest"
+# The first two are the messages of the failed runs 51071662797 and 51072253278.
+OUTAGES = {
+    "502": f'signing bundle: error signing bundle: Post "{REKOR}": giving up after 2 '
+    "attempt(s): status 502: <html><head>\n<h1>Error: Server Error</h1>",
+    "conflict-timeout": "signing bundle: error signing bundle: failed to fetch "
+    f'conflicting entry: Get "{REKOR}/3f28": context deadline exceeded',
+    "conflict-502": "failed to fetch conflicting entry: "
+    "[GET /api/v1/log/entries/{entryUUID}][502] getLogEntryByUUID default {}",
+    "conflict-404": "failed to fetch conflicting entry: "
+    "[GET /api/v1/log/entries/{entryUUID}][404] getLogEntryByUuidNotFound",
+    "default-503": "[POST /api/v1/log/entries][503] createLogEntry default {}",
+    "429": f'Post "{REKOR}": giving up after 2 attempt(s): status 429: slow down',
+    "fulcio-timeout": 'Post "https://fulcio.sigstore.dev/api/v2/signingCert": '
+    "net/http: TLS handshake timeout",
+    "reset": f'Post "{REKOR}": read tcp 10.0.0.1:1->10.0.0.2:443: read: '
+    "connection reset by peer",
+    "eof": f'Post "{REKOR}": EOF',
+    # The line cosign v3.1.6 prints (checked against the pinned binary with a stub
+    # Fulcio): it names no URL.
+    "fulcio-503": "signing bundle: error signing bundle: Fulcio returned 503: "
+    '{"code": 503, "message": "synthetic outage"}',
+    "fulcio-500": "signing bundle: error signing bundle: Fulcio returned 500: oops",
+    "fulcio-429": "signing bundle: error signing bundle: Fulcio returned 429: "
+    "slow down",
+}
+PERMANENT = {
+    "bad-request": "[POST /api/v1/log/entries][400] createLogEntryBadRequest {}",
+    "conflict": "[POST /api/v1/log/entries][409] createLogEntryConflict {}",
+    "status-400": f'Post "{REKOR}": giving up after 2 attempt(s): status 400: no',
+    "tls": f'Post "{REKOR}": tls: failed to verify certificate: x509: unknown CA',
+    "registry": 'Put "http://localhost:5000/v2/x": context deadline exceeded',
+    "registry-502": 'Put "https://ghcr.io/v2/x": giving up after 2 attempt(s): '
+    "status 502",
+    "key": "getting signer: reading key: decrypt: encrypted: decryption failed",
+    "verification": "signing bundle: error signing bundle: failed to verify log "
+    "inclusion: not enough verified log entries from transparency log: 0 < 1",
+    "look-alike": 'Post "https://rekor.sigstore.dev.example.com/api": i/o timeout',
+    "fulcio-400": "signing bundle: error signing bundle: Fulcio returned 400: "
+    '{"code": 400, "message": "bad token"}',
+    "fulcio-401": "signing bundle: error signing bundle: Fulcio returned 401: no",
+    "fulcio-404": "signing bundle: error signing bundle: Fulcio returned 404: no",
+    "fulcio-four-digits": "signing bundle: error signing bundle: "
+    "Fulcio returned 5030: x",
+    "fulcio-prefix": "signing bundle: error signing bundle: Fulcio returned 1503: x",
+    "fulcio-no-colon": "signing bundle: error signing bundle: Fulcio returned 503",
+    "other-line": "wrong password\n"
+    f'note: Post "{REKOR}": giving up after 2 attempt(s): status 502',
+}
+
+
+def fail_calls(tmp_path: Path, message: str, *numbers: int) -> None:
+    """Make the given sign and attest calls (counted from 1) fail with ``message``."""
+    write_stub(tmp_path / "bin", "sleep", f"echo \"$1\" >> '{tmp_path}/sleeps'\n")
+    for number in numbers:
+        text = f"Signing artifact...\nError: {SIGNING}: {message}\n"
+        (tmp_path / f"stub/fail-{number}").write_text(text, encoding="utf-8")
+
+
+def sleeps(tmp_path: Path) -> list[str]:
+    path = tmp_path / "sleeps"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+@pytest.mark.parametrize("name", sorted(OUTAGES))
+@pytest.mark.parametrize("number", [1, 2, 6, 10])
+def test_signing_repeats_the_same_call_after_a_sigstore_outage(
+    tmp_path: Path, name: str, number: int
+) -> None:
+    seed_image(tmp_path)
+    result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 0
+    expected = calls_of(tmp_path)
+    (tmp_path / "calls.log").unlink()
+    fail_calls(tmp_path, OUTAGES[name], number)
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out == {"signatures": "key+keyless"}
+    assert "attempt 1 of 4" in result.stdout and SIGNING in result.stderr
+    assert sleeps(tmp_path) == ["10"]
+    # Exactly the failed call runs again, with the same arguments and the same method.
+    expected.insert(number - 1, expected[number - 1])
+    assert calls_of(tmp_path) == expected
+
+
+def test_signing_fails_closed_after_four_attempts(tmp_path: Path) -> None:
+    seed_image(tmp_path)
+    fail_calls(tmp_path, OUTAGES["502"], *range(6, 30))
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 1 and out == {}
+    assert "did not answer in 4 attempts" in result.stdout
+    assert sleeps(tmp_path) == ["10", "40", "90"]
+    assert len(calls_of(tmp_path)) == 9
+
+
+@pytest.mark.parametrize("name", sorted(PERMANENT))
+def test_signing_never_repeats_another_failure(tmp_path: Path, name: str) -> None:
+    seed_image(tmp_path)
+    fail_calls(tmp_path, PERMANENT[name], 2)
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 1 and out == {}
+    assert len(calls_of(tmp_path)) == 2 and sleeps(tmp_path) == []
+
+
+def test_only_signing_calls_are_repeated_and_both_steps_share_the_rule() -> None:
+    names = ("Sign and attest the image", "Sign and verify the chart")
+    blocks = [script for script in all_runs() if "sigstore() {" in script]
+    assert [step(name)["run"] for name in names] == blocks
+    bodies = [
+        script[script.index("sigstore() {") :].split("\n}\n")[0] for script in blocks
+    ]
+    assert bodies[0] == bodies[1]
+    for script in all_runs():
+        assert not re.search(r"^\s*cosign (sign|attest) ", script, re.MULTILINE)
+        assert "sigstore verify" not in script
 
 
 def envelope(predicate_type: str, predicate: Any, digest: str = INDEX_HEX) -> str:
