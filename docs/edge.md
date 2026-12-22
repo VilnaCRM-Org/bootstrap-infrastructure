@@ -7,7 +7,7 @@ the holding page. Stories: S3.1 (#407) and S4.10 (#428). The product choice is
 ADR-52 in the
 [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
-The add-on is off in every environment. With `enabled: false` it renders
+The add-on is on in test and off in prod. With `enabled: false` it renders
 nothing, the Gateway API CRDs included.
 
 ## Contract for routes
