@@ -150,12 +150,14 @@ Do test first, and prod only after every check has passed in test.
 Before the start:
 
 - the NetworkPolicy rule that lets `cloudflared` reach Traefik is on `main`;
-- the owner has accepted ADR-52;
-- the namespaces `edge` and `holding-page` exist. Turn `edge` on in the add-on
-  `namespaces` for the environment; `holding-page` still needs its entry there.
-  `website-test` and `website` come from the tenancy chart;
-- the holding-page chart creates the RoleBinding `edge-traefik`. Traefik loads no
-  route until the binding exists in every route namespace.
+- the owner has accepted that Traefik reads Secrets in the route namespaces (see
+  "Access of Traefik");
+- the namespaces `edge` and `holding-page` are turned on in the add-on `namespaces`
+  for the environment. `website-test` and `website` come from the tenancy chart.
+
+Traefik loads no route until the RoleBinding `edge-traefik` exists in every route
+namespace. The holding-page chart creates its own one, so the edge and the holding
+page are enabled together.
 
 | Step | Action | Check |
 | --- | --- | --- |
@@ -164,6 +166,7 @@ Before the start:
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
 | 4 | Route the public hosts to the edge on the ingress tunnel (#416) | Each host answers over HTTPS |
 | 5 | Send a request with a forged `CF-Connecting-IP` through Cloudflare to a backend that shows its headers | The backend sees the real address |
+| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
 If the pods run but the Gateway never gets `Programmed`, read the Traefik log:
 a refused list call points to a missing RoleBinding, a timeout to the API server

@@ -23,6 +23,7 @@ to undo.
 | PodDisruptionBudget | Prod only, `minAvailable: 1`. |
 | Service | ClusterIP, port 80 to the container port 8080. |
 | HTTPRoute | Explicit `hostnames`, `PathPrefix /`, attached to the edge Gateway. |
+| RoleBinding `edge-traefik` | Lets Traefik read this namespace through the ClusterRole `edgeRole`, which the edge add-on creates ([edge](edge.md), "Access of Traefik"). |
 | NetworkPolicy | Ingress only from the pods labelled `edgePodLabels` in namespace `gateway.namespace`, port 8080. No egress. |
 
 The image digest was resolved at `ghcr.io` for tag `2.44.3` on 2026-12-22. The
@@ -49,29 +50,27 @@ does not replace the cluster check under "Enable".
 | container port 8080 | fixed | The Traefik pods connect to the pod port, not the Service port. |
 
 The Gateway's `allowedRoutes` must also admit the `holding-page` namespace
-(the k3d harness admits namespaces by label). The names above are the harness
-values; S3.1 was not merged when this was written, so confirm them against its
-merged chart.
+(the k3d harness admits namespaces by label). The [edge add-on](edge.md) uses
+exactly these names and admits `holding-page` on all three hosts.
 
 ## Namespace
 
 The add-on's directory name is its namespace (`holding-page`), as the add-on
 ApplicationSet and project require. Neither creates it: the shared template
 has no `CreateNamespace` sync option, and an add-on project may not manage
-`Namespace`. `cloudflared` gets its namespace from first boot. The per-add-on
-namespace mechanism of S4.3 (branch `feat/421-core-addons`) had no commit when
-this was written, so this add-on builds none. It needs `holding-page` to exist
-(created by that mechanism, or by one reviewed manual `kubectl create
-namespace`) before it is enabled.
+`Namespace`. The add-on `namespaces` creates it: turn `holding-page` on in its
+values file of the environment before this add-on is enabled.
 
 ## Enable
 
 Test, in one reviewed change that sets `enabled: true` in
 `platform/addons/holding-page/values-test.yaml`, only when all hold:
 
-1. The Gateway API CRDs (`Gateway`, `HTTPRoute`) exist on the test cluster.
-2. The edge Gateway of S3.1 is merged, synced and `Programmed`, and its name,
-   namespace, listener and Traefik pod labels equal the values above.
+1. The edge add-on is enabled in the same change, or already is. It brings the
+   Gateway API CRDs, and its Gateway stays not `Programmed` until the RoleBinding
+   of this add-on exists.
+2. The name and namespace of its Gateway and the labels of the Traefik pods equal
+   the values above.
 3. The namespace `holding-page` exists and the Gateway admits it.
 4. The Cloudflare records of S3.7 for the test twins point at the tunnel, and
    the tunnel routes the hosts to the edge Service.

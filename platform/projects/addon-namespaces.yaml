@@ -22,6 +22,9 @@ spec:
     - group: ''
       kind: Namespace
       name: edge
+    - group: ''
+      kind: Namespace
+      name: holding-page
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

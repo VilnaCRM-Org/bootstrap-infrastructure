@@ -2,6 +2,7 @@ suite: holding page
 templates:
   - templates/configmap.yaml
   - templates/deployment.yaml
+  - templates/edge-access.yaml
   - templates/service.yaml
   - templates/httproute.yaml
   - templates/networkpolicy.yaml
@@ -283,3 +284,23 @@ tests:
       - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'health = true'}
       - equal: {path: metadata.name, value: holding-page}
       - exists: {path: 'data["index.html"]'}
+  - it: binds Traefik of the edge to the role of the environment
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/edge-access.yaml
+    asserts:
+      - equal: {path: metadata.name, value: edge-traefik}
+      - equal: {path: roleRef, value: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edge-traefik-test}}
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: traefik, namespace: edge}]}
+  - it: prod binds the prod role
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/edge-access.yaml
+    asserts:
+      - equal: {path: roleRef.name, value: edge-traefik-prod}
+  - it: a missing edge role fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, edgeRole: ""}
+    template: templates/edge-access.yaml
+    asserts:
+      - failedTemplate: {errorMessage: edgeRole is required when enabled}

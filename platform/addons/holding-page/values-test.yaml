@@ -3,6 +3,7 @@
 # `holding-page` exists and is admitted by the Gateway. Then set `enabled: true`.
 enabled: false
 replicas: 1
+edgeRole: edge-traefik-test
 zone: vilnacrmtest.com
 hostnames:
   - vilnacrmtest.com

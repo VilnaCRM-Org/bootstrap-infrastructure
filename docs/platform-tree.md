@@ -536,8 +536,8 @@ k3s kube-router accepting node-local sources.
 `platform/addons/holding-page` is the second plain local chart (issue 772,
 S39.12): a static holding page for the apex, `www` and `app` hosts, disabled in
 every environment. Its project `addon-holding-page` allows ConfigMap, Service,
-Deployment, PodDisruptionBudget, NetworkPolicy and Gateway API `HTTPRoute` in
-the `holding-page` namespace; see [holding page](holding-page.md).
+Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
+`HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
 ## Edge add-on
 
