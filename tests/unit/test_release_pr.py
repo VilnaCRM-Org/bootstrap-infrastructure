@@ -54,6 +54,7 @@ class FakeGitHub:
         if release is not None:
             self.files["main"][rr.RELEASE_PATH] = release
         self.pulls: list[dict[str, Any]] = []
+        self.heads: dict[str, str] = {}
         self.writes: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.extra_file: str | None = None
@@ -62,17 +63,24 @@ class FakeGitHub:
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO and path == rr.RELEASE_PATH
-        text = self.files.get(ref, {}).get(path)
-        return None if text is None else (text, f"blob-{ref}")
+        name = self.heads.get(ref, "main" if ref == self.history[-1] else "")
+        text = self.files.get(name, {}).get(path)
+        return None if text is None else (text, f"blob-{name}")
+
+    def branch(self, repo: str, name: str) -> str | None:
+        assert repo == REPO and name == "main"
+        return self.history[-1] if self.history else None
 
     def add_pull(self, sha: str, **overrides: Any) -> int:
         branch = overrides.pop("branch", f"release/{sha}")
         number = len(self.pulls) + 1
+        head = f"{number:040x}"
+        self.heads[head] = branch
         pull = {
             "number": number,
             "state": "open",
             "user": {"login": BOT},
-            "head": {"ref": branch, "repo": {"full_name": REPO}},
+            "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": head},
             "commits": 1,
             **overrides,
         }
@@ -92,11 +100,8 @@ class FakeGitHub:
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
         if path.startswith("commits?"):
+            assert path.startswith(f"commits?sha={self.history[-1]}&per_page=")
             return [{"sha": item} for item in reversed(self.history)]
-        if path == "commits/main":
-            return {"sha": self.history[-1]}
-        if path == "git/ref/heads/main":
-            return {"object": {"sha": self.history[-1]}}
         if path.startswith("pulls?"):
             query = path.removeprefix("pulls?").split("&")
             assert "base=main" in query and "per_page=100" in query
@@ -365,6 +370,13 @@ def test_the_chart_must_name_the_service_and_a_version(
     registry.notes = notes
     with pytest.raises((rp.RefusedError, rr.RecordError), match=reason):
         planner(released(), registry).plan("website")
+
+
+def test_a_repository_without_main_is_refused() -> None:
+    github = released()
+    github.history = []
+    with pytest.raises(rp.RefusedError, match="has no branch main"):
+        planner(github, FakeRegistry(C4)).plan("website")
 
 
 def test_an_edited_release_file_stops_the_service() -> None:
