@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from _release_http import GitHub, HttpError, Registry, default_opener
+from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from release_record import (
@@ -151,26 +151,34 @@ class Planner:
     ) -> ReleaseRecord | None:
         """Return the newest commit whose publish run finished (both tags exist)."""
         for sha in commits:
-            tag = f"source-{sha}"
-            image = self.registry.manifest(f"vilnacrm-org/{service}", tag, tokens[0])
-            if image is None:
-                continue
-            chart = self.registry.manifest(
-                f"vilnacrm-org/charts/{service}", tag, tokens[1]
-            )
-            if chart is None:
-                continue
-            notes = chart.document.get("annotations") or {}
-            if notes.get(TITLE_ANNOTATION) != service:
-                raise RefusedError("the chart is not named like the service")
-            return ReleaseRecord(
-                service=service,
-                source_sha=sha,
-                image_digest=image.digest,
-                chart_version=notes.get(VERSION_ANNOTATION, ""),
-                chart_digest=chart.digest,
-            )
+            image, chart = self._artifacts(service, sha, tokens)
+            if image and chart:
+                return _record(service, sha, image, chart)
         return None
+
+    def _artifacts(
+        self, service: str, sha: str, tokens: tuple[str, str]
+    ) -> tuple[Manifest | None, Manifest | None]:
+        """Return the image and the chart that the tags of ``sha`` point at."""
+        tag = f"source-{sha}"
+        image = self.registry.manifest(f"vilnacrm-org/{service}", tag, tokens[0])
+        if image is None:
+            return None, None
+        chart = f"vilnacrm-org/charts/{service}"
+        return image, self.registry.manifest(chart, tag, tokens[1])
+
+
+def _record(service: str, sha: str, image: Manifest, chart: Manifest) -> ReleaseRecord:
+    notes = chart.document.get("annotations") or {}
+    if notes.get(TITLE_ANNOTATION) != service:
+        raise RefusedError("the chart is not named like the service")
+    return ReleaseRecord(
+        service=service,
+        source_sha=sha,
+        image_digest=image.digest,
+        chart_version=notes.get(VERSION_ANNOTATION, ""),
+        chart_digest=chart.digest,
+    )
 
 
 @dataclass(frozen=True)

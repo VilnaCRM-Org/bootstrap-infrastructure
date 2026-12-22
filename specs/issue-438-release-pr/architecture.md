@@ -106,6 +106,30 @@ chart:
   `ghcr.io/vilnacrm-org/charts/<service>`, so the file cannot point elsewhere.
 - The image digest is the first `digest:` line, because the website's Makefile reads its predecessor there.
 - The chart does not contain the image digest. The Application passes it as `vilna-service.image.digest` (S8.1).
+- `release.yaml` itself must stay out of the packaged chart (`.helmignore`), or each release would change the chart.
+
+### Where the chart comes from
+
+Both environments take the chart from the registry (OCI), never from git: the Application's source is
+`oci://ghcr.io/vilnacrm-org/charts/<service>` with the chart digest as revision. Git holds only `release.yaml`. The chart
+digest covers the templates, the values of both environments and the packaged library, so the library must be inside the
+chart when `service-publish.yml` packages it. Argo CD resolves no dependency.
+
+### Who approves and merges a release PR
+
+The author is the App, so a maintainer can approve it.
+
+- **Until S8.3**, a person merges it. If the rulesets of `website` require the code owner of `/deploy/`, that is
+  `@Kravalg` for every release.
+- **With S8.3**, `vilna-release` merges its own pull requests. `main` gets two rulesets. Ruleset A requires a pull
+  request and the checks, and nobody can bypass it. Ruleset B requires the review and the code owner, and only
+  `vilna-release` can bypass it, only through a pull request.
+
+The bypass does not open the rest of `/deploy/`, because the checks of ruleset A include the shape check: a pull request
+of the App passes only when it changes `release.yaml` alone, and a pull request of a person fails when it touches that
+file. CODEOWNERS needs no exception, and an exception would help nobody but a person. The shape check must run code that
+the pull request cannot change. How to do that on the GitHub Free plan, where organisation rulesets may not be available,
+is a question for S8.3.
 
 ## The chain
 
@@ -115,7 +139,7 @@ chart:
 | 2 | Build, sign, publish, tag `source-<sha>` | `website`, reusable `service-publish.yml` pinned by commit | `GITHUB_TOKEN`, cosign key in the environment `publish`, OIDC | The pinned workflow | Both signatures and all attestations verify |
 | 3 | Find the build, open the release PR | bootstrap `release-pr.yml`, every 15 minutes | Plan job: read-only token. Open job: `vilna-release` | This repository's `main`, the tenant catalog, `cosign.pub`. No tag and no text of the service repository | See "What is verified" |
 | 4 | Merge the release PR | `website` | A person, or the App after S8.3 | Step 3 | S8.3 adds the shape check |
-| 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled by digest |
+| 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
 | 7 | Choose the newest soaked release | bootstrap `promote.yml`, on a schedule | `vilna-release` | The deploy state of test | No hold, no failure, soak at least 1 hour, signatures again |
 | 8 | Fast-forward `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The target is a commit of `main` and descends from `deploy/prod` |

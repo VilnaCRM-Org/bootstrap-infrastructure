@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 GITHUB_API = "https://api.github.com"
@@ -53,18 +53,21 @@ def default_opener() -> Opener:
     return urllib.request.build_opener(_NoRedirect).open
 
 
-def request(
-    opener: Opener,
-    url: str,
-    *,
-    method: str = "GET",
-    headers: Mapping[str, str] | None = None,
-    body: bytes | None = None,
-) -> bytes:
+@dataclass(frozen=True)
+class Call:
+    """One HTTP request."""
+
+    url: str
+    method: str = "GET"
+    headers: Mapping[str, str] = field(default_factory=dict)
+    body: bytes | None = None
+
+
+def request(opener: Opener, call: Call) -> bytes:
     """Send one request and return its body; raise ``HttpError`` otherwise."""
-    where = f"{method} {urllib.parse.urlsplit(url).path}"
+    where = f"{call.method} {urllib.parse.urlsplit(call.url).path}"
     message = urllib.request.Request(
-        url, data=body, method=method, headers=dict(headers or {})
+        call.url, data=call.body, method=call.method, headers=dict(call.headers)
     )
     try:
         with opener(message, timeout=TIMEOUT) as response:
@@ -88,19 +91,15 @@ class GitHub:
     def call(self, method: str, path: str, payload: Any = None) -> Any:
         """Call ``path`` and return the decoded JSON (``None`` without a body)."""
         body = None if payload is None else json.dumps(payload).encode()
-        data = request(
-            self.opener,
-            f"{GITHUB_API}/{path}",
-            method=method,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "Authorization": f"Bearer {self.token}",
-                "Content-Type": "application/json",
-                "User-Agent": "release-automation",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-            body=body,
-        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {self.token}",
+            "Content-Type": "application/json",
+            "User-Agent": "release-automation",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        call = Call(f"{GITHUB_API}/{path}", method, headers, body)
+        data = request(self.opener, call)
         return json.loads(data) if data else None
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
@@ -135,7 +134,7 @@ class Registry:
             {"service": "ghcr.io", "scope": f"repository:{repository}:pull"}
         )
         try:
-            data = request(self.opener, f"{REGISTRY}/token?{query}")
+            data = request(self.opener, Call(f"{REGISTRY}/token?{query}"))
         except HttpError as error:
             if error.status in {401, 403, 404}:
                 return None
@@ -144,12 +143,12 @@ class Registry:
 
     def manifest(self, repository: str, reference: str, token: str) -> Manifest | None:
         """Return the manifest of a tag, or ``None`` when the tag does not exist."""
+        call = Call(
+            f"{REGISTRY}/v2/{repository}/manifests/{reference}",
+            headers={"Accept": MANIFEST_TYPES, "Authorization": f"Bearer {token}"},
+        )
         try:
-            data = request(
-                self.opener,
-                f"{REGISTRY}/v2/{repository}/manifests/{reference}",
-                headers={"Accept": MANIFEST_TYPES, "Authorization": f"Bearer {token}"},
-            )
+            data = request(self.opener, call)
         except HttpError as error:
             if error.status == 404:
                 return None

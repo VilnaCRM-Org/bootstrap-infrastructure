@@ -150,5 +150,5 @@ def test_the_default_opener_never_follows_a_redirect(
 ) -> None:
     base, seen = redirecting_server
     with pytest.raises(web.HttpError) as caught:
-        web.request(web.default_opener(), f"{base}/start")
+        web.request(web.default_opener(), web.Call(f"{base}/start"))
     assert caught.value.status == 302 and seen == ["/start"]
