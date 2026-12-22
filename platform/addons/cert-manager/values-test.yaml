@@ -1,4 +1,6 @@
-enabled: true
+# Off until an issuer is needed (S3.2): its RBAC needs a review first, because the
+# upstream ClusterRoles read and write Secrets in every namespace.
+enabled: false
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]

@@ -1,4 +1,4 @@
-# Off until test is proven. Two controllers and webhooks on different nodes.
+# Off until S3.2 has reviewed its RBAC and test is proven. Two controllers and webhooks on different nodes.
 enabled: false
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:

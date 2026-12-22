@@ -6,32 +6,17 @@ enabled: false
 # render fails when it is empty.
 apiServer:
   cidrs: []
+# The one namespace the controller works in. v1.10.2 watches either one namespace
+# or all of them, so a second service needs its own review. The same name must be in
+# argo-rollouts.controller.extraArgs, or the render fails.
+serviceNamespace: ""
 argo-rollouts:
   crdAnnotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # No RBAC from the chart: templates/rbac.yaml has the reviewed Roles.
   createClusterAggregateRoles: false
-  # Least RBAC that the upstream chart allows: no rules for other traffic
-  # providers. The chart's own gatewayAPI switch also grants ConfigMap writes and
-  # four more route kinds, so only HTTPRoute is added here. Plugin v0.18.0 calls
-  # get, list and update.
-  providerRBAC:
-    enabled: true
-    providers:
-      istio: false
-      smi: false
-      ambassador: false
-      awsLoadBalancerController: false
-      awsAppMesh: false
-      traefik: false
-      apisix: false
-      contour: false
-      glooPlatform: false
-      gatewayAPI: false
-    additionalRules:
-      - apiGroups: [gateway.networking.k8s.io]
-        resources: [httproutes]
-        verbs: [get, list, update]
   controller:
+    createClusterRole: false
     replicas: 1
     image:
       registry: quay.io

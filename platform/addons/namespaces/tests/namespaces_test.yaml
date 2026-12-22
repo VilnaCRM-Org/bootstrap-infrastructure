@@ -13,11 +13,8 @@ tests:
   - it: renders the enabled namespaces in test
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 1}
       - equal: {path: metadata.name, value: argo-rollouts}
-        documentIndex: 0
-      - equal: {path: metadata.name, value: cert-manager}
-        documentIndex: 1
   - it: every namespace enforces the restricted profile and is never pruned
     set:
       namespaces: {argo-rollouts: {enabled: true}}

@@ -9,6 +9,11 @@ tests:
     template: templates/networkpolicies.yaml
     asserts:
       - hasDocuments: {count: 0}
+  - it: is off in test (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
   - it: is off in prod (the dependency condition drops the subchart)
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicies.yaml
@@ -16,6 +21,7 @@ tests:
       - hasDocuments: {count: 0}
   - it: every pod reaches only DNS and the test API server
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/networkpolicies.yaml
     asserts:
       - hasDocuments: {count: 2}
@@ -40,7 +46,7 @@ tests:
         documentIndex: 1
   - it: only the controller reaches the public HTTPS services of an ACME issuer
     values: [../values.yaml, ../values-test.yaml]
-    set: {issuers.cloudflareDns01: {enabled: true, zones: [example.com]}}
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com]}}
     template: templates/networkpolicies.yaml
     documentIndex: 2
     asserts:

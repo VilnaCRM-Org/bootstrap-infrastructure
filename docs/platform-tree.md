@@ -58,8 +58,9 @@ its own entry in a reviewed pull request. Wildcards are never allowed.
 `Namespace` is allowed only in `platform-tenancy` and, with exact names, in
 `addon-namespaces` (see [Namespaces of the add-ons](#namespaces-of-the-add-ons)).
 `argocd` may write `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`
-and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` may write the first three;
-`cert-manager` these three, the two webhook configurations and `ClusterIssuer`.
+and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` only
+`CustomResourceDefinition`; `cert-manager` the first three, the two webhook
+configurations and `ClusterIssuer`.
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -180,8 +181,9 @@ targets.
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
 | PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons` and `tenancy` (the shape of `tenancy` is checked by TN013 in `platform_tenancy.py`), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
-| PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`); an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails) also fails. |
+| PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
+| PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects). |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `platform/addons/argo-rollouts/templates/rbac.yaml` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins) also fails. |
 
 ## Local end-to-end run
 
@@ -408,22 +410,72 @@ add-on is Healthy before the Gateway API CRDs exist.
   sha256 of a `file://` plugin.
 - The pinned sha256 is of the linux/amd64 binary in the image. It differs from
   the release asset of the same version, which is built with other linker flags.
-- Cluster-scoped kinds: `CustomResourceDefinition`, `ClusterRole` and
-  `ClusterRoleBinding`. The upstream ClusterRole reads every Secret and writes
-  ReplicaSets, Services and Jobs in every namespace; the chart has no switch for
-  that. The rules of all other traffic providers are off, and Gateway API access
-  is `get`, `list` and `update` of HTTPRoutes only.
+- Rights: the chart's ClusterRole is off, because it reads every Secret and writes
+  workloads in every namespace. The controller runs with `--namespaced` and has one
+  Role in the namespace of the website (`website-test` in `local` and `test`,
+  `website` in `prod`) and one in its own namespace. See the table below.
+- The project may write no ClusterRole and no ClusterRoleBinding. PT015 pins the
+  Roles and RoleBindings in `platform/rbac/argo-rollouts.yaml`, so any other RBAC
+  object or rule fails CI in every environment, also while the add-on is off.
 - The NetworkPolicy accepts no connection and allows only DNS and the API server
   (see below). An AnalysisTemplate that queries a metrics store needs one more
   egress rule.
 - The CRDs carry `Prune=false,Delete=false`, so turning the add-on off never
   deletes a Rollout.
 
+The Role in the website namespace follows the API calls of v1.10.2 and plugin v0.18.0
+for a canary with HTTPRoute weights and AnalysisRuns:
+
+| Rights | Reason |
+| --- | --- |
+| Rollouts and their status, AnalysisRuns, ReplicaSets: read and write | the canary itself |
+| Services: read and `patch` | the stable and canary selectors |
+| HTTPRoutes: `get`, `update` | weights; a route found by label also needs `list` |
+| AnalysisTemplates: read; events: `create`, `patch` | analysis and progress events |
+| Pods, Jobs, Ingresses, Experiments: `list`, `watch` | the controller starts only after these caches are filled |
+
+In its own namespace it uses the lock Lease and reads its two ConfigMaps by name. It
+may list one Secret by name, `argo-rollouts-notification-secret`, which does not
+exist: the controller waits for that cache too.
+
+Features that need wider rights, each in its own review:
+
+| Feature | Would need |
+| --- | --- |
+| A second service | v1.10.2 watches one namespace or all of them: a second controller, or cluster-wide reads |
+| Job analysis, such as the in-cluster smoke of S37.4 | `create`, `get`, `delete` on Jobs |
+| Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
+| Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
+| `spec.restartAt` | `create` on `pods/eviction` |
+| `canaryMetadata` or `stableMetadata` | `get`, `update` on Pods |
+| `workloadRef` | `get`, `list`, `watch`, `update` on Deployments |
+| ClusterAnalysisTemplates | a cluster-wide controller |
+| Notifications | the Secret above and egress to the service |
+
+`scripts/platform_rollouts_smoke.py` proves the Roles in the e2e: a Rollout becomes
+Healthy, its canary is aborted by an AnalysisRun, and SubjectAccessReviews confirm
+that the controller cannot read Secrets, create Jobs or Pods, or write in another
+namespace.
+
 To bump it, replace `charts/*.tgz` (compare its sha256 with the asset of the
 argo-helm GitHub release), then set the `Chart.yaml` versions and annotation, the
 two image references in `values.yaml`, `PLUGIN_SHA256` when the plugin changes,
 and the pins. `platform_tree.py vendor` does not support this chart, because it
-splits the image into registry and repository. Verify both images first:
+splits the image into registry and repository. Read the new controller source for
+API calls that the Roles do not allow; the smoke of the e2e covers only a canary.
+
+What is verified, and when:
+
+| Check | When |
+| --- | --- |
+| Chart archive against `vilnacrm.io/upstream-sha256` (PT004) | every pull request |
+| Rendered images equal the pinned digests (PV020) | every pull request, for `test` and `prod` |
+| Image digests against the registry content | every image pull, by the node |
+| Plugin binary against `PLUGIN_SHA256` | every pod start, by the init container |
+| Upstream signatures of the image digests | by hand at each bump, with the commands below; last done on 2026-12-22 |
+
+Follow-up: a CI job that runs the `cosign verify` commands when a pin changes. Until
+then the reviewer of a bump runs them:
 
 ```bash
 cosign verify ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi@<digest> \
@@ -436,9 +488,16 @@ cosign verify quay.io/argoproj/argo-rollouts@<digest> \
 
 ## cert-manager
 
-`platform/addons/cert-manager` runs cert-manager and holds its issuers. It is on in
-`local` and `test` and off in `prod`. Every issuer is off by default; `local` turns
-on the private CA, which proves the CRDs and the webhook in the e2e.
+`platform/addons/cert-manager` runs cert-manager and holds its issuers. It is on only
+in `local`, where the private CA proves the CRDs and the webhook in the e2e. Every
+issuer is off by default.
+
+**Before it is turned on in `test` or `prod` (S3.2), replace its RBAC.** The upstream
+ClusterRoles read and write Secrets in every namespace, and the chart has no switch
+for that. Do what `argo-rollouts` does: read which API calls the pinned version makes
+for the issuers in use, render local Roles for the namespaces that hold
+Certificates, pin them in `platform/rbac/cert-manager.yaml` and add the add-on to
+`RBAC_PINNED` (PT015).
 
 | Value | ClusterIssuers | Credential |
 | --- | --- | --- |
@@ -453,8 +512,6 @@ cert-manager writes the key of its own ACME account there.
   marks its CRDs only for Helm (`helm.sh/resource-policy: keep`), which Argo CD
   ignores when it prunes, so the CRDs and every Certificate would be deleted. Set
   the replica counts to 0 instead.
-- The controller reads and writes Secrets in every namespace, because it stores the
-  issued certificates there. The chart has no switch for that.
 - The NetworkPolicies allow DNS and the API server for every pod, connections to the
   webhook port, and public HTTPS for the controller only while an ACME issuer is on.
   DNS-01 self-checks use DNS over HTTPS.
@@ -474,8 +531,9 @@ cert-manager writes the key of its own ACME account there.
 2. Store it as Secret `cloudflare-dns01-token`, key `api-token`, in namespace
    `cert-manager`, as a SealedSecret made with the certificate of that cluster. This
    needs the Sealed Secrets add-on. Do not commit or paste the token itself.
-3. In a pull request, set `issuers.cloudflareDns01.enabled: true` and `zones` in
-   `values-test.yaml`. Request a certificate from `letsencrypt-staging` first (S3.2).
+3. After the RBAC review above, turn on `cert-manager` in `values-test.yaml` of the
+   add-on and of `namespaces`, and set `issuers.cloudflareDns01.enabled: true` and
+   `zones`. Request a certificate from `letsencrypt-staging` first (S3.2).
 
 `platform_versions.py ci` must have a schema for `ClusterIssuer` before an issuer is
 turned on in `test` or `prod`; today kubeconform refuses the kind (PV021).
