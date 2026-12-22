@@ -760,6 +760,9 @@ the S6.4 and S6.5 policies land; the cases in
 
 ### Config files (S7.14)
 
+S7.14 is a small addition of 2026-12-22 to the runtime config of S7.8, made for the
+website (S19.5). It has no entry in `epics.md` yet.
+
 `configFiles` mounts single keys of the chart's own ConfigMap as read-only files
 into the main container, with no init container. The website uses it for
 `/layout/runtime-config.js`: the image holds an empty file there, and the
