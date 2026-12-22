@@ -183,6 +183,8 @@ jobs:
             [[ -n "$line" ]] || continue
             [[ "$line" =~ $context_pattern ]] || fail "a build-contexts line must be name=docker-image://<registry>/<image>@<sha256 digest>"
             context_name="${BASH_REMATCH[1]}"
+            # buildx gives `context` and `dockerfile` a meaning of their own (the main context and the Dockerfile).
+            [[ "$context_name" != context && "$context_name" != dockerfile ]] || fail "build-contexts must not use the reserved name $context_name"
             [[ "$build_context_names" != *" $context_name "* ]] || fail "build-contexts sets $context_name twice"
             build_context_names+="$context_name "
             build_contexts+=("$line")
@@ -566,12 +568,12 @@ jobs:
           set -euo pipefail
           # The resolve step validated both lists; no entry contains whitespace.
           extra=()
-          read -r -a build_args <<< "$BUILD_ARGS"
-          for item in "${build_args[@]}"; do
+          read -r -a arg_items <<< "$BUILD_ARGS"
+          for item in "${arg_items[@]}"; do
             extra+=(--build-arg "$item")
           done
-          read -r -a build_contexts <<< "$BUILD_CONTEXTS"
-          for item in "${build_contexts[@]}"; do
+          read -r -a context_items <<< "$BUILD_CONTEXTS"
+          for item in "${context_items[@]}"; do
             extra+=(--build-context "$item")
           done
           status=0
@@ -679,12 +681,12 @@ jobs:
               <<< "$provenance" > /dev/null \
               || { echo "::error::the provenance does not record $1"; exit 1; }
           }
-          read -r -a build_args <<< "$BUILD_ARGS"
-          for item in "${build_args[@]}"; do
+          read -r -a arg_items <<< "$BUILD_ARGS"
+          for item in "${arg_items[@]}"; do
             recorded "build-arg:${item%%=*}" "${item#*=}"
           done
-          read -r -a build_contexts <<< "$BUILD_CONTEXTS"
-          for item in "${build_contexts[@]}"; do
+          read -r -a context_items <<< "$BUILD_CONTEXTS"
+          for item in "${context_items[@]}"; do
             recorded "context:${item%%=*}" "${item#*=}"
           done
           echo "Verified $reference: linux/amd64 and linux/arm64, SPDX SBOM and SLSA provenance each."
