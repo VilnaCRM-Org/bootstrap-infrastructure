@@ -24,9 +24,9 @@ These checks should be required in branch protection:
 | `Architecture` | `make test-architecture` | Import Linter contracts for package isolation and dependency direction |
 | `Structural` | `make test-pulumi && make test-repository-catalogs && make test-repository-fanout` | Pulumi project, workflow, catalog, and static fanout checks |
 | `Dependency Hygiene` | `make test-dependency-hygiene` | `uv lock --check` plus Deptry for missing, misplaced, and unused dependencies |
-| `Coverage` | `make test-coverage` after unit, policy, and integration suites | Combined branch-coverage gate; uses `make test-integration-unprivileged` when AWS-backed automation tests are not enabled |
-| `Local Battery` | `make ci-pr` or `make ci-pr-unprivileged` | Dockerized PR battery including image build and local gate composition |
-| `Mutation` | `make test-mutation` | Mutation analysis of the Pulumi component layer |
+| `Coverage` | `make test-coverage` on the data of the unit, policy, and integration jobs | Combined branch-coverage gate; the three suites run once, in their own jobs, and upload their coverage data |
+| `Local Battery` | `make ci-guardrails` or `make ci-guardrails-unprivileged` | Preview, destructive-diff, cost-proxy and IAM-input guardrails; the rest of `make ci-pr` is covered by the other required jobs |
+| `Mutation` (local only) | `make test-mutation` | Mutation analysis of the Pulumi component layer; runs only locally through `make ci`, never on GitHub |
 | `Run Bats Tests` | `make test-cli` | Makefile and CLI front-end regression suite |
 | `Secrets Scan` | `make test-secrets` | Gitleaks against tracked Git content |
 | `Dependency Audit` | `make test-deps-security` | `pip-audit --strict` for known Python vulnerabilities |
@@ -54,14 +54,16 @@ names from classic protection (keeping every other classic requirement), then
 rerun `--verify-only`; see `docs/ci-guardrails.md`. Other repositories retain their existing `Governance Promotion` and
 evidence requirements. The trusted publishers and evidence audits remain unchanged.
 
-`make ci-pr` is the canonical local equivalent of the real non-mutation
-pull-request battery and backs the required `Local Battery` check.
+`make ci-pr` is the canonical local equivalent of the whole non-mutation
+pull-request battery. On GitHub its parts run as separate jobs and the
+required `Local Battery` check runs only the guardrails
+(`make ci-guardrails`).
 Repositories without live AWS credentials or AWS-backed Pulumi variables can
 run `make ci-pr-unprivileged`, which swaps in
 `make test-integration-unprivileged`, `make test-preview-unprivileged`, and
 `make test-iam-validation-unprivileged`. `make test-iam-validation` remains a
 separate privileged step and is intentionally excluded from `make ci-pr`;
-`make ci` adds the slower required mutation layer on top.
+`make ci` adds the slower mutation layer on top; mutation never runs on GitHub.
 
 ## Scheduled quality monitoring
 

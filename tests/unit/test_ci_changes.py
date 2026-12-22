@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import runpy
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import ci_changes  # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[2]
 BASE = "a" * 40
 HEAD = "b" * 40
 
@@ -62,12 +64,80 @@ def test_empty_path_list_classifies_nothing():
 )
 def test_run_all_paths_enable_every_group(path):
     groups = ci_changes.classify(["docs/a.md", path])
-    assert groups == ci_changes.all_groups(True)
+    expected = ci_changes.all_groups(True)
+    # The cluster e2e has its own, narrower run-all list.
+    expected["cluster"] = ci_changes._matches(path, ci_changes.CLUSTER_RUN_ALL_PATTERNS)
+    assert groups == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/pr-heavy.yml",
+        "Makefile",
+        "Dockerfile",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/ci_changes.py",
+        "platform/addons/argocd/values.yaml",
+        "charts/vilna-service/Chart.yaml",
+        "scripts/platform_tree.py",
+        "scripts/_script_support.py",
+        "tests/fixtures/platform/tenancy/tenants/a.yaml",
+        "tests/fixtures/platform/argocd/x.yaml",
+        "tests/charts/vilna-service-consumer/values/valid/web.yaml",
+        "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml",
+    ],
+)
+def test_cluster_group_runs_for_its_inputs(path):
+    assert ci_changes.classify(["docs/a.md", path])["cluster"]
+
+
+def test_cluster_group_covers_every_test_path_that_the_platform_scripts_read():
+    scripts = sorted((ROOT / "scripts").glob("platform_*.py"))
+    named = {
+        path
+        for script in scripts
+        for path in re.findall(
+            r"tests/(?!unit/|pulumi/)[\w./-]+", script.read_text(encoding="utf-8")
+        )
+    }
+    assert any(path.startswith("tests/charts/") for path in named)
+    missed = [
+        path
+        for path in sorted(named)
+        if not ci_changes.classify([f"{path.rstrip('/')}/x"])["cluster"]
+    ]
+    assert missed == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".github/workflows/nightly-quality.yml",
+        ".github/workflows/k8s-edge-spike.yml",
+        ".github/workflows/pr-checks.yml",
+        ".github/actions/dev-image/action.yml",
+        "docker-compose.yml",
+        ".dockerignore",
+        ".env.empty",
+        "docs/ci-architecture.md",
+        "pulumi/app/x.py",
+        "tests/unit/test_x.py",
+        "scripts/pulumi_ci_guardrails.py",
+    ],
+)
+def test_cluster_group_skips_unrelated_paths(path):
+    groups = ci_changes.classify(["docs/a.md", path])
+    assert not groups["cluster"]
+    # Run-all paths still enable every other group.
+    if ci_changes._matches(path, ci_changes.RUN_ALL_PATTERNS):
+        assert all(value for name, value in groups.items() if name != "cluster")
 
 
 def test_platform_change_also_runs_python_contract_tests():
     groups = ci_changes.classify(["platform/apps/argocd/values.yaml"])
-    assert _only(groups, "platform", "python")
+    assert _only(groups, "platform", "cluster", "python")
     groups = ci_changes.classify(["scripts/platform_tree.py"])
     assert groups["platform"] and groups["python"] and groups["bats"]
 
@@ -190,6 +260,7 @@ def test_main_writes_github_output_and_summary(tmp_path, capsys):
     assert lines == [
         "python=true",
         "platform=true",
+        "cluster=true",
         "bats=false",
         "docker=false",
         "yaml=false",
@@ -247,7 +318,11 @@ def test_changes_job_is_unprivileged_and_pinned_everywhere():
         assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
         assert detect["run"] == "python3 scripts/ci_changes.py", name
         assert set(detect["env"]) == {"BASE_SHA", "HEAD_SHA"}, name
-        assert set(job["outputs"]) == set(ci_changes.GROUPS), name
+        # Only the heavy workflow gates a job on the cluster group.
+        expected = set(ci_changes.GROUPS)
+        if name != "pr-heavy.yml":
+            expected -= {"cluster"}
+        assert set(job["outputs"]) == expected, name
 
 
 def test_gated_jobs_skip_by_job_condition_never_by_workflow_paths():
@@ -288,14 +363,11 @@ PR_TYPES = ["opened", "synchronize", "reopened", "ready_for_review"]
 DRAFT_GUARD = "!github.event.pull_request.draft"
 # Required checks: on drafts they must fail, never skip (issue #257).
 REQUIRED_DEFERRED = {
-    "mutation": "Mutation",
-    "integration": "Integration",
     "local_battery": "Local Battery",
 }
 # Informational jobs: drafts may skip them.
 OPTIONAL_DEFERRED = {
     "pr-heavy.yml": "cluster",
-    "k8s-edge-spike.yml": "k8s_edge_spike",
 }
 HEAVY = "pr-heavy.yml"
 CHECKS = "pr-checks.yml"
@@ -343,7 +415,7 @@ def test_fast_checks_still_run_on_every_draft_push():
     assert triggers["pull_request"] is None
     jobs = workflow["jobs"]
     assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
-    deferred = {HEAVY, "k8s-edge-spike.yml"}
+    deferred = {HEAVY}
     per_push = []
     for path in WORKFLOWS:
         loaded = yaml.safe_load(path.read_text())
@@ -357,10 +429,87 @@ def test_fast_checks_still_run_on_every_draft_push():
         assert "ready_for_review" not in text, name
     # The fast jobs must never move into the draft-aware heavy workflow.
     heavy_keys = set(_workflow(HEAVY)["jobs"])
-    assert heavy_keys == {
+    assert heavy_keys == {"changes", "local_battery", "cluster"}
+
+
+def test_mutation_and_edge_spike_never_run_on_pull_requests():
+    text = "".join(path.read_text() for path in WORKFLOWS)
+    assert "make test-mutation" not in text
+    spike = _workflow("k8s-edge-spike.yml")
+    triggers = spike.get("on", spike.get(True))
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+
+
+def test_integration_lives_in_pr_checks_and_feeds_coverage():
+    checks = _workflow(CHECKS)["jobs"]
+    assert checks["integration"]["name"] == "Integration"
+    assert "draft" not in str(checks["integration"])
+    assert set(checks["coverage"]["needs"]) == {
         "changes",
-        "mutation",
+        "unit",
+        "policy",
         "integration",
-        "local_battery",
-        "cluster",
     }
+    runs = [s.get("run", "") for s in checks["coverage"]["steps"]]
+    assert "make test-coverage" in runs
+    for forbidden in ("make test-unit", "make test-policy", "make test-integration"):
+        assert not any(forbidden in run for run in runs)
+    for job, name in (
+        ("unit", "coverage-unit"),
+        ("policy", "coverage-policy"),
+        ("integration", "coverage-integration"),
+    ):
+        uploads = [
+            s
+            for s in checks[job]["steps"]
+            if s.get("uses", "").startswith("actions/upload-artifact@")
+        ]
+        assert [u["with"]["name"] for u in uploads] == [name], job
+        assert uploads[0]["with"]["include-hidden-files"] is True
+        assert uploads[0]["with"]["if-no-files-found"] == "error"
+    download = next(
+        s
+        for s in checks["coverage"]["steps"]
+        if s.get("uses", "").startswith("actions/download-artifact@")
+    )
+    assert download["with"] == {
+        "pattern": "coverage-*",
+        "merge-multiple": True,
+        "path": ".",
+    }
+
+
+def test_local_battery_runs_only_what_no_other_job_runs():
+    steps = _workflow(HEAVY)["jobs"]["local_battery"]["steps"]
+    runs = "\n".join(s.get("run", "") for s in steps)
+    assert "make ci-guardrails" in runs and "make ci-guardrails-unprivileged" in runs
+    assert "make ci-pr" not in runs
+    assert "make test-unit" not in runs
+    checks = _workflow(CHECKS)["jobs"]
+    covered = " ".join(
+        s.get("run", "") for job in checks.values() for s in job.get("steps", [])
+    )
+    # Everything `make ci-pr` runs besides the guardrails has its own job.
+    for target in (
+        "test-pulumi",
+        "test-repository-catalogs",
+        "test-repository-fanout",
+        "test-dispatch-guards",
+        "test-policy",
+        "test-ruff",
+        "test-ty",
+        "test-maintainability",
+        "test-architecture",
+        "test-dependency-hygiene",
+        "test-actionlint",
+        "test-yaml",
+        "test-dockerfile",
+        "test-unit",
+        "test-integration",
+        "test-coverage",
+        "test-cli",
+        "test-secrets",
+        "test-deps-security",
+        "test-bandit",
+    ):
+        assert f"make {target}" in covered, target

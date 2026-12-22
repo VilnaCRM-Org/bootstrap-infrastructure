@@ -263,7 +263,7 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     assert job["if"] == (
         "${{ !cancelled() && !github.event.pull_request.draft"
         " && (needs.changes.result != 'success'"
-        " || needs.changes.outputs.platform == 'true') }}"
+        " || needs.changes.outputs.cluster == 'true') }}"
     )
     assert job["timeout-minutes"] == 25
     matrix = {"cluster": ["k3d", "kind"]}

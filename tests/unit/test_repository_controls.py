@@ -561,8 +561,9 @@ def test_central_migration_preserves_actual_main_protections(monkeypatch):
         "Preview",
         "Destructive Diff Gate",
         "IAM Validation",
+        "Mutation",
     }
-    assert len(contexts) == 20
+    assert len(contexts) == 19
     preserved = [
         r
         for r in original
@@ -815,7 +816,7 @@ def test_central_apply_removes_classic_only_retired_contexts(monkeypatch):
     )
     contexts = {check["context"] for check in _central_checks(result)}
     assert contexts.isdisjoint(CLASSIC_ONLY_CONTEXTS)  # nosec B101
-    assert len(contexts) == 20  # nosec B101
+    assert len(contexts) == 19  # nosec B101
 
 
 def test_central_apply_keeps_classic_only_contexts_for_other_repositories(
@@ -901,7 +902,7 @@ def test_central_verify_only_requires_completed_migration(monkeypatch):
     )
     assert "Infrastructure Promotion" not in result["requiredStatusChecks"]
     assert "Test Account Evidence" not in result["requiredStatusChecks"]
-    assert len(result["requiredStatusChecks"]) == 20
+    assert len(result["requiredStatusChecks"]) == 19
     assert "Governance Promotion" not in result["requiredStatusChecks"]
     classic["data"]["repository"]["ref"]["branchProtectionRule"] = {
         "requiredStatusCheckContexts": ["Governance Promotion"]
@@ -949,7 +950,7 @@ def test_central_configuration_preview_uses_repository_specific_migration(
     checks = _central_checks(result["ruleset"])
     assert "Infrastructure Promotion" not in {c["context"] for c in checks}
     assert "Test Account Evidence" not in {c["context"] for c in checks}
-    assert len(checks) == 20
+    assert len(checks) == 19
     assert "Governance Promotion" not in {c["context"] for c in checks}
     assert result["prodEnvironment"]["prevent_self_review"] is True
     assert result["prodEnvironment"]["can_admins_bypass"] is False
@@ -1032,3 +1033,12 @@ def test_case_alias_cannot_change_issuer(monkeypatch):
             apply=False,
             promotion_app_id=12345,
         )
+
+
+def test_mutation_is_retired_only_for_the_central_repository(monkeypatch):
+    module = load_script_module(monkeypatch, "_github_repository_controls")
+    central = module.required_status_checks_for_repository(module.CENTRAL_REPOSITORY)
+    assert "Mutation" not in central
+    assert "Mutation" in module.CENTRAL_RETIRED_CLASSIC_CONTEXTS
+    service = module.required_status_checks_for_repository("VilnaCRM-Org/x")
+    assert "Mutation" in service
