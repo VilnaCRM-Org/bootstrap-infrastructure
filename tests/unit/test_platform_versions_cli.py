@@ -740,6 +740,37 @@ def test_kubeconform_fallback_location_follows_the_primary(tmp_path: Path) -> No
     assert "-ignore-missing-schemas" not in argv and "-skip" not in argv
 
 
+def _crd(schema: Any) -> str:
+    version = {"name": "v1", "schema": {"openAPIV3Schema": schema}}
+    spec = {"group": "x.io", "names": {"kind": "Thing"}, "versions": [version]}
+    crd = {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition"}
+    return "---\na: 1\n---\n" + yaml.safe_dump({**crd, "spec": spec})
+
+
+def test_kubeconform_uses_the_schemas_of_rendered_crds(tmp_path: Path) -> None:
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    inner = {"type": "object", "properties": {"b": {"type": "string"}}}
+    schema = {"type": "object", "properties": {"spec": inner}}
+    (render / "fixture-echo/test.yaml").write_text(_crd(schema), encoding="utf-8")
+    runner = FakeRunner()
+    assert run_main(_kc_args(root, render, tools), runner=runner) == 0
+    argv = runner.calls[0]["argv"]
+    schemas = tmp_path / "out" / "kubeconform-cache" / "crd-schemas"
+    template = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+    assert argv[11:13] == ["-schema-location", f"{schemas}/{template}"]
+    written = json.loads((schemas / "x.io/thing_v1.json").read_text(encoding="utf-8"))
+    assert written["properties"]["spec"]["additionalProperties"] is False
+
+
+def test_kubeconform_with_a_broken_rendered_crd_is_exit_3(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    (render / "fixture-echo/test.yaml").write_text(_crd(None), encoding="utf-8")
+    assert run_main(_kc_args(root, render, tools), runner=FakeRunner()) == 3
+    assert "a version lacks a valid name or schema" in capsys.readouterr().err
+
+
 def test_kubeconform_run_is_bounded_by_a_timeout(tmp_path: Path) -> None:
     root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
     runner = FakeRunner()

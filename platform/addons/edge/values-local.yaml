@@ -1,0 +1,16 @@
+# The disposable k3d and kind clusters: the test values, except for the API server.
+# The e2e turns this on in its own copy of the repository.
+enabled: false
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]
+environment: test
+gateway:
+  # Only the holding page may own `app` until crm has its first release.
+  listeners:
+    apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
+    www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
+    app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [edge, holding-page, website-test]
