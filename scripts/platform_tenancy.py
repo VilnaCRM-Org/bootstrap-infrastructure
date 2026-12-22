@@ -72,6 +72,10 @@ PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
     {"name", "team", "ingress", "scrapePorts", "egress", "kafka", "gateway", "size"}
 )
+# Optional: which environments have the synthetic load of a canary (S9.9).
+LOAD_KEY = "syntheticLoad"
+LOAD_LABEL = "vilna.io/egress-synthetic-load"
+LOAD_PORT = 8001
 SIZE_KEYS = frozenset(
     {
         "cpu",
@@ -464,6 +468,17 @@ def _flag_problems(
     return out
 
 
+def _load_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
+    load = tenant.get(LOAD_KEY, dict.fromkeys(ENVS, False))
+    if not (isinstance(load, dict) and set(load) == set(ENVS)):
+        return [(f"tenant.{LOAD_KEY}", "must have exactly prod and test")]
+    if not all(isinstance(value, bool) for value in load.values()):
+        return [(f"tenant.{LOAD_KEY}", "every value must be a boolean")]
+    if any(load.values()) and _dig(tenant, "ingress", "from") != "edge":
+        return [(f"tenant.{LOAD_KEY}", "needs ingress.from edge")]
+    return []
+
+
 def tenant_problems(
     stem: str,
     tenant: Any,
@@ -474,13 +489,15 @@ def tenant_problems(
     if not isinstance(tenant, dict):
         return [("tenant", "must be a mapping")]
     out: list[tuple[str, str]] = []
-    if set(tenant) != TENANT_KEYS:
-        out.append(("tenant", f"keys must be exactly {sorted(TENANT_KEYS)}"))
+    if set(tenant) - {LOAD_KEY} != TENANT_KEYS:
+        keys = f"{sorted(TENANT_KEYS)}, and optionally {LOAD_KEY}"
+        out.append(("tenant", f"keys must be exactly {keys}"))
     out += _name_problems(stem, tenant.get("name"), reserved)
     out += _team_problems(tenant.get("team"))
     out += _ingress_problems(tenant)
     out += _port_problems("tenant.scrapePorts", tenant.get("scrapePorts"), 0)
     out += _egress_problems(tenant.get("egress"))
+    out += _load_problems(tenant)
     return out + _flag_problems(tenant, sizes)
 
 
@@ -603,12 +620,18 @@ def _spec(selector: dict[str, Any], types: list[str], **rules: Any) -> dict[str,
     return {"podSelector": selector, "policyTypes": types, **rules}
 
 
-def _base_policies(namespace: str) -> list[dict[str, Any]]:
+def _has_load(tenant: Mapping[str, Any], env: str) -> bool:
+    return bool(_dig(tenant, LOAD_KEY, env))
+
+
+def _base_policies(namespace: str, load: bool) -> list[dict[str, Any]]:
     dns_peer = {
         **_peer("kube-system"),
         "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
     }
     same = [{"podSelector": {}}]
+    # The load pods reach only DNS and Traefik.
+    others = {"matchExpressions": [{"key": LOAD_LABEL, "operator": "DoesNotExist"}]}
     return [
         _policy("default-deny", namespace, _spec({}, ["Ingress", "Egress"])),
         _policy(
@@ -626,7 +649,7 @@ def _base_policies(namespace: str) -> list[dict[str, Any]]:
             "allow-same-namespace",
             namespace,
             _spec(
-                {},
+                others if load else {},
                 ["Ingress", "Egress"],
                 ingress=[{"from": same}],
                 egress=[{"to": same}],
@@ -707,6 +730,19 @@ def _egress_policy(
     return _policy(
         f"egress-{cls}", namespace, _spec(selector, ["Egress"], egress=[rule])
     )
+
+
+def _load_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """The way of the load pods to their own entry point of the edge (S9.9)."""
+    if not _has_load(tenant, env):
+        return []
+    traefik = {"matchLabels": {"app.kubernetes.io/name": "traefik"}}
+    rule = {
+        "to": [{**_peer("edge"), "podSelector": traefik}],
+        "ports": _ports([LOAD_PORT]),
+    }
+    spec = _spec({"matchLabels": {LOAD_LABEL: "true"}}, ["Egress"], egress=[rule])
+    return [_policy("egress-synthetic-load", _env_ns(tenant["name"], env), spec)]
 
 
 def _namespace_object(tenant: Mapping[str, Any], env: str) -> dict[str, Any]:
@@ -810,7 +846,8 @@ def expected_objects(
         namespace = _env_ns(tenant["name"], env)
         size = values["sizes"][tenant["size"]][env]
         found.append(_namespace_object(tenant, env))
-        found += _base_policies(namespace) + _ingress_policies(tenant, env)
+        found += _base_policies(namespace, _has_load(tenant, env))
+        found += _ingress_policies(tenant, env) + _load_policies(tenant, env)
         found += _edge_bindings(tenant, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]

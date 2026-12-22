@@ -1,0 +1,15 @@
+tenant:
+  name: load-without-edge
+  team: web
+  ingress:
+    from: api-gateway
+    ports:
+    - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small
+  syntheticLoad:
+    test: true
+    prod: false

@@ -19,6 +19,44 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- $found | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
+{{/* `true` when the entry point of the synthetic load is on, else empty. */}}
+{{- define "edge.load" -}}
+{{- if eq (toString .Values.traefik.ports.load.enabled) "true" }}true{{ end -}}
+{{- end -}}
+
+{{/* The entry point `load` must stay inside the cluster (S9.9). */}}
+{{- define "edge.validateLoad" -}}
+{{- $t := .Values.traefik -}}
+{{- $port := $t.ports.load -}}
+{{- $service := $t.service.additionalServices.load -}}
+{{- if ne (toString $port.enabled) (toString $service.enabled) -}}
+{{- fail "traefik.ports.load.enabled and traefik.service.additionalServices.load.enabled must be equal" -}}
+{{- end -}}
+{{- if include "edge.load" . -}}
+{{- if ne .Values.edge.mode "tunnel" -}}
+{{- fail "traefik.ports.load needs edge.mode tunnel" -}}
+{{- end -}}
+{{- if or (ne (int $port.port) 8001) $port.hostPort $port.exposedPort $port.nodePort $port.targetPort (ne (toJson $port.expose) (toJson (dict "default" false "load" true))) -}}
+{{- fail "traefik.ports.load must be port 8001, exposed only on the Service load, without hostPort" -}}
+{{- end -}}
+{{- if ne (toJson $service.spec) (toJson (dict "type" "ClusterIP")) -}}
+{{- fail "traefik.service.additionalServices.load.spec must be only type ClusterIP" -}}
+{{- end -}}
+{{- if or $port.forwardedHeaders (ne (toJson $port.http) (toJson (pick $t.ports.web.http "aliasHeadersStrategy" "middlewares"))) -}}
+{{- fail "traefik.ports.load must treat request headers as traefik.ports.web does" -}}
+{{- end -}}
+{{- if not .Values.gateway.loadNamespaces -}}
+{{- fail "traefik.ports.load needs gateway.loadNamespaces" -}}
+{{- end -}}
+{{- $routes := include "edge.routeNamespaces" . | fromJsonArray -}}
+{{- range .Values.gateway.loadNamespaces -}}
+{{- if not (has . $routes) -}}
+{{- fail (printf "gateway.loadNamespaces: %s has no listener in gateway.listeners" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
 {{- define "edge.hostPortExemptions" -}}
 false
@@ -55,15 +93,15 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- fail "the Traefik names are fixed: fullnameOverride must be traefik and no other name override may be set" -}}
 {{- end -}}
 {{/* The Traefik chart itself adds the key `default` to this map while it renders. */}}
-{{- $services := omit ($t.service.additionalServices | default dict) "default" -}}
+{{- $services := omit ($t.service.additionalServices | default dict) "default" "load" -}}
 {{- if or $t.hostNetwork $services $t.additionalArguments $t.extraObjects -}}
-{{- fail "traefik.hostNetwork, service.additionalServices, additionalArguments and extraObjects are not allowed" -}}
+{{- fail "traefik.hostNetwork, additionalArguments, extraObjects and service.additionalServices other than load are not allowed" -}}
 {{- end -}}
 {{- if $t.api -}}
 {{- fail "traefik.api must be null: the dashboard and the API stay off" -}}
 {{- end -}}
 {{- range $name, $port := $t.ports -}}
-{{- if and (ne $port.enabled false) (not (has $name (list "traefik" "web" "websecure" "metrics"))) -}}
+{{- if and (ne $port.enabled false) (not (has $name (list "traefik" "web" "websecure" "load" "metrics"))) -}}
 {{- fail (printf "traefik.ports.%s is not a known entry point of the edge" $name) -}}
 {{- end -}}
 {{- end -}}
@@ -73,6 +111,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- fail (printf "traefik.ports.%s must not be exposed" $name) -}}
 {{- end -}}
 {{- end -}}
+{{- include "edge.validateLoad" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}
 {{- end -}}
@@ -121,6 +160,9 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- if not .Values.gateway.listeners -}}
 {{- fail "gateway.listeners must be set" -}}
+{{- end -}}
+{{- if hasKey .Values.gateway.listeners "load" -}}
+{{- fail "gateway.listeners.load is reserved for the synthetic load" -}}
 {{- end -}}
 {{- range $name, $listener := .Values.gateway.listeners -}}
 {{- if or (not $listener.hostname) (not $listener.namespaces) -}}

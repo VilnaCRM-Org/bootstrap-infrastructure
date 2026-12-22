@@ -2,7 +2,8 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, although
-the committed values keep it off, and reports rules ED001 to ED009. ``e2e`` is a
+the committed values keep it off, and reports rules ED001 to ED010. It renders each
+environment twice: without and with the entry point of the synthetic load. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
 commit to the repository that Argo CD follows turns on the namespaces, a second one
 the edge and the holding page. Both must become Synced and Healthy. Then it requests
@@ -31,6 +32,14 @@ CHART = f"{pt.ADDONS_DIR}/{ADDON}"
 PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
 TRAEFIK = "traefik"
 WEB_PORT = 8000
+LOAD_PORT = 8001
+LOAD = "load"
+LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
+LOAD_PODS = {"vilna.io/egress-synthetic-load": "true"}
+LOAD_VALUES = {
+    "ports": {LOAD: {"enabled": True}},
+    "service": {"additionalServices": {LOAD: {"enabled": True}}},
+}
 METRICS_PORT = 9100
 CHECKED_ENVIRONMENTS = ("test", "prod")
 HOSTNAME_KEY = "kubernetes.io/hostname"
@@ -69,12 +78,20 @@ def _group_kind(doc: Mapping[str, Any]) -> tuple[str, str]:
     return (version.rpartition("/")[0], str(doc.get("kind")))
 
 
-def render(helm: str, root: Path, env: str, addon: str, runner: pt.Runner) -> Docs:
+def render(
+    helm: str,
+    root: Path,
+    env: str,
+    addon: str,
+    runner: pt.Runner,
+    more: Mapping[str, Any] | None = None,
+) -> Docs:
     """Render an add-on as its Application does, with ``enabled: true`` on top."""
     chart = root / pt.ADDONS_DIR / addon
     with tempfile.TemporaryDirectory(prefix="platform-edge-") as home:
         extra = Path(home) / "values.json"
-        extra.write_text(json.dumps({"enabled": True}), encoding="utf-8")
+        values = {"enabled": True, **(more or {})}
+        extra.write_text(json.dumps(values), encoding="utf-8")
         argv = [helm, "template", addon, str(chart), "--namespace", addon]
         for item in (chart / "values.yaml", chart / f"values-{env}.yaml", extra):
             argv += ["--values", str(item)]
@@ -125,20 +142,42 @@ def _service_problems(docs: Docs) -> Iterator[str]:
         yield "the selector of Service traefik does not match the Traefik pods"
 
 
+def _pod_ports(docs: Docs) -> list[Any]:
+    containers = _list(_dig(_pod_spec(docs), "containers"))
+    return [port for item in containers for port in _list(item.get("ports"))]
+
+
+def _entry_points(docs: Docs) -> list[tuple[Any, Any]]:
+    """The number and the name of every container port of the Traefik pods."""
+    return [(p.get("containerPort"), p.get("name")) for p in _pod_ports(docs)]
+
+
 def _pod_problems(docs: Docs) -> Iterator[str]:
     """ED002: the pods listen on the web port and use no port of the node."""
-    spec = _pod_spec(docs)
-    ports = [
-        port
-        for item in _list(_dig(spec, "containers"))
-        for port in _list(item.get("ports"))
-    ]
-    if _dig(spec, "hostNetwork") or any(port.get("hostPort") for port in ports):
+    host_ports = any(port.get("hostPort") for port in _pod_ports(docs))
+    if _dig(_pod_spec(docs), "hostNetwork") or host_ports:
         yield "the Traefik pods must not use the node network or a hostPort"
-    if (WEB_PORT, "web") not in [
-        (p.get("containerPort"), p.get("name")) for p in ports
-    ]:
+    if (WEB_PORT, "web") not in _entry_points(docs):
         yield f"the web entry point must listen on {WEB_PORT}, as cloudflared expects"
+
+
+def _load_problems(docs: Docs, load: bool) -> Iterator[str]:
+    """ED010: the load has a ClusterIP Service of its own, or nothing at all."""
+    if ((LOAD_PORT, LOAD) in _entry_points(docs)) is not load:
+        state = "needs" if load else "must not have"
+        yield f"the Traefik pods {state} the entry point {LOAD} on {LOAD_PORT}"
+    service = _dig(_find(docs, "Service", LOAD_SERVICE), "spec")
+    ports = [
+        (port.get("port"), port.get("targetPort"))
+        for port in _list(_dig(service, "ports"))
+    ]
+    if not load:
+        if service:
+            yield f"Service {LOAD_SERVICE} exists although the load is off"
+    elif _dig(service, "type") != "ClusterIP" or ports != [(LOAD_PORT, LOAD)]:
+        yield f"Service {LOAD_SERVICE} must be ClusterIP with only port {LOAD_PORT}"
+    elif not _selects(_dig(service, "selector"), _pod_labels(docs)):
+        yield f"the selector of Service {LOAD_SERVICE} does not match the Traefik pods"
 
 
 def _budget_ok(budget: Any, replicas: int) -> bool:
@@ -178,8 +217,17 @@ def _availability_problems(docs: Docs) -> Iterator[str]:
         yield "the PodDisruptionBudget must keep one pod and allow one eviction"
 
 
-def _network_problems(docs: Docs) -> Iterator[str]:
-    """ED004: only the connector pods and the metrics scraper reach Traefik."""
+def _load_ingress(env: str, load: bool) -> list[dict[str, Any]]:
+    """The ingress rule of the load: only its labelled pods of the website."""
+    if not load:
+        return []
+    peer = _namespace_peer(WEBSITES[env])
+    peer["podSelector"] = {"matchLabels": LOAD_PODS}
+    return [{"from": [peer], "ports": _tcp(LOAD_PORT)}]
+
+
+def _network_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
+    """ED004: only the connector, the metrics scraper and the load reach Traefik."""
     spec = _dig(_find(docs, "NetworkPolicy"), "spec")
     if not _selects(_dig(spec, "podSelector", "matchLabels"), _pod_labels(docs)):
         yield "the NetworkPolicy does not select the Traefik pods"
@@ -192,10 +240,12 @@ def _network_problems(docs: Docs) -> Iterator[str]:
     if _dig(spec, "ingress") != [
         {"from": [peer], "ports": _tcp(WEB_PORT)},
         {"from": [scraper], "ports": _tcp(METRICS_PORT)},
+        *_load_ingress(env, load),
     ]:
         yield (
-            f"ingress must be only TCP {WEB_PORT} from the cloudflared pods "
-            f"and TCP {METRICS_PORT} from vmagent"
+            f"ingress must be only TCP {WEB_PORT} from the cloudflared pods, "
+            f"TCP {METRICS_PORT} from vmagent and, with the load, TCP {LOAD_PORT} "
+            f"from the load pods of {WEBSITES[env]}"
         )
 
 
@@ -284,22 +334,24 @@ def _access_problems(docs: Docs) -> Iterator[str]:
             yield from _role_problems(doc, _dig(doc, "metadata", "name") in bound)
 
 
-def _owner_problems(docs: Docs, env: str) -> Iterator[str]:
-    """ED008: each listener has its host, the web port and its owners only."""
+def _owner_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
+    """ED008: each listener has its host, its port and its owners only."""
     zone, website = ZONES[env], WEBSITES[env]
-    want = {
-        "apex": (zone, ["holding-page", website]),
-        "app": (f"app.{zone}", ["holding-page"]),
-        "www": (f"www.{zone}", ["holding-page", website]),
+    want: dict[str, tuple[int, str | None, list[str]]] = {
+        "apex": (WEB_PORT, zone, ["holding-page", website]),
+        "app": (WEB_PORT, f"app.{zone}", ["holding-page"]),
+        "www": (WEB_PORT, f"www.{zone}", ["holding-page", website]),
     }
+    if load:
+        want[LOAD] = (LOAD_PORT, None, [website])
     got = {str(item.get("name")): item for item in _listeners(docs)}
     if got.keys() != want.keys():
         yield f"the listeners must be {sorted(want)}, got {sorted(got)}"
     for name in sorted(got.keys() & want.keys()):
-        item, (host, owners) = got[name], want[name]
+        item, (port, host, owners) = got[name], want[name]
         entry = (item.get("protocol"), item.get("port"), item.get("hostname"))
-        if entry != ("HTTP", WEB_PORT, host):
-            yield f"listener {name} must be HTTP {WEB_PORT} for {host}, got {entry}"
+        if entry != ("HTTP", port, host):
+            yield f"listener {name} must be HTTP {port} for {host}, got {entry}"
         if sorted(_admitted(item)) != owners:
             yield f"listener {name} must admit only {owners}, got {_admitted(item)}"
 
@@ -342,18 +394,21 @@ def _image_problems(docs: Docs, pin: Any) -> Iterator[str]:
         yield f"images {sorted(map(str, images))} must be the pinned ones"
 
 
-def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
+def findings(
+    env: str, docs: Docs, pin: Any, project: Any, load: bool = False
+) -> list[pt.Finding]:
     """All findings of one environment's enabled render."""
     rules = [
         ("ED001", _image_problems(docs, pin)),
         ("ED002", _service_problems(docs)),
         ("ED002", _pod_problems(docs)),
         ("ED002", _metrics_problems(docs)),
-        ("ED004", _network_problems(docs)),
+        ("ED004", _network_problems(docs, env, load)),
         ("ED004", _egress_problems(docs)),
         ("ED005", _access_problems(docs)),
         ("ED006", _bundle_problems(docs)),
-        ("ED008", _owner_problems(docs, env)),
+        ("ED008", _owner_problems(docs, env, load)),
+        ("ED010", _load_problems(docs, load)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -401,8 +456,10 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     project = pt._load_yaml_file(root / PROJECT)
     found = []
     for env in CHECKED_ENVIRONMENTS:
-        docs = render(helm, root, env, ADDON, runner)
-        found += findings(env, docs, pin, project)
+        for load in (False, True):
+            more = {TRAEFIK: LOAD_VALUES} if load else None
+            docs = render(helm, root, env, ADDON, runner, more)
+            found += findings(env, docs, pin, project, load)
         page = render(helm, root, env, HOLDING, runner)
         found += [
             pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")

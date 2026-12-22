@@ -9,3 +9,6 @@ tenant:
   kafka: true
   gateway: true
   size: small
+  syntheticLoad:
+    test: true
+    prod: false

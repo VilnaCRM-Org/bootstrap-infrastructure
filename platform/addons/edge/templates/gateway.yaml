@@ -31,4 +31,23 @@ spec:
                 values:
                   {{- toYaml $listener.namespaces | nindent 18 }}
     {{- end }}
+    {{- if include "edge.load" . }}
+    # For the synthetic load only (S9.9). It has no host: the network policy admits only
+    # the load pods of these namespaces to the port.
+    - name: load
+      protocol: HTTP
+      port: {{ .Values.traefik.ports.load.port }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- toYaml .Values.gateway.loadNamespaces | nindent 18 }}
+    {{- end }}
 {{- end }}

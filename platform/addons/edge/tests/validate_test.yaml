@@ -119,3 +119,55 @@ tests:
     set: {hostPortPolicy: {exemptions: [{namespace: a, ports: [1]}]}}
     asserts:
       - failedTemplate: {errorPattern: "needs a namespace and a daemonSet name"}
+  - it: an entry point of the load without its Service fails the render
+    set: {traefik: {ports: {load: {enabled: true}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "additionalServices.load.enabled must be equal"}
+  - it: another additional Service fails the render
+    set: {traefik: {service: {additionalServices: {extra: {spec: {type: ClusterIP}}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "additionalServices other than load are not allowed"}
+  - it: a public listener called load fails the render
+    set: {gateway: {listeners: {load: {hostname: a.example, namespaces: [website]}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "listeners.load is reserved"}
+  - it: the load outside tunnel mode fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {edge: {mode: serviceLB}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs edge.mode tunnel"}
+  - it: a hostPort of the load fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {traefik: {ports: {load: {hostPort: 8001}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "without hostPort"}
+  - it: the load on the Service of the tunnel fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {traefik: {ports: {load: {expose: {default: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "exposed only on the Service load"}
+  - it: a public Service of the load fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {traefik: {service: {additionalServices: {load: {spec: {type: LoadBalancer}}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must be only type ClusterIP"}
+  - it: external addresses of the load fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {traefik: {service: {additionalServices: {load: {spec: {externalIPs: [192.0.2.1]}}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must be only type ClusterIP"}
+  - it: trusted headers of the load fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {traefik: {ports: {load: {forwardedHeaders: {insecure: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must treat request headers"}
+  - it: the load without a namespace fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {gateway: {loadNamespaces: []}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs gateway.loadNamespaces"}
+  - it: the load of a namespace without a listener fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    set: {gateway: {loadNamespaces: [crm]}}
+    asserts:
+      - failedTemplate: {errorPattern: "crm has no listener"}
