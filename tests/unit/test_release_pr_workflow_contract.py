@@ -1,0 +1,93 @@
+"""Contracts of the release-pr workflow (S6.3, issue 438)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / ".github/workflows/release-pr.yml"
+TEXT = WORKFLOW.read_text(encoding="utf-8")
+DOCUMENT: dict[Any, Any] = yaml.safe_load(TEXT)
+JOBS: dict[str, dict[str, Any]] = DOCUMENT["jobs"]
+SAME_ACTOR = (
+    "(github.event_name != 'workflow_dispatch' "
+    "|| github.triggering_actor == github.actor)"
+)
+
+
+def steps(job: str) -> list[dict[str, Any]]:
+    return JOBS[job]["steps"]
+
+
+def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
+    assert set(DOCUMENT[True]) == {"schedule", "workflow_dispatch"}
+    guard = JOBS["dispatch-guard"]
+    assert guard["uses"] == "./.github/workflows/dispatch-guard.yml"
+    assert guard["with"] == {"allowlist": "Kravalg,dmytrocraft"}
+    assert JOBS["plan"]["if"] == (
+        "vars.RELEASE_AUTOMATION_ENABLED == 'true' "
+        f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
+    )
+    for name in ("open", "refused"):
+        assert JOBS[name]["if"] == f"needs.plan.outputs.{name} != '[]' && {SAME_ACTOR}"
+        assert JOBS[name]["needs"] == ["dispatch-guard", "plan"]
+
+
+def test_permissions_are_read_only() -> None:
+    assert DOCUMENT["permissions"] == {}
+    assert JOBS["dispatch-guard"]["permissions"] == {}
+    assert JOBS["refused"]["permissions"] == {}
+    for name in ("plan", "open"):
+        assert JOBS[name]["permissions"] == {"contents": "read"}
+
+
+def test_the_app_key_is_only_in_the_job_that_opens_the_pull_request() -> None:
+    assert [name for name, job in JOBS.items() if "environment" in job] == ["open"]
+    assert JOBS["open"]["environment"] == "release"
+    assert TEXT.count("secrets.") == 1
+    mint = next(item for item in steps("open") if item.get("id") == "app")
+    assert mint["with"] == {
+        "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
+        "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
+        "owner": "VilnaCRM-Org",
+        "repositories": "${{ matrix.service }}",
+        "permission-contents": "write",
+        "permission-pull-requests": "write",
+    }
+    users = [item for item in steps("open") if "outputs.token" in str(item)]
+    assert [item["name"] for item in users] == [
+        "Open the release PR and close older ones"
+    ]
+    assert "VILNACRM_APP" not in TEXT
+
+
+def test_the_job_with_the_key_builds_and_installs_nothing() -> None:
+    for item in steps("open"):
+        run = item.get("run", "")
+        for word in ("pip ", "uv ", "curl", "npm", "docker", "cosign"):
+            assert word not in run
+        if str(item.get("uses", "")).startswith("actions/checkout@"):
+            assert item["with"] == {"persist-credentials": False}
+
+
+def test_inputs_reach_scripts_only_through_the_environment() -> None:
+    for job in ("plan", "refused", "open"):
+        for item in steps(job):
+            assert "${{" not in item.get("run", "")
+
+
+def test_the_cosign_pin_equals_the_pin_file() -> None:
+    pins = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
+    cosign = pins["tools"]["cosign"]
+    assert JOBS["plan"]["env"] == {
+        "COSIGN_VERSION": cosign["version"],
+        "COSIGN_SHA256": cosign["sha256"]["linux-amd64"],
+    }
+
+
+def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
+    checkout = steps("plan")[0]
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}

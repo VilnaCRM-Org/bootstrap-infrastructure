@@ -1,8 +1,7 @@
-# Disabled until the enabling condition in docs/holding-page.md holds: the edge
-# Gateway (S3.1) is Programmed, the Gateway API CRDs exist, the namespace
-# `holding-page` exists and is admitted by the Gateway. Then set `enabled: true`.
+# Disabled. Enable it together with the edge, in the order of docs/edge.md, "Enable".
 enabled: false
 replicas: 1
+edgeRole: edge-traefik-test
 zone: vilnacrmtest.com
 hostnames:
   - vilnacrmtest.com

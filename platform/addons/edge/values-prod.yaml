@@ -1,0 +1,27 @@
+enabled: false
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+environment: prod
+gateway:
+  # Only the holding page may own `app` until crm has its first release.
+  listeners:
+    apex: {hostname: vilnacrm.com, namespaces: [holding-page, website]}
+    www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}
+    app: {hostname: app.vilnacrm.com, namespaces: [holding-page]}
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [edge, holding-page, website]
+  deployment:
+    replicas: 2
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+              app.kubernetes.io/instance: edge-edge

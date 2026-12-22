@@ -1,0 +1,3 @@
+# The disposable k3d and kind clusters prove the refusals.
+enabled: true
+mode: Deny

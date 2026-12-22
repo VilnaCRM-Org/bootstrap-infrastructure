@@ -1,0 +1,403 @@
+"""Find, verify and propose new releases of the services (S6.3, issue 438).
+
+* ``plan`` looks for the newest published commit of every service of the tenant
+  catalog, verifies its signatures and attestations and writes one plan per service.
+  It needs no write token. A refused service does not stop the others.
+* ``open`` opens the release pull request of a plan with the App token and closes
+  the older ones. The pull request changes only ``deploy/chart/release.yaml``.
+
+The workflow is pull based: no service repository can start it, and nothing that a
+service repository says is trusted. The registry tags ``source-<sha>`` are only
+hints where to look; the digests behind them count only after verification.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
+from _release_signatures import SignatureError, Verifier
+from _release_signatures import run as run_command
+from release_record import (
+    ORG,
+    RELEASE_PATH,
+    SERVICE_RE,
+    SHA_RE,
+    RecordError,
+    ReleaseRecord,
+    parse,
+)
+
+TENANTS_DIR = "platform/tenancy/tenants"
+IMAGE_PREFIX = "ghcr.io/vilnacrm-org"
+SEARCH_DEPTH = 50
+BRANCH_PREFIX = "release/"
+BRANCH_RE = re.compile(rf"{BRANCH_PREFIX}({SHA_RE.pattern})")
+VERSION_ANNOTATION = "org.opencontainers.image.version"
+TITLE_ANNOTATION = "org.opencontainers.image.title"
+ISSUE = 438
+MAX_PULLS = 100
+
+
+class RefusedError(Exception):
+    """The run stops without a release; the message says why."""
+
+
+EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, HttpError)
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Outcome of ``plan``; ``record`` is set only for the action ``open``."""
+
+    service: str
+    action: str
+    reason: str
+    current: str | None = None
+    record: dict[str, str] | None = None
+    forced: bool = False
+
+
+def catalog_services(root: Path) -> list[str]:
+    """Return the services that may be released: the stems of the tenant catalog."""
+    names = sorted(item.stem for item in (root / TENANTS_DIR).glob("*.yaml"))
+    if not names or not all(SERVICE_RE.fullmatch(name) for name in names):
+        raise RefusedError("the tenant catalog is empty or holds an invalid name")
+    return names
+
+
+def _descends(github: GitHub, repo: str, base: str, head: str) -> bool:
+    """Return whether ``head`` is a strict descendant of ``base``."""
+    try:
+        comparison = github.call("GET", f"repos/{repo}/compare/{base}...{head}")
+    except HttpError as error:
+        if error.status == 404:
+            return False
+        raise
+    return comparison["status"] == "ahead"
+
+
+@dataclass(frozen=True)
+class Planner:
+    """Read-only half: finds and verifies the candidate of one service."""
+
+    github: GitHub
+    registry: Registry
+    verifier: Verifier
+
+    def plan(self, service: str, source_sha: str | None = None) -> Plan:
+        """Return the plan of ``service``; raise when a candidate is refused."""
+        repo = f"{ORG}/{service}"
+        found = self.github.file(repo, RELEASE_PATH, "main")
+        if found is None:
+            return Plan(service, "none", f"{RELEASE_PATH} does not exist on main")
+        current = parse(found[0], service)
+        sha = current.source_sha if current else None
+        if source_sha is not None:
+            self._require_on_main(repo, source_sha)
+        commits = [source_sha] if source_sha else self._newer_commits(repo, sha)
+        tokens = self._tokens(service)
+        if tokens is None:
+            reason = "a package is not published yet or is not public"
+            return Plan(service, "none", reason, sha)
+        record = self._candidate(service, commits, tokens)
+        if record is None:
+            return Plan(service, "none", "no newer published commit", sha)
+        if sha is not None and not _descends(self.github, repo, sha, record.source_sha):
+            raise RefusedError(
+                f"{record.source_sha} does not descend from the released {sha}"
+            )
+        self.verifier.verify(
+            service,
+            record.source_sha,
+            f"{IMAGE_PREFIX}/{service}",
+            record.image_digest,
+            f"{IMAGE_PREFIX}/charts/{service}@{record.chart_digest}",
+        )
+        forced = source_sha is not None
+        return Plan(service, "open", "verified", sha, asdict(record), forced)
+
+    def _require_on_main(self, repo: str, source_sha: str) -> None:
+        if not SHA_RE.fullmatch(source_sha):
+            raise RefusedError("the source commit must be a full lowercase SHA")
+        head = self.github.call("GET", f"repos/{repo}/commits/main")["sha"]
+        if head != source_sha and not _descends(self.github, repo, source_sha, head):
+            raise RefusedError(f"{source_sha} is not a commit of main")
+
+    def _newer_commits(self, repo: str, current: str | None) -> list[str]:
+        """Return the commits of ``main``, newest first, down to the released one."""
+        listed = self.github.call(
+            "GET", f"repos/{repo}/commits?sha=main&per_page={SEARCH_DEPTH}"
+        )
+        commits = [item["sha"] for item in listed]
+        return commits[: commits.index(current)] if current in commits else commits
+
+    def _tokens(self, service: str) -> tuple[str, str] | None:
+        image = self.registry.token(f"vilnacrm-org/{service}")
+        chart = self.registry.token(f"vilnacrm-org/charts/{service}")
+        return (image, chart) if image and chart else None
+
+    def _candidate(
+        self, service: str, commits: Sequence[str], tokens: tuple[str, str]
+    ) -> ReleaseRecord | None:
+        """Return the newest commit whose publish run finished (both tags exist)."""
+        for sha in commits:
+            image, chart = self._artifacts(service, sha, tokens)
+            if image and chart:
+                return _record(service, sha, image, chart)
+        return None
+
+    def _artifacts(
+        self, service: str, sha: str, tokens: tuple[str, str]
+    ) -> tuple[Manifest | None, Manifest | None]:
+        """Return the image and the chart that the tags of ``sha`` point at."""
+        tag = f"source-{sha}"
+        image = self.registry.manifest(f"vilnacrm-org/{service}", tag, tokens[0])
+        if image is None:
+            return None, None
+        chart = f"vilnacrm-org/charts/{service}"
+        return image, self.registry.manifest(chart, tag, tokens[1])
+
+
+def _record(service: str, sha: str, image: Manifest, chart: Manifest) -> ReleaseRecord:
+    notes = chart.document.get("annotations") or {}
+    if notes.get(TITLE_ANNOTATION) != service:
+        raise RefusedError("the chart is not named like the service")
+    return ReleaseRecord(
+        service=service,
+        source_sha=sha,
+        image_digest=image.digest,
+        chart_version=notes.get(VERSION_ANNOTATION, ""),
+        chart_digest=chart.digest,
+    )
+
+
+@dataclass(frozen=True)
+class Publisher:
+    """Writing half: opens the pull request of a verified plan."""
+
+    github: GitHub
+    bot: str
+
+    def open(self, plan: Plan) -> str:
+        """Open the release pull request; return what was done."""
+        if plan.action != "open" or plan.record is None:
+            raise RefusedError("the plan holds no release")
+        record = ReleaseRecord(**plan.record)
+        repo = f"{ORG}/{record.service}"
+        found = self.github.file(repo, RELEASE_PATH, "main")
+        current = parse(found[0], record.service) if found else None
+        if found is None or (current.source_sha if current else None) != plan.current:
+            raise RefusedError("the released commit changed after the plan was made")
+        branch = f"{BRANCH_PREFIX}{record.source_sha}"
+        number, state = self._existing(repo, branch)
+        if state == "closed" and not plan.forced:
+            return f"pull request #{number} for this commit was closed; nothing to do"
+        if state != "open":
+            number = self._create(repo, branch, record, found[1])
+        self._verify(repo, number, branch, record)
+        self._supersede(repo, number, record.source_sha)
+        return f"release pull request #{number} is open"
+
+    def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
+        """Return the App's own pull requests; those of anyone else do not count."""
+        pulls = self.github.call(
+            "GET", f"repos/{repo}/pulls?{query}&base=main&per_page={MAX_PULLS}"
+        )
+        return [
+            item
+            for item in pulls
+            if item["user"]["login"] == self.bot
+            and (item["head"]["repo"] or {}).get("full_name") == repo
+        ]
+
+    def _existing(self, repo: str, branch: str) -> tuple[int, str]:
+        """Return number and state of the newest pull request of ``branch``."""
+        pulls = self._pulls(repo, f"state=all&head={ORG}:{branch}")
+        newest = max(pulls, key=lambda item: item["number"], default=None)
+        return (newest["number"], newest["state"]) if newest else (0, "missing")
+
+    def _delete_branch(self, repo: str, branch: str) -> None:
+        try:
+            self.github.call("DELETE", f"repos/{repo}/git/refs/heads/{branch}")
+        except HttpError as error:
+            if error.status not in {404, 422}:
+                raise
+
+    def _create(self, repo: str, branch: str, record: ReleaseRecord, blob: str) -> int:
+        base = self.github.call("GET", f"repos/{repo}/git/ref/heads/main")
+        # A branch without an open pull request is left over from a stopped run.
+        self._delete_branch(repo, branch)
+        self.github.call(
+            "POST",
+            f"repos/{repo}/git/refs",
+            {"ref": f"refs/heads/{branch}", "sha": base["object"]["sha"]},
+        )
+        title = f"chore(#{ISSUE}): release {record.source_sha[:12]}"
+        self.github.call(
+            "PUT",
+            f"repos/{repo}/contents/{RELEASE_PATH}",
+            {
+                "message": title,
+                "content": _b64(record.render()),
+                "sha": blob,
+                "branch": branch,
+            },
+        )
+        created = self.github.call(
+            "POST",
+            f"repos/{repo}/pulls",
+            {
+                "title": title,
+                "head": branch,
+                "base": "main",
+                "body": _body(record),
+                "maintainer_can_modify": False,
+            },
+        )
+        return int(created["number"])
+
+    def _verify(
+        self, repo: str, number: int, branch: str, record: ReleaseRecord
+    ) -> None:
+        """Close the pull request unless it is one App commit to one file."""
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        files = self.github.call("GET", f"repos/{repo}/pulls/{number}/files")
+        written = self.github.file(repo, RELEASE_PATH, branch)
+        valid = (
+            pull["commits"] == 1
+            and [item["filename"] for item in files] == [RELEASE_PATH]
+            and written is not None
+            and written[0] == record.render()
+        )
+        if not valid:
+            self._close(repo, number, branch, "It changes more than the release.")
+            raise RefusedError(f"#{number} is not exactly the release; closed")
+
+    def _close(self, repo: str, number: int, branch: str, reason: str) -> None:
+        self.github.call(
+            "POST", f"repos/{repo}/issues/{number}/comments", {"body": reason}
+        )
+        self.github.call("PATCH", f"repos/{repo}/pulls/{number}", {"state": "closed"})
+        self._delete_branch(repo, branch)
+
+    def _supersede(self, repo: str, number: int, source_sha: str) -> None:
+        """Close the App's open release pull requests of older commits."""
+        for item in self._pulls(repo, "state=open"):
+            match = BRANCH_RE.fullmatch(item["head"]["ref"])
+            if item["number"] == number or match is None:
+                continue
+            if _descends(self.github, repo, match.group(1), source_sha):
+                reason = f"Superseded by #{number}."
+                self._close(repo, item["number"], item["head"]["ref"], reason)
+
+
+def _b64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+def _body(record: ReleaseRecord) -> str:
+    return (
+        f"Releases commit {record.source_sha} of this repository to test.\n\n"
+        "| Artifact | Digest |\n| --- | --- |\n"
+        f"| Image | `{record.image_digest}` |\n"
+        f"| Chart {record.chart_version} | `{record.chart_digest}` |\n\n"
+        "`release-pr.yml` of bootstrap-infrastructure verified the key and keyless "
+        "signatures of both artifacts and the SBOM and provenance attestations of the "
+        "image. Merging deploys to test only. A newer release closes this pull "
+        "request.\n"
+    )
+
+
+def load_plan(path: Path) -> Plan:
+    """Read a plan written by ``plan`` in an earlier job of the same run."""
+    return Plan(**json.loads(path.read_text(encoding="utf-8")))
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Propose verified service releases.")
+    parser.add_argument("--root", type=Path, default=Path(__file__).parents[1])
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan = commands.add_parser("plan")
+    plan.add_argument("--service", default="")
+    plan.add_argument("--source-sha", default="")
+    plan.add_argument("--output-dir", type=Path, required=True)
+    plan.add_argument("--github-output", type=Path, required=True)
+    opening = commands.add_parser("open")
+    opening.add_argument("--plan", type=Path, required=True)
+    opening.add_argument("--bot", required=True)
+    return parser
+
+
+def _select(root: Path, only: str, source_sha: str) -> list[str]:
+    names = catalog_services(root)
+    if source_sha and not only:
+        raise RefusedError("a source commit needs a service")
+    if only and only not in names:
+        raise RefusedError("the service is not in the tenant catalog")
+    return [only] if only else names
+
+
+def _plan_all(args: argparse.Namespace, planner: Planner) -> None:
+    """Plan every selected service; list the open and the refused ones as outputs."""
+    outcome: dict[str, list[str]] = {"open": [], "refused": []}
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    for service in _select(args.root, args.service, args.source_sha):
+        try:
+            plan = planner.plan(service, args.source_sha or None)
+        except EXPECTED_ERRORS as error:
+            print(f"::error::{service}: {error}")
+            outcome["refused"].append(service)
+            continue
+        print(f"{service}: {plan.action} ({plan.reason})")
+        if plan.action == "open":
+            path = args.output_dir / f"{service}.json"
+            path.write_text(json.dumps(asdict(plan)), encoding="utf-8")
+            outcome["open"].append(service)
+    with args.github_output.open("a", encoding="utf-8") as handle:
+        handle.writelines(
+            f"{key}={json.dumps(names)}\n" for key, names in outcome.items()
+        )
+
+
+def _dispatch(
+    args: argparse.Namespace, env: Mapping[str, str], opener: Any, runner: Any
+) -> None:
+    github = GitHub(env.get("GH_TOKEN", ""), opener)
+    if not github.token:
+        raise RefusedError("GH_TOKEN is not set")
+    if args.command == "open":
+        print(Publisher(github, args.bot).open(load_plan(args.plan)))
+        return
+    verifier = Verifier(args.root, runner)
+    _plan_all(args, Planner(github, Registry(opener), verifier))
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] = os.environ,
+    opener: Any = None,
+    runner: Callable[[Sequence[str]], str] = run_command,
+) -> int:
+    """Run one subcommand; a refusal prints one error line and returns 1."""
+    args = _parser().parse_args(argv)
+    try:
+        _dispatch(args, env, opener or default_opener(), runner)
+    except EXPECTED_ERRORS as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
