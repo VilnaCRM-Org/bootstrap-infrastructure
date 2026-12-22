@@ -1,0 +1,641 @@
+"""Selection of the release for prod (S8.5, issue 461)."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import _release_origin as ro  # noqa: E402
+import _release_signatures as sig  # noqa: E402
+import _site_probe as probe  # noqa: E402
+import _soak as st  # noqa: E402
+import promote as pm  # noqa: E402
+import release_record as rr  # noqa: E402
+
+REPO = "VilnaCRM-Org/website"
+C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
+ORDER = [C1, C2, C3, C4]
+OWN = "e" * 40
+OLDER = "d" * 40
+NOW = 1_000_000
+CHART = """
+dependencies:
+  - {name: other, version: 9.9.9}
+  - {name: vilna-service, version: 0.6.0}
+"""
+VALUES = """
+vilna-service:
+  analysis: {enabled: false, minRequestRate: 0.5}
+  canary: {trafficRouting: {enabled: true}, steps: [{setWeight: 60}]}
+"""
+ON = "vilna-service: {analysis: {enabled: true}}"
+FILES = {
+    "Chart.yaml": CHART,
+    "values.yaml": VALUES,
+    "values-test.yaml": ON,
+    "values-prod.yaml": ON,
+}
+
+
+def record(sha: str, image: str = "b") -> rr.ReleaseRecord:
+    digest = "sha256:" + "c" * 64
+    return rr.ReleaseRecord("website", sha, "sha256:" + image * 64, "1.2.3", digest)
+
+
+class FakeGitHub:
+    """The website repository and the runs of this one.
+
+    Everything is read by commit; only ``branch`` accepts a name.
+    """
+
+    def __init__(self) -> None:
+        # The contents of release.yaml on each branch, newest first.
+        self.history: dict[str, list[str | None]] = {
+            "main": [record(C3).render(), record(C2).render(), record(C1).render()]
+        }
+        self.source = [*ORDER]
+        self.chart: dict[str, str] = dict(FILES)
+        self.issues: list[dict[str, int]] = []
+        self.events: list[dict[str, Any]] = []
+        self.merged = "1970-01-12T13:46:40Z"  # NOW
+        self.artifacts: list[dict[str, Any]] = []
+        self.runs: dict[int, dict[str, Any]] = {}
+        self.own = [OLDER, OWN]
+        # Commits of deploy/prod with the verdict "healthy".
+        self.healthy = [self.commit("deploy/prod", 0)]
+
+    @staticmethod
+    def commit(branch: str, index: int) -> str:
+        return ("a" if branch == "main" else "b") + f"{index:039x}"
+
+    def branch(self, repo: str, name: str) -> str | None:
+        if repo == pm.REPOSITORY:
+            assert name == "main"
+            return OWN
+        return self.commit(name, 0) if name in self.history else None
+
+    def file(self, repo: str, path: str, commit: str) -> tuple[str, str] | None:
+        assert repo == REPO
+        if path == rr.RELEASE_PATH:
+            branch = "main" if commit[0] == "a" else "deploy/prod"
+            text = self.history[branch][int(commit[1:], 16)]
+        else:
+            assert commit in ORDER
+            text = self.chart.get(path.removeprefix("deploy/chart/"))
+        return None if text is None else (text, "blob")
+
+    def call(self, method: str, path: str, payload: Any = None) -> Any:
+        assert method == "GET" and payload is None
+        if path.startswith(f"repos/{pm.REPOSITORY}/"):
+            return self._own(path.removeprefix(f"repos/{pm.REPOSITORY}/"))
+        tail = path.removeprefix(f"repos/{REPO}/")
+        if tail == "issues?state=all&labels=hold-prod&per_page=100&page=1":
+            return self.issues
+        if tail.startswith("issues/"):
+            assert tail.endswith("/events?per_page=100&page=1")
+            return self.events
+        if tail == f"commits/{self.commit('main', 0)}":
+            return {"commit": {"committer": {"date": self.merged}}}
+        if tail.startswith("compare/"):
+            line = [*self.source, self.commit("main", 0)]
+            return self._compare(line, tail)
+        if tail.startswith("git/matching-refs/tags/prod/?"):
+            name = "refs/tags/prod/healthy-"
+            return [
+                {"ref": f"{name}{sha}", "object": {"sha": sha}} for sha in self.healthy
+            ]
+        head = tail.removeprefix("commits?sha=").partition("&")[0]
+        assert tail == f"commits?sha={head}&path={rr.RELEASE_PATH}&per_page=30"
+        branch = "main" if head == self.commit("main", 0) else "deploy/prod"
+        count = range(len(self.history[branch]))
+        return [{"sha": self.commit(branch, n)} for n in count]
+
+    @staticmethod
+    def _compare(line: list[str], tail: str) -> dict[str, str]:
+        base, head = tail.removeprefix("compare/").split("...")
+        if base not in line or head not in line:
+            return {"status": "diverged"}
+        order = line.index(head) - line.index(base)
+        return {"status": "ahead" if order > 0 else "identical or behind"}
+
+    def _own(self, tail: str) -> Any:
+        if tail.startswith("actions/artifacts?"):
+            query = "?name=promotion-state-website&per_page=100&page="
+            page = int(tail.removeprefix(f"actions/artifacts{query}"))
+            return {"artifacts": self.artifacts[(page - 1) * 100 : page * 100]}
+        if tail.startswith("compare/"):
+            return self._compare(self.own, tail)
+        return self.runs[int(tail.removeprefix("actions/runs/"))]
+
+    def add_run(self, number: int, **overrides: Any) -> None:
+        source = {"id": number, "head_branch": "main"}
+        source |= {"head_repository_id": 1, "repository_id": 1}
+        item = {"expired": False, "created_at": f"2026-12-22T00:00:{number:02d}Z"}
+        run = {"path": pm.WORKFLOW, "event": "schedule", "head_sha": OWN}
+        for target in (source, item, run):
+            target |= {k: v for k, v in overrides.items() if k in target}
+        self.runs[number] = run
+        self.artifacts.append({**item, "workflow_run": source})
+
+
+class FakeVerifier:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.error: Exception | None = None
+
+    def verify(self, *args: str) -> None:
+        self.calls.append(args)
+        if self.error:
+            raise self.error
+
+
+@pytest.fixture(autouse=True)
+def origins(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    seen: list[str] = []
+
+    def check(self: ro.Origin, head: str) -> int:
+        assert self.repo == REPO
+        seen.append(head)
+        return 1
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    return seen
+
+
+class World:
+    """Runs of the command, one every 15 minutes, with a faked site and GitHub."""
+
+    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any):
+        self.github: Any = FakeGitHub()
+        self.verifier = FakeVerifier()
+        self.serves: str | None = C3
+        self.now = NOW
+        self.root = root
+        self.token = "test"
+        # Without a catalog of its own a test uses the real one: nothing is deployed.
+        self.catalog = ROOT
+        # What ``locate`` found; None follows from the file.
+        self.state_run: str | None = None
+        self.capsys = capsys
+        self.text = ""
+        monkeypatch.setattr(pm, "Verifier", lambda *_args: self.verifier)
+        monkeypatch.setattr(pm, "GitHub", self._client)
+        monkeypatch.setattr(pm, "observe", self._observe)
+
+    def _client(self, token: str, _opener: Any) -> Any:
+        self.github.token = token
+        return self.github
+
+    def _observe(self, _opener: Any, hosts: Any) -> str:
+        assert hosts == probe.SITES["website"]["test"]
+        if self.serves is None:
+            raise probe.StateError("no answer")
+        return self.serves
+
+    def run(self, command: str = "select") -> int:
+        (self.root / "output").unlink(missing_ok=True)
+        (self.root / "plan.json").unlink(missing_ok=True)
+        argv = ["--root", str(self.catalog), command, "--service", "website"]
+        argv += ["--github-output", str(self.root / "output")]
+        if command == "select":
+            state = str(self.root / "state.json")
+            before = self.state_run
+            if before is None:
+                before = "7" if Path(state).exists() else ""
+            argv += ["--state-run", before, "--state-in", state, "--state-out", state]
+            argv += ["--plan", str(self.root / "plan.json")]
+        env = {"GH_TOKEN": self.token}
+        env |= {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
+        world = pm.World(env, None, str, lambda: self.now + 0.5)  # type: ignore[arg-type]
+        code = pm.main(argv, world)
+        captured = self.capsys.readouterr()
+        self.text = captured.out + captured.err
+        return code
+
+    def serve(self, commit: str | None, runs: int = 1) -> str | None:
+        """Let the site serve ``commit`` for some runs; return what may go to prod."""
+        self.serves = commit
+        for _ in range(runs):
+            self.now += 900
+            assert self.run() == 0
+        return self.chosen()
+
+    def chosen(self) -> str | None:
+        promote = (self.root / "output").read_text(encoding="utf-8")
+        plan = self.root / "plan.json"
+        assert promote == f"promote={json.dumps(plan.exists())}\n"
+        if not plan.exists():
+            assert "nothing to promote: " in self.text
+            return None
+        return json.loads(plan.read_text(encoding="utf-8"))["plan"]["record"][
+            "source_sha"
+        ]
+
+    def release(self, *commits: str) -> None:
+        """Let ``main`` name one release after another."""
+        self.github.history["main"][:0] = [
+            record(item).render() for item in reversed(commits)
+        ]
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> World:
+    return World(tmp_path, monkeypatch, capsys)
+
+
+# Which release
+
+
+def test_the_release_of_main_is_chosen_after_the_whole_soak(
+    world: World, origins: list[str]
+) -> None:
+    assert world.serve(C2) is None
+    assert "test does not serve it now" in world.text
+    assert world.serve(C3, runs=8) is None
+    assert "healthy for 105 of 120 minutes" in world.text
+    assert origins == [] and world.verifier.calls == []
+    assert world.serve(C3) == C3
+    plan = json.loads((world.root / "plan.json").read_text(encoding="utf-8"))
+    want = {"record": asdict(record(C3)), "prod": None}
+    assert plan == {"run": "77.1", "made": world.now, "plan": want}
+    assert origins == [C3]
+    assert world.verifier.calls == [
+        (
+            "website",
+            C3,
+            "ghcr.io/vilnacrm-org/website",
+            "sha256:" + "b" * 64,
+            "ghcr.io/vilnacrm-org/charts/website@sha256:" + "c" * 64,
+        )
+    ]
+
+
+def test_a_withdrawn_release_is_never_chosen(world: World) -> None:
+    world.serve(C2)
+    assert world.serve(C3, runs=9) == C3
+    # main returns to the older record; the site still serves the withdrawn one.
+    world.release(C2)
+    assert world.serve(C3) is None
+    assert "test does not serve it now" in world.text
+    assert world.serve(C2) is None
+    assert "healthy for 0 of 120 minutes" in world.text
+    # The older release needs a whole soak of its own.
+    assert world.serve(C2, runs=8) == C2
+
+
+def test_a_newer_release_replaces_one_that_has_soaked(world: World) -> None:
+    world.serve(C2)
+    world.serve(C3, runs=9)
+    world.release(C4)
+    assert world.serve(C3) is None
+    assert world.serve(C4, runs=9) == C4
+
+
+@pytest.mark.parametrize("bad", [None, C4, C2])
+def test_an_unhealthy_answer_after_the_soak_asks_for_a_new_one(
+    world: World, bad: str | None
+) -> None:
+    world.serve(C2)
+    assert world.serve(C3, runs=9) == C3
+    assert world.serve(bad) is None
+    assert "test does not serve it now" in world.text
+    assert world.serve(C3, runs=8) is None
+    assert "healthy for 105 of 120 minutes" in world.text
+    assert world.serve(C3) == C3
+
+
+def test_a_canary_that_is_paused_in_test_does_not_soak(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.serve(C2)
+    # One of 20 fresh answers still comes from the old version, in every run.
+    answers = itertools.cycle([C3] * 19 + [C2])
+    with monkeypatch.context() as patch:
+        patch.setattr(probe, "_sample", lambda _opener, _host: next(answers))
+        patch.setattr(pm, "observe", probe.observe)
+        assert world.serve(C3, runs=20) is None
+        assert "several commits answer" in world.text
+    # The soak starts only when the canary has finished.
+    assert world.serve(C3, runs=8) is None
+    assert world.serve(C3) == C3
+
+
+def test_a_gap_after_the_soak_asks_for_a_new_one(world: World) -> None:
+    world.serve(C2)
+    world.serve(C3, runs=9)
+    world.now += st.MAX_GAP
+    assert world.serve(C3) is None
+    assert "healthy for 0 of 120 minutes" in world.text
+
+
+def test_the_first_release_in_test_has_no_canary(world: World) -> None:
+    assert world.serve(C3, runs=20) is None
+    assert "its canary compared nothing" in world.text
+
+
+@pytest.mark.parametrize("text", [rr.placeholder("website"), None])
+def test_main_without_a_release_has_no_candidate(
+    world: World, text: str | None
+) -> None:
+    world.serve(C2)
+    world.serve(C3, runs=9)
+    world.github.history["main"].insert(0, text)
+    assert world.serve(C3) is None
+    assert "main names no release" in world.text
+
+
+def test_an_edited_release_file_stops_the_run_only_while_main_has_it(
+    world: World,
+) -> None:
+    world.github.history["main"].insert(0, record(C3).render() + "extra: 1\n")
+    assert world.run() == 1
+    assert "not in a canonical form" in world.text
+    world.release(C3)
+    world.serve(C2)
+    assert world.serve(C3, runs=9) == C3
+
+
+def test_two_artifacts_of_one_commit_are_unclear(world: World) -> None:
+    world.github.history["main"].insert(0, record(C3, image="d").render())
+    world.serve(C2)
+    assert world.serve(C3, runs=9) is None
+    assert "main names several artifacts for it" in world.text
+
+
+# The other gates
+
+
+def soaked(world: World) -> str | None:
+    world.serve(C2)
+    return world.serve(C3, runs=9)
+
+
+def test_an_open_hold_stops_everything(world: World) -> None:
+    world.github.issues = [{"number": 7}]
+    assert soaked(world) is None
+    assert "hold-prod issues that the owner has not lifted: [7]" in world.text
+
+
+def test_a_commit_that_left_main_is_not_chosen(world: World) -> None:
+    world.github.source.remove(C3)
+    assert soaked(world) is None
+    assert "it is not on main" in world.text
+
+
+@pytest.mark.parametrize("deployed", [[C1, C3, C1], [C4], [C1, C3]])
+def test_nothing_that_was_deployed_or_is_older_is_chosen_again(
+    world: World, deployed: list[str]
+) -> None:
+    records = [record(item).render() for item in deployed]
+    world.github.history["deploy/prod"] = records
+    assert soaked(world) is None
+    assert "which was deployed to prod" in world.text
+
+
+def test_a_newer_release_follows_a_rollback(world: World) -> None:
+    records = [record(item).render() for item in (C1, C2, C1)]
+    world.github.history["deploy/prod"] = records
+    assert soaked(world) == C3
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (rr.placeholder("website"), "deploy/prod holds no release record"),
+        ("edited", "not in a canonical form"),
+    ],
+)
+def test_an_unreadable_prod_branch_stops_the_run(
+    world: World, text: str, reason: str
+) -> None:
+    world.github.history["deploy/prod"] = [text]
+    assert world.run() == 1
+    assert reason in world.text
+
+
+def test_a_refused_signature_fails_the_run_and_keeps_the_soak(world: World) -> None:
+    soaked(world)
+    world.verifier.error = sig.SignatureError("cosign verify failed")
+    world.now += 900
+    assert world.run() == 1
+    assert "::error::cosign verify failed" in world.text
+    assert not (world.root / "output").exists()
+    world.verifier.error = None
+    assert world.serve(C3) == C3
+
+
+def test_a_refused_origin_fails_the_run_before_the_signatures(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def check(_self: ro.Origin, head: str) -> int:
+        raise ro.OriginError(f"commit {head} has no merged pull request")
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    world.serve(C2)
+    world.serve(C3, runs=8)
+    world.now += 900
+    assert world.run() == 1
+    assert "has no merged pull request" in world.text
+    assert world.verifier.calls == []
+
+
+def test_a_release_without_chart_files_is_refused(world: World) -> None:
+    del world.github.chart["values-prod.yaml"]
+    world.serve(C2)
+    world.serve(C3, runs=8)
+    world.now += 900
+    assert world.run() == 1
+    assert "has no deploy/chart/values-prod.yaml" in world.text
+
+
+@pytest.mark.parametrize(("env", "name"), [("test", "test"), ("prod", "prod")])
+def test_both_environments_must_analyse_the_canary(
+    world: World, env: str, name: str
+) -> None:
+    world.github.chart[f"values-{name}.yaml"] = "{}"
+    assert soaked(world) is None
+    assert f"the canary analysis is off in {env}" in world.text
+
+
+def test_nothing_replaces_a_deployment_without_a_verdict(world: World) -> None:
+    # The watch was cancelled, crashed or still runs: time alone changes nothing.
+    world.github.history["deploy/prod"] = [record(C1).render()]
+    world.github.healthy = []
+    world.serve(C2)
+    assert world.serve(C3, runs=100) is None
+    assert "on deploy/prod has no verdict; the job `watch` looks at prod" in world.text
+    assert "start `service-rollback.yml`" in world.text
+    world.github.healthy = [world.github.commit("deploy/prod", 0)]
+    assert world.serve(C3) == C3
+
+
+def test_a_rollback_needs_a_verdict_too(world: World) -> None:
+    texts = [record(item).render() for item in (C1, C2, C1)]
+    world.github.history["deploy/prod"] = texts
+    world.github.healthy = []
+    world.serve(C2)
+    assert world.serve(C3, runs=9) is None
+    assert "has no verdict" in world.text
+    world.github.healthy = [world.github.commit("deploy/prod", 0)]
+    assert world.serve(C3) == C3
+
+
+def test_a_stranger_cannot_make_a_hold_disappear(world: World) -> None:
+    world.serve(C2)
+    world.github.issues = [{"number": 7}]
+    assert world.serve(C3, runs=9) is None
+    # Somebody removes the label, so GitHub does not list the issue any more.
+    world.github.issues = []
+    stranger = {
+        "event": "unlabeled",
+        "actor": {"id": 1},
+        "label": {"name": "hold-prod"},
+    }
+    world.github.events = [stranger]
+    assert world.serve(C3) is None
+    assert "has not lifted: [7]" in world.text
+    world.github.events = [stranger, {**stranger, "actor": {"id": 9444106}}]
+    assert world.serve(C3) == C3
+    # Now it is forgotten.
+    world.github.events = []
+    assert world.serve(C3) == C3
+
+
+TENANT = "tenant:\n  name: website\n  deploy:\n    test: {}\n    prod: false\n"
+
+
+@pytest.fixture
+def deployed_to_test(world: World) -> World:
+    catalog = world.root / "platform/tenancy/tenants/website.yaml"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(TENANT.format("true"), encoding="utf-8")
+    world.catalog = world.root
+    return world
+
+
+def test_a_rollout_in_test_that_does_not_end_fails_the_run(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+    world.github.merged = "1970-01-12T14:01:40Z"  # NOW + 900
+    # The old release still answers, or both: at first that is a normal canary.
+    assert world.serve(C2, runs=6) is None
+    world.now += 900
+    assert world.run() == 1
+    assert f"test does not serve {C3} 90 minutes after its merge" in world.text
+    assert "AnalysisRun" in world.text
+    # The observation counts all the same.
+    text = (world.root / "state.json").read_text(encoding="utf-8")
+    assert st.load(text, "website", world.now + 1)[0][-1].seen == world.now
+    # Once it is healthy, a short outage is no alarm, but a long one is.
+    assert world.serve(C3) is None
+    assert world.serve(None, runs=5) is None
+    world.now += 900
+    assert world.run() == 1
+
+
+def test_nothing_is_expected_in_test_before_the_service_is_deployed(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+    catalog = world.root / "platform/tenancy/tenants/website.yaml"
+    catalog.write_text(TENANT.format("false"), encoding="utf-8")
+    assert world.serve(None, runs=20) is None
+    catalog.write_text(TENANT.format("true"), encoding="utf-8")
+    world.github.history["main"] = [None]
+    assert world.serve(None, runs=20) is None
+
+
+def test_the_soak_is_never_shorter_than_an_hour() -> None:
+    assert pm.SOAK == 7200 and pm.SOAK >= 3600
+
+
+# The stored state
+
+
+@pytest.mark.parametrize("text", [b"{", b"\xff", b"", None])
+def test_a_lost_state_fails_the_run_and_stores_nothing(
+    world: World, text: bytes | None
+) -> None:
+    state = world.root / "state.json"
+    if text is not None:
+        state.write_bytes(text)
+    world.state_run = "7"
+    assert world.run() == 1
+    assert "the observations of run 7 cannot be used" in world.text
+    assert (state.read_bytes() if state.exists() else None) == text
+    assert not (world.root / "output").exists()
+
+
+def test_a_release_survives_a_failed_download_and_many_interruptions(
+    world: World,
+) -> None:
+    world.serve(C2)
+    world.serve(C3, runs=2)
+    kept = (world.root / "state.json").read_bytes()
+    (world.root / "state.json").unlink()
+    world.state_run = "7"
+    assert world.run() == 1
+    # The next run downloads the same observations again.
+    (world.root / "state.json").write_bytes(kept)
+    world.state_run = None
+    for _ in range(st.KEEP + 5):
+        world.serve(C3)
+        world.serve(None)
+    assert world.serve(C3, runs=8) is None
+    assert world.serve(C3) == C3
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"expired": True},
+        {"head_branch": "feat/x"},
+        {"head_repository_id": 2},
+        {"path": ".github/workflows/other.yml"},
+        {"event": "push"},
+        # A tag called main: the name fits, but the commit is not on the branch.
+        {"head_branch": "main", "head_sha": "f" * 40},
+    ],
+)
+def test_a_state_from_anywhere_else_is_ignored(
+    world: World, overrides: dict[str, Any]
+) -> None:
+    world.github.add_run(3, **overrides)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=\n"
+    path = f"{pm.WORKFLOW}@refs/heads/main"
+    world.github.add_run(1, event="workflow_dispatch", path=path)
+    world.github.add_run(2, head_sha=OLDER)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=2\n"
+
+
+def test_many_foreign_artifacts_never_hide_the_trusted_one(world: World) -> None:
+    for number in range(1, 251):
+        world.github.add_run(number, head_repository_id=2)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=\n"
+    world.github.add_run(251)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=251\n"
+    # Too many to look at all of them: that is no answer, and so no empty start.
+    world.github.artifacts = world.github.artifacts[:100] * pm.ARTIFACT_PAGES
+    assert world.run("locate") == 1
+    assert "too many foreign artifacts" in world.text
+    assert not (world.root / "output").exists()
+
+
+def test_a_token_is_required(world: World) -> None:
+    world.token = ""
+    assert world.run() == 1
+    assert "GH_TOKEN is not set" in world.text
