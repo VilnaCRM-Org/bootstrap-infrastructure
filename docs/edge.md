@@ -232,6 +232,22 @@ If the pods run but the Gateway never gets `Programmed`, read the Traefik log: a
 refused list call points to a missing RoleBinding, a timeout to the API server
 egress.
 
+**Without kubectl.** Nobody has kube credentials for the live clusters yet
+([Cloudflare Access](cloudflare-access.md), "Follow-ups"). `/pulumi <env> preview` covers
+only the servers and Cloudflare, and the first-boot report shows Argo CD only at the time
+of the installation, so neither shows steps 1 and 2. The first proof is the answer of a
+public host after `serve: true` in step 4:
+
+| Answer | Meaning |
+| --- | --- |
+| 200 with the holding page | Steps 1 and 2 worked |
+| 404 with the text `404 page not found` | Traefik runs, but has no route for the host |
+| 404 without a text | The connector has no rule: `serve` is not applied yet |
+| 502 | The connector does not reach Traefik |
+
+A 404 of Traefik or a 502 needs kube credentials to find the cause. Set `serve: false`
+again until then. Steps 5 and 6 need the credentials in any case.
+
 ### Check the client address
 
 `tests/fixtures/platform/edge/header-echo.yaml` starts a small backend that answers
