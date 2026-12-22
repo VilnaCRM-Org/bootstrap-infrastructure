@@ -6,4 +6,4 @@ namespaces:
   holding-page:
     enabled: true
   observability:
-    enabled: false
+    enabled: true

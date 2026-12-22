@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:51eea40f297f76730110ab6a93eda25068ae1be2efce9501e5289b8915179004
+      digest: sha256:96a4a9aca6c86527560acbce9d063c88c927e9945323a2ea9d538ee05016de33
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -199,7 +199,7 @@ addons:
       path: platform/addons/monitoring-crds
       # renovate: datasource=helm registryUrl=https://prometheus-community.github.io/helm-charts depName=prometheus-operator-crds addon=monitoring-crds
       version: 33.0.2
-      digest: sha256:59657a14f60b50196e9ce5d183bc342aaa1d3e43bc9105d92a2bce021d4b1d54
+      digest: sha256:6a766ce22f8c88dcb3fcbc3d4b80bfef5d953717b9677e543efe87a8ebcdf872
     # Only CustomResourceDefinitions, so it has no image.
     released: 2026-11-11
     adopted: 2026-12-22
