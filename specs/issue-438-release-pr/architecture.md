@@ -34,7 +34,7 @@ reach the whole organisation, while the key of `vilna-release` reaches one repos
 variable, so either choice works without a code change.
 
 **The key is a risk now, whatever is decided here.** With it, a person with write access to any of those repositories can
-merge a pull request in `website` as the App. Owner step 6 of the runbook removes `website` from its readers.
+merge a pull request in `website` as the App. The owner closes this after the first release, see below.
 
 ### Reading the deploy state without a key
 
@@ -43,8 +43,8 @@ clusters, so a compromised test cluster could also write prod statuses. Instead 
 page about its own services, and `promote.yml` reads it. There is nothing to steal, and the page shows what is public
 already, except the health.
 
-A false "healthy" can only promote early. It cannot promote other code: `promote.yml` moves `deploy/prod` only to a
-commit of `main` whose release it verifies again. S8.4 designs how a page is checked for origin and age.
+A false "healthy" can only promote early. It cannot promote other code: `promote.yml` writes to `deploy/prod` only a
+release record from `main` whose signatures it verifies again. S8.4 designs how a page is checked for origin and age.
 
 ### The one App, exactly
 
@@ -75,21 +75,56 @@ So the key must not exist before the settings below are in place.
 
 | # | Setting | Exactly |
 | --- | --- | --- |
-| 1 | Rules of `main` in `website` | Pull request with at least one approval, code-owner review, approval of the last push, and stale approvals dismissed. Nobody on the bypass list: not `vilna-release`, not `vilnacrm-app`, no person. Required checks listed by name, each with `integration_id: 15368` (GitHub Actions), so that no other App can report them |
-| 2 | Ruleset `deploy/prod: only the release App` | Branch `refs/heads/deploy/prod`; rules "restrict creations" and "restrict updates"; bypass only the App `vilna-release` |
-| 3 | Ruleset `deploy/prod: fast-forward only` | The same branch; rules "restrict deletions" and "block force pushes"; **no** bypass. It must be separate, because a bypass covers every rule of its ruleset |
-| 4 | Two rulesets for tags `refs/tags/prod/*` | Like 2 for creations with the App as the only bypass; like 3 for updates and deletions without any bypass |
-| 5 | Environment `release` in this repository | Deployment branches: `main` only. No administrator bypass. One secret |
-| 6 | `VILNACRM_APP_PRIVATE_KEY` | `website` removed from the repositories that can read it |
-| 7 | S8.3 | The shape check runs on every pull request to `main` and is one of the required checks of row 1 |
-| 8 | S6.5 | The admission policies are in `Deny` in the cluster that would deploy |
+| 1 | Ruleset `deploy/prod: only the release App` | Branch `refs/heads/deploy/prod`; rules "restrict creations" and "restrict updates"; bypass only the App `vilna-release` |
+| 2 | Ruleset `deploy/prod: history stays` | The same branch; rules "restrict deletions" and "block force pushes"; **no** bypass. It must be separate, because a bypass covers every rule of its ruleset |
+| 3 | Two rulesets for tags `refs/tags/prod/*` | Like 1 for creations with the App as the only bypass; like 2 for updates and deletions without any bypass |
+| 4 | Environment `release` in this repository | Deployment branches: `main` only. No administrator bypass. One secret |
+| 5 | S8.3 | The shape check runs on every pull request to `main` of `website` and is a required check, pinned to GitHub Actions (`integration_id: 15368`) |
+| 6 | S6.5 | The admission policies are in `Deny` in the cluster that would deploy |
 
-Rows 2 to 4 belong to S8.7, and row 3 conflicts with FR-47: a rollback resets `deploy/prod` to an older tag, which is
-not a fast-forward. S8.8 has to solve that, either with a rollback commit whose tree equals the older tag, or with a
-force push that only the App may do. Until then no force push is allowed at all.
+A ruleset can name the App as bypass only after the App is registered. Create rows 1 and 3 between the registration of the
+App and the storing of its key.
 
-Row 1 needs one correction in `website`: its `config/main-ruleset.json` pins the checks to GitHub Actions, but it gives
-an App the bypass mode `always`. That entry must go before the file is applied.
+### After the first release (owner decision 2026-12-22)
+
+Two settings that this design first asked for before the key are now manual steps after the first release. They are not a
+technical condition of any workflow here.
+
+| # | Setting | Exactly |
+| --- | --- | --- |
+| A | Rules of `main` in `website` | Pull request with at least one approval, code-owner review, approval of the last push, and stale approvals dismissed. Nobody on the bypass list: not `vilna-release`, not `vilnacrm-app`, no person. Required checks by name, each with `integration_id: 15368`, so that no other App can report them |
+| B | `VILNACRM_APP_PRIVATE_KEY` | `website` removed from the repositories that can read it |
+
+`vilnacrm-app` stays exempt until then, because the automatic version release pushes with it.
+
+**The risk that remains until A and B are done:** anyone with push access to a repository that can read that key can get
+unreviewed code into `main` of `website`, and from there into a release. The build is signed and attested like any other,
+because it does come from `main`. The checks of this design do not notice it, and with S8.5 it reaches prod without a
+person looking at it, if it passes the canaries.
+
+Proposed correction for A in `website`: its `config/main-ruleset.json` pins the checks to GitHub Actions, but gives an App
+the bypass mode `always`. Set `bypass_actors` to an empty list before the file is applied. The live rulesets were not
+changed for this design.
+
+### How `deploy/prod` moves (amends FR-46 and FR-47, for the owner's information)
+
+The plan moves `deploy/prod` by fast-forward to a commit of `main`, and a rollback resets it to an older tag. Together
+these need a force push: after a reset, or after a rollback commit on top of `deploy/prod`, the next commit of `main`
+is no fast-forward any more.
+
+Instead `deploy/prod` is a **record branch**. It starts at a commit of `main`. After that every promotion and every rollback
+is the same operation: one new commit by `vilna-release` that replaces only `deploy/chart/release.yaml`.
+
+| Property | Result |
+| --- | --- |
+| Direction | The branch only moves forward. Nobody needs a force push, and row 2 has no bypass |
+| History | Each commit is one deployment to prod, a rollback included. The tag `prod/<date>.<n>` names that commit |
+| Content | A promotion writes exactly the record that was verified on `main`. A rollback writes exactly the record of an earlier `prod/*` tag |
+| Races | GitHub replaces the file only if its previous content is the expected one, so two runs cannot overwrite each other |
+| Rights | The commit never touches `.github/workflows`, so the App does not need the `workflows` permission |
+
+Argo CD reads only `release.yaml` from this branch, so nothing else in it matters. Its other files stay as old as the
+branch; the code of a release is the commit in `source-sha`.
 
 ### What protects `main` of `website` today
 
@@ -109,7 +144,8 @@ Read on 2026-12-22. Two mechanisms apply together:
 | `vilnacrm-app` | A pull request. No approval, no check. It can open and merge it alone |
 
 The last row is the gap. The App's key is an organisation secret that a workflow on any branch of `website` can read, so
-**everyone with write access can merge unreviewed code by using the App.** Rows 1 and 6 above close it.
+**everyone with write access can merge unreviewed code by using the App.** Steps A and B above close it, after the first
+release.
 
 ## The release record
 
@@ -177,13 +213,13 @@ is a question for S8.3.
 | 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
 | 7 | Choose the newest soaked release | bootstrap `promote.yml`, on a schedule | `vilna-release` | The deploy state of test | No hold, no failure, soak at least 1 hour, signatures again |
-| 8 | Fast-forward `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The target is a commit of `main` and descends from `deploy/prod` |
+| 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The record is the one on `main`, and its source commit descends from the deployed one |
 | 9 | Deploy to prod | Main cluster | Argo CD, no credential | The catalog (`deploy.prod`), `release.yaml` on `deploy/prod` | The chart is pulled by digest |
-| 10 | Watch the canary; on failure reset, record, hold | Cluster: Argo Rollouts. GitHub: the run of step 8 | `vilna-release` | The deploy state of prod | The abort does not need GitHub |
+| 10 | Watch the canary; on failure restore the older record, hold | Cluster: Argo Rollouts. GitHub: the run of step 8 | `vilna-release` | The deploy state of prod | The abort does not need GitHub |
 
 No merge deploys to prod. Prod changes only when step 8 moves `deploy/prod`.
 
-Step 10 stays in the promotion run on purpose: it watches the canary that it started and resets the branch at once. A
+Step 10 stays in the promotion run on purpose: it watches the canary that it started and restores the older record at once. A
 workflow started from the cluster would need the `vilna-dispatch` key. A scheduled check covers a failure after the
 promotion has ended.
 
@@ -208,7 +244,7 @@ repository and two permissions.
 
 | Could | Could not |
 | --- | --- |
-| Today, read the `vilnacrm-app` key with a workflow on a branch and merge any change to `main` as that App, without a review. The change is then built, signed, released and promoted like any other. This is the largest gap; rows 1 and 6 of "Before the key exists" close it | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
+| Today, read the `vilnacrm-app` key with a workflow on a branch and merge any change to `main` as that App, without a review. The change is then built, signed, released and promoted like any other. This is the largest gap. Steps A and B of "After the first release" close it | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
 | Merge without a passing check once three people approved: no check is required | Read the cosign key or the `vilna-release` key: both environments admit only `main`, and the second one is in another repository |
 | Move or delete `source-*` tags, which delays releases or makes the check refuse them | Release another service's artifact, or an older one |
 | Edit `release.yaml` in a pull request, until S8.3 checks the author. The file parser refuses other forms, but a well-formed record with a foreign digest would reach **test** | Reach prod that way: `promote.yml` verifies the signatures of the record again |
@@ -266,6 +302,5 @@ The implementation has two clusters: test is the rehearsal cluster, prod the mai
 ## Not verified
 
 - Nothing ran against GHCR, a real signature or the App. No service has published yet, and no key exists.
-- An App without the `workflows` permission may be refused when it moves `deploy/prod` over a commit that changes a file
-  in `.github/workflows`. S8.7 must try this with a real token before the first promotion. If GitHub refuses, the owner
-  has to choose between that wide permission and another form of `deploy/prod`.
+- Creating `deploy/prod` at a commit of `main` with an App that has no `workflows` permission. If GitHub refuses it, the
+  owner creates the branch once, before row 1 is active.
