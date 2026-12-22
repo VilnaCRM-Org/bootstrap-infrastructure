@@ -1,0 +1,77 @@
+# The exact RBAC that the add-on status-page may render, per environment (PT015): read
+# only, no Secret, no ConfigMap, no exec, no port-forward. Labels and annotations are not
+# compared. The Role in `argocd` belongs to the add-on argocd and is pinned by
+# platform/addons/argocd/tests/statuspagereader_test.yaml. Only test has namespaces: a
+# render for prod or local gives the page no rights at all.
+test:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: argo-rollouts}
+    rules: &rules
+      - apiGroups: ['']
+        resources: [pods, events, services]
+        verbs: [list]
+      - apiGroups: ['']
+        resources: [pods/log]
+        verbs: [get]
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [list]
+      - apiGroups: [batch]
+        resources: [jobs]
+        verbs: [list]
+      - apiGroups: [argoproj.io]
+        resources: [rollouts, analysisruns]
+        verbs: [list]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gateways, httproutes]
+        verbs: [list]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: argo-rollouts}
+    roleRef: &role
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: status-page-reader
+    subjects: &reader
+      - kind: ServiceAccount
+        name: status-page
+        namespace: status-page
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: cloudflared}
+    rules: *rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: cloudflared}
+    roleRef: *role
+    subjects: *reader
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: edge}
+    rules: *rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: edge}
+    roleRef: *role
+    subjects: *reader
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: holding-page}
+    rules: *rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: holding-page}
+    roleRef: *role
+    subjects: *reader
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: status-page-reader, namespace: website-test}
+    rules: *rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: status-page-reader, namespace: website-test}
+    roleRef: *role
+    subjects: *reader
+local: []
+prod: []

@@ -1,0 +1,52 @@
+{{- if .Values.enabled }}
+{{- range .Values.namespaces }}
+{{- if eq . "argocd" }}
+{{- fail "the Role for argocd belongs to the add-on argocd (statusPageReader)" }}
+{{- end }}
+---
+# Read-only: no Secret, no ConfigMap, no exec, no port-forward and no write. A change
+# here must also change platform/rbac/status-page.yaml (PT015).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: status-page-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "status-page.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, services]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [list]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts, analysisruns]
+    verbs: [list]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: status-page-reader
+  namespace: {{ . }}
+  labels:
+    {{- include "status-page.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: status-page-reader
+subjects:
+  - kind: ServiceAccount
+    name: status-page
+    namespace: status-page
+{{- end }}
+{{- end }}

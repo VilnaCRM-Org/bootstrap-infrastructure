@@ -135,7 +135,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:280eb52574f5c71950f6e7c692cce06c9e153772c4809282489202ac043c0c04
+      digest: sha256:ebe4ab4cc150f3d0a4ac8f310a5b19d96dc5a67e8c962518ba0c19b64ec45704
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:c3a3a9f2c6f5826f7241bb40a160dea16c7421dea0954263202ecfc3b4de4de4
+      digest: sha256:da1118efcfc191110fe5dd85b1bdd2e1f78ab80be88cfe2ca3b6a708f7f63765
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:6c9897c1ee8c97d7b73e0508d52973af94972c3dd5dd1913cf9ab2395cd7970c
+      digest: sha256:202481e66a7be82c44c0251c85f8e4f211b12d44fa35012abed4588d6f087a06
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -258,7 +258,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:e812425f0b639a7451a99867638cc58e18a3d129cf806fdede185ac2f66fbed3
+      digest: sha256:e3f15ffa8f36e07a6d4bf24e708db61a1466db1ea0bb885f3203a5136cf5563f
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -294,5 +294,24 @@ addons:
     images:
       - name: ghcr.io/static-web-server/static-web-server
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=holding-page
+        tag: 2.44.3
+        digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  status-page:
+    chart:
+      name: status-page
+      source: local
+      path: platform/addons/status-page
+      upstream: false
+      version: 0.1.0
+      digest: sha256:015ff6c8045111207472bea8353fa854fb2b22cd0bb320d2dba8a9bf1ae18dfa
+    released: 2026-11-15
+    adopted: 2026-12-22
+    images:
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=status-page
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+      - name: ghcr.io/static-web-server/static-web-server
+        # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717

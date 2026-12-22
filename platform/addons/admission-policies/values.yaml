@@ -20,6 +20,11 @@ platformBindings:
   - name: kube-state-metrics
     role: Role/kube-state-metrics
     account: observability/kube-state-metrics
+  # The status page of the test cluster reads the state and logs of the namespace
+  # (platform/rbac/status-page.yaml). Prod never has it (PT017).
+  - name: status-page-reader
+    role: Role/status-page-reader
+    account: status-page/status-page
 # Namespaces with routes that Traefik serves: the holding page and both namespaces of
 # every tenant with `ingress.from: edge` (a unit test compares the list). A tenant that
 # needs a Secret needs another way to it first, not an entry less here.

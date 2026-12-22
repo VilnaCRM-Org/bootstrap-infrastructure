@@ -66,6 +66,7 @@ CONTROLLERS = (
         "kube-state-metrics",
         "observability/kube-state-metrics",
     ),
+    ("the status page", "status-page-reader", "status-page/status-page"),
 )
 POLL_SECONDS = 2.0
 

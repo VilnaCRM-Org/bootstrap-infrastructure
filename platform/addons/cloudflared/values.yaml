@@ -14,6 +14,10 @@ antiAffinity:
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
+# The second in-cluster origin: the status page of the test cluster
+# (docs/status-page.md). PT017 refuses it in prod.
+statusPage:
+  enabled: false
 resources:
   requests:
     cpu: 50m

@@ -150,3 +150,16 @@ tests:
                 podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
             ports: [{protocol: TCP, port: 8000}]
       - lengthEqual: {path: spec.egress, count: 3}
+  - it: the switch of the status page adds only that page as an origin
+    values: [../values.yaml, ../values-test.yaml]
+    set: {statusPage: {enabled: true}}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[3]
+          value:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: status-page}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: status-page}}
+            ports: [{protocol: TCP, port: 8080}]
+      - lengthEqual: {path: spec.egress, count: 4}

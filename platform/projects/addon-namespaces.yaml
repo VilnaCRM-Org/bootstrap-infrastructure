@@ -28,6 +28,9 @@ spec:
     - group: ''
       kind: Namespace
       name: observability
+    - group: ''
+      kind: Namespace
+      name: status-page
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject
