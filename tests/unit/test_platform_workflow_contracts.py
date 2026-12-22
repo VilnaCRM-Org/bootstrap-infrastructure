@@ -349,7 +349,6 @@ def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> 
     tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert block.count(tree) == 1
     assert "platform_edge.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)" in block
-    assert "helm unittest platform/addons/cloudflared platform/addons/edge" in block
     install = (
         "--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm"
     )

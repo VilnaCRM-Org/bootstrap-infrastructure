@@ -1,0 +1,3 @@
+namespaces:
+  argo-rollouts:
+    enabled: false

@@ -1,0 +1,5 @@
+# On before the Gateway API CRDs exist: no Rollout names the plugin yet.
+enabled: true
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]

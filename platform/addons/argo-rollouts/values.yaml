@@ -1,0 +1,87 @@
+# Argo Rollouts controller. Off by default; an environment turns it on together
+# with its namespace in platform/addons/namespaces. The controller starts without
+# the Gateway API CRDs: it runs the plugin only when a Rollout names it.
+enabled: false
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+argo-rollouts:
+  crdAnnotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  createClusterAggregateRoles: false
+  # Least RBAC that the upstream chart allows: no rules for other traffic
+  # providers. The chart's own gatewayAPI switch also grants ConfigMap writes and
+  # four more route kinds, so only HTTPRoute is added here. Plugin v0.18.0 calls
+  # get, list and update.
+  providerRBAC:
+    enabled: true
+    providers:
+      istio: false
+      smi: false
+      ambassador: false
+      awsLoadBalancerController: false
+      awsAppMesh: false
+      traefik: false
+      apisix: false
+      contour: false
+      glooPlatform: false
+      gatewayAPI: false
+    additionalRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [httproutes]
+        verbs: [get, list, update]
+  controller:
+    replicas: 1
+    image:
+      registry: quay.io
+      repository: argoproj/argo-rollouts
+      tag: v1.10.2@sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+    resources:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    # The plugin comes from its upstream image, so the controller downloads nothing
+    # when it starts. The controller does not verify a file:// plugin; the init
+    # container checks the sha256 of the binary (linux/amd64) and fails otherwise.
+    initContainers:
+      - name: gatewayapi-plugin
+        image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0@sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+        command: [/bin/sh, -ec]
+        args:
+          - |
+            cp /bin/rollouts-plugin-trafficrouter-gatewayapi /plugins/gatewayapi
+            echo "${PLUGIN_SHA256}  /plugins/gatewayapi" | sha256sum -c -
+        env:
+          - name: PLUGIN_SHA256
+            value: 7b7c0a92378bcd6871142670ac6fe2a523ecdcc522a3f8be9a907665fc5ed5e8
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: [ALL]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: gatewayapi-plugin
+            mountPath: /plugins
+    trafficRouterPlugins:
+      - name: argoproj-labs/gatewayAPI
+        location: file:///plugins/gatewayapi
+    volumes:
+      - name: gatewayapi-plugin
+        emptyDir:
+          sizeLimit: 128Mi
+    volumeMounts:
+      - name: gatewayapi-plugin
+        mountPath: /plugins
+        readOnly: true

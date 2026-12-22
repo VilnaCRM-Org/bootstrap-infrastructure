@@ -131,6 +131,38 @@ addons:
         # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
         tag: 8.6.4-alpine
         digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  namespaces:
+    chart:
+      name: namespaces
+      source: local
+      path: platform/addons/namespaces
+      upstream: false
+      version: 0.1.0
+      digest: sha256:e3f5f131164f60b1c2c89e78bd9d4e035b9653612363e4787faa4bd35ab85b8f
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-22
+    images: []
+  argo-rollouts:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
+      version: 2.43.12
+      digest: sha256:0a1a95d4431c561c5fd7184868dc14d63f889727a0a2f8725ffe454201d9df3c
+    released: 2026-11-18
+    adopted: 2026-12-22
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
   cloudflared:
     chart:
       name: cloudflared

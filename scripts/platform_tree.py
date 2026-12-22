@@ -107,12 +107,20 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             CLUSTER_KIND_POLICY_BINDING,
         }
     ),
+    "argo-rollouts": frozenset(
+        {CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}
+    ),
 }
-# Extra destination namespaces per add-on dir (reviewed policy). `edge` writes one
-# RoleBinding in each namespace whose routes and Services Traefik reads.
-ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
-    "edge": ("holding-page", "website", "website-test"),
-}
+# Extra destination namespaces per add-on dir (reviewed policy); none for now.
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+# The add-on that creates the namespaces of other add-ons. Its project may hold
+# the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
+# and it refuses CreateNamespace=true in a project without the kind.
+NAMESPACES_ADDON = "namespaces"
+NAMESPACES_PROJECT = f"{ADDON_PROJECT_PREFIX}{NAMESPACES_ADDON}"
+PROTECTED_NAMESPACES = frozenset(
+    {ARGOCD_NAMESPACE, "default", "kube-node-lease", "kube-public", "kube-system"}
+)
 GLOB_CHARS = re.compile(r"[*?\[\]{}!]")
 KUSTOMIZATION_KEYS = frozenset({"apiVersion", "kind", "resources"})
 OVERLAY_KEYS = KUSTOMIZATION_KEYS | {"patches"}
@@ -269,6 +277,9 @@ DIAGNOSTICS = (
     ("events.txt", ("get", "events", "--all-namespaces", "--sort-by=.lastTimestamp")),
     ("pods.txt", ("--namespace", ARGOCD_NAMESPACE, "get", "pods", "-o", "wide")),
 )
+
+# Every namespace of the add-on carries it: a removed entry never deletes one.
+KEEP_ANNOTATIONS = {SYNC_OPTIONS_KEY: "Prune=false,Delete=false"}
 
 _EXIT_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 _TEARDOWN_SIGNALS = (*_EXIT_SIGNALS, signal.SIGINT)
@@ -566,10 +577,15 @@ def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
     return None
 
 
+def _has_no_image(name: str, base: Mapping[Any, Any], pin: Mapping[Any, Any]) -> bool:
+    """Whether this is the add-on ``namespaces``, the only one without an image."""
+    return name == NAMESPACES_ADDON and not pin.get("images") and "image" not in base
+
+
 def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
     """PT009: a local chart's values keep its image equal to the pin in every env."""
     base = ck.doc(f"{ADDONS_DIR}/{name}/values.yaml")
-    if base is None:
+    if base is None or _has_no_image(name, base, pin):
         return
     images = pin.get("images")
     images = images if isinstance(images, list) else []
@@ -796,8 +812,65 @@ def _check_cluster_kinds(ck: Checker, name: str, file: str, spec: Any) -> None:
         ck.add("PT008", file, "spec.clusterResourceWhitelist", message)
 
 
+def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
+    """Return one values file of an add-on; empty when missing (PT005) or invalid."""
+    rel = f"{ADDONS_DIR}/{name}/values{'-' + env if env else ''}.yaml"
+    return (ck.doc(rel) or {}) if (ck.root / rel).is_file() else {}
+
+
+def _namespace_names(ck: Checker) -> list[Any]:
+    entries = _values(ck, NAMESPACES_ADDON).get("namespaces")
+    return list(entries) if isinstance(entries, dict) else []
+
+
+def _namespace_entries_ok(entries: Any, names: Sequence[Any]) -> bool:
+    """Whether ``entries`` holds exactly ``names``, each only with a bool switch."""
+    return (
+        isinstance(entries, dict)
+        and list(entries) == list(names)
+        and all(
+            isinstance(item, dict)
+            and set(item) == {"enabled"}
+            and type(item["enabled"]) is bool
+            for item in entries.values()
+        )
+    )
+
+
+def _check_namespaces_values(ck: Checker) -> None:
+    """PT014: reviewed names, one switch per name, namespaces that are never pruned."""
+    rel = f"{ADDONS_DIR}/{NAMESPACES_ADDON}/values.yaml"
+    base = _values(ck, NAMESPACES_ADDON)
+    names = _namespace_names(ck)
+    known = {*_addon_dirs(ck.root), *sum(ADDON_EXTRA_NAMESPACES.values(), ())}
+    for name in names:
+        if name not in known - PROTECTED_NAMESPACES - {NAMESPACES_ADDON}:
+            message = "must be the namespace of another add-on and not protected"
+            ck.add("PT014", rel, f"namespaces.{name}", message)
+    for env in ENVIRONMENTS:
+        file = f"{ADDONS_DIR}/{NAMESPACES_ADDON}/values-{env}.yaml"
+        merged = _merge(base, _values(ck, NAMESPACES_ADDON, env))
+        if not _namespace_entries_ok(merged.get("namespaces"), names):
+            message = f"must hold exactly {names}, each with only enabled: true|false"
+            ck.add("PT014", file, "namespaces", message)
+        if merged.get("annotations") != KEEP_ANNOTATIONS:
+            ck.add("PT014", file, "annotations", f"must be {KEEP_ANNOTATIONS}")
+
+
+def _check_namespaces_project(ck: Checker, file: str, spec: Any) -> None:
+    """PT014: the project may create exactly the namespaces of the values, by name."""
+    names = _namespace_names(ck)
+    expected = [{"group": "", "kind": "Namespace", "name": name} for name in names]
+    if (_dig(spec, "clusterResourceWhitelist") or []) != expected:
+        message = f"must be exactly {expected}"
+        ck.add("PT014", file, "spec.clusterResourceWhitelist", message)
+
+
 def _check_addon_project(ck: Checker, name: str, file: str, spec: Any) -> None:
-    _check_cluster_kinds(ck, name, file, spec)
+    if name == NAMESPACES_PROJECT:
+        _check_namespaces_project(ck, file, spec)
+    else:
+        _check_cluster_kinds(ck, name, file, spec)
     missing = ARGOPROJ_KINDS - _kinds(_dig(spec, "namespaceResourceBlacklist"))
     if missing:
         kinds = ", ".join(sorted(kind for _group, kind in missing))
@@ -843,7 +916,8 @@ def _check_project_common(
 ) -> None:
     """PT008 rules shared by every project: name, wildcards, Namespace.
 
-    ``Namespace`` is allowed only in ``platform-tenancy``.
+    ``Namespace`` is allowed only in ``platform-tenancy`` and, as a cluster-scoped
+    kind with exact names (PT014), in ``addon-namespaces``.
     """
     for path, _key, value in _walk(spec, "spec"):
         if path == "spec.description":
@@ -852,7 +926,8 @@ def _check_project_common(
             ck.add("PT008", file, path, "wildcards are not allowed")
     for key in ("clusterResourceWhitelist", "namespaceResourceWhitelist"):
         forbidden = _kinds(_dig(spec, key)) & FORBIDDEN_PROJECT_KINDS
-        if forbidden and name != TENANCY_PROJECT:
+        named = name == NAMESPACES_PROJECT and key == "clusterResourceWhitelist"
+        if forbidden and name != TENANCY_PROJECT and not named:
             ck.add("PT008", file, f"spec.{key}", "Namespace is not allowed")
     _check_project_name(ck, name, file, tenants)
 
@@ -1254,7 +1329,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT013 and return unique findings."""
+    """Run offline rules PT001-PT014 and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -1267,6 +1342,8 @@ def run_check(root: Path) -> list[Finding]:
             _check_chart(ck, name, pin)
             if _dig(pin, "chart", "upstream") is False:
                 _check_local_values(ck, name, pin)
+    if NAMESPACES_ADDON in dirs:
+        _check_namespaces_values(ck)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):
         _check_argocd_values(ck, pins[SELF_ADDON])
     if SELF_ADDON in dirs:
