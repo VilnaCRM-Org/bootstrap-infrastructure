@@ -98,10 +98,21 @@ spec:
       trafficRouting:
         plugins:
           argoproj-labs/gatewayAPI:
+            {{- if $v.syntheticLoad.enabled }}
+            httpRoutes:
+              - name: {{ include "vilna-service.name" . | quote }}
+              - name: {{ printf "%s-synthetic" $v.name | quote }}
+            {{- else }}
             httpRoute: {{ include "vilna-service.name" . | quote }}
+            {{- end }}
             namespace: {{ .root.Release.Namespace | quote }}
       {{- end }}
-      {{- with $v.canary.analysis }}
+      {{- $background := $v.canary.analysis }}
+      {{- if $v.syntheticLoad.enabled }}
+      {{- $background = deepCopy ($background | default dict) }}
+      {{- $_ := set $background "templates" (append ($background.templates | default list) (dict "templateName" "synthetic-load")) }}
+      {{- end }}
+      {{- with $background }}
       analysis:
         {{- include "vilna-service.analysisref" (dict "v" $v "ref" .) | nindent 8 }}
       {{- end }}

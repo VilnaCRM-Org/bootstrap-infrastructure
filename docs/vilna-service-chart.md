@@ -8,11 +8,11 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.6.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.7.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
-and 0.6.0 adds weighted canary traffic, canary analysis, a ServiceMonitor and a
-PrometheusRule (S7.4).
+0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
+PrometheusRule (S7.4), and 0.7.0 adds the synthetic load (S9.9).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -96,6 +96,13 @@ must name the current library version.
 | `analysis.maxErrorRatio` | number | yes | More than 0, at most 0.1. Default `0.005`. |
 | `analysis.maxLatencyFactor` | number | yes | 1 to 5. Default `1.5`. |
 | `analysis.latencyFloorSeconds` | number | yes | 0 to 1. Default `0.05`. |
+| `analysis.maxVisitorErrors` | integer | yes | 0 to 10. Default `1`. Only with `syntheticLoad`. |
+| `syntheticLoad.enabled` | boolean | yes | Default `false`. See [Synthetic load](#synthetic-load-s99). Rules VS28 to VS32. |
+| `syntheticLoad.continuous` | boolean | yes | Default `false`. The same load every hour, in a `-test` namespace only. |
+| `syntheticLoad.host`, `.paths` | string, array | `paths` | The host is one of `httpRoute.hostnames` (default: the first). 1 to 20 paths, none under `/api` or `/graphql`. Default `/`. |
+| `syntheticLoad.maxRequestsPerSecond` | integer | yes | 1 to 20. Default `10`. The render fails when the analysis needs more. |
+| `syntheticLoad.maxDurationMinutes` | integer | yes | 10 to 120. Default `60`. |
+| `syntheticLoad.image`, `.target`, `.resources` | | yes | k6 1.8.3 by digest, the Service of Traefik, 64 MiB requested and at most 128 MiB. |
 | `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
 | `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
 | `prometheusRule` | object | yes | `enabled` (default `false`) and `rules`, 1 to 50 alerts with `alert`, `expr` and optional `for`, `labels`, `annotations`. Recording rules are refused. |
@@ -108,7 +115,7 @@ must name the current library version.
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
-| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
+| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`, `edge`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
@@ -207,6 +214,8 @@ tests select them by kind, not by position.
 | PodDisruptionBudget | `policy/v1`, always. |
 | Service `<name>-canary` | Only with `canary.trafficRouting.enabled`. |
 | AnalysisTemplate `error-rate`, `latency-p95`, `restarts` | Only with `analysis.enabled`. Their names do not contain the service name, because a namespace holds one service. |
+| HTTPRoute `<name>-synthetic`, ConfigMap `<name>-load`, AnalysisTemplate `synthetic-load` | Only with `syntheticLoad.enabled`. |
+| CronJob `<name>-load` | Only with `syntheticLoad.continuous`. |
 | ServiceMonitor, PrometheusRule | `monitoring.coreos.com/v1`, only with `metrics.serviceMonitor.enabled` and `prometheusRule.enabled`. |
 
 The pod meets the admission baseline: digest-pinned image, resource requests,
@@ -359,6 +368,11 @@ word. The effective container port is `containerPort`, or `port` when
 | VS25 | With `analysis.enabled`, no analysis sets the argument `canary-hash`. | `%s must not set the argument "canary-hash"; the chart sets it` |
 | VS26 | With `analysis.enabled`, a step after the last `setWeight` has an analysis with all three templates. | `analysis.enabled needs a step in canary.steps after the last setWeight whose analysis has the templates %s; without it a canary could be promoted unmeasured` |
 | VS27 | `metrics.serviceMonitor.enabled` needs `metrics.enabled`. | `metrics.serviceMonitor.enabled needs metrics.enabled; there is no metrics port to scrape` |
+| VS28 | `syntheticLoad.continuous` needs `syntheticLoad.enabled`, and a namespace ending in `-test`. | `syntheticLoad.continuous needs syntheticLoad.enabled` or `syntheticLoad.continuous is for test only, and the namespace %q does not end in -test; in prod the load runs only during a canary` |
+| VS29 | `syntheticLoad.enabled` needs `analysis.enabled`. | `syntheticLoad.enabled needs analysis.enabled; without an analysis nobody reads the result` |
+| VS30 | The rate that the analysis needs is within `syntheticLoad.maxRequestsPerSecond`. | `the analysis needs %d synthetic requests per minute, above the cap of %d (syntheticLoad.maxRequestsPerSecond); lower analysis.minRequestRate or raise the smallest setWeight` |
+| VS31 | `syntheticLoad.host` is one of `httpRoute.hostnames` and not a wildcard. | `syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard` |
+| VS32 | `syntheticLoad.enabled` and `platformObjects.enabled` are not both true. | `syntheticLoad.enabled cannot be combined with platformObjects.enabled; the chart policies do not cover the load pods` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -442,7 +456,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.6.0
+    version: 0.7.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -668,6 +682,67 @@ wants an analysis step after the last weight.
 The series come from the rules of `platform/addons/observability`, which needs an entry
 in its `services` for this service.
 
+## Synthetic load (S9.9)
+
+A quiet site never reaches `minRequestRate`, so its canary would always pause. With
+`syntheticLoad.enabled` a k6 Job supplies the requests:
+
+- **When.** Only while a canary is in progress. The Rollout starts the Job as a
+  background analysis, and Argo Rollouts deletes it when the canary ends. It stops by
+  itself after `maxDurationMinutes`. In test, `continuous` adds the same load every
+  hour, so that the soak has data too.
+- **What.** GET requests for the public pages in `paths`, one after the other, with the
+  User-Agent `VilnaCRM-Synthetic-Load/1.0`. Logs can leave it out by that name. k6 runs
+  no JavaScript, so page analytics never sees it.
+- **How much.** The chart computes the rate: twice `minRequestRate` for the version
+  with the smallest share. With `minRequestRate: 0.2` and a first weight of 20 that is
+  2 requests per second.
+- **Priority.** `vilna-test`, the lowest class, in every environment.
+
+### Inside the cluster, not through Cloudflare
+
+The Job talks to the Service of Traefik with the public host name.
+
+| | Straight to Traefik (chosen) | Through Cloudflare |
+| --- | --- | --- |
+| Reaches the new pods | Always | Not when Cloudflare answers from its cache |
+| Bot and WAF rules | Not involved | Bot Fight Mode may challenge it, and on the Free plan no WAF rule can exempt it |
+| Proves | Host and path routing, weights, the pods | Also DNS, TLS, the tunnel and the cache |
+
+DNS, TLS and the tunnel do not change with a release; the external probes of S1.11
+watch them.
+
+### Visitors are judged on their own
+
+Successes of the load must not dilute errors of visitors. The load therefore has its
+own HTTPRoute `<name>-synthetic`, which matches the header `X-Vilna-Synthetic: load`.
+The plugin sets the same weights on both routes, and Traefik counts each route apart.
+
+| Metric | Judges | Without data |
+| --- | --- | --- |
+| `error-rate`, `latency-p95` | the load | inconclusive: the canary pauses |
+| `visitor-errors` | visitors, in any number: it fails when more than `maxVisitorErrors` of them got a 5xx in 15 minutes and their share is above the limit of `error-rate` | no failure, but no success either: `error-rate` still needs the load |
+| `visitor-latency` | visitors, once they reach `minRequestRate` | the same |
+
+A visitor who sends the header is counted as load. That only takes their own requests
+out of the visitors' numbers.
+
+### Before it is enabled
+
+Each point widens rights or network access, so each needs its own review. Until then
+the load cannot run.
+
+- The controller needs `create`, `get` and `delete` on Jobs in the website namespace.
+  Its Role in `platform/addons/argo-rollouts` only lists and watches them.
+- The website tenant needs `egress: [edge]` in `platform/tenancy/tenants/website.yaml`.
+- The edge must admit pods labelled `vilna.io/egress-edge: "true"` from the website
+  namespace on TCP 8000. Today it admits only the connector.
+- The k6 image is signed by Grafana and not by us. Once the image policy of S6.4 checks
+  the website namespaces, it needs an exemption or a signed copy.
+
+If the load stops or cannot start, the analysis has no data and the canary pauses. A
+broken load never passes a canary and never rolls one back.
+
 ## Publish and consume the library chart (S7.11)
 
 `.github/workflows/library-chart-publish.yml` publishes the library to
@@ -738,8 +813,8 @@ cosign on the runner.
 
 The first version published is the one in `Chart.yaml` when the owner's key PR
 merges, and the workflow publishes only the version of the commit it runs on.
-If the S7.4 PR merges before that, the library starts at 0.6.0 and 0.5.0 is never
-published, so the website must pin 0.6.0. An earlier version in the registry would do
+If the S9.9 PR merges before that, the library starts at 0.7.0 and no earlier version
+is ever published, so the website must pin 0.7.0. An earlier version in the registry would do
 no harm: versions are immutable and independent. Until the owner has
 created the environment, the secrets and `platform/signing/cosign.pub`, every run
 fails closed and nothing is published.
@@ -786,7 +861,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.6.0
+    version: 0.7.0
     repository: oci://ghcr.io/vilnacrm-org/charts
 ```
 
@@ -798,7 +873,7 @@ build`:
 ```bash
 cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
 # helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.6.0 \
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.7.0 \
   --destination "$RUNNER_TEMP" > pull.log 2>&1
 grep -qx "Digest: $DIGEST" pull.log
 ```

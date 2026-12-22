@@ -24,9 +24,12 @@ of the canary's ReplicaSet is added for the template `restarts`.
 {{- toYaml $ref -}}
 {{- end -}}
 
-{{/* Label selector of the recording rules. Receives the context with "revision". */}}
+{{/*
+Label selector of the recording rules. Receives the context with "revision" and
+"source".
+*/}}
 {{- define "vilna-service.ruleselector" -}}
-{namespace="observability",service="{{ .v.name }}",revision="{{ .revision }}",source="visitors"}
+{namespace="observability",service="{{ .v.name }}",revision="{{ .revision }}",source="{{ .source }}"}
 {{- end -}}
 
 {{/*
@@ -124,8 +127,10 @@ spec:
 {{- define "vilna-service.analysistemplates" -}}
 {{- $v := .v -}}
 {{- if $v.analysis.enabled -}}
-{{- $canary := include "vilna-service.ruleselector" (merge (dict "revision" "canary") .) -}}
-{{- $stable := include "vilna-service.ruleselector" (merge (dict "revision" "stable") .) -}}
+{{- $load := $v.syntheticLoad.enabled -}}
+{{- $source := ternary "synthetic" "visitors" $load -}}
+{{- $canary := include "vilna-service.ruleselector" (merge (dict "revision" "canary" "source" $source) .) -}}
+{{- $stable := include "vilna-service.ruleselector" (merge (dict "revision" "stable" "source" $source) .) -}}
 {{- $busy := "and on () (service:http_requests:rate5m%s >= %v)" -}}
 {{- $canaryBusy := printf $busy $canary $v.analysis.minRequestRate -}}
 {{- $stableBusy := printf $busy $stable $v.analysis.minRequestRate -}}
@@ -135,9 +140,26 @@ spec:
 {{- $latency := printf "(avg_over_time(%s%s[10m]) %s)\n/ on ()\nclamp_min((avg_over_time(%s%s[10m]) %s), %v)" $p95 $canary $canaryBusy $p95 $stable $stableBusy $v.analysis.latencyFloorSeconds -}}
 {{- $count := printf "max(service:container_restarts:increase15m{namespace=\"observability\",service=\"%s\",pod_template_hash=\"{{args.canary-hash}}\"})" $v.name -}}
 {{- $restarts := printf "(%s > 0)\nor\n(%s %s)" $count $count $canaryBusy -}}
+{{- $errorMetrics := include "vilna-service.analysismetric" (dict "ctx" . "name" "error-rate" "limit" 1 "delay" "5m" "count" 6 "query" $errors) -}}
+{{- $latencyMetrics := include "vilna-service.analysismetric" (dict "ctx" . "name" "latency-p95" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $latency) -}}
+{{- /*
+With synthetic load the metrics above judge the load, which must be there. These two
+judge the visitors on their own, however few they are. They can only fail the canary:
+"or vector(0)" stands for "no visitor saw a problem" and never replaces the load.
+*/ -}}
+{{- if $load -}}
+{{- $vc := include "vilna-service.ruleselector" (merge (dict "revision" "canary" "source" "visitors") .) -}}
+{{- $vs := include "vilna-service.ruleselector" (merge (dict "revision" "stable" "source" "visitors") .) -}}
+{{- $visitorErrors := printf "(\n  avg_over_time(%s%s[15m])\n  / on ()\n  clamp_min(2 * avg_over_time(%s%s[15m]) or on () vector(0), %v)\n  and on () (max_over_time(service:http_errors:increase15m%s[5m]) > %d)\n)\nor on () vector(0)" $ratio $vc $ratio $vs $v.analysis.maxErrorRatio $vc (int $v.analysis.maxVisitorErrors) -}}
+{{- $visitorBusy := printf $busy $vc $v.analysis.minRequestRate -}}
+{{- $visitorStableBusy := printf $busy $vs $v.analysis.minRequestRate -}}
+{{- $visitorLatency := printf "(\n  (avg_over_time(%s%s[10m]) %s)\n  / on ()\n  clamp_min((avg_over_time(%s%s[10m]) %s), %v)\n)\nor on () vector(0)" $p95 $vc $visitorBusy $p95 $vs $visitorStableBusy $v.analysis.latencyFloorSeconds -}}
+{{- $errorMetrics = printf "%s\n%s" $errorMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-errors" "limit" 1 "delay" "5m" "count" 6 "query" $visitorErrors)) -}}
+{{- $latencyMetrics = printf "%s\n%s" $latencyMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-latency" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $visitorLatency)) -}}
+{{- end -}}
 {{- $docs := list
-  (include "vilna-service.analysistemplate" (dict "ctx" . "name" "error-rate" "metrics" (include "vilna-service.analysismetric" (dict "ctx" . "name" "error-rate" "limit" 1 "delay" "5m" "count" 6 "query" $errors))))
-  (include "vilna-service.analysistemplate" (dict "ctx" . "name" "latency-p95" "metrics" (include "vilna-service.analysismetric" (dict "ctx" . "name" "latency-p95" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $latency))))
+  (include "vilna-service.analysistemplate" (dict "ctx" . "name" "error-rate" "metrics" $errorMetrics))
+  (include "vilna-service.analysistemplate" (dict "ctx" . "name" "latency-p95" "metrics" $latencyMetrics))
   (include "vilna-service.analysistemplate" (dict "ctx" . "name" "restarts" "args" (list "canary-hash") "metrics" (include "vilna-service.analysismetric" (dict "ctx" . "name" "restarts" "limit" 0 "delay" "5m" "count" 6 "query" $restarts))))
 -}}
 {{- join "\n---\n" $docs -}}

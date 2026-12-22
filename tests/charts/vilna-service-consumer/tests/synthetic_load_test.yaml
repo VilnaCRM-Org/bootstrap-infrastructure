@@ -1,0 +1,150 @@
+suite: synthetic load (S9.9)
+templates:
+  - templates/all.yaml
+tests:
+  - it: a canary analysis alone renders no load
+    values:
+      - ../values/valid/canary-analysis.yaml
+    asserts:
+      - containsDocument: {kind: CronJob, apiVersion: batch/v1, any: true}
+        not: true
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: website-load, any: true}
+        not: true
+      - containsDocument: {kind: HTTPRoute, apiVersion: gateway.networking.k8s.io/v1, name: website-synthetic, any: true}
+        not: true
+      - containsDocument: {kind: AnalysisTemplate, apiVersion: argoproj.io/v1alpha1, name: synthetic-load, any: true}
+        not: true
+  - it: outside test there is no permanent load
+    values:
+      - ../values/valid/synthetic-load.yaml
+    asserts:
+      - containsDocument: {kind: CronJob, apiVersion: batch/v1, any: true}
+        not: true
+  - it: the load has its own route with the Services and weights of the visitors
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: website-synthetic}
+    asserts:
+      - isKind: {of: HTTPRoute}
+      - equal: {path: spec.hostnames, value: [vilnacrmtest.com]}
+      - equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path: {type: PathPrefix, value: /}
+                  headers: [{type: Exact, name: X-Vilna-Synthetic, value: load}]
+              backendRefs:
+                - {group: "", kind: Service, name: website, port: 8080, weight: 100}
+                - {group: "", kind: Service, name: website-canary, port: 8080, weight: 0}
+  - it: the route of the visitors is unchanged
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: website, matchMany: true, skipEmptyTemplates: true}
+    asserts:
+      - notExists: {path: 'spec.rules[0].matches[0].headers'}
+  - it: the plugin moves both routes, and the load starts with the canary
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal:
+          path: spec.strategy.canary.trafficRouting.plugins["argoproj-labs/gatewayAPI"]
+          value: {namespace: NAMESPACE, httpRoutes: [{name: website}, {name: website-synthetic}]}
+      - equal:
+          path: spec.strategy.canary.analysis.templates
+          value: [{templateName: synthetic-load}]
+  - it: an own background analysis is kept next to the load
+    values:
+      - ../values/valid/synthetic-load.yaml
+    set:
+      vilna-service.canary.analysis: {templates: [{templateName: restarts}]}
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal:
+          path: spec.strategy.canary.analysis.templates
+          value: [{templateName: restarts}, {templateName: synthetic-load}]
+  - it: the Job is short, small, last in priority and never retried
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: synthetic-load}
+    asserts:
+      - equal: {path: 'spec.metrics[0].provider.job.spec.backoffLimit', value: 0}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.activeDeadlineSeconds', value: 3660}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.priorityClassName', value: vilna-test}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.containers[0].resources.limits.memory', value: 128Mi}
+      - contains:
+          path: spec.metrics[0].provider.job.spec.template.spec.containers[0].env
+          content: {name: LOAD_REQUESTS_PER_MINUTE, value: "300"}
+      - contains:
+          path: spec.metrics[0].provider.job.spec.template.spec.containers[0].env
+          content: {name: LOAD_HOST, value: vilnacrmtest.com}
+      # Argo Rollouts marks a Job that it stops itself as inconclusive.
+      - equal: {path: 'spec.metrics[0].inconclusiveLimit', value: 1}
+      # A Job that cannot be created leaves the canary without data; it must not abort it.
+      - equal: {path: 'spec.metrics[0].consecutiveErrorLimit', value: 1000000}
+  - it: the load pods are no backend of the Services
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: synthetic-load}
+    asserts:
+      - equal:
+          path: spec.metrics[0].provider.job.spec.template.metadata.labels
+          value: {app.kubernetes.io/name: website-load, app.kubernetes.io/part-of: vilnacrm, vilna.io/egress-edge: "true"}
+  - it: the smallest share decides the rate
+    values:
+      - ../values/valid/synthetic-load.yaml
+    set:
+      vilna-service.analysis.minRequestRate: 0.2
+      vilna-service.canary.steps:
+        - setWeight: 40
+        - setWeight: 90
+        - analysis: {templates: [{templateName: error-rate}, {templateName: latency-p95}, {templateName: restarts}]}
+        - setWeight: 100
+        - analysis: {templates: [{templateName: error-rate}, {templateName: latency-p95}, {templateName: restarts}]}
+    documentSelector: {path: metadata.name, value: synthetic-load}
+    asserts:
+      - contains:
+          path: spec.metrics[0].provider.job.spec.template.spec.containers[0].env
+          content: {name: LOAD_REQUESTS_PER_MINUTE, value: "240"}
+  - it: the script sends only GET requests that can be recognised
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: website-load}
+    asserts:
+      - matchRegex: {path: 'data["load.js"]', pattern: 'http\.get\('}
+      - notMatchRegex: {path: 'data["load.js"]', pattern: 'http\.(post|put|patch|del|request|batch)\('}
+      - matchRegex: {path: 'data["load.js"]', pattern: "userAgent: 'VilnaCRM-Synthetic-Load/1\\.0'"}
+      - matchRegex: {path: 'data["load.js"]', pattern: 'maxRedirects: 0'}
+  - it: errors are judged for the load and for the visitors on their own
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: error-rate}
+    asserts:
+      - lengthEqual: {path: spec.metrics, count: 2}
+      - equal: {path: 'spec.metrics[0].name', value: error-rate}
+      - notMatchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'visitors|vector'}
+      - equal: {path: 'spec.metrics[1].name', value: visitor-errors}
+      - notMatchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: synthetic}
+      - equal: {path: 'spec.metrics[1].failureCondition', value: 'len(result) == 1 && result[0] > 1'}
+  - it: latency is judged for both as well
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: latency-p95}
+    asserts:
+      - equal: {path: 'spec.metrics[0].name', value: latency-p95}
+      - notMatchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'visitors|vector'}
+      - equal: {path: 'spec.metrics[1].name', value: visitor-latency}
+      - notMatchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: synthetic}
+  - it: test may have the load all the time, without a gap between two hours
+    release: {namespace: website-test}
+    values:
+      - ../values/valid/synthetic-load.yaml
+    set: {vilna-service.syntheticLoad.continuous: true}
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: "0 * * * *"}
+      - equal: {path: spec.concurrencyPolicy, value: Allow}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: LOAD_DURATION, value: 61m}
+      - equal: {path: spec.jobTemplate.spec.template.spec.priorityClassName, value: vilna-test}

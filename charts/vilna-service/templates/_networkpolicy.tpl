@@ -26,6 +26,10 @@ databases:
 gateway-control:
   namespace: api-gateway
   ports: [8081]
+edge:
+  namespace: edge
+  shared: true
+  ports: [8000]
 external:
   ports: [443, 587]
   except:

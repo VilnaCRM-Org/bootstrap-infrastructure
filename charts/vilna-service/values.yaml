@@ -70,6 +70,32 @@ analysis:
   # counts as this slow, so that noise of a few milliseconds fails nothing.
   maxLatencyFactor: 1.5
   latencyFloorSeconds: 0.05
+  # With syntheticLoad: more 5xx answers to visitors than this in 15 minutes fail the
+  # canary when their share is too high as well.
+  maxVisitorErrors: 1
+# A k6 Job that sends GET requests for public pages while a canary is in progress, so
+# that a quiet site can be judged (S9.9). It talks to Traefik inside the cluster and
+# never to Cloudflare. The rate follows from analysis.minRequestRate and the smallest
+# setWeight; the render fails above maxRequestsPerSecond.
+syntheticLoad:
+  enabled: false
+  # Test only: the same load all the time, by an hourly CronJob.
+  continuous: false
+  image:
+    repository: docker.io/grafana/k6
+    # 1.8.3
+    digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  target: http://traefik.edge.svc.cluster.local
+  # `host` is absent by default: the first of httpRoute.hostnames.
+  paths: [/]
+  maxRequestsPerSecond: 10
+  maxDurationMinutes: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
 # Own alerts of the service. vmalert sets their namespace label.
 prometheusRule:
   enabled: false
