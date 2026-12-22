@@ -40,11 +40,11 @@ config:
       serve: false
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
-  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
-  # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
-  # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
+  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
+  # after the public records; run the probe first and after, see
+  # docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
-    enabled: false
+    enabled: true
   # No-store cache response rule for static 404s (issue 694). Off until the
   # admin token has Cache Settings Write; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:
