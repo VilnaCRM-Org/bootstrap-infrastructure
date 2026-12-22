@@ -233,6 +233,137 @@ with an SRE-confirmed `stable_event_json` object first. Then use
 `sre_confirmation_reference`.
 
 
+## Organisation GitHub App key (issue #370)
+
+Status: planned. Owner steps below; nothing here is applied by a workflow.
+
+### The weakness
+
+The private key of the organisation App `vilnacrm-app` (App id 941231) is an
+organisation secret, `VILNACRM_APP_PRIVATE_KEY`, visible to the repositories
+selected for it (`gh api orgs/VilnaCRM-Org/actions/secrets/VILNACRM_APP_PRIVATE_KEY/repositories`
+lists them). A workflow file on any branch of such a repository can read an
+organisation or repository secret, so everyone who can push a branch there can
+write a workflow that mints tokens as the App, with all permissions the App
+installation holds (see #370 for the list), in every repository it is
+installed on. An environment limited to `main` closes this: a job that names
+the environment gets its secrets only on `main`, and `main` needs a reviewed
+pull request.
+
+### Uses today
+
+Found by reading the workflows on the default branches of the repositories
+that can read the secret (names and triggers only; re-run the search before
+acting):
+
+| Use | Trigger | What the token does | Needed rights | Environment on `main` possible |
+| --- | --- | --- | --- | --- |
+| Template sync (several repositories; here `template-sync-app.yml`) | schedule, manual | reads the template repository, opens a sync pull request, may change workflow files | contents, pull requests, workflows | yes (`user-service` already uses a `template-sync` environment) |
+| Autorelease / release (`autorelease.yml`, `release.yml`) | push to `main` | pushes the changelog commit and tag, creates the release | contents write | yes; or a reviewed release pull request path (S0.2) instead of a push that skips review |
+| GitHub token rotation (infrastructure repositories of the web projects) | push to `main`, schedule, manual, `repository_dispatch` | mints an installation token and stores it in a cloud secret for a pipeline | should be contents read on the one repository | yes, with a `repositories:` and `permission-*` limit on the token request |
+| Lint, formatter and diff workflows (`super-linter.yml`, `code-lint-and-prettify.yml`, `graphql-diff.yml`) | `pull_request` | check out the PR head, push fixes, comment | contents, pull requests, checks | no: a pull request runs from its own branch, never from `main`; use `GITHUB_TOKEN` |
+
+### Target
+
+1. The key (and the id) only as secrets of an environment named
+   `org-deploy-app`, with the deployment branch `main` only, a required
+   reviewer where a human gate makes sense (not for the scheduled rotation),
+   and no administrator bypass; only in the repositories with a use of the
+   last-but-one column above. Not as an organisation or repository secret.
+2. Every job that mints a token declares `environment: org-deploy-app` and
+   requests the narrowest permissions and repositories with
+   `permission-<name>` and `repositories:` of `actions/create-github-app-token`.
+3. Jobs that run on `pull_request` stop using the App. They use
+   `GITHUB_TOKEN` with an explicit `permissions:` block. If a fixer must push
+   to the PR branch, make the job a check that fails with the diff, or run the
+   fix as a separate reviewed step; do not keep the key for it. A push made
+   with `GITHUB_TOKEN` does not start new workflow runs, which is the reason
+   the App was used; accept that, or re-run checks by hand.
+4. Pull requests from forks do not receive secrets with `pull_request`, and
+   that must stay true: never use `pull_request_target` or `workflow_run` in a
+   job that has the key, and never check out untrusted code in such a job.
+5. Narrow the App itself afterwards: remove the installation permissions that
+   no use above needs (the list in #370, in particular secrets, organisation
+   secrets, workflows and administration rights), and the repositories it is
+   installed on that have no use. Review the places where the App is allowed
+   to skip review or push protection in repository settings (branch
+   protection and rulesets) and remove those entries that the release path no
+   longer needs.
+6. GitHub Free: environments with deployment-branch policies and repository
+   rulesets work for **public** repositories only. All repositories above are
+   public today. If one becomes private, the environment limit stops being
+   available there and the key must not be given to that repository.
+
+### Owner steps, in order
+
+The key is read from a file or prompt, never typed on a command line or
+printed. Use a directory that only you can read, and delete the file at the
+end. `ORG=VilnaCRM-Org`; repeat for each repository `REPO` that keeps a use.
+
+1. **Create the environment** in each `REPO` that needs one, limited to
+   `main`:
+
+   ```bash
+   gh api -X PUT repos/$ORG/$REPO/environments/org-deploy-app \
+     -F deployment_branch_policy[protected_branches]=false \
+     -F deployment_branch_policy[custom_branch_policies]=true
+   gh api -X POST repos/$ORG/$REPO/environments/org-deploy-app/deployment-branch-policies \
+     -f name=main
+   ```
+
+   Check: `gh api repos/$ORG/$REPO/environments/org-deploy-app --jq '.deployment_branch_policy'`
+   shows custom policies, and `.../deployment-branch-policies --jq '[.branch_policies[].name]'`
+   shows `["main"]`. If skipped: the secret of step 2 would be readable from any
+   branch, which is the weakness itself.
+2. **Put the current key into the environment** (the same value as the
+   organisation secret; take it from your secure copy, not from GitHub, which
+   never shows it):
+
+   ```bash
+   gh secret set VILNACRM_APP_PRIVATE_KEY --env org-deploy-app --repo $ORG/$REPO < /secure/dir/app-key.pem
+   gh secret set VILNACRM_APP_ID --env org-deploy-app --repo $ORG/$REPO --body 941231
+   ```
+
+   Check: `gh secret list --env org-deploy-app --repo $ORG/$REPO` shows the two
+   names and dates, no values. If skipped: step 3 workflows fail with an empty
+   key.
+3. **Workflow pull requests, one per repository**, merged with review: add
+   `environment: org-deploy-app` to each App job, add the `permission-*` and
+   `repositories:` limits, move the pull request jobs to `GITHUB_TOKEN`. Check
+   after merge: one run of each changed workflow on `main` ends green, and a
+   run from a test branch is refused by the environment. If skipped or merged
+   after step 4: those workflows break because the organisation secret is gone.
+4. **Remove the organisation secret** once no default-branch workflow reads it
+   from the organisation level:
+
+   ```bash
+   gh secret delete VILNACRM_APP_PRIVATE_KEY --org $ORG
+   gh secret delete VILNACRM_APP_ID --org $ORG
+   ```
+
+   Check: `gh api orgs/$ORG/actions/secrets --jq '[.secrets[].name]'` no longer
+   lists them, and the next scheduled run of each use is green. If skipped:
+   every branch of every repository selected for the secret can still use it.
+5. **Rotate the key.** The old key may already have been copied, so it is not
+   trusted. In the App settings (organisation settings, Developer settings,
+   GitHub Apps, `vilnacrm-app`, Private keys) generate a new key; the browser
+   saves a `.pem` file, move it into the private directory and `chmod 600` it.
+   Set it as in step 2 in every environment, then delete the old key in the
+   same settings page and securely delete the old and new files (`shred -u`).
+   Check: the settings page lists exactly one key with today's date, the
+   environment secrets show a new update time, and one run of each use is
+   green. If skipped: a copied old key keeps working until it is deleted. If the
+   old key is deleted before step 2 is repeated, the jobs fail until the
+   secrets are replaced (no data is lost).
+6. **Narrow the App** (item 5 of the target): edit the installation
+   permissions and repositories in the App settings, then check them with
+   `gh api orgs/$ORG/installations --jq '.installations[]|select(.app_slug=="vilnacrm-app")|.permissions'`.
+   If skipped: whoever holds a key can still do more than any use needs.
+
+Rollback of steps 1 to 3 is a revert of the workflow pull requests. Step 4 is
+reversed by setting the organisation secret again from the secure copy, with
+visibility limited to the repositories that still need it.
+
 ## Privileged operator project
 
 See the [GitHub CI bootstrap operator guide](github-ci-bootstrap-stack.md) for
