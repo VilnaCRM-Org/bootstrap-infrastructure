@@ -1,0 +1,59 @@
+{{- if .Values.enabled }}
+# A service may write Roles and RoleBindings in its own namespace. This policy keeps
+# that path from changing the network, quota or RBAC objects of the platform there.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-rbac
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [roles, rolebindings]
+  variables:
+    # The tenancy chart binds Traefik of the edge add-on (S3.1). The exemption needs
+    # exactly this binding, so whoever copies it only grants Traefik what it has.
+    - name: edgeTraefik
+      expression: >-
+        object.metadata.name == 'edge-traefik' &&
+        object.roleRef.name in ['edge-traefik-test', 'edge-traefik-prod'] &&
+        has(object.subjects) && size(object.subjects) == 1 &&
+        object.subjects.all(s, s.kind == 'ServiceAccount' &&
+        s.name == 'traefik' && has(s.namespace) && s.namespace == 'edge')
+    - name: rules
+      expression: >-
+        request.resource.resource == 'roles' && has(object.rules) &&
+        object.rules != null ? object.rules : []
+  validations:
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        object.roleRef.kind == 'Role' ||
+        (object.roleRef.kind == 'ClusterRole' &&
+        (object.roleRef.name == 'view' || variables.edgeTraefik))
+      message: a RoleBinding in a service namespace may name only a Role or the ClusterRole view
+      reason: Forbidden
+    - expression: >-
+        variables.rules.all(r,
+        !(has(r.apiGroups) && r.apiGroups.exists(g, g.contains('*'))) &&
+        !(has(r.resources) && r.resources.exists(x, x.contains('*'))))
+      message: a Role in a service namespace may not use * in apiGroups or resources
+      reason: Forbidden
+    - expression: >-
+        variables.rules.all(r,
+        !(has(r.resources) && r.resources.exists(x,
+        x.matches('^(networkpolicies|resourcequotas|limitranges|roles|rolebindings)(/.*)?$'))) ||
+        !r.verbs.exists(v, v in ['create', 'update', 'patch', 'delete',
+        'deletecollection', 'bind', 'escalate', '*']))
+      message: >-
+        a Role in a service namespace may not change networkpolicies, resourcequotas,
+        limitranges, roles or rolebindings
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-rbac" "mode" .Values.mode) }}
+{{- end }}

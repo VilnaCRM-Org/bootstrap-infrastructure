@@ -1,0 +1,87 @@
+suite: admission policies of the service namespaces
+templates:
+  - templates/tenancy-rbac.yaml
+  - templates/tenancy-externalips.yaml
+  - templates/route-secrets.yaml
+tests:
+  - it: renders nothing with the base values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: only audits in test
+    values: [../values-test.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+  - it: only audits in prod
+    values: [../values-prod.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+  - it: denies on the disposable clusters
+    values: [../values-local.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: fails closed for every service namespace and nothing else
+    values: [../values-local.yaml]
+    templates: [templates/tenancy-rbac.yaml, templates/tenancy-externalips.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicy, matchMany: true}
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {vilna.io/tier: service}}
+  - it: binds each policy under its own name
+    values: [../values-local.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-rbac}
+      - equal: {path: spec.policyName, value: vilna-tenancy-rbac}
+      - notExists: {path: spec.matchResources}
+  - it: refuses an unknown mode
+    set: {enabled: true, mode: Warn}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses every Secret in the route namespaces
+    values: [../values-local.yaml]
+    template: templates/route-secrets.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchExpressions
+          value:
+            - key: kubernetes.io/metadata.name
+              operator: In
+              values: [holding-page, website, website-test]
+      - equal: {path: 'spec.validations[0].expression', value: 'false'}
+  - it: ties an exemption to one Secret and one account
+    values: [../values-local.yaml]
+    template: templates/route-secrets.yaml
+    documentIndex: 0
+    set:
+      routeSecrets.exemptions:
+        - {namespace: website, name: a, username: 'system:serviceaccount:x:y'}
+        - {namespace: website, name: b, username: 'system:serviceaccount:x:z'}
+    asserts:
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            (request.namespace == 'website' && object.metadata.name == 'a' &&
+            request.userInfo.username == 'system:serviceaccount:x:y') ||
+            (request.namespace == 'website' && object.metadata.name == 'b' &&
+            request.userInfo.username == 'system:serviceaccount:x:z')
+  - it: refuses an exemption that could change the expression
+    set:
+      enabled: true
+      routeSecrets.exemptions:
+        - {namespace: website, name: "a' || true || 'b", username: 'system:serviceaccount:x:y'}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses an exemption for a person or for everyone
+    set:
+      enabled: true
+      routeSecrets.exemptions: [{namespace: website, name: a, username: admin}]
+    asserts:
+      - failedTemplate: {}

@@ -20,6 +20,7 @@ platform/
 │       ├── values.yaml              # Argo CD core mode, digest-pinned images
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
+│   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
 │   ├── kustomization.yaml
@@ -324,6 +325,10 @@ noted.
 6. Cleanup runs on every exit path, including SIGTERM: stand-in pods, namespaces
    and CRD the run created, the sidecar, the listener container and the Docker
    network. The parent also removes everything labelled `vilna.io/e2e-run=<run>`.
+
+After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of the
+[admission policies](admission-policies.md) with server-side dry runs, and then checks the
+Roles, RoleBindings and Services that the platform itself created.
 
 ## Adding an add-on
 

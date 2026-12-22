@@ -1,0 +1,16 @@
+# What the API server does with an object that breaks a policy:
+#   Audit  admits it, warns the client and counts the violation
+#   Deny   refuses it
+# Before an environment changes to Deny, run the check of its live objects in
+# docs/admission-policies.md.
+enabled: false
+mode: Audit
+# Namespaces with routes that Traefik serves: the holding page and both namespaces of
+# every tenant with `ingress.from: edge` (a unit test compares the list). A tenant that
+# needs a Secret needs another way to it first, not an entry less here.
+routeSecrets:
+  namespaces: [holding-page, website, website-test]
+  # Reviewed exceptions, none so far: {namespace, name, username}. `username` is the
+  # account that writes the Secret, such as
+  # system:serviceaccount:sealed-secrets:sealed-secrets-controller.
+  exemptions: []

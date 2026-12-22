@@ -144,6 +144,19 @@ addons:
     released: 2026-10-28
     adopted: 2026-12-22
     images: []
+  admission-policies:
+    chart:
+      name: admission-policies
+      source: local
+      path: platform/addons/admission-policies
+      upstream: false
+      version: 0.1.0
+      digest: sha256:32820d65f5a32744d7c4388e4cc26dbc8e76e6332cc17ab0b2a78e231631c2a4
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-22
+    images: []
   argo-rollouts:
     chart:
       name: argo-rollouts
