@@ -1140,17 +1140,8 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
     )
 
 
-def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
-    """Return the ``publicHosts`` fields of a stack config (issue 416).
-
-    Unknown keys are refused even while the switches are off (a typo such as
-    ``host`` must never fall back to a default). ``hosts`` is required once
-    enabled. Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
-    program tests ``is True``) declares anything; ``serve`` needs it too. The
-    object lives inside ``zeroTrust``, so Pulumi's string rewrite of top-level
-    values (see ``_parse_rebuild``) does not reach these switches; a string
-    ``"true"`` is deliberately off here, exactly as it is in the program.
-    """
+def _public_settings(config: Mapping[str, Any], label: str) -> Mapping[str, Any]:
+    """Return the ``publicHosts`` object after its shape checks, empty if unset."""
     zero_trust = config.get(ZERO_TRUST_KEY)
     raw = zero_trust.get("publicHosts") if isinstance(zero_trust, Mapping) else None
     if raw is None:
@@ -1163,21 +1154,39 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
             f"{label} zeroTrust.publicHosts has unknown keys {unknown}; "
             f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
         )
-    if raw.get("enabled") is not True:
-        return {}
-    hosts = raw.get("hosts")
+    return raw
+
+
+def _public_host_keys(hosts: object, label: str) -> tuple[str, ...]:
+    """Return the listed host keys in program order; refuse any other value."""
     if (
         isinstance(hosts, list)
         and hosts
         and all(isinstance(item, str) and item in PUBLIC_KEYS for item in hosts)
         and len(set(hosts)) == len(hosts)
     ):
-        keys = tuple(key for key in PUBLIC_KEYS if key in hosts)
-    else:
-        raise GuardInputError(
-            f"{label} zeroTrust.publicHosts.hosts must be a non-empty list of "
-            f"unique keys from {sorted(PUBLIC_KEYS)}"
-        )
+        return tuple(key for key in PUBLIC_KEYS if key in hosts)
+    raise GuardInputError(
+        f"{label} zeroTrust.publicHosts.hosts must be a non-empty list of "
+        f"unique keys from {sorted(PUBLIC_KEYS)}"
+    )
+
+
+def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the ``publicHosts`` fields of a stack config (issue 416).
+
+    Unknown keys are refused even while the switches are off (a typo such as
+    ``host`` must never fall back to a default). ``hosts`` is required once
+    enabled. Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
+    program tests ``is True``) declares anything; ``serve`` needs it too. The
+    object lives inside ``zeroTrust``, so Pulumi's string rewrite of top-level
+    values (see ``_parse_rebuild``) does not reach these switches; a string
+    ``"true"`` is deliberately off here, exactly as it is in the program.
+    """
+    raw = _public_settings(config, label)
+    if raw.get("enabled") is not True:
+        return {}
+    keys = _public_host_keys(raw.get("hosts"), label)
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
@@ -1887,6 +1896,31 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     }
 
 
+def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the ingress tunnel and its config; always ends in the bare 404."""
+    rules = [dict(ZT_CATCH_ALL)]
+    if config.public_serve:
+        rules = [*_zt_public_rules(config), *rules]
+    name = f"{config.stack}-ingress"
+    return _zt_tunnel_expected(config, name, name, rules)
+
+
+def _zt_host_expected(
+    config: StackConfig, node: str
+) -> dict[tuple[str, str], _Expected]:
+    """Return a node's host tunnel and its config (kube API rule, then 404)."""
+    rule = {
+        "hostname": f"kube-{node}.{config.zone_name}",
+        "service": ZT_API_SERVICE,
+    }
+    return _zt_tunnel_expected(
+        config,
+        f"host-{node}",
+        f"{config.stack}-host-{node}",
+        [rule, dict(ZT_CATCH_ALL)],
+    )
+
+
 def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return every Zero Trust resource the committed config lets a stack declare.
 
@@ -1905,28 +1939,11 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
         and _is_committed(config.zone_name)
     ):
         return {}
-    stack = config.stack
     nodes = [node.name for node in config.nodes if not node.import_unset]
-    ingress_rules = [dict(ZT_CATCH_ALL)]
-    if config.public_serve:
-        ingress_rules = [*_zt_public_rules(config), *ingress_rules]
-    expected = _zt_tunnel_expected(
-        config, f"{stack}-ingress", f"{stack}-ingress", ingress_rules
-    )
+    expected = _zt_ingress_expected(config)
     expected.update(_zt_public_expected(config))
     for node in nodes:
-        rule = {
-            "hostname": f"kube-{node}.{config.zone_name}",
-            "service": ZT_API_SERVICE,
-        }
-        expected.update(
-            _zt_tunnel_expected(
-                config,
-                f"host-{node}",
-                f"{stack}-host-{node}",
-                [rule, dict(ZT_CATCH_ALL)],
-            )
-        )
+        expected.update(_zt_host_expected(config, node))
     if all(
         _is_committed(item)
         for item in (config.zone_id, config.access_idp_id, config.access_github_team)
