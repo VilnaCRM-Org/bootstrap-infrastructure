@@ -196,7 +196,7 @@ class Registry:
     def manifest(self, path: str, tag: str) -> tuple[int, dict[str, str], bytes]:
         """GET a manifest, answering one bearer challenge."""
         url = f"{self.base}/v2/{path}/manifests/{tag}"
-        headers = {"Accept": MANIFEST_TYPES}
+        headers: dict[str, str] = {"Accept": MANIFEST_TYPES}
         status, reply, body = self.fetch(url, headers)
         challenge = reply.get("www-authenticate", "")
         if status == 401 and challenge.lower().startswith("bearer "):
