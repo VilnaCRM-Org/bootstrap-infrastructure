@@ -135,6 +135,11 @@ rule uses one) and the provider pin `pulumi-cloudflare==6.15.0` has the
 `max_age` parameters of `Ruleset`. The rule only matches proxied hostnames, so
 it takes effect once the public records of S3.10 exist.
 
+The rule owns the zone's whole ruleset for the `http_response_cache_settings`
+phase: do not add cache response rules in the dashboard, because the next
+`up` would overwrite or conflict with them. Add further rules in this program
+and the guard together.
+
 It is off in both stacks (`contabo-clusters:edgeCache: {enabled: false}`),
 separate from `edgeTls`; with the switch off nothing is declared and the
 preview does not change. The pre-apply guard refuses any ruleset step of this
