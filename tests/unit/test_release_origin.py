@@ -44,6 +44,11 @@ RECORD = rr.ReleaseRecord(
 ).render()
 
 
+def deployment(sha: str, **overrides: Any) -> dict[str, Any]:
+    item = {"after": sha, "activity_type": "push", "actor": RELEASER}
+    return {**item, "ref": "refs/heads/deploy/prod", **overrides}
+
+
 class History:
     """A linear main of the service: every step changes some files."""
 
@@ -57,6 +62,12 @@ class History:
         # The commit whose release ``deploy/prod`` names, and the rules of that branch.
         self.prod: str | None = None
         self.rules = ["creation", "update", "deletion", "non_fast_forward"]
+        # The commits of that branch, and what GitHub logged about it.
+        self.line = [PROD, "7" * 40]
+        self.deployments = [
+            deployment(PROD),
+            deployment("7" * 40, activity_type="branch_creation"),
+        ]
 
     def branch(self, repo: str, name: str) -> str | None:
         assert (repo, name) == (REPO, "deploy/prod")
@@ -110,7 +121,7 @@ class History:
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO
-        if ref == PROD:
+        if ref in self.line:
             assert path == rr.RELEASE_PATH and self.prod
             return RECORD.replace("a" * 40, self.prod), "blob"
         found = self.trees[ref].get(path)
@@ -154,8 +165,16 @@ class History:
             ]
             folder = {"path": "src", "mode": "040000", "sha": match[1], "type": "tree"}
             return {"truncated": self.truncated, "tree": [*tree, folder]}
-        assert tail.startswith("activity?ref=refs/heads/main&activity_type=push")
-        assert "&actor=vilnacrm-app%5Bbot%5D&" in tail
+        if tail.startswith("commits?"):
+            path = f"&path={rr.RELEASE_PATH}&per_page=30"
+            assert tail == f"commits?sha={PROD}{path}"
+            return [{"sha": sha} for sha in self.line]
+        kind, _, actor = tail.partition("&actor=")
+        if kind == "activity?ref=refs/heads/deploy/prod":
+            assert actor == "vilna-release%5Bbot%5D&per_page=100"
+            return self.deployments
+        assert kind == "activity?ref=refs/heads/main"
+        assert actor == "vilnacrm-app%5Bbot%5D&per_page=100"
         return self.pushes
 
     def check(self) -> int:
@@ -228,14 +247,38 @@ def test_the_start_never_moves_back_or_off_main(prod: str) -> None:
     assert history.check() == 1
 
 
-def test_a_prod_branch_without_a_release_proves_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_prod_branch_without_a_release_proves_nothing() -> None:
     history = History()
     history.merge()
     history.prod = history.head
-    monkeypatch.setattr(ro.Releases, "record", lambda *_args: None)
+    history.line = []
     assert history.check() == 1
+
+
+@pytest.mark.parametrize("place", [0, 1])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"actor": APP},
+        {"actor": OWNER},
+        {"actor": None},
+        {"after": "6" * 40},
+        {"activity_type": "force_push"},
+        {"ref": "refs/heads/main"},
+    ],
+)
+def test_a_prod_commit_of_anybody_else_proves_nothing(
+    place: int, overrides: dict[str, Any]
+) -> None:
+    """The rules do not say who may bypass them, so somebody else may have written."""
+    history = History()
+    number = history.merge(APP)
+    history.prod = history.head
+    history.merge()
+    assert history.check() == 1
+    history.deployments[place] |= overrides
+    with pytest.raises(ro.OriginError, match=f"pull request #{number} by vilnacrm-app"):
+        history.check()
 
 
 def test_a_later_good_merge_does_not_carry_a_bad_commit() -> None:

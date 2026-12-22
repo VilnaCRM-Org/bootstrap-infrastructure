@@ -2366,7 +2366,7 @@ As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `servic
 
 **Amended on 2026-12-22 (#464):** there is no commit status. The history of `deploy/prod` excludes a failed commit and every earlier one. A canary that has not finished after an hour, for example because metrics or load are missing, is rolled back like a failed one. A rollback is watched too, but never rolled back.
 
-The 3 minutes of the first criterion cannot hold from the failed analysis on, because `deploy/prod` is put back from outside the cluster. Two numbers replace them, and both are measured in test before prod:
+The 3 minutes of the first criterion cannot hold from the failed analysis on, because `deploy/prod` is put back from outside the cluster. Two numbers replace them. Before prod, test measures the abort and the way of a commit into the cluster; a rollback itself is measured in prod during the second release, because test has none:
 
 - **In the cluster:** Argo Rollouts aborts a bad canary itself. All visitors get the stable version about a minute after the bad measurement.
 - **From outside:** `deploy/prod` names the version before about 10 minutes after an abort (5 minutes of answers, two jobs, and at most 90 seconds until Argo CD sees the commit). For a paused canary it is about 65 minutes. From the commit on, the change is in the cluster in under 3 minutes.

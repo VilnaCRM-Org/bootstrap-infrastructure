@@ -43,10 +43,11 @@ A release is refused unless every commit of `main` up to it is one of these:
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
 The check starts at the release that `deploy/prod` names, because that history was already checked and only
-`vilna-release` can write the branch. It does so only while GitHub reports the rules against creating, updating, deleting
-and rewriting `deploy/prod`. Before the first promotion it starts at the reviewed commit in `BASELINES`. It never starts at
-the release that `main` names: whoever can write to `main` could name a bad commit there and hide it. The run names the
-refused commit and the reason. Nothing after that commit can be released.
+`vilna-release` can write the branch. It does so only when GitHub reports the rules against creating, updating, deleting
+and rewriting `deploy/prod`, and the log of GitHub names `vilna-release` for every commit on it. Otherwise, and before the
+first promotion, it starts at the reviewed commit in `BASELINES`. It never starts at the release that `main` names:
+whoever can write to `main` could name a bad commit there and hide it. The run names the refused commit and the reason.
+Nothing after that commit can be released.
 
 To go on after a refusal, a maintainer reviews the named commit. If it is harmless, move `BASELINES` to it by a reviewed
 pull request. If not, revert it on `main` first, and then move `BASELINES` to the revert. In normal operation nobody has to
@@ -89,7 +90,7 @@ The release passes when all of these are true:
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
 | Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
-| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible), in test **and** in prod | The chart at the released commit in Git |
+| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes, in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
@@ -160,7 +161,8 @@ they serve, for at most an hour. It holds no key. The job `settle` then acts:
 One look is 20 requests, each on a new connection, and `healthy` needs 10 looks in a row in which **every** answer is the
 new commit. So a canary that is only partly out never counts as healthy. `unfinished` covers a canary that waits for ever
 because its analysis got no metrics or no load. The hour is the planned time of a rollout (about 20 minutes) and a margin;
-keep the sum of the canary steps of a service below 40 minutes.
+so a release whose canary steps can take more than 40 minutes is not promoted. An analysis step counts as 10 minutes, and
+a pause without a duration as endless.
 
 A watch that was cancelled or crashed gives no verdict, and the next run starts it again. When the cluster has aborted a
 canary, the old version already serves everything, and the rollback only makes Git agree. When the canary is paused, the
@@ -188,8 +190,13 @@ here; they are the work of the alerts.
 | The canary is paused, because metrics or load are missing | The watch | About 65 minutes: the hour, two jobs, and the sync. Until then the canary has at most 80 % of the requests |
 | A person starts **Service rollback** | The workflow | Under 3 minutes after its commit during a canary: 90 seconds until Argo CD sees it, and the sync. After a finished canary the old version runs all canary steps, unless the chart has a `rollbackWindow` |
 
-These are targets from the settings. **No number was measured yet;** owner step 14 measures them in test, see [How fast a
-release arrives](platform-tenancy.md#how-fast-a-release-arrives).
+These are targets from the settings. **No number was measured yet.** Owner step 17 measures in test how fast the cluster
+aborts, and how fast a commit arrives. Step 22 measures a rollback in prod. The 5 minutes and the hour are fixed settings
+of the watch.
+
+**Test has no rollback.** Nobody can put an older `release.yaml` back on `main`, because the [shape
+check](#only-the-release-app-changes-releaseyaml) admits only newer releases from `vilna-release`. The cluster aborts a bad
+canary, and the way out is a newer release: revert the code on `main` and merge its release pull request.
 
 ### Roll back
 
@@ -253,11 +260,12 @@ passed and the rules let the App skip the approvals; the next run tries again. W
 
 ### Proposed rules for `main`
 
-A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are two:
+A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are three:
 
 | Ruleset | Rules | Bypass |
 | --- | --- | --- |
-| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`); no deletion; no force push | App `vilnacrm-app`, always |
+| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`) | App `vilnacrm-app`, always |
+| `main: history` | No deletion; no force push | Nobody |
 | `main: review` | Pull request with 1 approval, code owner, approval of the last push, stale approvals dismissed | App `vilna-release`, only for pull requests (`bypass_mode: pull_request`) |
 
 `vilna-release` then skips the review and never the checks.
@@ -265,12 +273,14 @@ A proposal for `website`; nothing was changed. A bypass covers all rules of a ru
 `vilnacrm-app` is in the first list because `autorelease.yml` pushes the changelog and the version number straight to
 `main`, without a pull request. It must never be in the bypass of the rulesets for `release/*`, `deploy/prod` and `prod/*`. The
 bypass also means that its key can push other code there without a check; the [check of the
-history](#who-may-merge-released-code) keeps that out of a release. **Open decision:** `main: review` asks for a pull request
-too, so it refuses the same push. Before it is switched on, either `vilnacrm-app` needs the bypass there as well, or
-`autorelease.yml` must open a pull request.
+history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
+`main: history` is a ruleset of its own without a bypass.
 
-The classic branch protection also asks for approvals, and it knows
-no such split: remove it when both rulesets are active, or add `vilna-release` to its list of actors that may bypass
+**Open decision of the owner:** `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
+Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
+the key of that App, after the first release. Until then `main: review` stays off.
+
+The classic branch protection also asks for approvals, and it knows no such split: remove it when all three rulesets are active, or add `vilna-release` to its list of actors that may bypass
 pull requests. The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
 has no pull request, so nothing after it can be released until `BASELINES` is moved.
 
@@ -294,7 +304,7 @@ note, "Before the key exists".
 | 2 | Owner | **Signing key (O1).** Follow [service-publish.md](service-publish.md#owner-key-set-up-human-only). Store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` in the environments `publish` and `library-chart-publish` |
 | 3 | Claude | Commit the public key `platform/signing/cosign.pub`. This publishes the library chart `vilna-service` |
 | 4 | Owner | Make the package `charts/vilna-service` public |
-| 5 | Claude | **Website work.** The chart `deploy/chart` with the published library chart, in test and in prod with the values that the [gates](#promotion-to-prod) ask for; the caller of `service-publish.yml` with `paths-ignore: [deploy/chart/release.yaml]` and the build argument `COMMIT_SHA=${{ github.sha }}`; `/version.json` with `Cache-Control: no-store`; the caller of `service-ci.yml` |
+| 5 | Claude | **Website work.** The chart `deploy/chart` with the published library chart, in test and in prod with the values that the [gates](#promotion-to-prod) ask for; the caller of `service-publish.yml` with `paths-ignore: [deploy/chart/release.yaml]` and the build argument `COMMIT_SHA=${{ github.sha }}`; `/version.json` with `Cache-Control: no-store`; the caller of `service-ci.yml`. The owner merges each of these pull requests himself and without auto-merge, or the [check of the history](#who-may-merge-released-code) refuses the release |
 | 6 | Owner | Set the variable `WEBSITE_PUBLISH_ENABLED` to `true` in `website`. After the first publish make the packages `website` and `charts/website` public. The clusters and the workflows read them without a credential |
 
 **Test**
@@ -304,21 +314,24 @@ note, "Before the key exists".
 | 7 | Claude, owner approves | Edge, holding page and public hosts of the test cluster, in the order of [edge.md](edge.md#enable) |
 | 8 | Claude | Monitoring with `website` in its `services` (`docs/observability.md`, which comes with #848 and #859), and what the synthetic load needs ([vilna-service-chart.md](vilna-service-chart.md)). Without metrics and load every canary pauses |
 | 9 | Claude | Admission policies of S6.5 in `Deny`. CI refuses step 11 before this |
-| 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and make `release / Release shape` a required check of `main` ([Proposed rules](#proposed-rules-for-main)). (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
+| 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and the rulesets `main: checks`, with `release / Release shape` as a required check, and `main: history` ([Proposed rules](#proposed-rules-for-main)). (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
 | 11 | Claude | `deploy.test: true` for `website` in the tenant catalog |
-| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. For merges without a person set `RELEASE_AUTO_MERGE` to `true` too; that needs the ruleset `main: review` |
-| 13 | Claude | When the website is healthy in test, give it the hosts of the holding page ([Hand over](holding-page.md#hand-over-to-the-website)) |
-| 14 | Claude, owner merges | Release a second version. Then measure in test: the canary with real metrics, a bad version that the cluster aborts, and a revert of `release.yaml` in under 3 minutes ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)) |
+| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the owner has decided about [`main: review`](#proposed-rules-for-main); after that `RELEASE_AUTO_MERGE` can be `true` |
+| 13 | Claude, owner merges | When the website is healthy in test, give it the hosts of the holding page ([Hand over](holding-page.md#hand-over-to-the-website)) |
+| 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm one point first:** for this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
+| 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release. The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
+| 16 | Owner | Merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
+| 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). `promote.yml` fails while test names the bad version. Finish with a good one |
 
 **Prod**
 
 | # | Who | Step |
 | --- | --- | --- |
-| 15 | Claude, owner approves | Steps 7 to 9 for the prod cluster, except the public hosts |
-| 16 | Owner | **DNS cutover.** The apex, `www` and `app` of the prod zone point to the site of today. Pick the moment, delete the old records and approve the new ones ([Public hosts](cloudflare-access.md#public-hosts-s310)). From now until step 19 visitors see the holding page |
-| 17 | Owner | Create the label `hold-prod` in `website`. Set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. When a release has passed the gates, the first promotion creates the branch `deploy/prod` |
-| 18 | Claude | Only when `deploy/prod` exists: `deploy.prod: true` in the tenant catalog. Argo CD stops the whole set when the branch is missing. The watch starts now and gives the site **one hour** to serve the new version on the public hosts |
-| 19 | Claude, owner merges | **Within that hour,** when the website is healthy in prod, give it the hosts of the holding page. Prepare this pull request before step 18. If the hour is over, the deployment is `failed`: finish the step, close the `hold-prod` issue, and release the next version |
+| 18 | Claude, owner approves | Steps 7 to 9 for the prod cluster, except the public hosts. Prepare the pull requests of steps 20 and 21 |
+| 19 | Owner | **DNS cutover,** only when `deploy/prod` exists and step 18 is done. The apex, `www` and `app` of the prod zone point to the site of today. Pick the moment, delete the old records and approve the new ones ([Public hosts](cloudflare-access.md#public-hosts-s310)). From now until step 21 visitors see the holding page |
+| 20 | Claude, owner merges | At once after it: `deploy.prod: true` in the tenant catalog. Never before `deploy/prod` exists, because Argo CD stops the whole set when the branch is missing. The next run of `promote.yml` starts the watch, which gives the site **one hour** to serve the new version on the public hosts |
+| 21 | Claude, owner merges | **Within that hour,** when the website is healthy in prod, give it the hosts of the holding page. If the hour is over, the deployment is `failed`: finish the step, close the `hold-prod` issue, and release the next version |
+| 22 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers. The release that was replaced does not come back; the next one does |
 
 The next promotion waits until this first deployment is healthy. After it, do
 [After the first release](#after-the-first-release).
@@ -351,11 +364,11 @@ can therefore change the list of mergers, these workflows or the platform itself
 in this repository can stop that, because it could be changed the same way. The owner accepts this risk for the first
 release and moves the key into environments that admit only `main` directly after it (#370, step 1 below).
 
-**The site reports its own health.** The soak and the verdict about prod read `/version.json`, which the released website
-serves. A malicious release could always answer with the expected commit. Two things stand against it: only code that a
-listed person merged and that our workflow signed is deployed, and the canary analysis of the cluster judges with the
-metrics of Traefik, which the website cannot write. A signal that the workload cannot write is planned after the first
-release (#870).
+**The site reports its own health. The owner confirms or refuses this at step 14.** The soak and the verdict about prod
+read `/version.json`, which the released website serves. A malicious release could always answer with the expected commit.
+Two things stand against it: only code that a listed person merged and that our workflow signed is deployed, and the
+canary analysis of the cluster judges with the metrics of Traefik, which the website cannot write. A signal that the
+workload cannot write is proposed in #870. If the owner refuses, leave the promotion off until #870 is done.
 
 ### After the first release
 

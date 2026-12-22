@@ -206,8 +206,9 @@ The author is the App, so a maintainer can approve it.
 
 - **Until S8.3**, a person merges it. If the rulesets of `website` require the code owner of `/deploy/`, that is
   `@Kravalg` for every release.
-- **With S8.3**, `vilna-release` merges its own pull requests. `main` gets two rulesets. Ruleset A requires a pull
-  request and the checks, and nobody can bypass it. Ruleset B requires the review and the code owner, and only
+- **With S8.3**, `vilna-release` merges its own pull requests. `main` gets three rulesets. Ruleset A requires a pull
+  request and the checks; only `vilnacrm-app` can bypass it, for the push of the version number. One without any bypass
+  refuses to delete or rewrite `main`. Ruleset B requires the review and the code owner, and only
   `vilna-release` can bypass it, only through a pull request.
 
 The bypass does not open the rest of `/deploy/`, because the checks of ruleset A include the shape check: a pull request

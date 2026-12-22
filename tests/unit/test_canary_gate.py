@@ -124,7 +124,7 @@ def test_other_digits_are_no_version() -> None:
 @pytest.mark.parametrize(
     ("steps", "passes"),
     [
-        ("[{setWeight: 20}, {pause: {}}, {setWeight: 80}, {analysis: {}}]", True),
+        ("[{setWeight: 20}, {pause: {duration: 60s}}, {setWeight: 80}]", True),
         ("[{setWeight: 20}, {setWeight: 81}]", False),
         ("[{setWeight: 100}, {analysis: {}}]", False),
         ("[{setWeight: '20'}]", False),
@@ -138,3 +138,23 @@ def test_a_paused_canary_must_stay_visible(steps: str, passes: bool) -> None:
     gap = cg.analysis_gap({**FILES, "values-test.yaml": on}, "test")
     reason = "canary.steps has no weights up to 80 in test"
     assert gap == ("" if passes else reason)
+
+
+@pytest.mark.parametrize(
+    ("steps", "passes"),
+    [
+        ("[{analysis: {}}, {pause: {duration: 20m}}, {analysis: {}}]", True),
+        ("[{analysis: {}}, {pause: {duration: 1201s}}, {analysis: {}}]", False),
+        ("[{analysis: {}}, {analysis: {}}, {analysis: {}}, {analysis: {}}]", True),
+        ("[{pause: {duration: 1h}}]", False),
+        # Without an end: a person has to continue it.
+        ("[{pause: {}}]", False),
+        ("[{pause: null}]", False),
+        ("[{pause: {duration: 5}}]", False),
+        ("[text, {setWeight: 20}]", True),
+    ],
+)
+def test_a_canary_must_end_before_the_watch_does(steps: str, passes: bool) -> None:
+    on = service(f"analysis: {{enabled: true}}, canary: {{steps: {steps}}}")
+    gap = cg.analysis_gap({**FILES, "values-prod.yaml": on}, "prod")
+    assert gap == ("" if passes else "canary.steps can take over 40 minutes in prod")

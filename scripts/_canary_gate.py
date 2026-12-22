@@ -16,6 +16,12 @@ LIBRARY_FLOOR = (0, 6, 0)
 # At a higher weight the old version answers so rarely that a paused canary could look
 # like a finished rollout (_site_probe.py). At 100 it never answers.
 MAX_WEIGHT = 80
+# The watch of prod gives a rollout an hour (prod_watch.py); the rest is the margin.
+MAX_MINUTES = 40
+# One analysis step of the library chart (docs/vilna-service-chart.md).
+ANALYSIS_MINUTES = 10
+PAUSE_RE = re.compile(r"([1-9][0-9]{0,4})([smh])")
+UNITS = {"s": 1 / 60, "m": 1, "h": 60}
 # ``\d`` would also accept the digits of other scripts.
 VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)")
 
@@ -63,6 +69,21 @@ def _visible(steps: Any) -> bool:
     )
 
 
+def _minutes(step: Any) -> float:
+    """Return how long a canary step takes; a pause without an end takes for ever."""
+    if _at(step, "analysis") is not None:
+        return ANALYSIS_MINUTES
+    if not isinstance(step, dict) or "pause" not in step:
+        return 0
+    found = PAUSE_RE.fullmatch(str(_at(step, "pause", "duration")))
+    return int(found[1]) * UNITS[found[2]] if found else float("inf")
+
+
+def _ends_in_time(steps: Any) -> bool:
+    """Return whether all steps together end long before the watch does."""
+    return isinstance(steps, list) and sum(map(_minutes, steps)) <= MAX_MINUTES
+
+
 def analysis_gap(files: Mapping[str, str], env: str) -> str:
     """Return why the canary analysis is not on in ``env``, or ``""``.
 
@@ -89,6 +110,9 @@ def analysis_gap(files: Mapping[str, str], env: str) -> str:
             _at(service, "analysis", "minRequestRate")
         ),
         f"canary.steps has no weights up to {MAX_WEIGHT} in {env}": _visible(
+            _at(service, "canary", "steps")
+        ),
+        f"canary.steps can take over {MAX_MINUTES} minutes in {env}": _ends_in_time(
             _at(service, "canary", "steps")
         ),
     }

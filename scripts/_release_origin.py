@@ -85,9 +85,11 @@ class Origin:
     def _proven(self) -> str | None:
         """Return the source commit of the release in prod, or ``None``.
 
-        Only the release App writes ``deploy/prod``, and only a release that has passed
-        this check. A checked commit never changes. Without the rulesets of the branch
-        anybody could write there, so then it does not count.
+        The release App writes only a release that has passed this check, and a checked
+        commit never changes. The rules must be there, but they do not say who may
+        bypass them, and this token cannot read that. So the log of GitHub must name the
+        App for every commit that the branch lists. After one commit of anybody else
+        none of them counts.
         """
         head = self.github.branch(self.repo, PROD_BRANCH)
         if head is None:
@@ -96,8 +98,27 @@ class Origin:
         if not PROTECTED <= rules:
             return None
         service = self.repo.rpartition("/")[2]
-        record = Releases(self.github, service).record(head)
-        return record.source_sha if record else None
+        line = Releases(self.github, service).history(head, strict=True)
+        if not {head} <= {commit for commit, _ in line} <= self._written_by_app():
+            return None
+        return line[0][1].source_sha
+
+    def _written_by_app(self) -> set[str]:
+        """Return the commits that the release App put on ``deploy/prod``."""
+        items = self._activity(PROD_BRANCH, RELEASE_BOT)
+        kinds = {"push", "branch_creation"}
+        return {item["after"] for item in items if item["activity_type"] in kinds}
+
+    def _activity(self, branch: str, actor: str) -> list[Any]:
+        """Return what GitHub logged about a branch for one actor."""
+        name = actor.replace("[", "%5B").replace("]", "%5D")
+        query = f"ref=refs/heads/{branch}&actor={name}&per_page={PAGE}"
+        return [
+            item
+            for item in self._call(f"activity?{query}")
+            if (item["actor"] or {}).get("login") == actor
+            and item["ref"] == f"refs/heads/{branch}"
+        ]
 
     def _call(self, path: str) -> Any:
         return self.github.call("GET", f"repos/{self.repo}/{path}")
@@ -172,13 +193,10 @@ class Origin:
 
     def _pushed_by_version_bot(self, sha: str, parent: str) -> bool:
         """Return whether the App pushed exactly this one commit to ``main``."""
-        actor = VERSION_BOT.replace("[", "%5B").replace("]", "%5D")
-        query = f"ref=refs/heads/main&activity_type=push&actor={actor}"
-        want = (sha, parent, "push", "refs/heads/main", VERSION_BOT)
-        fields = ("after", "before", "activity_type", "ref")
+        fields = ("after", "before", "activity_type")
         return any(
-            (*(item[key] for key in fields), (item["actor"] or {}).get("login")) == want
-            for item in self._call(f"activity?{query}&per_page={PAGE}")
+            tuple(item[key] for key in fields) == (sha, parent, "push")
+            for item in self._activity("main", VERSION_BOT)
         )
 
     def _text(self, name: str, ref: str) -> str:

@@ -129,8 +129,9 @@ class FakeGitHub:
 
     def _own(self, tail: str) -> Any:
         if tail.startswith("actions/artifacts?"):
-            assert tail.endswith("?name=promotion-state-website&per_page=100")
-            return {"artifacts": self.artifacts}
+            query = "?name=promotion-state-website&per_page=100&page="
+            page = int(tail.removeprefix(f"actions/artifacts{query}"))
+            return {"artifacts": self.artifacts[(page - 1) * 100 : page * 100]}
         if tail.startswith("compare/"):
             return self._compare(self.own, tail)
         return self.runs[int(tail.removeprefix("actions/runs/"))]
@@ -617,6 +618,21 @@ def test_a_state_from_anywhere_else_is_ignored(
     world.github.add_run(2, head_sha=OLDER)
     assert world.run("locate") == 0
     assert (world.root / "output").read_text() == "run-id=2\n"
+
+
+def test_many_foreign_artifacts_never_hide_the_trusted_one(world: World) -> None:
+    for number in range(1, 251):
+        world.github.add_run(number, head_repository_id=2)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=\n"
+    world.github.add_run(251)
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=251\n"
+    # Too many to look at all of them: that is no answer, and so no empty start.
+    world.github.artifacts = world.github.artifacts[:100] * pm.ARTIFACT_PAGES
+    assert world.run("locate") == 1
+    assert "too many foreign artifacts" in world.text
+    assert not (world.root / "output").exists()
 
 
 def test_a_token_is_required(world: World) -> None:
