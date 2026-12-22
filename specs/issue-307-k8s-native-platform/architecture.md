@@ -1091,8 +1091,9 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
      can copy the header. Proposed, not decided: (a). It also means amending the text of S3.1,
      S16.5, ADR-43 and two places of this document: the `api.<domain>` row of the
      host table and the "Hot path" paragraph. The static website does not use the
-     client address, but S3.1 is part of M-WEB and requires the overwrite, so the
-     owner must decide before S3.1 closes.
+     client address, so this does not block its release. S3.1 stays open until the
+     owner decides. Until then no backend behind Traefik may trust a
+     client-address header, `CF-Connecting-IP` included.
   2. The NetworkPolicy of namespace `edge` is the only thing that makes
      `CF-Connecting-IP` trustworthy. Any pod in namespace `cloudflared`, or a
      removed policy, breaks that trust.

@@ -40,10 +40,14 @@ The website namespace is `website-test` in test and `website` in prod.
 
 ## Client address
 
-Backends read `CF-Connecting-IP` and never `X-Real-IP` or `X-Forwarded-For`.
+**No backend may trust a client-address header behind this edge until the owner has
+decided how the address is passed on** (ADR-52, open point 1). That includes
+`CF-Connecting-IP`. The website is static and does not use the address.
+
 Traefik v3.8.3 has no built-in way to copy one header into another, so the S3.1
-wording "always overwrites the client-address header" is not met, and S3.1 stays open
-until the owner has decided (ADR-52, open point 1).
+wording "always overwrites the client-address header" is not met, and S3.1 stays open.
+The proposal is that backends read `CF-Connecting-IP` and never `X-Real-IP` or
+`X-Forwarded-For`. Today a backend gets:
 
 | Header sent by a client | What the backend gets |
 | --- | --- |
@@ -52,7 +56,7 @@ until the owner has decided (ADR-52, open point 1).
 | `Forwarded` | Dropped by the entry point middleware `drop-forwarded`, for every route. |
 | `CF-Connecting-IP` | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
 
-The trust in `CF-Connecting-IP` rests on the edge NetworkPolicy: in tunnel mode
+With that proposal, the trust would rest on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.
 
@@ -295,7 +299,8 @@ state of `main`.
   which makes this less likely and does not rule it out. Step 6 above measures it.
 - **S3.1 stays open.** Its criterion that the edge overwrites the client-address
   header is not met. The owner has not decided yet whether backends read
-  `CF-Connecting-IP` instead (ADR-52, open point 1).
+  `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
+  a client-address header.
 - The website is the first user, so there is no TLS listener. S3.2 adds the
   origin HTTPS listener with its certificate.
 - Traefik exposes no metrics yet; the monitoring story turns them on together
