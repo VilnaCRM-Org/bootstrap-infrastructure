@@ -1,7 +1,7 @@
 # Admission policies of the service namespaces
 
 The add-on `platform/addons/admission-policies` holds the ValidatingAdmissionPolicies
-of S6.5 (issue 440). The API server checks each create and update in the namespaces of a
+of S6.5 (issue 440) and the image list of S6.4 (issue 439). The API server checks each create and update in the namespaces of a
 policy, whoever sends it.
 
 | Policy | Refuses |
@@ -10,6 +10,7 @@ policy, whoever sends it.
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
+| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -54,6 +55,40 @@ it. Running `helm install` by hand there is refused too.
 A tenant with `ingress.from: edge` must be in the list; a unit test compares it with the
 catalog. The policy does not cover the namespace `edge` itself.
 
+### Images
+
+| Namespace | Admitted images |
+| --- | --- |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the list `images.services` |
+| `holding-page` | The list `images.holdingPage` |
+
+**The policy checks names and digests. It checks no signature.** It stops a pod with an image
+of somebody else, and an image that is named by a tag. It does not stop an unsigned or an old
+image that lies in the package of the service. The release workflows verify the signatures
+before a digest gets into `release.yaml`; a check in the cluster needs policy-controller, the
+rest of S6.4.
+
+What runs there, from the charts on 2026-12-22:
+
+| Pod | Image | Admitted by |
+| --- | --- | --- |
+| Website | Its own image by digest | The name of the namespace |
+| Job of the synthetic load | `docker.io/grafana/k6` by digest | `images.services` |
+| Holding page | `ghcr.io/static-web-server/static-web-server` by tag and digest | `images.holdingPage` |
+| Pod of the [client address check](edge.md#check-the-client-address) in `website-test` | `alpine` | **Not admitted.** Do that check before test changes to `Deny` |
+
+- **All containers of a pod count,** also init containers, debug containers and image volumes.
+  A pod that already runs keeps its images when somebody changes something else in it. The
+  e2e does not try debug containers and image volumes.
+- **The lists follow the charts.** A unit test compares them with
+  `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
+  service that still uses an older library chart runs an older k6, so list both digests until
+  every service has the new library.
+- **Own switch.** `images.mode` is separate from `mode`, so the other policies can go to `Deny`
+  before the first service while this one still audits.
+- A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
+  a reviewed entry first.
+
 **What the platform itself creates there.** Checked on 2026-12-22 in the renders of every
 add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #843 and #848:
 
@@ -83,6 +118,8 @@ that in CI (rule TN016 of issue 457).
 
 ## Changing an environment to Deny
 
+These steps are for `mode` and for `images.mode`.
+
 A policy judges requests, not objects that already exist. Check the live objects first,
 with the real policies.
 
@@ -96,9 +133,10 @@ with the real policies.
    ```
 
    It sends every Role, RoleBinding and Service of the service namespaces and of
-   `holding-page` back to the API server as a server-side dry run, so nothing changes. It lists the Secrets of the route
-   namespaces as a table without content and uses only the names. First it proves in each
-   namespace that the policies react to an object that breaks them.
+   `holding-page` back to the API server as a server-side dry run, so nothing changes. For
+   each pod it tries a new pod with the same images, also as a dry run. It lists the Secrets
+   of the route namespaces as a table without content and uses only the names. First it proves
+   in each namespace that the policies react to an object that breaks them.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    `mode: Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.
@@ -126,5 +164,5 @@ stop a running workload, but it can stop a sync.
   own namespace, and may still write other kinds.
 - The `vilna-tenancy-*` policies trust the namespace label. Only `platform-tenancy` may write Namespaces that
   carry it.
-- Image digests, resource requests, non-root users and Secrets with data from any service
+- Resource requests, non-root users and Secrets with data from any service
   repository are the other policies of S6.5. They are not built yet.

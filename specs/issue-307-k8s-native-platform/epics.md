@@ -1878,6 +1878,7 @@ As a security reviewer, I want policy-controller with a policy verifying the cer
 
 - **Given** a signed image from the main push of a listed repo, **When** admitted, **Then** it is accepted
 - **Given** a branch build, an unlisted repo, a `workflow_dispatch` run or an unsigned image, **When** admitted, **Then** each is rejected
+- Amended (#439), 2026-12-22: a list of image names comes first, as a part of the add-on `admission-policies`. In a service namespace it admits only the image of that service by digest and a short reviewed list. It checks no signature, so it does not replace this story: both criteria above stay open until policy-controller is there. It starts in `[Warn, Audit]` in test and prod (`docs/admission-policies.md`).
 
 **Verification:** k3d admission fixtures; P1 test cluster
 

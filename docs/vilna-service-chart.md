@@ -751,8 +751,10 @@ the load cannot run.
   on TCP 8001. It is no egress class, so that no other tenant can ask for it.
 - The rules of `platform/addons/observability` must be deployed with the website in
   `services`. Until then every analysis is inconclusive.
-- The k6 image is signed by Grafana and not by us. Once the image policy of S6.4 checks
-  the website namespaces, it needs an exemption or a signed copy.
+- The k6 image must be in `images.services` of the [admission
+  policies](admission-policies.md#images), with the digest of the library chart that the
+  service uses. It is signed by Grafana and not by us, so a later signature check in the
+  cluster needs an exemption or a signed copy.
 
 If the load stops or cannot start, the analysis has no data and the canary pauses. A
 broken load never passes a canary and never rolls one back.
