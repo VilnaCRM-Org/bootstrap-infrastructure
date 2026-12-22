@@ -124,6 +124,13 @@ CLOUDFLARE_PROTECTED_TYPES = frozenset(
     {*CLOUDFLARE_ALLOWED_TYPES, CLOUDFLARE_ZONE_TYPE}
 )
 TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
+# Public hosts (issue 416): key -> label of the zone. Mirrors
+# pulumi/clusters/_zero_trust.py (PUBLIC_LABELS, EDGE_SERVICES, OFREP_PATH); a
+# unit test keeps them equal.
+PUBLIC_KEYS = {"apex": "", "www": "www.", "app": "app.", "flags": "flags."}
+PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
@@ -856,6 +863,12 @@ class StackConfig:
     zero_trust_enabled: bool = False
     edge_tls_enabled: bool = False
     cluster_rebuild: int | None = None
+    # Declared public host keys (issue 416) in the program's fixed order; empty
+    # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
+    # ingress rules and ``public_edge`` is their edge Service.
+    public_hosts: tuple[str, ...] = ()
+    public_serve: bool = False
+    public_edge: str | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1123,7 +1136,60 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         zero_trust_enabled=_zero_trust_enabled(config),
         edge_tls_enabled=_edge_tls_enabled(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
+        **_parse_public_hosts(config, label),
     )
+
+
+def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the ``publicHosts`` fields of a stack config (issue 416).
+
+    Unknown keys are refused even while the switches are off (a typo such as
+    ``host`` must never fall back to a default). ``hosts`` is required once
+    enabled. Mirrors the program's gate: only ``enabled: true`` (a real boolean, as the
+    program tests ``is True``) declares anything; ``serve`` needs it too. The
+    object lives inside ``zeroTrust``, so Pulumi's string rewrite of top-level
+    values (see ``_parse_rebuild``) does not reach these switches; a string
+    ``"true"`` is deliberately off here, exactly as it is in the program.
+    """
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("publicHosts") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise GuardInputError(f"{label} zeroTrust.publicHosts must be an object")
+    unknown = sorted(str(key) for key in set(raw) - PUBLIC_SETTING_KEYS)
+    if unknown:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts has unknown keys {unknown}; "
+            f"allowed: {sorted(PUBLIC_SETTING_KEYS)}"
+        )
+    if raw.get("enabled") is not True:
+        return {}
+    hosts = raw.get("hosts")
+    if (
+        isinstance(hosts, list)
+        and hosts
+        and all(isinstance(item, str) and item in PUBLIC_KEYS for item in hosts)
+        and len(set(hosts)) == len(hosts)
+    ):
+        keys = tuple(key for key in PUBLIC_KEYS if key in hosts)
+    else:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts must be a non-empty list of "
+            f"unique keys from {sorted(PUBLIC_KEYS)}"
+        )
+    serve = raw.get("serve") is True
+    edge = raw.get("edgeService")
+    if serve and edge not in EDGE_SERVICES:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.edgeService must be one of "
+            f"{sorted(EDGE_SERVICES)}"
+        )
+    return {
+        "public_hosts": keys,
+        "public_serve": serve,
+        "public_edge": edge if serve else None,
+    }
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -1784,6 +1850,43 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
     return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
 
 
+def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
+    """Return the ingress rules of the declared public hosts, in match order."""
+    edge = str(config.public_edge)
+    zone = config.zone_name
+    rules = [
+        {"hostname": f"{PUBLIC_KEYS[key]}{zone}", "service": edge}
+        for key in config.public_hosts
+        if key != "flags"
+    ]
+    if "flags" in config.public_hosts:
+        flags = f"flags.{zone}"
+        rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
+        rules.append({"hostname": flags, **ZT_CATCH_ALL})
+    return rules
+
+
+def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the expected public DNS records (they need only the zone id)."""
+    if not _is_committed(config.zone_id):
+        return {}
+    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{config.stack}-ingress")
+    return {
+        (DNS_RECORD_TYPE, f"zt-dns-public-{key}"): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": f"{PUBLIC_KEYS[key]}{config.zone_name}",
+                "type": "CNAME",
+                "ttl": 1,
+                "proxied": True,
+                "content": ZT_SLOT,
+            },
+            _Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),
+        )
+        for key in config.public_hosts
+    }
+
+
 def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return every Zero Trust resource the committed config lets a stack declare.
 
@@ -1792,7 +1895,9 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     identity provider or the GitHub team is still a placeholder: the tunnels
     and their configs only. Otherwise also the policy and, per node, an
     Access application and a DNS record. Nodes with a placeholder import are
-    not declared.
+    not declared. With ``publicHosts.enabled`` the declared public DNS records
+    (they need only a committed ``zoneId``) are added, and with ``serve`` the
+    ingress tunnel carries the public rules instead of the bare 404.
     """
     if not (
         config.zero_trust_enabled
@@ -1802,9 +1907,13 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
         return {}
     stack = config.stack
     nodes = [node.name for node in config.nodes if not node.import_unset]
+    ingress_rules = [dict(ZT_CATCH_ALL)]
+    if config.public_serve:
+        ingress_rules = [*_zt_public_rules(config), *ingress_rules]
     expected = _zt_tunnel_expected(
-        config, f"{stack}-ingress", f"{stack}-ingress", [dict(ZT_CATCH_ALL)]
+        config, f"{stack}-ingress", f"{stack}-ingress", ingress_rules
     )
+    expected.update(_zt_public_expected(config))
     for node in nodes:
         rule = {
             "hostname": f"kube-{node}.{config.zone_name}",
