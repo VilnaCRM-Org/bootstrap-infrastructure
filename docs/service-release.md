@@ -81,7 +81,7 @@ The release passes when all of these are true:
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
 | Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
-| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled` and a positive `analysis.minRequestRate`, in test **and** in prod | The chart at the released commit in Git |
+| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible), in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
@@ -138,15 +138,24 @@ they serve, for at most an hour. It holds no key. The job `settle` then acts:
 | Verdict | When | Action |
 | --- | --- | --- |
 | `healthy` | Only the new commit answered for 5 minutes | Records it |
-| `failed` | The new commit answered and has been gone for 5 minutes (the cluster aborted the canary), it never came within the hour, or the site gave no clear answer for 5 minutes | Opens a `hold-prod` issue and puts the release before back |
-| `waiting` | Both commits still answer after the hour. The canary had too little traffic for its analysis and is paused | Opens a `hold-prod` issue and changes nothing. A person promotes or aborts the Rollout |
+| `failed` | The new commit answered and has been gone for 5 minutes (the cluster aborted the canary), it never came within the hour, or the site gave no clear answer for 5 minutes | Writes the `hold-prod` issue, puts the release before back, and fails the run |
+| `unfinished` | The old commit still answers in some of the requests after the hour | The same |
 
-A watch that was cancelled or crashed gives no verdict, and the next run starts it again. The cluster does not wait for any
-of this: Argo Rollouts aborts a bad canary itself, and the old version keeps serving. The rollback only makes Git agree.
+One look is 20 requests, each on a new connection, and `healthy` needs 10 looks in a row in which **every** answer is the
+new commit. So a canary that is only partly out never counts as healthy. `unfinished` covers a canary that waits for ever
+because its analysis got no metrics or no load. The hour is the planned time of a rollout (about 20 minutes) and a margin;
+keep the sum of the canary steps of a service below 40 minutes.
 
-**Close the issue when prod is healthy.** The release that was put back never returns; the next newer one can. **If a
-deployment never gets a verdict,** look at the summary of the job `watch`: it says what it waits for. Then fix the site or
-start a rollback.
+A watch that was cancelled or crashed gives no verdict, and the next run starts it again. When the cluster has aborted a
+canary, the old version already serves everything, and the rollback only makes Git agree. When the canary is paused, the
+rollback is what ends it.
+
+**The issue** names the commit, the version, the run and what to check. While one is open, it gets a comment instead of a
+second issue. **Close it when prod is healthy.** The release that was put back never returns; the next newer one can. **If
+metrics or load are missing, repair them first,** or the next release will be put back too.
+
+**If a deployment never gets a verdict,** look at the summary of the job `watch`: it says what it waits for. Then fix the
+site or start a rollback.
 
 An outage during the watch that the release did not cause also puts the old release back. Later failures are not watched
 here; they are the work of the alerts.

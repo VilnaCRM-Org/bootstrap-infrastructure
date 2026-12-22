@@ -24,6 +24,7 @@ import _release_http as web  # noqa: E402
 
 TOKEN = "token-SENTINEL"
 SHA = "a" * 40
+peers: list[Any] = []
 
 
 class FakeOpener:
@@ -157,12 +158,17 @@ def test_manifest_digest_is_computed_from_the_bytes() -> None:
 @pytest.fixture
 def redirecting_server() -> Iterator[tuple[str, list[str]]]:
     seen: list[str] = []
+    peers.clear()
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_GET(self) -> None:  # noqa: N802
             seen.append(self.path)
+            peers.append(self.client_address)
             self.send_response(302 if self.path == "/start" else 200)
             self.send_header("Location", "/target")
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def log_message(self, *_args: Any) -> None:
@@ -174,6 +180,17 @@ def redirecting_server() -> Iterator[tuple[str, list[str]]]:
     yield f"http://127.0.0.1:{server.server_port}", seen
     server.shutdown()
     server.server_close()
+
+
+def test_every_request_has_a_connection_of_its_own(
+    redirecting_server: tuple[str, list[str]],
+) -> None:
+    """A kept connection could ask one version again and again (_site_probe.py)."""
+    base, _seen = redirecting_server
+    opener = web.default_opener()
+    for _ in range(3):
+        web.request(opener, web.Call(f"{base}/target"))
+    assert len(set(peers)) == 3
 
 
 def test_the_default_opener_never_follows_a_redirect(

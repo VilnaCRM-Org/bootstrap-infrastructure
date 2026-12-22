@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 from dataclasses import asdict
@@ -34,7 +35,7 @@ dependencies:
 VALUES = """
 vilna-service:
   analysis: {enabled: false, minRequestRate: 0.5}
-  canary: {trafficRouting: {enabled: true}}
+  canary: {trafficRouting: {enabled: true}, steps: [{setWeight: 60}]}
 """
 ON = "vilna-service: {analysis: {enabled: true}}"
 FILES = {
@@ -294,6 +295,22 @@ def test_an_unhealthy_answer_after_the_soak_asks_for_a_new_one(
     assert "test does not serve it now" in world.text
     assert world.serve(C3, runs=8) is None
     assert "healthy for 105 of 120 minutes" in world.text
+    assert world.serve(C3) == C3
+
+
+def test_a_canary_that_is_paused_in_test_does_not_soak(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.serve(C2)
+    # One of 20 fresh answers still comes from the old version, in every run.
+    answers = itertools.cycle([C3] * 19 + [C2])
+    with monkeypatch.context() as patch:
+        patch.setattr(probe, "_sample", lambda _opener, _host: next(answers))
+        patch.setattr(pm, "observe", probe.observe)
+        assert world.serve(C3, runs=20) is None
+        assert "several commits answer" in world.text
+    # The soak starts only when the canary has finished.
+    assert world.serve(C3, runs=8) is None
     assert world.serve(C3) == C3
 
 

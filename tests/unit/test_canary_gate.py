@@ -20,7 +20,7 @@ dependencies:
 VALUES = """
 vilna-service:
   analysis: {enabled: false, minRequestRate: 0.5}
-  canary: {trafficRouting: {enabled: true}}
+  canary: {trafficRouting: {enabled: true}, steps: [{setWeight: 60}]}
 """
 ON = "vilna-service: {analysis: {enabled: true}}"
 FILES = {
@@ -119,3 +119,22 @@ def test_only_a_number_above_zero_is_a_request_rate(rate: str) -> None:
 def test_other_digits_are_no_version() -> None:
     files = {**FILES, "Chart.yaml": CHART.replace("0.6.0", "\u0661.6.0")}
     assert "does not pin" in cg.analysis_gap(files, "test")
+
+
+@pytest.mark.parametrize(
+    ("steps", "passes"),
+    [
+        ("[{setWeight: 20}, {pause: {}}, {setWeight: 80}, {analysis: {}}]", True),
+        ("[{setWeight: 20}, {setWeight: 81}]", False),
+        ("[{setWeight: 100}, {analysis: {}}]", False),
+        ("[{setWeight: '20'}]", False),
+        ("{setWeight: 20}", False),
+        ("null", False),
+    ],
+)
+def test_a_paused_canary_must_stay_visible(steps: str, passes: bool) -> None:
+    """At 100 percent only the new version answers although the canary is paused."""
+    on = service(f"analysis: {{enabled: true}}, canary: {{steps: {steps}}}")
+    gap = cg.analysis_gap({**FILES, "values-test.yaml": on}, "test")
+    reason = "canary.steps has no weights up to 80 in test"
+    assert gap == ("" if passes else reason)

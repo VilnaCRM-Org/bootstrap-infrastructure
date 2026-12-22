@@ -7,12 +7,12 @@ The cluster aborts a bad canary by itself, and then only the old commit answers.
 
 * ``healthy``: only the new commit answered for five minutes;
 * ``failed``: the new commit answered and is gone, never came, or the site is down;
-* ``waiting``: both still answer after an hour. The canary had too little traffic for
-  its analysis and is paused; a person decides.
+* ``unfinished``: old and new commit still answer in turn after an hour. A canary whose
+  analysis gets no metrics or no load pauses for ever, and nothing else would tell.
 
 ``settle`` acts on the verdict with the App token. ``healthy`` is recorded, and the next
-promotion is possible. The others open a ``hold-prod`` issue; after ``failed`` the
-release before is put back. ``waiting`` leaves the state unknown, so prod is watched on.
+promotion is possible. The others write a ``hold-prod`` issue, put the release before
+back, and fail the run, so that somebody sees them.
 
 Standard library only: the job that holds the App token installs nothing.
 """
@@ -44,18 +44,27 @@ from prod_branch import (
 from release_pr import TENANTS_DIR, RefusedError
 from release_record import RecordError
 
-WAITING = "waiting"
+UNFINISHED = "unfinished"
 PAUSE = 30
+# The planned time of a rollout: sync, canary steps and analysis take about 20 minutes.
+# The rest is the margin.
 LIMIT = 60 * 60
 # A canary with 5 % of the traffic hides from 200 answers once in 28000 times.
 WINDOW = 10
-DEPLOYED_RE = re.compile(r"^  deploy:\n(?:    .*\n)*?    prod: true *$", re.MULTILINE)
+DEPLOYED_RE = re.compile(r"^ {2}deploy:\n(?: {4}.*\n)*? {4}prod: true *$", re.MULTILINE)
 TEXTS = {
-    FAILED: "The rollout failed. The release before it is put back, if there is one.",
-    WAITING: "The canary is still paused after an hour, so its analysis had too little"
-    " traffic. Nothing was changed. Promote or abort the Rollout, or start"
-    " `service-rollback.yml`.",
+    FAILED: "Prod does not serve the new version, or not without errors.",
+    UNFINISHED: "The canary did not finish in an hour: prod serves the old and the new"
+    " version in turn. Its analysis probably got no metrics or no load.",
 }
+CHECKS = """What to check:
+
+- the Rollout and its AnalysisRun in the prod cluster. `Inconclusive` means that metrics
+  or load were missing;
+- the scrape targets and recording rules of the add-on `observability`;
+- the Job of the synthetic load, if the service uses one;
+- `/version.json` on every host of prod.
+"""
 
 
 @dataclass(frozen=True)
@@ -92,21 +101,27 @@ def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> st
         if verdict:
             return verdict
         clock.sleep(PAUSE)
-    return WAITING if any(commit in seen for seen in window) else FAILED
+    return UNFINISHED if any(commit in seen for seen in window) else FAILED
 
 
-def _hold(branch: ProdBranch, commit: str, verdict: str) -> str:
-    """Open the issue that stops every promotion, unless one is open."""
+def _hold(branch: ProdBranch, commit: str, verdict: str, run: str) -> str:
+    """Write the issue that stops every promotion; an open one gets a comment."""
     github, repo = branch.github, branch.releases.repo
-    holds = open_holds(github, repo)
-    if holds:
-        return f"open {HOLD_LABEL} issues: {holds}"
+    record = branch.releases.record(commit)
+    if record is None:
+        raise RefusedError(f"{commit} holds no release")
     body = (
-        f"{TEXTS[verdict]}\n\n"
-        f"Commit of `{PROD_BRANCH}`: {commit}\n\n"
+        f"{TEXTS[verdict]} The release before it is put back, if there is one.\n\n"
+        f"- Version: {record.source_sha}, image {record.image_digest}\n"
+        f"- Commit of `{PROD_BRANCH}`: {commit}\n"
+        f"- Run: {run}\n\n{CHECKS}\n"
         "Nothing is promoted while this issue is open. Close it when prod is healthy."
         " A release that was put back never returns; the next newer one can.\n"
     )
+    holds = open_holds(github, repo)
+    if holds:
+        github.call("POST", f"repos/{repo}/issues/{holds[0]}/comments", {"body": body})
+        return f"updated #{holds[0]}"
     title = f"Prod deployment: {verdict}"
     payload = {"title": title, "body": body, "labels": [HOLD_LABEL]}
     issue = github.call("POST", f"repos/{repo}/issues", payload)
@@ -136,17 +151,17 @@ def _go_back(branch: ProdBranch, commit: str, day: str, held: bool) -> str:
         return f"{branch.mark(commit, FAILED)}, and there is no older release"
 
 
-def settle(branch: ProdBranch, commit: str, verdict: str, day: str) -> bool:
-    """Act on a verdict; return whether everything worked."""
+def settle(branch: ProdBranch, commit: str, verdict: str, day: str, run: str) -> bool:
+    """Act on a verdict; return whether prod is healthy and everything worked."""
     if branch.head() != commit:
         print(f"{PROD_BRANCH} moved on; the verdict about {commit} does not matter")
         return True
     if verdict == HEALTHY:
         return _tried(lambda: branch.mark(commit, HEALTHY))
-    held = _tried(lambda: _hold(branch, commit, verdict))
-    if verdict == WAITING:
-        return held
-    return _tried(lambda: _go_back(branch, commit, day, held)) and held
+    print(f"::error::the deployment {commit} is {verdict}", file=sys.stderr)
+    held = _tried(lambda: _hold(branch, commit, verdict, run))
+    _tried(lambda: _go_back(branch, commit, day, held))
+    return False
 
 
 def _unwatched(branch: ProdBranch, root: Path) -> tuple[str, str]:
@@ -190,7 +205,7 @@ def _parser() -> argparse.ArgumentParser:
     look, act = commands.add_parser("watch"), commands.add_parser("settle")
     look.add_argument("--github-output", type=Path, required=True)
     act.add_argument("--commit", required=True)
-    act.add_argument("--verdict", choices=(HEALTHY, FAILED, WAITING), required=True)
+    act.add_argument("--verdict", choices=(HEALTHY, FAILED, UNFINISHED), required=True)
     for command in (look, act):
         command.add_argument("--service", choices=sorted(SITES), required=True)
     return parser
@@ -202,7 +217,7 @@ def main(
     opener: Any = None,
     clock: Clock | None = None,
 ) -> int:
-    """Run one subcommand; return 1 when a step was refused or failed."""
+    """Run one subcommand; return 1 after an error or an unhealthy deployment."""
     args = _parser().parse_args(argv)
     opener = opener or default_opener()
     branch = ProdBranch(GitHub(env.get("GH_TOKEN", ""), opener), args.service)
@@ -214,7 +229,11 @@ def main(
             _watch(args, branch, opener, clock or Clock())
         else:
             day = time.strftime("%Y%m%d", time.gmtime())
-            done = settle(branch, args.commit, args.verdict, day)
+            run = (
+                f"https://github.com/{env.get('GITHUB_REPOSITORY', '')}"
+                f"/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
+            )
+            done = settle(branch, args.commit, args.verdict, day, run)
     except (RefusedError, RecordError, HttpError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

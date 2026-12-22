@@ -13,6 +13,9 @@ LIBRARY = "vilna-service"
 # The first library chart with AnalysisTemplates. Its rule VS26 refuses a chart whose
 # last weight is not followed by an analysis step with all three templates.
 LIBRARY_FLOOR = (0, 6, 0)
+# At a higher weight the old version answers so rarely that a paused canary could look
+# like a finished rollout (_site_probe.py). At 100 it never answers.
+MAX_WEIGHT = 80
 # ``\d`` would also accept the digits of other scripts.
 VERSION_RE = re.compile(r"([0-9]+)\.([0-9]+)\.([0-9]+)")
 
@@ -49,6 +52,17 @@ def _positive(value: Any) -> bool:
     return type(value) in {int, float} and value > 0
 
 
+def _visible(steps: Any) -> bool:
+    """Return whether the old version keeps a visible share in every step."""
+    if not isinstance(steps, list):
+        return False
+    weights = [_at(step, "setWeight") for step in steps]
+    return all(
+        weight is None or (type(weight) is int and weight <= MAX_WEIGHT)
+        for weight in weights
+    )
+
+
 def analysis_gap(files: Mapping[str, str], env: str) -> str:
     """Return why the canary analysis is not on in ``env``, or ``""``.
 
@@ -73,6 +87,9 @@ def analysis_gap(files: Mapping[str, str], env: str) -> str:
         ),
         f"the canary analysis has no minRequestRate in {env}": _positive(
             _at(service, "analysis", "minRequestRate")
+        ),
+        f"canary.steps has no weights up to {MAX_WEIGHT} in {env}": _visible(
+            _at(service, "canary", "steps")
         ),
     }
     return next((reason for reason, passed in gates.items() if not passed), "")

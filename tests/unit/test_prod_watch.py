@@ -87,9 +87,13 @@ def test_a_release_that_never_arrives_failed_after_an_hour(site: Site) -> None:
     assert site.seen == ALL
 
 
-def test_a_paused_canary_waits_for_a_person(site: Site) -> None:
-    assert site.watch({OLD}, BOTH) == "waiting"
-    assert site.watch(*[{OLD}] * (ALL - 3), {NEW}) == "waiting"
+def test_a_canary_that_never_finishes_is_not_healthy(site: Site) -> None:
+    # Missing metrics or load pause it for ever; the new version is only partly there.
+    assert site.watch({OLD}, BOTH) == "unfinished"
+    assert site.time >= pw.LIMIT
+    # The new version alone in most looks is not enough while the old one still answers.
+    assert site.watch(*([{NEW}] * 9 + [BOTH]) * ALL) == "unfinished"
+    assert site.watch(*[{OLD}] * (ALL - 3), {NEW}) == "unfinished"
 
 
 def record(sha: str) -> rr.ReleaseRecord:
@@ -110,6 +114,7 @@ class GitHub:
         self.error = ""
         self.lost = False
         self.issues: list[dict[str, Any]] = []
+        self.comments: list[str] = []
 
     def branch(self, repo: str, name: str) -> str | None:
         assert (repo, name) == (REPO, "deploy/prod")
@@ -130,6 +135,9 @@ class GitHub:
             self.tags[payload["ref"]] = payload["sha"]
             if self.lost:
                 raise web.HttpError(0, "the answer was lost")
+            return None
+        if tail == "issues/5/comments":
+            self.comments.append(payload["body"])
             return None
         assert tail == "issues"
         self.issues.append(payload)
@@ -256,7 +264,8 @@ def test_an_unreadable_deployment_gets_no_verdict(
 
 def settle(verdict: str, token: str = "test") -> int:
     argv = ["settle", "--service", "website", "--commit", HEAD, "--verdict", verdict]
-    return pw.main(argv, {"GH_TOKEN": token})
+    env = {"GITHUB_REPOSITORY": "VilnaCRM-Org/x", "GITHUB_RUN_ID": "77"}
+    return pw.main(argv, {"GH_TOKEN": token, **env})
 
 
 def test_a_healthy_verdict_is_recorded_for_that_commit(
@@ -271,39 +280,42 @@ def test_a_healthy_verdict_is_recorded_for_that_commit(
     assert settle("healthy") == 1 and github.tags == {}
 
 
-def test_a_failure_opens_the_hold_and_puts_the_old_release_back(
-    github: GitHub, rollbacks: list[Any], capsys: Any
+@pytest.mark.parametrize(
+    ("verdict", "text"),
+    [("failed", "does not serve the new version"), ("unfinished", "did not finish")],
+)
+def test_an_unhealthy_deployment_is_reported_and_replaced(
+    github: GitHub, rollbacks: list[Any], capsys: Any, verdict: str, text: str
 ) -> None:
-    assert settle("failed") == 0
-    assert capsys.readouterr().out == "opened #9\nreplaced\n"
+    # The run fails although every step worked, so that somebody sees it.
+    assert settle(verdict) == 1
+    got = capsys.readouterr()
+    assert got.out == "opened #9\nreplaced\n"
+    assert got.err == f"::error::the deployment {HEAD} is {verdict}\n"
     (issue,) = github.issues
-    assert issue["labels"] == ["hold-prod"] and issue["title"].endswith(": failed")
-    assert HEAD in issue["body"] and "The rollout failed" in issue["body"]
+    assert issue["labels"] == ["hold-prod"]
+    assert issue["title"] == f"Prod deployment: {verdict}"
+    run = "https://github.com/VilnaCRM-Org/x/actions/runs/77"
+    for part in (text, HEAD, NEW, record(NEW).image_digest, run, "What to check"):
+        assert part in issue["body"]
     assert rollbacks == [("", HEAD)] and github.tags == {}
-
-
-def test_a_paused_canary_opens_the_hold_and_changes_nothing(
-    github: GitHub, rollbacks: list[Any]
-) -> None:
-    assert settle("waiting") == 0
-    assert "still paused" in github.issues[0]["body"]
-    # The state stays unknown, so the next run watches again.
-    assert rollbacks == [] and github.tags == {}
 
 
 def test_a_verdict_about_an_older_deployment_does_not_matter(
     github: GitHub, rollbacks: list[Any], capsys: Any
 ) -> None:
     github.head = "e" * 40
-    for verdict in ("healthy", "failed", "waiting"):
+    for verdict in ("healthy", "failed", "unfinished"):
         assert settle(verdict) == 0
         assert "deploy/prod moved on" in capsys.readouterr().out
     assert github.issues == [] and rollbacks == [] and github.tags == {}
 
 
-def test_one_hold_is_enough(github: GitHub, rollbacks: list[Any]) -> None:
-    github.open = [{"number": 5}]
-    assert settle("failed") == 0
+def test_an_open_hold_is_updated(github: GitHub, rollbacks: list[Any]) -> None:
+    github.open = [{"number": 5}, {"number": 4}]
+    assert settle("unfinished") == 1
+    (comment,) = github.comments
+    assert HEAD in comment and NEW in comment
     assert github.issues == [] and rollbacks == [("", HEAD)]
 
 
@@ -336,10 +348,19 @@ def test_a_first_release_that_failed_waits_for_a_person(
     assert settle("failed") == 1
     assert "no other tagged release" in capsys.readouterr().err and github.tags == {}
     github.error = ""
-    assert settle("failed") == 0
+    assert settle("failed") == 1
     assert "there is no older release" in capsys.readouterr().out
     assert github.tags == {f"refs/tags/prod/failed-{HEAD}": HEAD}
     assert len(github.issues) == 1
+
+
+def test_an_unreadable_release_still_goes_back(
+    github: GitHub, rollbacks: list[Any], capsys: Any
+) -> None:
+    github.text = rr.placeholder("website")
+    assert settle("failed") == 1
+    assert "holds no release" in capsys.readouterr().err
+    assert github.issues == [] and rollbacks == [("", HEAD)]
 
 
 def test_a_failed_rollback_is_tried_again_by_the_next_run(
