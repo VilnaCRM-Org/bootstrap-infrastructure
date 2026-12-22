@@ -1,4 +1,4 @@
-"""Library chart helper tests: LC001-LC011, exit codes and isolation (T10-T13, T16)."""
+"""Library chart helper tests: LC001-LC012, exit codes and isolation (T10-T13, T16)."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ class FakeRunner:
             if values.parent.name == "invalid":
                 header = values.read_text(encoding="utf-8").splitlines()[0]
                 return result(1, stderr=f"Error: {header.split(': ', 1)[1]}\n")
-            return result(0, stdout="kind: ServiceAccount\n")
+            return result(0, stdout="apiVersion: v1\nkind: ServiceAccount\n")
         return result()
 
     def helm_calls(self, verb: str) -> list[list[str]]:
@@ -172,6 +172,13 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
+def without_admission(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop LC012 so a test can use a deliberately odd render for another check."""
+    steps = tuple((c, (lambda ctx: []) if c == "LC012" else s) for c, s in plc.STEPS)
+    monkeypatch.setattr(plc, "STEPS", steps)
+
+
+@pytest.fixture
 def installs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     seen: list[tuple[Any, ...]] = []
     monkeypatch.setattr(
@@ -211,6 +218,7 @@ def test_success_runs_every_check_and_writes_report(
     assert [item["check"] for item in data["checks"]] == [
         *(f"LC{n:03d}" for n in range(1, 8)),
         "LC011",
+        "LC012",
         *(f"LC{n:03d}" for n in range(8, 11)),
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
@@ -796,7 +804,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 11
+    assert len(report_of(out)["checks"]) == 12
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -1441,6 +1449,7 @@ def render_minimal_as(stdout: str) -> FakeRunner:
     return runner
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_backend_refs_that_resolve_pass(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -1465,6 +1474,7 @@ def test_lc011_backend_refs_that_resolve_pass(
         ({"name": "website", "port": True}, "website:True"),
     ],
 )
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(
     repo: Path, installs: list[tuple[Any, ...]], ref: dict[str, Any], shown: str
 ) -> None:
@@ -1478,6 +1488,7 @@ def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(
     )
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_ignores_backends_that_are_not_core_services(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -1490,6 +1501,7 @@ def test_lc011_ignores_backends_that_are_not_core_services(
     assert code == 0 and only_rules(out) == []
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_route_in_another_namespace_needs_its_own_service(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -1540,7 +1552,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.4.0"
+    assert version == "0.5.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")
@@ -1576,3 +1588,71 @@ def test_priority_class_renders_or_is_rejected_by_real_helm(
     else:
         assert out.returncode != 0
         assert "at '/priorityClassName'" in out.stderr
+
+
+LATEST_DEPLOYMENT = (
+    "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: x\n"
+    "spec:\n  template:\n    spec:\n      containers:\n"
+    "        - name: x\n          image: ghcr.io/vilnacrm-org/x:latest\n"
+)
+
+
+def test_lc012_a_render_with_latest_is_denied(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    code, out = run(repo, render_minimal_as(LATEST_DEPLOYMENT))
+    assert code == 1 and set(only_rules(out)) == {"LC012"}
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == f"{plc.CONSUMER}/values/valid/minimal.yaml"
+    assert finding["message"].startswith("AD001 Deployment/x container x: image")
+
+
+def test_lc012_tenancy_kinds_are_denied_unless_the_fixture_enables_them(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    policy = "apiVersion: v1\nkind: ResourceQuota\nmetadata:\n  name: q\n"
+    runner = FakeRunner()
+    runner.when(
+        lambda argv: helm("template")(argv) and argv[-1].endswith("/minimal.yaml"),
+        result(0, stdout=policy),
+    )
+    runner.when(
+        lambda argv: (
+            helm("template")(argv) and argv[-1].endswith("/platform-objects.yaml")
+        ),
+        result(0, stdout=policy),
+    )
+    code, out = run(repo, runner)
+    assert code == 1 and only_rules(out) == ["LC012"]
+    assert report_of(out)["findings"][0]["file"].endswith("/valid/minimal.yaml")
+
+
+def test_lc012_a_failing_base_case_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = yaml.safe_load(LATEST_DEPLOYMENT)
+    monkeypatch.setattr(plc.cases, "base", lambda: broken)
+    monkeypatch.setattr(plc.cases, "DENIED", {})
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and set(only_rules(out)) == {"LC012"}
+    assert report_of(out)["findings"][0]["file"].startswith("admission case ")
+
+
+def test_lc012_a_case_that_is_not_denied_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(plc.cases, "DENIED", {"never": ("AD004", lambda doc: None)})
+    code, out = run(repo, FakeRunner())
+    assert code == 1 and only_rules(out) == ["LC012"]
+    finding = report_of(out)["findings"][0]
+    assert finding["file"] == "admission case never"
+    assert "expected AD004" in finding["message"]
+
+
+def test_lc012_a_render_with_a_non_mapping_document_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
+) -> None:
+    code, out = run(repo, render_minimal_as("- not a mapping\n"))
+    assert code == 1 and "LC012" in only_rules(out)
+    finding = next(f for f in report_of(out)["findings"] if f["rule"] == "LC012")
+    assert finding["message"] == "every YAML document must be a mapping"

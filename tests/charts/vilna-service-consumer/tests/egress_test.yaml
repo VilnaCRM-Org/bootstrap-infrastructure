@@ -88,6 +88,14 @@ tests:
           path: kind
           value: Namespace
       - equal:
+          path: metadata.annotations
+          value:
+            argocd.argoproj.io/sync-options: Prune=false,Delete=false
+            helm.sh/resource-policy: keep
+        documentSelector:
+          path: kind
+          value: Namespace
+      - equal:
           path: spec.hard
           value:
             requests.cpu: "1"
