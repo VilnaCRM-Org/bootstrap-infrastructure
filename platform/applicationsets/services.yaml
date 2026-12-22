@@ -1,0 +1,92 @@
+# One Application <service>-<env> per tenant whose catalog entry has deploy.<env>
+# true and whose repository holds a release record (S8.1). The root overlay
+# (platform/root/<env>) replaces ENV: test follows main of the service repository,
+# prod follows deploy/prod. The chart is pulled by digest. A placeholder record has
+# no chart digest and creates nothing. No credential: the repositories are public.
+# Generated from expected_appset() in scripts/platform_services.py (TN015).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+              revision: refs/heads/main
+              files:
+                - path: platform/tenancy/tenants/*.yaml
+              values:
+                env: ENV
+                revision: ENV
+            selector:
+              matchExpressions:
+                - key: tenant.deploy.ENV
+                  operator: In
+                  values:
+                    - 'true'
+          - git:
+              repoURL: https://github.com/VilnaCRM-Org/{{ .tenant.name }}.git
+              revision: '{{ .values.revision }}'
+              files:
+                - path: deploy/chart/release.yaml
+              requeueAfterSeconds: 60
+            selector:
+              matchExpressions:
+                - key: source-sha
+                  operator: Exists
+                - key: image.digest
+                  operator: Exists
+                - key: chart.digest
+                  operator: Exists
+                - key: chart.version
+                  operator: Exists
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: '{{ .tenant.name }}-{{ .values.env }}'
+      namespace: argocd
+      annotations:
+        vilna.io/source-sha: '{{ index . "source-sha" | toString | regexFind "^[0-9a-f]{40}$" }}'
+        vilna.io/artifact-digest: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+        vilna.io/chart-version: '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
+    spec:
+      project: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
+      source:
+        repoURL: oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}
+        targetRevision: sha256:{{ .chart.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+        path: .
+        helm:
+          releaseName: '{{ .tenant.name }}'
+          valueFiles:
+            - values.yaml
+            - values-{{ .values.env }}.yaml
+          parameters:
+            - name: vilna-service.image.repository
+              value: ghcr.io/vilnacrm-org/{{ .tenant.name }}
+            - name: vilna-service.image.digest
+              value: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
+      # Argo Rollouts owns the weights during a canary. Not RespectIgnoreDifferences: it
+      # would keep the whole live rules and drop every change of them from Git.
+      ignoreDifferences:
+        - group: gateway.networking.k8s.io
+          kind: HTTPRoute
+          jqPathExpressions:
+            - .spec.rules[].backendRefs[].weight
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - ApplyOutOfSyncOnly=true

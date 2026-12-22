@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS21). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS33). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -134,6 +134,11 @@ failure stops the render. Every message names the key path and the values.
 {{- fail (printf "vilna-service: configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q" $i $file.mountPath $rcPath) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- include "vilna-service.validateanalysis" . -}}
+{{- include "vilna-service.validateload" . -}}
+{{- if and $v.metrics.serviceMonitor.enabled (not $v.metrics.enabled) -}}
+{{- fail "vilna-service: metrics.serviceMonitor.enabled needs metrics.enabled; there is no metrics port to scrape" -}}
 {{- end -}}
 {{- if and $v.runtimeConfig.enabled (eq $v.name "runtime-config") -}}
 {{- fail "vilna-service: name \"runtime-config\" is the init container name; choose another name or disable runtimeConfig" -}}

@@ -320,35 +320,67 @@ def test_pt006_overlay_resources(tree: Path) -> None:
 
 def overlay_patch_cases() -> list[Any]:
     good = {"group": "argoproj.io", "kind": "ApplicationSet", "name": "addons"}
+    other_env = [
+        {
+            "op": "replace",
+            "path": "/spec/template/spec/source/helm/valueFiles/1",
+            "value": "values-prod.yaml",
+        }
+    ]
     return [
-        None,
-        [],
-        ["text"],
-        [{"target": {"kind": "Application"}, "patch": "[]"}],
-        [{"target": good, "patch": "- op: [unclosed"}],
-        [{"target": good, "patch": "- {op: add, path: /x}"}],
-        [
-            {
-                "target": good,
-                "patch": "- op: replace\n"
-                "  path: /spec/template/spec/source/helm/valueFiles/1\n"
-                "  value: values-prod.yaml\n",
-            }
-        ],
+        "text",
+        {"target": {"kind": "Application"}, "patch": "[]"},
+        {"target": good, "patch": "- op: [unclosed"},
+        {"target": good, "patch": "- {op: add, path: /x}"},
+        {"target": good, "patch": yaml.safe_dump(other_env)},
+        {"target": good},
     ]
 
 
-@pytest.mark.parametrize("patches", overlay_patch_cases())
-def test_pt006_overlay_patch(tree: Path, patches: Any) -> None:
-    edit(
-        tree,
-        "platform/root/local/kustomization.yaml",
-        lambda data: data.update(patches=patches),
+@pytest.mark.parametrize("patch", overlay_patch_cases())
+def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
+    rel = "platform/root/local/kustomization.yaml"
+    services = load(tree, rel)["patches"][1]
+    edit(tree, rel, lambda data: data.update(patches=[patch, services]))
+    found = findings(tree, "PT006")
+    assert len(found) == 1
+    assert found[0].startswith(
+        f"PT006 {rel} patches[0]: must patch ApplicationSet addons for local with "
     )
+
+
+@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c"]])
+def test_pt006_overlay_needs_both_patches(tree: Path, patches: Any) -> None:
+    rel = "platform/root/local/kustomization.yaml"
+    edit(tree, rel, lambda data: data.update(patches=patches))
     assert findings(tree, "PT006") == [
-        "PT006 platform/root/local/kustomization.yaml patches: must patch "
-        "ApplicationSet addons valueFiles[1] to values-local.yaml"
+        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons "
+        "and services"
     ]
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_pt006_services_must_follow_their_own_environment(tree: Path, env: str) -> None:
+    rel = f"platform/root/{env}/kustomization.yaml"
+    other = "prod" if env == "test" else "test"
+    swapped = yaml.safe_dump(pt.services_overlay_ops(other))
+    edit(tree, rel, lambda data: data["patches"][1].update(patch=swapped))
+    found = findings(tree, "PT006")
+    assert len(found) == 1 and "patches[1]" in found[0]
+    revision = pt.services_overlay_ops(env)[1]["value"]["revision"]
+    branch = {"test": "main", "prod": "deploy/prod"}[env]
+    assert revision == f"refs/heads/{branch}"
+
+
+def test_a_short_name_that_a_tag_may_share_is_refused(tree: Path) -> None:
+    assert pt.REVISION == "refs/heads/main"
+    for rel in ("platform/root/prod.yaml", "platform/applicationsets/services.yaml"):
+        path = tree / rel
+        text = path.read_text(encoding="utf-8")
+        assert text.count("refs/heads/main") == 1
+        path.write_text(text.replace("refs/heads/main", "main"), encoding="utf-8")
+    found = " ".join(findings(tree, "PT007") + findings(tree, "PT011"))
+    assert "platform/root/prod.yaml spec.source.targetRevision" in found
 
 
 def test_pt006_invalid_overlay_is_pt010(tree: Path) -> None:
@@ -376,7 +408,7 @@ def test_pt007_repo_url_revision_and_source_repos(tree: Path) -> None:
         f"PT007 platform/root/prod.yaml spec.source.repoURL: repoURL must be "
         f"{pt.CANONICAL_REPO}",
         "PT007 platform/root/prod.yaml spec.source.targetRevision: "
-        "revision must be main",
+        "revision must be refs/heads/main",
     ]
 
 
@@ -759,7 +791,7 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     write(tree, "platform/applicationsets/second.yaml", extra)
     assert findings(tree, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons and tenancy, got ['addons', 'second', 'tenancy']"
+        "addons, services, tenancy, got ['addons', 'second', 'services', 'tenancy']"
     ]
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
@@ -858,7 +890,8 @@ def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
         "PT012 platform/applicationsets/evil.yaml kind: every document must be "
         "a ApplicationSet",
         "PT012 platform/applicationsets/kustomization.yaml resources: must list "
-        "exactly the local files ['addons.yaml', 'evil.yaml', 'tenancy.yaml']",
+        "exactly the local files ['addons.yaml', 'evil.yaml', 'services.yaml', "
+        "'tenancy.yaml']",
     ]
 
 
@@ -1661,7 +1694,7 @@ def test_pt011_third_applicationset_and_missing_tenancy(tenancy: Path) -> None:
     )
     assert findings(tenancy, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons and tenancy, got ['addons', 'tenancy', 'third']"
+        "addons, services, tenancy, got ['addons', 'services', 'tenancy', 'third']"
     ]
     (tenancy / "platform/applicationsets/third.yaml").unlink()
     (tenancy / "platform/applicationsets/tenancy.yaml").unlink()
@@ -2285,12 +2318,48 @@ def test_cli_check_helm_renders_every_environment(
     runner = fake_helm(class_render())
     argv = ["check", "--root", str(tree), "--helm", str(helm)]
     assert pt.main(argv, pt.Deps(runner=runner)) == 0
-    assert len(runner.seen) == len(pt.ENVIRONMENTS)
+    # Every environment for PT013, then test and prod of the one add-on for PT016.
+    assert len(runner.seen) == len(pt.ENVIRONMENTS) + 2
     extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
     bad = fake_helm(class_render(extra))
     assert pt.main(argv, pt.Deps(runner=bad)) == 1
     err = capsys.readouterr().err
     assert f"PT013 {ADDON} render[prod]: vilna-extra: PriorityClass" in err
+
+
+def crd(plural: str, group: str = pt.MONITORING_GROUP) -> dict[str, Any]:
+    spec = {"group": group, "names": {"plural": plural}}
+    return {"kind": "CustomResourceDefinition", "spec": spec}
+
+
+def test_pt016_only_the_two_reviewed_crds_of_one_addon() -> None:
+    both = [crd(plural) for plural in pt.MONITORING_PLURALS]
+    other = crd("vmagents", "operator.victoriametrics.com")
+
+    def problem(addon: str, *docs: Any) -> str | None:
+        return pt.monitoring_crd_problem(addon, yaml.safe_dump_all([None, *docs]))
+
+    assert problem("monitoring-crds", *both, other) is None
+    assert problem("observability", other) is None
+    for docs in (both[:1], [*both, crd("prometheuses")], [*both, both[0]], []):
+        assert "must be exactly" in str(problem("monitoring-crds", *docs))
+    assert "got ['prometheusrules', 'servicemonitors']" in str(problem("edge", *both))
+    wrapped = {"kind": "List", "items": [crd("probes")]}
+    assert "got ['probes']" in str(problem("edge", wrapped))
+
+
+def test_pt016_an_operator_crd_in_any_enabled_addon_fails_the_check(
+    tree: Path, tmp_path: Path, capsys: Any
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    runner = fake_helm(class_render(crd("prometheuses")))
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 1
+    err = capsys.readouterr().err
+    for env in ("test", "prod"):
+        assert f"PT016 {ADDON} render[{env}]: monitoring.coreos.com CRDs" in err
+    assert runner.seen[-1][-2:] == ["--set", "enabled=true"]
+    assert "--include-crds" in runner.seen[-1]
 
 
 def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
@@ -2311,7 +2380,7 @@ def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
     runner = fake_helm(class_render())
     argv = ["check", "--root", str(tree), "--helm", str(helm)]
     assert pt.main(argv, pt.Deps(runner=runner)) == 1
-    assert runner.seen == []
+    assert len(runner.seen) == 2
     assert "PT010" in capsys.readouterr().err
 
 

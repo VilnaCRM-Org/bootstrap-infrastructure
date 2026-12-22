@@ -14,6 +14,10 @@ metrics:
   enabled: true
   name: metrics
   port: 9090
+  path: /metrics
+  # A ServiceMonitor for the stable and the canary pods (S7.4).
+  serviceMonitor:
+    enabled: false
 probes:
   startup:
     path: /healthz/live
@@ -41,6 +45,11 @@ drainSeconds: 20
 terminationGracePeriodSeconds: 45
 canary:
   maxSurge: 1
+  # A second Service `<name>-canary`, a second backendRef and the Gateway API plugin
+  # of Argo Rollouts (S7.4). setWeight is then a share of the requests and no longer
+  # of the pods. Needs httpRoute.enabled.
+  trafficRouting:
+    enabled: false
   steps:
     - setWeight: 20
     - pause:
@@ -48,6 +57,52 @@ canary:
     - setWeight: 60
     - pause:
         duration: 60s
+# AnalysisTemplates `error-rate`, `latency-p95` and `restarts` on the recording rules
+# of the add-on observability (S7.4). Needs canary.trafficRouting.enabled and an
+# analysis step with all three after the last setWeight. minRequestRate (requests per
+# second that stable and canary must each have) has no default on purpose.
+analysis:
+  enabled: false
+  prometheusAddress: http://vmsingle-metrics.observability.svc:8428
+  # FR-48: the canary may have this share of 5xx, or twice the share of stable.
+  maxErrorRatio: 0.005
+  # FR-48: the p95 of the canary against stable. Below latencyFloorSeconds stable
+  # counts as this slow, so that noise of a few milliseconds fails nothing.
+  maxLatencyFactor: 1.5
+  latencyFloorSeconds: 0.05
+  # With syntheticLoad: more 5xx answers to visitors than this in 15 minutes fail the
+  # canary when their share is too high as well.
+  maxVisitorErrors: 1
+# A k6 Job that sends GET requests for public pages while a canary is in progress, so
+# that a quiet site can be judged (S9.9). It talks to Traefik inside the cluster and
+# never to Cloudflare. The rate follows from analysis.minRequestRate and the smallest
+# setWeight; the render fails above maxRequestsPerSecond.
+syntheticLoad:
+  enabled: false
+  # Test only: the same load all the time, by an hourly CronJob.
+  continuous: false
+  image:
+    repository: docker.io/grafana/k6
+    # 1.8.3
+    digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  # A Service and a Gateway listener of their own: the tunnel reaches neither, so no
+  # visitor can send requests that count as load.
+  target: http://traefik-load.edge.svc.cluster.local:8001
+  sectionName: load
+  # `host` is absent by default: the first of httpRoute.hostnames.
+  paths: [/]
+  maxRequestsPerSecond: 10
+  maxDurationMinutes: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+# Own alerts of the service. vmalert sets their namespace label.
+prometheusRule:
+  enabled: false
+  rules: []
 topologySpread:
   whenUnsatisfiable: DoNotSchedule
 autoscaling:

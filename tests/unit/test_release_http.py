@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import _release_http as web  # noqa: E402
 
 TOKEN = "token-SENTINEL"
+SHA = "a" * 40
+peers: list[Any] = []
 
 
 class FakeOpener:
@@ -89,12 +91,42 @@ def test_an_oversized_body_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_file_returns_text_and_blob_or_none() -> None:
     document = {"content": base64.b64encode(b"hello").decode(), "sha": "blob"}
     opener = FakeOpener(json.dumps(document).encode())
-    assert web.GitHub(TOKEN, opener).file("o/r", "a/b", "x/y") == ("hello", "blob")
+    assert web.GitHub(TOKEN, opener).file("o/r", "a/b", SHA) == ("hello", "blob")
     assert opener.request is not None
-    assert opener.request.full_url.endswith("/repos/o/r/contents/a/b?ref=x%2Fy")
-    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).file("o/r", "a", "m") is None
+    assert opener.request.full_url.endswith(f"/repos/o/r/contents/a/b?ref={SHA}")
+    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).file("o/r", "a", SHA) is None
     with pytest.raises(web.HttpError):
-        web.GitHub(TOKEN, FakeOpener(http_error(403))).file("o/r", "a", "m")
+        web.GitHub(TOKEN, FakeOpener(http_error(403))).file("o/r", "a", SHA)
+
+
+@pytest.mark.parametrize("name", ["main", "refs/heads/main", "deploy/prod", SHA[:12]])
+def test_a_file_is_never_read_at_a_name(name: str) -> None:
+    opener = FakeOpener(b"{}")
+    with pytest.raises(ValueError, match="never at a branch or tag"):
+        web.GitHub(TOKEN, opener).file("o/r", "a", name)
+    assert opener.request is None
+
+
+def ref(name: str = "refs/heads/main", kind: str = "commit", sha: str = SHA) -> bytes:
+    return json.dumps({"ref": name, "object": {"type": kind, "sha": sha}}).encode()
+
+
+def test_a_branch_is_resolved_by_its_full_name() -> None:
+    opener = FakeOpener(ref())
+    assert web.GitHub(TOKEN, opener).branch("o/r", "main") == SHA
+    assert opener.request is not None
+    assert opener.request.full_url.endswith("/repos/o/r/git/ref/heads/main")
+    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).branch("o/r", "main") is None
+    with pytest.raises(web.HttpError):
+        web.GitHub(TOKEN, FakeOpener(http_error(403))).branch("o/r", "main")
+
+
+@pytest.mark.parametrize(
+    "answer", [ref("refs/tags/main"), ref(kind="tag"), ref(sha="main")]
+)
+def test_a_tag_named_main_is_not_the_branch(answer: bytes) -> None:
+    with pytest.raises(web.HttpError, match="refs/heads/main names no commit"):
+        web.GitHub(TOKEN, FakeOpener(answer)).branch("o/r", "main")
 
 
 def test_registry_token_is_none_for_an_unreadable_package() -> None:
@@ -126,12 +158,17 @@ def test_manifest_digest_is_computed_from_the_bytes() -> None:
 @pytest.fixture
 def redirecting_server() -> Iterator[tuple[str, list[str]]]:
     seen: list[str] = []
+    peers.clear()
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_GET(self) -> None:  # noqa: N802
             seen.append(self.path)
+            peers.append(self.client_address)
             self.send_response(302 if self.path == "/start" else 200)
             self.send_header("Location", "/target")
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
         def log_message(self, *_args: Any) -> None:
@@ -143,6 +180,17 @@ def redirecting_server() -> Iterator[tuple[str, list[str]]]:
     yield f"http://127.0.0.1:{server.server_port}", seen
     server.shutdown()
     server.server_close()
+
+
+def test_every_request_has_a_connection_of_its_own(
+    redirecting_server: tuple[str, list[str]],
+) -> None:
+    """A kept connection could ask one version again and again (_site_probe.py)."""
+    base, _seen = redirecting_server
+    opener = web.default_opener()
+    for _ in range(3):
+        web.request(opener, web.Call(f"{base}/target"))
+    assert len(set(peers)) == 3
 
 
 def test_the_default_opener_never_follows_a_redirect(

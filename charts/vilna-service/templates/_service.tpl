@@ -1,8 +1,23 @@
 {{- define "vilna-service.service" -}}
+{{- include "vilna-service.servicedoc" (merge (dict "name" (include "vilna-service.name" .)) .) -}}
+{{- end -}}
+
+{{/*
+The Service of the canary pods. Argo Rollouts adds the pod template hash to the
+selector of both Services, so the selector here is the same.
+*/}}
+{{- define "vilna-service.canaryservice" -}}
+{{- if .v.canary.trafficRouting.enabled -}}
+{{- include "vilna-service.servicedoc" (merge (dict "name" (include "vilna-service.canaryname" .)) .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* One Service. Receives the context with "name" added. */}}
+{{- define "vilna-service.servicedoc" -}}
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "vilna-service.name" . | quote }}
+  name: {{ .name | quote }}
   namespace: {{ .root.Release.Namespace | quote }}
   labels:
     {{- include "vilna-service.labels" . | nindent 4 }}

@@ -7,6 +7,10 @@ Helpers receive a dict with "root" (the consumer's top-level context) and "v"
 {{- .v.name -}}
 {{- end -}}
 
+{{- define "vilna-service.canaryname" -}}
+{{- printf "%s-canary" .v.name -}}
+{{- end -}}
+
 {{- define "vilna-service.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "vilna-service.name" . | quote }}
 app.kubernetes.io/instance: {{ .root.Release.Name | quote }}

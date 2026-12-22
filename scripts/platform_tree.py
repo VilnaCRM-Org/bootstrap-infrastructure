@@ -33,7 +33,9 @@ from pathlib import Path
 from typing import Any
 
 CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
-REVISION = "main"
+# Full names: a tag may share a short name, and Argo CD then takes either of them.
+REVISION = "refs/heads/main"
+PROD_REVISION = "refs/heads/deploy/prod"
 ENVIRONMENTS = ("local", "test", "prod")
 ARGOCD_NAMESPACE = "argocd"
 FIELD_MANAGER = "argocd-bootstrap"
@@ -108,6 +110,8 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
+    "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
         {
             ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy"),
@@ -119,14 +123,34 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
 ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
+# `observability` writes Roles in the namespaces that it scrapes.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
+    "observability": ("edge", "website", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts", "edge")
+RBAC_PINNED = ("argo-rollouts", "edge", "observability")
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
+# FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
+MONITORING_CRDS_ADDON = "monitoring-crds"
+MONITORING_GROUP = "monitoring.coreos.com"
+MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
+OBSERVABILITY_ADDON = "observability"
+# Is 1 when a target of a ServiceMonitor is up and vmalert has written an alert. It is
+# asked from inside the pod of the store, because the NetworkPolicy admits only
+# vmagent, vmalert and the analysis of Argo Rollouts.
+SCRAPE_EXPRESSION = (
+    'count(up{job="victoria-metrics-operator"} == 1)'
+    ' and count(up{job="kube-state-metrics"} == 1)'
+    ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
+)
+SCRAPE_QUERY = (
+    *("--namespace", OBSERVABILITY_ADDON, "exec", "deploy/vmsingle-metrics", "--"),
+    *("wget", "-qO-"),
+    f"http://127.0.0.1:8428/api/v1/query?query={urllib.parse.quote(SCRAPE_EXPRESSION)}",
+)
 # The add-on that creates the namespaces of other add-ons. Its project may hold
 # the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
 # and it refuses CreateNamespace=true in a project without the kind.
@@ -143,6 +167,7 @@ ARGO_KINDS = frozenset({"AppProject", "Application", "ApplicationSet"})
 FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
 TENANCY_APPSET_NAME = "tenancy"
+SERVICES_APPSET_NAME = "services"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -711,16 +736,58 @@ def _check_root_application(ck: Checker, env: str) -> None:
         ck.add("PT006", rel, "spec.syncPolicy", f"must be {SYNC_POLICY}")
 
 
-def _overlay_ops(patches: Any) -> Any:
+def services_overlay_ops(env: str) -> list[dict[str, Any]]:
+    """Return the JSON patch that points ApplicationSet ``services`` at ``env``.
+
+    The local cluster follows ``main`` like test does; the catalog has no switch
+    ``deploy.local``, so it never deploys a service.
+    """
+    base = "/spec/generators/0/matrix/generators/0"
+    revision = PROD_REVISION if env == "prod" else REVISION
+    return [
+        {
+            "op": "replace",
+            "path": f"{base}/selector/matchExpressions/0/key",
+            "value": f"tenant.deploy.{env}",
+        },
+        {
+            "op": "replace",
+            "path": f"{base}/git/values",
+            "value": {"env": env, "revision": revision},
+        },
+    ]
+
+
+def replace_at(document: Any, path: str, value: Any) -> None:
+    """Apply one JSON patch ``replace`` operation."""
+    *parents, last = path.strip("/").split("/")
+    node = document
+    for key in parents:
+        node = node[int(key) if isinstance(node, list) else key]
+    if last not in node:
+        raise KeyError(path)
+    node[last] = value
+
+
+def _expected_patches(env: str) -> list[tuple[str, list[dict[str, Any]]]]:
+    addons = {
+        "op": "replace",
+        "path": "/spec/template/spec/source/helm/valueFiles/1",
+        "value": f"values-{env}.yaml",
+    }
+    services = services_overlay_ops(env)
+    return [(APPSET_NAME, [addons]), (SERVICES_APPSET_NAME, services)]
+
+
+def _overlay_patch(patch: Any, name: str) -> Any:
+    """Return the operations of one patch when it targets ApplicationSet ``name``."""
     yaml = _yaml()
-    if not (isinstance(patches, list) and len(patches) == 1):
-        return None
-    patch = patches[0] if isinstance(patches[0], dict) else {}
-    target = patch.get("target")
-    if target != {"group": ARGOPROJ, "kind": "ApplicationSet", "name": APPSET_NAME}:
+    patch = patch if isinstance(patch, dict) else {}
+    target = {"group": ARGOPROJ, "kind": "ApplicationSet", "name": name}
+    if set(patch) != {"target", "patch"} or patch["target"] != target:
         return None
     try:
-        return yaml.safe_load(str(patch.get("patch")))
+        return yaml.safe_load(str(patch["patch"]))
     except yaml.YAMLError:
         return None
 
@@ -739,16 +806,16 @@ def _check_overlay(ck: Checker, env: str) -> None:
     for needed in ("../../projects", "../../applicationsets"):
         if needed not in resources:
             ck.add("PT006", rel, "resources", f"must include {needed}")
-    expected = [
-        {
-            "op": "replace",
-            "path": "/spec/template/spec/source/helm/valueFiles/1",
-            "value": f"values-{env}.yaml",
-        }
-    ]
-    if _overlay_ops(overlay.get("patches")) != expected:
-        message = f"must patch ApplicationSet addons valueFiles[1] to values-{env}.yaml"
+    patches = overlay.get("patches")
+    expected = _expected_patches(env)
+    if not (isinstance(patches, list) and len(patches) == len(expected)):
+        message = "must patch exactly the ApplicationSets addons and services"
         ck.add("PT006", rel, "patches", message)
+        return
+    for index, (name, ops) in enumerate(expected):
+        if _overlay_patch(patches[index], name) != ops:
+            message = f"must patch ApplicationSet {name} for {env} with {ops}"
+            ck.add("PT006", rel, f"patches[{index}]", message)
 
 
 def _manifest_files(root: Path) -> list[str]:
@@ -805,21 +872,30 @@ def _source_problem(key: Any, value: Any) -> str:
     return ""
 
 
-def _check_sources(ck: Checker) -> None:
-    """PT007: only the canonical repository URL and the ``main`` revision.
+def _source_entries(
+    doc: dict[Any, Any], tenants: frozenset[str]
+) -> Iterator[tuple[str, Any, Any]]:
+    """Yield the entries of one manifest that PT007 checks.
 
-    The ``sourceRepos`` of a tenant project are skipped here: they are the OCI
-    chart repository, which TN011 checks exactly.
+    The ``sourceRepos`` of a tenant project are left out: they are the OCI chart
+    repository, which TN011 checks exactly. ApplicationSet ``services`` reads the
+    service repositories; TN015 pins the whole object.
     """
+    kind, name = doc.get("kind"), str(_dig(doc, "metadata", "name"))
+    if kind == "ApplicationSet" and name == SERVICES_APPSET_NAME:
+        return
+    exempt = kind == "AppProject" and _tenant_project(name, tenants)
+    for path, key, value in _walk(doc):
+        if not (exempt and key == "sourceRepos"):
+            yield path, key, value
+
+
+def _check_sources(ck: Checker) -> None:
+    """PT007: only the canonical repository URL and the ``main`` revision."""
     tenants = _tenant_projects(ck.root)
     for rel in _manifest_files(ck.root):
         for doc in ck.docs(rel) or []:
-            exempt = doc.get("kind") == "AppProject" and _tenant_project(
-                str(_dig(doc, "metadata", "name")), tenants
-            )
-            for path, key, value in _walk(doc):
-                if exempt and key == "sourceRepos":
-                    continue
+            for path, key, value in _source_entries(doc, tenants):
                 message = _source_problem(key, value)
                 if message:
                     ck.add("PT007", rel, path, message)
@@ -1056,16 +1132,16 @@ def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
 
 
 def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly the ApplicationSets ``addons`` (fixed shape) and ``tenancy``.
+    """PT011: exactly ``addons`` (fixed shape), ``services`` and ``tenancy``.
 
-    The shape of ``tenancy`` is owned by TN013 in ``platform_tenancy``.
+    TN013 and TN015 (``platform_tenancy.py check``) own the shapes of the others.
     """
     found = _applicationsets(ck)
     names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
-    if names != sorted([APPSET_NAME, TENANCY_APPSET_NAME]):
+    wanted = [APPSET_NAME, SERVICES_APPSET_NAME, TENANCY_APPSET_NAME]
+    if names != wanted:
         message = (
-            f"expected exactly the ApplicationSets {APPSET_NAME} and "
-            f"{TENANCY_APPSET_NAME}, got {names}"
+            f"expected exactly the ApplicationSets {', '.join(wanted)}, got {names}"
         )
         ck.add("PT011", APPSETS_DIR, "", message)
         return
@@ -1111,7 +1187,7 @@ def _check_dir_manifests(ck: Checker, directory: str, kind: str) -> None:
 
 
 def _check_overlay_shape(ck: Checker, env: str) -> None:
-    """PT012: a root overlay has only its resources and the one expected patch."""
+    """PT012: a root overlay has only its resources and well-formed patches."""
     rel = f"{ROOT_DIR}/{env}/kustomization.yaml"
     overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
     if overlay is None:
@@ -1121,8 +1197,11 @@ def _check_overlay_shape(ck: Checker, env: str) -> None:
     if overlay.get("resources") != OVERLAY_RESOURCES:
         ck.add("PT012", rel, "resources", f"must be exactly {OVERLAY_RESOURCES}")
     patches = overlay.get("patches")
-    patch = patches[0] if isinstance(patches, list) and patches else {}
-    if not isinstance(patch, dict) or set(patch) != {"target", "patch"}:
+    patches = patches if isinstance(patches, list) and patches else [None]
+    if any(
+        not isinstance(patch, dict) or set(patch) != {"target", "patch"}
+        for patch in patches
+    ):
         ck.add("PT012", rel, "patches", "a patch has only target and patch")
 
 
@@ -1363,6 +1442,20 @@ def rendered_priority_problems(
                 f"got {[list(item) for item in got[name]]}"
             )
     return problems
+
+
+def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
+    """Why the Prometheus operator CRDs of one render are not the reviewed set."""
+    got = sorted(
+        str(_dig(doc, "spec", "names", "plural"))
+        for doc in _objects(_yaml().safe_load_all(rendered))
+        if doc.get("kind") == "CustomResourceDefinition"
+        and _dig(doc, "spec", "group") == MONITORING_GROUP
+    )
+    want = list(MONITORING_PLURALS) if addon == MONITORING_CRDS_ADDON else []
+    if got == want:
+        return None
+    return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
 
 
 def _check_root(ck: Checker) -> None:
@@ -1720,6 +1813,19 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
         stdio = Stdio(env=env_vars)
         result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, stdio=stdio)
     return result.stdout
+
+
+def render_enabled_addon(
+    root: Path, name: str, env: str, helm: str, runner: Runner
+) -> str:
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    chart = root / ADDONS_DIR / name
+    argv = [helm, "template", name, str(chart), "--namespace", name]
+    argv += ["--include-crds"]
+    for file in ("values.yaml", f"values-{env}.yaml"):
+        argv += ["--values", str(chart / file)]
+    argv += ["--set", "enabled=true"]
+    return _helm_template(argv, runner)
 
 
 def _cluster_info(kube: Kube) -> ClusterInfo:
@@ -2383,6 +2489,39 @@ def _wait_rejected(
         deps.sleep(POLL_SECONDS)
 
 
+def _scrape_ok(text: str) -> bool:
+    """Whether a query answer holds at least one series and every value is 1."""
+    try:
+        series = _dig(json.loads(text), "data", "result")
+    except ValueError:
+        return False
+    return bool(series) and all(_dig(item, "value")[1] == "1" for item in series)
+
+
+def _wait_scrape(kube: Kube, deps: Deps, addons: Sequence[str], timeout: float) -> None:
+    """Require that metrics are scraped and rules evaluated (S9.1, S9.2).
+
+    Only for a tree that has the add-on ``observability``.
+    """
+    if OBSERVABILITY_ADDON not in addons:
+        return
+    deadline = deps.monotonic() + timeout
+    text = ""
+    while True:
+        try:
+            text = kube.run(*SCRAPE_QUERY)
+        except ToolError as exc:
+            text = str(exc)
+        if _scrape_ok(text):
+            print(
+                "e2e: ServiceMonitor targets are up and vmalert evaluates", flush=True
+            )
+            return
+        if deps.monotonic() >= deadline:
+            raise E2EError(f"no scraped target or no evaluated rule: {text[-300:]}")
+        deps.sleep(POLL_SECONDS)
+
+
 def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
     """Apply the escape fixtures and require each to be rejected."""
     for file, _name, _project, _needle in NEGATIVE_CASES:
@@ -2452,6 +2591,16 @@ def _admission_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _phase(deps, "admission e2e", argv, cfg.timeout * 4)
 
 
+def _digest_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove that Argo CD deploys a chart by its digest (S8.2)."""
+    script = cfg.repo / "scripts" / "platform_digest_e2e.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--helm", state.tools["helm"], "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--run-name", cfg.name]
+    argv += ["--repo", str(cfg.repo), "--timeout", str(cfg.timeout)]
+    _phase(deps, "digest e2e", argv, cfg.timeout * 4)
+
+
 def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Prove the Roles of the argo-rollouts add-on on the same cluster (S4.3)."""
     script = cfg.repo / "scripts" / "platform_rollouts_smoke.py"
@@ -2505,9 +2654,11 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
+    _wait_scrape(kube, deps, addons, cfg.timeout)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
     _admission_e2e(cfg, deps, state)
+    _digest_e2e(cfg, deps, state)
     _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
     _edge_e2e(cfg, deps, state)
@@ -2676,6 +2827,21 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
+def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+    findings = []
+    for name in _addon_dirs(root):
+        for env in ("test", "prod"):
+            rendered = render_enabled_addon(root, name, env, helm, runner)
+            message = monitoring_crd_problem(name, rendered)
+            if message:
+                where = f"render[{env}]"
+                findings.append(
+                    Finding("PT016", f"{ADDONS_DIR}/{name}", where, message)
+                )
+    return findings
+
+
 def _rbac_objects(docs: Iterable[Any], namespace: str) -> dict[tuple[str, ...], Any]:
     """Return the RBAC fields of each object by kind, namespace and name.
 
@@ -2698,12 +2864,8 @@ def _rendered_objects(
     root: Path, name: str, env: str, helm: str, runner: Runner
 ) -> list[dict[Any, Any]]:
     """Return the objects of one add-on, rendered with ``enabled=true``."""
-    chart = root / ADDONS_DIR / name
-    argv = [helm, "template", name, str(chart), "--namespace", name]
-    for item in ("values.yaml", f"values-{env}.yaml"):
-        argv += ["--values", str(chart / item)]
-    argv += ["--set", "enabled=true"]
-    return list(_objects(_yaml().safe_load_all(_helm_template(argv, runner))))
+    rendered = render_enabled_addon(root, name, env, helm, runner)
+    return list(_objects(_yaml().safe_load_all(rendered)))
 
 
 def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
@@ -2759,6 +2921,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
         findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
+        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

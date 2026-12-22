@@ -1,0 +1,9 @@
+enabled: true
+# The k3d and kind servers get an address from a Docker network.
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]
+services:
+  - name: website
+    namespace: website-test
+alertmanager:
+  receiver: none

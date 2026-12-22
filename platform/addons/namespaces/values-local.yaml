@@ -3,3 +3,5 @@ namespaces:
     enabled: true
   holding-page:
     enabled: false
+  observability:
+    enabled: true

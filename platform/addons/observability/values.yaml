@@ -1,0 +1,186 @@
+# Metrics store of the cluster. Off by default; see docs/observability.md for the
+# order in which an environment turns it on. The add-on monitoring-crds, its
+# namespace in platform/addons/namespaces and the namespaces named here come first.
+enabled: false
+
+# API server endpoints that the NetworkPolicies allow; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+
+# Other namespaces with scrape targets, each with the pod ports that vmagent may
+# reach there: {namespace: edge, ports: [9100]}. `edge` also turns on the
+# ServiceMonitor of Traefik. vmagent gets a Role in each.
+targets: []
+
+# Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
+# A namespace whose pods are scraped by them belongs in `targets` as well.
+watch: []
+
+metrics:
+  # FR-50: 7d in prod, 3d in test.
+  retention: 3d
+  storage: 2Gi
+  # Pods in other namespaces that may query the store: Argo Rollouts, whose
+  # analysis reads the recording rules. Nothing else may read or write.
+  clients:
+    - namespace: argo-rollouts
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+  image:
+    repository: docker.io/victoriametrics/victoria-metrics
+    tag: v1.157.0@sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      memory: 384Mi
+
+agent:
+  scrapeInterval: 30s
+  image:
+    repository: docker.io/victoriametrics/vmagent
+    tag: v1.157.0@sha256:cd0b125ac86821cbd6a020fc048908b2fc138d2ac121485c621a40ee63c93070
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 192Mi
+
+# Services with recording rules and alerts. `name` is the name of the Rollout, of
+# the HTTPRoute and of the stable Service, `<name>-canary` that of the canary
+# Service, as the chart vilna-service renders them. The optional HTTPRoute
+# `<name>-synthetic` carries the requests of a load test. kube-state-metrics reads the
+# pods of these namespaces. Without `edge` in `targets` there are no request metrics,
+# and every request rule stays without data.
+services: []
+
+rules:
+  # NFR-1: 99.5 percent availability, so 0.5 percent of the requests may fail.
+  errorBudget: 0.005
+  # Fewer requests than this in the long window of a burn-rate alert prove nothing.
+  minRequests: 50
+
+alertmanager:
+  # Who is notified. Empty is refused when the add-on is on. The only value today is
+  # `none`: nobody is told, and the alert AlertsReachNobody fires all the time as a
+  # reminder. See docs/observability.md, "Alerts reach nobody yet".
+  receiver: ""
+  image:
+    repository: docker.io/prom/alertmanager
+    tag: v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
+alert:
+  evaluationInterval: 30s
+  image:
+    repository: docker.io/victoriametrics/vmalert
+    tag: v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 128Mi
+
+kubeStateMetrics:
+  image:
+    repository: registry.k8s.io/kube-state-metrics/kube-state-metrics
+    tag: v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
+# Sidecar that reloads a changed configuration (its image is set on the operator).
+reloader:
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
+victoria-metrics-operator:
+  fullnameOverride: victoria-metrics-operator
+  image:
+    registry: docker.io
+    repository: victoriametrics/operator
+    tag: v0.76.0@sha256:c0655485e33b4bcac00839f4842778fa807a9344d33729684a14f26e5a1e2755
+  # Not in platform/versions.yaml: PV004 refuses the tag form of this image, and
+  # upstream publishes no other. A unit test keeps it at the operator's version.
+  configReloader:
+    image:
+      registry: docker.io
+      repository: victoriametrics/operator
+      tag: config-reloader-v0.76.0@sha256:9cd445beaa43c3e6481918562c0aaa4e81c0afc9e10e2895f120b553b3079381
+  crds:
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # The upstream ClusterRole has every verb on Secrets and ClusterRoleBindings of
+  # the whole cluster; templates/rbac.yaml replaces it.
+  rbac:
+    create: false
+    aggregatedClusterRoles:
+      enabled: false
+  # This namespace plus `watch`; the render fails when they differ.
+  watchNamespaces: [observability]
+  # The chart would create a new certificate at every render, and the webhook would
+  # need an open port. Without it a wrong field shows only in the status of the
+  # object (docs/observability.md, Limits).
+  admissionWebhooks:
+    enabled: false
+  operator:
+    # A deleted ServiceMonitor takes its converted object along.
+    enable_converter_ownership: true
+    prometheus_converter_add_argocd_ignore_annotations: true
+  env:
+    - name: VM_ENABLESTRICTSECURITY
+      value: "true"
+    # The converted object must not carry the Argo CD tracking id of its source.
+    - name: VM_FILTERPROMETHEUSCONVERTERANNOTATIONPREFIXES
+      value: argocd.argoproj.io
+  # Every controller of the operator that this add-on does not use.
+  extraArgs:
+    pprof-addr: ""
+    controller.disableReconcileFor:
+      - AlertmanagerConfig
+      - PodMonitor
+      - Probe
+      - ScrapeConfig
+      - VLAgent
+      - VLCluster
+      - VLDistributed
+      - VLSingle
+      - VLogs
+      - VMAlertmanagerConfig
+      - VMAnomaly
+      - VMAnomalyConfig
+      - VMAuth
+      - VMCluster
+      - VMDistributed
+      - VMEstimator
+      - VMNodeScrape
+      - VMPodScrape
+      - VMProbe
+      - VMScrapeConfig
+      - VMStaticScrape
+      - VMUser
+      - VTAgent
+      - VTCluster
+      - VTSingle
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi

@@ -187,7 +187,7 @@ def test_docker_compose_charts_service_has_no_credentials() -> None:
     assert service["build"] == pulumi["build"]
     assert service["working_dir"] == "/workspace"
     read_only = ["pyproject.toml", "uv.lock", "scripts", "platform", "charts"]
-    read_only.append("tests/charts")
+    read_only += ["tests/charts", "tests/fixtures/platform/analysis"]
     expected = [
         {
             "type": "bind",

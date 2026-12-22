@@ -9,7 +9,7 @@ spec:
   project: platform-root
   source:
     repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-    targetRevision: main
+    targetRevision: refs/heads/main
     path: platform/root/local
   destination:
     server: https://kubernetes.default.svc

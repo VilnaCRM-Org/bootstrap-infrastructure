@@ -1,0 +1,48 @@
+{{- if .Values.enabled }}
+{{- include "observability.validate" . }}
+# Service vmsingle-metrics, port 8428. The volume claim outlives this object.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMSingle
+metadata:
+  name: metrics
+spec:
+  image:
+    {{- toYaml .Values.metrics.image | nindent 4 }}
+  port: "8428"
+  retentionPeriod: {{ .Values.metrics.retention | quote }}
+  serviceAccountName: vmsingle
+  disableAutomountServiceAccountToken: true
+  storage:
+    accessModes: [ReadWriteOnce]
+    resources:
+      requests:
+        storage: {{ .Values.metrics.storage }}
+  resources:
+    {{- toYaml .Values.metrics.resources | nindent 4 }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAgent
+metadata:
+  name: metrics
+spec:
+  image:
+    {{- toYaml .Values.agent.image | nindent 4 }}
+  serviceAccountName: vmagent
+  scrapeInterval: {{ .Values.agent.scrapeInterval }}
+  # Every ServiceMonitor of the watched namespaces, but none can read a file of
+  # vmagent. `namespace` is always the namespace of the ServiceMonitor and not of the
+  # target, so only this add-on can produce namespace="observability".
+  selectAllByDefault: true
+  arbitraryFSAccessThroughSMs:
+    deny: true
+  enforcedNamespaceLabel: namespace
+  overrideHonorLabels: true
+  remoteWrite:
+    - url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428/api/v1/write
+  extraArgs:
+    remoteWrite.maxDiskUsagePerURL: 256MiB
+  resources:
+    {{- toYaml .Values.agent.resources | nindent 4 }}
+  configReloaderResources:
+    {{- toYaml .Values.reloader.resources | nindent 4 }}
+{{- end }}

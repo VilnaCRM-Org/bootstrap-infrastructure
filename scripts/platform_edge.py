@@ -32,12 +32,19 @@ PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
 TRAEFIK = "traefik"
 WEB_PORT = 8000
 METRICS_PORT = 9100
+METRICS_PORT_NAME = "metrics"
 CHECKED_ENVIRONMENTS = ("test", "prod")
 HOSTNAME_KEY = "kubernetes.io/hostname"
 SYNC_WAVE_KEY = "argocd.argoproj.io/sync-wave"
 CONNECTOR = {"app.kubernetes.io/name": "cloudflared"}
 CONNECTOR_NAMESPACE = "cloudflared"
 SCRAPER = {"app.kubernetes.io/name": "vmagent"}
+# The labels that the network policies of the add-on select its collector by.
+SCRAPER_POD = {
+    **SCRAPER,
+    "app.kubernetes.io/instance": "metrics",
+    "managed-by": "vm-operator",
+}
 SCRAPER_NAMESPACE = "observability"
 CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
@@ -519,7 +526,10 @@ def _install(session: Session) -> None:
     exempt = {"enabled": True, "exemptions": [EXEMPTION]}
     _enable(session, ADDON, apiServer={"cidrs": cidrs}, hostPortPolicy=exempt)
     _enable(session, HOLDING)
-    _sync(session, "turn on the edge and the holding page", [ADDON, HOLDING])
+    target = {"namespace": ADDON, "ports": [METRICS_PORT]}
+    _enable(session, SCRAPER_NAMESPACE, targets=[target])
+    names = [ADDON, HOLDING, SCRAPER_NAMESPACE]
+    _sync(session, "turn on the edge, its metrics and the holding page", names)
     ready = ("wait", "--for=condition=Programmed", "gateway/edge")
     end = session.deadline()
     session.kube.retry("--namespace", ADDON, *ready, deadline=end)
@@ -549,7 +559,7 @@ def _start(session: Session) -> None:
         next(item for item in objects if item["kind"] == "Pod"),
         _pod(session, CONNECTOR_NAMESPACE, "connector", CONNECTOR),
         _pod(session, CONNECTOR_NAMESPACE, "intruder", {"app": "intruder"}),
-        _pod(session, SCRAPER_NAMESPACE, "vmagent", SCRAPER),
+        _pod(session, SCRAPER_NAMESPACE, "vmagent", SCRAPER_POD),
     ]
     _apply(session, [*objects, *pods[1:]])
     end = session.deadline()
@@ -616,18 +626,48 @@ def _check_headers(session: Session, host: str) -> None:
     _note("an unknown host gets 404")
 
 
-def _check_metrics(session: Session) -> None:
-    """The scraper reads the requests of the holding page by backend Service."""
-    host = f"{TRAEFIK}-metrics.{ADDON}.svc.cluster.local"
-    script = f"wget -q -T 5 -O - http://{host}:{METRICS_PORT}/metrics"
-    text = _exec(session, "vmagent", script, SCRAPER_NAMESPACE)
-    lines = [
+def _metrics_targets(session: Session) -> list[tuple[str, int]]:
+    """Address and port of each pod behind the metrics Service.
+
+    The collector finds its targets through these slices, so a wrong selector or
+    port name of the Service leaves none.
+    """
+    label = f"kubernetes.io/service-name={TRAEFIK}-metrics"
+    data = session.kube.json("--namespace", ADDON, "get", "endpointslices", "-l", label)
+    return [
+        (str(address), int(port["port"]))
+        for item in _list(data.get("items"))
+        for port in _list(item.get("ports"))
+        if port.get("name") == METRICS_PORT_NAME
+        for endpoint in _list(item.get("endpoints"))
+        for address in _list(endpoint.get("addresses"))
+    ]
+
+
+def _request_counts(session: Session) -> list[str]:
+    """The request counters of every Traefik pod, read as the collector does."""
+    script = "; ".join(
+        f"wget -q -T 5 -O - http://{address}:{port}/metrics || true"
+        for address, port in _metrics_targets(session)
+    )
+    text = _exec(session, "vmagent", script or "true", SCRAPER_NAMESPACE)
+    return [
         line
         for line in text.splitlines()
         if line.startswith("traefik_service_requests_total{")
     ]
-    if not any(f"-svc-{HOLDING}-{HOLDING}-" in line for line in lines):
-        raise pt.E2EError(f"no request count for the holding page: {lines[:5]}")
+
+
+def _check_metrics(session: Session) -> None:
+    """The scraper reads the requests of the holding page by backend Service."""
+    end = session.deadline()
+    lines = _request_counts(session)
+    # A network policy needs a moment before it knows a new pod.
+    while not any(f"-svc-{HOLDING}-{HOLDING}-" in line for line in lines):
+        if session.kube.monotonic() >= end:
+            raise pt.E2EError(f"no request count for the holding page: {lines[:5]}")
+        session.kube.sleep(POLL_SECONDS)
+        lines = _request_counts(session)
     _note("the metrics count the requests of the holding page by Service")
 
 
@@ -636,11 +676,11 @@ def _check_intruder(session: Session) -> None:
     if session.cluster != "k3d":
         _note("NetworkPolicy probe skipped on kind")
         return
-    metrics = f"{TRAEFIK}-metrics.{ADDON}.svc.cluster.local {METRICS_PORT}"
+    # Addresses that the collector has just read, so "blocked" is not a broken name.
+    metrics = [f"{address} {port}" for address, port in _metrics_targets(session)]
     for pod, target in (
         ("intruder", f"{EDGE_HOST} 80"),
-        ("intruder", metrics),
-        ("connector", metrics),
+        *((pod, target) for pod in ("intruder", "connector") for target in metrics),
     ):
         script = f"nc -z -w 3 {target} && echo open || echo blocked"
         got = _exec(session, pod, script).strip()

@@ -1,0 +1,19 @@
+# A service with its own metrics port and its own alert (S7.4).
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    serviceMonitor:
+      enabled: true
+  prometheusRule:
+    enabled: true
+    rules:
+      - alert: QueueStuck
+        expr: max(queue_oldest_seconds) > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The queue has a message older than 10 minutes.

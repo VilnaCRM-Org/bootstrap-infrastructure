@@ -1,8 +1,9 @@
 """Find, verify and propose new releases of the services (S6.3, issue 438).
 
 * ``plan`` looks for the newest published commit of every service of the tenant
-  catalog, verifies its signatures and attestations and writes one plan per service.
-  It needs no write token. A refused service does not stop the others.
+  catalog, checks who merged its history, verifies its signatures and attestations and
+  writes one plan per service. It needs no write token. A refused service does not
+  stop the others.
 * ``open`` opens the release pull request of a plan with the App token and closes
   the older ones. The pull request changes only ``deploy/chart/release.yaml``.
 
@@ -19,14 +20,18 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
+from _release_origin import Origin
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
+from _run_plan import PlanError, seal, unseal
 from release_record import (
     ORG,
     RELEASE_PATH,
@@ -52,7 +57,14 @@ class RefusedError(Exception):
     """The run stops without a release; the message says why."""
 
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, HttpError)
+EXPECTED_ERRORS = (
+    RefusedError,
+    PlanError,
+    RecordError,
+    SignatureError,
+    ChangeError,
+    HttpError,
+)
 
 
 @dataclass(frozen=True)
@@ -75,7 +87,15 @@ def catalog_services(root: Path) -> list[str]:
     return names
 
 
-def _descends(github: GitHub, repo: str, base: str, head: str) -> bool:
+def main_commit(github: GitHub, repo: str) -> str:
+    """Return the commit of the branch ``main``."""
+    head = github.branch(repo, "main")
+    if head is None:
+        raise RefusedError(f"{repo} has no branch main")
+    return head
+
+
+def descends(github: GitHub, repo: str, base: str, head: str) -> bool:
     """Return whether ``head`` is a strict descendant of ``base``."""
     try:
         comparison = github.call("GET", f"repos/{repo}/compare/{base}...{head}")
@@ -84,6 +104,22 @@ def _descends(github: GitHub, repo: str, base: str, head: str) -> bool:
             return False
         raise
     return comparison["status"] == "ahead"
+
+
+def prove(github: GitHub, verifier: Verifier, record: ReleaseRecord) -> None:
+    """Refuse a record whose commit or artifacts are not trusted.
+
+    The certificate of each signature names the source commit, so the digests of another
+    commit do not pass.
+    """
+    Origin(github, f"{ORG}/{record.service}").check(record.source_sha)
+    verifier.verify(
+        record.service,
+        record.source_sha,
+        f"{IMAGE_PREFIX}/{record.service}",
+        record.image_digest,
+        f"{IMAGE_PREFIX}/charts/{record.service}@{record.chart_digest}",
+    )
 
 
 @dataclass(frozen=True)
@@ -97,14 +133,15 @@ class Planner:
     def plan(self, service: str, source_sha: str | None = None) -> Plan:
         """Return the plan of ``service``; raise when a candidate is refused."""
         repo = f"{ORG}/{service}"
-        found = self.github.file(repo, RELEASE_PATH, "main")
+        head = main_commit(self.github, repo)
+        found = self.github.file(repo, RELEASE_PATH, head)
         if found is None:
             return Plan(service, "none", f"{RELEASE_PATH} does not exist on main")
         current = parse(found[0], service)
         sha = current.source_sha if current else None
         if source_sha is not None:
-            self._require_on_main(repo, source_sha)
-        commits = [source_sha] if source_sha else self._newer_commits(repo, sha)
+            self._require_on_main(repo, head, source_sha)
+        commits = [source_sha] if source_sha else self._newer_commits(repo, head, sha)
         tokens = self._tokens(service)
         if tokens is None:
             reason = "a package is not published yet or is not public"
@@ -112,31 +149,33 @@ class Planner:
         record = self._candidate(service, commits, tokens)
         if record is None:
             return Plan(service, "none", "no newer published commit", sha)
-        if sha is not None and not _descends(self.github, repo, sha, record.source_sha):
-            raise RefusedError(
-                f"{record.source_sha} does not descend from the released {sha}"
-            )
-        self.verifier.verify(
-            service,
-            record.source_sha,
-            f"{IMAGE_PREFIX}/{service}",
-            record.image_digest,
-            f"{IMAGE_PREFIX}/charts/{service}@{record.chart_digest}",
-        )
+        if sha is not None and not self._new_code(repo, sha, record.source_sha):
+            return Plan(service, "none", "only the release file changed", sha)
+        prove(self.github, self.verifier, record)
         forced = source_sha is not None
         return Plan(service, "open", "verified", sha, asdict(record), forced)
 
-    def _require_on_main(self, repo: str, source_sha: str) -> None:
+    def _new_code(self, repo: str, base: str, head: str) -> bool:
+        """Return whether more than the release file changed; refuse a downgrade.
+
+        The merge of a release is a commit of ``main`` too, and it is published like any
+        other. Without this check each release would cause the next one.
+        """
+        if not descends(self.github, repo, base, head):
+            raise RefusedError(f"{head} does not descend from the released {base}")
+        compared = self.github.call("GET", f"repos/{repo}/compare/{base}...{head}")
+        return [item["filename"] for item in compared["files"]] != [RELEASE_PATH]
+
+    def _require_on_main(self, repo: str, head: str, source_sha: str) -> None:
         if not SHA_RE.fullmatch(source_sha):
             raise RefusedError("the source commit must be a full lowercase SHA")
-        head = self.github.call("GET", f"repos/{repo}/commits/main")["sha"]
-        if head != source_sha and not _descends(self.github, repo, source_sha, head):
+        if head != source_sha and not descends(self.github, repo, source_sha, head):
             raise RefusedError(f"{source_sha} is not a commit of main")
 
-    def _newer_commits(self, repo: str, current: str | None) -> list[str]:
+    def _newer_commits(self, repo: str, head: str, current: str | None) -> list[str]:
         """Return the commits of ``main``, newest first, down to the released one."""
         listed = self.github.call(
-            "GET", f"repos/{repo}/commits?sha=main&per_page={SEARCH_DEPTH}"
+            "GET", f"repos/{repo}/commits?sha={head}&per_page={SEARCH_DEPTH}"
         )
         commits = [item["sha"] for item in listed]
         return commits[: commits.index(current)] if current in commits else commits
@@ -187,6 +226,7 @@ class Publisher:
 
     github: GitHub
     bot: str
+    auto_merge: bool = False
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -194,19 +234,46 @@ class Publisher:
             raise RefusedError("the plan holds no release")
         record = ReleaseRecord(**plan.record)
         repo = f"{ORG}/{record.service}"
-        found = self.github.file(repo, RELEASE_PATH, "main")
-        current = parse(found[0], record.service) if found else None
-        if found is None or (current.source_sha if current else None) != plan.current:
-            raise RefusedError("the released commit changed after the plan was made")
+        base = main_commit(self.github, repo)
+        blob = self._unchanged(repo, base, plan)
         branch = f"{BRANCH_PREFIX}{record.source_sha}"
         number, state = self._existing(repo, branch)
         if state == "closed" and not plan.forced:
             return f"pull request #{number} for this commit was closed; nothing to do"
         if state != "open":
-            number = self._create(repo, branch, record, found[1])
-        self._verify(repo, number, branch, record)
+            number = self._create(repo, base, record, blob)
+        head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
-        return f"release pull request #{number} is open"
+        merged = self._merge(repo, number, head)
+        return f"release pull request #{number} is {'merged' if merged else 'open'}"
+
+    def _unchanged(self, repo: str, base: str, plan: Plan) -> str:
+        """Return the blob of ``release.yaml``; refuse when a release came between."""
+        found = self.github.file(repo, RELEASE_PATH, base)
+        current = parse(found[0], plan.service) if found else None
+        if found is None or (current.source_sha if current else None) != plan.current:
+            raise RefusedError("the released commit changed after the plan was made")
+        return found[1]
+
+    def _merge(self, repo: str, number: int, head: str) -> bool:
+        """Merge the verified commit, if switched on; return whether it is merged.
+
+        GitHub refuses while a required check or approval is missing, and when somebody
+        pushed to the branch meanwhile. The next run tries again.
+        """
+        if not self.auto_merge:
+            return False
+        try:
+            self.github.call(
+                "PUT",
+                f"repos/{repo}/pulls/{number}/merge",
+                {"sha": head, "merge_method": "squash"},
+            )
+        except HttpError as error:
+            if error.status in {405, 409}:
+                return False
+            raise
+        return True
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
@@ -233,14 +300,14 @@ class Publisher:
             if error.status not in {404, 422}:
                 raise
 
-    def _create(self, repo: str, branch: str, record: ReleaseRecord, blob: str) -> int:
-        base = self.github.call("GET", f"repos/{repo}/git/ref/heads/main")
+    def _create(self, repo: str, base: str, record: ReleaseRecord, blob: str) -> int:
+        branch = f"{BRANCH_PREFIX}{record.source_sha}"
         # A branch without an open pull request is left over from a stopped run.
         self._delete_branch(repo, branch)
         self.github.call(
             "POST",
             f"repos/{repo}/git/refs",
-            {"ref": f"refs/heads/{branch}", "sha": base["object"]["sha"]},
+            {"ref": f"refs/heads/{branch}", "sha": base},
         )
         title = f"chore(#{ISSUE}): release {record.source_sha[:12]}"
         self.github.call(
@@ -266,22 +333,27 @@ class Publisher:
         )
         return int(created["number"])
 
-    def _verify(
-        self, repo: str, number: int, branch: str, record: ReleaseRecord
-    ) -> None:
-        """Close the pull request unless it is one App commit to one file."""
-        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
-        files = self.github.call("GET", f"repos/{repo}/pulls/{number}/files")
-        written = self.github.file(repo, RELEASE_PATH, branch)
-        valid = (
-            pull["commits"] == 1
-            and [item["filename"] for item in files] == [RELEASE_PATH]
-            and written is not None
-            and written[0] == record.render()
-        )
-        if not valid:
+    def _verify(self, repo: str, number: int, base: str, record: ReleaseRecord) -> str:
+        """Return the head; close the pull request unless it is exactly the release.
+
+        Everything is read at one commit, and the merge names the same commit.
+        """
+        head = self._head(repo, number)
+        try:
+            valid = Change(self.github, repo, base, head).one_release()
+        except ChangeError:
+            valid = ""
+        if self._head(repo, number) != head:
+            raise RefusedError(f"#{number} changed while it was checked")
+        if valid != record.render():
+            branch = f"{BRANCH_PREFIX}{record.source_sha}"
             self._close(repo, number, branch, "It changes more than the release.")
             raise RefusedError(f"#{number} is not exactly the release; closed")
+        return head
+
+    def _head(self, repo: str, number: int) -> str:
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        return str(pull["head"]["sha"])
 
     def _close(self, repo: str, number: int, branch: str, reason: str) -> None:
         self.github.call(
@@ -296,7 +368,7 @@ class Publisher:
             match = BRANCH_RE.fullmatch(item["head"]["ref"])
             if item["number"] == number or match is None:
                 continue
-            if _descends(self.github, repo, match.group(1), source_sha):
+            if descends(self.github, repo, match.group(1), source_sha):
                 reason = f"Superseded by #{number}."
                 self._close(repo, item["number"], item["head"]["ref"], reason)
 
@@ -318,11 +390,6 @@ def _body(record: ReleaseRecord) -> str:
     )
 
 
-def load_plan(path: Path) -> Plan:
-    """Read a plan written by ``plan`` in an earlier job of the same run."""
-    return Plan(**json.loads(path.read_text(encoding="utf-8")))
-
-
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Propose verified service releases.")
     parser.add_argument("--root", type=Path, default=Path(__file__).parents[1])
@@ -335,6 +402,7 @@ def _parser() -> argparse.ArgumentParser:
     opening = commands.add_parser("open")
     opening.add_argument("--plan", type=Path, required=True)
     opening.add_argument("--bot", required=True)
+    opening.add_argument("--auto-merge", default="")
     return parser
 
 
@@ -347,7 +415,9 @@ def _select(root: Path, only: str, source_sha: str) -> list[str]:
     return [only] if only else names
 
 
-def _plan_all(args: argparse.Namespace, planner: Planner) -> None:
+def _plan_all(
+    args: argparse.Namespace, planner: Planner, env: Mapping[str, str]
+) -> None:
     """Plan every selected service; list the open and the refused ones as outputs."""
     outcome: dict[str, list[str]] = {"open": [], "refused": []}
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -361,7 +431,7 @@ def _plan_all(args: argparse.Namespace, planner: Planner) -> None:
         print(f"{service}: {plan.action} ({plan.reason})")
         if plan.action == "open":
             path = args.output_dir / f"{service}.json"
-            path.write_text(json.dumps(asdict(plan)), encoding="utf-8")
+            path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
             outcome["open"].append(service)
     with args.github_output.open("a", encoding="utf-8") as handle:
         handle.writelines(
@@ -376,10 +446,12 @@ def _dispatch(
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "open":
-        print(Publisher(github, args.bot).open(load_plan(args.plan)))
+        publisher = Publisher(github, args.bot, args.auto_merge == "true")
+        text = args.plan.read_text(encoding="utf-8")
+        print(publisher.open(Plan(**unseal(text, env, time.time()))))
         return
     verifier = Verifier(args.root, runner)
-    _plan_all(args, Planner(github, Registry(opener), verifier))
+    _plan_all(args, Planner(github, Registry(opener), verifier), env)
 
 
 def main(
