@@ -35,8 +35,13 @@ chart's `files/static-web-server.toml` and `files/index.html` were mounted
 into the pinned image run with `--read-only --user 65532:65532 --cap-drop ALL
 --security-opt no-new-privileges:true` on a local Docker host. `GET /` gave
 `200` with `cache-control: no-store`, `x-robots-tag: noindex, nofollow` and the
-CSP; `GET /health` gave `200`. The image was run the same way for 2.44.4. This
-does not replace the cluster check under "Enable".
+CSP; `GET /health` gave `200`. The image was run the same way for 2.44.4. That
+check used regular files and missed a fault: with the symlinks of a real
+ConfigMap mount, `GET /` gave `403` while `/health` stayed `200`. The page is
+therefore mounted as one file with `subPath`, and the readiness probe requests
+`/`. Repeated the same day with that layout, and with the server configuration
+behind ConfigMap symlinks: `/` gave `200`. This does not replace the cluster
+check under "Enable".
 
 ## Values that must match the edge (S3.1)
 
@@ -55,14 +60,11 @@ merged chart.
 
 ## Namespace
 
-The add-on's directory name is its namespace (`holding-page`), as the add-on
-ApplicationSet and project require. Neither creates it: the shared template
-has no `CreateNamespace` sync option, and an add-on project may not manage
-`Namespace`. `cloudflared` gets its namespace from first boot. The per-add-on
-namespace mechanism of S4.3 (branch `feat/421-core-addons`) had no commit when
-this was written, so this add-on builds none. It needs `holding-page` to exist
-(created by that mechanism, or by one reviewed manual `kubectl create
-namespace`) before it is enabled.
+The add-on's directory name is its namespace (`holding-page`). The add-on
+`namespaces` creates it with the Pod Security profile `restricted` (see
+[Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry is
+off in every environment: set `namespaces.holding-page.enabled: true` in
+`platform/addons/namespaces/values-<env>.yaml` before or together with the page.
 
 ## Enable
 
@@ -73,14 +75,16 @@ Test, in one reviewed change that sets `enabled: true` in
 2. The edge Gateway of S3.1 is merged, synced and `Programmed`, and its name,
    namespace, listener and Traefik pod labels equal the values above.
 3. The namespace `holding-page` exists and the Gateway admits it.
-4. The Cloudflare records of S3.7 for the test twins point at the tunnel, and
-   the tunnel routes the hosts to the edge Service.
 
-Check after sync: the `holding-page` Application is Healthy, the HTTPRoute is
-`Accepted` and `ResolvedRefs`, and `https://vilnacrmtest.com/` and
-`https://www.vilnacrmtest.com/` answer 200 through the tunnel. Record the
-result in [time to first serve](time-to-first-serve.md). Prod is enabled by a
-later change after test is proven; it needs the same four conditions on the
+The holding page comes before the public hosts: enable it while the tunnel
+still answers 404, then open the hosts as described in "Public hosts (S3.10)"
+of [cloudflare-access.md](cloudflare-access.md), whose step 2 needs this route.
+
+Check after sync, before opening the hosts: the `holding-page` Application is
+Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
+open: `https://vilnacrmtest.com/` and `https://www.vilnacrmtest.com/` answer
+200 through the tunnel. Record the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a
+later change after test is proven; it needs the same three conditions on the
 prod cluster.
 
 ## Hand over to the website
@@ -106,8 +110,10 @@ Steps:
 
 1. Merge the website route for apex and `www` while the holding route still
    lists them. It is accepted but shadowed, so nothing changes for users.
-2. Prove the website Rollout is healthy and its route is `Accepted` (probe the
-   website Service directly; S19.6 asset check).
+2. Prove the website Rollout is healthy, and its route is `Accepted=True` and
+   `ResolvedRefs=True` for the parent Gateway `edge` (probe the website Service
+   directly too; S19.6 asset check). An accepted route can still have a broken
+   backend reference.
 3. In one reviewed change (the S19.6 promotion), remove the apex and `www`
    hosts from `hostnames` in the holding values of that environment. The route
    updates in place, the website route is the only match from that sync on,

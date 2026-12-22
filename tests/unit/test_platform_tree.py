@@ -1931,6 +1931,218 @@ def test_pt012_an_addon_without_templates_is_skipped(tree: Path) -> None:
     assert pt012(tree) == []
 
 
+# ---------------------------------------- PT014, the add-on that owns namespaces
+
+NAMESPACES = "platform/addons/namespaces"
+NAMESPACES_FILE = "platform/projects/addon-namespaces.yaml"
+
+
+def add_namespaces_addon(tree: Path, *names: str) -> None:
+    """Add a valid add-on ``namespaces`` that creates ``names``."""
+    chart = {"name": "namespaces", "version": "0.1.0"}
+    edit(
+        tree,
+        "platform/versions.yaml",
+        lambda data: data["addons"].update(
+            namespaces={
+                "chart": {**chart, "path": NAMESPACES, "upstream": False},
+                "images": [],
+            }
+        ),
+    )
+    write(tree, f"{NAMESPACES}/Chart.yaml", {"apiVersion": "v2", **chart})
+    values = {
+        "namespaces": {name: {"enabled": False} for name in names},
+        "annotations": dict(pt.KEEP_ANNOTATIONS),
+    }
+    write(tree, f"{NAMESPACES}/values.yaml", values)
+    for env in pt.ENVIRONMENTS:
+        write(tree, f"{NAMESPACES}/values-{env}.yaml", "{}\n")
+    project = load(tree, ADDON_PROJECT_FILE)
+    project["metadata"]["name"] = "addon-namespaces"
+    project["spec"]["destinations"] = [
+        {**pt.ROOT_DESTINATIONS[0], "namespace": "namespaces"}
+    ]
+    project["spec"]["clusterResourceWhitelist"] = [
+        {"group": "", "kind": "Namespace", "name": name} for name in names
+    ]
+    write(tree, NAMESPACES_FILE, project)
+    edit(
+        tree,
+        "platform/projects/kustomization.yaml",
+        lambda data: data["resources"].append("addon-namespaces.yaml"),
+    )
+
+
+@pytest.fixture
+def owner(tree: Path) -> Path:
+    add_local_addon(tree)
+    add_namespaces_addon(tree, "local")
+    return tree
+
+
+def test_pt014_named_namespaces_of_other_addons_pass(owner: Path) -> None:
+    assert local_rules(owner) == []
+    write(
+        owner,
+        f"{NAMESPACES}/values-test.yaml",
+        {"namespaces": {"local": {"enabled": True}}},
+    )
+    assert local_rules(owner) == []
+
+
+@pytest.mark.parametrize("name", ["argocd", "kube-system", "namespaces", "ghost", 7])
+def test_pt014_only_reviewed_unprotected_namespaces(tree: Path, name: Any) -> None:
+    add_namespaces_addon(tree, name)
+    assert findings(tree, "PT014") == [
+        f"PT014 {NAMESPACES}/values.yaml namespaces.{name}: "
+        "must be the namespace of another add-on, not protected or a tenant"
+    ]
+
+
+def test_pt014_extra_addon_namespace_is_reviewed_too(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(pt.ADDON_EXTRA_NAMESPACES, "local", ("more", "kube-system"))
+    add_namespaces_addon(tree, "more")
+    assert findings(tree, "PT014") == []
+    write(tree, "platform/tenancy/tenants/more.yaml", {"tenant": {"name": "more"}})
+    assert len(findings(tree, "PT014")) == 1
+
+
+@pytest.mark.parametrize(
+    "kinds",
+    [
+        None,
+        [{"group": "", "kind": "Namespace"}],
+        [{"group": "", "kind": "Namespace", "name": "other"}],
+        [
+            {"group": "", "kind": "Namespace", "name": "local"},
+            {"group": "rbac.authorization.k8s.io", "kind": "ClusterRole"},
+        ],
+    ],
+)
+def test_pt014_project_names_exactly_the_namespaces(owner: Path, kinds: Any) -> None:
+    edit(
+        owner,
+        NAMESPACES_FILE,
+        lambda data: data["spec"].update(clusterResourceWhitelist=kinds),
+    )
+    found = findings(owner, "PT014")
+    assert len(found) == 1 and "spec.clusterResourceWhitelist: must be" in found[0]
+
+
+def test_pt008_named_namespaces_stay_out_of_every_other_place(owner: Path) -> None:
+    named = [{"group": "", "kind": "Namespace", "name": "local"}]
+    edit(
+        owner,
+        NAMESPACES_FILE,
+        lambda data: data["spec"].update(namespaceResourceWhitelist=named),
+    )
+    edit(
+        owner,
+        "platform/projects/addon-local.yaml",
+        lambda data: data["spec"].update(clusterResourceWhitelist=named),
+    )
+    assert sum("Namespace is not allowed" in f for f in findings(owner, "PT008")) == 2
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    [
+        {"namespaces": {"extra": {"enabled": True}}},
+        {"namespaces": {"local": {"enabled": "true"}}},
+        {"namespaces": {"local": {"podSecurity": "privileged"}}},
+        {"namespaces": {"local": True}},
+        {"namespaces": ["local"]},
+    ],
+)
+def test_pt014_an_environment_only_switches_known_namespaces(
+    owner: Path, overlay: Any
+) -> None:
+    write(owner, f"{NAMESPACES}/values-prod.yaml", overlay)
+    assert findings(owner, "PT014") == [
+        f"PT014 {NAMESPACES}/values-prod.yaml namespaces: "
+        "must hold exactly ['local'], each with only enabled: true|false"
+    ]
+
+
+def test_pt014_namespaces_are_never_pruned(owner: Path) -> None:
+    overlay = {"annotations": {pt.SYNC_OPTIONS_KEY: "Prune=true"}}
+    file = f"{NAMESPACES}/values-prod.yaml"
+    write(owner, file, overlay)
+    assert findings(owner, "PT014") == [
+        f"PT014 {file} annotations: must be {pt.KEEP_ANNOTATIONS}"
+    ]
+
+
+def test_pt014_missing_or_malformed_values(owner: Path) -> None:
+    write(owner, f"{NAMESPACES}/values.yaml", {"namespaces": 7})
+    assert len(findings(owner, "PT014")) == 7
+    (owner / NAMESPACES / "values.yaml").unlink()
+    assert len(findings(owner, "PT014")) == 7
+
+
+def test_pt009_only_the_namespaces_addon_may_have_no_image(owner: Path) -> None:
+    edit(
+        owner,
+        "platform/versions.yaml",
+        lambda data: data["addons"]["local"].update(images=[]),
+    )
+    edit(owner, f"{LOCAL}/values.yaml", lambda data: data.pop("image"))
+    assert len(findings(owner, "PT009")) == 4
+    edit(
+        owner,
+        f"{NAMESPACES}/values.yaml",
+        lambda data: data.update(image={"repository": "x"}),
+    )
+    assert len(findings(owner, "PT009")) == 8
+
+
+# ------------------------------------- API server egress of the add-ons (issue 421)
+
+ENV_STACKS = {"test": "rehearsal", "prod": "main"}
+
+
+def server_cidrs(stack: str) -> list[str]:
+    """The k3s advertise-address of every server of a stack, as /32 ranges."""
+    config = load(ROOT, f"pulumi/clusters/Pulumi.{stack}.yaml")["config"]
+    return [f"{n['wireguardIp']}/32" for n in config["contabo-clusters:nodes"]]
+
+
+def api_server_addons() -> list[str]:
+    """Add-ons whose own templates mention the API server port or the helper."""
+    texts = {
+        path.parts[-3]: path.read_text(encoding="utf-8")
+        for path in sorted(
+            (ROOT / "platform/addons").glob("*/templates/_apiserver.tpl")
+        )
+    }
+    assert len(set(texts.values())) == 1, "every _apiserver.tpl must be the same"
+    return list(texts)
+
+
+def test_api_server_egress_names_the_committed_servers() -> None:
+    addons = api_server_addons()
+    assert "argo-rollouts" in addons
+    for env, stack in ENV_STACKS.items():
+        for name in addons:
+            values = load(ROOT, f"platform/addons/{name}/values-{env}.yaml")
+            assert values["apiServer"] == {"cidrs": server_cidrs(stack)}, (name, env)
+
+
+def test_api_server_endpoints_cover_every_tenancy_node() -> None:
+    nodes = load(ROOT, "platform/tenancy/values.yaml")["cluster"]["nodeCidrs"]
+    servers = [cidr for stack in ENV_STACKS.values() for cidr in server_cidrs(stack)]
+    assert len(set(servers)) == len(servers) == len(nodes)
+
+
+def test_api_server_port_is_opened_only_by_the_shared_template() -> None:
+    for path in sorted((ROOT / "platform/addons").glob("*/templates/**/*")):
+        if path.is_file() and path.name != "_apiserver.tpl":
+            assert "6443" not in path.read_text(encoding="utf-8"), path
+
+
 # ------------------------------------------------------------------- PT013
 
 CLASS_FILE = f"{ADDON}/templates/priorityclasses.yaml"
@@ -2092,3 +2304,240 @@ def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
     assert pt.main(argv, pt.Deps(runner=runner)) == 1
     assert runner.seen == []
     assert "PT010" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------ PT015, pinned RBAC
+
+ROLLOUTS = "platform/addons/argo-rollouts"
+RBAC_FILE = "platform/rbac/argo-rollouts.yaml"
+
+
+def role(verbs: list[str], namespace: str | None = "website") -> dict[str, Any]:
+    meta = {"name": "controller", "labels": {"ignored": "yes"}}
+    if namespace:
+        meta["namespace"] = namespace
+    return {
+        "apiVersion": "rbac.authorization.k8s.io/v1",
+        "kind": "Role",
+        "metadata": meta,
+        "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": verbs}],
+    }
+
+
+def rbac_messages(tree: Path, *docs: Any) -> list[str]:
+    runner = fake_helm(yaml.safe_dump_all([None, {"kind": "Service"}, *docs]))
+    found = pt._rbac_findings(tree, "helm", runner)
+    assert all("enabled=true" in argv for argv in runner.seen)
+    return [item.render() for item in found]
+
+
+@pytest.fixture
+def pinned(tree: Path) -> Path:
+    (tree / ROLLOUTS).mkdir(parents=True)
+    write(tree, RBAC_FILE, {env: [role(["list"])] for env in pt.ENVIRONMENTS})
+    return tree
+
+
+def test_pt015_reviewed_rbac_passes(pinned: Path) -> None:
+    assert rbac_messages(pinned, role(["list"])) == []
+
+
+def test_pt015_an_absent_addon_is_skipped(tree: Path) -> None:
+    assert rbac_messages(tree, role(["list"])) == []
+
+
+def test_pt015_needs_the_pin_file(pinned: Path) -> None:
+    (pinned / RBAC_FILE).unlink()
+    with pytest.raises(pt.UsageError):
+        rbac_messages(pinned, role(["list"]))
+
+
+@pytest.mark.parametrize(
+    ("docs", "name"),
+    [
+        ([role(["list", "get"])], "Role/website/controller"),
+        ([role(["list"]), role(["*"])], "Role/website/controller"),
+        ([role(["list"]), role(["list"], "other")], "Role/other/controller"),
+        ([role(["list"]), role(["list"], None)], "Role/argo-rollouts/controller"),
+        (
+            [role(["list"]), {**role(["list"], None), "kind": "ClusterRole"}],
+            "ClusterRole/controller",
+        ),
+        ([], "Role/website/controller"),
+    ],
+)
+def test_pt015_any_other_rbac_fails(pinned: Path, docs: list[Any], name: str) -> None:
+    assert rbac_messages(pinned, *docs) == [
+        f"PT015 {RBAC_FILE} {env}: {name} differs from the render"
+        for env in pt.ENVIRONMENTS
+    ]
+
+
+def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
+    edit(pinned, RBAC_FILE, lambda data: data.pop("prod"))
+    assert len(rbac_messages(pinned, role(["list"]))) == 1
+
+
+def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
+    rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
+    write(tree, pt.ARGO_RBAC_FILE, rule)
+    write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
+    assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "  - apiGroups: [argoproj.io, apps]\n",
+        "  - apiGroups: [argoproj.io] # AppProject\n",
+        "  - apiGroups: [argoproj.io]\nkind: Application\n",
+    ],
+)
+def test_pt012_the_rollouts_rbac_exemption_is_one_exact_line(
+    tree: Path, text: str
+) -> None:
+    write(tree, pt.ARGO_RBAC_FILE, text)
+    assert pt012(tree) == [f"PT012 {pt.ARGO_RBAC_FILE} : {ARGO_MSG}"]
+
+
+def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
+    spec = load(ROOT, "platform/projects/addon-argo-rollouts.yaml")["spec"]
+    assert [item["kind"] for item in spec["clusterResourceWhitelist"]] == [
+        "CustomResourceDefinition"
+    ]
+    for docs in load(ROOT, RBAC_FILE).values():
+        assert {doc["kind"] for doc in docs} == {"Role", "RoleBinding"}
+        assert {doc["roleRef"]["kind"] for doc in docs if "roleRef" in doc} == {"Role"}
+
+
+# ------------------------------------------------ objects wrapped in a List
+
+
+def wrap(*items: Any, kind: str = "List") -> dict[str, Any]:
+    return {"apiVersion": "v1", "kind": kind, "items": list(items)}
+
+
+@pytest.mark.parametrize("kind", ["List", "RoleList", "Anything"])
+def test_pt015_a_wrapped_reviewed_role_is_seen(pinned: Path, kind: str) -> None:
+    assert rbac_messages(pinned, wrap(role(["list"]), kind=kind)) == []
+
+
+@pytest.mark.parametrize(
+    ("extra", "name"),
+    [
+        (role(["*"], "other"), "Role/other/controller"),
+        (
+            {**role(["*"], None), "kind": "ClusterRoleBinding"},
+            "ClusterRoleBinding/controller",
+        ),
+        (
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "extra"}},
+            "Namespace/extra",
+        ),
+    ],
+)
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_pt015_wrapped_objects_do_not_escape(
+    pinned: Path, extra: dict[str, Any], name: str, depth: int
+) -> None:
+    doc = extra
+    for _ in range(depth):
+        doc = wrap(None, "text", doc)
+    assert rbac_messages(pinned, role(["list"]), doc) == [
+        f"PT015 {RBAC_FILE} {env}: {name} differs from the render"
+        for env in pt.ENVIRONMENTS
+    ]
+
+
+def test_pt013_a_wrapped_priority_class_does_not_escape() -> None:
+    extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
+    problems = pt.rendered_priority_problems(class_render(wrap(extra)), class_docs())
+    assert problems == ["vilna-extra: PriorityClass is not one of the reviewed four"]
+
+
+def test_pt012_a_wrapped_argo_object_does_not_escape(tree: Path) -> None:
+    project = load(tree, ADDON_PROJECT_FILE)
+    write(tree, f"{ADDON}/templates/extra.yaml", wrap(wrap(project)))
+    assert pt012(tree) == [f"PT012 {ADDON}/templates/extra.yaml : {ARGO_MSG}"]
+
+
+def test_pt012_a_list_cannot_hide_a_project_that_allows_namespaces(tree: Path) -> None:
+    project = load(tree, ADDON_PROJECT_FILE)
+    project["metadata"]["name"] = "hidden"
+    kinds = [{"group": "", "kind": "Namespace"}]
+    project["spec"]["clusterResourceWhitelist"] = kinds
+    write(tree, "platform/projects/hidden.yaml", wrap(project))
+    write(tree, "platform/applicationsets/hidden.yaml", wrap(project))
+    for rel in ("projects", "applicationsets"):
+        edit(
+            tree,
+            f"platform/{rel}/kustomization.yaml",
+            lambda data: data["resources"].append("hidden.yaml"),
+        )
+    assert pt012(tree) == [
+        "PT012 platform/projects/hidden.yaml kind: every document must be a AppProject",
+        "PT012 platform/applicationsets/hidden.yaml kind: "
+        "every document must be a ApplicationSet",
+    ]
+
+
+# --------------------------- PT015, nothing but the pinned RBAC in other namespaces
+
+
+def foreign(kind: str, namespace: str | None) -> dict[str, Any]:
+    meta = {"name": "extra", **({"namespace": namespace} if namespace else {})}
+    return {"apiVersion": "v1", "kind": kind, "metadata": meta}
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "Deployment",
+        "NetworkPolicy",
+        "ConfigMap",
+        "ServiceAccount",
+        "PodDisruptionBudget",
+    ],
+)
+@pytest.mark.parametrize("namespace", ["website", "website-test", "kube-system"])
+def test_pt015_only_pinned_rbac_in_another_namespace(
+    pinned: Path, namespace: str, kind: str, wrapped: bool
+) -> None:
+    extra = foreign(kind, namespace)
+    doc = wrap(wrap(extra)) if wrapped else extra
+    assert rbac_messages(pinned, role(["list"]), doc) == [
+        f"PT015 {RBAC_FILE} {env}: {kind}/{namespace}/extra is not allowed outside "
+        "the namespace argo-rollouts"
+        for env in pt.ENVIRONMENTS
+    ]
+
+
+@pytest.mark.parametrize("namespace", [None, "argo-rollouts"])
+def test_pt015_other_kinds_stay_free_in_the_own_namespace(
+    pinned: Path, namespace: str | None
+) -> None:
+    extra = foreign("NetworkPolicy", namespace)
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+
+
+def test_pt015_a_pin_cannot_allow_another_kind(pinned: Path) -> None:
+    extra = foreign("NetworkPolicy", "website")
+    pins = {env: [role(["list"]), extra] for env in pt.ENVIRONMENTS}
+    write(pinned, RBAC_FILE, pins)
+    assert len(rbac_messages(pinned, role(["list"]), extra)) == len(pt.ENVIRONMENTS)
+
+
+def test_pt015_covers_every_addon_with_an_extra_namespace(
+    pinned: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(pt.ADDON_EXTRA_NAMESPACES, "other", ("website",))
+    (pinned / "platform/addons/other").mkdir()
+    write(pinned, "platform/rbac/other.yaml", {"test": []})
+    found = rbac_messages(pinned, role(["list"]))
+    assert found == [
+        f"PT015 platform/rbac/other.yaml {env}: "
+        "Role/website/controller differs from the render"
+        for env in pt.ENVIRONMENTS
+    ]

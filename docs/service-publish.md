@@ -221,39 +221,220 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 
 ### Owner key set-up (human only)
 
-The key does not exist yet. Until the owner completes these steps the GHCR path
-cannot publish (it fails closed) and the public key pin stays empty.
+The key does not exist yet. Until the owner completes these steps nothing is
+published with it (every path fails closed) and the public key pin stays empty.
 
-Do not create the signing secrets (O1) until S6.3 adds the job-level protected
-`environment:` limited to `main` to this workflow. Store them as environment secrets
-of that environment in each publishing repository, never as organisation secrets: an
-organisation secret that is visible to a selected repository can be read by any
-workflow with write access in that repository, including pull request workflows,
-which bypasses the protected job. GitHub semantics: when the reusable workflow's job
-declares `environment:`, the secrets of that environment in the caller repository are
-used, and `on.workflow_call` cannot pass environment secrets. Trade-off: the shared
-key is copied into each repository's environment, so a rotation must update every
-copy. Until S6.3 the GHCR path stays fail-closed (no public key is committed and no
-secret exists).
+Store the key only as environment secrets of a protected environment limited to
+`main`, never as organisation secrets: an organisation secret that is visible to a
+selected repository can be read by any workflow with write access in that
+repository, including pull request workflows, which bypasses the protected job.
+The service repositories get their environment when S6.3 adds the job-level
+`environment:` to this reusable workflow (GitHub then uses the secrets of that
+environment in the caller repository, and `on.workflow_call` cannot pass
+environment secrets); do not create their secrets before S6.3. The library chart
+workflow (`library-chart-publish.yml`, S7.11) already declares its environment
+`library-chart-publish`, so this repository can take the key now. Trade-off: the
+shared key is copied into each environment, so a rotation must update every copy.
 
-Steps:
+Steps, in this order (all human-only).
 
-1. On a trusted workstation, download cosign `tools.cosign.version` from
-   `platform/versions.yaml` and check its sha256.
-2. In an empty directory run `cosign generate-key-pair --output-key-prefix
-   vilnacrm-publish` and type a strong password at the prompt.
-3. Store the key and password as environment secrets `COSIGN_PRIVATE_KEY` and
-   `COSIGN_PASSWORD` of the protected main-only environment in each publishing
-   service repository and in `ui-toolkit` (`gh secret set ... --env <environment>
-   --repo VilnaCRM-Org/<repo>`), not as organisation secrets.
-4. Keep an escrow copy of the encrypted key and the password in the locked key
-   escrow (or an offline store until it exists).
-5. Open a PR that adds `vilnacrm-publish.pub` as `platform/signing/cosign.pub` and
-   pastes the same text into `COSIGN_PUBLIC_KEY` of `service-publish.yml`; rule
-   PV015 checks that both agree.
-6. Delete the local key files and close the shell.
-7. After the first service main push, record the key and keyless verification
-   output in issue #437.
+**What you need.** A Linux computer (not a phone) with `gh` logged in as the owner
+(`gh auth status` must show your account and the `repo` and `workflow` scopes),
+`git`, `curl`, `sha256sum`, `shred`, `python3` with PyYAML and `uv`, and a
+checkout of `VilnaCRM-Org/bootstrap-infrastructure` on an up-to-date `main`. Run
+every command from the root of that checkout unless it says otherwise.
+
+**Rules for the key.** The private key and its password go only to the GitHub
+environment `library-chart-publish` and to the escrow copies held by the
+custodians (two custodians, each with one offline copy and the password through a
+separate channel: see the [custody record](cluster-secrets.md#custody-record)).
+They never go into git, a chat, an e-mail, a ticket or an AI agent, and never into
+a command-line argument (arguments are visible in the process list and the shell
+history). Secrets are set from a file or from a prompt. Only the `.pub` file is
+committed.
+
+### 1. Create the protected environment
+
+Do this first, and before the library chart workflow PR is merged: GitHub creates
+a missing environment on first use without any protection.
+
+```bash
+gh api -X PUT repos/VilnaCRM-Org/bootstrap-infrastructure/environments/library-chart-publish \
+  --input - <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X POST repos/VilnaCRM-Org/bootstrap-infrastructure/environments/library-chart-publish/deployment-branch-policies \
+  -f name=main -f type=branch
+```
+
+Check (shows no secret): the output must list `main` as the only branch policy.
+
+```bash
+gh api repos/VilnaCRM-Org/bootstrap-infrastructure/environments/library-chart-publish/deployment-branch-policies \
+  --jq '.branch_policies[].name'
+```
+
+### 2. Download and verify the pinned cosign
+
+```bash
+read -r VERSION SHA256 < <(python3 -c 'import yaml; p = yaml.safe_load(open("platform/versions.yaml"))["tools"]["cosign"]; print(p["version"], p["sha256"]["linux-amd64"])')
+KEYDIR="$(mktemp -d)" && chmod 700 "$KEYDIR"    # outside the checkout; keep this shell open
+curl --fail --location --proto '=https' --tlsv1.2 --output "$KEYDIR/cosign" \
+  "https://github.com/sigstore/cosign/releases/download/v${VERSION}/cosign-linux-amd64"
+echo "${SHA256}  $KEYDIR/cosign" | sha256sum --check --strict -
+chmod +x "$KEYDIR/cosign"
+```
+
+Check: `sha256sum` prints `...cosign: OK`, and `"$KEYDIR/cosign" version` prints
+`GitVersion: v<VERSION>`.
+
+### 3. Generate the key pair
+
+Choose a long random password (a password manager, at least 24 characters). Type
+it at the prompt; do not put it on the command line.
+
+```bash
+cd "$KEYDIR"
+./cosign generate-key-pair --output-key-prefix vilnacrm-publish   # asks for the password twice
+cd - > /dev/null
+```
+
+Check: it writes `vilnacrm-publish.key` (encrypted) and `vilnacrm-publish.pub`.
+This proves the password and the key belong together (it asks for the password
+and prints nothing secret):
+
+```bash
+"$KEYDIR/cosign" public-key --key "$KEYDIR/vilnacrm-publish.key" | diff - "$KEYDIR/vilnacrm-publish.pub" && echo MATCH
+```
+
+### 4. Store the secrets in the environment
+
+`gh secret set` reads the value from the file or asks for it; nothing is passed as
+an argument.
+
+```bash
+gh secret set COSIGN_PRIVATE_KEY --env library-chart-publish \
+  --repo VilnaCRM-Org/bootstrap-infrastructure < "$KEYDIR/vilnacrm-publish.key"
+gh secret set COSIGN_PASSWORD --env library-chart-publish \
+  --repo VilnaCRM-Org/bootstrap-infrastructure          # asks for the password
+```
+
+Check (names and dates only, never values): both names must appear under the
+environment.
+
+```bash
+gh secret list --env library-chart-publish --repo VilnaCRM-Org/bootstrap-infrastructure
+gh secret list --repo VilnaCRM-Org/bootstrap-infrastructure | grep -c COSIGN   # must print 0
+```
+
+### 5. Hand the escrow copies to the custodians
+
+Do this before step 8: the secrets cannot be read back from GitHub. Copy the
+encrypted key to one offline medium per custodian and give each custodian the
+password through a separate channel, as in the
+[custody record](cluster-secrets.md#custody-record). The `.key` file is encrypted;
+the password is the secret.
+
+```bash
+cp "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-a-medium/
+cp "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-b-medium/
+```
+
+Check: the three checksums are identical, and each custodian confirms the
+password works (`cosign public-key --key <their copy>` prints the same public key).
+
+```bash
+sha256sum "$KEYDIR/vilnacrm-publish.key" /path/to/custodian-a-medium/vilnacrm-publish.key /path/to/custodian-b-medium/vilnacrm-publish.key
+```
+
+### 6. Open the PR with the public key
+
+Only the public half is committed. The same text goes into `COSIGN_PUBLIC_KEY` of
+`service-publish.yml`; rule PV015 fails when the two differ or one is missing.
+With the key committed and no service secrets yet, the service publish path still
+fails closed on the missing secrets.
+
+```bash
+git switch -c chore/cosign-public-key origin/main
+cp "$KEYDIR/vilnacrm-publish.pub" platform/signing/cosign.pub
+python3 - <<'PY'
+import pathlib
+
+pub = pathlib.Path("platform/signing/cosign.pub").read_text(encoding="utf-8")
+workflow = pathlib.Path(".github/workflows/service-publish.yml")
+text = workflow.read_text(encoding="utf-8")
+block = "  COSIGN_PUBLIC_KEY: |\n" + "".join(f"    {line}\n" for line in pub.splitlines())
+assert '  COSIGN_PUBLIC_KEY: ""\n' in text, "COSIGN_PUBLIC_KEY is already set"
+workflow.write_text(text.replace('  COSIGN_PUBLIC_KEY: ""\n', block, 1), encoding="utf-8")
+PY
+uv run python scripts/platform_versions.py check --repo-root .
+git add platform/signing/cosign.pub .github/workflows/service-publish.yml
+git commit -m "feat(#437): publish the cosign public key"
+git push -u origin HEAD
+gh pr create --title "feat(#437): publish the cosign public key" \
+  --body "Adds the public half of the publish key and its workflow copy (PV015)."
+```
+
+Check: `platform_versions.py check` ends without a PV015 finding; the commit holds
+exactly two files and no private key:
+
+```bash
+git show --stat --format= HEAD            # exactly the two files above
+grep -c "PRIVATE KEY" platform/signing/cosign.pub   # must print 0
+gh pr checks                               # wait for the checks of the PR
+```
+
+### 7. Merge the PR
+
+Merge it through the normal review. It changes `platform/signing/cosign.pub`,
+which starts the first library chart publish, so it comes after steps 1 to 5. If
+the run fails, fix the cause and re-run it from the Actions page; it is resumable.
+
+```bash
+gh run list --workflow library-chart-publish.yml --repo VilnaCRM-Org/bootstrap-infrastructure --limit 3
+gh run view <run id> --repo VilnaCRM-Org/bootstrap-infrastructure --web   # the job summary shows the digest
+```
+
+A package that `helm push` creates is private, so make it public before you check
+it: in GitHub open the organisation `VilnaCRM-Org`, Packages,
+`charts/vilna-service`, Package settings, change the visibility to public, and keep
+the repository linked with write access for Actions. An organisation policy that
+forbids public packages blocks this.
+
+Check without any secret: the run is green, and the published digest verifies with
+the public key.
+
+```bash
+"$KEYDIR/cosign" verify --key platform/signing/cosign.pub \
+  ghcr.io/vilnacrm-org/charts/vilna-service@<digest from the summary>
+```
+
+### 8. Delete the local private key
+
+Only after steps 4 and 5 are confirmed.
+
+```bash
+shred -u "$KEYDIR/vilnacrm-publish.key"
+rm -rf "$KEYDIR"
+test ! -e "$KEYDIR" && echo GONE
+unset KEYDIR VERSION SHA256 COSIGN_PASSWORD
+```
+
+Check: the last command before `unset` prints `GONE`. (`shred` cannot wipe copies
+that an SSD or a backup tool already made; the encrypted key is useless without
+the password, which is why the password never touches a file.)
+
+### 9. Check the public package and record the result
+
+Check without logging in:
+
+```bash
+helm registry logout ghcr.io
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.5.0 --destination "$(mktemp -d)"
+```
+
+It must print `Pulled:` and `Digest:`. After the first service main push (S6.3)
+record the key and keyless verification output in issue #437.
 
 ## Self-test
 

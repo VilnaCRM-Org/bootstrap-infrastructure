@@ -101,7 +101,7 @@ same two environments and are not read by any workflow yet. The bootstrap
 project writes all of them; see `docs/r2-buckets.md`.
 
 Issue 751 adds the read-only Cloudflare edge token `CLOUDFLARE_EDGE_READ_TOKEN`
-(Tunnel, Access, Zone, DNS, Zone Settings and Zone WAF Read; no write and no
+(Tunnel, Access, Zone, DNS, Zone Settings, Zone WAF and Cache Settings Read; no write and no
 R2 group). It is an environment secret of `contabo-test-drift` and
 `contabo-prod-drift` only: environments with no required reviewer whose only
 deployment branch policy is `main`, so only default-branch code reads it. Its

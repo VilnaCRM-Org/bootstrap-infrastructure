@@ -1,0 +1,72 @@
+name: Library Chart Publish Test
+
+# S7.11 (#454). Runs scripts/library_chart_publish.py for real, with the pinned
+# helm and cosign, against a throwaway registry container (the registry image
+# pinned in platform/versions.yaml) and a cosign key generated inside the job.
+# Scenarios: first publish, a signing failure followed by a re-run, a re-run on
+# the same commit, an unchanged chart in a later commit, a chart change without a
+# version bump and a tampered manifest. The keyless signature needs GitHub's OIDC
+# token and cannot run here; only the first real publish proves it.
+#
+# No secrets and no write permissions, and it never runs on the publish trigger
+# (a main push): library-chart-publish.yml is the only workflow that publishes.
+
+on:
+  pull_request:
+    paths:
+      - charts/vilna-service/**
+      - scripts/library_chart_publish.py
+      - tests/e2e/library_chart_publish_e2e.py
+      - platform/versions.yaml
+      - .github/workflows/library-chart-publish.yml
+      - .github/workflows/library-chart-publish-test.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  e2e:
+    name: Publish against a throwaway registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned helm and cosign
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import yaml' 2> /dev/null || { echo "::error::python3 with PyYAML is required"; exit 1; }
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
+          python3 -I scripts/library_chart_publish.py install-cosign --pins platform/versions.yaml --dest "$RUNNER_TEMP/bin"
+          ln -s "$RUNNER_TEMP/tools/bin/helm" "$RUNNER_TEMP/bin/helm"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Start the throwaway registry
+        run: |
+          set -euo pipefail
+          docker run -d --name registry -p 127.0.0.1:5000:5000 "$(python3 -I scripts/library_chart_publish.py registry-image --pins platform/versions.yaml)"
+          for _ in $(seq 1 30); do
+            if curl --fail --silent --output /dev/null http://localhost:5000/v2/; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the registry did not become ready"
+          exit 1
+
+      - name: Run the publish scenarios
+        env:
+          LCP_REGISTRY: localhost:5000
+        run: python3 -I tests/e2e/library_chart_publish_e2e.py

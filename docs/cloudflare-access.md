@@ -56,8 +56,8 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | Token | Holder | Scope | Used by |
 | --- | --- | --- | --- |
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
-| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
-| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
+| `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write, Zone WAF Write (#691) and Cache Settings Write (#694) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read, Zone WAF Read and Cache Settings Read (#694) on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
 
 The two `-drift` environments have no required reviewer, so the nightly runs
 unattended, and their only deployment branch policy is the default branch
@@ -81,7 +81,7 @@ first `make state-backend-preview`):
 
 | Grant | Narrowed? | Why |
 | --- | --- | --- |
-| DNS, Zone Settings, Zone WAF Write | yes, to that environment's zone | zone-scoped policy |
+| DNS, Zone Settings, Zone WAF, Cache Settings Write | yes, to that environment's zone | zone-scoped policy |
 | Workers R2 Storage Write | no | bucket-scoped tokens cover only object read/write; the clusters stack creates buckets and lifecycle rules, which needs the account-level group |
 | Cloudflare Tunnel Write, Access: Apps and Policies Write | no | these groups exist only at account scope; Cloudflare has no per-tunnel or per-application token scope |
 
@@ -457,7 +457,8 @@ Enable order, per stack (rehearsal first, then main):
 
 1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
 2. Install the edge Service (S3.1) and a route that answers the apex, `www`
-   and `app`.
+   and `app`. At first this is the holding page (docs/holding-page.md), enabled
+   before these hosts. Check that its HTTPRoute is `Accepted` and `ResolvedRefs`.
 3. In the Cloudflare dashboard, look up the listed names. Delete any
    conflicting A, AAAA or CNAME record by hand (a live DNS change; for the
    current site this is the cutover, so the owner picks the moment); Cloudflare
@@ -488,9 +489,11 @@ reviewed helper for state edits; use the owner's manual session of
 `docs/state-backend.md` section 5 and the same `pulumi state unprotect <urn>`
 and `pulumi state delete <urn>` as Withdrawal step 3, on the URN
 `zt-dns-public-<key>`. In order: (1) only when all hosts go, apply `serve: false` first, since it
-takes every host offline; (2) the state step for the record; (3) merge the PR that removes the host from
-`hosts` (and `serve`/`enabled` if all go), whose preview must show no step for
-that record; for one served host it shows one tunnel config update. Without this config change the next `up` creates the record
+takes every host offline; (2) the state step for the record; (3) open the PR that removes the host from
+`hosts` (and `serve`/`enabled` if all go). Its preview must show no step for
+that record; for one served host it shows one tunnel config update. Run the
+approved `up` while the PR is still open, because the apply job refuses a
+closed PR, and check that the host now answers 404. Only then merge. Without this config change the next `up` creates the record
 again. (4) Delete the record in the Cloudflare dashboard. A kept record is
 unmanaged and the nightly no longer watches it.
 

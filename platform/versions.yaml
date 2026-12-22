@@ -131,6 +131,38 @@ addons:
         # renovate: datasource=docker depName=ecr-public.aws.com/docker/library/redis addon=argocd
         tag: 8.6.4-alpine
         digest: sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+  namespaces:
+    chart:
+      name: namespaces
+      source: local
+      path: platform/addons/namespaces
+      upstream: false
+      version: 0.1.0
+      digest: sha256:b451b3c376ae14e18e2caf845c6b7fedfcbdfb1091021ff212fcceb23a152e39
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-22
+    images: []
+  argo-rollouts:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
+      version: 2.43.12
+      digest: sha256:47a74e816bfd532cfb782e1eb3a1d223782ef516cbf060057b99d74b9c732d40
+    released: 2026-11-18
+    adopted: 2026-12-22
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
   cloudflared:
     chart:
       name: cloudflared
@@ -153,7 +185,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:b6a87a7b8b7e0a2d523ee96d2ea28b94d57fb6c74641cb0f4672adfa7e4736ee
+      digest: sha256:cbd2e37e5aaed26982d08d13c87b5c971690bfafd6e047c16ee01d7b6bf89a4a
     released: 2026-11-15
     adopted: 2026-12-22
     images:
