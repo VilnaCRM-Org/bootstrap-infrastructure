@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS13). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS15). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -99,6 +99,12 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if and $v.egress.external $v.platformObjects.enabled (not $v.platformObjects.nodeCidrs) -}}
+{{- fail "vilna-service: platformObjects.nodeCidrs must list the node CIDRs when egress.external and platformObjects.enabled are both true; the external rule must exclude the node addresses" -}}
+{{- end -}}
+{{- if and $v.peerDiscovery.enabled (not (dig "create" true ($v.serviceAccount | default dict))) -}}
+{{- fail "vilna-service: peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default" -}}
 {{- end -}}
 {{- if and $v.runtimeConfig.enabled (eq $v.name "runtime-config") -}}
 {{- fail "vilna-service: name \"runtime-config\" is the init container name; choose another name or disable runtimeConfig" -}}
