@@ -7,7 +7,8 @@ the VictoriaMetrics operator, and kube-state-metrics for container restarts.
 charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
 in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
-Both add-ons are off in test and prod, and on in the local end-to-end run.
+Both add-ons are on in the local end-to-end run. In test the CRDs are on and
+`observability` is off; in prod both are off.
 
 | Setting | Test | Prod |
 | --- | --- | --- |
@@ -209,11 +210,16 @@ cluster. These numbers are estimates until the add-on has run.
 
 ## Enable
 
-Do test first. In one pull request for the environment:
+Do test first, with two pull requests for the environment.
 
-1. Set `observability: {enabled: true}` in the add-on `namespaces`.
-2. Set `enabled: true` in `monitoring-crds` and in `observability`.
-3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
+**First,** set `observability: {enabled: true}` in the add-on `namespaces` and
+`enabled: true` in `monitoring-crds`. Nothing runs yet: this creates the namespace and the
+two CRDs that the second one needs.
+
+**Then,** when the first is synced and the [edge](edge.md#enable) is on:
+
+1. Set `enabled: true` in `observability`.
+2. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}` after the edge is on. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. Both also change
    `platform/rbac/observability.yaml` when they are not in it for the environment. When a
@@ -221,12 +227,14 @@ Do test first. In one pull request for the environment:
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
+3. Turn on the synthetic load, in the edge and for the tenant
+   ([Before it is enabled](vilna-service-chart.md#before-it-is-enabled)).
 
 A new service needs an entry in `services` and, for its namespace, an entry in
 `ADDON_EXTRA_NAMESPACES`, in the project and in `platform/rbac/observability.yaml`.
 
-The sync of `observability` fails and is retried until the CRDs exist. That is
-intended: the operator looks for them only when it starts.
+Without the CRDs the sync of `observability` fails, and Argo CD retries it five times
+within 155 seconds. That is intended: the operator looks for them only when it starts.
 
 Check that the pods run, and that the query `up` returns 1 for every target.
 
