@@ -1019,8 +1019,10 @@ jobs:
             [[ "$status" -ne 0 ]] || break
             lagged="$(sed -nE "s/$tag_lag/\1/p" "$log")"
             [[ -n "$lagged" && "$(wc -l <<< "$lagged")" -eq 1 ]] || exit "$status"
-            # An untagged manifest does not publish a version. Before the next attempt, look at the
-            # tag: a version is never overwritten, and a tag with this manifest means the push landed.
+            # A service chart has a static version, so each publish moves that tag; its identity is
+            # the digest plus the tag source-<commit>, not the version tag. Before the next attempt,
+            # look at the tag: this manifest means the push landed, an older digest or no tag means
+            # the push is repeated, and the final digest must still be the one in the error.
             rm -rf "$recheck"
             mkdir -p "$recheck"
             status=0
@@ -1028,14 +1030,15 @@ jobs:
               --destination "$recheck" "${flags[@]}" > "$recheck.log" 2>&1 || status=$?
             if [[ "$status" -eq 0 ]]; then
               mapfile -t found < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$recheck.log")
-              if [[ "${#found[@]}" -ne 1 || "${found[0]}" != "$lagged" ]]; then
-                echo "::error::chart version $version appeared with another manifest while the push was repeated; bump the version"
+              if [[ "${#found[@]}" -ne 1 ]]; then
+                echo "::error::the tag check did not report exactly one digest"
                 exit 1
               fi
-              printf 'Digest: %s\n' "$lagged" > "$log"
-              break
-            fi
-            if ! grep -Eq ': not found$' "$recheck.log"; then
+              if [[ "${found[0]}" == "$lagged" ]]; then
+                printf 'Digest: %s\n' "$lagged" > "$log"
+                break
+              fi
+            elif ! grep -Eq ': not found$' "$recheck.log"; then
               cat "$recheck.log" >&2
               echo "::error::could not tell whether chart version $version exists"
               exit 1

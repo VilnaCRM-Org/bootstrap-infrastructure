@@ -2009,14 +2009,23 @@ def test_a_tag_that_landed_with_the_same_manifest_ends_the_repetition(
     assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 1
 
 
-def test_a_tag_that_appeared_with_other_content_is_never_overwritten(
+def test_a_service_tag_on_an_older_digest_is_normal_and_the_push_is_repeated(
+    tmp_path: Path,
+) -> None:
+    env = lag_env(tmp_path, 1, STUB_TAG="other", STUB_TAG_DIGEST=OTHER_DIGEST)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out["chart_digest"] == CHART_DIGEST
+    assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 2
+
+
+def test_a_service_tag_on_an_older_digest_does_not_hide_a_persistent_error(
     tmp_path: Path,
 ) -> None:
     env = lag_env(tmp_path, 9, STUB_TAG="other", STUB_TAG_DIGEST=OTHER_DIGEST)
     result, out = run_step(tmp_path, "Push the chart", env)
     assert result.returncode == 1 and out == {}
-    assert "appeared with another manifest" in result.stdout
-    assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 1
+    assert "after 4 attempts" in result.stdout
 
 
 def test_a_tag_check_that_cannot_answer_stops_the_repetition(tmp_path: Path) -> None:
