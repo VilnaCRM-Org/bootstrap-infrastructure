@@ -286,12 +286,110 @@ def test_volumes_are_checked_for_shape_and_type() -> None:
     doc = base()
     pod(doc)["volumes"] = [{"hostPath": {"path": "/"}, 5: 1}]
     found = adm.check_documents([doc], namespace="default")
-    assert [item.rule for item in found] == ["AD003"]
-    assert "volume ? uses 5" in found[0].message
+    assert [item.rule for item in found] == ["AD003", "AD003"]
+    assert "volume ? key '5' is not admitted" in found[0].message
     for bad in ("x", ["x"]):
         pod(doc)["volumes"] = bad
         assert rules(doc) == ["AD009"]
     del pod(doc)["volumes"]
+    assert rules(doc) == []
+
+
+def test_projected_volumes_admit_only_data_sources() -> None:
+    doc = base()
+    good = {"configMap": {"name": "c"}}
+    pod(doc)["volumes"] = [{"name": "p", "projected": {"sources": [good]}}]
+    assert rules(doc) == []
+    pod(doc)["volumes"] = [{"name": "p", "projected": {}}]
+    assert rules(doc) == []
+    for bad, expected in (
+        ({"projected": {"sources": [{"serviceAccountToken": {}}]}}, "AD003"),
+        ({"projected": {"sources": ["x"]}}, "AD009"),
+        ({"projected": {"sources": "x"}}, "AD009"),
+        ({"projected": "x"}, "AD009"),
+    ):
+        pod(doc)["volumes"] = [{"name": "p", **bad}]
+        assert rules(doc) == [expected]
+
+
+def test_apparmor_annotations_must_be_runtime_default_or_localhost() -> None:
+    doc = base()
+    key = adm.APPARMOR_ANNOTATION + "website"
+    template = doc["spec"]["template"]
+    for value in ("runtime/default", "localhost/profile"):
+        template["metadata"] = {"annotations": {key: value, "other": "x"}}
+        assert rules(doc) == []
+    for value in ("unconfined", 5):
+        template["metadata"] = {"annotations": {key: value}}
+        assert rules(doc) == ["AD002"]
+    template["metadata"] = {"annotations": "x"}
+    assert rules(doc) == ["AD009"]
+
+
+def test_services_admit_cluster_ip_and_headless_only() -> None:
+    service = cases.base_service()
+    assert rules(service) == []
+    service["spec"]["clusterIP"] = "None"
+    del service["spec"]["type"]
+    assert rules(service) == []
+    service["spec"]["ports"] = ["x"]
+    assert rules(service) == ["AD009"]
+    service["spec"]["ports"] = "x"
+    assert rules(service) == ["AD009"]
+    service["spec"] = "x"
+    assert rules(service) == ["AD009"]
+
+
+def test_routes_admit_header_filters_and_the_edge_gateway_only() -> None:
+    route = cases.base_route()
+    rule = route["spec"]["rules"][0]
+    rule["filters"] = [
+        {"type": "RequestHeaderModifier", "requestHeaderModifier": {"set": []}},
+        {"type": "ResponseHeaderModifier", "responseHeaderModifier": {"set": []}},
+    ]
+    route["spec"]["parentRefs"][0].update(sectionName="http")
+    assert rules(route) == []
+    route["spec"]["parentRefs"] = [{"name": "edge", "namespace": "edge", "kind": "X"}]
+    assert rules(route) == ["AD010"]
+    route["spec"]["parentRefs"] = [
+        {"name": "edge", "namespace": "edge", "group": "other"}
+    ]
+    assert rules(route) == ["AD010"]
+    rule["filters"] = ["x"]
+    route["spec"]["parentRefs"] = cases.base_route()["spec"]["parentRefs"]
+    assert rules(route) == ["AD010"]
+    rule["filters"] = [{"type": "RequestHeaderModifier", "responseHeaderModifier": {}}]
+    assert rules(route) == ["AD010"]
+    route["spec"]["hostnames"] = ["", 5]
+    assert rules(route) == ["AD010"]
+    route["spec"]["rules"] = "x"
+    assert "AD009" in rules(route)
+
+
+def test_backend_refs_stay_in_the_release_namespace() -> None:
+    route = cases.base_route()
+    ref = route["spec"]["rules"][0]["backendRefs"][0]
+    ref["namespace"] = "default"
+    assert rules(route) == []
+    for change in ({"namespace": "other"}, {"kind": "ServiceImport"}, {"group": "g"}):
+        route = cases.base_route()
+        route["spec"]["rules"][0]["backendRefs"][0].update(change)
+        assert rules(route) == ["AD010"]
+
+
+def test_pod_context_values_are_checked_at_the_pod_level() -> None:
+    doc = base()
+    pod(doc)["securityContext"]["appArmorProfile"] = {"type": "Localhost"}
+    assert rules(doc) == []
+    pod(doc)["securityContext"]["appArmorProfile"] = {"type": "Unconfined"}
+    assert rules(doc) == ["AD002"]
+    pod(doc)["securityContext"]["appArmorProfile"] = "x"
+    assert rules(doc) == ["AD002"]
+
+
+def test_container_proc_mount_default_is_admitted() -> None:
+    doc = base()
+    container(doc)["securityContext"]["procMount"] = "Default"
     assert rules(doc) == []
 
 
@@ -488,7 +586,7 @@ def set_path(doc: Any, path: tuple[Any, ...], value: Any) -> None:
 
 
 def corpus() -> list[dict[str, Any]]:
-    docs = [base(), role(READ), binding()]
+    docs = [base(), role(READ), binding(), cases.base_service(), cases.base_route()]
     docs += [
         yaml.safe_load(text)
         for text in (
@@ -548,3 +646,65 @@ def test_cli_reports_unreadable_input_and_internal_errors_with_exit_two(
     monkeypatch.setattr(adm, "check_documents", boom)
     assert adm.main(["check", str(good), "--namespace", "d"]) == 2
     assert "TypeError: unexpected shape" in capsys.readouterr().err
+
+
+DUPLICATE = (
+    "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\nmetadata: {name: b}\n"
+)
+MERGED = (
+    "base: &b {a: 1}\n"
+    "one: {<<: *b, a: 2}\n"
+    "two: *b\n"
+    "three: *b\n"
+    "? [1, 2]\n: x\n"
+    "? [3]\n: y\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (DUPLICATE, "duplicate key 'metadata' at line 4"),
+        ("a: 1\nb: {c: 1, c: 2}\n", "duplicate key 'c'"),
+        ("- {x: 1, x: 2}\n", "duplicate key 'x'"),
+        ("a: 1\n---\na: 1\n---\n- a\n", "every YAML document must be a mapping"),
+    ],
+)
+def test_duplicate_keys_and_non_mappings_are_refused(text: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        adm.load_documents(text)
+
+
+def test_anchors_merge_keys_and_complex_keys_are_not_duplicates() -> None:
+    adm._reject_duplicate_keys(MERGED)  # complex keys are skipped, not refused
+    assert adm.load_documents(MERGED.split("? [1")[0])[0]["two"] == {"a": 1}
+    assert adm.load_documents("1: a\n'1': b\n") == [{1: "a", "1": "b"}]
+
+
+def _probe(text: str) -> set[str]:
+    found = adm.check_documents(adm.load_documents(text), namespace="ns")
+    return {item.rule for item in found}
+
+
+def test_the_reviewer_probes_are_denied() -> None:
+    head = "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: ns}\n"
+    shared = (
+        "spec:\n  securityContext: {runAsNonRoot: true, seccompProfile: "
+        "{type: RuntimeDefault}}\n  containers:\n  - &c {name: c, image: r/x@"
+        + DIGEST
+        + ", resources: {limits: {memory: 1Mi}}, securityContext: "
+        "{allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}}\n"
+    )
+    assert _probe(head + shared) == set()
+    merged = (
+        shared + "  - <<: *c\n    name: d\n    securityContext: {privileged: true}\n"
+    )
+    assert _probe(head + merged) == {"AD002"}
+    rbac = "apiVersion: rbac.authorization.k8s.io/v1\n"
+    role = rbac + "kind: Role\nmetadata: {name: r}\nrules: [{apiGroups: "
+    role += "[discovery.k8s.io], resources: [endpointslices], verbs: [get]}]\n"
+    binding = rbac + "kind: RoleBinding\nmetadata: {name: b}\nroleRef: "
+    binding += "{apiGroup: rbac.authorization.k8s.io, kind: Role, name: r}\n"
+    binding += "subjects: [{kind: Group, name: system:authenticated}]\n"
+    assert _probe(role + "---\n" + binding) == {"AD007"}
+    assert _probe("apiVersion: v1\nkind: Pod\nmetadata: x\nspec: 5\n") == {"AD009"}

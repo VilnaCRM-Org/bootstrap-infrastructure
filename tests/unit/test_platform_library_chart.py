@@ -172,6 +172,13 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
+def without_admission(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drop LC012 so a test can use a deliberately odd render for another check."""
+    steps = tuple((c, (lambda ctx: []) if c == "LC012" else s) for c, s in plc.STEPS)
+    monkeypatch.setattr(plc, "STEPS", steps)
+
+
+@pytest.fixture
 def installs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     seen: list[tuple[Any, ...]] = []
     monkeypatch.setattr(
@@ -1442,6 +1449,7 @@ def render_minimal_as(stdout: str) -> FakeRunner:
     return runner
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_backend_refs_that_resolve_pass(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -1466,6 +1474,7 @@ def test_lc011_backend_refs_that_resolve_pass(
         ({"name": "website", "port": True}, "website:True"),
     ],
 )
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(
     repo: Path, installs: list[tuple[Any, ...]], ref: dict[str, Any], shown: str
 ) -> None:
@@ -1479,6 +1488,7 @@ def test_lc011_backend_ref_without_a_matching_service_port_is_a_finding(
     )
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_ignores_backends_that_are_not_core_services(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
@@ -1491,13 +1501,13 @@ def test_lc011_ignores_backends_that_are_not_core_services(
     assert code == 0 and only_rules(out) == []
 
 
+@pytest.mark.usefixtures("without_admission")
 def test_lc011_route_in_another_namespace_needs_its_own_service(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
     render = route_render({"name": "website", "port": 8080}, namespace="edge")
     code, out = run(repo, render_minimal_as(render))
-    # LC012 also denies a route outside the release namespace (AD006).
-    assert code == 1 and only_rules(out) == ["LC011", "LC012"]
+    assert code == 1 and only_rules(out) == ["LC011"]
 
 
 def test_lc011_a_render_that_is_not_yaml_is_a_finding(

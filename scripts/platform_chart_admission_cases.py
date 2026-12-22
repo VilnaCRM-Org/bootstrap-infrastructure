@@ -60,6 +60,53 @@ def base() -> dict[str, Any]:
     }
 
 
+def base_service() -> dict[str, Any]:
+    """Return a fresh, admitted ClusterIP Service."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "website", "namespace": "default"},
+        "spec": {
+            "type": "ClusterIP",
+            "selector": {"app": "website"},
+            "ports": [{"name": "http", "port": 8080, "targetPort": "http"}],
+        },
+    }
+
+
+def base_route() -> dict[str, Any]:
+    """Return a fresh, admitted HTTPRoute to the edge Gateway."""
+    return {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "HTTPRoute",
+        "metadata": {"name": "website", "namespace": "default"},
+        "spec": {
+            "parentRefs": [
+                {
+                    "group": "gateway.networking.k8s.io",
+                    "kind": "Gateway",
+                    "name": "edge",
+                    "namespace": "edge",
+                }
+            ],
+            "hostnames": ["example.com"],
+            "rules": [
+                {
+                    "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+                    "backendRefs": [
+                        {
+                            "group": "",
+                            "kind": "Service",
+                            "name": "website",
+                            "port": 8080,
+                        }
+                    ],
+                }
+            ],
+        },
+    }
+
+
 def pod(doc: dict[str, Any]) -> dict[str, Any]:
     """Return the pod spec of the base Deployment."""
     return doc["spec"]["template"]["spec"]
@@ -98,6 +145,27 @@ def binding(ref: Any = None, subjects: Any = None) -> dict[str, Any]:
         "roleRef": default_ref if ref is None else ref,
         "subjects": default_subject if subjects is None else subjects,
     }
+
+
+def _edit(factory: Callable[[], dict[str, Any]], *path: Any, value: Any) -> Change:
+    """Return a change that replaces ``docs`` with one edited fresh document."""
+
+    def change(doc: dict[str, Any]) -> Docs:
+        node = fresh = factory()
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+        return [fresh]
+
+    return change
+
+
+def _service(*path: Any, value: Any) -> Change:
+    return _edit(base_service, *path, value=value)
+
+
+def _route(*path: Any, value: Any) -> Change:
+    return _edit(base_route, *path, value=value)
 
 
 def _set(path: tuple[str, ...], value: Any, target: str = "container") -> Change:
@@ -289,6 +357,164 @@ DENIED: dict[str, tuple[str, Change]] = {
         "AD008",
         _set(("priorityClassName",), "vilna-platform", "pod"),
     ),
+    "pod-sysctls": (
+        "AD002",
+        _set(
+            ("securityContext", "sysctls"),
+            [{"name": "net.core.somaxconn", "value": "1"}],
+            "pod",
+        ),
+    ),
+    "pod-se-linux-options": (
+        "AD002",
+        _set(("securityContext", "seLinuxOptions"), {"type": "spc_t"}, "pod"),
+    ),
+    "pod-windows-options": (
+        "AD002",
+        _set(("securityContext", "windowsOptions"), {"hostProcess": True}, "pod"),
+    ),
+    "pod-app-armor-unconfined": (
+        "AD002",
+        _set(("securityContext", "appArmorProfile"), {"type": "Unconfined"}, "pod"),
+    ),
+    "container-app-armor-unconfined": (
+        "AD002",
+        _set(("securityContext", "appArmorProfile"), {"type": "Unconfined"}),
+    ),
+    "app-armor-annotation-unconfined": (
+        "AD002",
+        lambda doc: doc["spec"]["template"].__setitem__(
+            "metadata",
+            {"annotations": {admission.APPARMOR_ANNOTATION + "website": "unconfined"}},
+        ),
+    ),
+    "proc-mount-unmasked": (
+        "AD002",
+        _set(("securityContext", "procMount"), "Unmasked"),
+    ),
+    "container-se-linux-options": (
+        "AD002",
+        _set(("securityContext", "seLinuxOptions"), {"type": "spc_t"}),
+    ),
+    "container-windows-host-process": (
+        "AD002",
+        _set(("securityContext", "windowsOptions"), {"hostProcess": True}),
+    ),
+    "runtime-class-name": ("AD002", _set(("runtimeClassName",), "gvisor", "pod")),
+    "share-process-namespace": ("AD002", _set(("shareProcessNamespace",), True, "pod")),
+    "unknown-container-key": (
+        "AD002",
+        _set(
+            ("volumeDevices",),
+            [],
+        ),
+    ),
+    "host-users": ("AD003", _set(("hostUsers",), True, "pod")),
+    "csi-volume": (
+        "AD003",
+        _set(("volumes",), [{"name": "c", "csi": {"driver": "x"}}], "pod"),
+    ),
+    "projected-service-account-token": (
+        "AD003",
+        _set(
+            ("volumes",),
+            [
+                {
+                    "name": "v",
+                    "projected": {"sources": [{"serviceAccountToken": {"path": "t"}}]},
+                }
+            ],
+            "pod",
+        ),
+    ),
+    "service-load-balancer": ("AD010", _service("spec", "type", value="LoadBalancer")),
+    "service-node-port-type": ("AD010", _service("spec", "type", value="NodePort")),
+    "service-external-ips": (
+        "AD010",
+        _service("spec", "externalIPs", value=["1.2.3.4"]),
+    ),
+    "service-node-port": (
+        "AD010",
+        _service("spec", "ports", value=[{"port": 80, "nodePort": 30000}]),
+    ),
+    "service-external-name": (
+        "AD010",
+        _service("spec", "externalName", value="x.example"),
+    ),
+    "service-load-balancer-ip": (
+        "AD010",
+        _service("spec", "loadBalancerIP", value="1.2.3.4"),
+    ),
+    "service-cluster-ip-fixed": (
+        "AD010",
+        _service("spec", "clusterIP", value="10.0.0.5"),
+    ),
+    "route-wildcard-host": (
+        "AD010",
+        _route("spec", "hostnames", value=["*.example.com"]),
+    ),
+    "route-no-hosts": ("AD010", _route("spec", "hostnames", value=[])),
+    "route-foreign-backend": (
+        "AD010",
+        _route(
+            "spec",
+            "rules",
+            0,
+            "backendRefs",
+            value=[{"name": "argocd-server", "namespace": "argocd", "port": 80}],
+        ),
+    ),
+    "route-no-backends": ("AD010", _route("spec", "rules", 0, "backendRefs", value=[])),
+    "route-other-gateway": (
+        "AD010",
+        _route("spec", "parentRefs", value=[{"name": "other", "namespace": "edge"}]),
+    ),
+    "route-gateway-in-own-namespace": (
+        "AD010",
+        _route("spec", "parentRefs", value=[{"name": "edge"}]),
+    ),
+    "route-no-parents": ("AD010", _route("spec", "parentRefs", value=[])),
+    "route-request-mirror": (
+        "AD010",
+        _route(
+            "spec",
+            "rules",
+            0,
+            "filters",
+            value=[
+                {
+                    "type": "RequestMirror",
+                    "requestMirror": {"backendRef": {"name": "x", "port": 1}},
+                }
+            ],
+        ),
+    ),
+    "route-extension-ref": (
+        "AD010",
+        _route(
+            "spec",
+            "rules",
+            0,
+            "filters",
+            value=[
+                {
+                    "type": "ExtensionRef",
+                    "extensionRef": {"group": "g", "kind": "k", "name": "n"},
+                }
+            ],
+        ),
+    ),
+    "route-backend-filters": (
+        "AD010",
+        _route(
+            "spec",
+            "rules",
+            0,
+            "backendRefs",
+            value=[{"name": "website", "port": 8080, "filters": []}],
+        ),
+    ),
+    "route-unknown-key": ("AD010", _route("spec", "rules", 0, "timeouts", value={})),
     "list-items-not-a-list": (
         "AD009",
         _docs({"apiVersion": "v1", "kind": "List", "items": "x"}),
@@ -321,7 +547,8 @@ def denied_documents(name: str) -> Docs:
 
 def check_cases(namespace: str = "default") -> list[admission.Finding]:
     """Check the valid base and that each denied case hits its expected rule."""
-    found = admission.check_documents([base()], namespace=namespace)
+    valid = [base(), base_service(), base_route()]
+    found = admission.check_documents(valid, namespace=namespace)
     for name, (rule, _) in DENIED.items():
         got = {
             item.rule

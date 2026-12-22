@@ -654,14 +654,15 @@ helm template website . --namespace website \
 | Rule | Denies |
 | --- | --- |
 | AD001 | an image that is not `repository@sha256:<64 hex>` in any container, init or ephemeral container: `:latest`, a tag, or a tag with a digest |
-| AD002 | an effective setting that is not restricted: `allowPrivilegeEscalation` not false, `capabilities.drop` without `ALL`, added capabilities, `privileged`, `runAsUser: 0`, `runAsNonRoot` not exactly true or a seccomp profile other than `RuntimeDefault` or `Localhost`. The container value wins when set, else the pod value counts |
-| AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostPort` or a volume type outside the restricted set |
+| AD002 | pod or container keys outside the allowlist (`sysctls`, `seLinuxOptions`, `windowsOptions`, `runtimeClassName`, `shareProcessNamespace` and so on), or values that are not restricted: `allowPrivilegeEscalation` not false, `capabilities.drop` without `ALL`, added capabilities, `privileged`, `procMount` other than `Default`, `appArmorProfile` or an AppArmor annotation other than runtime default or localhost, `runAsUser: 0`, `runAsNonRoot` not exactly true or a seccomp profile other than `RuntimeDefault` or `Localhost`. The container value wins when set, else the pod value counts |
+| AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostUsers: true`, `hostPort`, a volume type outside `configMap`, `downwardAPI`, `emptyDir`, `persistentVolumeClaim`, `projected` and `secret`, or a projected source other than `configMap`, `downwardAPI` and `secret` (no service account token) |
 | AD004 | a container without a memory limit |
 | AD005 | any (apiVersion, kind) pair outside an allowlist of the library's own kinds. Cluster-scoped kinds such as RuntimeClass and ClusterRole, Argo CD kinds and the tenancy kinds Namespace, ResourceQuota, LimitRange and NetworkPolicy are denied; `List` documents are expanded first |
 | AD006 | an object outside the release namespace (a namespaced object with another namespace) |
 | AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
-| AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec |
+| AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec, a duplicate YAML key |
+| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` in namespace `edge`, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
 
 Anything the checker cannot parse or does not recognise is a denial, and bad
 input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four
