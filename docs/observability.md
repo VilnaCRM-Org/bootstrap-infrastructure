@@ -107,9 +107,19 @@ Two alerts per service watch the error budget of NFR-1 (99.5 percent):
 | `ErrorBudgetBurnFast` | 7.2 percent over 1 hour and over 5 minutes | critical |
 | `ErrorBudgetBurnSlow` | 3 percent over 6 hours and over 30 minutes | warning |
 
-Both need at least 50 requests in the long window. `MetricsSourceMissing` fires when
-Traefik or kube-state-metrics is not scraped for 10 minutes. Alerts are also stored
-as the series `ALERTS`, so an analysis can read them.
+Both need at least 50 requests in the long window. Four more alerts watch the canaries and
+the store itself:
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `CanaryNeedsAttention` | A Rollout is paused, aborted, invalid or failed for `rules.stuckCanaryMinutes` (15) | critical |
+| `MetricsSourceMissing` | Traefik, kube-state-metrics or Argo Rollouts is not scraped for 10 minutes | warning |
+| `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
+| `MetricsDiskLow` | The disk below the volume has less free space than that size | critical |
+
+`local-path` does not enforce the size of a volume, so the last two are the only guard.
+A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
+Alerts are also stored as the series `ALERTS`, so an analysis can read them.
 
 vmalert sets the `namespace` label of every result to the namespace of its rule.
 Consumers must select `namespace="observability"`: a service may bring its own
@@ -126,10 +136,22 @@ analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
+Everything works without Slack: a canary is aborted or paused by the controller, and the
+release workflow sees a waiting canary from outside. Only nobody gets a message.
+
 Owner step, before prod is turned on: choose the Slack channel (ADR-30) and create an
-incoming webhook for it. The follow-up change then adds the receiver, the reference to
-a sealed Secret with the webhook address, and an egress rule for Alertmanager. The
-address must not be put in a values file.
+incoming webhook for it. Do not put the address in a values file and not in
+`configRawYaml`, which is readable in Git. The follow-up change, with its own review:
+
+1. A SealedSecret in the namespace `observability` with the address, made by the owner
+   with `kubeseal` and the public key of the cluster.
+2. The kind SealedSecret in the `namespaceResourceWhitelist` of
+   `platform/projects/addon-observability.yaml`.
+3. The receiver in Alertmanager, which reads the address from the Secret as a file
+   (`api_url_file`), and `alertmanager.receiver` with its name.
+4. In the NetworkPolicy `alertmanager`, egress to TCP 443 outside the private address
+   ranges. DNS is already allowed. NetworkPolicy knows no host names, so this opens
+   HTTPS to every public address.
 
 ## No data is never success
 
@@ -137,10 +159,9 @@ A query without traffic returns nothing, not 0, and an analysis must treat that 
 inconclusive. The fixtures prove it for counters that do not move, for missing series
 and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
 canary runs, so something has to send requests:
-
-- **Test:** the synthetic load of S9.9.
-- **Prod:** nothing yet. S9.9 covers test only, and the probe fallback of S36.6 is
-  not in M-WEB. Until that is decided, a canary in prod pauses.
+the synthetic load of S9.9 does, in test and prod, while a canary is in progress
+([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). It is off by default. Until
+it is on, a canary of a quiet site pauses.
 
 ## Access
 
@@ -182,7 +203,10 @@ Do test first. In one pull request for the environment:
 
 1. Set `observability: {enabled: true}` in the add-on `namespaces`.
 2. Set `enabled: true` in `monitoring-crds` and in `observability`.
-3. Add `{namespace: edge, ports: [9100]}` to `targets` after the edge is on. When a
+3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
+   `{namespace: edge, ports: [9100]}` after the edge is on. An analysis needs the edge;
+   `CanaryNeedsAttention` needs Argo Rollouts. Both also change
+   `platform/rbac/observability.yaml` when they are not in it for the environment. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
@@ -200,8 +224,9 @@ Turning the add-on off leaves the volume and the CRDs in place.
 
 ## Limits
 
-- One node and one local volume: when the node is down, metrics stop, and a canary
-  becomes inconclusive.
+- One node and one local volume. When the store does not answer, a measurement is an
+  error and the canary is **aborted**. When the store answers but has no data, because
+  a source is not scraped, the canary is inconclusive and pauses.
 - The image of the configuration sidecar is pinned by digest in `values.yaml` but
   not in `platform/versions.yaml`: rule PV004 refuses its tag
   (`config-reloader-v0.76.0`). A unit test ties it to the operator version, and

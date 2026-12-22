@@ -1049,7 +1049,8 @@ def test_tn011_and_tn012_without_any_project_directory(tmp_path: Path) -> None:
         "TN013 platform/applicationsets tenancy: ApplicationSet tenancy is missing"
         in found
     )
-    assert {item.split()[0] for item in found} == {"TN002", "TN012", "TN013"}
+    wanted = {"TN002", "TN012", "TN013", "TN015"}
+    assert {item.split()[0] for item in found} == wanted
 
 
 def appset_cases() -> list[tuple[str, Any]]:

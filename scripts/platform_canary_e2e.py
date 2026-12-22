@@ -8,8 +8,8 @@ render of the library chart as the service ``website`` in ``website-test``. The 
 gets only ``runAsUser`` and ``args`` on top, because the stand-in web server is the
 pinned Traefik image. A good release answers 200 and a bad one 502, both are ready.
 
-1. A good release is promoted by the measured load. The weights survive a refresh and
-   a sync of Argo CD, and the recorded series carry the namespace that the analysis
+1. A good release is promoted by the measured load. The weights survive the sync of
+   another object, and the recorded series carry the namespace that the analysis
    asks for.
 2. A bad release is aborted by the metrics; the visitors stay on the stable one.
 3. Without the metrics of Traefik the canary pauses and is never promoted. The alert
@@ -17,7 +17,11 @@ pinned Traefik image. A good release answers 200 and a bad one 502, both are rea
 4. The aborted release is applied again and must be measured again.
 5. The commit that restores the good release brings it to all requests at once.
 6. A release that was left without an abort must be measured again as well, after
-   another one was promoted.
+   another one was promoted. In between, a changed path, header and host of the
+   route arrive during and after a canary.
+
+The Application has the ``ignoreDifferences`` and the ``syncPolicy`` of the
+ApplicationSet ``services``, so these cases prove them, too.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import sys
 import tempfile
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +40,7 @@ import platform_chart_smoke as cs
 import platform_edge as pe
 import platform_library_chart as plc
 import platform_rollouts_smoke as rs
+import platform_services as ps
 import platform_tenancy as tpt
 import platform_tree as pt
 import yaml
@@ -47,6 +52,8 @@ APP = "canary-e2e"
 MANIFESTS = "canary-e2e"
 PROJECT_SOURCE = f"{pt.PROJECTS_DIR}/website-test.yaml"
 HOST = "vilnacrmtest.com"
+MOVED = "/moved"
+NOTE = "canary-e2e"
 TEMPLATES = ("error-rate", "latency-p95", "restarts")
 OBSERVABILITY = pt.OBSERVABILITY_ADDON
 ROLLOUTS_TARGET = {"namespace": "argo-rollouts", "ports": [8090]}
@@ -58,21 +65,6 @@ FAST_ROLLBACK_MINUTES = 30
 # The analysis takes 10 minutes; a failure shows after 5.
 VERDICT_SECONDS = 16 * 60
 HALF, ALL = (50, 50), (100, 0)
-# Argo Rollouts changes both, and Argo CD would put them back. The same entries are
-# needed in the ApplicationSet of the services (docs/vilna-service-chart.md).
-IGNORE_DIFFERENCES = (
-    {
-        "group": "gateway.networking.k8s.io",
-        "kind": "HTTPRoute",
-        "jqPathExpressions": [".spec.rules[].backendRefs[].weight"],
-    },
-    {
-        "group": "",
-        "kind": "Service",
-        "jqPathExpressions": ['.spec.selector["rollouts-pod-template-hash"]'],
-    },
-)
-SYNC_OPTIONS = ("ServerSideApply=true", "ApplyOutOfSyncOnly=true")
 HASH = "rollouts-pod-template-hash"
 CHECKSUM = "checksum/config"
 RATES = (
@@ -100,10 +92,14 @@ PROBES = (
 
 @dataclass(frozen=True)
 class Release:
-    """One release of the stand-in website; a bad one answers 502."""
+    """One release of the stand-in website; a bad one answers 502.
+
+    ``moved`` changes its route only: another rule with a header, and one host less.
+    """
 
     name: str
     good: bool
+    moved: bool = False
 
 
 V1 = Release("v1", True)
@@ -160,10 +156,15 @@ def _dynamic_config(release: Release) -> dict[str, Any]:
 def chart_values(image: str, release: Release) -> dict[str, Any]:
     """The values of the website for test, with the stand-in image."""
     repository, _, digest = image.partition("@")
+    hosts = {"apex": HOST} if release.moved else {"apex": HOST, "www": f"www.{HOST}"}
     listeners = [
-        {"name": "edge", "namespace": pe.ADDON, "sectionName": name}
-        for name in ("apex", "www")
+        {"name": "edge", "namespace": pe.ADDON, "sectionName": name} for name in hosts
     ]
+    rules: list[dict[str, Any]] = [{"port": "http"}]
+    if release.moved:
+        path = {"path": {"type": "PathPrefix", "value": MOVED}}
+        header = {"set": {"X-Moved": "yes"}}
+        rules.append({"port": "http", "matches": [path], "responseHeaders": header})
     judge = {"templates": [{"templateName": name} for name in TEMPLATES]}
     config = {
         "STATIC_YML": yaml.safe_dump(STATIC_CONFIG, sort_keys=False),
@@ -188,8 +189,8 @@ def chart_values(image: str, release: Release) -> dict[str, Any]:
         "httpRoute": {
             "enabled": True,
             "parentRefs": listeners,
-            "hostnames": [HOST, f"www.{HOST}"],
-            "rules": [{"port": "http"}],
+            "hostnames": list(hosts.values()),
+            "rules": rules,
         },
         "canary": {
             "fastRollbackMinutes": FAST_ROLLBACK_MINUTES,
@@ -229,9 +230,14 @@ def render(run: Run, release: Release) -> list[dict[str, Any]]:
     return docs
 
 
-def _write(run: Run, release: Release) -> str:
-    """Put the release into the served repository; return its config checksum."""
+def _write(run: Run, release: Release, note: str = "") -> str:
+    """Put the release into the served repository; return its config checksum.
+
+    ``note`` changes an object that has nothing to do with the canary.
+    """
     docs = render(run, release)
+    if note:
+        cs._one(docs, "PodDisruptionBudget")["metadata"]["annotations"] = {NOTE: note}
     target = run.session.root / MANIFESTS
     target.mkdir(exist_ok=True)
     text = yaml.safe_dump_all(docs, sort_keys=False)
@@ -387,7 +393,7 @@ def _check_series(run: Run) -> None:
         for item in found
         if item.get("service") == NAME
     }
-    want = {
+    want: set[tuple[str, str | None, str | None]] = {
         (rate, revision, "synthetic")
         for rate in RATES
         for revision in ("stable", "canary")
@@ -447,6 +453,7 @@ def _install(run: Run) -> None:
 
 def application(source: Mapping[str, Any]) -> dict[str, Any]:
     """The Application of the website as the ApplicationSet of the services has it."""
+    template = ps.expected_appset()["spec"]["template"]["spec"]
     return {
         "apiVersion": f"{pt.ARGOPROJ}/v1alpha1",
         "kind": "Application",
@@ -459,11 +466,8 @@ def application(source: Mapping[str, Any]) -> dict[str, Any]:
                 "path": MANIFESTS,
             },
             "destination": {"server": pt.IN_CLUSTER, "namespace": NAMESPACE},
-            "ignoreDifferences": list(IGNORE_DIFFERENCES),
-            "syncPolicy": {
-                "automated": {"prune": True, "selfHeal": True},
-                "syncOptions": list(SYNC_OPTIONS),
-            },
+            "ignoreDifferences": template["ignoreDifferences"],
+            "syncPolicy": template["syncPolicy"],
         },
     }
 
@@ -479,6 +483,9 @@ def _deploy(run: Run) -> None:
     pt.commit_served(run.session.root, run.kube.runner, "release v1")
     pe._apply(run.session, [project, application(source)])
     _wait(run, "v1 is stable", lambda ro: _stable(ro, checksum), run.kube.timeout * 2)
+    if _weights(run) != {ALL}:
+        raise pt.E2EError(f"the first sync made the weights {_weights(run)}")
+    _note("the first sync created the routes with the weights 100 and 0")
 
 
 def _start_probes(run: Run) -> None:
@@ -512,31 +519,50 @@ def _check_network(run: Run) -> None:
 # ---------------------------------------------------------------- the cases
 
 
-def _sync_now(run: Run) -> None:
-    """Refresh and sync in the middle of a canary; the weights must stay."""
-    name = f"application/{APP}"
-    space = ("--namespace", pt.ARGOCD_NAMESPACE)
-    before = _dig(run.kube.json(*space, "get", name), "status", "operationState")
+def _sync(run: Run, message: str) -> None:
+    """Commit and wait until Argo CD has synced exactly this commit."""
+    sha = pt.commit_served(run.session.root, run.kube.runner, message)
     _refresh(run)
-    operation = {
-        "initiatedBy": {"username": APP},
-        "sync": {"syncOptions": list(SYNC_OPTIONS)},
-    }
-    patch = json.dumps({"operation": operation})
-    run.kube.run(*space, "patch", name, "--type=merge", "-p", patch)
+    space = ("--namespace", pt.ARGOCD_NAMESPACE)
     deadline = run.session.deadline()
     while True:
-        state = _dig(run.kube.json(*space, "get", name), "status", "operationState")
-        started = _dig(state, "startedAt") != _dig(before, "startedAt")
-        if started and _dig(state, "phase") == "Succeeded":
-            break
+        app = run.kube.json(*space, "get", f"application/{APP}")
+        state = _dig(app, "status", "operationState")
+        compared = _dig(app, "status", "sync")
+        in_sync = _dig(compared, "status") == "Synced"
+        applied = _dig(state, "syncResult", "revision")
+        succeeded = _dig(state, "phase") == "Succeeded"
+        if in_sync and succeeded and {_dig(compared, "revision"), applied} == {sha}:
+            return
         if run.kube.monotonic() >= deadline:
-            raise pt.E2EError(f"the sync did not succeed: {_dig(state, 'message')}")
+            raise pt.E2EError(f"{message} was not synced: {_dig(state, 'message')}")
         run.kube.sleep(pe.POLL_SECONDS)
+
+
+def _sync_other(run: Run) -> None:
+    """Sync another object in the middle of a canary; the traffic must stay."""
+    _write(run, V2, note="changed")
+    _sync(run, "change the PodDisruptionBudget")
     service = run.kube.json("--namespace", NAMESPACE, "get", "service", NAME)
     if _weights(run) != {HALF} or not _dig(service, "spec", "selector", HASH):
         raise pt.E2EError(f"a sync changed the traffic: {_weights(run)}")
-    _note("Argo CD synced in the middle of the canary and left the traffic alone")
+    _note("Argo CD synced another object in the canary and left the traffic alone")
+
+
+def _move(run: Run, moved: bool, weights: tuple[int, int]) -> None:
+    """Change the path, the header and the hosts of the route in Git only."""
+    start = run.kube.monotonic()
+    _write(run, replace(V6, moved=moved))
+    _sync(run, "change the route")
+    route = run.kube.json("--namespace", NAMESPACE, "get", rs.ROUTES, NAME)
+    text = json.dumps(_dig(route, "spec"))
+    found = (MOVED in text, "X-Moved" in text, f"www.{HOST}" not in text)
+    if set(found) != {moved}:
+        raise pt.E2EError(f"the change of the route did not arrive: {text}")
+    what = f"the changed route has the weights {weights} again"
+    _wait(run, what, lambda _ro: _weights(run) == {weights}, VERDICT_SECONDS)
+    seconds = run.kube.monotonic() - start
+    _note(f"route change: {seconds:.0f} s from the commit to the weights")
 
 
 def _halfway(run: Run, release: Release) -> str:
@@ -559,7 +585,7 @@ def _halfway(run: Run, release: Release) -> str:
 def _good(run: Run) -> str:
     """Case 1: the metrics promote a good release; return its pod hash."""
     checksum = _halfway(run, V2)
-    _sync_now(run)
+    _sync_other(run)
 
     def promoted(rollout: Any) -> bool:
         return _stable(rollout, checksum) and _weights(run) == {ALL}
@@ -648,7 +674,9 @@ def _left(run: Run) -> None:
 
     _wait(run, "v5-bad was left without an abort", back)
     checksum = _halfway(run, V6)
+    _move(run, True, HALF)
     _promote(run, V6, checksum)
+    _move(run, False, ALL)
     _halfway(run, V5)
     _note("v5-bad did not skip the analysis after v6 was promoted")
 

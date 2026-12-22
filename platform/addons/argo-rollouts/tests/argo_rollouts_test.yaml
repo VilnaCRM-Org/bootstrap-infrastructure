@@ -111,7 +111,7 @@ tests:
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-options"]
           value: Prune=false,Delete=false
-  - it: the namespace accepts no connection and reaches only DNS, the test API server and the metrics store
+  - it: the namespace accepts only the scrape of vmagent and reaches only DNS, the test API server and the metrics store
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy.yaml
     asserts:

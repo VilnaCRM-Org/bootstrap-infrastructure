@@ -284,7 +284,7 @@ Continuous integration runs automatically on every pull request. You can also va
   metrics come from and how to enable it.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
-  `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.
+  `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),

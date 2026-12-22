@@ -1460,9 +1460,10 @@ def fixture_cases() -> list[str]:
 def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
     assert k3d.run() == 0
     cases = fixture_cases()
+    apps = (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+    # "services" is the input of the discovery case, which builds its own objects.
     assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
-        path.stem
-        for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+        ["services", *(path.stem for path in apps)]
     )
     assert k3d.fake.events == [
         f"stage rewritten=False cases={cases}",
@@ -1656,6 +1657,36 @@ def test_edge_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     assert k3d.run() == 1
     assert "edge e2e exited 1: edge boom" in capsys.readouterr().err
     assert_cleaned(k3d)
+
+
+def test_the_canary_run_has_only_the_canary_phase(k3d: Harness) -> None:
+    assert k3d.run("--canary") == 0
+    joined = [" ".join(call) for call in k3d.fake.calls]
+    phases = [c for c in joined if ".py e2e " in c]
+    assert len(phases) == 1 and "platform_canary_e2e.py e2e" in phases[0]
+    argv = next(c for c in k3d.fake.calls if "platform_canary_e2e.py" in " ".join(c))
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--helm"].endswith("/tools/bin/helm")
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--repo"] == str(k3d.repo)
+    assert flags["--root"] == str(k3d.work / "srv/platform.git")
+    assert flags["--timeout"] == "10" and "--kubeconfig" in flags
+
+
+def test_the_other_runs_have_no_canary_phase(k3d: Harness) -> None:
+    assert k3d.run() == 0
+    assert k3d.fake.ran("platform_canary_e2e.py") == 0
+
+
+def test_a_phase_that_takes_too_long_shows_its_output(
+    k3d: Harness, capsys: Any
+) -> None:
+    late = subprocess.TimeoutExpired(["x"], 1, output="canary: v1 is stable")
+    k3d.fake.fail["platform_canary_e2e.py e2e"] = late
+    assert k3d.run("--canary") == 3
+    captured = capsys.readouterr()
+    assert "canary: v1 is stable" in captured.out
+    assert "canary e2e failed" in captured.err
 
 
 def test_tenancy_e2e_runner_errors_are_tool_errors(k3d: Harness, capsys: Any) -> None:

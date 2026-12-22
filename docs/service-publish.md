@@ -557,7 +557,7 @@ Check without logging in:
 
 ```bash
 helm registry logout ghcr.io
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.7.0 --destination "$(mktemp -d)"
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.8.0 --destination "$(mktemp -d)"
 ```
 
 It must print `Pulled:` and `Digest:`. After the first service main push (S6.3)

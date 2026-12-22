@@ -7,7 +7,7 @@ One catalog file per service, `platform/tenancy/tenants/<name>.yaml`, is the
 only input. The ApplicationSet `tenancy` renders the chart once per catalog file
 into Application `tenancy-<name>` (project `platform-tenancy`).
 `scripts/platform_tenancy.py` checks the catalog and the render offline
-(TN001-TN014), generates the tenant AppProjects, and runs the e2e tenancy phase.
+(TN001-TN016), generates the tenant AppProjects, and runs the e2e tenancy phase.
 
 ## Catalog file
 
@@ -24,6 +24,12 @@ tenant:
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
+  deploy:               # optional; without it the service is deployed nowhere
+    test: false
+    prod: false
+  syntheticLoad:        # optional; which environments may run the load of a canary
+    test: false
+    prod: false
 ```
 
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
@@ -52,6 +58,7 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
+| NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
@@ -255,6 +262,108 @@ widen egress. The control is the ValidatingAdmissionPolicy `vilna-tenancy-rbac`
 ([admission policies](admission-policies.md)). It only audits in test and prod until an
 environment is switched to `Deny`, which must happen before the first service is deployed
 there; no TN rule claims it.
+
+## Service discovery
+
+The ApplicationSet `services` creates the Applications of the services (S8.1). Each
+cluster creates only its own: the test cluster `<service>-test`, the prod cluster
+`<service>-prod`. A service gets one when all of these hold:
+
+1. it is in the catalog, which is the allow-list;
+2. `deploy.<env>` is `true` in its catalog file;
+3. its repository holds a release record (`deploy/chart/release.yaml`, written by
+   `release-pr.yml` of issue 438) with a chart digest, on `main` for test and on
+   `deploy/prod` for prod, both by their full name `refs/heads/…`, so a tag cannot take their place;
+4. its AppProject exists: `<service>-test` in test, `<service>` in prod.
+
+| Taken from | What |
+| --- | --- |
+| The catalog | Name, repository, chart repository, project, namespace, environment |
+| `release.yaml` | Digests of the chart and the image, chart version (an annotation) |
+| The chart, by digest | Templates, `values.yaml`, `values-<env>.yaml` |
+
+The chart comes from the registry (`oci://ghcr.io/vilnacrm-org/charts/<service>`), not
+from git, and its digest is the `targetRevision`. Argo CD v3.6.3 supports that for OCI
+sources, so a chart with another digest cannot be deployed. The image digest is passed
+as the Helm value `vilna-service.image.digest`.
+
+Argo CD does not validate `release.yaml`, so the template checks both digests: anything
+but 64 hex characters becomes the bare prefix `sha256:`. The Application of that service
+then fails to pull its chart, and the other services are not affected. The check is needed
+for safety too. Argo CD passes Helm parameters with `--set`, and v3.6.3 does not escape a
+comma after a backslash, so an unchecked digest could add other Helm values. A unit test
+shows both with real Helm.
+
+`deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
+environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips` and
+`vilna-route-secrets` of S6.5, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+and a tenant with `kafka: true` cannot be deployed until its second Application exists
+(S5.3).
+
+### How fast a release arrives
+
+A rollback commit on `deploy/prod` must reach prod in under 3 minutes (S8.8). Argo CD has
+no webhook here, so it polls:
+
+| Step | At most |
+| --- | --- |
+| The ApplicationSet looks at the release files (`requeueAfterSeconds: 60`) | 60 s |
+| The answer comes from the cache of the repo-server (`--revision-cache-expiration=30s`) | 30 s more |
+| Argo CD changes the Application, compares it at once and syncs | About 20 s, not measured |
+| Argo Rollouts gives all traffic to the version before | Seconds during a canary |
+
+The polling interval of the Applications does not matter for a release, because a change
+of their source starts a comparison at once. So it stays at the default.
+
+**Load on GitHub.** The clusters read public repositories without a credential. The cache
+limits each cluster to 2 `git ls-remote` calls per minute and repository. That is no REST
+API call, so the limit of 60 per hour does not apply, but GitHub publishes no limit for
+anonymous git and may refuse some calls under load. Running services are not affected
+then, but releases and rollbacks wait. If the ApplicationSet shows such errors in test,
+give the clusters a read-only credential before prod.
+
+**Measure it in test** before `deploy.prod: true`, five times, each under 180 seconds:
+
+1. Let a release start its canary in test and note that `/version.json` names both commits.
+2. Merge the revert of `deploy/chart/release.yaml` on `main`. The start is the time of
+   the merge.
+3. Ask `/version.json` on a new connection every second. The end is the first of 20
+   answers in a row that name only the old commit.
+4. For the parts, compare `status.operationState.startedAt` and `finishedAt` of the
+   Application `<service>-test` with the two times.
+
+Measure once more after a canary has finished. Argo Rollouts then runs all canary steps
+for the old version too, unless the Rollout has a `rollbackWindow`.
+
+### Weights of a canary
+
+Argo Rollouts changes the weights in the HTTPRoute, and Argo CD must not put them back. The
+Application therefore ignores exactly these weights, and `ApplyOutOfSyncOnly=true` leaves
+a route alone in which nothing else has changed. The first sync creates the route with the
+weights of the chart (100 and 0). A change of another field is applied as a whole, with the
+weights 100 and 0; a canary that runs at that moment gets no traffic until Argo Rollouts
+sets its weight again at its next look at the Rollout.
+
+Do not use `RespectIgnoreDifferences=true` here. It copies the ignored value from the
+cluster, but the rules of an HTTPRoute are one atomic list, so Argo CD v3.6.3 copies the
+whole list. A new path or header filter would then never arrive.
+
+### Switching a service on and off
+
+Create the branch `deploy/prod` before you set `deploy.prod: true`. A missing branch is
+an error of the whole ApplicationSet: Applications that exist keep running, but no
+service gets an update, and the root Application turns `Degraded`, which also stops a
+first boot. A missing or placeholder `release.yaml` is not an error.
+
+Setting a switch back to `false`, or deleting `release.yaml`, removes neither the
+Application nor its workloads (`create-update` and `preserveResourcesOnDeletion`).
+Delete the Application by hand after the switch is off.
+
+There is no credential for this in the cluster. The plan named the SCM Provider
+generator with a read-only App. It works in core mode, because the ApplicationSet
+controller runs there, but it needs the App key in both clusters: without one GitHub
+allows 60 requests per hour. It would only list repositories that must be in the catalog
+anyway. A private service repository would need a credential here.
 
 ## Adding a tenant
 

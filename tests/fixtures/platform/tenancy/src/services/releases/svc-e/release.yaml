@@ -1,0 +1,13 @@
+# Hostile on purpose. Argo CD v3.6.3 passes Helm parameters with --set and does not
+# escape a comma after a backslash, so an unchecked image digest would add a value.
+schemaVersion: 1
+service: svc-a
+tenant:
+  name: svc-a
+values:
+  env: prod
+image:
+  digest: 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\,vilna-service.replicas=9'
+chart:
+  version: "1.2.3\nx: y"
+  digest: latest

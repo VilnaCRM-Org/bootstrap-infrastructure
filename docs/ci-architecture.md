@@ -215,8 +215,8 @@ on the same head SHA. To get the full run, mark the PR ready for review.
   the real job is created, which can take minutes under runner contention. A
   failed check cannot let a merge through, and the real run replaces it. The
   `Detect changes` job in `pr-heavy.yml` is skipped on drafts.
-- The informational `Argo CD e2e (k3d)`, `Argo CD e2e (kind)` and `Edge Spike`
-  jobs are not required checks, so drafts skip them with
+- The informational `Argo CD e2e (k3d)`, `Argo CD e2e (kind)`, `Argo CD e2e (canary)`
+  (about an hour) and `Edge Spike` jobs are not required checks, so drafts skip them with
   `!github.event.pull_request.draft` in their `if:`.
 - On a draft PR, CI is "green" when every check passes except those three
   stubs. A PR-finishing flow therefore runs to fast-check green on the draft,

@@ -60,9 +60,12 @@ class Cluster:
         self.promoted = False
         self.fast = {"v1", "v2"}
         self.selector: dict[str, str] = {ce.HASH: "x"}
-        self.operation = 0
-        self.operation_phase = "Succeeded"
+        self.phase = "Succeeded"
+        self.synced: dict[str, Any] = {}
         self.kept = True
+        self.first = ce.ALL
+        self.route: dict[str, Any] = {}
+        self.route_arrives = True
         self.runs = 1
         self.phases: dict[str, str] = {}
         self.series = series()
@@ -96,16 +99,22 @@ class Cluster:
         header = yaml.safe_load(config)["http"]["middlewares"]["release"]["headers"]
         note = {ce.CHECKSUM: hashlib.sha256(text.encode()).hexdigest()}
         note.update(header["customResponseHeaders"])
+        rules = yaml.safe_load(text)["vilna-service"]["httpRoute"]
         pod = {"securityContext": {}, "containers": [{}]}
         template = {"metadata": {"annotations": note}, "spec": pod}
         rollout = {"kind": "Rollout", "spec": {"template": template}}
-        return "---\n" + yaml.safe_dump_all([rollout, {"kind": "Service"}])
+        budget = {"kind": "PodDisruptionBudget", "metadata": {}}
+        route = {"kind": "HTTPRoute", "spec": rules}
+        return "---\n" + yaml.safe_dump_all([rollout, budget, route])
 
     def commit(self) -> None:
         path = self.root / ce.MANIFESTS / "website.yaml"
         if not path.is_file():
             return
-        rollout = next(d for d in yaml.safe_load_all(path.read_text()) if d)
+        docs = {d["kind"]: d for d in yaml.safe_load_all(path.read_text()) if d}
+        rollout, self.synced = docs["Rollout"], docs["PodDisruptionBudget"]["metadata"]
+        if self.route_arrives or not self.route:
+            self.route = docs["HTTPRoute"]["spec"]
         notes = rollout["spec"]["template"]["metadata"]["annotations"]
         if notes["X-Release"] == self.release:
             return
@@ -153,8 +162,10 @@ class Cluster:
         return f"{release}-new" if again else release
 
     def weights(self) -> tuple[int, int]:
-        if not self.kept and self.operation:
+        if not self.kept and self.synced:
             return ce.ALL
+        if self.release == "v1":
+            return self.first
         moving = self.verdict() in ("Progressing", "Paused")
         return ce.HALF if moving else ce.ALL
 
@@ -164,8 +175,6 @@ class Cluster:
             self.applied.append(json.loads(text)["items"])
         if "--subresource=status" in args:
             self.promoted = True
-        if "patch" in args and f"application/{ce.APP}" in args:
-            self.operation += 1
         if "exec" in args:
             return done(self.execute(args))
         if "logs" in args and self.no_logs:
@@ -175,8 +184,9 @@ class Cluster:
 
     def get(self, joined: str) -> Any:
         if f"get application/{ce.APP}" in joined:
-            state = {"startedAt": self.operation, "phase": self.operation_phase}
-            return {"status": {"operationState": state}}
+            state = {"syncResult": {"revision": SHA}, "phase": self.phase}
+            sync = {"status": "Synced", "revision": SHA}
+            return {"status": {"operationState": state, "sync": sync}}
         if f"get applications.{pt.ARGOPROJ}" in joined:
             status = {"sync": {"status": "Synced", "revision": SHA}}
             status["health"] = {"status": "Healthy"}
@@ -197,7 +207,8 @@ class Cluster:
             names = ("website", "website-canary")
             pairs = zip(names, self.weights())
             refs = [{"name": name, "weight": weight} for name, weight in pairs]
-            return {"spec": {"rules": [{"backendRefs": refs}]}}
+            rules = [{**rule, "backendRefs": refs} for rule in self.route["rules"]]
+            return {"spec": {**self.route, "rules": rules}}
         if "get service website" in joined:
             return {"spec": {"selector": self.selector}}
         return None
@@ -253,7 +264,8 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
     out = capsys.readouterr().out
     lines = (
         "v1 is stable",
-        "Argo CD synced in the middle of the canary and left the traffic alone",
+        "the first sync created the routes with the weights 100 and 0",
+        "Argo CD synced another object in the canary and left the traffic alone",
         "v2 was promoted by the metrics",
         'all with namespace="observability"',
         "a visitor gets 200 from v2",
@@ -265,6 +277,9 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
         "v3-bad did not skip the analysis after v4-bad was promoted",
         "fast rollback: ",
         "v5-bad was left without an abort",
+        "the changed route has the weights (50, 50) again",
+        "a person promoted v6",
+        "the changed route has the weights (100, 0) again",
         "v5-bad did not skip the analysis after v6 was promoted",
         "canary: passed",
     )
@@ -300,8 +315,9 @@ def test_the_application_has_the_rights_of_the_website(cluster: Cluster) -> None
     options = app["spec"]["syncPolicy"]["syncOptions"]
     # With RespectIgnoreDifferences Argo CD would write the old rules back.
     assert options == ["ServerSideApply=true", "ApplyOutOfSyncOnly=true"]
-    paths = [item["jqPathExpressions"] for item in app["spec"]["ignoreDifferences"]]
-    assert paths[0] == [".spec.rules[].backendRefs[].weight"]
+    template = ce.ps.expected_appset()["spec"]["template"]["spec"]
+    for key in ("ignoreDifferences", "syncPolicy"):
+        assert app["spec"][key] == template[key]
 
 
 def test_the_probe_pods_fit_the_test_namespace(cluster: Cluster) -> None:
@@ -313,7 +329,8 @@ def test_the_probe_pods_fit_the_test_namespace(cluster: Cluster) -> None:
         if item["kind"] == "Pod"
     }
     assert set(pods) == {probe[0] for probe in ce.PROBES}
-    assert {pod["spec"]["priorityClassName"] for pod in pods.values()} == {"vilna-test"}
+    tenant = [pods[ce.LOAD_POD], pods[ce.WEB_POD]]
+    assert {pod["spec"]["priorityClassName"] for pod in tenant} == {"vilna-test"}
     labels = pods[ce.LOAD_POD]["metadata"]["labels"]
     assert labels == {"vilna.io/egress-synthetic-load": "true"}
 
@@ -342,7 +359,9 @@ CHANGES: list[tuple[dict[str, Any], str]] = [
     ({"answer": ""}, "a visitor got ('', ''), expected ('200', 'v1')"),
     ({"answer": "HTTP/1.1 200 OK\r\n\r\n"}, "a visitor got ('200', '')"),
     ({"open": {(ce.WEB_POD, ce.PROBES[5][2])}}, "traefik-load.edge.svc.cluster.local"),
-    ({"operation_phase": "Running"}, "the sync did not succeed"),
+    ({"phase": "Running"}, "change the PodDisruptionBudget was not synced"),
+    ({"first": ce.HALF}, "the first sync made the weights {(50, 50)}"),
+    ({"route_arrives": False}, "the change of the route did not arrive"),
     ({"kept": False}, "a sync changed the traffic"),
     ({"selector": {}}, "a sync changed the traffic"),
     ({"runs": 2}, "2 analysis steps of v2, expected one"),

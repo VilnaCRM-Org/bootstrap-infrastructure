@@ -170,13 +170,16 @@ jobs:
     if: ${{ !cancelled() && !github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
     name: Argo CD e2e (${{ matrix.cluster }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # `canary` is k3d with only the measured canary of the website (S9.9): one analysis
+    # takes 10 minutes, and there are several.
+    timeout-minutes: ${{ matrix.cluster == 'canary' && 90 || 25 }}
     strategy:
       fail-fast: false
       matrix:
         cluster:
           - k3d
           - kind
+          - canary
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:

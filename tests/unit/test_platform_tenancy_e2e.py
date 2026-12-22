@@ -20,6 +20,7 @@ from test_platform_tree_support import (
     add_tenancy,
     make_tree,
     pt,
+    tps,
     tpt,
 )
 
@@ -107,6 +108,9 @@ class Lab:
         self.live_edit: Any = None
         self.app_project = tpt.TENANCY_PROJECT
         self.extra_apps: list[Any] = []
+        self.set_errors = [tps.REJECTED]
+        self.discovered = list(tps.FIXTURE_APPS)
+        self.discovered_edit: Any = None
 
     # -- runner ------------------------------------------------------------
     def __call__(self, argv: list[str], **kwargs: Any) -> Any:
@@ -153,6 +157,7 @@ class Lab:
         if "exec" in args:
             return self.exec(args)
         for needle, handler in (
+            ("get applicationsets.argoproj.io", self.fixture_set),
             ("get applications.argoproj.io", self.applications),
             ("get namespaces -l", self.namespaces),
             ("get namespaces probe-svc-test", self.psa),
@@ -192,7 +197,33 @@ class Lab:
             )
         if self.garbage:
             items.append("not-an-app")
+        items += [self.discovered_app(name) for name in self.discovered]
         return reply(0, json.dumps({"items": items}))
+
+    def fixture_set(self, _joined: str) -> Any:
+        conditions = [
+            {"type": "ParametersGenerated", "status": "True", "message": "ok"},
+            *(
+                {"type": "ErrorOccurred", "status": "True", "message": text}
+                for text in self.set_errors
+            ),
+        ]
+        return reply(0, json.dumps({"status": {"conditions": conditions}}))
+
+    def discovered_app(self, name: str) -> Any:
+        """What Argo CD v3.6.3 makes of the fixture release of ``name``."""
+        service = name.removesuffix("-test")
+        base = self.repo / tpt.FIXTURE_REL / "src/services/releases"
+        record = yaml.safe_load((base / service / "release.yaml").read_text())
+        spec = {
+            "project": name,
+            "source": tps.expected_source(service, "test", record),
+            "destination": {"server": pt.IN_CLUSTER, "namespace": name},
+            "ignoreDifferences": [tps.ROUTE_WEIGHTS, tps.SERVICE_SELECTOR],
+        }
+        if self.discovered_edit:
+            self.discovered_edit(spec)
+        return {"metadata": {"name": name}, "spec": spec, "status": {}}
 
     def managed(self, stem: str) -> list[Any]:
         return [
@@ -824,6 +855,65 @@ def test_a_positive_control_that_never_syncs_fails(env: Env, capsys: Any) -> Non
     env.lab.synced = {"fixture-t24-ns"}
     assert env.run() == 1
     assert "fixture-t24-kafka did not sync" in capsys.readouterr().err
+
+
+def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None:
+    assert env.run("kind") == 0
+    out = capsys.readouterr().out
+    assert f"e2e: svc-a-test discovered at sha256:{'a' * 63}2" in out
+    assert "e2e: svc-e-test discovered at sha256:\n" in out
+    assert "e2e: svc-b-prod rejected without its AppProject" in out
+    applied = next(
+        json.loads(text) for text in env.lab.inputs if text and "fixture-serv" in text
+    )
+    kinds = [(item["kind"], item["metadata"]["name"]) for item in applied["items"]]
+    assert kinds == [
+        ("AppProject", "svc-a-test"),
+        ("AppProject", "svc-b-test"),
+        ("AppProject", "svc-e-test"),
+        ("ApplicationSet", "fixture-services-test"),
+        ("ApplicationSet", "fixture-services-prod"),
+    ]
+    # The sets go first, or they would create the Applications again.
+    order = [
+        env.lab.position(f"delete {kind}.argoproj.io {name}")
+        for kind, name in (
+            ("applicationsets", "fixture-services-test"),
+            ("applications", "svc-a-test"),
+            ("appprojects", "svc-a-test"),
+        )
+    ]
+    assert order == sorted(order)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            {"discovered": ["svc-a-test"]},
+            "expected ['svc-a-test', 'svc-b-test', 'svc-e-test']",
+        ),
+        (
+            {"discovered": ["svc-a-test", "svc-b-test", "svc-d-test"]},
+            "got ['svc-a-test', 'svc-b-test', 'svc-d-test']",
+        ),
+        ({"set_errors": []}, "no error"),
+        ({"set_errors": ["something else"]}, "something else"),
+        (
+            {"discovered_edit": lambda s: s["source"].update(targetRevision="1.2.3")},
+            "svc-a-test: expected",
+        ),
+        ({"discovered_edit": lambda s: s.update(project="x")}, "svc-a-test: expected"),
+    ],
+)
+def test_wrong_service_discovery_fails_and_is_removed(
+    env: Env, capsys: Any, change: dict[str, Any], message: str
+) -> None:
+    for name, value in change.items():
+        setattr(env.lab, name, value)
+    assert env.run("kind") != 0
+    assert message in capsys.readouterr().err
+    assert env.lab.ran("delete applicationsets.argoproj.io") == 1
 
 
 def test_leaked_escape_objects_fail(env: Env, capsys: Any) -> None:

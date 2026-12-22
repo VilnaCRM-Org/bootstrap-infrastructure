@@ -265,8 +265,10 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
         " && (needs.changes.result != 'success'"
         " || needs.changes.outputs.platform == 'true') }}"
     )
-    assert job["timeout-minutes"] == 25
-    matrix = {"cluster": ["k3d", "kind"]}
+    # The canary needs an hour: one analysis takes 10 minutes.
+    limit = "${{ matrix.cluster == 'canary' && 90 || 25 }}"
+    assert job["timeout-minutes"] == limit
+    matrix = {"cluster": ["k3d", "kind", "canary"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
     assert steps(job)[0]["with"] == {"persist-credentials": False}
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
@@ -330,8 +332,9 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "scripts/platform_tenancy.py" in block
     include = (
         "--include='scripts/platform_tree.py,scripts/platform_tenancy.py,"
-        "scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,"
-        "scripts/platform_edge.py,scripts/platform_admission.py,"
+        "scripts/platform_services.py,scripts/platform_chart_smoke.py,"
+        "scripts/platform_rollouts_smoke.py,scripts/platform_edge.py,"
+        "scripts/platform_canary_e2e.py,scripts/platform_admission.py,"
         "scripts/platform_observability.py'"
     )
     assert f"{include} --fail-under=100" in block
@@ -340,9 +343,11 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
     assert "tests/unit/test_platform_tenancy_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_services.py" in tests.group(1).split()
     assert "tests/unit/test_platform_admission.py" in tests.group(1).split()
     assert "tests/unit/test_platform_chart_smoke.py" in tests.group(1).split()
     assert "tests/unit/test_platform_edge.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_canary_e2e.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
