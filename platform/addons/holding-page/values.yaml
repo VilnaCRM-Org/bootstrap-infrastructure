@@ -1,0 +1,39 @@
+# Holding page. Disabled by default: every committed environment renders nothing
+# until a reviewed change enables it (see docs/holding-page.md, "Enable").
+enabled: false
+# image repository, tag and digest equal the pin addons.holding-page (PT009).
+image:
+  repository: ghcr.io/static-web-server/static-web-server
+  tag: 2.44.3
+  digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+replicas: 1
+antiAffinity:
+  required: false
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+# The Cloudflare zone of the environment, and the explicit hosts the route
+# answers for. Every host must be the zone or a first-level name below it.
+# Removing a host from this list hands it to another route (docs/holding-page.md,
+# "Hand over to the website").
+zone: ""
+hostnames: []
+# The edge Gateway the route attaches to. These MUST equal the Gateway that
+# S3.1 (#407) creates: `name` and `namespace` of the Gateway, and `sectionName`
+# of its plain-HTTP listener behind the tunnel (empty attaches to every listener
+# that admits the route). The Gateway must also admit this add-on's namespace
+# (`holding-page`) in `allowedRoutes`.
+gateway:
+  name: edge
+  namespace: edge
+  sectionName: ""
+# Pods allowed to reach the page: the edge proxy pods in `gateway.namespace`.
+# `edgePodLabels` MUST match the labels of the Traefik pods of S3.1.
+edgePodLabels:
+  app.kubernetes.io/name: traefik
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi

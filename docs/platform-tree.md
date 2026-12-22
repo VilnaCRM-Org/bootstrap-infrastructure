@@ -388,3 +388,9 @@ in the `cloudflared` namespace, which first boot creates. Its helm-unittest suit
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns and tunnel
 egress only; kubelet probes rely on k3s kube-router accepting node-local
 sources, which the k3d end-to-end test must prove before the add-on is enabled.
+
+`platform/addons/holding-page` is the second plain local chart (issue 772,
+S39.12): a static holding page for the apex, `www` and `app` hosts, disabled in
+every environment. Its project `addon-holding-page` allows ConfigMap, Service,
+Deployment, PodDisruptionBudget, NetworkPolicy and Gateway API `HTTPRoute` in
+the `holding-page` namespace; see [holding page](holding-page.md).

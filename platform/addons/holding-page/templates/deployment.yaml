@@ -1,0 +1,93 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: holding-page
+  labels:
+    {{- include "holding-page.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "holding-page.selector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "holding-page.labels" . | nindent 8 }}
+      annotations:
+        checksum/content: {{ print (.Files.Get "files/index.html") (.Files.Get "files/static-web-server.toml") | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if .Values.antiAffinity.required }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "holding-page.selector" . | nindent 18 }}
+      {{- end }}
+      containers:
+        - name: static-web-server
+          image: {{ include "holding-page.image" . | quote }}
+          args:
+            - --config-file
+            - /etc/static-web-server/static-web-server.toml
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: content
+              mountPath: /public
+              readOnly: true
+            - name: config
+              mountPath: /etc/static-web-server
+              readOnly: true
+      volumes:
+        - name: content
+          configMap:
+            name: holding-page
+            items:
+              - key: index.html
+                path: index.html
+        - name: config
+          configMap:
+            name: holding-page
+            items:
+              - key: static-web-server.toml
+                path: static-web-server.toml
+{{- end }}

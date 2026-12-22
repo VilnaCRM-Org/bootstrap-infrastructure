@@ -1,0 +1,207 @@
+suite: holding page
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+  - templates/service.yaml
+  - templates/httproute.yaml
+  - templates/networkpolicy.yaml
+  - templates/poddisruptionbudget.yaml
+tests:
+  - it: renders nothing with the committed values of every environment
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed test values
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed prod values
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed local values
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: test enabled runs one replica without required anti-affinity
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - notExists: {path: spec.template.spec.affinity}
+  - it: test enabled has no PodDisruptionBudget
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: prod enabled runs two replicas on different nodes
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+      - equal: {path: spec.strategy.rollingUpdate.maxUnavailable, value: 0}
+  - it: prod enabled has a PodDisruptionBudget with minAvailable 1
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - isKind: {of: PodDisruptionBudget}
+      - equal: {path: spec.minAvailable, value: 1}
+  - it: a PodDisruptionBudget with one replica fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, podDisruptionBudget: {enabled: true}}
+    template: templates/poddisruptionbudget.yaml
+    asserts:
+      - failedTemplate: {errorMessage: podDisruptionBudget.enabled requires replicas >= 2}
+
+  - it: the pod is hardened
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.enableServiceLinks, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.template.spec.securityContext.runAsUser, value: 65532}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.runAsNonRoot", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.runAsUser", value: 65532}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation", value: false}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem", value: true}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.capabilities.drop", value: [ALL]}
+      - equal: {path: "spec.template.spec.containers[0].securityContext.seccompProfile.type", value: RuntimeDefault}
+      - equal: {path: "spec.template.spec.containers[0].resources.requests.memory", value: 16Mi}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 64Mi}
+  - it: the image is the pinned tag and digest and reads the mounted config
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/static-web-server/static-web-server:2.44.3@sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [--config-file, /etc/static-web-server/static-web-server.toml]
+      - equal: {path: "spec.template.spec.containers[0].readinessProbe.httpGet.path", value: /health}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[0].readOnly", value: true}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[1].readOnly", value: true}
+  - it: a malformed image digest fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, image: {digest: "sha256:ABC"}}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "image.digest must match ^sha256:[0-9a-f]{64}$"}
+
+  - it: the page states its purpose, is noindex and loads no external asset
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["index.html"]', pattern: 'VilnaCRM is being prepared and will be available here soon\.'}
+      - matchRegex: {path: 'data["index.html"]', pattern: '<meta name="robots" content="noindex, nofollow">'}
+      - notMatchRegex: {path: 'data["index.html"]', pattern: '(?i)(https?:|//|<script|<img|<link|<iframe|mailto:|tel:)'}
+  - it: the server never caches, sends noindex and security headers, and holds no HSTS
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'Cache-Control = "no-store"'}
+      - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'X-Robots-Tag = "noindex, nofollow"'}
+      - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'X-Content-Type-Options = "nosniff"'}
+      - matchRegex: {path: 'data["static-web-server.toml"]', pattern: "default-src 'none'"}
+      - matchRegex: {path: 'data["static-web-server.toml"]', pattern: 'port = 8080'}
+      - notMatchRegex: {path: 'data["static-web-server.toml"]', pattern: '(?i)strict-transport-security'}
+  - it: the Service targets the named port
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/service.yaml
+    asserts:
+      - equal: {path: "spec.ports[0].port", value: 80}
+      - equal: {path: "spec.ports[0].targetPort", value: http}
+
+  - it: the test route lists the explicit hosts of the test zone and attaches to the edge Gateway
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/httproute.yaml
+    asserts:
+      - isKind: {of: HTTPRoute}
+      - equal: {path: spec.hostnames, value: [vilnacrmtest.com, www.vilnacrmtest.com, app.vilnacrmtest.com]}
+      - equal: {path: "spec.parentRefs[0].name", value: edge}
+      - equal: {path: "spec.parentRefs[0].namespace", value: edge}
+      - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
+      - notExists: {path: "spec.parentRefs[0].sectionName"}
+      - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
+  - it: the prod route lists the explicit hosts of the prod zone
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/httproute.yaml
+    asserts:
+      - equal: {path: spec.hostnames, value: [vilnacrm.com, www.vilnacrm.com, app.vilnacrm.com]}
+  - it: the Gateway reference and listener come from values
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, gateway: {name: public, namespace: gw, sectionName: http}}
+    template: templates/httproute.yaml
+    asserts:
+      - equal: {path: "spec.parentRefs[0].name", value: public}
+      - equal: {path: "spec.parentRefs[0].namespace", value: gw}
+      - equal: {path: "spec.parentRefs[0].sectionName", value: http}
+  - it: handing a host over removes it from the route
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, hostnames: [app.vilnacrmtest.com]}
+    template: templates/httproute.yaml
+    asserts:
+      - equal: {path: spec.hostnames, value: [app.vilnacrmtest.com]}
+  - it: a wildcard host fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, hostnames: ["*.vilnacrmtest.com"]}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: 'hostname "*.vilnacrmtest.com" must not be a wildcard'}
+  - it: a host outside the zone fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, hostnames: [www.vilnacrm.com]}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: 'hostname "www.vilnacrm.com" is not the zone "vilnacrmtest.com" or a name below it'}
+  - it: a lookalike suffix outside the zone fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, hostnames: [evilvilnacrmtest.com]}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: 'hostname "evilvilnacrmtest.com" is not the zone "vilnacrmtest.com" or a name below it'}
+  - it: an empty host list fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, hostnames: []}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: hostnames must list at least one host when enabled}
+  - it: a missing zone fails the render
+    values: [../values.yaml]
+    set: {enabled: true, hostnames: [vilnacrmtest.com]}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: zone is required when enabled}
+
+  - it: the NetworkPolicy admits only the edge proxy pods and allows no egress
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: edge}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
+              ports:
+                - {protocol: TCP, port: 8080}
+      - equal: {path: spec.egress, value: []}
