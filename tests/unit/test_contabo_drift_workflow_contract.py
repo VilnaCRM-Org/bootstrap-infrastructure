@@ -535,10 +535,37 @@ def test_drift_edge_pass_targets_the_edge_types_with_only_the_edge_token() -> No
     assert r2_pass < edge_pass < analyse
     edge_block = run[run.index('CLOUDFLARE_API_TOKEN="${edge_token}"') : analyse]
     assert "--refresh --expect-no-changes --json" in edge_block
-    assert '> "${out}/edge.raw.json" || edge_status=$?' in edge_block
+    assert (
+        '> "${out}/edge.raw.json" 2> "${out}/edge.stderr" || edge_status=$?'
+        in edge_block
+    )
     assert "--exclude" not in run[edge_pass - 200 : edge_pass + 40]
     assert run.count('CLOUDFLARE_API_TOKEN="${edge_token}"') == 1
     assert run.count('CLOUDFLARE_EDGE_READ_TOKEN="${edge_token}"') == 1
     assert '--preview "${out}/preview.raw.json" --pulumi-status "${r2_status}"' in run
     assert '--preview "${out}/edge.raw.json" --pulumi-status "${edge_status}"' in run
-    assert 'shred -u "${out}/preview.raw.json" "${out}/edge.raw.json"' in run
+    assert (
+        'shred -u "${out}/preview.raw.json" "${out}/edge.raw.json" \\\n'
+        '  "${out}/preview.stderr" "${out}/edge.stderr"'
+    ) in run
+
+
+def test_only_the_nightly_passes_the_equivalence_flag_and_stderr() -> None:
+    """The nightly proves its exits from stderr; idempotence stays strict."""
+    run = _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"]
+    assert "contabo_drift.py analyse --nightly-equivalence" in run
+    assert run.count("--nightly-equivalence") == 1
+    assert '> "${out}/preview.raw.json" 2> "${out}/preview.stderr"' in run
+    assert '--pulumi-stderr "${out}/preview.stderr"' in run
+    assert '--pulumi-stderr "${out}/edge.stderr"' in run
+    assert (
+        run.index('--pulumi-status "${r2_status}"')
+        < run.index('--pulumi-stderr "${out}/preview.stderr"')
+        < run.index('--pulumi-status "${edge_status}"')
+    )
+    assert 'cat "${out}/preview.stderr" >&2' in run
+    assert 'cat "${out}/edge.stderr" >&2' in run
+    idempotence = _step(PULUMI_JOBS, "idempotence", IDEMPOTENCE_STEP)["run"]
+    assert "contabo_drift.py analyse" in idempotence
+    assert "--nightly-equivalence" not in idempotence
+    assert "--nightly-equivalence" not in yaml.safe_dump(PULUMI_JOBS)

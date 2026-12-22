@@ -303,22 +303,30 @@ jobs:
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --refresh --expect-no-changes --json --show-sames "${excludes[@]}" \
-            > "${out}/preview.raw.json" || r2_status=$?
+            > "${out}/preview.raw.json" 2> "${out}/preview.stderr" || r2_status=$?
+          cat "${out}/preview.stderr" >&2
           edge_status=0
           CLOUDFLARE_API_TOKEN="${edge_token}" \
             pulumi -C "${PROJECT_DIR}" --non-interactive preview \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --refresh --expect-no-changes --json --show-sames "${targets[@]}" \
-            > "${out}/edge.raw.json" || edge_status=$?
+            > "${out}/edge.raw.json" 2> "${out}/edge.stderr" || edge_status=$?
+          cat "${out}/edge.stderr" >&2
+          # The stderr files let the analysis prove that a non-zero exit is
+          # the --expect-no-changes assertion (nightly equivalence only; the
+          # idempotence preview in contabo-pulumi.yml stays strict).
           analyse_status=0
           CLOUDFLARE_EDGE_READ_TOKEN="${edge_token}" \
-            .venv/bin/python scripts/contabo_drift.py analyse \
+            .venv/bin/python scripts/contabo_drift.py analyse --nightly-equivalence \
             --preview "${out}/preview.raw.json" --pulumi-status "${r2_status}" \
+            --pulumi-stderr "${out}/preview.stderr" \
             --preview "${out}/edge.raw.json" --pulumi-status "${edge_status}" \
+            --pulumi-stderr "${out}/edge.stderr" \
             --environment "${TARGET_ENVIRONMENT}" \
             --output "${out}/${TARGET_ENVIRONMENT}.report.json" || analyse_status=$?
-          shred -u "${out}/preview.raw.json" "${out}/edge.raw.json"
+          shred -u "${out}/preview.raw.json" "${out}/edge.raw.json" \
+            "${out}/preview.stderr" "${out}/edge.stderr"
           exit "${analyse_status}"
       - name: Upload the names-only drift report
         if: always()

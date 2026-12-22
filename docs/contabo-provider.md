@@ -618,7 +618,12 @@ of refresh noise, which the analyser now ignores, each by its narrowest path:
   that rule (confirmed read-only in the panel on 2026-12-22). The refreshed
   `rules` are compared without exactly one such trailing rule, and the
   `update` of `rules` the provider then plans is ignored when the live rules
-  are the program's plus exactly that rule. Port and source lists are sets
+  are the program's plus exactly that rule. This equivalence is the
+  nightly's policy only (`analyse --nightly-equivalence`), and it applies
+  only when the same preview's refresh produced the trailing rule: a refresh
+  step of the firewall precedes the update, its stored rules do not end with
+  the default rule, and the refreshed ones do. The post-apply idempotence
+  check never passes the flag, so any planned firewall update fails it. Port and source lists are sets
   in the provider schema, so they compare sorted. Every source entry is
   compared with both address families as explicit lists: the provider sends
   an unset family as `[]` (`getSrcCidrIpv6Addresses` returns an empty list)
@@ -645,8 +650,14 @@ of refresh noise, which the analyser now ignores, each by its narrowest path:
   still drift.
 
 A default-rule `update` still makes `pulumi preview --expect-no-changes` exit
-non-zero; the analyser counts that exit as explained, so the report is clean
-rather than failed. Any other non-zero exit without a change is still failed.
+non-zero. The nightly counts that exit as explained, so the report is clean
+rather than failed, only when it is provably the expect-no-changes
+assertion: the preview JSON is complete (it has `changeSummary` and
+`duration`) and has no error diagnostic, and the pass's captured stderr
+(`--pulumi-stderr`, never printed by the analyser and shredded afterwards)
+holds `no changes were expected but changes were proposed` and no other
+line. An interrupted, incomplete or otherwise failed preview, or any other
+non-zero exit without a change, is still failed.
 
 A `/pulumi <env> up` previews without `--refresh`, so it plans against the
 state, not the live object: it does not undo a live change the nightly found

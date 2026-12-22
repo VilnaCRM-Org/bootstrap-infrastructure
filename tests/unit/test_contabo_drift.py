@@ -1327,19 +1327,153 @@ def _prod_leg(*live: dict[str, Any], diffs: tuple[str, ...] = ("rules",)) -> Any
     steps = _refreshed(stored, refreshed, drift.FIREWALL_TYPE)
     plan = {**steps[1], "op": "update", "diffs": list(diffs)}
     plan["newState"] = {**steps[0]["oldState"], "outputs": {}}
-    return _preview(steps[0], plan)
+    return {**_preview(steps[0], plan), "duration": 1987664023}
+
+
+# The stderr of run 50919380569's prod R2 pass (its only stderr line).
+EXPECT_STDERR = "error: error: no changes were expected but changes were proposed\n"
+
+
+def _analyse_nightly(
+    tmp_path: Path,
+    document: object,
+    status: int = 255,
+    stderr: str | None = EXPECT_STDERR,
+) -> tuple[int, dict[str, Any]]:
+    """Run ``analyse`` as the nightly does: equivalence on, stderr captured."""
+    preview = _write(tmp_path / "preview.json", document)
+    captured = tmp_path / "preview.stderr"
+    captured.unlink(missing_ok=True)
+    if stderr is not None:
+        captured.write_text(stderr, encoding="utf-8")
+    output = tmp_path / "report.json"
+    code = drift.main(
+        [
+            "analyse",
+            "--nightly-equivalence",
+            "--preview",
+            str(preview),
+            "--pulumi-status",
+            str(status),
+            "--pulumi-stderr",
+            str(captured),
+            "--environment",
+            "prod",
+            "--output",
+            str(output),
+        ]
+    )
+    return code, json.loads(output.read_text(encoding="utf-8"))
 
 
 def test_contabo_default_rule_after_the_reviewed_rule_is_not_drift(
     tmp_path: Path,
 ) -> None:
     """The prod leg: reviewed rule plus Contabo's trailing default rule."""
-    code, report = _analyse(tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE), status=255)
+    code, report = _analyse_nightly(tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE))
     assert code == drift.EXIT_OK
     assert report["status"] == "clean"
     named = {**DEFAULT_RULE, "displayName": "Block all traffic"}
-    code, report = _analyse(tmp_path, _prod_leg(LIVE_RULE, named), status=255)
+    code, report = _analyse_nightly(tmp_path, _prod_leg(LIVE_RULE, named))
     assert (code, report["status"]) == (drift.EXIT_OK, "clean")
+    coloured = (
+        "\x1b[31merror: \x1b[0mno changes were expected but changes were proposed"
+    )
+    code, report = _analyse_nightly(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE), stderr=f"\n{coloured}\n\n"
+    )
+    assert (code, report["status"]) == (drift.EXIT_OK, "clean")
+
+
+def test_the_idempotence_check_keeps_the_default_rule_update(tmp_path: Path) -> None:
+    """Without ``--nightly-equivalence`` every planned operation counts."""
+    code, report = _analyse(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE), status=255, env="prod"
+    )
+    assert code == drift.EXIT_FINDINGS
+    assert [(c["op"], c["properties"]) for c in report["changes"]] == [
+        ("update", ["rules"])
+    ]
+    plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"][1]
+    code, report = _analyse(tmp_path, _preview(plan), status=255, env="prod")
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
+
+
+def test_a_default_rule_update_needs_the_refresh_to_produce_it(
+    tmp_path: Path,
+) -> None:
+    """No refresh before it, or a stored rule set already ending with it."""
+    plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"][1]
+    lone = {**_preview(plan), "duration": 1}
+    code, report = _analyse_nightly(tmp_path, lone)
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "pending")
+    document = _prod_leg(LIVE_RULE, DEFAULT_RULE)
+    refresh = document["steps"][0]
+    refresh["oldState"]["outputs"]["rules"] = _rules(LIVE_RULE, DEFAULT_RULE)
+    assert drift.default_rule_updates(document) == []
+    refresh["oldState"] = None
+    assert drift.default_rule_updates(document) == []
+
+
+@pytest.mark.parametrize(
+    ("document_change", "status", "stderr"),
+    [
+        ({}, 255, None),
+        ({}, 255, ""),
+        ({}, 255, EXPECT_STDERR + "error: preview interrupted\n"),
+        ({}, 255, "error: an unhandled error occurred\n"),
+        ({"duration": None}, 255, EXPECT_STDERR),
+        ({"duration": True}, 255, EXPECT_STDERR),
+        ({"changeSummary": None}, 255, EXPECT_STDERR),
+        ({"diagnostics": [{"severity": "error", "message": "x"}]}, 255, EXPECT_STDERR),
+    ],
+)
+def test_only_the_proven_expect_no_changes_exit_is_explained(
+    tmp_path: Path,
+    document_change: dict[str, Any],
+    status: int,
+    stderr: str | None,
+) -> None:
+    """An interrupted, incomplete or otherwise failed preview stays failed."""
+    document = {**_prod_leg(LIVE_RULE, DEFAULT_RULE), **document_change}
+    code, report = _analyse_nightly(tmp_path, document, status, stderr)
+    assert (code, report["status"]) == (drift.EXIT_FINDINGS, "failed")
+
+
+def test_expected_exit_needs_a_complete_mapping_document() -> None:
+    """A non-mapping document never proves the expected exit."""
+    assert not drift.expected_no_changes_exit(["x"], EXPECT_STDERR)
+    complete = {"changeSummary": {}, "duration": 1}
+    assert drift.expected_no_changes_exit(complete, EXPECT_STDERR)
+    assert not drift.expected_no_changes_exit(complete, " \n")
+
+
+def test_unpaired_stderr_files_are_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--pulumi-stderr`` repeats once per ``--preview`` when given."""
+    preview = _write(tmp_path / "p.json", _preview())
+    code = drift.main(
+        [
+            "analyse",
+            "--preview",
+            str(preview),
+            "--preview",
+            str(preview),
+            "--pulumi-stderr",
+            str(tmp_path / "missing.stderr"),
+            "--environment",
+            "test",
+            "--output",
+            str(tmp_path / "r.json"),
+        ]
+    )
+    assert code == drift.EXIT_REFUSED
+    assert "one --pulumi-stderr per --preview" in capsys.readouterr().err
+    assert drift._read_stderr(tmp_path / "missing.stderr") is None
+    binary = tmp_path / "binary.stderr"
+    binary.write_bytes(b"\xff\xfe")
+    assert drift._read_stderr(binary) is None
 
 
 @pytest.mark.parametrize(
@@ -1372,7 +1506,7 @@ def test_any_other_live_rule_difference_stays_drift(
     tmp_path: Path, live: tuple[dict[str, Any], ...]
 ) -> None:
     """An extra, missing, reordered or changed rule is drift, both steps."""
-    code, report = _analyse(tmp_path, _prod_leg(*live), status=255)
+    code, report = _analyse_nightly(tmp_path, _prod_leg(*live))
     assert code == drift.EXIT_FINDINGS
     assert report["status"] == "drift"
     assert [(c["op"], "rules" in c["properties"]) for c in report["changes"]] == [
@@ -1383,23 +1517,24 @@ def test_any_other_live_rule_difference_stays_drift(
 
 def test_a_default_rule_update_needs_rules_only_on_a_firewall(tmp_path: Path) -> None:
     """Another changed property, type, op or shape keeps the update."""
-    code, report = _analyse(
-        tmp_path,
-        _prod_leg(LIVE_RULE, DEFAULT_RULE, diffs=("rules", "name")),
-        status=255,
+    code, report = _analyse_nightly(
+        tmp_path, _prod_leg(LIVE_RULE, DEFAULT_RULE, diffs=("rules", "name"))
     )
     assert code == drift.EXIT_FINDINGS
     assert [(c["op"], c["kind"]) for c in report["changes"]] == [("update", "pending")]
-    plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"][1]
-    assert drift.default_rule_update(plan)
+    refresh, plan = _prod_leg(LIVE_RULE, DEFAULT_RULE)["steps"]
+    stored = refresh["oldState"]
+    assert drift.default_rule_update(plan, stored)
+    assert not drift.default_rule_update(plan, None)
     wrong = {**plan, "newState": {**plan["newState"], "type": INSTANCE_TYPE}}
-    assert not drift.default_rule_update(wrong)
-    assert not drift.default_rule_update({**plan, "op": "replace"})
-    assert not drift.default_rule_update({**plan, "diffs": []})
+    assert not drift.default_rule_update(wrong, stored)
+    assert not drift.default_rule_update({**plan, "op": "replace"}, stored)
+    assert not drift.default_rule_update({**plan, "diffs": []}, stored)
     broken = {**plan, "oldState": {**plan["oldState"], "outputs": {"rules": None}}}
-    assert not drift.default_rule_update(broken)
+    assert not drift.default_rule_update(broken, stored)
     no_inputs = {**plan, "newState": {**plan["newState"], "inputs": {}}}
-    assert not drift.default_rule_update(no_inputs)
+    assert not drift.default_rule_update(no_inputs, stored)
+    assert not drift.default_rule_update(plan, {**stored, "outputs": {}})
 
 
 def test_a_vanished_default_rule_or_an_unexplained_exit_is_not_clean(
@@ -1460,3 +1595,40 @@ def test_a_missing_address_family_is_an_explicit_empty_set() -> None:
     assert canonical(_rules(LIVE_RULE, bare_default), live=True) == canonical(
         _rules(DESIRED_RULE), live=False
     )
+
+
+def test_a_declared_default_rule_keeps_a_second_live_one_visible(
+    tmp_path: Path,
+) -> None:
+    """A program rule set ending in a default rule gets no allowance.
+
+    A trailing live default rule is then not Contabo's addition: the refresh
+    reports it and the planned update stays a change, even in the nightly.
+    """
+    declared = _rules(LIVE_RULE, DEFAULT_RULE)
+    stored = _prod_firewall(declared, declared, [])
+    refreshed = _prod_firewall(
+        declared, _rules(LIVE_RULE, DEFAULT_RULE, DEFAULT_RULE), REPORTED
+    )
+    steps = _refreshed(stored, refreshed, drift.FIREWALL_TYPE)
+    plan = {**steps[1], "op": "update", "diffs": ["rules"]}
+    plan["newState"] = {**steps[0]["oldState"], "outputs": {}}
+    document = {**_preview(steps[0], plan), "duration": 1}
+    code, report = _analyse_nightly(tmp_path, document)
+    assert code == drift.EXIT_FINDINGS
+    assert [(c["op"], "rules" in c["properties"]) for c in report["changes"]] == [
+        ("refresh", True),
+        ("update", True),
+    ]
+    assert drift.default_rule_updates(document) == []
+
+
+def test_ends_with_default_rule_refuses_unknown_shapes() -> None:
+    """Only one rule group whose last inbound rule is the default counts."""
+    assert drift._ends_with_default_rule(_rules(LIVE_RULE, DEFAULT_RULE))
+    assert not drift._ends_with_default_rule(_rules(LIVE_RULE))
+    assert not drift._ends_with_default_rule(_rules())
+    assert not drift._ends_with_default_rule([*_rules(), *_rules(DEFAULT_RULE)])
+    assert not drift._ends_with_default_rule([{"inbounds": None}])
+    assert not drift._ends_with_default_rule(["x"])
+    assert not drift._ends_with_default_rule(None)

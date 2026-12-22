@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
@@ -152,6 +153,19 @@ FIREWALL_DEFAULT_RULE: dict[str, Any] = {
     "status": "active",
 }
 FIREWALL_DEFAULT_RULE_NAME = "Block all traffic"
+# The default-rule equivalence is the nightly's policy only (``analyse
+# --nightly-equivalence``): the post-apply idempotence check promises zero
+# planned operations and never passes the flag. Even then an update counts as
+# the default rule only when this preview's refresh read the rule from
+# Contabo (the stored rules lack it, the refreshed ones end with it), and its
+# non-zero exit counts as explained only when it is provably the
+# ``--expect-no-changes`` assertion: a complete preview (``changeSummary``
+# and ``duration``) with no error diagnostic, whose stderr holds that one
+# message and nothing else.
+EXPECT_NO_CHANGES_LINE = re.compile(
+    r"(?:error: )+no changes were expected but changes were proposed"
+)
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 _HEALTHY = object()
 # The bridged Terraform providers keep ``__pulumi_raw_state_delta``, the shape
 # of each output as raw Terraform state (array lengths, renamed keys). It is
@@ -321,6 +335,17 @@ def _is_default_rule(rule: object) -> bool:
     return fields == FIREWALL_DEFAULT_RULE
 
 
+def _ends_with_default_rule(rules: object) -> bool:
+    """Return True when rules hold one group ending with the default rule."""
+    if not isinstance(rules, list) or len(rules) != 1:
+        return False
+    group = rules[0]
+    inbounds = group.get(FIREWALL_INBOUNDS) if isinstance(group, Mapping) else None
+    if not isinstance(inbounds, list) or not inbounds:
+        return False
+    return _is_default_rule(_canonical_rule(inbounds[-1]))
+
+
 def _firewall_rules(value: object, live: bool) -> object:
     """Return firewall rules in canonical form; an unknown shape as is.
 
@@ -376,6 +401,7 @@ def _section_diff(
         str(k): _comparable(str(k), v, type_token, after, False)
         for k, v in after.items()
     }
+    _keep_declared_default(before, after, now, type_token)
     quiet = _quiet_names(was, now, type_token)
     for state in (was, now):
         if RAW_STATE_DELTA in state:
@@ -388,6 +414,25 @@ def _section_diff(
         if before.get(key, _ABSENT) != after.get(key, _ABSENT)
         and was.get(key, _ABSENT) != now.get(key, _ABSENT)
     }
+
+
+def _keep_declared_default(
+    before: Mapping[str, Any],
+    after: Mapping[str, Any],
+    now: dict[str, Any],
+    type_token: object,
+) -> None:
+    """Compare the live firewall rules in full when the stored ones end in a default.
+
+    A trailing live default rule is then not Contabo's addition, so nothing
+    is left out of ``now``.
+    """
+    if (
+        type_token == FIREWALL_TYPE
+        and FIREWALL_RULES in after
+        and _ends_with_default_rule(before.get(FIREWALL_RULES))
+    ):
+        now[FIREWALL_RULES] = _firewall_rules(after[FIREWALL_RULES], live=False)
 
 
 def _quiet_names(
@@ -485,8 +530,6 @@ def step_change(
         kind = KIND_DRIFT
     else:
         properties = sorted(guard.changed_properties(step))
-        if default_rule_update(step):
-            return None
     return {
         "urn": guard.step_urn(step),
         "type": str(guard.step_state(step).get("type") or UNKNOWN_TYPE),
@@ -496,26 +539,50 @@ def step_change(
     }
 
 
-def default_rule_update(step: Mapping[str, Any]) -> bool:
+def default_rule_update(
+    step: Mapping[str, Any], stored: Mapping[str, Any] | None
+) -> bool:
     """Return True for a firewall update planned only for the default rule.
 
     After a refresh the provider plans to replace the live ``rules`` (the
     oldState outputs, read from Contabo) with the program's (the newState
-    inputs). When the update changes nothing but ``rules`` and the live rules
-    are the program's plus exactly one trailing Contabo default rule, the
-    update would rewrite an equivalent rule set: it is refresh noise.
+    inputs). ``stored`` is the URN's state before that refresh (the refresh
+    step's oldState). The update is refresh noise only when it changes nothing
+    but ``rules``, the refresh produced the trailing default rule (the stored
+    and program rules do not end with it, the live ones do), and the live
+    rules without it equal the program's.
     """
     if _step_op(step) != OP_UPDATE or guard.changed_properties(step) != {
         FIREWALL_RULES
     }:
         return False
-    if guard.step_state(step).get("type") != FIREWALL_TYPE:
+    if guard.step_state(step).get("type") != FIREWALL_TYPE or stored is None:
         return False
     live = _section(step.get("oldState"), "outputs").get(FIREWALL_RULES)
     desired = _section(step.get("newState"), "inputs").get(FIREWALL_RULES)
-    if not isinstance(live, list) or not isinstance(desired, list):
+    before = _section(stored, "outputs").get(FIREWALL_RULES)
+    if not all(isinstance(rules, list) for rules in (live, desired, before)):
+        return False
+    if not _ends_with_default_rule(live) or any(
+        _ends_with_default_rule(rules) for rules in (before, desired)
+    ):
         return False
     return _firewall_rules(live, live=True) == _firewall_rules(desired, live=False)
+
+
+def default_rule_updates(document: object) -> list[Mapping[str, Any]]:
+    """Return the default-rule updates of a preview, each after its refresh."""
+    stored: dict[str, Mapping[str, Any]] = {}
+    found = []
+    for step in guard.preview_steps(document):
+        urn = guard.step_urn(step)
+        if _step_op(step) == OP_REFRESH:
+            old = step.get("oldState")
+            if isinstance(old, Mapping):
+                stored.setdefault(urn, cast("Mapping[str, Any]", old))
+        elif default_rule_update(step, stored.get(urn)):
+            found.append(step)
+    return found
 
 
 def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -527,9 +594,14 @@ def _mark_drifted(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(changes, key=lambda item: (item["urn"], item["op"], item["type"]))
 
 
-def collect_changes(document: object) -> list[dict[str, Any]]:
-    """Return the sorted change records of a ``pulumi preview --json`` document."""
+def collect_changes(document: object, nightly: bool = False) -> list[dict[str, Any]]:
+    """Return the sorted change records of a ``pulumi preview --json`` document.
+
+    With ``nightly`` the default-rule updates (``default_rule_updates``) are
+    left out; without it every step counts (the idempotence check).
+    """
     steps = guard.preview_steps(document)
+    skipped = [id(step) for step in default_rule_updates(document)] if nightly else []
     following: dict[str, Mapping[str, Any]] = {}
     for step in steps:
         if _step_op(step) != OP_REFRESH:
@@ -537,7 +609,9 @@ def collect_changes(document: object) -> list[dict[str, Any]]:
     changes = [
         change
         for change in (
-            step_change(step, following.get(guard.step_urn(step))) for step in steps
+            step_change(step, following.get(guard.step_urn(step)))
+            for step in steps
+            if id(step) not in skipped
         )
         if change is not None
     ]
@@ -567,23 +641,55 @@ def _status(changes: Sequence[Mapping[str, Any]], failed: bool) -> str:
     return STATUS_PENDING if changes else STATUS_CLEAN
 
 
+def _complete_preview(document: object) -> bool:
+    """Return True for a preview document Pulumi finished writing."""
+    if not isinstance(document, Mapping):
+        return False
+    preview = cast("Mapping[str, Any]", document)
+    duration = preview.get("duration")
+    return (
+        isinstance(preview.get("changeSummary"), Mapping)
+        and isinstance(duration, int)
+        and not isinstance(duration, bool)
+    )
+
+
+def expected_no_changes_exit(document: object, stderr: str | None) -> bool:
+    """Return True when a preview's non-zero exit is ``--expect-no-changes``.
+
+    The preview must be complete (a ``changeSummary`` mapping and a numeric
+    ``duration``) and its stderr must hold the expect-no-changes message and
+    no other non-blank line. Anything else, including a missing stderr, is
+    an unsuccessful preview.
+    """
+    if stderr is None or not _complete_preview(document):
+        return False
+    lines = [ANSI_ESCAPE.sub("", line).strip() for line in stderr.splitlines()]
+    lines = [line for line in lines if line]
+    return bool(lines) and all(EXPECT_NO_CHANGES_LINE.fullmatch(x) for x in lines)
+
+
 def _part_findings(
-    document: object | None, pulumi_status: int
+    document: object | None,
+    pulumi_status: int,
+    nightly: bool = False,
+    stderr: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[Mapping[str, Any]], bool]:
     """Return the changes, error diagnostics and failed flag of one preview."""
     try:
-        changes = [] if document is None else collect_changes(document)
-        explained = document is not None and any(
-            default_rule_update(step) for step in guard.preview_steps(document)
+        changes = [] if document is None else collect_changes(document, nightly)
+        noise = (
+            nightly and document is not None and bool(default_rule_updates(document))
         )
         readable = document is not None
     except ValueError:
-        changes, explained, readable = [], False, False
+        changes, noise, readable = [], False, False
     errors = _diagnostics(document)
     # Failed whenever the check is incomplete: an unreadable preview, any
-    # error diagnostic, or a bad exit that no change explains. A default-rule
-    # update explains the exit of ``--expect-no-changes``. The changes found
-    # stay in the report.
+    # error diagnostic, or a bad exit that no change explains. A nightly
+    # default-rule update explains only the proven ``--expect-no-changes``
+    # exit. The changes found stay in the report.
+    explained = noise and expected_no_changes_exit(document, stderr)
     unexplained = not changes and not explained and pulumi_status != 0
     failed = not readable or bool(errors) or unexplained
     return changes, errors, failed
@@ -592,6 +698,8 @@ def _part_findings(
 def build_report(
     environment: str,
     parts: Sequence[tuple[object | None, int]],
+    nightly: bool = False,
+    stderrs: Sequence[str | None] | None = None,
 ) -> dict[str, Any]:
     """Build one report from (preview document, Pulumi exit status) pairs.
 
@@ -601,13 +709,17 @@ def build_report(
     that is a part has no steps, carries an error diagnostic, or exited
     non-zero with no change that explains it. ``pulumi_status`` is the first
     non-zero exit status, else 0. The report keeps only the count and URNs of
-    error diagnostics, never their messages.
+    error diagnostics, never their messages. ``nightly`` and ``stderrs`` (one
+    stderr text, or None, per part) apply the nightly equivalence policy.
     """
     changes: list[dict[str, Any]] = []
     errors: list[Mapping[str, Any]] = []
     failed = False
-    for document, pulumi_status in parts:
-        part_changes, part_errors, part_failed = _part_findings(document, pulumi_status)
+    texts = list(stderrs) if stderrs is not None else [None] * len(parts)
+    for (document, pulumi_status), stderr in zip(parts, texts, strict=True):
+        part_changes, part_errors, part_failed = _part_findings(
+            document, pulumi_status, nightly, stderr
+        )
         changes += part_changes
         errors += part_errors
         failed = failed or part_failed
@@ -665,13 +777,39 @@ def _read_preview(path: Path) -> object | None:
     return document
 
 
+def _read_stderr(path: Path | None) -> str | None:
+    """Return a captured Pulumi stderr; None when not given or unreadable.
+
+    The text is only matched, never printed: it may carry provider messages.
+    """
+    if path is None:
+        return None
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _per_preview(args: argparse.Namespace, flag: str, default: object) -> list[Any]:
+    """Return one ``--pulumi-<flag>`` value per ``--preview``, or the defaults."""
+    given = getattr(args, f"pulumi_{flag}") or [default] * len(args.preview)
+    if len(given) != len(args.preview):
+        raise DriftError(f"give one --pulumi-{flag} per --preview")
+    return list(given)
+
+
 def _run_analyse(args: argparse.Namespace) -> int:
     """Write the report of one or more previews and name every change in the log."""
-    statuses = args.pulumi_status or [0] * len(args.preview)
-    if len(statuses) != len(args.preview):
-        raise DriftError("give one --pulumi-status per --preview")
+    statuses = _per_preview(args, "status", 0)
+    stderr_paths = _per_preview(args, "stderr", None)
     documents = [_read_preview(path) for path in args.preview]
-    report = build_report(args.environment, list(zip(documents, statuses)))
+    texts = [_read_stderr(path) for path in stderr_paths]
+    report = build_report(
+        args.environment,
+        list(zip(documents, statuses)),
+        nightly=args.nightly_equivalence,
+        stderrs=texts,
+    )
     _write_json(args.output, report)
     print(f"contabo drift: {args.environment} is {report['status']}")
     for change in report["changes"]:
@@ -992,6 +1130,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--environment", choices=sorted(stack.ENVIRONMENT_STACKS), required=True
     )
     analyse.add_argument("--pulumi-status", type=int, action="append")
+    analyse.add_argument("--pulumi-stderr", type=Path, action="append")
+    analyse.add_argument(
+        "--nightly-equivalence",
+        action="store_true",
+        help="nightly only: treat a refreshed Contabo default firewall rule as noise",
+    )
     analyse.add_argument("--output", type=Path, required=True)
     body = commands.add_parser("issue-body", help="render a report as Markdown")
     body.add_argument("--report", type=Path, required=True)
