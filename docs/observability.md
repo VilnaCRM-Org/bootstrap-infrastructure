@@ -214,7 +214,7 @@ together and may use 2432 MiB; Argo CD sets neither and is planned with 0.45 GB.
 
 ## Enable
 
-Do test first, with two pull requests for the environment.
+Do test first, with at least two pull requests for the environment.
 
 **First,** set `observability: {enabled: true}` in the add-on `namespaces` and
 `enabled: true` in `monitoring-crds`. Nothing runs yet: this creates the namespace and the
@@ -232,7 +232,8 @@ two CRDs that the second one needs.
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
 3. Turn on the synthetic load, in the edge and for the tenant
-   ([Before it is enabled](vilna-service-chart.md#before-it-is-enabled)).
+   ([Before it is enabled](vilna-service-chart.md#before-it-is-enabled)). The tenant may
+   follow in a pull request of its own.
 
 A new service needs an entry in `services` and, for its namespace, an entry in
 `ADDON_EXTRA_NAMESPACES`, in the project and in `platform/rbac/observability.yaml`.
