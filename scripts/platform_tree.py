@@ -142,6 +142,7 @@ OBSERVABILITY_ADDON = "observability"
 SCRAPE_EXPRESSION = (
     'count(up{job="victoria-metrics-operator"} == 1)'
     ' and count(up{job="kube-state-metrics"} == 1)'
+    ' and count(up{job="argo-rollouts-metrics"} == 1)'
     ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
 )
 SCRAPE_QUERY = (
@@ -1931,6 +1932,7 @@ class E2EConfig:
     work: Path
     keep: bool
     timeout: int
+    canary: bool = False
 
     @property
     def kubeconfig(self) -> Path:
@@ -2504,6 +2506,7 @@ def _phase(deps: Deps, label: str, argv: list[str], timeout: float) -> None:
     try:
         result = deps.runner(argv, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
+        print(getattr(exc, "stdout", None) or "", flush=True)
         raise ToolError(f"{label} failed: {exc}") from exc
     print(result.stdout, end="", flush=True)
     if result.returncode != 0:
@@ -2568,6 +2571,16 @@ def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _phase(deps, "edge e2e", argv, cfg.timeout * 8)
 
 
+def _canary_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the metrics-gated canary of the website (S9.9); about 45 minutes."""
+    script = cfg.repo / "scripts" / "platform_canary_e2e.py"
+    argv = [sys.executable, str(script), "e2e", "--helm", state.tools["helm"]]
+    argv += ["--kubectl", state.tools["kubectl"], "--kubeconfig", str(cfg.kubeconfig)]
+    argv += ["--repo", str(cfg.repo), "--root", str(cfg.srv)]
+    argv += ["--timeout", str(cfg.timeout)]
+    _phase(deps, "canary e2e", argv, cfg.timeout * 13)
+
+
 def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     state.tools = _install_tools(cfg, deps)
     _create_cluster(cfg, deps, state, _node_image(cfg.repo, cfg.cluster))
@@ -2588,12 +2601,15 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
     _wait_scrape(kube, deps, addons, cfg.timeout)
-    _negative_cases(cfg, deps, kube, url)
-    _tenancy_e2e(cfg, deps, state, (url, sha))
-    _admission_e2e(cfg, deps, state)
-    _rollouts_smoke(cfg, deps, state)
-    _chart_smoke(cfg, deps, state)
-    _edge_e2e(cfg, deps, state)
+    if cfg.canary:
+        _canary_e2e(cfg, deps, state)
+    else:
+        _negative_cases(cfg, deps, kube, url)
+        _tenancy_e2e(cfg, deps, state, (url, sha))
+        _admission_e2e(cfg, deps, state)
+        _rollouts_smoke(cfg, deps, state)
+        _chart_smoke(cfg, deps, state)
+        _edge_e2e(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",
         flush=True,
@@ -2889,7 +2905,8 @@ def _cmd_e2e(args: argparse.Namespace, deps: Deps) -> int:
     name = deps.run_name()
     repo = Path(args.root).resolve()
     work = deps.workdir(name)
-    run_e2e(E2EConfig(repo, args.cluster, name, work, args.keep, timeout), deps)
+    cfg = E2EConfig(repo, args.cluster, name, work, args.keep, timeout, args.canary)
+    run_e2e(cfg, deps)
     return 0
 
 
@@ -2912,6 +2929,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "e2e": (
             ("--cluster", {"choices": ("k3d", "kind"), "required": True}),
             ("--keep", {"action": "store_true"}),
+            ("--canary", {"action": "store_true"}),
             root,
             timeout,
         ),
