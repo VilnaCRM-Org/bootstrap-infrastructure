@@ -160,41 +160,75 @@ tests:
         documentSelector:
           path: metadata.name
           value: website-egress-kafka
-  - it: renders default-deny, DNS and edge ingress on the serving port only
+  - it: renders default-deny, DNS and edge ingress as exact specs
     values:
       - ../values/valid/platform-objects.yaml
     asserts:
       - equal:
-          path: spec.policyTypes
-          value: [Ingress, Egress]
-        documentSelector:
-          path: metadata.name
-          value: website-default-deny
-      - notExists:
-          path: spec.ingress
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress, Egress]
         documentSelector:
           path: metadata.name
           value: website-default-deny
       - equal:
-          path: spec.egress[0].ports
+          path: spec
           value:
-            - protocol: UDP
-              port: 53
-            - protocol: TCP
-              port: 53
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: kube-system
+                    podSelector:
+                      matchLabels:
+                        k8s-app: kube-dns
+                ports:
+                  - protocol: UDP
+                    port: 53
+                  - protocol: TCP
+                    port: 53
         documentSelector:
           path: metadata.name
           value: website-allow-dns
       - equal:
-          path: spec.ingress
+          path: spec
           value:
-            - from:
-                - namespaceSelector:
-                    matchLabels:
-                      kubernetes.io/metadata.name: edge
-              ports:
-                - protocol: TCP
-                  port: 8080
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: edge
+                ports:
+                  - protocol: TCP
+                    port: 8080
+        documentSelector:
+          path: metadata.name
+          value: website-ingress-edge
+  - it: carries the UDP protocol of a service port into the ingress rule
+    values:
+      - ../values/valid/platform-objects-udp.yaml
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 8080
+            - protocol: UDP
+              port: 5140
         documentSelector:
           path: metadata.name
           value: website-ingress-edge
@@ -255,16 +289,34 @@ tests:
           path: metadata.name
           value: website-egress-valkey-history
       - equal:
-          path: spec.ingress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
-          value: api-gateway-test
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: api-gateway-test
+              ports:
+                - protocol: TCP
+                  port: 8080
         documentSelector:
           path: metadata.name
           value: website-ingress-api-gateway
       - equal:
-          path: spec.ingress[0].ports
+          path: spec
           value:
-            - protocol: TCP
-              port: 9090
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: RELEASE-NAME
+                app.kubernetes.io/name: website
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: observability
+                ports:
+                  - protocol: TCP
+                    port: 9090
         documentSelector:
           path: metadata.name
           value: website-ingress-observability
@@ -316,3 +368,49 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "value must be one of 'edge', 'api-gateway'"
+  - it: refuses a production env in a test namespace
+    release:
+      namespace: website-test
+    values:
+      - ../values/valid/platform-objects.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: platformObjects.env \"prod\" must be \"test\" in the namespace \"website-test\"; a \"-test\" namespace must not open the production data namespaces"
+  - it: accepts the test env in a test namespace and opens only test data namespaces
+    release:
+      namespace: website-test
+    values:
+      - ../values/valid/platform-objects.yaml
+    set:
+      vilna-service.platformObjects.env: test
+    asserts:
+      - equal:
+          path: spec.egress[0].to[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
+          value: kafka-test
+        documentSelector:
+          path: metadata.name
+          value: website-egress-kafka
+  - it: refuses peer discovery together with chart-owned policies
+    values:
+      - ../values/invalid/peer-discovery-with-platform-objects.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "vilna-service: peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role"
+  - it: fails a null egress, quota or quota field with a missing-property message
+    values:
+      - ../values/invalid/egress-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'egress'"
+  - it: fails a null quota
+    values:
+      - ../values/invalid/platform-objects-quota-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'quota'"
+  - it: fails a null quota field
+    values:
+      - ../values/invalid/platform-objects-quota-field-null.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "missing property 'cpu'"

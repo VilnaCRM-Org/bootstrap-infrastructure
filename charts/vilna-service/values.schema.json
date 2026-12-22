@@ -19,7 +19,10 @@
     "autoscaling",
     "resources",
     "runtimeConfig",
-    "httpRoute"
+    "httpRoute",
+    "egress",
+    "platformObjects",
+    "peerDiscovery"
   ],
   "properties": {
     "name": {
@@ -809,7 +812,11 @@
         "external": {
           "type": "boolean"
         }
-      }
+      },
+      "required": [
+        "classes",
+        "external"
+      ]
     },
     "platformObjects": {
       "type": "object",
@@ -839,7 +846,11 @@
             "scrape": {
               "type": "boolean"
             }
-          }
+          },
+          "required": [
+            "from",
+            "scrape"
+          ]
         },
         "nodeCidrs": {
           "type": "array",
@@ -875,7 +886,13 @@
               "minimum": 1,
               "maximum": 1000
             }
-          }
+          },
+          "required": [
+            "cpu",
+            "memory",
+            "memoryLimit",
+            "pods"
+          ]
         },
         "limitRange": {
           "type": "object",
@@ -901,9 +918,23 @@
               "pattern": "^[0-9]+(\\.[0-9]+)?(m|Ki|Mi|Gi|Ti)?$",
               "maxLength": 16
             }
-          }
+          },
+          "required": [
+            "defaultCpu",
+            "defaultMemory",
+            "defaultMemoryLimit",
+            "maxMemory"
+          ]
         }
-      }
+      },
+      "required": [
+        "enabled",
+        "env",
+        "ingress",
+        "nodeCidrs",
+        "quota",
+        "limitRange"
+      ]
     },
     "peerDiscovery": {
       "type": "object",
@@ -912,7 +943,10 @@
         "enabled": {
           "type": "boolean"
         }
-      }
+      },
+      "required": [
+        "enabled"
+      ]
     }
   },
   "$defs": {
