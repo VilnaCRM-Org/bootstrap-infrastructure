@@ -63,12 +63,15 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- fail "traefik.api must be null: the dashboard and the API stay off" -}}
 {{- end -}}
 {{- range $name, $port := $t.ports -}}
-{{- if and (ne $port.enabled false) (not (has $name (list "traefik" "web" "websecure"))) -}}
+{{- if and (ne $port.enabled false) (not (has $name (list "traefik" "web" "websecure" "metrics"))) -}}
 {{- fail (printf "traefik.ports.%s is not a known entry point of the edge" $name) -}}
 {{- end -}}
 {{- end -}}
-{{- if or $t.ports.traefik.hostPort ($t.ports.traefik.expose).default -}}
-{{- fail "traefik.ports.traefik must not be exposed" -}}
+{{- range $name := list "traefik" "metrics" -}}
+{{- $port := index $t.ports $name -}}
+{{- if or $port.hostPort ($port.expose).default -}}
+{{- fail (printf "traefik.ports.%s must not be exposed" $name) -}}
+{{- end -}}
 {{- end -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}

@@ -31,11 +31,14 @@ CHART = f"{pt.ADDONS_DIR}/{ADDON}"
 PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
 TRAEFIK = "traefik"
 WEB_PORT = 8000
+METRICS_PORT = 9100
 CHECKED_ENVIRONMENTS = ("test", "prod")
 HOSTNAME_KEY = "kubernetes.io/hostname"
 SYNC_WAVE_KEY = "argocd.argoproj.io/sync-wave"
 CONNECTOR = {"app.kubernetes.io/name": "cloudflared"}
 CONNECTOR_NAMESPACE = "cloudflared"
+SCRAPER = {"app.kubernetes.io/name": "vmagent"}
+SCRAPER_NAMESPACE = "observability"
 CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
@@ -176,7 +179,7 @@ def _availability_problems(docs: Docs) -> Iterator[str]:
 
 
 def _network_problems(docs: Docs) -> Iterator[str]:
-    """ED004: only the connector pods reach Traefik."""
+    """ED004: only the connector pods and the metrics scraper reach Traefik."""
     spec = _dig(_find(docs, "NetworkPolicy"), "spec")
     if not _selects(_dig(spec, "podSelector", "matchLabels"), _pod_labels(docs)):
         yield "the NetworkPolicy does not select the Traefik pods"
@@ -184,8 +187,16 @@ def _network_problems(docs: Docs) -> Iterator[str]:
         yield "the NetworkPolicy must cover Ingress and Egress"
     peer = _namespace_peer(CONNECTOR_NAMESPACE)
     peer["podSelector"] = {"matchLabels": CONNECTOR}
-    if _dig(spec, "ingress") != [{"from": [peer], "ports": _tcp(WEB_PORT)}]:
-        yield f"ingress must be only TCP {WEB_PORT} from the cloudflared pods"
+    scraper = _namespace_peer(SCRAPER_NAMESPACE)
+    scraper["podSelector"] = {"matchLabels": SCRAPER}
+    if _dig(spec, "ingress") != [
+        {"from": [peer], "ports": _tcp(WEB_PORT)},
+        {"from": [scraper], "ports": _tcp(METRICS_PORT)},
+    ]:
+        yield (
+            f"ingress must be only TCP {WEB_PORT} from the cloudflared pods "
+            f"and TCP {METRICS_PORT} from vmagent"
+        )
 
 
 def _namespace_peer(name: str) -> dict[str, Any]:
@@ -213,6 +224,22 @@ def _single_servers(rule: Mapping[str, Any]) -> bool:
     cidrs = [str(_dig(item, "ipBlock", "cidr")) for item in _list(rule.get("to"))]
     single = bool(cidrs) and all(cidr.endswith("/32") for cidr in cidrs)
     return single and rule.get("ports") == _tcp(API_PORT)
+
+
+def _metrics_problems(docs: Docs) -> Iterator[str]:
+    """ED002: metrics by route and Service on their own ClusterIP Service."""
+    arguments = {
+        argument
+        for item in _list(_dig(_pod_spec(docs), "containers"))
+        for argument in _list(item.get("args"))
+    }
+    for name in ("Routers", "Services"):
+        if f"--metrics.prometheus.add{name}Labels=true" not in arguments:
+            yield f"the metrics must carry the labels of {name.lower()}"
+    spec = _dig(_find(docs, "Service", f"{TRAEFIK}-metrics"), "spec")
+    ports = [port.get("port") for port in _list(_dig(spec, "ports"))]
+    if _dig(spec, "type") != "ClusterIP" or ports != [METRICS_PORT]:
+        yield f"Service traefik-metrics must be ClusterIP with only {METRICS_PORT}"
 
 
 def _egress_problems(docs: Docs) -> Iterator[str]:
@@ -321,6 +348,7 @@ def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
         ("ED001", _image_problems(docs, pin)),
         ("ED002", _service_problems(docs)),
         ("ED002", _pod_problems(docs)),
+        ("ED002", _metrics_problems(docs)),
         ("ED004", _network_problems(docs)),
         ("ED004", _egress_problems(docs)),
         ("ED005", _access_problems(docs)),
@@ -472,8 +500,15 @@ def _at(app: Any, sha: str) -> bool:
 def _install(session: Session) -> None:
     """Enable the add-ons in the order of docs/edge.md, through Argo CD."""
     labels = {PSA_ENFORCE: "restricted"}
-    meta = {"name": CONNECTOR_NAMESPACE, "labels": labels}
-    _apply(session, [{"apiVersion": "v1", "kind": "Namespace", "metadata": meta}])
+    spaces = [
+        {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {"name": name, "labels": labels},
+        }
+        for name in (CONNECTOR_NAMESPACE, SCRAPER_NAMESPACE)
+    ]
+    _apply(session, spaces)
     _enable_namespaces(session)
     _sync(session, "turn on the namespaces", [NAMESPACES])
     for name in (ADDON, HOLDING):
@@ -499,10 +534,10 @@ def _api_server(session: Session) -> list[str]:
 
 
 def _pod(
-    session: Session, name: str, labels: Mapping[str, str], script: str
+    session: Session, namespace: str, name: str, labels: Mapping[str, str]
 ) -> dict[str, Any]:
-    spec = tpt._pod_spec(session.image, script, "Never")
-    meta = {"name": name, "namespace": CONNECTOR_NAMESPACE, "labels": dict(labels)}
+    spec = tpt._pod_spec(session.image, "exec sleep 3600", "Never")
+    meta = {"name": name, "namespace": namespace, "labels": dict(labels)}
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
@@ -510,11 +545,11 @@ def _start(session: Session) -> None:
     """Start the header echo of docs/edge.md, the connector and an intruder."""
     text = (session.repo / ECHO_MANIFEST).read_text(encoding="utf-8")
     objects = list(yaml.safe_load_all(text))
-    idle = "exec sleep 3600"
     pods = [
         next(item for item in objects if item["kind"] == "Pod"),
-        _pod(session, "connector", CONNECTOR, idle),
-        _pod(session, "intruder", {"app": "intruder"}, idle),
+        _pod(session, CONNECTOR_NAMESPACE, "connector", CONNECTOR),
+        _pod(session, CONNECTOR_NAMESPACE, "intruder", {"app": "intruder"}),
+        _pod(session, SCRAPER_NAMESPACE, "vmagent", SCRAPER),
     ]
     _apply(session, [*objects, *pods[1:]])
     end = session.deadline()
@@ -524,8 +559,10 @@ def _start(session: Session) -> None:
         session.kube.retry("wait", "--for=condition=Ready", *target, deadline=end)
 
 
-def _exec(session: Session, pod: str, script: str) -> str:
-    space = ("--namespace", CONNECTOR_NAMESPACE)
+def _exec(
+    session: Session, pod: str, script: str, namespace: str = CONNECTOR_NAMESPACE
+) -> str:
+    space = ("--namespace", namespace)
     return session.kube.run(*space, "exec", pod, "--", "sh", "-c", script)
 
 
@@ -579,16 +616,37 @@ def _check_headers(session: Session, host: str) -> None:
     _note("an unknown host gets 404")
 
 
+def _check_metrics(session: Session) -> None:
+    """The scraper reads the requests of the holding page by backend Service."""
+    host = f"{TRAEFIK}-metrics.{ADDON}.svc.cluster.local"
+    script = f"wget -q -T 5 -O - http://{host}:{METRICS_PORT}/metrics"
+    text = _exec(session, "vmagent", script, SCRAPER_NAMESPACE)
+    lines = [
+        line
+        for line in text.splitlines()
+        if line.startswith("traefik_service_requests_total{")
+    ]
+    if not any(f"-svc-{HOLDING}-{HOLDING}-" in line for line in lines):
+        raise pt.E2EError(f"no request count for the holding page: {lines[:5]}")
+    _note("the metrics count the requests of the holding page by Service")
+
+
 def _check_intruder(session: Session) -> None:
-    """A pod without the connector label cannot reach Traefik (k3d enforces it)."""
+    """Other pods reach neither port, nor the connector the metrics (k3d only)."""
     if session.cluster != "k3d":
         _note("NetworkPolicy probe skipped on kind")
         return
-    script = f"nc -z -w 3 {EDGE_HOST} 80 && echo open || echo blocked"
-    got = _exec(session, "intruder", script).strip()
-    if got != "blocked":
-        raise pt.E2EError(f"a pod that is not the connector reached the edge: {got}")
-    _note("a pod that is not the connector is blocked")
+    metrics = f"{TRAEFIK}-metrics.{ADDON}.svc.cluster.local {METRICS_PORT}"
+    for pod, target in (
+        ("intruder", f"{EDGE_HOST} 80"),
+        ("intruder", metrics),
+        ("connector", metrics),
+    ):
+        script = f"nc -z -w 3 {target} && echo open || echo blocked"
+        got = _exec(session, pod, script).strip()
+        if got != "blocked":
+            raise pt.E2EError(f"pod {pod} reached {target}: {got}")
+        _note(f"pod {pod} is blocked from {target}")
 
 
 @dataclass(frozen=True)
@@ -763,6 +821,7 @@ def run_e2e(session: Session) -> None:
         _start(session)
         _check_holding_page(session, hosts)
         _check_headers(session, www)
+        _check_metrics(session)
         _check_intruder(session)
         _open_edge_namespace(session)
         _check_policy(session)

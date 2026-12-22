@@ -605,9 +605,9 @@ enable order and hostPort policy are in [edge](edge.md).
 | Rule | Fails when |
 | --- | --- |
 | ED001 | The Traefik image is not the pinned one. |
-| ED002 | The Service is not a ClusterIP with only port 80, does not select the pods, or a pod uses a hostPort, the node network or another web port. |
+| ED002 | The Service is not a ClusterIP with only port 80, does not select the pods, or a pod uses a hostPort, the node network or another web port. Or the metrics lack the route or Service labels or their own ClusterIP Service. |
 | ED003 | Prod has fewer than two replicas, no required hostname anti-affinity that selects its own pods, or no PodDisruptionBudget that selects them and allows one eviction. |
-| ED004 | The NetworkPolicy does not select the pods or admits anything but the connector pods on the web port, or egress is more than kube-dns, single API servers on 6443 and port 8080 of the route namespaces. |
+| ED004 | The NetworkPolicy does not select the pods or admits anything but the connector pods on the web port and vmagent on 9100, or egress is more than kube-dns, single API servers on 6443 and port 8080 of the route namespaces. |
 | ED005 | A cluster-wide role can read Secrets, or a role can do more than read and update status. |
 | ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
 | ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |

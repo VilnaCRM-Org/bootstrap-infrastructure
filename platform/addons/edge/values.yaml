@@ -102,8 +102,18 @@ traefik:
   # The chart role reads every Secret of the cluster; templates/rbac.yaml replaces it.
   rbac:
     enabled: false
+  # Requests by route and by backend Service, for vmagent of the add-on
+  # `observability` only: the NetworkPolicy admits nobody else, and the port is not
+  # on the Service `traefik`.
   metrics:
-    prometheus: null
+    prometheus:
+      entryPoint: metrics
+      addEntryPointsLabels: false
+      addRoutersLabels: true
+      addServicesLabels: true
+      buckets: "0.005,0.01,0.025,0.05,0.1,0.25,0.5,1,2.5,5,10"
+      service:
+        enabled: true
   ports:
     web:
       port: 8000
@@ -114,7 +124,9 @@ traefik:
     websecure:
       enabled: false
     metrics:
-      enabled: false
+      port: 9100
+      expose:
+        default: false
   service:
     spec:
       type: ClusterIP

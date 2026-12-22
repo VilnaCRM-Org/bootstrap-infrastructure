@@ -36,6 +36,17 @@ spec:
             matchLabels:
               app.kubernetes.io/name: cloudflared
       {{- end }}
+    # Metrics, for the scraper of the add-on `observability` only.
+    - ports:
+        - protocol: TCP
+          port: {{ $ports.metrics.port }}
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmagent
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
     - to:
