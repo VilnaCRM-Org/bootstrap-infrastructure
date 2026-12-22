@@ -37,6 +37,7 @@ ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
+CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 NODE_IMAGE_TOOLS = ("k3d", "kind")
 PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
 HOST_TOOL_NAMES = ("cloudflared",)
@@ -168,6 +169,18 @@ _SCHEMA_CHART_OPTIONAL = {
     "upstream": bool,
 }
 _SCHEMA_IMAGE = {"name": str, "tag": None}
+_SCHEMA_AGE_WAIVER = {
+    "addon": str,
+    "chart": dict,
+    "image": dict,
+    "released": dt.date,
+    "approved_by": str,
+    "approved": dt.date,
+    "reason": str,
+    "expires": dt.date,
+}
+_SCHEMA_WAIVER_CHART = {"version": str, "archive_sha256": str}
+_SCHEMA_WAIVER_IMAGE = {"name": str, "tag": str, "digest": str}
 _SOURCE_REQUIRES = {"local": "path", "helm": "repository", "oci": "repository"}
 
 Runner = Callable[..., Any]
@@ -234,6 +247,7 @@ class Report:
     findings: list[Finding] = field(default_factory=list)
     stages: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
+    notices: list[str] = field(default_factory=list)
 
     def add(self, stage: str, found: Sequence[Finding]) -> None:
         """Record one stage's findings."""
@@ -252,6 +266,7 @@ class Report:
             "exit_code": self.exit_code(),
             "error": self.error,
             "stages": self.stages,
+            "notices": self.notices,
             "findings": [asdict(item) for item in self.findings],
         }
         return json.dumps(payload, indent=2, sort_keys=True) + "\n"
@@ -399,6 +414,8 @@ def _check_keys(
 def _check_root(ctx: Context, data: Any) -> list[Finding]:
     required: dict[str, Any] = {"schema_version": None, "addons": dict}
     optional: dict[str, Any] = {"tools": dict, "build_images": dict}
+    if not ctx.fixture_mode:
+        optional["age_waiver"] = dict
     findings = _check_keys(ctx, "", data, required, optional)
     root = _as_map(data)
     version = root.get("schema_version")
@@ -435,6 +452,116 @@ def _check_dates(ctx: Context, path: str, entry: Mapping[Any, Any]) -> list[Find
         message = f"age is {age} days; at least {MINIMUM_RELEASE_AGE_DAYS} required"
         return [_finding(ctx, "PV007", _join(path, "adopted"), message)]
     return []
+
+
+def _archive_sha256(root: Path, chart: Mapping[Any, Any]) -> str:
+    """The sha256 of the vendored upstream chart archive, or ``missing``."""
+    chart_dir, _problem = _local_chart_dir(root, chart)
+    name = f"{chart.get('name')}-{chart.get('version')}.tgz"
+    archive = chart_dir / "charts" / name if chart_dir else None
+    if archive is None or not archive.is_file():
+        return "missing"
+    return hashlib.sha256(archive.read_bytes()).hexdigest()
+
+
+def _waiver_pin_problems(
+    root: Path, waiver: Mapping[Any, Any], addon: Mapping[Any, Any]
+) -> list[str]:
+    """Every value of the waiver that differs from the add-on's pin."""
+    chart = _as_map(addon.get("chart"))
+    wanted = {
+        "chart.version": (waiver["chart"]["version"], chart.get("version")),
+        "chart.archive_sha256": (
+            waiver["chart"]["archive_sha256"],
+            _archive_sha256(root, chart),
+        ),
+        "released": (waiver["released"], addon.get("released")),
+    }
+    problems = [
+        f"{key} {want} differs from the pin, which has {got}"
+        for key, (want, got) in wanted.items()
+        if want != got
+    ]
+    if addon.get("images") != [waiver["image"]]:
+        problems.append("the pin must have exactly the image of the waiver")
+    return problems
+
+
+def _waiver_date_problems(
+    waiver: Mapping[Any, Any], adopted: Any, today: dt.date
+) -> list[str]:
+    """The waiver covers one adoption inside the 14 days, and is still needed."""
+    end = waiver["released"] + dt.timedelta(days=MINIMUM_RELEASE_AGE_DAYS)
+    problems = []
+    if waiver["expires"] != end:
+        problems.append(f"expires must be {end}, when the release is 14 days old")
+    if not waiver["released"] <= waiver["approved"] <= today:
+        problems.append("approved must lie between the release and today")
+    if type(adopted) is not dt.date or not waiver["approved"] <= adopted < end:
+        problems.append(
+            f"it covers only an adoption from {waiver['approved']} to {end}"
+        )
+    return problems
+
+
+def _check_age_waiver(
+    ctx: Context, data: Mapping[Any, Any]
+) -> tuple[str | None, list[Finding]]:
+    """PV016: the add-on whose PV007 is waived, or why the waiver is void."""
+    waiver = data.get("age_waiver")
+    if ctx.fixture_mode or not isinstance(waiver, dict):
+        return None, []
+    path = "age_waiver"
+    findings = _check_keys(ctx, path, waiver, _SCHEMA_AGE_WAIVER, {})
+    for key, schema in (
+        ("chart", _SCHEMA_WAIVER_CHART),
+        ("image", _SCHEMA_WAIVER_IMAGE),
+    ):
+        if isinstance(waiver.get(key), dict):
+            child = _join(path, key)
+            findings += _check_keys(ctx, child, waiver[key], schema, {})
+    findings += [
+        _finding(ctx, "PV001", _join(path, key), "must be a date without a time")
+        for key in ("released", "approved", "expires")
+        if isinstance(waiver.get(key), dt.datetime)
+    ]
+    if findings:
+        return None, findings
+    addon = _as_map(_as_map(data.get("addons")).get(waiver["addon"]))
+    problems = _waiver_pin_problems(ctx.root, waiver, addon)
+    problems += _waiver_date_problems(waiver, addon.get("adopted"), ctx.today)
+    if not problems:
+        return waiver["addon"], []
+    message = f"{'; '.join(problems)}. Delete age_waiver, which no longer applies"
+    return None, [_finding(ctx, "PV016", path, message)]
+
+
+def age_waiver_notice(data: Any, today: dt.date) -> str:
+    """The reminder to remove an age waiver from its end date on, or ``""``.
+
+    It is a warning and not a finding. The date alone must not turn ``main`` red,
+    and from that date on the waived release has reached the required age.
+    """
+    waiver = _as_map(_as_map(data).get("age_waiver"))
+    expires = waiver.get("expires")
+    if type(expires) is not dt.date or today < expires:
+        return ""
+    addon = waiver.get("addon")
+    return (
+        f"PV016 the age waiver of {addon} ended on {expires}. In one change, delete "
+        f"the age_waiver block from {PINS_PATH} and set addons.{addon}.adopted to "
+        "the date of that change. This is a warning; the check still passes."
+    )
+
+
+def _notices(pins: Path, today: dt.date) -> list[str]:
+    """Print the reminders as GitHub annotations and return them."""
+    data, _findings = load_pins(pins, str(pins))
+    notice = age_waiver_notice(data, today)
+    if not notice:
+        return []
+    print(f"::warning file={PINS_PATH}::{notice}")
+    return [notice]
 
 
 def _tool_version_ok(name: str, version: Any) -> bool:
@@ -892,12 +1019,19 @@ def check_document(ctx: Context, data: Any, base: Any) -> list[Finding]:
                 ctx, data["build_images"], _as_map(base).get("build_images")
             )
         )
+    waived, waiver_findings = _check_age_waiver(ctx, data)
+    findings.extend(waiver_findings)
+    waived_path = f"addons.{waived}.adopted"
     base_addons = _as_map(_as_map(base).get("addons")) if base is not None else {}
     for key, addon in _as_map(data.get("addons")).items():
         base_addon = (
             base_addons.get(key) if isinstance(base_addons.get(key), dict) else None
         )
-        findings.extend(_check_addon(ctx, key, addon, base_addon))
+        findings.extend(
+            item
+            for item in _check_addon(ctx, key, addon, base_addon)
+            if (item.rule, item.path) != ("PV007", waived_path)
+        )
     return findings
 
 
@@ -1569,6 +1703,31 @@ def load_addons(paths: Sequence[Path]) -> tuple[dict[Any, Any], list[Finding]]:
     return merged, findings
 
 
+def _rendered_crd_schemas(files: Sequence[Path], dest: Path) -> list[str]:
+    """Turn the CRDs of the renders into schemas; return the extra location.
+
+    A custom resource is validated against the CRD that the same render installs,
+    for example the edge Gateway against the vendored Gateway API bundle.
+    """
+    # Imported here because platform_library_chart_crd imports this module. Its
+    # ToolError is another class when this file runs as a script.
+    import platform_library_chart_crd as crd
+
+    found = False
+    for path in files:
+        for doc in yaml.safe_load_all(path.read_text(encoding="utf-8")):
+            if _as_map(doc).get("kind") != "CustomResourceDefinition":
+                continue
+            found = True
+            try:
+                schemas = crd._crd_schemas(doc, str(path))
+            except crd.pv.ToolError as exc:
+                raise ToolError(str(exc)) from exc
+            for name, schema in schemas:
+                _write_text(dest / name, json.dumps(schema, default=str))
+    return ["-schema-location", f"{dest}/{CRD_SCHEMA_TEMPLATE}"] if found else []
+
+
 def _kubeconform_argv(binary: Path, pin: Mapping[Any, Any], cache: Path) -> list[str]:
     fallback = pin.get("fallback_schema_location")
     extra = ["-schema-location", str(fallback)] if fallback is not None else []
@@ -1619,6 +1778,7 @@ def run_kubeconform(
     cache = render_dir.parent / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
+    argv += _rendered_crd_schemas(files, cache / "crd-schemas")
     result = run_bounded(
         [*argv, *map(str, files)],
         closed_env(cache),
@@ -1792,6 +1952,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     )
     if not args.fixture_mode and _is_real_pins(pins, root):
         findings.extend(_real_pin_findings(pins, root))
+        _notices(pins, deps.clock())
     return _emit(findings)
 
 
@@ -1955,6 +2116,7 @@ def _cmd_ci(args: argparse.Namespace, deps: Deps) -> int:
     base = _ci_base(args.base_root)
     report = Report()
     _ci_checks(root, base, deps, report)
+    report.notices = _notices(root / PINS_PATH, deps.clock())
     try:
         if _tool_pins_usable(report):
             _ci_render(root, base, out, deps, report)

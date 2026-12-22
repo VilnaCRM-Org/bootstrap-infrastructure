@@ -1,0 +1,731 @@
+"""Checks and e2e phase of scripts/platform_edge.py with a fake helm and cluster."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import json
+import shutil
+import subprocess  # nosec B404
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_platform_tree_support import ROOT, pt
+
+pe = importlib.import_module("platform_edge")
+
+LABELS = {
+    "app.kubernetes.io/name": "traefik",
+    "app.kubernetes.io/instance": "edge-edge",
+}
+PIN = pt._load_yaml_file(ROOT / pt.PINS_PATH)["addons"]["edge"]
+IMAGE = "{name}:{tag}@{digest}".format(**PIN["images"][0])
+PROJECT = pt._load_yaml_file(ROOT / pe.PROJECT)
+
+
+def obj(api: str, kind: str, name: str = "traefik", **fields: Any) -> dict[str, Any]:
+    return {"apiVersion": api, "kind": kind, "metadata": {"name": name}, **fields}
+
+
+def pod_template() -> dict[str, Any]:
+    term = {
+        "topologyKey": "kubernetes.io/hostname",
+        "labelSelector": {"matchLabels": dict(LABELS)},
+    }
+    rules = {"requiredDuringSchedulingIgnoredDuringExecution": [term]}
+    container = {"image": IMAGE, "ports": [{"name": "web", "containerPort": 8000}]}
+    spec = {"affinity": {"podAntiAffinity": rules}, "containers": [container]}
+    return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
+
+
+def rule(resource: str, *verbs: str) -> dict[str, Any]:
+    return {"resources": [resource], "verbs": list(verbs or ("list", "watch"))}
+
+
+def listener(name: str, *namespaces: str, env: str = "prod") -> dict[str, Any]:
+    zone = pe.ZONES[env]
+    expression = {"key": "k", "operator": "In", "values": list(namespaces)}
+    selector = {"matchExpressions": [expression]}
+    return {
+        "name": name,
+        "protocol": "HTTP",
+        "port": 8000,
+        "hostname": zone if name == "apex" else f"{name}.{zone}",
+        "allowedRoutes": {"namespaces": {"selector": selector}},
+    }
+
+
+def namespace_peer(name: str) -> dict[str, Any]:
+    labels = {"kubernetes.io/metadata.name": name}
+    return {"namespaceSelector": {"matchLabels": labels}}
+
+
+def tcp(port: int) -> dict[str, Any]:
+    return {"protocol": "TCP", "port": port}
+
+
+def egress(website: str) -> list[dict[str, Any]]:
+    dns = {
+        **namespace_peer("kube-system"),
+        "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
+    }
+    backends = [namespace_peer("holding-page"), namespace_peer(website)]
+    return [
+        {"to": [dns], "ports": [{"protocol": "UDP", "port": 53}, tcp(53)]},
+        {"to": [{"ipBlock": {"cidr": "10.89.0.1/32"}}], "ports": [tcp(6443)]},
+        {"to": backends, "ports": [tcp(8080)]},
+    ]
+
+
+def documents(env: str = "prod") -> list[dict[str, Any]]:
+    """A minimal render without findings."""
+    website = pe.WEBSITES[env]
+    rbac = "rbac.authorization.k8s.io/v1"
+    admission = "admissionregistration.k8s.io/v1"
+    crd = obj("apiextensions.k8s.io/v1", pe.CRD_KIND, "gateways.example")
+    crd["metadata"]["annotations"] = {
+        pt.SYNC_OPTIONS_KEY: "Prune=false,Delete=false",
+        pe.SYNC_WAVE_KEY: "-3",
+    }
+    connector = {
+        "namespaceSelector": {
+            "matchLabels": {"kubernetes.io/metadata.name": "cloudflared"}
+        },
+        "podSelector": {"matchLabels": {"app.kubernetes.io/name": "cloudflared"}},
+    }
+    policy = {
+        "podSelector": {"matchLabels": dict(LABELS)},
+        "policyTypes": ["Ingress", "Egress"],
+        "ingress": [
+            {"from": [connector], "ports": [{"protocol": "TCP", "port": 8000}]}
+        ],
+        "egress": egress(website),
+    }
+    listeners = [
+        listener("apex", "holding-page", website, env=env),
+        listener("app", "holding-page", env=env),
+        listener("www", "holding-page", website, env=env),
+    ]
+    service = {
+        "type": "ClusterIP",
+        "selector": dict(LABELS),
+        "ports": [{"port": 80, "targetPort": "web"}],
+    }
+    budget = {"minAvailable": 1, "selector": {"matchLabels": dict(LABELS)}}
+    return [
+        crd,
+        obj("v1", "ConfigMap"),
+        obj("v1", "ServiceAccount"),
+        obj("v1", "Service", spec=service),
+        obj("apps/v1", "Deployment", spec={"replicas": 2, "template": pod_template()}),
+        obj("policy/v1", "PodDisruptionBudget", spec=budget),
+        obj("networking.k8s.io/v1", "NetworkPolicy", spec=policy),
+        obj(rbac, "ClusterRole", "cluster", rules=[rule("namespaces")]),
+        obj(
+            rbac,
+            "ClusterRole",
+            "per-namespace",
+            rules=[rule("secrets"), rule("gateways/status", "update")],
+        ),
+        obj(rbac, "ClusterRoleBinding", "cluster", roleRef={"name": "cluster"}),
+        obj(rbac, "RoleBinding", "edge", roleRef={"name": "per-namespace"}),
+        obj("gateway.networking.k8s.io/v1", "GatewayClass"),
+        obj(
+            "gateway.networking.k8s.io/v1",
+            "Gateway",
+            "edge",
+            spec={"listeners": listeners},
+        ),
+        obj(admission, "ValidatingAdmissionPolicy", "hostports"),
+        obj(admission, "ValidatingAdmissionPolicyBinding", "hostports"),
+    ]
+
+
+def spec(docs: Any, kind: str) -> Any:
+    return next(doc for doc in docs if doc["kind"] == kind)["spec"]
+
+
+def pod(docs: Any) -> Any:
+    return spec(docs, "Deployment")["template"]["spec"]
+
+
+def rules_of(docs: Any, env: str = "prod", project: Any = PROJECT) -> set[str]:
+    return {item.rule for item in pe.findings(env, docs, PIN, project)}
+
+
+def test_a_complete_render_has_no_findings() -> None:
+    assert rules_of(documents()) == set()
+    assert rules_of(documents("test"), "test") == set()
+
+
+def selector_term(docs: Any) -> Any:
+    rules = pod(docs)["affinity"]["podAntiAffinity"]
+    return rules["requiredDuringSchedulingIgnoredDuringExecution"][0]
+
+
+def drop(kind: str) -> Callable[[Any], None]:
+    def change(docs: Any) -> None:
+        docs[:] = [doc for doc in docs if doc["kind"] != kind]
+
+    return change
+
+
+def role(docs: Any, name: str) -> Any:
+    found = (d for d in docs if d["kind"] == "ClusterRole")
+    return next(d for d in found if d["metadata"]["name"] == name)
+
+
+def budget(**fields: Any) -> Callable[[Any], None]:
+    def change(docs: Any) -> None:
+        item = spec(docs, "PodDisruptionBudget")
+        item.pop("minAvailable")
+        item.update(fields)
+
+    return change
+
+
+CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "other image": (
+        "ED001",
+        lambda d: pod(d)["containers"][0].update(image="traefik:latest"),
+    ),
+    "load balancer": (
+        "ED002",
+        lambda d: spec(d, "Service").update(type="LoadBalancer"),
+    ),
+    "second service port": (
+        "ED002",
+        lambda d: spec(d, "Service")["ports"].append({"port": 443}),
+    ),
+    "service selector": (
+        "ED002",
+        lambda d: spec(d, "Service").update(selector={"app": "edge"}),
+    ),
+    "empty service selector": (
+        "ED002",
+        lambda d: spec(d, "Service").update(selector={}),
+    ),
+    "host network": ("ED002", lambda d: pod(d).update(hostNetwork=True)),
+    "host port": (
+        "ED002",
+        lambda d: pod(d)["containers"][0]["ports"][0].update(hostPort=80),
+    ),
+    "other web port": (
+        "ED002",
+        lambda d: pod(d)["containers"][0]["ports"][0].update(containerPort=8080),
+    ),
+    "one replica": ("ED003", lambda d: spec(d, "Deployment").update(replicas=1)),
+    "no replica count": ("ED003", lambda d: spec(d, "Deployment").pop("replicas")),
+    "no anti-affinity": ("ED003", lambda d: pod(d).pop("affinity")),
+    "zone anti-affinity": (
+        "ED003",
+        lambda d: selector_term(d).update(topologyKey="topology.kubernetes.io/zone"),
+    ),
+    "anti-affinity of other pods": (
+        "ED003",
+        lambda d: selector_term(d)["labelSelector"].update(matchLabels={"app": "x"}),
+    ),
+    "no budget": ("ED003", drop("PodDisruptionBudget")),
+    "budget of other pods": (
+        "ED003",
+        lambda d: spec(d, "PodDisruptionBudget").update(
+            selector={"matchLabels": {"app": "x"}}
+        ),
+    ),
+    "budget that allows no eviction": ("ED003", budget(minAvailable=2)),
+    "budget that keeps no pod": ("ED003", budget(maxUnavailable=2)),
+    "budget without a limit": ("ED003", budget()),
+    "policy of other pods": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["podSelector"].update(
+            matchLabels={"a": "b"}
+        ),
+    ),
+    "policy without egress": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy").update(policyTypes=["Ingress"]),
+    ),
+    "open ingress": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["ingress"][0].pop("from"),
+    ),
+    "no egress rules": ("ED004", lambda d: spec(d, "NetworkPolicy").pop("egress")),
+    "DNS to every pod": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"][0]["to"][0].pop("podSelector"),
+    ),
+    "wide API server range": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"][1].update(
+            to=[{"ipBlock": {"cidr": "10.89.0.0/16"}}]
+        ),
+    ),
+    "no API server address": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"][1].update(to=[]),
+    ),
+    "other API server port": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"][1].update(ports=[tcp(443)]),
+    ),
+    "egress to another namespace": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"][2]["to"].append(
+            namespace_peer("argocd")
+        ),
+    ),
+    "wrong host": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"][0].update(hostname="x.example"),
+    ),
+    "wrong listener port": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"][0].update(port=80),
+    ),
+    "cluster-wide Secret access": (
+        "ED005",
+        lambda d: role(d, "cluster").update(rules=[rule("secrets")]),
+    ),
+    "write access": (
+        "ED005",
+        lambda d: role(d, "per-namespace").update(rules=[rule("services", "patch")]),
+    ),
+    "missing listener": ("ED008", lambda d: spec(d, "Gateway")["listeners"].pop()),
+    "website on the app host": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(
+            1, listener("app", "holding-page", "website")
+        ),
+    ),
+    "listener for every namespace": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(0, listener("apex")),
+    ),
+    "listener for another namespace": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(
+            0, listener("apex", "holding-page", "crm")
+        ),
+    ),
+    "no CRDs": ("ED006", drop(pe.CRD_KIND)),
+    "CRD that may be pruned": ("ED006", lambda d: d[0]["metadata"].pop("annotations")),
+    "CRD after Traefik": (
+        "ED006",
+        lambda d: d[0]["metadata"]["annotations"].update({pe.SYNC_WAVE_KEY: "0"}),
+    ),
+    "kind that the project does not allow": (
+        "ED007",
+        lambda d: d.append(obj("v1", "Secret")),
+    ),
+    "kind that the project allows for nothing": ("ED007", drop("GatewayClass")),
+}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_each_defect_is_reported_by_its_rule(name: str) -> None:
+    rule, change = CHANGES[name]
+    docs = documents()
+    change(docs)
+    assert rule in rules_of(docs)
+
+
+def test_a_budget_with_max_unavailable_one_passes() -> None:
+    docs = documents()
+    budget(maxUnavailable=1)(docs)
+    assert rules_of(docs) == set()
+
+
+def test_one_replica_without_a_budget_is_fine_in_test() -> None:
+    docs = documents("test")
+    drop("PodDisruptionBudget")(docs)
+    spec(docs, "Deployment")["replicas"] = 1
+    pod(docs).pop("affinity")
+    assert rules_of(docs, "test") == set()
+
+
+@pytest.mark.parametrize(("env", "stack"), [("test", "rehearsal"), ("prod", "main")])
+def test_the_api_server_egress_names_every_k3s_server(env: str, stack: str) -> None:
+    config = pt._load_yaml_file(ROOT / f"pulumi/clusters/Pulumi.{stack}.yaml")
+    nodes = config["config"]["contabo-clusters:nodes"]
+    values = pt._load_yaml_file(ROOT / pe.CHART / f"values-{env}.yaml")
+    assert values["apiServer"]["cidrs"] == [f"{n['wireguardIp']}/32" for n in nodes]
+
+
+def test_the_gateway_api_bundle_is_the_pinned_release_asset() -> None:
+    bundle = pt._load_yaml_file(ROOT / pe.CHART / "values.yaml")["gatewayApi"]
+    data = (ROOT / pe.CHART / bundle["file"]).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == bundle["sha256"]
+    version = (
+        f"gateway.networking.k8s.io/bundle-version: {bundle['source'].split('/')[-2]}"
+    )
+    assert version in data.decode("utf-8")
+
+
+# ----------------------------------------------------------- a scripted cluster
+
+HOSTS = ["vilnacrmtest.com", "www.vilnacrmtest.com", "app.vilnacrmtest.com"]
+WWW = HOSTS[1]
+SHA = "a" * 40
+ENDPOINTS = {
+    "subsets": [{"addresses": [{"ip": "10.0.0.9"}], "ports": [{"port": 6443}]}]
+}
+OK = "HTTP/1.1 200 OK\r\n\r\n"
+PAGE = f"{OK}<p>{pe.HOLDING_TEXT} and will be available here soon.</p>"
+ECHOED = f"{OK}Cf-Connecting-Ip: {pe.CLIENT_ADDRESS}|"
+VALUES = ("edge", "holding-page", "namespaces")
+
+
+def done(stdout: str = "", code: int = 0, stderr: str = "") -> Any:
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+def requested(script: str) -> tuple[str, str]:
+    """The Host header and the path of the request that a probe script sends."""
+    lines = script.partition("'")[2].partition("'")[0].split("\\r\\n")
+    headers = dict(line.split(": ", 1) for line in lines[1:] if line)
+    return headers["Host"], lines[0].split(" ")[1]
+
+
+class Cluster:
+    """A scripted git, helm and kubectl; time moves only in ``sleep``."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.now = 0.0
+        self.docs = {env: documents(env) for env in ("test", "prod")}
+        self.holding = [obj("v1", "ConfigMap", "holding-page")]
+        self.calls: list[list[str]] = []
+        self.commits: list[dict[str, Any]] = []
+        self.applied: list[Any] = []
+        self.late = 1
+        self.enforce = "restricted"
+        self.starting = 1
+        self.page = PAGE
+        self.echo = ECHOED
+        self.unknown = "HTTP/1.1 404 Not Found\r\n\r\n"
+        self.intruder = "blocked\n"
+        self.policy_delay = 1
+        self.refuse: Callable[[Any, bool], bool] = self.expected
+        self.no_logs = False
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    @staticmethod
+    def expected(pod: Any, controller: bool) -> bool:
+        image = pod["spec"]["containers"][0]["image"]
+        matches = [
+            item
+            for item in pe.POLICY_CASES
+            if pe.policy_pod(item, image) == pod and item.controller == controller
+        ]
+        assert len(matches) == 1
+        return not matches[0].admitted
+
+    def __call__(self, argv: Any, *, timeout: float, **stdio: Any) -> Any:
+        self.calls.append(list(argv))
+        if argv[0] == "helm":
+            env = Path(argv[-3]).stem.removeprefix("values-")
+            docs = self.docs[env] if argv[2] == "edge" else self.holding
+            return done("".join(f"---\n{yaml.safe_dump(d)}" for d in docs) + "---\n")
+        if argv[0] == "git":
+            return self.git(list(argv))
+        return self.kubectl(list(argv[3:]), stdio.get("input_text"))
+
+    def git(self, argv: list[str]) -> Any:
+        if "commit" in argv:
+            files = {
+                name: load(self.root / pt.ADDONS_DIR / name / "values-local.yaml")
+                for name in VALUES
+            }
+            self.commits.append(files)
+        return done(f"{SHA}\n" if "rev-parse" in argv else "")
+
+    def kubectl(self, args: list[str], text: Any) -> Any:
+        if args[:2] == ["get", "namespace"]:
+            labels = {pe.PSA_ENFORCE: self.enforce}
+            return done(json.dumps({"metadata": {"labels": labels}}))
+        if args[2:4] == ["get", f"applications.{pt.ARGOPROJ}"]:
+            return done(json.dumps({"items": self.applications()}))
+        if "endpoints" in args:
+            return done(json.dumps(ENDPOINTS))
+        if args[0] == "apply":
+            self.applied.append(json.loads(text)["items"])
+        if "exec" in args:
+            return done(self.answer(args[-1]))
+        if "--dry-run=server" in args:
+            return self.dry_run(json.loads(text), "--as" in args)
+        if "logs" in args and self.no_logs:
+            return done("", 1, "no pods")
+        return done()
+
+    def applications(self) -> list[Any]:
+        sync = "OutOfSync" if self.late else "Synced"
+        self.late = max(0, self.late - 1)
+        status = {"sync": {"status": sync, "revision": SHA}}
+        status["health"] = {"status": "Healthy"}
+        return [{"metadata": {"name": name}, "status": status} for name in VALUES]
+
+    def answer(self, script: str) -> str:
+        if "nc -z" in script:
+            return self.intruder
+        host, path = requested(script)
+        if host not in HOSTS:
+            return self.unknown
+        if self.starting:
+            self.starting -= 1
+            return "HTTP/1.1 503 Service Unavailable\r\n\r\n"
+        return self.echo if path == pe.ECHO_PATH else self.page
+
+    def dry_run(self, pod: Any, controller: bool) -> Any:
+        if self.policy_delay:
+            self.policy_delay -= 1
+            return done()
+        if self.refuse(pod, controller):
+            return done("", 1, f"denied: {pe.DENIED} in namespace edge")
+        return done()
+
+    def run(self, cluster: str = "k3d", *extra: str) -> int:
+        argv = ["e2e", "--cluster", cluster, "--kubectl", "kubectl", "--kubeconfig"]
+        argv += ["kc", "--repo", str(ROOT), "--root", str(self.root)]
+        argv += ["--timeout", "10", *extra]
+        return pe.main(argv, pe.Deps(self, self.sleep, self.monotonic))
+
+
+def load(path: Path) -> Any:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def cluster(tmp_path: Path) -> Cluster:
+    for name in VALUES:
+        rel = f"{pt.ADDONS_DIR}/{name}/values-local.yaml"
+        (tmp_path / rel).parent.mkdir(parents=True)
+        shutil.copy(ROOT / rel, tmp_path / rel)
+    return Cluster(tmp_path)
+
+
+def test_e2e_passes_and_tries_every_policy_case(cluster: Cluster, capsys: Any) -> None:
+    assert cluster.run() == 0
+    out = capsys.readouterr().out
+    assert "edge: passed on k3d" in out
+    assert "a pod that is not the connector is blocked" in out
+    for host in HOSTS:
+        assert f"edge: {host} serves the holding page" in out
+    for case in pe.POLICY_CASES:
+        assert (
+            f"policy: {case.name} {'admitted' if case.admitted else 'refused'}" in out
+        )
+
+
+def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
+    assert cluster.run() == 0
+    first, second = cluster.commits
+    before = load(ROOT / pt.ADDONS_DIR / "namespaces/values-local.yaml")["namespaces"]
+    for name, entry in first["namespaces"]["namespaces"].items():
+        assert entry == ({"enabled": True} if name in VALUES else before[name])
+    assert first["edge"]["enabled"] is first["holding-page"]["enabled"] is False
+    assert second["edge"]["enabled"] is second["holding-page"]["enabled"] is True
+    assert second["edge"]["apiServer"] == {"cidrs": ["10.0.0.9/32"]}
+    assert second["edge"]["hostPortPolicy"]["exemptions"] == [pe.EXEMPTION]
+    assert second["edge"]["gateway"] == first["edge"]["gateway"]
+    refreshed = [c[6:-2] for c in cluster.calls if "annotate" in c]
+    assert refreshed == [
+        ["application/namespaces"],
+        ["application/edge", "application/holding-page"],
+    ]
+
+
+def test_e2e_routes_only_the_echo_path_away_from_the_page(cluster: Cluster) -> None:
+    assert cluster.run() == 0
+    namespace, probes = cluster.applied
+    assert namespace[0]["metadata"]["name"] == "cloudflared"
+    echo = next(doc for doc in probes if doc["metadata"]["name"] == "edge-echo")
+    assert echo["spec"]["containers"][0]["image"] == pe.tpt._probe_image(ROOT)
+    route = next(doc for doc in probes if doc["kind"] == "HTTPRoute")
+    assert route["spec"]["hostnames"] == [WWW]
+    match = route["spec"]["rules"][0]["matches"][0]["path"]
+    assert match == {"type": "PathPrefix", "value": pe.ECHO_PATH}
+
+
+def test_e2e_stops_argo_cd_before_it_opens_the_namespace(cluster: Cluster) -> None:
+    assert cluster.run() == 0
+    joined = [" ".join(call) for call in cluster.calls]
+    scale = next(i for i, c in enumerate(joined) if "scale statefulset/argocd" in c)
+    label = next(i for i, c in enumerate(joined) if "enforce=privileged" in c)
+    first_case = next(i for i, c in enumerate(joined) if "--dry-run=server" in c)
+    assert scale < label < first_case
+
+
+def test_e2e_request_carries_every_forged_header(cluster: Cluster) -> None:
+    assert cluster.run() == 0
+    scripts = [c[-1] for c in cluster.calls if "exec" in c and "GET " in c[-1]]
+    assert {requested(item)[0] for item in scripts} == {*HOSTS, "unknown.example"}
+    script = next(item for item in scripts if requested(item) == (WWW, "/"))
+    for name in pe.FORGED_HEADERS:
+        assert f"\\r\\n{name}: " in script
+    assert script.count(pe.FORGED_ADDRESS) == len(pe.FORGED_HEADERS)
+    assert f"CF-Connecting-IP: {pe.CLIENT_ADDRESS}" in script
+
+
+def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> None:
+    cluster.intruder = "open\n"
+    assert cluster.run("kind") == 0
+    assert "NetworkPolicy probe skipped on kind" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            {"late": 1000},
+            f"not Synced and Healthy at {SHA}: namespaces: sync=OutOfSync",
+        ),
+        ({"enforce": "privileged"}, "namespace edge does not enforce restricted"),
+        ({"starting": 1000}, "no 200 for vilnacrmtest.com/"),
+        ({"page": OK}, "vilnacrmtest.com does not serve the holding page"),
+        ({"echo": OK}, "CF-Connecting-IP did not reach"),
+        ({"echo": f"{ECHOED}{pe.FORGED_ADDRESS}"}, "a forged client address"),
+        ({"unknown": OK}, "an unknown host was not answered with 404"),
+        ({"intruder": "open\n"}, "a pod that is not the connector reached the edge"),
+        ({"policy_delay": 1000}, "the hostPort policy did not become active"),
+        ({"refuse": lambda *_: True}, "policy case 'no hostPort' was refused"),
+    ],
+)
+def test_e2e_failures(
+    cluster: Cluster, capsys: Any, change: dict[str, Any], message: str
+) -> None:
+    for key, value in change.items():
+        setattr(cluster, key, value)
+    assert cluster.run() == 1
+    assert message in capsys.readouterr().err
+
+
+def test_e2e_reports_a_case_that_is_not_refused(cluster: Cluster, capsys: Any) -> None:
+    def refuse(pod: Any, controller: bool) -> bool:
+        in_edge = pod["metadata"]["namespace"] == "edge"
+        return not in_edge and cluster.expected(pod, controller)
+
+    cluster.refuse = refuse
+    assert cluster.run() == 1
+    assert "'hostPort 8080 in edge' was not refused" in capsys.readouterr().err
+
+
+def test_e2e_diagnostics_never_hide_the_failure(cluster: Cluster, capsys: Any) -> None:
+    cluster.starting, cluster.no_logs = 1000, True
+    assert cluster.run() == 1
+    captured = capsys.readouterr()
+    assert "edge: no diagnostics: " in captured.out
+    assert "no 200 for" in captured.err
+
+
+# ----------------------------------------------------------------------- CLI
+
+
+def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
+    argv = ["check", "--helm", "helm", "--root", str(ROOT)]
+    assert pe.main(argv, pe.Deps(cluster)) == 0
+    files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
+    assert files == [
+        ("edge", "values-test.yaml"),
+        ("holding-page", "values-test.yaml"),
+        ("edge", "values-prod.yaml"),
+        ("holding-page", "values-prod.yaml"),
+    ]
+
+
+def test_a_secret_in_the_holding_page_render_is_reported(
+    cluster: Cluster, capsys: Any
+) -> None:
+    cluster.holding.append(obj("bitnami.com/v1alpha1", "SealedSecret", "x"))
+    argv = ["check", "--helm", "helm", "--root", str(ROOT)]
+    assert pe.main(argv, pe.Deps(cluster)) == 1
+    err = capsys.readouterr().err
+    assert "ED009 holding-page render[test]: SealedSecret is not allowed" in err
+
+
+@pytest.mark.parametrize(
+    ("project", "change", "expected"),
+    [
+        (
+            "website",
+            lambda s: s["namespaceResourceWhitelist"].append(
+                {"group": "*", "kind": "*"}
+            ),
+            "must list each kind",
+        ),
+        (
+            "website-test",
+            lambda s: s.pop("namespaceResourceWhitelist"),
+            "must list each kind",
+        ),
+        (
+            "addon-holding-page",
+            lambda s: s["namespaceResourceWhitelist"].extend(
+                [
+                    {"group": "", "kind": "Secret"},
+                    {"group": "bitnami.com", "kind": "SealedSecret"},
+                ]
+            ),
+            "must not allow Secret, SealedSecret (reaches",
+        ),
+        (
+            "addon-argo-rollouts",
+            lambda s: s["namespaceResourceWhitelist"].clear(),
+            "must list each kind",
+        ),
+        ("addon-argocd", lambda s: s.pop("namespaceResourceBlacklist"), ""),
+    ],
+)
+def test_no_project_may_store_a_secret_in_a_route_namespace(
+    tmp_path: Path, project: str, change: Any, expected: str
+) -> None:
+    shutil.copytree(ROOT / pt.PROJECTS_DIR, tmp_path / pt.PROJECTS_DIR)
+    assert pe.secret_findings(tmp_path) == []
+    path = tmp_path / pt.PROJECTS_DIR / f"{project}.yaml"
+    doc = load(path)
+    change(doc["spec"])
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    messages = [item.message for item in pe.secret_findings(tmp_path)]
+    if expected:
+        assert len(messages) == 1
+        assert messages[0].startswith(expected)
+    else:
+        assert messages == []
+
+
+def test_the_echo_backend_exists_only_for_the_test_environment() -> None:
+    docs = list(yaml.safe_load_all((ROOT / pe.ECHO_MANIFEST).read_text("utf-8")))
+    assert {doc["metadata"]["namespace"] for doc in docs} == {"website-test"}
+    hosts = [host for doc in docs for host in doc["spec"].get("hostnames", [])]
+    assert hosts == [f"www.{pe.ZONES['test']}"]
+    assert docs[0]["spec"]["activeDeadlineSeconds"] <= 1800
+
+
+def test_check_prints_findings_and_fails(cluster: Cluster, capsys: Any) -> None:
+    drop("PodDisruptionBudget")(cluster.docs["prod"])
+    argv = ["check", "--helm", "helm", "--root", str(ROOT)]
+    assert pe.main(argv, pe.Deps(cluster)) == 1
+    err = capsys.readouterr().err
+    assert "ED003 platform/addons/edge render[prod]: prod needs a PodDis" in err
+    assert "render[test]" not in err
+
+
+def test_check_maps_a_failed_render_to_exit_3(capsys: Any) -> None:
+    def broken(*_: Any, **__: Any) -> Any:
+        return done("", 1, "edge.mode must be tunnel")
+
+    argv = ["check", "--helm", "helm", "--root", str(ROOT)]
+    assert pe.main(argv, pe.Deps(broken)) == 3
+    assert "edge.mode must be tunnel" in capsys.readouterr().err
+
+
+def test_a_bad_timeout_is_a_usage_error(cluster: Cluster, capsys: Any) -> None:
+    assert cluster.run("k3d", "--timeout", "0") == 2
+    assert "--timeout must be positive" in capsys.readouterr().err

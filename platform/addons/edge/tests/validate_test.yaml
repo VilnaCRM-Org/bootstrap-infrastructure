@@ -1,0 +1,117 @@
+suite: edge values that do not match the mode
+values: [../values.yaml, ../values-prod.yaml]
+set: {enabled: true}
+release: {name: edge, namespace: edge}
+templates: [templates/gateway-api.yaml]
+tests:
+  - it: an unknown mode fails the render
+    set: {edge: {mode: nodePort}}
+    asserts:
+      - failedTemplate: {errorPattern: "edge.mode must be tunnel"}
+  - it: tunnel mode with a LoadBalancer Service fails the render
+    set: {traefik: {service: {spec: {type: LoadBalancer}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.service.spec.type ClusterIP"}
+  - it: tunnel mode with a hostPort fails the render
+    set: {traefik: {ports: {web: {hostPort: 80}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "allows no hostPort"}
+  - it: tunnel mode with websecure fails the render
+    set: {traefik: {ports: {websecure: {enabled: true}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.ports.websecure.enabled=false"}
+  - it: an extra entry point fails the render
+    set: {traefik: {ports: {tlspass: {port: 8444, protocol: TCP, expose: {default: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "tlspass is not a known entry point"}
+  - it: an exposed ping entry point fails the render
+    set: {traefik: {ports: {traefik: {expose: {default: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must not be exposed"}
+  - it: another Service port fails the render
+    set: {traefik: {ports: {web: {exposedPort: 8080}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "exposedPort must be 80"}
+  - it: trusted forwarded headers fails the render
+    set: {traefik: {ports: {web: {forwardedHeaders: {insecure: true}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "must trust nobody"}
+  - it: the Traefik API fails the render
+    set: {traefik: {api: {dashboard: true}}}
+    asserts:
+      - failedTemplate: {errorPattern: "traefik.api must be null"}
+  - it: host networking fails the render
+    set: {traefik: {hostNetwork: true}}
+    asserts:
+      - failedTemplate: {errorPattern: "are not allowed"}
+  - it: another Service name fails the render
+    set: {traefik: {fullnameOverride: edge}}
+    asserts:
+      - failedTemplate: {errorPattern: "names are fixed"}
+  - it: hostPort mode without a hostPort fails the render
+    set: {edge: {mode: hostPort}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.ports.web.hostPort 80"}
+  - it: hostPort mode on another port fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    set: {traefik: {ports: {web: {hostPort: 8080}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.ports.web.hostPort 80"}
+  - it: hostPort mode with another TLS port fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    set: {traefik: {ports: {websecure: {hostPort: 8443}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.ports.websecure.hostPort 443"}
+  - it: hostPort mode with a surge pod fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    set: {traefik: {updateStrategy: {rollingUpdate: {maxSurge: 1}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "maxSurge 0"}
+  - it: hostPort mode with a LoadBalancer Service fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    set: {traefik: {service: {spec: {type: LoadBalancer}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs traefik.service.spec.type ClusterIP"}
+  - it: serviceLB mode with a ClusterIP Service fails the render
+    set: {edge: {mode: serviceLB}}
+    asserts:
+      - failedTemplate: {errorPattern: "externalTrafficPolicy Local"}
+  - it: serviceLB mode without the Local policy fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    set: {traefik: {service: {spec: {externalTrafficPolicy: Cluster}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "externalTrafficPolicy Local"}
+  - it: serviceLB mode with a hostPort fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    set: {traefik: {ports: {web: {hostPort: 80}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "allows no hostPort on the Traefik pods"}
+  - it: a TLS port other than 443 fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    set: {traefik: {ports: {websecure: {exposedPort: 8443}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "websecure.exposedPort must be 443"}
+  - it: no listeners fails the render
+    set: {gateway: {listeners: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.listeners must be set"}
+  - it: a listener without namespaces fails the render
+    set: {gateway: {listeners: {www: {namespaces: null}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "listeners.www needs a hostname and its namespaces"}
+  - it: a namespace that Traefik does not watch fails the render
+    set: {gateway: {listeners: {app: {namespaces: [crm]}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be crm, edge, holding-page, website"}
+  - it: no environment fails the render
+    set: {environment: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "environment must be test or prod"}
+  - it: an exemption without ports fails the render
+    set: {hostPortPolicy: {exemptions: [{namespace: a, daemonSet: b}]}}
+    asserts:
+      - failedTemplate: {errorPattern: "entry needs its ports"}
+  - it: an exemption without a DaemonSet fails the render
+    set: {hostPortPolicy: {exemptions: [{namespace: a, ports: [1]}]}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs a namespace and a daemonSet name"}

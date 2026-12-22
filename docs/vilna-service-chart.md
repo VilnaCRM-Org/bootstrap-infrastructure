@@ -546,7 +546,9 @@ vilna-service:
               value: noindex, nofollow
 ```
 
-The route attaches to the plain-HTTP `http` listener of the `edge` Gateway.
+The example names a listener `http`. The Gateway of the
+[edge add-on](edge.md) has one listener per host instead, so leave
+`sectionName` out there.
 The Cloudflare tunnel ends TLS at Cloudflare and sends plain HTTP to the edge
 Service `traefik.edge.svc.cluster.local:80`. The tunnel passes the original
 `Host` header, so the `hostnames` above still match.

@@ -5,6 +5,7 @@ antiAffinity:
   required: true
 podDisruptionBudget:
   enabled: true
+edgeRole: edge-traefik-prod
 zone: vilnacrm.com
 hostnames:
   - vilnacrm.com

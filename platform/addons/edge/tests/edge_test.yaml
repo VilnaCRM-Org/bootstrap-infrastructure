@@ -1,0 +1,169 @@
+suite: edge
+values: [../values.yaml, ../values-prod.yaml]
+set: {enabled: true}
+release: {name: edge, namespace: edge}
+tests:
+  - it: renders nothing with the committed values
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: the Gateway has one HTTP listener per prod host and admits only two namespaces
+    template: templates/gateway.yaml
+    asserts:
+      - equal: {path: metadata.name, value: edge}
+      - equal: {path: metadata.namespace, value: edge}
+      - equal: {path: spec.gatewayClassName, value: traefik}
+      - lengthEqual: {path: spec.listeners, count: 3}
+      - equal:
+          path: "spec.listeners[?(@.name == 'apex')]"
+          value:
+            name: apex
+            protocol: HTTP
+            port: 8000
+            hostname: vilnacrm.com
+            allowedRoutes:
+              kinds: [{group: gateway.networking.k8s.io, kind: HTTPRoute}]
+              namespaces:
+                from: Selector
+                selector:
+                  matchExpressions:
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, website]}
+      - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrm.com}
+      - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrm.com}
+  - it: only the holding page may own the app host
+    template: templates/gateway.yaml
+    asserts:
+      - equal:
+          path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [holding-page]
+  - it: the test Gateway serves the test hosts and admits website-test
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/gateway.yaml
+    asserts:
+      - equal: {path: "spec.listeners[?(@.name == 'apex')].hostname", value: vilnacrmtest.com}
+      - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrmtest.com}
+      - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrmtest.com}
+      - equal:
+          path: "spec.listeners[?(@.name == 'www')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [holding-page, website-test]
+      - equal:
+          path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [holding-page]
+
+  - it: the NetworkPolicy admits only the connector and limits egress
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.podSelector.matchLabels
+          value: {app.kubernetes.io/name: traefik, app.kubernetes.io/instance: edge-edge}
+      - equal:
+          path: spec.ingress
+          value:
+            - ports: [{protocol: TCP, port: 8000}]
+              from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cloudflared}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: cloudflared}}
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+                  podSelector: {matchLabels: {k8s-app: kube-dns}}
+              ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+            - to: [{ipBlock: {cidr: 10.89.0.1/32}}, {ipBlock: {cidr: 10.89.0.2/32}}, {ipBlock: {cidr: 10.89.0.3/32}}]
+              ports: [{protocol: TCP, port: 6443}]
+            - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
+              ports: [{protocol: TCP, port: 8080}]
+  - it: the client switches open the web ports to every source
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.ingress
+          value: [{ports: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 8443}]}]
+
+  - it: the only cluster-wide binding does not reach Secrets
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRoleBinding}
+    asserts:
+      - equal: {path: roleRef.name, value: edge-traefik-cluster}
+  - it: the cluster-wide role reads only namespaces and GatewayClasses
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: edge-traefik-cluster}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [namespaces], verbs: [list, watch]}
+            - {apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses], verbs: [list, watch]}
+            - {apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses/status], verbs: [update]}
+
+  - it: the add-on binds Traefik only in its own namespace
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: edge}
+      - equal: {path: roleRef.name, value: edge-traefik-prod}
+
+  - it: every Gateway API object is applied first and never pruned or deleted
+    template: templates/gateway-api.yaml
+    asserts:
+      - hasDocuments: {count: 12}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]', value: "-3"}
+      - equal:
+          path: 'metadata.annotations["argocd.argoproj.io/sync-options"]'
+          value: Prune=false,Delete=false
+      - equal:
+          path: 'metadata.annotations["gateway.networking.k8s.io/bundle-version"]'
+          value: v1.7.0
+  - it: a changed Gateway API bundle fails the render
+    set: {gatewayApi: {sha256: abc}}
+    template: templates/gateway-api.yaml
+    asserts:
+      - failedTemplate: {errorPattern: does not match gatewayApi.sha256}
+
+  - it: the hostPort policy denies and its name matches the binding
+    template: templates/hostport-policy.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.policyName, value: edge-host-ports.vilnacrm.io}
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: the hostPort policy can be switched off alone
+    set: {hostPortPolicy: {enabled: false}}
+    template: templates/hostport-policy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: without exemptions the hostPort policy exempts nothing
+    template: templates/hostport-policy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.variables[?(@.name == 'exempt')].expression", value: "false"}
+  - it: an exemption names a namespace, a DaemonSet and its ports
+    set: {hostPortPolicy: {exemptions: [{namespace: observability, daemonSet: node-exporter, ports: [9100]}]}}
+    template: templates/hostport-policy.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: "spec.variables[?(@.name == 'exempt')].expression"
+          pattern: "request.namespace == 'observability' && 'node-exporter' in variables.daemonSets"
+      - matchRegex:
+          path: "spec.variables[?(@.name == 'exempt')].expression"
+          pattern: "p.hostPort in \\[9100\\]"
+
+  - it: hostPort mode renders with its values
+    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    template: templates/gateway.yaml
+    asserts:
+      - isKind: {of: Gateway}
+  - it: serviceLB mode renders with its values
+    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    template: templates/gateway.yaml
+    asserts:
+      - isKind: {of: Gateway}

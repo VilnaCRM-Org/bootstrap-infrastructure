@@ -6,6 +6,7 @@ resources:
   - addon-argo-rollouts.yaml
   - addon-namespaces.yaml
   - addon-cloudflared.yaml
+  - addon-edge.yaml
   - addon-holding-page.yaml
   - platform-tenancy.yaml
   - website.yaml
