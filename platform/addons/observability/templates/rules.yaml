@@ -2,9 +2,11 @@
 {{- $routers := "traefik_router_requests_total" }}
 {{- $budget := .Values.rules.errorBudget }}
 {{- $min := .Values.rules.minRequests }}
-# The recording rules of FR-48 with the labels `service` and `revision` (all, stable,
-# canary), and a fourth one that says how much traffic they rest on. No traffic means
-# no series. `all` counts at the router, so it includes the requests that found no
+# The recording rules of FR-48 with the labels `service`, `revision` (all, stable,
+# canary) and `source`, and two more that say how many requests and errors they rest
+# on. `source` keeps the requests of a load test, which has its own HTTPRoute
+# <name>-synthetic, apart from those of visitors, so that successes of the one never
+# hide errors of the other. No traffic means no series. `all` counts at the router, so it includes the requests that found no
 # ready pod; `stable` and `canary` count at the Kubernetes Service of the backendRef.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -15,26 +17,37 @@ spec:
     {{- range $service := .Values.services }}
     - name: {{ $service.name }}
       rules:
+        {{- range $source := list "visitors" "synthetic" }}
         {{- range $revision := list "all" "stable" "canary" }}
         {{- $kind := ternary "router" "service" (eq $revision "all") }}
         {{- $requests := printf "traefik_%s_requests_total" $kind }}
         {{- $buckets := printf "traefik_%s_request_duration_seconds_bucket" $kind }}
-        {{- $selector := include "observability.selector" (dict "service" $service "revision" $revision) }}
+        {{- $selector := include "observability.selector" (dict "service" $service "revision" $revision "source" $source) }}
         - record: service:http_requests:rate5m
           expr: {{ printf "sum(rate(%s{%s}[5m])) > 0" $requests $selector | toJson }}
           labels:
             service: {{ $service.name }}
             revision: {{ $revision }}
+            source: {{ $source }}
         - record: service:http_error_ratio:rate5m
           expr: {{ include "observability.errorRatio" (dict "metric" $requests "selector" $selector "window" "5m") | toJson }}
           labels:
             service: {{ $service.name }}
             revision: {{ $revision }}
+            source: {{ $source }}
         - record: service:http_server_request_duration_seconds:p95_5m
           expr: {{ printf "histogram_quantile(0.95, sum by (le) (rate(%s{%s}[5m]))) and on () (sum(rate(%s{%s}[5m])) > 0)" $buckets $selector $requests $selector | toJson }}
           labels:
             service: {{ $service.name }}
             revision: {{ $revision }}
+            source: {{ $source }}
+        - record: service:http_errors:increase15m
+          expr: {{ printf "(sum(increase(%s{%s,code=~\"5..\"}[15m])) or vector(0)) and on () (sum(rate(%s{%s}[15m])) > 0)" $requests $selector $requests $selector | toJson }}
+          labels:
+            service: {{ $service.name }}
+            revision: {{ $revision }}
+            source: {{ $source }}
+        {{- end }}
         {{- end }}
         # By the pod template hash of the Rollout, so that a canary is judged by its own
         # restarts. A running pod without restarts gives 0; no pod gives no series.
@@ -42,7 +55,7 @@ spec:
           expr: {{ printf "sum by (pod_template_hash) (label_replace(increase(kube_pod_container_status_restarts_total{namespace=\"observability\",exported_namespace=\"%s\",exported_pod=~\"%s-[0-9a-z]+-[0-9a-z]+\"}[15m]), \"pod_template_hash\", \"$1\", \"exported_pod\", \"%s-([0-9a-z]+)-[0-9a-z]+\"))" $service.namespace $service.name $service.name | toJson }}
           labels:
             service: {{ $service.name }}
-        {{- $selector := include "observability.selector" (dict "service" $service "revision" "all") }}
+        {{- $selector := include "observability.selector" (dict "service" $service "revision" "all" "source" "visitors") }}
         {{- range $alert := list (dict "name" "Fast" "factor" 14.4 "long" "1h" "short" "5m" "severity" "critical") (dict "name" "Slow" "factor" 6.0 "long" "6h" "short" "30m" "severity" "warning") }}
         - alert: ErrorBudgetBurn{{ $alert.name }}
           expr: >-

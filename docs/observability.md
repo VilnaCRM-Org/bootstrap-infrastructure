@@ -79,14 +79,21 @@ Each entry of `services` gets these series, with `service="<name>"`:
 
 | Series | Labels | Meaning |
 | --- | --- | --- |
-| `service:http_error_ratio:rate5m` | `revision` | Share of requests answered with 5xx |
-| `service:http_server_request_duration_seconds:p95_5m` | `revision` | 95th percentile of the latency |
-| `service:http_requests:rate5m` | `revision` | Requests per second; an analysis takes its minimum traffic from it |
+| `service:http_error_ratio:rate5m` | `revision`, `source` | Share of requests answered with 5xx |
+| `service:http_server_request_duration_seconds:p95_5m` | `revision`, `source` | 95th percentile of the latency |
+| `service:http_requests:rate5m` | `revision`, `source` | Requests per second; an analysis takes its minimum traffic from it |
+| `service:http_errors:increase15m` | `revision`, `source` | Number of 5xx answers in 15 minutes |
 | `service:container_restarts:increase15m` | `pod_template_hash` | Container restarts in 15 minutes |
 
 `revision` is `all`, `stable` or `canary`. `all` counts at the router, so it includes
 requests that found no ready pod. The other two count at the Kubernetes Service. A
 canary is judged by its own restarts through the hash of its ReplicaSet.
+
+`source` is `visitors` or `synthetic`. A load test sends its requests through its own
+HTTPRoute `<name>-synthetic`, which has the same two Services and weights. Traefik
+puts the name of the route into its labels, so the two are counted apart, and
+successes of the load test cannot hide errors of visitors. The alerts look only at
+visitors.
 
 Two alerts per service watch the error budget of NFR-1 (99.5 percent):
 

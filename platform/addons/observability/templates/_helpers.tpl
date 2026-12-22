@@ -56,11 +56,11 @@ name>-<index>. `namespace` is the one of the ServiceMonitor, and `exported_servi
 `service` of Traefik, because the scrape already has a label of that name.
 */}}
 {{- define "observability.router" -}}
-httproute-{{ .namespace }}-{{ .name }}-gw-edge-edge-ep-web-[0-9]+-[0-9a-f]{20}
+httproute-{{ .service.namespace }}-{{ .service.name }}{{ if eq .source "synthetic" }}-synthetic{{ end }}-gw-edge-edge-ep-web-[0-9]+-[0-9a-f]{20}
 {{- end -}}
 
 {{- define "observability.selector" -}}
-{{- $router := include "observability.router" .service -}}
+{{- $router := include "observability.router" . -}}
 {{- if eq .revision "all" -}}
 namespace="observability",router=~"{{ $router }}@kubernetesgateway"
 {{- else -}}

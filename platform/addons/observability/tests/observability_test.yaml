@@ -226,10 +226,10 @@ tests:
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorMessage: services must name each service once}
-  - it: a service has three request rules per revision, its restarts and two alerts
+  - it: a service has four rules per source and revision, its restarts and two alerts
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/rules.yaml
     asserts:
-      - lengthEqual: {path: 'spec.groups[0].rules', count: 12}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 27}
       - equal: {path: 'spec.groups[0].name', value: website}

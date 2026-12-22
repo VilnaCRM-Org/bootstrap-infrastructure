@@ -51,7 +51,8 @@ agent:
 
 # Services with recording rules and alerts. `name` is the name of the Rollout, of
 # the HTTPRoute and of the stable Service, `<name>-canary` that of the canary
-# Service, as the chart vilna-service renders them. kube-state-metrics reads the
+# Service, as the chart vilna-service renders them. The optional HTTPRoute
+# `<name>-synthetic` carries the requests of a load test. kube-state-metrics reads the
 # pods of these namespaces. Without `edge` in `targets` there are no request metrics,
 # and every request rule stays without data.
 services: []

@@ -36,27 +36,27 @@ tests:
       - expr: round(service:http_requests:rate5m, 0.01)
         eval_time: 28m
         exp_samples:
-          - labels: 'service:http_requests:rate5m{service="website",revision="all"}'
+          - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
             value: 10
-          - labels: 'service:http_requests:rate5m{service="website",revision="canary"}'
+          - labels: 'service:http_requests:rate5m{service="website",revision="canary",source="visitors"}'
             value: 2
-          - labels: 'service:http_requests:rate5m{service="website",revision="stable"}'
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable",source="visitors"}'
             value: 8
       - expr: round(service:http_error_ratio:rate5m, 0.0001)
         eval_time: 28m
         exp_samples:
-          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all"}'
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all",source="visitors"}'
             value: 0.0167
-          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary"}'
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary",source="visitors"}'
             value: 0.0833
-          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable"}'
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable",source="visitors"}'
             value: 0
       - expr: round(service:http_server_request_duration_seconds:p95_5m, 0.0001)
         eval_time: 28m
         exp_samples:
-          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="canary"}'
+          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="canary",source="visitors"}'
             value: 0.0955
-          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="stable"}'
+          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="stable",source="visitors"}'
             value: 0.0095
       - expr: service:container_restarts:increase15m
         eval_time: 28m
@@ -120,10 +120,33 @@ tests:
       - expr: round(service:http_error_ratio:rate5m, 0.01)
         eval_time: 28m
         exp_samples:
-          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all"}'
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all",source="visitors"}'
             value: 0.2
-          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable"}'
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable",source="visitors"}'
             value: 0
+
+  - name: successes of the load test do not hide errors of visitors
+    interval: 1m
+    input_series:
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-web-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+600x30
+      - series: traefik_service_requests_total{namespace="observability",code="500",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+1x30
+    metricsql_expr_test:
+      - expr: service:http_error_ratio:rate5m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary",source="visitors"}'
+            value: 1
+      - expr: service:http_errors:increase15m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="visitors"}'
+            value: 15
 
   - name: a service cannot forge the request metrics of another one
     interval: 1m
