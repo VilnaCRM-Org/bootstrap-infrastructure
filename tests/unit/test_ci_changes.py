@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import runpy
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import ci_changes  # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[2]
 BASE = "a" * 40
 HEAD = "b" * 40
 
@@ -64,9 +66,7 @@ def test_run_all_paths_enable_every_group(path):
     groups = ci_changes.classify(["docs/a.md", path])
     expected = ci_changes.all_groups(True)
     # The cluster e2e has its own, narrower run-all list.
-    expected["cluster"] = ci_changes._matches(
-        path, ci_changes.CLUSTER_RUN_ALL_PATTERNS
-    )
+    expected["cluster"] = ci_changes._matches(path, ci_changes.CLUSTER_RUN_ALL_PATTERNS)
     assert groups == expected
 
 
@@ -85,10 +85,30 @@ def test_run_all_paths_enable_every_group(path):
         "scripts/_script_support.py",
         "tests/fixtures/platform/tenancy/tenants/a.yaml",
         "tests/fixtures/platform/argocd/x.yaml",
+        "tests/charts/vilna-service-consumer/values/valid/web.yaml",
+        "tests/charts/vendor/gateway-api-v1.7.0/httproute-crd.yaml",
     ],
 )
 def test_cluster_group_runs_for_its_inputs(path):
     assert ci_changes.classify(["docs/a.md", path])["cluster"]
+
+
+def test_cluster_group_covers_every_test_path_that_the_platform_scripts_read():
+    scripts = sorted((ROOT / "scripts").glob("platform_*.py"))
+    named = {
+        path
+        for script in scripts
+        for path in re.findall(
+            r"tests/(?!unit/|pulumi/)[\w./-]+", script.read_text(encoding="utf-8")
+        )
+    }
+    assert any(path.startswith("tests/charts/") for path in named)
+    missed = [
+        path
+        for path in sorted(named)
+        if not ci_changes.classify([f"{path.rstrip('/')}/x"])["cluster"]
+    ]
+    assert missed == []
 
 
 @pytest.mark.parametrize(
