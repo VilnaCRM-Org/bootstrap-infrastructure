@@ -45,6 +45,7 @@ PROD_BRANCH = "deploy/prod"
 HOLD_LABEL = "hold-prod"
 SOAK = 2 * 60 * 60
 DEPTH = 30
+ARTIFACT_PAGES = 30
 CHART_DIR = "deploy/chart"
 
 EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, OriginError, HttpError)
@@ -77,26 +78,32 @@ def _trusted(github: GitHub, run: Mapping[str, Any], main: str) -> bool:
 def trusted_run(github: GitHub, service: str) -> int | None:
     """Return the newest trusted run that stored a state.
 
-    Any workflow on any branch may upload an artifact with the same name.
+    Any workflow on any branch may upload an artifact with the same name. However many
+    there are, they never hide the trusted one: a run that finds none starts empty, so
+    the search ends only after the last page, and too many pages are an error.
     """
-    found = github.call(
-        "GET",
-        f"repos/{REPOSITORY}/actions/artifacts"
-        f"?name=promotion-state-{service}&per_page=100",
-    )
-    usable = [
-        item
-        for item in found["artifacts"]
-        if not item["expired"] and _own(item["workflow_run"])
-    ]
-    usable.sort(key=lambda item: item["created_at"], reverse=True)
     main = main_commit(github, REPOSITORY)
-    for item in usable:
-        number = int(item["workflow_run"]["id"])
-        run = github.call("GET", f"repos/{REPOSITORY}/actions/runs/{number}")
-        if _trusted(github, run, main):
-            return number
-    return None
+    for page in range(1, ARTIFACT_PAGES + 1):
+        # GitHub lists the newest artifacts first.
+        found = github.call(
+            "GET",
+            f"repos/{REPOSITORY}/actions/artifacts"
+            f"?name=promotion-state-{service}&per_page=100&page={page}",
+        )["artifacts"]
+        usable = [
+            item for item in found if not item["expired"] and _own(item["workflow_run"])
+        ]
+        usable.sort(key=lambda item: item["created_at"], reverse=True)
+        for item in usable:
+            number = int(item["workflow_run"]["id"])
+            run = github.call("GET", f"repos/{REPOSITORY}/actions/runs/{number}")
+            if _trusted(github, run, main):
+                return number
+        if len(found) < 100:
+            return None
+    raise RefusedError(
+        f"too many foreign artifacts are called promotion-state-{service}; delete them"
+    )
 
 
 # ------------------------------------------------------------------ the gates
