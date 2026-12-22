@@ -1,0 +1,15 @@
+{{- range $name, $namespace := .Values.namespaces }}
+{{- if $namespace.enabled }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $name }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+  annotations:
+    {{- toYaml $.Values.annotations | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -60,14 +60,11 @@ merged chart.
 
 ## Namespace
 
-The add-on's directory name is its namespace (`holding-page`), as the add-on
-ApplicationSet and project require. Neither creates it: the shared template
-has no `CreateNamespace` sync option, and an add-on project may not manage
-`Namespace`. `cloudflared` gets its namespace from first boot. The per-add-on
-namespace mechanism of S4.3 (branch `feat/421-core-addons`) had no commit when
-this was written, so this add-on builds none. It needs `holding-page` to exist
-(created by that mechanism, or by one reviewed manual `kubectl create
-namespace`) before it is enabled.
+The add-on's directory name is its namespace (`holding-page`). The add-on
+`namespaces` creates it with the Pod Security profile `restricted` (see
+[Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry is
+off in every environment: set `namespaces.holding-page.enabled: true` in
+`platform/addons/namespaces/values-<env>.yaml` before or together with the page.
 
 ## Enable
 
