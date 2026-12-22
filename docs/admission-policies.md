@@ -90,8 +90,8 @@ What runs there, from the charts on 2026-12-22:
   library. Remove both when every service has the new library.
 - **Only the disposable clusters admit more:** the probe image and the Traefik image that
   stands in for the website in the canary phase. A unit test keeps them out of test and prod.
-- **Own switch.** `images.mode` is separate from `mode`, so the other policies can go to `Deny`
-  before the first service while this one still audits.
+- **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
+  the other. The first service needs both.
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
   a reviewed entry first.
 
@@ -119,7 +119,7 @@ Test and prod start in `Audit`. The disposable k3d and kind clusters run in `Den
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
-**No service may be deployed in an environment before it is in `Deny`.** CI enforces that:
+**No service may be deployed in an environment before both modes are `Deny` there.** CI enforces that:
 rule TN016 of `scripts/platform_tenancy.py check` renders this add-on with the values of the
 environment and refuses `deploy.test: true` or `deploy.prod: true` in the tenant catalog
 while a policy is missing, is not bound with `Deny` or does not fail closed.
@@ -150,7 +150,7 @@ with the real policies.
    of the route namespaces as a table without content and uses only the names. First it proves
    in each namespace that the policies react to an object that breaks them.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
-   `mode: Deny` in `values-<env>.yaml` and updates the chart digest in
+   the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.
 4. Exit code 1 lists each object with the rule it breaks. Fix the object at its source and
    run the check again. Do not add an exemption for a service.
@@ -167,7 +167,8 @@ After the first service is deployed this argument no longer holds, so switch bef
 
 Change test first, and prod after that.
 
-To go back, set `mode: Audit`. Policies refuse only new requests, so a wrong rule cannot
+To go back, set the mode to `Audit`. TN016 refuses that while a service is deployed in the
+environment; then correct the rule or the list instead. Policies refuse only new requests, so a wrong rule cannot
 stop a running workload, but it can stop a sync.
 
 ## Limits

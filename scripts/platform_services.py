@@ -51,11 +51,13 @@ DEPLOY_ENVS = ("test", "prod")
 # a rollback is seen after 90 s at most. The Application needs no interval of its own:
 # Argo CD compares it at once when its source changes.
 REQUEUE = 60
-# Admission policies that S6.5 must enforce before the first service is deployed.
+# Admission policies of S6.4 and S6.5 that must be enforced before the first service is
+# deployed. The images have a switch of their own (`images.mode`) next to `mode`.
 REQUIRED_POLICIES = (
     "vilna-tenancy-rbac",
     "vilna-tenancy-externalips",
     "vilna-route-secrets",
+    "vilna-tenancy-images",
 )
 
 # Argo Rollouts changes the weights of a route during a canary. Argo CD must neither see
@@ -235,7 +237,7 @@ def check_deploy(
     render: Render,
     add: Add,
 ) -> None:
-    """TN016: a service may be deployed only where the S6.5 policies are enforced."""
+    """TN016: a service may be deployed only where its policies are enforced."""
     for env in DEPLOY_ENVS:
         users = [file for file, data in tenants if pt._dig(data, "deploy", env) is True]
         if not users:
@@ -243,7 +245,8 @@ def check_deploy(
         missing = sorted(set(REQUIRED_POLICIES) - enforced_policies(root, env, render))
         for file in users if missing else []:
             message = (
-                f"needs the admission policies {missing} with Deny in {env} (S6.5)"
+                f"needs the admission policies {missing} with Deny in {env}"
+                " (docs/admission-policies.md)"
             )
             add("TN016", file, f"tenant.deploy.{env}", message)
 

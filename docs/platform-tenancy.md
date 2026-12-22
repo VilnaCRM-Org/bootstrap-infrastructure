@@ -305,7 +305,8 @@ shows both with real Helm.
 
 `deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
 environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips` and
-`vilna-route-secrets` of S6.5, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+`vilna-route-secrets` of S6.5 and `vilna-tenancy-images` of S6.4, failing closed and bound
+with `Deny`. `deploy.prod` also needs `deploy.test`,
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
 
