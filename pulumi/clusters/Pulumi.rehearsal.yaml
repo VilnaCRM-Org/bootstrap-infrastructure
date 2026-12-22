@@ -36,7 +36,7 @@ config:
     # until S9.6. Unknown keys are refused. Existing records are never
     # imported: delete a conflicting record by hand first.
     publicHosts:
-      enabled: false
+      enabled: true
       serve: false
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80

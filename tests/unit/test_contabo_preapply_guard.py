@@ -3554,17 +3554,22 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
     assert _has(findings, "is not a Zero Trust resource declared by")
 
 
-def test_committed_public_hosts_are_off_and_survive_a_preview_rewrite() -> None:
-    """Both stack files keep the switches off; flipping them yields the M-WEB set."""
+def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
+    """Prod keeps the switches off; test follows the enable order (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        assert committed.public_hosts == ()
-        assert committed.public_serve is False
-        assert not any(
-            n.startswith("zt-dns-public") for n in _expected_names(committed)
-        )
+        if name == "rehearsal":
+            # Test is switched on first: records, then (when serve) routes.
+            assert committed.public_hosts == ("apex", "www", "app")
+            assert committed.public_serve is False
+        else:
+            assert committed.public_hosts == ()
+            assert committed.public_serve is False
+            assert not any(
+                n.startswith("zt-dns-public") for n in _expected_names(committed)
+            )
         # Pulumi rewrites the file during a preview (top-level values become
         # strings, comments are lost); the switches live below zeroTrust and
         # stay booleans, so the flipped file parses to the same M-WEB set.
