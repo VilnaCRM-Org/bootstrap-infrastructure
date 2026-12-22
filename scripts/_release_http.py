@@ -1,0 +1,158 @@
+"""Minimal HTTPS clients for the release scripts: GitHub REST and GHCR reads.
+
+Standard library only. Redirects are refused, so a token never follows one to
+another host.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+GITHUB_API = "https://api.github.com"
+REGISTRY = "https://ghcr.io"
+TIMEOUT = 30
+MAX_BODY = 8 * 1024 * 1024
+MANIFEST_TYPES = ", ".join(
+    (
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.oci.image.manifest.v1+json",
+    )
+)
+
+Opener = Callable[..., Any]
+
+
+class HttpError(Exception):
+    """A request failed; carries the HTTP status, or 0 for a transport error."""
+
+    def __init__(self, status: int, where: str) -> None:
+        """Keep the status and a location without credentials."""
+        super().__init__(f"HTTP {status or 'transport error'} for {where}")
+        self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Turn every redirect into an error."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        """Refuse the redirect; urllib then raises the 3xx as an HTTPError."""
+        return None
+
+
+def default_opener() -> Opener:
+    """Return an opener that never follows a redirect."""
+    return urllib.request.build_opener(_NoRedirect).open
+
+
+def request(
+    opener: Opener,
+    url: str,
+    *,
+    method: str = "GET",
+    headers: Mapping[str, str] | None = None,
+    body: bytes | None = None,
+) -> bytes:
+    """Send one request and return its body; raise ``HttpError`` otherwise."""
+    where = f"{method} {urllib.parse.urlsplit(url).path}"
+    message = urllib.request.Request(
+        url, data=body, method=method, headers=dict(headers or {})
+    )
+    try:
+        with opener(message, timeout=TIMEOUT) as response:
+            data = response.read(MAX_BODY + 1)
+    except urllib.error.HTTPError as error:
+        raise HttpError(error.code, where) from None
+    except (OSError, http.client.HTTPException):
+        raise HttpError(0, where) from None
+    if len(data) > MAX_BODY:
+        raise HttpError(0, f"{where} (body too large)")
+    return data
+
+
+@dataclass(frozen=True)
+class GitHub:
+    """GitHub REST client bound to one token."""
+
+    token: str
+    opener: Opener
+
+    def call(self, method: str, path: str, payload: Any = None) -> Any:
+        """Call ``path`` and return the decoded JSON (``None`` without a body)."""
+        body = None if payload is None else json.dumps(payload).encode()
+        data = request(
+            self.opener,
+            f"{GITHUB_API}/{path}",
+            method=method,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.token}",
+                "Content-Type": "application/json",
+                "User-Agent": "release-automation",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            body=body,
+        )
+        return json.loads(data) if data else None
+
+    def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
+        """Return ``(text, blob sha)`` of a file, or ``None`` when it is absent."""
+        query = urllib.parse.urlencode({"ref": ref})
+        try:
+            document = self.call("GET", f"repos/{repo}/contents/{path}?{query}")
+        except HttpError as error:
+            if error.status == 404:
+                return None
+            raise
+        return base64.b64decode(document["content"]).decode(), document["sha"]
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """One OCI manifest and the digest of its exact bytes."""
+
+    digest: str
+    document: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Registry:
+    """Anonymous GHCR reader; the packages are public."""
+
+    opener: Opener
+
+    def token(self, repository: str) -> str | None:
+        """Return an anonymous pull token, ``None`` when the package is unreadable."""
+        query = urllib.parse.urlencode(
+            {"service": "ghcr.io", "scope": f"repository:{repository}:pull"}
+        )
+        try:
+            data = request(self.opener, f"{REGISTRY}/token?{query}")
+        except HttpError as error:
+            if error.status in {401, 403, 404}:
+                return None
+            raise
+        return str(json.loads(data)["token"])
+
+    def manifest(self, repository: str, reference: str, token: str) -> Manifest | None:
+        """Return the manifest of a tag, or ``None`` when the tag does not exist."""
+        try:
+            data = request(
+                self.opener,
+                f"{REGISTRY}/v2/{repository}/manifests/{reference}",
+                headers={"Accept": MANIFEST_TYPES, "Authorization": f"Bearer {token}"},
+            )
+        except HttpError as error:
+            if error.status == 404:
+                return None
+            raise
+        digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
+        return Manifest(digest, json.loads(data))

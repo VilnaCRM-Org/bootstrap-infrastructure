@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import http.server
 import json
 import os
 import re
 import shutil
 import subprocess  # nosec B404
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +123,13 @@ def test_permissions_are_read_only_except_on_the_publish_job() -> None:
     }
     assert job["runs-on"] == "ubuntu-24.04"
     assert job["timeout-minutes"] == 60
+    # The same condition as the ghcr gate of the resolve step.
+    assert job["environment"] == (
+        "${{ inputs.target == 'ghcr' && github.event_name == 'push' "
+        "&& github.ref == 'refs/heads/main' "
+        "&& github.repository_owner == 'VilnaCRM-Org' "
+        "&& github.event.repository.fork == false && 'publish' || '' }}"
+    )
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert "concurrency" not in workflow and "concurrency" not in job
     assert "id-token" not in str(workflow["permissions"])
@@ -1734,6 +1745,165 @@ def test_chart_push_without_exactly_one_digest_line_fails(
         tmp_path, "Push the chart", push_env(tmp_path, "local", output)
     )
     assert result.returncode == 1 and out == {}
+
+
+# Tag the image and the chart with the source commit
+
+
+class TagRegistry(http.server.BaseHTTPRequestHandler):
+    """A registry that stores manifests by digest and by tag."""
+
+    manifests: dict[str, bytes] = {}
+    types: dict[str, str] = {}
+    corrupt = False
+
+    def do_GET(self) -> None:  # noqa: N802
+        body = self.manifests.get(self.path)
+        self.send_response(404 if body is None else 200)
+        self.end_headers()
+        self.wfile.write(b"" if body is None else body)
+
+    def do_PUT(self) -> None:  # noqa: N802
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.manifests[self.path] = body + (b" " if self.corrupt else b"")
+        self.types[self.path] = self.headers["Content-Type"]
+        self.send_response(201)
+        self.end_headers()
+
+    def log_message(self, *_args: Any) -> None:
+        return
+
+
+@pytest.fixture
+def tag_registry() -> Iterator[tuple[str, type[TagRegistry]]]:
+    handler = type("Handler", (TagRegistry,), {"manifests": {}, "types": {}})
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}", handler
+    server.shutdown()
+    server.server_close()
+
+
+INDEX_BYTES = b'{"schemaVersion": 2, "manifests": []}\n'
+CHART_BYTES = b'{"schemaVersion": 2, "config": {}, "layers": []}'
+TAG_STEP = "Tag the image and the chart with the source commit"
+
+
+def tag_env(host: str, **extra: str) -> dict[str, str]:
+    return {
+        "IMAGE": f"{host}/vilnacrm-org/website",
+        "DIGEST": f"sha256:{hashlib.sha256(INDEX_BYTES).hexdigest()}",
+        "CHART": f"{host}/vilnacrm-org/charts/website",
+        "CHART_DIGEST": f"sha256:{hashlib.sha256(CHART_BYTES).hexdigest()}",
+        "TARGET": "local",
+        "REGISTRY_TOKEN": "",
+        "GITHUB_ACTOR": "someone",
+        "GITHUB_SHA": SHA,
+        **extra,
+    }
+
+
+def seed_tags(handler: type[TagRegistry], env: dict[str, str]) -> None:
+    for name, digest, body in (
+        ("website", env["DIGEST"], INDEX_BYTES),
+        ("charts/website", env["CHART_DIGEST"], CHART_BYTES),
+    ):
+        handler.manifests[f"/v2/vilnacrm-org/{name}/manifests/{digest}"] = body
+
+
+def test_tags_point_at_the_exact_published_bytes(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    seed_tags(handler, env)
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 0, result.stderr
+    image = f"/v2/vilnacrm-org/website/manifests/source-{SHA}"
+    chart = f"/v2/vilnacrm-org/charts/website/manifests/source-{SHA}"
+    assert handler.manifests[image] == INDEX_BYTES
+    assert handler.manifests[chart] == CHART_BYTES
+    assert handler.types == {
+        image: "application/vnd.oci.image.index.v1+json",
+        chart: "application/vnd.oci.image.manifest.v1+json",
+    }
+    assert not list((tmp_path / "runner").glob("tag.*"))
+
+
+def test_tagging_fails_when_the_registry_returns_other_bytes(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    assert run_step(tmp_path, TAG_STEP, env)[0].returncode != 0  # digest not found
+    seed_tags(handler, {**env, "DIGEST": "sha256:" + "0" * 64})
+    wrong = {**env, "DIGEST": "sha256:" + "0" * 64}
+    assert run_step(tmp_path, TAG_STEP, wrong)[0].returncode != 0
+    assert not any(path.endswith(f"source-{SHA}") for path in handler.manifests)
+    seed_tags(handler, env)
+    handler.corrupt = True
+    assert run_step(tmp_path, TAG_STEP, env)[0].returncode != 0
+
+
+CURL_STUB = r"""
+printf '%s\n' "curl $*" >> "$STUB_LOG"
+output=/dev/stdout
+url="${@: -1}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --output) output="$2" ;;
+    --config) config="$2" ;;
+  esac
+  shift
+done
+case "$url" in
+  *"/token?"*)
+    grep -Fxq 'user = "someone:registry-SENTINEL"' "$config" || exit 22
+    echo '{"token": "bearer-SENTINEL"}'
+    ;;
+  *)
+    grep -Fxq 'header = "Authorization: Bearer bearer-SENTINEL"' "$config" || exit 22
+    case "$url" in
+      */charts/*) printf '%s' "$STUB_CHART" > "$output" ;;
+      *) printf '%s\n' "$STUB_INDEX" > "$output" ;;
+    esac
+    ;;
+esac
+"""
+
+
+def test_the_ghcr_token_never_reaches_a_command_line(tmp_path: Path) -> None:
+    write_stub(tmp_path / "bin", "curl", CURL_STUB)
+    log = tmp_path / "curl.log"
+    env = tag_env(
+        "ghcr.io",
+        TARGET="ghcr",
+        REGISTRY_TOKEN="registry-SENTINEL",
+        STUB_LOG=str(log),
+        STUB_INDEX=INDEX_BYTES.decode().rstrip("\n"),
+        STUB_CHART=CHART_BYTES.decode(),
+    )
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text(encoding="utf-8")
+    assert "SENTINEL" not in calls + result.stdout + result.stderr
+    assert "scope=repository:vilnacrm-org/website:pull,push" in calls
+    assert "scope=repository:vilnacrm-org/charts/website:pull,push" in calls
+    assert "http://" not in calls
+
+
+def test_tagging_is_the_last_registry_write_and_needs_a_chart() -> None:
+    names = [item.get("name", "") for item in publish_steps()]
+    tagging = step(TAG_STEP)
+    assert names.index("Sign and verify the chart") < names.index(tagging["name"])
+    assert names.index(tagging["name"]) < names.index("Write the job summary")
+    assert tagging["if"] == (
+        f"{GUARD} && steps.resolve.outputs.expect_failure != 'true' "
+        "&& steps.resolve.outputs.chart != ''"
+    )
+    assert tagging["env"]["REGISTRY_TOKEN"] == (
+        "${{ steps.resolve.outputs.target == 'ghcr' && github.token || '' }}"
+    )
 
 
 # Cleanup

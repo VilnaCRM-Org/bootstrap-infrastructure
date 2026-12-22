@@ -34,7 +34,9 @@ push an OCI Helm chart with the same two signatures. It is part of epic E6
 12. Signs and attests the image, then verifies everything (see "Signing").
 13. With a `chart`: pushes it to `oci://<registry>/charts`, signs it twice and
     verifies both signatures.
-14. Writes the job summary and removes the signing material.
+14. With a `chart`: tags image and chart with `source-<commit>`, the hint that
+    [`release-pr.yml`](service-release.md) looks for. Nothing trusts these tags.
+15. Writes the job summary and removes the signing material.
 
 Because a multi-platform build solves every platform before the exporter runs, a
 failure on either architecture pushes nothing. The self-test proves this with a
@@ -45,11 +47,10 @@ fixture that fails on `linux/arm64` only.
 Pin the workflow by the full 40-character commit SHA of this repository, never by a
 branch or tag. Give the calling job `contents: read`, `packages: write` and
 `id-token: write` (keyless signing), because a called workflow cannot exceed the
-permissions of its caller. Until S6.3, pass the two signing secrets explicitly through
-the `workflow_call` `secrets:` block shown below. From S6.3 the reusable workflow's
-publish job declares the protected `environment:` and reads that environment's secrets
-from the caller repository, so callers then stop passing them (environment secrets
-override passed ones). Use a workflow-level
+permissions of its caller. The publish job enters the environment `publish` of the
+calling repository on a real publish and reads the two signing secrets from there, so
+the caller passes no secrets. Pull requests, manual runs, other branches and the local
+target enter no environment. Use a workflow-level
 concurrency group that never cancels a publish on `main`.
 
 ```yaml
@@ -78,9 +79,6 @@ jobs:
       context: .
       dockerfile: Dockerfile
       # chart: charts/<service>   # optional, only for callers that publish a chart; the chart name must equal the repository name
-    secrets:
-      COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
-      COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
 ```
 
 Replace `<40-hex commit SHA>` with a reviewed commit of this repository. Do not copy
@@ -198,9 +196,9 @@ the public Rekor log too, which makes every use of the key visible.
 
 `secret` is therefore accepted only when the effective target is `ghcr` (a main
 push of a `vilnacrm-org` repository); a caller cannot sign pull request, branch or
-manual-run code with the production key by passing `signing-key: secret`. Keeping
-the secrets as environment secrets of a protected `publish` environment is deferred to S6.3,
-which adds the job-level `environment:`.
+manual-run code with the production key by passing `signing-key: secret`. The secrets
+live in the environment `publish`, which admits only `main`, so no other workflow run of
+the repository can read them.
 
 `auto` keeps the real key away from pull request runs: dry runs sign with a
 throwaway key. In `secret` mode the step "Require the signing key" fails the job
@@ -257,17 +255,15 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 The key does not exist yet. Until the owner completes these steps the GHCR path
 cannot publish (it fails closed) and the public key pin stays empty.
 
-Do not create the signing secrets (O1) until S6.3 adds the job-level protected
-`environment:` limited to `main` to this workflow. Store them as environment secrets
-of that environment in each publishing repository, never as organisation secrets: an
-organisation secret that is visible to a selected repository can be read by any
-workflow with write access in that repository, including pull request workflows,
-which bypasses the protected job. GitHub semantics: when the reusable workflow's job
-declares `environment:`, the secrets of that environment in the caller repository are
-used, and `on.workflow_call` cannot pass environment secrets. Trade-off: the shared
-key is copied into each repository's environment, so a rotation must update every
-copy. Until S6.3 the GHCR path stays fail-closed (no public key is committed and no
-secret exists).
+Create the environment `publish` first, in each publishing repository, with
+deployments limited to `main` ([owner steps](service-release.md#owner-steps)). Store
+the two values only as environment secrets of it, never as organisation or repository
+secrets: those can be read by any workflow with write access in that repository,
+including pull request workflows, which bypasses the protected job. GitHub semantics:
+when the reusable workflow's job declares `environment:`, the secrets of that
+environment in the caller repository are used, and `on.workflow_call` cannot pass
+environment secrets. Trade-off: the shared key is copied into each repository's
+environment, so a rotation must update every copy.
 
 Steps:
 
@@ -276,8 +272,8 @@ Steps:
 2. In an empty directory run `cosign generate-key-pair --output-key-prefix
    vilnacrm-publish` and type a strong password at the prompt.
 3. Store the key and password as environment secrets `COSIGN_PRIVATE_KEY` and
-   `COSIGN_PASSWORD` of the protected main-only environment in each publishing
-   service repository and in `ui-toolkit` (`gh secret set ... --env <environment>
+   `COSIGN_PASSWORD` of the environment `publish` in each publishing
+   service repository and in `ui-toolkit` (`gh secret set ... --env publish
    --repo VilnaCRM-Org/<repo>`), not as organisation secrets.
 4. Keep an escrow copy of the encrypted key and the password in the locked key
    escrow (or an offline store until it exists).
@@ -335,8 +331,7 @@ newer commit of this repository.
 - Chart tags are mutable: pushing the same chart version again overwrites the tag
   (the signature is bound to the digest), and on GHCR `helm push` repoints the
   chart version tag on every main push when the chart's `version` in `Chart.yaml`
-  is unchanged. S7.11 owns tag immutability, and the S6.3 release PR bumps the
-  chart version.
+  is unchanged. Releases are not affected, because they name the chart digest.
 - The chart package step reads `Chart.yaml` with the system PyYAML of the
   `ubuntu-24.04` runner image, which this repository does not pin. A preflight
   (`python3 -I -c 'import yaml'`) fails the step closed with a clear error if it
@@ -382,10 +377,10 @@ newer commit of this repository.
   both platforms are covered: also check that every statement's subject is the
   index digest and that each type has one statement per platform (linux/amd64
   and linux/arm64) for each signing method, as the workflow's own verify step
-  does. Other handoffs: S6.3 (dispatch), S6.4 (policy-controller key
+  does. Other handoffs: S6.3 (release PR), S6.4 (policy-controller key
   authority from `platform/signing/cosign.pub`), S6.8 and S23.6 (trust root, key
   rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
-- Image-name policy and vulnerability gating belong to S6.3.
+- Vulnerability gating belongs to S6.7.
 - arm64 runs through BuildKit's built-in emulator on an amd64 runner, which is slow
   for large services. A native runner build with the same no-partial-push rule is
   S24.2.

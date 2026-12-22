@@ -108,6 +108,9 @@ jobs:
     name: Build, attest and push
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Only a real publish enters the caller's environment `publish`, which holds the signing
+    # secrets and admits only main. Every other run gets no environment and no secret of it.
+    environment: ${{ inputs.target == 'ghcr' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'VilnaCRM-Org' && github.event.repository.fork == false && 'publish' || '' }}
     permissions:
       contents: read
       packages: write
@@ -963,6 +966,54 @@ jobs:
             fail "the decoy verification failed with an unexpected error"
           fi
           echo "Signed and verified $reference."
+
+      # The last step of a publish. release-pr.yml of bootstrap-infrastructure looks for these
+      # tags, so they exist only after everything was signed and verified. They are hints:
+      # that workflow verifies the digests behind them and trusts no tag.
+      - name: Tag the image and the chart with the source commit
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          CHART: ${{ steps.push.outputs.chart }}
+          CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          REGISTRY_TOKEN: ${{ steps.resolve.outputs.target == 'ghcr' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/tag.XXXXXX")"
+          trap 'rm -rf "$work"' EXIT
+          accept="Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json"
+          tag_source() {
+            local name="${1#*/}" digest="$2" host="${1%%/*}" scheme=https type url
+            : > "$work/auth"
+            if [[ "$TARGET" == local ]]; then
+              scheme=http
+            else
+              # The credentials go through files, never through the process list.
+              printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$REGISTRY_TOKEN" > "$work/login"
+              curl --fail --silent --show-error --config "$work/login" \
+                "https://$host/token?service=$host&scope=repository:$name:pull,push" \
+                | jq -er '"header = \"Authorization: Bearer \(.token)\""' > "$work/auth"
+            fi
+            url="$scheme://$host/v2/$name/manifests"
+            curl --fail --silent --show-error --config "$work/auth" --header "$accept" \
+              --output "$work/manifest" "$url/$digest"
+            echo "${digest#sha256:}  $work/manifest" | sha256sum --check --strict --quiet -
+            # An index lists manifests; helm pushes a manifest with a config.
+            type="$(jq -er 'if has("manifests") then "application/vnd.oci.image.index.v1+json" else "application/vnd.oci.image.manifest.v1+json" end' "$work/manifest")"
+            # The same bytes under a tag keep their digest.
+            curl --fail --silent --show-error --config "$work/auth" --request PUT \
+              --header "Content-Type: $type" --data-binary "@$work/manifest" \
+              --output /dev/null "$url/source-$GITHUB_SHA"
+            curl --fail --silent --show-error --config "$work/auth" --header "$accept" \
+              --output "$work/tagged" "$url/source-$GITHUB_SHA"
+            echo "${digest#sha256:}  $work/tagged" | sha256sum --check --strict --quiet -
+          }
+          tag_source "$IMAGE" "$DIGEST"
+          tag_source "$CHART" "$CHART_DIGEST"
+          echo "Tagged $IMAGE and $CHART with source-$GITHUB_SHA."
 
       - name: Write the job summary
         env:
