@@ -64,6 +64,12 @@ def test_the_app_key_is_only_in_the_job_that_opens_the_pull_request() -> None:
     assert "VILNACRM_APP" not in TEXT
 
 
+def test_a_person_merges_until_the_owner_switches_it_on() -> None:
+    last = steps("open")[-1]
+    assert last["env"]["AUTO_MERGE"] == "${{ vars.RELEASE_AUTO_MERGE }}"
+    assert '--auto-merge "$AUTO_MERGE"' in last["run"]
+
+
 def test_the_job_with_the_key_builds_and_installs_nothing() -> None:
     for item in steps("open"):
         run = item.get("run", "")

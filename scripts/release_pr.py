@@ -207,6 +207,7 @@ class Publisher:
 
     github: GitHub
     bot: str
+    auto_merge: bool = False
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -214,20 +215,46 @@ class Publisher:
             raise RefusedError("the plan holds no release")
         record = ReleaseRecord(**plan.record)
         repo = f"{ORG}/{record.service}"
-        head = main_commit(self.github, repo)
-        found = self.github.file(repo, RELEASE_PATH, head)
-        current = parse(found[0], record.service) if found else None
-        if found is None or (current.source_sha if current else None) != plan.current:
-            raise RefusedError("the released commit changed after the plan was made")
+        base = main_commit(self.github, repo)
+        blob = self._unchanged(repo, base, plan)
         branch = f"{BRANCH_PREFIX}{record.source_sha}"
         number, state = self._existing(repo, branch)
         if state == "closed" and not plan.forced:
             return f"pull request #{number} for this commit was closed; nothing to do"
         if state != "open":
-            number = self._create(repo, head, record, found[1])
-        self._verify(repo, number, branch, record)
+            number = self._create(repo, base, record, blob)
+        head = self._verify(repo, number, branch, record)
         self._supersede(repo, number, record.source_sha)
-        return f"release pull request #{number} is open"
+        merged = self._merge(repo, number, head)
+        return f"release pull request #{number} is {'merged' if merged else 'open'}"
+
+    def _unchanged(self, repo: str, base: str, plan: Plan) -> str:
+        """Return the blob of ``release.yaml``; refuse when a release came between."""
+        found = self.github.file(repo, RELEASE_PATH, base)
+        current = parse(found[0], plan.service) if found else None
+        if found is None or (current.source_sha if current else None) != plan.current:
+            raise RefusedError("the released commit changed after the plan was made")
+        return found[1]
+
+    def _merge(self, repo: str, number: int, head: str) -> bool:
+        """Merge the verified commit, if switched on; return whether it is merged.
+
+        GitHub refuses while a required check or approval is missing, and when somebody
+        pushed to the branch meanwhile. The next run tries again.
+        """
+        if not self.auto_merge:
+            return False
+        try:
+            self.github.call(
+                "PUT",
+                f"repos/{repo}/pulls/{number}/merge",
+                {"sha": head, "merge_method": "squash"},
+            )
+        except HttpError as error:
+            if error.status in {405, 409}:
+                return False
+            raise
+        return True
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
@@ -289,11 +316,12 @@ class Publisher:
 
     def _verify(
         self, repo: str, number: int, branch: str, record: ReleaseRecord
-    ) -> None:
-        """Close the pull request unless it is one App commit to one file."""
+    ) -> str:
+        """Return the head; close the pull request unless it is exactly the release."""
         pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        head = str(pull["head"]["sha"])
         files = self.github.call("GET", f"repos/{repo}/pulls/{number}/files")
-        written = self.github.file(repo, RELEASE_PATH, pull["head"]["sha"])
+        written = self.github.file(repo, RELEASE_PATH, head)
         valid = (
             pull["commits"] == 1
             and [item["filename"] for item in files] == [RELEASE_PATH]
@@ -303,6 +331,7 @@ class Publisher:
         if not valid:
             self._close(repo, number, branch, "It changes more than the release.")
             raise RefusedError(f"#{number} is not exactly the release; closed")
+        return head
 
     def _close(self, repo: str, number: int, branch: str, reason: str) -> None:
         self.github.call(
@@ -356,6 +385,7 @@ def _parser() -> argparse.ArgumentParser:
     opening = commands.add_parser("open")
     opening.add_argument("--plan", type=Path, required=True)
     opening.add_argument("--bot", required=True)
+    opening.add_argument("--auto-merge", default="")
     return parser
 
 
@@ -397,7 +427,8 @@ def _dispatch(
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "open":
-        print(Publisher(github, args.bot).open(load_plan(args.plan)))
+        publisher = Publisher(github, args.bot, args.auto_merge == "true")
+        print(publisher.open(load_plan(args.plan)))
         return
     verifier = Verifier(args.root, runner)
     _plan_all(args, Planner(github, Registry(opener), verifier))

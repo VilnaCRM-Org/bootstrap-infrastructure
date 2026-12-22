@@ -155,7 +155,9 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           BOT: ${{ steps.app.outputs.app-slug }}[bot]
           SERVICE: ${{ matrix.service }}
+          # Anything but `true` leaves the merge to a person.
+          AUTO_MERGE: ${{ vars.RELEASE_AUTO_MERGE }}
         run: |
           set -euo pipefail
-          python3 scripts/release_pr.py open \
+          python3 scripts/release_pr.py open --auto-merge "$AUTO_MERGE" \
             --plan "$RUNNER_TEMP/plans/$SERVICE.json" --bot "$BOT" | tee -a "$GITHUB_STEP_SUMMARY"

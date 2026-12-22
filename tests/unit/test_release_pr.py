@@ -58,6 +58,7 @@ class FakeGitHub:
         self.writes: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.extra_file: str | None = None
+        self.refusal = 0
         self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
 
@@ -145,6 +146,13 @@ class FakeGitHub:
         return None
 
     def _put(self, path: str, payload: Any) -> None:
+        if path.endswith("/merge"):
+            pull = self.pulls[int(path.split("/")[1]) - 1]
+            assert payload == {"sha": pull["head"]["sha"], "merge_method": "squash"}
+            if self.refusal:
+                raise web.HttpError(self.refusal, path)
+            pull["state"] = "closed"
+            return
         assert path == f"contents/{rr.RELEASE_PATH}"
         assert payload["sha"] == "blob-main"
         text = base64.b64decode(payload["content"]).decode()
@@ -474,6 +482,30 @@ def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) ->
     assert github.writes == []
 
 
+def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
+    def merge(github: FakeGitHub) -> str:
+        publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
+        return publisher.open(open_plan())
+
+    github = released()
+    for status in (405, 409):
+        github.refusal = status
+        assert merge(github) == "release pull request #1 is open"
+    github.refusal = 500
+    with pytest.raises(web.HttpError):
+        merge(github)
+    github.refusal = 0
+    github.writes.clear()
+    assert merge(github) == "release pull request #1 is merged"
+    assert github.writes == [f"PUT repos/{REPO}/pulls/1/merge"]
+    github = released()
+    github.add_pull(C3)
+    github.extra_file = "src/index.ts"
+    with pytest.raises(rp.RefusedError, match="not exactly the release"):
+        merge(github)
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
 def test_a_plan_without_a_release_opens_nothing() -> None:
     for plan in (open_plan(action="none"), open_plan(record=None)):
         with pytest.raises(rp.RefusedError, match="no release"):
@@ -589,13 +621,20 @@ def test_open_reads_the_plan_and_reports(
     seen: list[Any] = []
 
     def fake_open(self: rp.Publisher, plan: rp.Plan) -> str:
-        seen.append((self.bot, self.github.token, plan))
+        seen.append((self.bot, self.github.token, self.auto_merge, plan))
         return "done"
 
     monkeypatch.setattr(rp.Publisher, "open", fake_open)
     argv: Sequence[str] = ["open", "--plan", str(path), "--bot", BOT]
     assert rp.main(argv, env={"GH_TOKEN": "app-token"}) == 0
     assert capsys.readouterr().out == "done\n"
-    assert seen == [(BOT, "app-token", open_plan())]
+    for value in ("", "false", "True", "true"):
+        call = [*argv, "--auto-merge", value]
+        assert rp.main(call, env={"GH_TOKEN": "app-token"}) == 0
+    assert seen == [
+        (BOT, "app-token", merge, open_plan())
+        for merge in (False, False, False, False, True)
+    ]
+    capsys.readouterr()
     assert rp.main(argv, env={}) == 1
     assert "GH_TOKEN is not set" in capsys.readouterr().err

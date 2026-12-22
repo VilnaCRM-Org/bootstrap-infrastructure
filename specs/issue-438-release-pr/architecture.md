@@ -208,9 +208,13 @@ The author is the App, so a maintainer can approve it.
 
 The bypass does not open the rest of `/deploy/`, because the checks of ruleset A include the shape check: a pull request
 of the App passes only when it changes `release.yaml` alone, and a pull request of a person fails when it touches that
-file. CODEOWNERS needs no exception, and an exception would help nobody but a person. The shape check must run code that
-the pull request cannot change. How to do that on the GitHub Free plan, where organisation rulesets may not be available,
-is a question for S8.3.
+file. CODEOWNERS needs no exception, and an exception would help nobody but a person.
+
+The shape check must run code that the pull request cannot change. Required workflows of an organisation need a paid plan,
+so the service calls `service-ci.yml` from `pull_request_target`: GitHub then takes the caller from `main`, and the job
+checks out only `main` of this repository. It reads the pull request through the API and runs nothing of it. What
+remains: a pull request can add a workflow that reports a check of the same name. See
+[docs/service-release.md](../../docs/service-release.md#only-the-release-app-changes-releaseyaml).
 
 ## The chain
 
@@ -219,7 +223,7 @@ is a question for S8.3.
 | 1 | Merge a code change | `website` | A person | The rules of `main` | Three approvals, except for administrators and `vilnacrm-app` |
 | 2 | Build, sign, publish, tag `source-<sha>` | `website`, reusable `service-publish.yml` pinned by commit | `GITHUB_TOKEN`, cosign key in the environment `publish`, OIDC | The pinned workflow | Both signatures and all attestations verify |
 | 3 | Find the build, open the release PR | bootstrap `release-pr.yml`, every 15 minutes | Plan job: read-only token. Open job: `vilna-release` | This repository's `main`, the tenant catalog, `cosign.pub`. No tag and no text of the service repository | See "What is verified" |
-| 4 | Merge the release PR | `website` | A person, or the App after S8.3 | Step 3 | S8.3 adds the shape check |
+| 4 | Merge the release PR | `website` | A person, or the App with `RELEASE_AUTO_MERGE` | Step 3 | The shape check, once it is required |
 | 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
 | 7 | Check the release that `main` names now | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of the last 2 hours after another release, analysis on in test and prod, origin and signatures again |
@@ -274,7 +278,7 @@ could dispatch `release-pr.yml` and get a pull request for a build that passes e
 | Dependency | State | Effect |
 | --- | --- | --- |
 | S6.5 (#440), the admission policies in `Deny` | Pull request #856, in Audit mode; no M-WEB label, although S8.1 depends on it | **Required before the first deployment.** S8.1 refuses `deploy.test: true` and `deploy.prod: true` in CI until the policies are in `Deny` there |
-| S8.3 (#459), shape check and merge by the App | Not in M-WEB | Until then a person merges each release PR, and step 5 has no author check. The owner wants an automatic chain, so it belongs in the milestone |
+| S8.3 (#459), shape check and merge by the App | Built, not required yet | Until then a person merges each release PR, and step 5 has no author check. The owner wants an automatic chain, so it belongs in the milestone |
 | S6.4 (#439), signature check in the cluster | Not in M-WEB | Signatures are checked by our workflows, not by the cluster |
 | S7.11 (#840) | Draft | The website chart needs the published library chart |
 | S4.3 (#841), S7.4, S9.1, S9.2, S9.9 | Drafts or other agents | No canary, metrics or soak; `promote.yml` then finds nothing to promote |

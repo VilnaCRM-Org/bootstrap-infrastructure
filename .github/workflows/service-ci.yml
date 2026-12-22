@@ -1,0 +1,47 @@
+name: Service CI
+
+# S8.3 (issue 459). A required check of every pull request to `main` of a service:
+# only the release App may change deploy/chart/release.yaml, and only by one release.
+# The service calls it from `pull_request_target`, so a pull request cannot change the
+# workflow that judges it. Nothing of the pull request is checked out or run.
+# See docs/service-release.md.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-shape:
+    name: Release shape
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # The full name of the branch: a tag may be called `main` too.
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Check who changes the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request_target ]]; then
+            echo "::error::call this workflow from pull_request_target"
+            exit 1
+          fi
+          python3 scripts/release_shape.py --repo "$REPO" --number "$NUMBER" --head "$HEAD"

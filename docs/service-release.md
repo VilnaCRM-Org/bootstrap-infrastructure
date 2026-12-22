@@ -48,8 +48,8 @@ What the check cannot see:
   review, so its key can change this list and everything else in this repository. Limiting that key (#370) is the only
   full answer;
 - the account of a listed person is stolen, or an app acts in its name;
-- somebody with write access writes `release.yaml` without `release-pr.yml`. Such a record reaches **test** until S8.3, but
-  not prod: the promotion repeats this check and the signature check.
+- somebody with write access writes `release.yaml` without `release-pr.yml`. Such a record reaches **test** until the
+  [shape check](#only-the-release-app-changes-releaseyaml) is required, but not prod: the promotion repeats this check and the signature check.
 
 ## Promotion to prod
 
@@ -87,6 +87,60 @@ can. **The first deployment to prod has no canary for the same reason:** its ana
 To stop promotions, open an issue with the label `hold-prod` in the service repository, or set
 `PROMOTION_AUTOMATION_ENABLED` to anything but `true`.
 
+## Only the release App changes `release.yaml`
+
+`.github/workflows/service-ci.yml` checks every pull request to `main` of a service:
+
+| Pull request | Result |
+| --- | --- |
+| Does not touch `deploy/chart/release.yaml` | Passes |
+| Adds the file as the placeholder of a new service | Passes |
+| From `vilna-release`: one commit made and signed by the App through the API, one ordinary file, one new release, on the branch `release/<commit>` | Passes |
+| Anything else that touches the file, or from `vilna-release` anything else at all | Fails |
+
+The service calls it with this workflow. `pull_request_target` takes the workflow from `main`, so a pull request cannot
+change the check that judges it. The job checks out only `main` of bootstrap-infrastructure and has no secret.
+
+```yaml
+name: service-ci
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  release:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/service-ci.yml@<40-hex commit SHA>
+```
+
+The name of the check is `release / Release shape`. A pull request that adds another workflow could report a check with
+the same name, because all workflows report as the same App. So whoever merges must look at changes in
+`.github/workflows`. Such a pull request could bring a false record to test, not to prod.
+
+**Automatic merge.** With the repository variable `RELEASE_AUTO_MERGE` set to `true`, `release-pr.yml` also merges the
+release pull request, and only the commit that it has verified. GitHub refuses the merge until the required checks have
+passed and the rules let the App skip the approvals; the next run tries again. Without the variable a person merges.
+
+### Proposed rules for `main`
+
+A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are two:
+
+| Ruleset | Rules | Bypass |
+| --- | --- | --- |
+| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`); no deletion; no force push | Nobody |
+| `main: review` | Pull request with 1 approval, code owner, approval of the last push, stale approvals dismissed | App `vilna-release`, only for pull requests (`bypass_mode: pull_request`) |
+
+The App then skips the review and never the checks. The classic branch protection also asks for approvals, and it knows
+no such split: remove it when both rulesets are active, or add `vilna-release` to its list of actors that may bypass
+pull requests. The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
+has no pull request, so nothing after it can be released until `BASELINES` is moved.
+
 ## Manual run
 
 A maintainer can start the workflow with two optional inputs. `service` limits the run to one service. `source-sha`
@@ -107,7 +161,8 @@ design note, "Before the key exists".
    same key in its own environment, see `docs/vilna-service-chart.md`.
 4. **Public packages.** After the first publish, make the packages `website`, `charts/website` and
    `charts/vilna-service` public. The clusters and this workflow read them without a credential.
-5. **Release App, not yet.** Wait until steps 1 to 3 are done, S8.3 is a required check and the admission policies of S6.5
+5. **Release App, not yet.** Wait until steps 1 to 3 are done, `release / Release shape` is a required check of `main` in
+   `website` ([Proposed rules](#proposed-rules-for-main)), and the admission policies of S6.5
    are in `Deny`. Then, in this order:
    1. Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write and Pull requests
       write** (Metadata read is automatic), no organisation permission. Install it on `website` only.
@@ -115,7 +170,8 @@ design note, "Before the key exists".
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops new runs at once. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
+   other value stops new runs at once. For merges without a person, set `RELEASE_AUTO_MERGE` to `true` too; that needs
+   the ruleset `main: review`. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
    none of the steps before.
 
 ### After the first release

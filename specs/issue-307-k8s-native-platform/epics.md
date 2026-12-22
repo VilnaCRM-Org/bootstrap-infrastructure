@@ -2265,6 +2265,8 @@ As a security reviewer, I want a required workflow that checks the author is the
 - **Given** a kill or release PR of an allowed shape authored by the org App, **When** the checks have passed, **Then** the App merges it without an approving review, and a human PR of any shape still needs its review
 - **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
 
+- Amended, 2026-12-22 (S8.3, #459): for M-WEB `service-ci.yml` holds only the release-PR shape check. The App is `vilna-release`, not the org App. The kill shape comes with the flags (S19), and the PodDisruptionBudget check with the first service that needs it: the library chart renders the budget itself. The placeholder of a new service may be added by a person. The rulesets are proposed in `docs/service-release.md` and set by the owner.
+
 **Verification:** Workflow tests on fixture PRs (including a kill PR of the allowed shape that passes, and kill PRs that enable a flag, set another variant or touch another file that fail, and a fixture with a human commit pushed onto an App PR branch that fails); ruleset export
 
 **Depends on:** S6.3, S0.2
