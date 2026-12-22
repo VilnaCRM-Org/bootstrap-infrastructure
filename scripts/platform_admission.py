@@ -6,7 +6,9 @@ sends every Role, RoleBinding and Service of the service namespaces and of the h
 page back to the API server as a server-side dry run, so the real policies judge the
 real objects and nothing changes. A live pod may keep its images, so for each one a new
 pod with the same images is tried. Secrets are only listed by name; their content is
-never requested. It fails when a policy is not active or an object breaks one.
+never requested. It fails when a policy is not active or an object breaks one. The
+policy on the Jobs of Argo Rollouts judges only that account, so its objects are sent in
+the name of the account (``kubectl --as``).
 
 ``e2e`` is a phase of ``platform_tree.py e2e``: on the disposable k3d or kind cluster,
 where the policies are in Deny mode, it tries objects that must be refused and objects
@@ -34,6 +36,7 @@ HOLDING_RBAC_POLICY = "vilna-holding-page-rbac"
 HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
 IMAGE_POLICY = "vilna-tenancy-images"
 HOLDING_IMAGE_POLICY = "vilna-holding-page-images"
+JOB_POLICY = "vilna-tenancy-load-jobs"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
 REVIEWED = ("roles", "rolebindings", "services")
@@ -61,6 +64,10 @@ WRITE_VERBS = (
 )
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
+# The only account whose Jobs the job policy judges, and how the API server refuses it
+# in a namespace where it has no Role.
+ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
+NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
 # the same name (platformBindings in the values of the add-on).
 CONTROLLERS = (
@@ -98,11 +105,15 @@ class Deps:
 
 @dataclass(frozen=True)
 class Case:
-    """One object and the policy that must refuse it; ``""`` when it is admitted."""
+    """One object and the policy that must refuse it; ``""`` when it is admitted.
+
+    ``user`` sends it; without one it is the administrator of the kubeconfig.
+    """
 
     name: str
     policy: str
     object: dict[str, Any]
+    user: str = ""
 
 
 def _meta(name: str, namespace: str) -> dict[str, Any]:
@@ -173,6 +184,32 @@ def pod(
         ]
     meta = _meta(PROBE, namespace)
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def load_job(
+    images: Sequence[str] = (LOAD_IMAGE,),
+    namespace: str = NAMESPACE,
+    label: str = "true",
+    **changes: Any,
+) -> dict[str, Any]:
+    """Return the load Job of the library chart; ``changes`` go into its pod."""
+    spec = pod(*images, namespace=namespace)["spec"]
+    script = f"{namespace.removesuffix('-test')}-load"
+    spec["automountServiceAccountToken"] = False
+    spec["volumes"] = [
+        {"name": "load", "configMap": {"name": script}},
+        {"name": "tmp", "emptyDir": {}},
+    ]
+    template = {
+        "metadata": {"labels": {tpt.LOAD_LABEL: label}},
+        "spec": {**spec, **changes},
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "Job",
+        "metadata": _meta(PROBE, namespace),
+        "spec": {"backoffLimit": 0, "template": template},
+    }
 
 
 def _role_cases() -> Iterator[Case]:
@@ -343,6 +380,74 @@ def _image_cases() -> Iterator[Case]:
         yield Case(f"holding page: Pod with {what}", HOLDING_IMAGE_POLICY, item)
 
 
+def _load_label_cases() -> Iterator[Case]:
+    """With the label a pod reaches the entry point of the load at the edge."""
+    for what, images, value, policy in (
+        ("the image of the load", [LOAD_IMAGE], "true", ""),
+        ("the image of the service", [OWN_IMAGE], "true", IMAGE_POLICY),
+        ("a second image", [LOAD_IMAGE, OWN_IMAGE], "true", IMAGE_POLICY),
+        # The NetworkPolicies ask for the value true.
+        ("another value of the label", [OWN_IMAGE], "false", ""),
+    ):
+        item = pod(*images)
+        item["metadata"]["labels"] = {tpt.LOAD_LABEL: value}
+        yield Case(f"Pod with the label of the load and {what}", policy, item)
+
+
+def _job_volumes() -> Iterator[tuple[str, dict[str, Any]]]:
+    secret, foreign = {"secretName": PROBE}, {"name": "kube-root-ca.crt"}
+    token = {"sources": [{"serviceAccountToken": {"path": "token"}}]}
+    for what, source in (
+        ("a Secret volume", {"secret": secret}),
+        ("a projected token", {"projected": token}),
+        ("another ConfigMap", {"configMap": foreign}),
+        ("a hostPath", {"hostPath": {"path": "/etc"}}),
+    ):
+        yield what, load_job(volumes=[{"name": "extra", **source}])
+
+
+def _job_environments() -> Iterator[tuple[str, dict[str, Any]]]:
+    ref = {"name": PROBE}
+    key = {"name": "A", "valueFrom": {"secretKeyRef": {**ref, "key": "a"}}}
+    for what, change in (
+        ("a variable from a Secret", {"env": [{"name": "B", "value": "b"}, key]}),
+        ("every variable of a Secret", {"envFrom": [{"secretRef": ref}]}),
+    ):
+        item = load_job()
+        item["spec"]["template"]["spec"]["containers"][0].update(change)
+        yield what, item
+
+
+def _job_cases() -> Iterator[Case]:
+    """Argo Rollouts may create the load Job, and near misses of it."""
+    yield Case("Job of the synthetic load", "", load_job(), ROLLOUTS_USER)
+    # The policy judges Argo Rollouts only. The image policy judges the pod later.
+    yield Case("Job of another account", "", load_job([FOREIGN_IMAGE]))
+    other = LOAD_IMAGE.partition("@")[0]
+    unlabelled = load_job()
+    del unlabelled["spec"]["template"]["metadata"]
+    mounting = load_job()
+    del mounting["spec"]["template"]["spec"]["automountServiceAccountToken"]
+    init = pod(LOAD_IMAGE, init=[LOAD_IMAGE])["spec"]["initContainers"]
+    for what, item in (
+        ("the image of the service", load_job([OWN_IMAGE])),
+        ("another digest of the load", load_job([other + DIGEST])),
+        ("the load by a tag", load_job([f"{other}:1.8.3"])),
+        ("a second container", load_job([LOAD_IMAGE, OWN_IMAGE])),
+        ("an init container", load_job(initContainers=init)),
+        ("a mounted token", load_job(automountServiceAccountToken=True)),
+        ("the default for the token", mounting),
+        ("the account of the service", load_job(serviceAccountName="website")),
+        ("that account in the old field", load_job(serviceAccount="website")),
+        *_job_volumes(),
+        *_job_environments(),
+        ("a pull Secret", load_job(imagePullSecrets=[{"name": PROBE}])),
+        ("no label of the load", unlabelled),
+        ("another value of the label", load_job(label="false")),
+    ):
+        yield Case(f"Job of Argo Rollouts with {what}", JOB_POLICY, item, ROLLOUTS_USER)
+
+
 def cases() -> list[Case]:
     """Return every case of the e2e."""
     kinds = (
@@ -355,6 +460,8 @@ def cases() -> list[Case]:
         _opaque_cases,
         _holding_cases,
         _image_cases,
+        _load_label_cases,
+        _job_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -362,11 +469,18 @@ def cases() -> list[Case]:
 # ------------------------------------------------------------------ API server
 
 
-def _dry_run(kube: pt.Kube, verb: str, item: Mapping[str, Any]) -> tuple[bool, str]:
+def _dry_run(
+    kube: pt.Kube, verb: str, item: Mapping[str, Any], user: str = ""
+) -> tuple[bool, str]:
     """Send ``item`` as a server-side dry run; return success and what kubectl said."""
-    argv = [kube.kubectl, "--kubeconfig", str(kube.kubeconfig)]
-    argv += [verb, "--dry-run=server", "-f", "-"]
-    stdio = pt.Stdio(input_text=json.dumps(item))
+    argv = [*(["--as", user] if user else []), verb]
+    argv += ["--dry-run=server", "-f", "-"]
+    return _send(kube, argv, json.dumps(item))
+
+
+def _send(kube: pt.Kube, args: Sequence[str], text: str | None) -> tuple[bool, str]:
+    argv = [kube.kubectl, "--kubeconfig", str(kube.kubeconfig), *args]
+    stdio = pt.Stdio(input_text=text)
     try:
         done = pt._call(kube.runner, argv, timeout=kube.timeout, stdio=stdio)
     except pt.ToolError as exc:
@@ -374,14 +488,16 @@ def _dry_run(kube: pt.Kube, verb: str, item: Mapping[str, Any]) -> tuple[bool, s
     return True, done.stderr or ""
 
 
-def _violations(kube: pt.Kube, verb: str, item: Mapping[str, Any]) -> list[str]:
+def _violations(
+    kube: pt.Kube, verb: str, item: Mapping[str, Any], user: str = ""
+) -> list[str]:
     """Return the lines in which a policy names ``item``, as a warning or a refusal.
 
     The API server asks the quota after the policies. So a refusal by a full quota that
     names no policy means that none objects. Any other failure is an error, because it
     says nothing about the policies.
     """
-    admitted, text = _dry_run(kube, verb, item)
+    admitted, text = _dry_run(kube, verb, item, user)
     lines = [line.strip() for line in text.splitlines() if POLICY_KIND in line]
     if not admitted and not lines:
         if QUOTA_TEXT not in text:
@@ -418,6 +534,20 @@ def _require_active(
     for policy, item in probes:
         if not any(policy in line for line in _violations(kube, "create", item)):
             raise pt.E2EError(f"{policy} is not active in namespace {namespace}")
+
+
+def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
+    """Fail unless the job policy reacts, where Argo Rollouts may create Jobs at all."""
+    item = load_job([f"example.invalid/{PROBE}{DIGEST}"], namespace)
+    try:
+        lines = _violations(kube, "create", item, ROLLOUTS_USER)
+    except pt.ToolError as exc:
+        if NO_JOB_RIGHT not in str(exc):
+            raise
+        print(f"admission: Argo Rollouts may create no Job in {namespace}", flush=True)
+        return
+    if not any(JOB_POLICY in line for line in lines):
+        raise pt.E2EError(f"{JOB_POLICY} is not active in namespace {namespace}")
 
 
 def _route_namespaces(kube: pt.Kube) -> list[str]:
@@ -501,6 +631,8 @@ def _review_tenancy(kube: pt.Kube) -> list[str]:
     found = []
     for namespace in namespaces:
         _require_active(kube, namespace, _tenancy_probes(namespace))
+        if namespace != HOLDING_NAMESPACE:
+            _require_job_policy(kube, namespace)
         items = kube.json("--namespace", namespace, "get", ",".join(REVIEWED))
         objects = items.get("items") or []
         for item in objects:
@@ -522,6 +654,7 @@ def _wait_active(kube: pt.Kube) -> None:
     while True:
         try:
             _require_active(kube, NAMESPACE, probes)
+            _require_job_policy(kube, NAMESPACE)
             return
         except pt.E2EError:
             if kube.monotonic() >= end:
@@ -539,7 +672,10 @@ def _only_exists(text: str) -> bool:
 
 
 def _check_case(kube: pt.Kube, case: Case, verb: str = "create") -> None:
-    admitted, text = _dry_run(kube, verb, case.object)
+    _check_answer(case, *_dry_run(kube, verb, case.object, case.user))
+
+
+def _check_answer(case: Case, admitted: bool, text: str) -> None:
     admitted = admitted or _only_exists(text)
     if case.policy:
         passed = not admitted and POLICY_KIND in text and case.policy in text
@@ -561,6 +697,22 @@ def _check_update(kube: pt.Kube) -> None:
         _check_case(kube, case, "replace")
     finally:
         kube.run("--namespace", NAMESPACE, "delete", "role", PROBE, "--wait=false")
+
+
+def _check_label(kube: pt.Kube) -> None:
+    """A pod that exists may not get the label of the load. Its image does not exist."""
+    item = pod(OWN_IMAGE)
+    kube.run(*pt.APPLY, "-f", "-", input_text=json.dumps(item))
+    space = ("--namespace", NAMESPACE)
+    try:
+        for name, key, policy in (
+            ("another label on a running Pod", PROBE, ""),
+            ("the label of the load on a running Pod", tpt.LOAD_LABEL, IMAGE_POLICY),
+        ):
+            argv = [*space, "label", "--dry-run=server", "pod", PROBE, f"{key}=true"]
+            _check_answer(Case(name, policy, item), *_send(kube, argv, None))
+    finally:
+        kube.run(*space, "delete", "pod", PROBE, "--wait=true")
 
 
 @contextmanager
@@ -587,6 +739,7 @@ def _try_cases(kube: pt.Kube) -> list[str]:
     for case in cases():
         _check_case(kube, case)
     _check_update(kube)
+    _check_label(kube)
     return review(kube)
 
 

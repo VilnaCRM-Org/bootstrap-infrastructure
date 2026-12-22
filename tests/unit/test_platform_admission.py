@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib
 import json
 import re
+import shutil
 import subprocess  # nosec B404
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,9 +15,11 @@ from test_platform_tree_support import ROOT, load, pt
 
 pa = importlib.import_module("platform_admission")
 tpt = importlib.import_module("platform_tenancy")
+ce = importlib.import_module("platform_canary_e2e")
+HELM = shutil.which("helm")
 ADDON = "platform/addons/admission-policies"
 # Reviewed older k6 images: image -> the library chart version that still runs it. When
-# a new library brings a new digest, keep the old image behind it in `images.services`
+# a new library brings a new digest, keep the old image behind it in `images.load`
 # and name it here. Drop both when no service uses that library any more.
 OLDER_K6: dict[str, str] = {}
 TEXT = (ROOT / ADDON / "templates/tenancy-rbac.yaml").read_text(encoding="utf-8")
@@ -50,6 +54,11 @@ class Cluster:
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
         for policy, item in pa._tenancy_probes("holding-page"):
             self.verdicts[key(item)] = policy
+        probe = [f"example.invalid/{pa.PROBE}{pa.DIGEST}"]
+        self.verdicts[key(pa.load_job(probe))] = pa.JOB_POLICY
+        # Namespaces where Argo Rollouts has no Role.
+        self.without_role = {"website"}
+        self.relabel = pa.IMAGE_POLICY
         self.namespaces = ["website", "website-test"]
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
@@ -94,11 +103,25 @@ class Cluster:
         elif " get " in joined:
             out = json.dumps({"items": self.live[argv[argv.index("--namespace") + 1]]})
         elif "--dry-run=server" in joined:
-            code, err = self.judge(json.loads(kwargs["input_text"]))
+            code, err = self.dry_run(argv, kwargs["input_text"])
         return subprocess.CompletedProcess(argv, code, out, err)
 
-    def judge(self, item: Any) -> tuple[int, str]:
+    def dry_run(self, argv: list[str], text: str | None) -> tuple[int, str]:
+        if text is None:
+            bad = f"{tpt.LOAD_LABEL}=true" in argv
+            return self.answer(self.relabel if bad else "", "Pod")
+        user = argv[argv.index("--as") + 1] if "--as" in argv else ""
+        return self.judge(json.loads(text), user)
+
+    def judge(self, item: Any, user: str) -> tuple[int, str]:
         policy = self.verdicts.get(key(item), "")
+        assert user in ("", pa.ROLLOUTS_USER)
+        assert (policy == pa.JOB_POLICY) <= bool(user)
+        if user and item["metadata"]["namespace"] in self.without_role:
+            return 1, (
+                f'Error from server (Forbidden): jobs is forbidden: User "{user}" '
+                'cannot create resource "jobs" in API group "batch"'
+            )
         if self.inactive_for:
             self.inactive_for -= 1
             policy = ""
@@ -106,11 +129,14 @@ class Cluster:
             return 1, "Error from server (AlreadyExists): it already exists"
         if not policy and item["metadata"].get("namespace") == self.full_quota:
             return 1, "Error from server (Forbidden): exceeded quota: tenancy"
+        return self.answer(policy, item["kind"])
+
+    def answer(self, policy: str, kind: str) -> tuple[int, str]:
         if not policy:
             return 0, ""
         if self.mode == "Audit":
             return 0, WARNING.format(policy)
-        return 1, DENIAL.format(policy, item["kind"])
+        return 1, DENIAL.format(policy, kind)
 
     def sleep(self, seconds: float) -> None:
         self.now += seconds
@@ -131,10 +157,14 @@ def test_the_e2e_tries_every_case_and_reviews_the_live_objects(capsys: Any) -> N
         verdict = "refused" if case.policy else "admitted"
         assert f"admission: {case.name} {verdict}\n" in out
     assert "update of a Role to a forbidden rule refused" in out
+    assert "another label on a running Pod admitted" in out
+    assert "the label of the load on a running Pod refused" in out
+    assert "Argo Rollouts may create no Job in website\n" in out
     assert "checked 1 objects in website\n" in out
     assert out.endswith("admission: no object breaks a policy\n")
     assert cluster.now > 0
     assert any("delete role admission-probe" in call for call in cluster.calls)
+    assert any("delete pod admission-probe" in call for call in cluster.calls)
 
 
 def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
@@ -143,7 +173,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     assert len({key(case.object) for case in cases}) == len(cases)
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
-    policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY}
+    policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -352,27 +382,29 @@ def test_the_listed_images_are_the_ones_that_run_there() -> None:
     """A new digest of a chart must reach the policy in the same change."""
     images = load(ROOT, f"{ADDON}/values.yaml")["images"]
     k6 = load(ROOT, "charts/vilna-service/values.yaml")["syntheticLoad"]["image"]
-    assert images["services"] == [f"{k6['repository']}@{k6['digest']}", *OLDER_K6]
+    assert images["load"] == [f"{k6['repository']}@{k6['digest']}", *OLDER_K6]
+    assert images["services"] == []
     page = load(ROOT, "platform/addons/holding-page/values.yaml")["image"]
     pin = f"{page['repository']}:{page['tag']}@{page['digest']}"
     assert images["holdingPage"] == [pin]
-    assert (pa.LOAD_IMAGE, pa.HOLDING_IMAGE) == (images["services"][0], pin)
+    assert (pa.LOAD_IMAGE, pa.HOLDING_IMAGE) == (images["load"][0], pin)
 
 
 def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
     """Traefik stands in for the website in the canary phase, alpine is the probe."""
-    listed = load(ROOT, f"{ADDON}/values.yaml")["images"]["services"]
     pins = load(ROOT, "platform/versions.yaml")["addons"]["edge"]["images"]
     stand_in = f"docker.io/library/traefik@{pins[0]['digest']}"
     local = load(ROOT, f"{ADDON}/values-local.yaml")["images"]
-    assert local["services"] == [*listed, tpt._probe_image(ROOT), stand_in]
-    assert "holdingPage" not in local
+    # The images of the load stay those of test and prod.
+    assert local == {
+        "mode": "Deny",
+        "services": [tpt._probe_image(ROOT), stand_in],
+    }
     # The live clusters may change the mode of the images and nothing else.
     for env in ("test", "prod"):
         assert not {*load(ROOT, f"{ADDON}/values-{env}.yaml").get("images", {})} - {
             "mode"
         }
-    assert not [item for item in listed if "traefik" in item or "alpine" in item]
 
 
 @pytest.mark.parametrize("mode", ["Audit", "Deny"])
@@ -422,3 +454,103 @@ def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
         assert item["resources"]["requests"]
     names = [item["name"] for item in (*spec["containers"], *spec["initContainers"])]
     assert len(set(names)) == 3
+
+
+def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
+    text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
+    assert f"request.userInfo.username == '{pa.ROLLOUTS_USER}'" in text
+    for env, objects in load(ROOT, "platform/rbac/argo-rollouts.yaml").items():
+        names = {
+            item["metadata"]["name"]
+            for item in objects
+            for rule in item.get("rules", [])
+            if "jobs" in rule["resources"]
+        }
+        accounts = {
+            f"system:serviceaccount:{subject['namespace']}:{subject['name']}"
+            for item in objects
+            if item["kind"] == "RoleBinding" and item["roleRef"]["name"] in names
+            for subject in item["subjects"]
+        }
+        assert accounts == {pa.ROLLOUTS_USER}, env
+
+
+def test_the_load_label_is_the_one_of_the_network_policies() -> None:
+    helpers = (ROOT / ADDON / "templates/_helpers.tpl").read_text(encoding="utf-8")
+    for path in (
+        "platform/tenancy/templates/networkpolicies.yaml",
+        "platform/addons/edge/templates/networkpolicy.yaml",
+        "charts/vilna-service/templates/_load.tpl",
+    ):
+        text = (ROOT / path).read_text(encoding="utf-8")
+        assert f'{tpt.LOAD_LABEL}: "true"' in text
+    assert f"metadata.labels['{tpt.LOAD_LABEL}'] == 'true'" in helpers
+
+
+def _judged(job: Any) -> dict[str, Any]:
+    """What the job policy looks at."""
+    template = job["spec"]["template"] if "spec" in job else job["template"]
+    spec = template["spec"]
+    return {
+        "images": [item["image"] for item in spec["containers"]],
+        "token": spec["automountServiceAccountToken"],
+        "account": spec.get("serviceAccountName"),
+        "volumes": [
+            (
+                sorted(set(item) - {"name"}),
+                (item.get("configMap") or {}).get("name"),
+            )
+            for item in spec["volumes"]
+        ],
+        "references": [
+            item
+            for container in spec["containers"]
+            for item in container.get("env", [])
+            if "valueFrom" in item
+        ],
+        "other": sorted({"initContainers", "imagePullSecrets"} & set(spec)),
+        "label": template["metadata"]["labels"][tpt.LOAD_LABEL],
+    }
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_admitted_job_is_the_one_of_the_library_chart(tmp_path: Path) -> None:
+    kube = pt.Kube("kc", None, pt._run, 60)
+    session = ce.pe.Session(kube, tmp_path, ROOT, "k3d", "")
+    docs = ce.render(ce.Run(session, str(HELM), pa.OWN_IMAGE), ce.V1)
+    metrics = [
+        metric
+        for doc in docs
+        if doc["kind"] == "AnalysisTemplate"
+        for metric in doc["spec"]["metrics"]
+        if "job" in metric["provider"]
+    ]
+    assert len(metrics) == 1
+    case = next(c for c in pa.cases() if c.name == "Job of the synthetic load")
+    assert _judged(metrics[0]["provider"]["job"]["spec"]) == _judged(case.object)
+
+
+def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    cluster.without_role = set()
+    assert cluster.main("review") == 1
+    want = "error: vilna-tenancy-load-jobs is not active in namespace website"
+    assert want in capsys.readouterr().err
+
+
+def test_a_review_without_the_right_to_impersonate_is_a_tool_error(
+    capsys: Any,
+) -> None:
+    cluster = Cluster("Audit")
+    cluster.broken = "--as system"
+    assert cluster.main("review") == 3
+    assert "Unable to connect" in capsys.readouterr().err
+
+
+def test_a_running_pod_that_gets_the_label_fails_the_e2e(capsys: Any) -> None:
+    cluster = Cluster()
+    cluster.relabel = ""
+    assert cluster.main("e2e") == 1
+    want = "error: the label of the load on a running Pod: expected a refusal"
+    assert want in capsys.readouterr().err
+    assert any("delete pod admission-probe" in call for call in cluster.calls)

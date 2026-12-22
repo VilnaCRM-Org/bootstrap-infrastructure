@@ -1,7 +1,8 @@
 {{- if .Values.enabled }}
 {{- range (include "admission-policies.scopes" . | fromYamlArray) }}
 {{- $service := eq .prefix "vilna-tenancy" }}
-{{- $listed := ternary $.Values.images.services $.Values.images.holdingPage $service }}
+{{- $images := $.Values.images }}
+{{- $listed := ternary (concat $images.load $images.services) $images.holdingPage $service }}
 ---
 # Which images may run (S6.4). The policy checks names, NOT signatures: it admits every
 # digest of the own image. It judges pods, so it does not matter which object creates them.
@@ -32,9 +33,8 @@ spec:
     # A service runs its own image: the namespace is its name, with -test in test.
     - name: own
       expression: >-
-        'ghcr.io/vilnacrm-org/' + (request.namespace.endsWith('-test') ?
-        request.namespace.substring(0, size(request.namespace) - 5) :
-        request.namespace) + '@sha256:'
+        'ghcr.io/vilnacrm-org/' +
+        {{- include "admission-policies.serviceName" . | nindent 8 }} + '@sha256:'
     {{- end }}
   validations:
     - expression: >-
@@ -48,7 +48,19 @@ spec:
         a pod in this namespace may run only {{ ternary "the image of its own service by digest and " "" $service }}the
         images listed in platform/addons/admission-policies
       reason: Forbidden
+    {{- if $service }}
+    # A pod that gets the label later counts as a new one, so its old images do not help.
+    - expression: >-
+        !{{ include "admission-policies.hasLoadLabel" "object" | nindent 8 | trim }} ||
+        variables.images.all(i, i in {{ $images.load | toJson | replace "\"" "'" }} ||
+        (i in variables.before &&
+        {{- include "admission-policies.hasLoadLabel" "oldObject" | nindent 8 }}))
+      message: >-
+        only the image of the synthetic load may run in a pod with the label
+        vilna.io/egress-synthetic-load
+      reason: Forbidden
+    {{- end }}
 ---
-{{ include "admission-policies.binding" (dict "name" (printf "%s-images" .prefix) "mode" $.Values.images.mode) }}
+{{ include "admission-policies.binding" (dict "name" (printf "%s-images" .prefix) "mode" $images.mode) }}
 {{- end }}
 {{- end }}

@@ -211,6 +211,13 @@ def chart_values(image: str, release: Release) -> dict[str, Any]:
     return {"vilna-service": values}
 
 
+def load_image(repo: Path) -> str:
+    """The k6 image of the library chart. Only it may carry the label of the load."""
+    values = pt._load_yaml_file(repo / plc.LIBRARY / "values.yaml")
+    image = _dig(values, "syntheticLoad", "image")
+    return f"{image['repository']}@{image['digest']}"
+
+
 def web_image(repo: Path) -> str:
     """The Traefik image of the add-on ``edge`` as ``repository@digest``."""
     pin = _dig(pt._load_yaml_file(repo / pt.PINS_PATH), "addons", pe.ADDON, "images")
@@ -503,8 +510,12 @@ def _deploy(run: Run) -> None:
 def _start_probes(run: Run) -> None:
     session = run.session
     pods = [pe._pod(session, pe.CONNECTOR_NAMESPACE, "connector", pe.CONNECTOR)]
-    for name, labels in ((LOAD_POD, pe.LOAD_PODS), (WEB_POD, {"app": WEB_POD})):
-        pod = pe._pod(session, NAMESPACE, name, labels)
+    k6 = replace(session, image=load_image(session.repo))
+    for name, labels, sender in (
+        (LOAD_POD, pe.LOAD_PODS, k6),
+        (WEB_POD, {"app": WEB_POD}, session),
+    ):
+        pod = pe._pod(sender, NAMESPACE, name, labels)
         pod["spec"]["priorityClassName"] = tpt.TEST_PRIORITY
         pods.append(pod)
     pe._apply(session, pods)

@@ -52,12 +52,13 @@ DEPLOY_ENVS = ("test", "prod")
 # Argo CD compares it at once when its source changes.
 REQUEUE = 60
 # Admission policies of S6.4 and S6.5 that must be enforced before the first service is
-# deployed. The images have a switch of their own (`images.mode`) next to `mode`.
+# deployed. The last two have a switch of their own (`images.mode`) next to `mode`.
 REQUIRED_POLICIES = (
     "vilna-tenancy-rbac",
     "vilna-tenancy-externalips",
     "vilna-route-secrets",
     "vilna-tenancy-images",
+    "vilna-tenancy-load-jobs",
 )
 
 # Argo Rollouts changes the weights of a route during a canary. Argo CD must neither see

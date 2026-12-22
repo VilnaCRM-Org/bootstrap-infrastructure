@@ -823,11 +823,13 @@ A missing rule, a target that is down and an error count without a ratio are the
 inconclusive. `make test-library-chart` evaluates every query with vmalert-tool for these
 cases (`tests/fixtures/platform/analysis/analysis_test.yaml`).
 
-**Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. Whoever can
-start a pod in the website namespace can set it and send requests that count as
-synthetic. That cannot hide errors of visitors, because those are judged apart, but it
-can make up the traffic that `minRequestRate` asks for. Only Argo CD and Argo Rollouts
-start pods there, both from reviewed commits.
+**Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. The
+[admission policies](admission-policies.md#jobs-of-argo-rollouts) let only the k6 image run
+with it once they deny. Whoever can start a pod in the website namespace can still run k6
+with a script of his own and send requests that count as synthetic. That cannot hide
+errors of visitors, because those are judged apart, but it can make up the traffic that
+`minRequestRate` asks for. Only Argo CD and Argo Rollouts start pods there, both from
+reviewed commits.
 
 ### Before it is enabled
 
@@ -846,7 +848,7 @@ The controller may create and delete Jobs in the website namespace; see
 [Argo Rollouts](platform-tree.md#argo-rollouts). The class `vilna-test` exists in every
 environment, so the Job has the lowest priority in prod as well.
 
-The k6 image must be on the list of the [admission policies](admission-policies.md#images),
+The k6 image must be in `images.load` of the [admission policies](admission-policies.md#images),
 with the digest of the library chart that the service uses. It has no signature of ours, so
 a later signature check in the cluster needs an exemption for exactly that digest, or a
 signed copy.

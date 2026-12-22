@@ -1879,6 +1879,8 @@ As a security reviewer, I want policy-controller with a policy verifying the cer
 - **Given** a signed image from the main push of a listed repo, **When** admitted, **Then** it is accepted
 - **Given** a branch build, an unlisted repo, a `workflow_dispatch` run or an unsigned image, **When** admitted, **Then** each is rejected
 - Amended (#439), 2026-12-22: a list of image names comes first, as a part of the add-on `admission-policies`. In a service namespace it admits only the image of that service by digest and a short reviewed list. It checks no signature, so it does not replace this story: both criteria above stay open until policy-controller is there. It starts in `[Warn, Audit]` in test and prod, and TN016 refuses the first service until it is in `Deny` (`docs/admission-policies.md`).
+- Amended (#439), 2026-12-23, after the security review of #872: **Given** Argo Rollouts, which may create Jobs in the namespace of the website for the synthetic load (S9.9), **When** it creates a Job there, **Then** the policy `vilna-tenancy-load-jobs` admits it only with the pinned k6 image, `automountServiceAccountToken: false`, the default ServiceAccount, no Secret, no volume except `emptyDir` and the ConfigMap of the load, and the label of the load; **When** a pod with that label runs another image, **Then** `vilna-tenancy-images` rejects it. Both have the mode of the image list
+- **Given** the k6 image, which has no signature of ours, **When** policy-controller checks signatures, **Then** its exemption names exactly the digests in `images.load`, and no tag, wildcard or repository
 
 **Verification:** k3d admission fixtures; P1 test cluster
 

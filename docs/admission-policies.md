@@ -10,7 +10,8 @@ policy, whoever sends it.
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
-| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images) |
+| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load and another image than that of the load |
+| `vilna-tenancy-load-jobs` | A Job of Argo Rollouts that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -59,7 +60,7 @@ catalog. The policy does not cover the namespace `edge` itself.
 
 | Namespace | Admitted images |
 | --- | --- |
-| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the list `images.services` |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services` |
 | `holding-page` | The list `images.holdingPage` |
 
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
@@ -73,7 +74,7 @@ What runs there, from the charts on 2026-12-22:
 | Pod | Image | Admitted by |
 | --- | --- | --- |
 | Website | Its own image by digest | The name of the namespace |
-| Job of the synthetic load | `docker.io/grafana/k6` by digest | `images.services` |
+| Job of the synthetic load | `docker.io/grafana/k6` by digest | `images.load` |
 | Holding page | `ghcr.io/static-web-server/static-web-server` by tag and digest | `images.holdingPage` |
 | Pod of the [client address check](edge.md#check-the-client-address) in `website-test` | `alpine` | **Not admitted.** Do that check before test changes to `Deny` |
 
@@ -85,18 +86,54 @@ What runs there, from the charts on 2026-12-22:
 - **The lists follow the charts.** A unit test compares them with
   `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
   service that still uses an older library chart runs an older k6. So when the digest
-  changes, put the new one first in `images.services`, keep the old one after it, and add the
+  changes, put the new one first in `images.load`, keep the old one after it, and add the
   old one to `OLDER_K6` in `tests/unit/test_platform_admission.py` with the version of its
   library. Remove both when every service has the new library.
 - **Only the disposable clusters admit more:** the probe image and the Traefik image that
   stands in for the website in the canary phase. A unit test keeps them out of test and prod.
 - **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
-  the other. The first service needs both.
+  the other. The first service needs both. `images.mode` also switches the policy on the
+  [Jobs of Argo Rollouts](#jobs-of-argo-rollouts).
+- **The k6 image has no signature of ours.** When a signature check comes to the cluster, its
+  exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
+  repository `docker.io/grafana/k6`.
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
   a reviewed entry first.
 
-**What the platform itself creates there.** Checked on 2026-12-22 in the renders of every
-add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #843 and #848:
+### Jobs of Argo Rollouts
+
+Argo Rollouts may create and delete Jobs in the namespace of the website, for the
+[synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
+into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
+`argo-rollouts/argo-rollouts` creates in a service namespace, and admits it only when:
+
+| Field of the pod | Must be |
+| --- | --- |
+| Images | Listed in `images.load`. No init container |
+| `automountServiceAccountToken` | `false`, written out |
+| `serviceAccountName` | Empty or `default` |
+| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
+| Environment | Plain values: no `valueFrom`, no `envFrom`. No pull Secret |
+| Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies |
+
+It narrows what the account can do and gives no right to anybody. Jobs of other accounts are
+not judged here, but the image policy judges their pods. A unit test compares the admitted Job
+with the one that the library chart renders. A Job that is refused does not abort a canary: it
+stays without data and waits.
+
+**The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
+the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
+in `images.load` run in such a pod, also when a running pod gets the label later. **What stays
+open:** whoever can create a pod in the namespace can still run k6 there with a script or a
+command of his own. The policy does not compare the script. Such requests count as synthetic
+and never as visitors, so they can make up the traffic that `minRequestRate` asks for, but
+cannot hide errors of visitors. Only Argo CD and Argo Rollouts create pods there, both from
+reviewed commits.
+
+### What the platform itself creates there
+
+Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also
+of the open pull requests #842, #843 and #848:
 
 | Object | Verdict |
 | --- | --- |
@@ -106,7 +143,8 @@ add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #8
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager | In none of these namespaces |
 
-The e2e tries these bindings and near misses of each.
+The e2e tries these bindings and near misses of each, and the Job of the load with near
+misses in the name of Argo Rollouts.
 
 ## Modes
 
@@ -148,7 +186,9 @@ with the real policies.
    volume counts as one of them. When the quota of a namespace is full, it says so and the
    verdict of the policies still counts. It lists the Secrets
    of the route namespaces as a table without content and uses only the names. First it proves
-   in each namespace that the policies react to an object that breaks them.
+   in each namespace that the policies react to an object that breaks them. For the policy
+   on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
+   needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.

@@ -504,11 +504,14 @@ for a canary with HTTPRoute weights and AnalysisRuns:
 The rights on Jobs exist only for the synthetic load. Kubernetes then creates the pod of
 the Job, under the quota, the Pod Security level and the NetworkPolicies of the
 namespace. The controller still cannot change a Job, create a CronJob or a Pod, or do
-anything with Jobs in another namespace. Whoever can write an AnalysisTemplate in the
-website namespace can start a pod there; the same people can already do that with a
-Rollout. The alternative, a load Deployment of the platform that runs while it is switched
-on, needs no right, but somebody has to switch it on and off for each release, or it runs
-all the time.
+anything with Jobs in another namespace. RBAC cannot look into a Job, so the admission
+policy `vilna-tenancy-load-jobs` admits only the load Job
+([Jobs of Argo Rollouts](admission-policies.md#jobs-of-argo-rollouts)); until
+`images.mode` is `Deny` in an environment, it only warns there. Whoever can write an
+AnalysisTemplate in the website namespace can start a pod there; the same people can
+already do that with a Rollout. The alternative, a load Deployment of the platform that
+runs while it is switched on, needs no right, but somebody has to switch it on and off for
+each release, or it runs all the time.
 
 In its own namespace it uses the lock Lease and reads its two ConfigMaps by name. It
 may list one Secret by name, `argo-rollouts-notification-secret`, which does not

@@ -4,6 +4,7 @@ templates:
   - templates/tenancy-externalips.yaml
   - templates/route-secrets.yaml
   - templates/images.yaml
+  - templates/load-jobs.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -152,6 +153,7 @@ tests:
   - it: admits the own image by digest and the listed images
     values: [../values-test.yaml]
     set:
+      images.load: ["docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111"]
       images.services: ["docker.io/a/b@sha256:0000000000000000000000000000000000000000000000000000000000000000"]
     template: templates/images.yaml
     documentIndex: 0
@@ -160,9 +162,21 @@ tests:
           path: spec.validations[0].expression
           value: >-
             variables.images.all(i, i in variables.before ||
-            i in ['docker.io/a/b@sha256:0000000000000000000000000000000000000000000000000000000000000000'] ||
+            i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111','docker.io/a/b@sha256:0000000000000000000000000000000000000000000000000000000000000000'] ||
             (i.startsWith(variables.own) &&
             i.substring(size(variables.own)).matches('^[0-9a-f]{64}$')))
+      # Of the listed images only those of the load may run with its label.
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            !(has(object.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in object.metadata.labels &&
+            object.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') ||
+            variables.images.all(i, i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111'] ||
+            (i in variables.before &&
+            (has(oldObject.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in oldObject.metadata.labels &&
+            oldObject.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')))
   - it: admits only the listed images beside the holding page
     values: [../values-test.yaml]
     set:
@@ -175,6 +189,7 @@ tests:
           path: spec.matchConstraints.namespaceSelector
           value: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
       - lengthEqual: {path: spec.variables, count: 2}
+      - lengthEqual: {path: spec.validations, count: 1}
       - equal:
           path: spec.validations[0].expression
           value: >-
@@ -183,7 +198,7 @@ tests:
   - it: switches the image policies apart from the others
     values: [../values-test.yaml]
     set: {mode: Deny}
-    template: templates/images.yaml
+    templates: [templates/images.yaml, templates/load-jobs.yaml]
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
     asserts:
       - equal: {path: spec.validationActions, value: [Warn, Audit]}
@@ -195,6 +210,82 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "at '/images/services/0'"}
       - failedTemplate: {errorPattern: "at '/images/services/1'"}
+  - it: judges the Jobs of Argo Rollouts and of nobody else
+    values: [../values-test.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-load-jobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints
+          value:
+            namespaceSelector: {matchLabels: {vilna.io/tier: service}}
+            resourceRules:
+              - apiGroups: [batch]
+                apiVersions: [v1]
+                operations: [CREATE, UPDATE]
+                resources: [jobs]
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: argo-rollouts
+              expression: request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts'
+      - equal:
+          path: spec.variables[1].expression
+          value: >-
+            (request.namespace.endsWith('-test') ?
+            request.namespace.substring(0, size(request.namespace) - 5) :
+            request.namespace) + '-load'
+  - it: takes the image of the load Job from the list of the load only
+    values: [../values-local.yaml]
+    set:
+      images.load: ["docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111"]
+    template: templates/load-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 5}
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            !has(variables.pod.initContainers) && variables.pod.containers.all(c,
+            c.image in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111'])
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            has(variables.pod.automountServiceAccountToken) &&
+            !variables.pod.automountServiceAccountToken &&
+            (!has(variables.pod.serviceAccountName) ||
+            variables.pod.serviceAccountName in ['', 'default'])
+      - equal:
+          path: spec.validations[2].expression
+          value: >-
+            !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
+            (has(v.configMap) && v.configMap.name == variables.script))
+      - equal:
+          path: spec.validations[3].expression
+          value: >-
+            !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
+            !has(c.envFrom) && (!has(c.env) || c.env.all(e, !has(e.valueFrom))))
+      - equal:
+          path: spec.validations[4].expression
+          value: >-
+            (has(object.spec.template.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
+            object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
+  - it: binds the job policy with the mode of the images
+    values: [../values-test.yaml]
+    set: {images.mode: Deny}
+    template: templates/load-jobs.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.policyName, value: vilna-tenancy-load-jobs}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - notExists: {path: spec.matchResources}
+  - it: refuses an empty list of the load
+    set: {enabled: true, images.load: []}
+    asserts:
+      - failedTemplate: {errorPattern: "at '/images/load'"}
   - it: refuses an unknown mode of the image policies
     set: {enabled: true, images.mode: "Off"}
     asserts:

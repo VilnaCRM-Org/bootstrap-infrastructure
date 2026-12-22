@@ -343,6 +343,11 @@ def test_the_probe_pods_fit_the_test_namespace(cluster: Cluster) -> None:
     assert {pod["spec"]["priorityClassName"] for pod in tenant} == {"vilna-test"}
     labels = pods[ce.LOAD_POD]["metadata"]["labels"]
     assert labels == {"vilna.io/egress-synthetic-load": "true"}
+    # The admission policies let only the image of the load carry that label.
+    images = {name: pod["spec"]["containers"][0]["image"] for name, pod in pods.items()}
+    assert images.pop(ce.LOAD_POD) == ce.load_image(ROOT)
+    assert ce.load_image(ROOT).startswith("docker.io/grafana/k6@sha256:")
+    assert set(images.values()) == {ce.tpt._probe_image(ROOT)}
 
 
 def test_the_values_of_the_website_are_those_of_the_documentation() -> None:
