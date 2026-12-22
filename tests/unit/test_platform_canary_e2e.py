@@ -58,7 +58,7 @@ class Cluster:
         self.release = self.stable = self.checksum = ""
         self.started = 0.0
         self.promoted = False
-        self.fast = {"v2"}
+        self.fast = {"v1"}
         self.ungated = False
         self.selector: dict[str, str] = {ce.HASH: "x"}
         self.phase = "Succeeded"
@@ -73,7 +73,6 @@ class Cluster:
         self.answer: str | None = None
         self.store: str | None = None
         self.alert = True
-        self.stale = False
         self.open: set[tuple[str, str]] = set()
         self.new_hash = False
         self.no_logs = False
@@ -166,13 +165,13 @@ class Cluster:
         return {"metadata": {"generation": 1}, "spec": spec, "status": status}
 
     def pod_hash(self, release: str) -> str:
-        again = self.new_hash and self.history.count("v2") > 1
+        again = self.new_hash and self.history.count("v1") > 2
         return f"{release}-new" if again else release
 
     def weights(self) -> tuple[int, int]:
         if not self.kept and self.synced:
             return ce.ALL
-        if self.release == "v1":
+        if self.history == ["v1"]:
             return self.first
         moving = self.verdict() in ("Progressing", "Paused")
         return ce.HALF if moving else ce.ALL
@@ -249,7 +248,6 @@ class Cluster:
         if "/series?" in url:
             return json.dumps({"data": self.series})
         found = self.alert if "ALERTS" in url else self.measured
-        found = not self.stale if "increase" in url else found
         return json.dumps({"data": {"result": [{}] if found else []}})
 
     def run(self) -> int:
@@ -276,8 +274,11 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
         "the first sync created the routes with the weights 100 and 0",
         "Argo CD synced another object in the canary and left the traffic alone",
         "v2 was promoted by the metrics",
-        'all with namespace="observability"',
+        "canary: promotion of v2: ",
         "a visitor gets 200 from v2",
+        'all with namespace="observability"',
+        "v1 was promoted by the metrics",
+        "canary: promotion of v1: ",
         "v3-bad was aborted by the metrics",
         "v4-bad waits for a person",
         "the alert for a waiting canary has started",
@@ -290,13 +291,11 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
         "a person promoted v6",
         "the changed route has the weights (100, 0) again",
         "v5-bad did not skip the analysis after v6 was promoted",
-        "the errors of v5-bad left the window",
-        "canary: rollback with fastRollbackMinutes 0: ",
         "canary: passed",
     )
     places = [out.index(line) for line in lines]
     assert places == sorted(places)
-    order = "v1 v2 v3-bad v4-bad v3-bad v2 v5-bad v2 v6 v5-bad v6 v2"
+    order = "v1 v2 v1 v3-bad v4-bad v3-bad v1 v5-bad v1 v6 v5-bad"
     assert cluster.history == order.split()
 
 
@@ -381,7 +380,6 @@ def test_the_stand_in_is_the_pinned_traefik_image() -> None:
 FOREIGN = [{**series()[0], "namespace": "website-test"}]
 CHANGES: list[tuple[dict[str, Any], str]] = [
     ({"alert": False}, "never reached: the alert for a waiting canary has started"),
-    ({"stale": True}, "never reached: the errors of v5-bad left the window"),
     ({"answer": ""}, "a visitor got ('', ''), expected ('200', 'v1')"),
     ({"answer": "HTTP/1.1 200 OK\r\n\r\n"}, "a visitor got ('200', '')"),
     ({"open": {(ce.WEB_POD, ce.PROBES[5][2])}}, "traefik-load.edge.svc.cluster.local"),
@@ -391,16 +389,16 @@ CHANGES: list[tuple[dict[str, Any], str]] = [
     ({"kept": False}, "a sync changed the traffic"),
     ({"selector": {}}, "a sync changed the traffic"),
     ({"runs": 2}, "2 analysis steps of v2, expected one"),
-    ({"phases": {"v2": "Inconclusive"}}, "v2 was promoted with the analysis Inconclu"),
+    ({"phases": {"v2": "Inconclusive"}}, "v2 has the analysis Inconclusive"),
     ({"phases": {"v3-bad": "Error"}}, "wrong end of v3-bad"),
     ({"phases": {"v4-bad": "Failed"}}, "wrong end of v4-bad"),
     ({"series": [*series(), *FOREIGN]}, "recorded series of another namespace"),
     ({"series": series()[1:]}, "series that the analysis reads are missing"),
     ({"new_hash": True}, "the old release came back with new pods"),
-    ({"fast": {"v2", "v3-bad"}}, "v3-bad became stable without an analysis"),
-    ({"fast": {"v2", "v5-bad"}}, "v5-bad became stable without an analysis"),
-    ({"fast": set()}, "never reached: v2 has all requests again"),
-    ({"ungated": True}, "v2 became stable without an analysis"),
+    ({"fast": {"v1", "v3-bad"}}, "v3-bad became stable without an analysis"),
+    ({"fast": {"v1", "v5-bad"}}, "v5-bad became stable without an analysis"),
+    ({"fast": set()}, "never reached: v1 has all requests again"),
+    ({"ungated": True}, "v1 became stable without an analysis"),
 ]
 
 

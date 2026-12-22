@@ -291,13 +291,13 @@ gh workflow run canary-e2e.yml --ref <branch>
 | First sync | The routes have the weights 100 and 0 |
 | Network | Only the load pods reach port 8001, and they reach nothing else |
 | Good release | The metrics promote it. The sync of another object leaves the weights and selectors alone. The recorded series have the label `namespace="observability"` |
+| The old release again, with the values of the website (`fastRollbackMinutes: 0`) | It is a full canary, promoted by the metrics. This case comes before every bad release, because a canary [soon after a bad one](vilna-service-chart.md#the-next-version-after-a-bad-one) counts its errors |
 | Bad release | The analysis fails, the canary is aborted, visitors stay on stable |
 | No metrics of Traefik | The canary pauses and is not promoted; `CanaryNeedsAttention` starts. A person promotes the bad release |
 | The aborted release again | It is measured again |
 | The old release again | With `fastRollbackMinutes: 30` its pods come back at once |
 | A canary that was left without an abort, another promotion, the same release again | It is measured again |
 | Another path, header and host of the route | They arrive during and after a canary, and the weights come back |
-| The old release again, with the values of the website (`fastRollbackMinutes: 0`) | It is a full canary, promoted by the metrics. It starts after the errors of the last bad canary have left the window ([why](vilna-service-chart.md#the-next-version-after-a-bad-one)) |
 
 It does not prove: DNS, TLS and the tunnel, the poll of the ApplicationSet (it asks Argo CD
 to refresh), a real website image, or the time that a release takes on the servers.
