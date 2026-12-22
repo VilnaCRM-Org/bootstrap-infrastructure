@@ -1,3 +1,9 @@
 # The disposable k3d and kind clusters prove the refusals.
 enabled: true
 mode: Deny
+images:
+  mode: Deny
+  services:
+    - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+    # The probe pods of the other end-to-end phases (build_images.netpol-probe).
+    - alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f

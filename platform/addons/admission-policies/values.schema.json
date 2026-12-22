@@ -6,7 +6,8 @@
     "enabled",
     "mode",
     "routeSecrets",
-    "platformBindings"
+    "platformBindings",
+    "images"
   ],
   "properties": {
     "enabled": {
@@ -89,6 +90,41 @@
                 "pattern": "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
               }
             }
+          }
+        }
+      }
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "services",
+        "holdingPage"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "Audit",
+            "Deny"
+          ]
+        },
+        "services": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]*(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
+          }
+        },
+        "holdingPage": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]*(/[a-z0-9._-]+)*(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$"
           }
         }
       }

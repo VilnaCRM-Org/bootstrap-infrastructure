@@ -28,3 +28,15 @@ is selected by the name label, which the API server sets itself.
     matchLabels:
       kubernetes.io/metadata.name: holding-page
 {{- end }}
+
+{{/*
+Every image that a pod names, as a CEL list. The argument is the variable with the pod.
+*/}}
+{{- define "admission-policies.podImages" -}}
+({{ . }}.spec.containers.map(c, c.image) +
+(has({{ . }}.spec.initContainers) ? {{ . }}.spec.initContainers.map(c, c.image) : []) +
+(has({{ . }}.spec.ephemeralContainers) ?
+{{ . }}.spec.ephemeralContainers.map(c, c.image) : []) +
+(has({{ . }}.spec.volumes) ?
+{{ . }}.spec.volumes.filter(v, has(v.image)).map(v, v.image.reference) : []))
+{{- end }}

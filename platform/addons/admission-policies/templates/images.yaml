@@ -1,0 +1,54 @@
+{{- if .Values.enabled }}
+{{- range (include "admission-policies.scopes" . | fromYamlArray) }}
+{{- $service := eq .prefix "vilna-tenancy" }}
+{{- $listed := ternary $.Values.images.services $.Values.images.holdingPage $service }}
+---
+# Which images may run (S6.4). The policy checks names, NOT signatures: it admits every
+# digest of the own image. It judges pods, so it does not matter which object creates them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .prefix }}-images
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      {{- toYaml .selector | nindent 6 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: images
+      expression: >-
+        {{- include "admission-policies.podImages" "object" | nindent 8 }}
+    # A change of a running pod, such as removing a finalizer, brings no new image.
+    - name: before
+      expression: >-
+        oldObject == null ? [] :
+        {{- include "admission-policies.podImages" "oldObject" | nindent 8 }}
+    {{- if $service }}
+    # A service runs its own image: the namespace is its name, with -test in test.
+    - name: own
+      expression: >-
+        'ghcr.io/vilnacrm-org/' + (request.namespace.endsWith('-test') ?
+        request.namespace.substring(0, size(request.namespace) - 5) :
+        request.namespace) + '@sha256:'
+    {{- end }}
+  validations:
+    - expression: >-
+        variables.images.all(i, i in variables.before ||
+        i in {{ $listed | toJson | replace "\"" "'" }}
+        {{- if $service }} ||
+        (i.startsWith(variables.own) &&
+        i.substring(size(variables.own)).matches('^[0-9a-f]{64}$'))
+        {{- end }})
+      message: >-
+        a pod in this namespace may run only {{ ternary "the image of its own service by digest and " "" $service }}the
+        images listed in platform/addons/admission-policies
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" (printf "%s-images" .prefix) "mode" $.Values.images.mode) }}
+{{- end }}
+{{- end }}
