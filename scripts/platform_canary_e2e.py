@@ -11,19 +11,19 @@ pinned Traefik image. A good release answers 200 and a bad one 502, both are rea
 1. A good release is promoted by the measured load. The weights survive the sync of
    another object, and the recorded series carry the namespace that the analysis
    asks for.
-2. A bad release is aborted by the metrics; the visitors stay on the stable one.
-3. Without the metrics of Traefik the canary pauses and is never promoted. The alert
+2. With ``fastRollbackMinutes`` at 0, as the website has it, the old release comes back
+   as a full, measured canary.
+3. A bad release is aborted by the metrics; the visitors stay on the stable one.
+4. Without the metrics of Traefik the canary pauses and is never promoted. The alert
    for a waiting canary starts, and a person promotes the bad release.
-4. The aborted release is applied again and must be measured again.
-5. The commit that restores the good release brings it to all requests at once, with
+5. The aborted release is applied again and must be measured again.
+6. The commit that restores the good release brings it to all requests at once, with
    ``fastRollbackMinutes`` above 0.
-6. A release that was left without an abort must be measured again as well, after
+7. A release that was left without an abort must be measured again as well, after
    another one was promoted. In between, a changed path, header and host of the
    route arrive during and after a canary.
-7. With ``fastRollbackMinutes`` at 0, as the website has it, the old release comes back
-   as a full, measured canary.
 
-Cases 1, 2 and 7 have the values of the website, the others a fast rollback. The run
+Cases 1 to 3 have the values of the website, the others a fast rollback. The run
 prints the seconds from the commit to the end of each case.
 
 The Application has the ``ignoreDifferences`` and the ``syncPolicy`` of the
