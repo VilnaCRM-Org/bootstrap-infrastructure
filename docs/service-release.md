@@ -191,7 +191,7 @@ here; they are the work of the alerts.
 | A person starts **Service rollback** | The workflow | Under 3 minutes after its commit during a canary: 90 seconds until Argo CD sees it, and the sync. After a finished canary the old version runs all canary steps, unless the chart has a `rollbackWindow` |
 
 These are targets from the settings. **No number was measured yet.** Owner step 17 measures in test how fast the cluster
-aborts, and how fast a commit arrives. Step 22 measures a rollback in prod. The 5 minutes and the hour are fixed settings
+aborts, and how fast a commit arrives. Step 25 measures a rollback in prod. The 5 minutes and the hour are fixed settings
 of the watch.
 
 **Test has no rollback.** Nobody can put an older `release.yaml` back on `main`, because the [shape
@@ -318,20 +318,46 @@ note, "Before the key exists".
 | 11 | Claude | `deploy.test: true` for `website` in the tenant catalog |
 | 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the owner has decided about [`main: review`](#proposed-rules-for-main); after that `RELEASE_AUTO_MERGE` can be `true` |
 | 13 | Claude, owner merges | When the website is healthy in test, give it the hosts of the holding page ([Hand over](holding-page.md#hand-over-to-the-website)) |
-| 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm one point first:** for this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
+| 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release. The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
-| 16 | Owner | Merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
+| 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
 | 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). `promote.yml` fails while test names the bad version. Finish with a good one |
 
 **Prod**
 
-| # | Who | Step |
-| --- | --- | --- |
-| 18 | Claude, owner approves | Steps 7 to 9 for the prod cluster, except the public hosts. Prepare the pull requests of steps 20 and 21 |
-| 19 | Owner | **DNS cutover,** only when `deploy/prod` exists and step 18 is done. The apex, `www` and `app` of the prod zone point to the site of today. Pick the moment, delete the old records and approve the new ones ([Public hosts](cloudflare-access.md#public-hosts-s310)). From now until step 21 visitors see the holding page |
-| 20 | Claude, owner merges | At once after it: `deploy.prod: true` in the tenant catalog. Never before `deploy/prod` exists, because Argo CD stops the whole set when the branch is missing. The next run of `promote.yml` starts the watch, which gives the site **one hour** to serve the new version on the public hosts |
-| 21 | Claude, owner merges | **Within that hour,** when the website is healthy in prod, give it the hosts of the holding page. If the hour is over, the deployment is `failed`: finish the step, close the `hold-prod` issue, and release the next version |
-| 22 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers. The release that was replaced does not come back; the next one does |
+Visitors reach the new cluster only from step 22 on, after the website was deployed there and got its hosts.
+
+| # | Who | Step | Way back |
+| --- | --- | --- | --- |
+| 18 | Claude, owner approves | Steps 7 to 9 for the prod cluster, except the public hosts. Prepare the pull requests of steps 20 to 23. The owner writes down the DNS records that the apex, `www` and `app` have now | Nothing reaches visitors |
+| 19 | Owner | **Pause the watch.** Only when `deploy/prod` exists and no run of `promote.yml` is in progress: **delete** the variable `PROMOTION_AUTOMATION_ENABLED`. Any text in it, also `false`, keeps the watch on, and the watch would call the website `failed` after an hour without public hosts | Set it to `true` again, but not between steps 20 and 23 |
+| 20 | Claude, owner merges | `deploy.prod: true` in the tenant catalog. Never before `deploy/prod` exists, because Argo CD stops the whole set when the branch is missing | Revert. The workload stays, but nobody can reach it |
+| 21 | Claude, owner merges | Take the apex and `www` out of the hosts of the holding page in prod ([Hand over](holding-page.md#hand-over-to-the-website)) | Revert, and the holding page answers again |
+| 22 | Claude, owner approves | **Prove the website on `www`.** `publicHosts` of the prod stack with `enabled: true`, `serve: true` and `hosts: [www]`, in one apply. Claude then checks from outside: 20 answers of `https://www.vilnacrm.com/version.json` in a row name the commit in `release.yaml` of `deploy/prod`, and the pages and their scripts load. **Do not go on before that** | Revert step 21 for the holding page. For an old record, see below |
+| 23 | Owner | **DNS cutover.** `hosts: [apex, www, app]` in one apply; `serve` stays `true`. If a name still has an old record, delete it after the plan and right before you approve the apply ([Public hosts](cloudflare-access.md#public-hosts-s310)). Claude repeats the check of step 22 on the apex. `app` shows the holding page | The same as in step 22 |
+| 24 | Owner | **End the pause:** set `PROMOTION_AUTOMATION_ENABLED` to `true`. The next run of `promote.yml` watches both hosts and records `healthy` after about five minutes | If it says `failed`, nothing older can be put back: do the way back of step 22, close the `hold-prod` issue when prod is healthy, and release the next version |
+| 25 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers | The release that was replaced does not come back; the next one does |
+
+- **Today no visitor can see a gap.** On 2026-12-22 the public DNS had no address for the apex, `www` and `app` of
+  `vilnacrm.com`. So there is no old site under these names to go back to either. Look again in step 18. If `www` has a
+  record then, its visitors get the new website from step 22 on, before the apex.
+- **Back to an old record:** the owner writes the noted value into the record in the Cloudflare dashboard. That takes
+  effect without an apply, but the nightly drift check reports it until the stack is changed too. `serve: false` is no way
+  back, because every host then answers 404.
+- **The proof runs through `www`,** because nobody has credentials for the live clusters
+  ([Cloudflare Access](cloudflare-access.md), "Follow-ups"). It covers more than a look into the cluster: DNS, the tunnel,
+  the edge and the pods. Until step 22 the state of the website in prod is not known.
+- **One apply for records and routes.** With two, every host answers 404 in between. Within one apply the order is not
+  fixed, so some 404 answers for a few seconds are possible.
+- **Deleting an old record leaves a gap** until the apply has made the new one. Resolvers may keep the answer "no such
+  name" for up to 30 minutes, the value in the zone today.
+- **The pause loses nothing.** The observations stay in the artifact for 90 days, and `deploy/prod` stays without a
+  verdict, so nothing newer can be promoted. Nobody watches test or prod until step 24, and the next release soaks for two
+  full hours after it.
+- **The holding page and the website never share a host for visitors.** Between steps 20 and 21 both routes name the apex
+  and `www`, and the older one, the holding page, must win. Nobody can reach either in prod then. Step 13 shows in test
+  whether Traefik does it.
+- **The first version in prod has no canary.** There is nothing to compare it with, so only step 22 and the watch judge it.
 
 The next promotion waits until this first deployment is healthy. After it, do
 [After the first release](#after-the-first-release).
