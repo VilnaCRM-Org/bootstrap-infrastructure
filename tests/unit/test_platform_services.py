@@ -183,6 +183,33 @@ def test_the_template_functions_drop_every_hostile_value(
 
 
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
+@pytest.mark.parametrize(
+    ("sha", "version"),
+    [
+        ("c" * 40, "1.2.3-rc.1"),
+        ("C" * 40, "1.2.3\nx: y"),
+        ("c\nx: y", ""),
+        ("c" * 41, "9" * 81),
+        (7, "1 2"),
+    ],
+)
+def test_the_annotations_state_the_deployed_record(
+    probe_chart: Path, tmp_path: Path, sha: Any, version: str
+) -> None:
+    chart = {"version": version, "digest": f"sha256:{'cd' * 32}"}
+    image = {"digest": f"sha256:{HEX}"}
+    release = {"source-sha": sha, "image": image, "chart": chart}
+    want = tps.expected_annotations(release)
+    assert want["vilna.io/source-sha"] in ("", sha)
+    assert want["vilna.io/artifact-digest"] == f"sha256:{HEX}"
+    assert want["vilna.io/chart-version"] in ("", version)
+    values = tmp_path / "annotations.yaml"
+    for name, expression in tps.ANNOTATIONS.items():
+        values.write_text(yaml.safe_dump({"expression": expression, "record": release}))
+        assert helm_result(probe_chart, "-f", str(values))["result"] == want[name]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_an_unchecked_value_would_add_a_helm_value(probe_chart: Path) -> None:
     # The reason for the check: the backslash pair ends the escape, the comma splits.
     unchecked = f"sha256:{HEX}\\\\,replicas=9"
