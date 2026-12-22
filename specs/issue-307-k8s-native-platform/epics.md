@@ -2364,7 +2364,14 @@ As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `servic
 - **Given** the failure status on a commit, **When** the next scheduled run starts, **Then** that commit and every earlier one are excluded and nothing promotes while a hold is open
 - **Given** a `hold-prod` issue closed by a human after a failure on commit X, **When** the next run starts, **Then** X and every earlier commit stay excluded and a newer release commit that passes the gates still promotes
 
-**Amended on 2026-12-22 (#464):** there is no commit status. The history of `deploy/prod` excludes a failed commit and every earlier one. A canary that has not finished after an hour, for example because metrics or load are missing, is rolled back like a failed one. See `specs/issue-438-release-pr/architecture.md`.
+**Amended on 2026-12-22 (#464):** there is no commit status. The history of `deploy/prod` excludes a failed commit and every earlier one. A canary that has not finished after an hour, for example because metrics or load are missing, is rolled back like a failed one. A rollback is watched too, but never rolled back.
+
+The 3 minutes of the first criterion cannot hold from the failed analysis on, because `deploy/prod` is put back from outside the cluster. Two numbers replace them, and both are measured in test before prod:
+
+- **In the cluster:** Argo Rollouts aborts a bad canary itself. All visitors get the stable version about a minute after the bad measurement.
+- **From outside:** `deploy/prod` names the version before about 10 minutes after an abort (5 minutes of answers, two jobs, and at most 90 seconds until Argo CD sees the commit). For a paused canary it is about 65 minutes. From the commit on, the change is in the cluster in under 3 minutes.
+
+See `docs/service-release.md`, "How fast a bad version is gone".
 
 **Verification:** Rehearsal in P2; unit tests
 

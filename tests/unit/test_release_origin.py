@@ -21,6 +21,7 @@ OWNER = {"login": "Kravalg", "id": 9444106, "type": "User"}
 APP = {"login": "vilnacrm-app[bot]", "id": 2, "type": "Bot"}
 RELEASER = {"login": "vilna-release[bot]", "id": 3, "type": "Bot"}
 BASE = ro.BASELINES["website"]
+PROD = "9" * 40
 PACKAGE = """{
   "name": "website",
   "scripts": {
@@ -53,6 +54,13 @@ class History:
         self.pushes: list[dict[str, Any]] = []
         self.truncated = False
         self.status = "ahead"
+        # The commit whose release ``deploy/prod`` names, and the rules of that branch.
+        self.prod: str | None = None
+        self.rules = ["creation", "update", "deletion", "non_fast_forward"]
+
+    def branch(self, repo: str, name: str) -> str | None:
+        assert (repo, name) == (REPO, "deploy/prod")
+        return PROD if self.prod else None
 
     @property
     def head(self) -> str:
@@ -102,6 +110,9 @@ class History:
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO
+        if ref == PROD:
+            assert path == rr.RELEASE_PATH and self.prod
+            return RECORD.replace("a" * 40, self.prod), "blob"
         found = self.trees[ref].get(path)
         if found and found[1] == "binary":
             b"\xff".decode()
@@ -113,15 +124,22 @@ class History:
         if match := re.fullmatch(
             r"compare/(\w+)\.\.\.(\w+)\?per_page=100&page=(\d)", tail
         ):
-            assert match[1] == BASE
-            shas = [item["sha"] for item in self.commits]
-            commits = self.commits[: shas.index(match[2]) + 1]
+            shas = [BASE, *(item["sha"] for item in self.commits)]
+            commits = self.commits[shas.index(match[1]) : shas.index(match[2])]
             start = (int(match[3]) - 1) * ro.PAGE
             return {
                 "status": self.status,
                 "total_commits": len(commits),
                 "commits": commits[start : start + ro.PAGE],
             }
+        if tail == "rules/branches/deploy/prod":
+            return [{"type": item} for item in self.rules]
+        if match := re.fullmatch(r"compare/(\w+)\.\.\.(\w+)", tail):
+            known = [BASE, *(item["sha"] for item in self.commits)]
+            if match[2] not in known:
+                return {"status": "diverged"}
+            step = known.index(match[2]) - known.index(match[1])
+            return {"status": "ahead" if step > 0 else "identical"}
         if match := re.fullmatch(r"commits/(\w+)/pulls", tail):
             # GitHub also lists pull requests that only contain the commit.
             other = {"number": 99, "merge_commit_sha": "x", "merged_at": None}
@@ -172,6 +190,52 @@ def test_every_page_of_a_long_history_is_checked() -> None:
     history.pulls[1]["merged_by"] = APP
     with pytest.raises(ro.OriginError, match="pull request #1 by vilnacrm-app"):
         history.check()
+
+
+def test_what_went_to_prod_is_not_checked_again() -> None:
+    history = History()
+    for _ in range(5):
+        history.merge()
+    history.prod = history.commits[2]["sha"]
+    assert history.check() == 2
+    history.prod = history.head
+    assert history.check() == 0
+    # The next commits are checked as before.
+    bad = history.merge(APP)
+    with pytest.raises(ro.OriginError, match=f"pull request #{bad} by vilnacrm-app"):
+        history.check()
+
+
+@pytest.mark.parametrize(
+    "missing", ["creation", "update", "deletion", "non_fast_forward"]
+)
+def test_an_unprotected_prod_branch_proves_nothing(missing: str) -> None:
+    history = History()
+    number = history.merge(APP)
+    history.prod = history.head
+    history.merge()
+    assert history.check() == 1
+    history.rules.remove(missing)
+    with pytest.raises(ro.OriginError, match=f"pull request #{number} by vilnacrm-app"):
+        history.check()
+
+
+@pytest.mark.parametrize("prod", [BASE, "8" * 40])
+def test_the_start_never_moves_back_or_off_main(prod: str) -> None:
+    history = History()
+    history.merge()
+    history.prod = prod
+    assert history.check() == 1
+
+
+def test_a_prod_branch_without_a_release_proves_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    history = History()
+    history.merge()
+    history.prod = history.head
+    monkeypatch.setattr(ro.Releases, "record", lambda *_args: None)
+    assert history.check() == 1
 
 
 def test_a_later_good_merge_does_not_carry_a_bad_commit() -> None:

@@ -125,6 +125,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "pulumi_pr_comment",
         "r2_backup_rules",
         "_canary_gate",
+        "_deploy_switch",
+        "_holds",
         "_release_change",
         "_release_history",
         "_release_http",

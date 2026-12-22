@@ -132,7 +132,7 @@ Instead `deploy/prod` is a **record branch**. Its first commit has no parent, an
 | History | Each commit is one deployment to prod, a rollback included. The tag `prod/<date>.<n>` names that commit |
 | Content | A promotion writes exactly the record that was verified on `main`. A rollback writes exactly the record of an earlier `prod/*` tag |
 | Races | The new commit names the commit that was read as its parent, and GitHub refuses it when the branch has moved. A promotion also refuses when the branch moved after the plan |
-| Stops | An open `hold-prod` issue is read again right before the branch moves. It never blocks a rollback |
+| Stops | A `hold-prod` issue is read again right before the branch moves. Only the owner lifts it. It never blocks a rollback |
 | Rights | The commit never touches `.github/workflows`, so the App does not need the `workflows` permission. No workflow file lies on the branch, so a push to it starts nothing |
 
 Argo CD reads only `release.yaml` from this branch; the code of a release is the commit in `source-sha`. The git file

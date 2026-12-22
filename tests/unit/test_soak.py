@@ -117,12 +117,13 @@ def test_an_old_observation_is_not_the_present() -> None:
 
 def test_the_state_file_keeps_everything() -> None:
     found = history((A, 1), (B, 60), (B, 120))
-    assert st.load(st.dump("website", found), "website", 120) == found
-    assert st.load(st.dump("website", []), "website", 0) == []
+    assert st.load(st.dump("website", found, [7]), "website", 120) == (found, [7])
+    assert st.load(st.dump("website", [], []), "website", 0) == ([], [])
 
 
 def state(*stretches: Any, **overrides: Any) -> str:
     document = {"schema": 1, "service": "website", "stretches": list(stretches)}
+    document["holds"] = []
     return json.dumps({**document, **overrides})
 
 
@@ -138,6 +139,9 @@ GOOD = {"commit": A, "since": 10, "seen": 20, "open": True}
         (state(schema=2), "malformed"),
         (state(service="crm"), "malformed"),
         (state(stretches=1), "malformed"),
+        (state(holds=1), "malformed"),
+        (state(holds=["7"]), "not plausible"),
+        (state(holds=[0]), "not plausible"),
         (state({**GOOD, "extra": 1}), "malformed"),
         (state({"commit": A}), "malformed"),
         (state({**GOOD, "commit": "main"}), "not plausible"),

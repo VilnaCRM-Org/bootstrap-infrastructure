@@ -8,11 +8,12 @@
 Only that one release is a candidate. A release that ``main`` has replaced or withdrawn
 is never promoted, however long it was healthy.
 
-The gates: no open ``hold-prod`` issue; the commit is on ``main`` and newer than
-everything that was ever deployed to prod; the test site serves it now and has done so
-for the whole soak, after another commit; its canary analysis is on in test and prod;
-every commit up to it was merged by a trusted person; its artifacts carry the signatures
-of the trusted build.
+The gates: no ``hold-prod`` issue that the owner has not lifted; the commit is on
+``main`` and newer than everything that was ever deployed to prod; the deployment in
+prod has a verdict; the test site serves the commit now and has done so for the whole
+soak, after another commit; its canary analysis is on in test and prod; every commit up
+to it was merged by a trusted person; its artifacts carry the signatures of the trusted
+build.
 
 A branch is resolved to its commit once, because GitHub accepts a tag of the same name.
 """
@@ -25,10 +26,13 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from _canary_gate import CHART_FILES, analysis_gap
+from _deploy_switch import is_deployed
+from _holds import HOLD_LABEL, active_holds
 from _release_change import ChangeError
 from _release_history import Releases
 from _release_http import GitHub, HttpError, Opener, default_opener
@@ -38,11 +42,9 @@ from _run_plan import PlanError, seal
 from _site_probe import SITES, StateError, observe
 from _soak import SoakError, Stretch, advance, dump, load, soaked
 from prod_branch import (
-    HOLD_LABEL,
     PROD_BRANCH,
     ProdBranch,
     Promotion,
-    open_holds,
 )
 from release_pr import RefusedError, descends, main_commit, prove
 from release_record import ORG, RecordError, ReleaseRecord
@@ -50,6 +52,8 @@ from release_record import ORG, RecordError, ReleaseRecord
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
 WORKFLOW = ".github/workflows/promote.yml"
 SOAK = 2 * 60 * 60
+# A rollout has an hour, like in prod, and Argo CD some minutes before it.
+LATE = 75 * 60
 CHART_DIR = "deploy/chart"
 
 EXPECTED_ERRORS = (
@@ -123,6 +127,7 @@ class Seen:
     release: ReleaseRecord | None
     commits: Sequence[str]
     stretches: Sequence[Stretch]
+    holds: Sequence[int]
     now: int
 
 
@@ -188,15 +193,37 @@ class Selector:
         sha = seen.release.source_sha
         if seen.commits.count(sha) > 1:
             return "main names several artifacts for it, so it is unclear which soaked"
-        holds = open_holds(self.github, self.releases.repo)
-        if holds:
-            return f"open {HOLD_LABEL} issues: {holds}"
+        if seen.holds:
+            return f"{HOLD_LABEL} issues that the owner has not lifted: {seen.holds}"
         return (
             self._order_gap(sha, seen.main, seen.prod)
             or self._state_gap(seen.prod)
             or soaked(seen.stretches, sha, SOAK, seen.now)
             or self._canary_gap(sha)
         )
+
+    def check_test(self, seen: Seen, release: ReleaseRecord) -> None:
+        """Fail the run when the rollout of the current release in test does not end.
+
+        The gates only wait, so a canary that was aborted or is paused in test would
+        otherwise stay unnoticed. Prod has ``prod_watch.py`` for this.
+        """
+        sha = release.source_sha
+        if any(
+            item.commit == sha and seen.now - item.seen <= LATE
+            for item in seen.stretches
+        ):
+            return
+        commit = self.releases.history(seen.main, strict=False)[0][0]
+        found = self.github.call("GET", f"repos/{self.releases.repo}/commits/{commit}")
+        merged = datetime.fromisoformat(found["commit"]["committer"]["date"])
+        minutes = (seen.now - int(merged.timestamp())) // 60
+        if minutes * 60 > LATE:
+            raise RefusedError(
+                f"test does not serve {sha} {minutes} minutes after its merge. Look at"
+                " the Rollout and its AnalysisRun in the test cluster, and at the"
+                " metrics and the load that the analysis needs"
+            )
 
 
 # ------------------------------------------------------------------- one run
@@ -212,15 +239,15 @@ class World:
     now: Callable[[], float]
 
 
-def _stored(args: argparse.Namespace, now: int) -> list[Stretch]:
-    """Return the stored observations; only a run that has none starts empty.
+def _stored(args: argparse.Namespace, now: int) -> tuple[list[Stretch], list[int]]:
+    """Return the stored observations and holds; only the first run starts empty.
 
     An empty start costs more than a new soak: nothing would say any more which commit
     test served before, and the current release could never be promoted.
     """
     if not args.state_run:
         print("no earlier observation; the soak starts now")
-        return []
+        return [], []
     try:
         text = args.state_in.read_text(encoding="utf-8")
         return load(text, args.service, now)
@@ -260,13 +287,19 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     commits = [item.source_sha for item in dict.fromkeys(named)]
     commit = _observed(world, args.service, commits)
     now = int(world.now())
-    stretches = advance(_stored(args, now), commit, now)
+    before, holds = _stored(args, now)
+    stretches = advance(before, commit, now)
     # Stored before any gate, so that a refusal does not cost the soak.
-    args.state_out.write_text(dump(args.service, stretches), encoding="utf-8")
-    gap = selector.gap(Seen(main, prod, release, commits, stretches, now))
+    args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
+    holds = active_holds(github, releases.repo, holds)
+    args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
+    seen = Seen(main, prod, release, commits, stretches, holds, now)
+    gap = selector.gap(seen)
     if release is None or gap:
         print(f"nothing to promote: {gap}")
         _output(args.github_output, "promote", "false")
+        if release is not None and is_deployed(args.root, args.service, "test"):
+            selector.check_test(seen, release)
         return
     # ``release.yaml`` may be forged, so the checks of the release are repeated.
     prove(github, selector.verifier, release)

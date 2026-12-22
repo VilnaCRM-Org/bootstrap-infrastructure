@@ -65,6 +65,8 @@ class FakeGitHub:
         self.source = [*ORDER]
         self.chart: dict[str, str] = dict(FILES)
         self.issues: list[dict[str, int]] = []
+        self.events: list[dict[str, Any]] = []
+        self.merged = "1970-01-12T13:46:40Z"  # NOW
         self.artifacts: list[dict[str, Any]] = []
         self.runs: dict[int, dict[str, Any]] = {}
         self.own = [OLDER, OWN]
@@ -96,8 +98,13 @@ class FakeGitHub:
         if path.startswith(f"repos/{pm.REPOSITORY}/"):
             return self._own(path.removeprefix(f"repos/{pm.REPOSITORY}/"))
         tail = path.removeprefix(f"repos/{REPO}/")
-        if tail == "issues?state=open&labels=hold-prod&per_page=100":
+        if tail == "issues?state=all&labels=hold-prod&per_page=100&page=1":
             return self.issues
+        if tail.startswith("issues/"):
+            assert tail.endswith("/events?per_page=100&page=1")
+            return self.events
+        if tail == f"commits/{self.commit('main', 0)}":
+            return {"commit": {"committer": {"date": self.merged}}}
         if tail.startswith("compare/"):
             line = [*self.source, self.commit("main", 0)]
             return self._compare(line, tail)
@@ -173,6 +180,8 @@ class World:
         self.now = NOW
         self.root = root
         self.token = "test"
+        # Without a catalog of its own a test uses the real one: nothing is deployed.
+        self.catalog = ROOT
         # What ``locate`` found; None follows from the file.
         self.state_run: str | None = None
         self.capsys = capsys
@@ -194,7 +203,7 @@ class World:
     def run(self, command: str = "select") -> int:
         (self.root / "output").unlink(missing_ok=True)
         (self.root / "plan.json").unlink(missing_ok=True)
-        argv = [command, "--service", "website"]
+        argv = ["--root", str(self.catalog), command, "--service", "website"]
         argv += ["--github-output", str(self.root / "output")]
         if command == "select":
             state = str(self.root / "state.json")
@@ -372,7 +381,7 @@ def soaked(world: World) -> str | None:
 def test_an_open_hold_stops_everything(world: World) -> None:
     world.github.issues = [{"number": 7}]
     assert soaked(world) is None
-    assert "open hold-prod issues: [7]" in world.text
+    assert "hold-prod issues that the owner has not lifted: [7]" in world.text
 
 
 def test_a_commit_that_left_main_is_not_chosen(world: World) -> None:
@@ -468,12 +477,81 @@ def test_nothing_replaces_a_deployment_without_a_verdict(world: World) -> None:
     assert world.serve(C3) == C3
 
 
-def test_a_rollback_needs_no_verdict(world: World) -> None:
+def test_a_rollback_needs_a_verdict_too(world: World) -> None:
     texts = [record(item).render() for item in (C1, C2, C1)]
     world.github.history["deploy/prod"] = texts
     world.github.healthy = []
     world.serve(C2)
-    assert world.serve(C3, runs=9) == C3
+    assert world.serve(C3, runs=9) is None
+    assert "has no verdict" in world.text
+    world.github.healthy = [world.github.commit("deploy/prod", 0)]
+    assert world.serve(C3) == C3
+
+
+def test_a_stranger_cannot_make_a_hold_disappear(world: World) -> None:
+    world.serve(C2)
+    world.github.issues = [{"number": 7}]
+    assert world.serve(C3, runs=9) is None
+    # Somebody removes the label, so GitHub does not list the issue any more.
+    world.github.issues = []
+    stranger = {
+        "event": "unlabeled",
+        "actor": {"id": 1},
+        "label": {"name": "hold-prod"},
+    }
+    world.github.events = [stranger]
+    assert world.serve(C3) is None
+    assert "has not lifted: [7]" in world.text
+    world.github.events = [stranger, {**stranger, "actor": {"id": 9444106}}]
+    assert world.serve(C3) == C3
+    # Now it is forgotten.
+    world.github.events = []
+    assert world.serve(C3) == C3
+
+
+TENANT = "tenant:\n  name: website\n  deploy:\n    test: {}\n    prod: false\n"
+
+
+@pytest.fixture
+def deployed_to_test(world: World) -> World:
+    catalog = world.root / "platform/tenancy/tenants/website.yaml"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(TENANT.format("true"), encoding="utf-8")
+    world.catalog = world.root
+    return world
+
+
+def test_a_rollout_in_test_that_does_not_end_fails_the_run(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+    world.github.merged = "1970-01-12T14:01:40Z"  # NOW + 900
+    # The old release still answers, or both: at first that is a normal canary.
+    assert world.serve(C2, runs=6) is None
+    world.now += 900
+    assert world.run() == 1
+    assert f"test does not serve {C3} 90 minutes after its merge" in world.text
+    assert "AnalysisRun" in world.text
+    # The observation counts all the same.
+    text = (world.root / "state.json").read_text(encoding="utf-8")
+    assert st.load(text, "website", world.now + 1)[0][-1].seen == world.now
+    # Once it is healthy, a short outage is no alarm, but a long one is.
+    assert world.serve(C3) is None
+    assert world.serve(None, runs=5) is None
+    world.now += 900
+    assert world.run() == 1
+
+
+def test_nothing_is_expected_in_test_before_the_service_is_deployed(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+    catalog = world.root / "platform/tenancy/tenants/website.yaml"
+    catalog.write_text(TENANT.format("false"), encoding="utf-8")
+    assert world.serve(None, runs=20) is None
+    catalog.write_text(TENANT.format("true"), encoding="utf-8")
+    world.github.history["main"] = [None]
+    assert world.serve(None, runs=20) is None
 
 
 def test_the_soak_is_never_shorter_than_an_hour() -> None:

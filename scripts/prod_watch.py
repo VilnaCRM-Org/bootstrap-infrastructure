@@ -6,13 +6,14 @@ that run. So a watch that was cancelled or crashed is simply started by the next
 The cluster aborts a bad canary by itself, and then only the old commit answers.
 
 * ``healthy``: only the new commit answered for five minutes;
-* ``failed``: the new commit answered and is gone, never came, or the site is down;
+* ``failed``: the new commit answered and is gone, or it never came in an hour;
 * ``unfinished``: old and new commit still answer in turn after an hour. A canary whose
   analysis gets no metrics or no load pauses for ever, and nothing else would tell.
 
 ``settle`` acts on the verdict with the App token. ``healthy`` is recorded, and the next
 promotion is possible. The others write a ``hold-prod`` issue, put the release before
-back, and fail the run, so that somebody sees them.
+back, and fail the run, so that somebody sees them. A rollback gets a verdict too, but
+nothing is put back after it: a person has to look.
 
 Standard library only: the job that holds the App token installs nothing.
 """
@@ -21,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 import time
 from collections import deque
@@ -30,18 +30,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from _deploy_switch import is_deployed
+from _holds import HOLD_LABEL, OWNER_LOGIN, active_holds
 from _release_http import GitHub, HttpError, Opener, default_opener
 from _site_probe import SITES, StateError, answers
 from prod_branch import (
     FAILED,
     HEALTHY,
-    HOLD_LABEL,
     PROD_BRANCH,
     NothingOlderError,
     ProdBranch,
-    open_holds,
 )
-from release_pr import TENANTS_DIR, RefusedError
+from release_pr import RefusedError
 from release_record import RecordError
 
 UNFINISHED = "unfinished"
@@ -51,11 +51,14 @@ PAUSE = 30
 LIMIT = 60 * 60
 # A canary with 5 % of the traffic hides from 200 answers once in 28000 times.
 WINDOW = 10
-DEPLOYED_RE = re.compile(r"^ {2}deploy:\n(?: {4}.*\n)*? {4}prod: true *$", re.MULTILINE)
 TEXTS = {
     FAILED: "Prod does not serve the new version, or not without errors.",
     UNFINISHED: "The canary did not finish in an hour: prod serves the old and the new"
     " version in turn. Its analysis probably got no metrics or no load.",
+}
+AFTER = {
+    False: "The release before it is put back, if there is one.",
+    True: "It is a rollback itself, so nothing is put back: prod needs a person now.",
 }
 CHECKS = """What to check:
 
@@ -76,13 +79,15 @@ class Clock:
 
 
 def _verdict(window: Sequence[set[str]], commit: str, appeared: bool) -> str:
-    """Judge a full window of answers; an unhealthy site is an empty set."""
+    """Judge a full window of answers; an unhealthy site is an empty set.
+
+    Before the new commit has answered once, Argo CD may not have deployed it yet, and
+    the site may not exist at all. Then only the end of the time decides.
+    """
     if all(seen == {commit} for seen in window):
         return HEALTHY
     gone = not any(commit in seen for seen in window)
-    if gone and (appeared or not any(window)):
-        return FAILED
-    return ""
+    return FAILED if gone and appeared else ""
 
 
 def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> str:
@@ -104,24 +109,27 @@ def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> st
     return UNFINISHED if any(commit in seen for seen in window) else FAILED
 
 
-def _hold(branch: ProdBranch, commit: str, verdict: str, run: str) -> str:
-    """Write the issue that stops every promotion; an open one gets a comment."""
+def _hold(
+    branch: ProdBranch, commit: str, verdict: str, run: str, rollback: bool
+) -> str:
+    """Write the issue that stops every promotion; an active one gets a comment."""
     github, repo = branch.github, branch.releases.repo
     record = branch.releases.record(commit)
     if record is None:
         raise RefusedError(f"{commit} holds no release")
     body = (
-        f"{TEXTS[verdict]} The release before it is put back, if there is one.\n\n"
+        f"@{OWNER_LOGIN} {TEXTS[verdict]} {AFTER[rollback]}\n\n"
         f"- Version: {record.source_sha}, image {record.image_digest}\n"
         f"- Commit of `{PROD_BRANCH}`: {commit}\n"
         f"- Run: {run}\n\n{CHECKS}\n"
-        "Nothing is promoted while this issue is open. Close it when prod is healthy."
-        " A release that was put back never returns; the next newer one can.\n"
+        f"Nothing is promoted until @{OWNER_LOGIN} closes this issue. Close it when"
+        " prod is healthy. A release that was replaced never returns; the next newer"
+        " one can.\n"
     )
-    holds = open_holds(github, repo)
+    holds = active_holds(github, repo)
     if holds:
-        github.call("POST", f"repos/{repo}/issues/{holds[0]}/comments", {"body": body})
-        return f"updated #{holds[0]}"
+        github.call("POST", f"repos/{repo}/issues/{holds[-1]}/comments", {"body": body})
+        return f"updated #{holds[-1]}"
     title = f"Prod deployment: {verdict}"
     payload = {"title": title, "body": body, "labels": [HOLD_LABEL]}
     issue = github.call("POST", f"repos/{repo}/issues", payload)
@@ -140,15 +148,19 @@ def _tried(step: Callable[[], str]) -> bool:
     return True
 
 
-def _go_back(branch: ProdBranch, commit: str, day: str, held: bool) -> str:
-    """Put the release before back, or record that there is none."""
+def _go_back(
+    branch: ProdBranch, commit: str, day: str, held: bool, rollback: bool
+) -> str:
+    """Put the release before back, or record that nothing can be put back."""
     try:
+        if rollback:
+            raise NothingOlderError("a rollback is never rolled back")
         return branch.rollback("", day, commit)
-    except NothingOlderError:
-        # Only a person who closes the hold may let the next release replace it.
+    except NothingOlderError as error:
+        # Only the owner, who closes the hold, may let the next release replace it.
         if not held:
             raise
-        return f"{branch.mark(commit, FAILED)}, and there is no older release"
+        return f"{branch.mark(commit, FAILED)}: {error}"
 
 
 def settle(branch: ProdBranch, commit: str, verdict: str, day: str, run: str) -> bool:
@@ -159,8 +171,9 @@ def settle(branch: ProdBranch, commit: str, verdict: str, day: str, run: str) ->
     if verdict == HEALTHY:
         return _tried(lambda: branch.mark(commit, HEALTHY))
     print(f"::error::the deployment {commit} is {verdict}", file=sys.stderr)
-    held = _tried(lambda: _hold(branch, commit, verdict, run))
-    _tried(lambda: _go_back(branch, commit, day, held))
+    rollback = branch.is_rollback(commit)
+    held = _tried(lambda: _hold(branch, commit, verdict, run, rollback))
+    _tried(lambda: _go_back(branch, commit, day, held, rollback))
     return False
 
 
@@ -172,12 +185,8 @@ def _unwatched(branch: ProdBranch, root: Path) -> tuple[str, str]:
     state = branch.state(head)
     if state:
         return "", f"{head} is {state}"
-    catalog = root / TENANTS_DIR / f"{branch.service}.yaml"
-    if not DEPLOYED_RE.search(catalog.read_text(encoding="utf-8")):
-        return (
-            "",
-            "the tenant catalog has no `deploy.prod: true`, so no cluster follows",
-        )
+    if not is_deployed(root, branch.service, "prod"):
+        return "", "no cluster follows: the tenant catalog has no `deploy.prod: true`"
     return head, ""
 
 

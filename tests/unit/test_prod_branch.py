@@ -66,7 +66,10 @@ class Repo:
         return getattr(self, f"_{method.lower()}_{tail.partition('/')[0]}")(payload)
 
     def _get(self, tail: str) -> Any:
-        if tail == "issues?state=open&labels=hold-prod&per_page=100":
+        if tail.startswith("issues/"):
+            assert tail.endswith("/events?per_page=100&page=1")
+            return []
+        if tail == "issues?state=all&labels=hold-prod&per_page=100&page=1":
             return self.issues.pop(0) if len(self.issues) > 1 else self.issues[0]
         if tail.startswith("compare/"):
             return self._compare(*tail.removeprefix("compare/").split("..."))
@@ -284,7 +287,7 @@ def test_a_hold_that_opens_after_the_plan_stops_the_write(
 ) -> None:
     repo.issues = [[{"number": 5}]]
     assert promote(repo, tmp_path, S1, None)[0] == 1
-    assert "open hold-prod issues: [5]" in capsys.readouterr().err
+    assert "hold-prod issues: [5]" in capsys.readouterr().err
     assert repo.prod is None and repo.tags == {}
     # Nothing but the move of the branch and its tag comes after the question.
     repo.issues = [[]]
@@ -368,10 +371,13 @@ def test_a_rollback_works_under_a_hold(repo: Repo, tmp_path: Path) -> None:
     assert rollback(repo) == 0
     assert repo.prod and repo.files[repo.prod] == record(S1).render()
     assert not any("issues" in item for item in repo.wrote_at)
-    # Also when the issues cannot be read at all, and without data about the run.
+
+
+def test_a_rollback_does_not_ask_for_holds_at_all(repo: Repo, tmp_path: Path) -> None:
+    deploy(repo, tmp_path, S1, S2)
     repo.fail = "GET issues"
-    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 0
-    assert repo.files[repo.prod] == record(S2).render()
+    assert rollback(repo, "--tag", f"prod/{DAY}.1") == 0
+    assert repo.prod and repo.files[repo.prod] == record(S1).render()
 
 
 def test_an_automatic_rollback_replaces_only_what_it_watched(
@@ -394,15 +400,57 @@ def test_every_deployment_has_one_state(repo: Repo, tmp_path: Path) -> None:
     # A tag with the right name on another commit proves nothing.
     repo.tags[f"refs/tags/prod/healthy-{second}"] = first
     assert branch.state(second) == ""
-    # A rollback is possible in every state and has its own state without a verdict.
+    # A rollback is possible in every state, and it needs a verdict of its own.
     assert rollback(repo) == 0
-    assert repo.prod and branch.state(repo.prod) == "rolled back"
+    assert repo.prod and branch.state(repo.prod) == ""
+    assert branch.is_rollback(repo.prod) and not branch.is_rollback(second)
+    assert not branch.is_rollback(first)
     assert repo.files[repo.prod] == record(S1).render()
     # Only deployments count as a target; the verdicts are no deployments.
     assert rollback(repo, "--tag", f"prod/healthy-{first}") == 1
     branch.mark(repo.prod, pb.FAILED)
     assert branch.state(repo.prod) == "failed"
-    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 0
+
+
+def test_a_release_that_was_replaced_or_failed_never_comes_back(
+    repo: Repo, tmp_path: Path, capsys: Any
+) -> None:
+    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
+    deploy(repo, tmp_path, S1, S2)
+    assert rollback(repo) == 0
+    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 1
+    assert "failed in prod or was rolled back" in capsys.readouterr().err
+    # The next release failed and was not replaced: neither it nor S2 is a target.
+    deploy(repo, tmp_path, S3)
+    assert repo.prod
+    third = repo.prod
+    branch.mark(third, pb.FAILED)
+    assert rollback(repo, "--tag", f"prod/{DAY}.2") == 1
+    assert rollback(repo) == 0
+    assert repo.files[repo.prod] == record(S1).render()
+    assert rollback(repo, "--tag", f"prod/{DAY}.4") == 1
+    assert capsys.readouterr().err.count("failed in prod or was rolled back") == 2
+
+
+def test_a_failed_rollback_does_not_taint_its_release(
+    repo: Repo, tmp_path: Path
+) -> None:
+    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
+    deploy(repo, tmp_path, S1, S2)
+    assert rollback(repo) == 0 and repo.prod
+    branch.mark(repo.prod, pb.FAILED)
+    deploy(repo, tmp_path, S3)
+    assert rollback(repo) == 0
+    assert repo.files[repo.prod] == record(S1).render()
+
+
+def test_a_first_release_that_failed_is_no_target(repo: Repo, tmp_path: Path) -> None:
+    branch = pb.ProdBranch(repo, "website")  # type: ignore[arg-type]
+    (first,) = deploy(repo, tmp_path, S1)
+    branch.mark(first, pb.FAILED)
+    deploy(repo, tmp_path, S2)
+    assert rollback(repo) == 1
+    assert rollback(repo, "--tag", f"prod/{DAY}.1") == 1
 
 
 def test_an_unclear_state_is_an_error(repo: Repo, tmp_path: Path) -> None:

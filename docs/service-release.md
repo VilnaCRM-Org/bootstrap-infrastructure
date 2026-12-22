@@ -42,21 +42,22 @@ A release is refused unless every commit of `main` up to it is one of these:
 | Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
-The check starts at the reviewed commit in `BASELINES`, not at the last released one: `release.yaml` lies on `main`
-itself, so whoever can write there could name a bad commit as released and hide it. The run names the refused commit and
-the reason. Nothing after that commit can be released.
+The check starts at the release that `deploy/prod` names, because that history was already checked and only
+`vilna-release` can write the branch. It does so only while GitHub reports the rules against creating, updating, deleting
+and rewriting `deploy/prod`. Before the first promotion it starts at the reviewed commit in `BASELINES`. It never starts at
+the release that `main` names: whoever can write to `main` could name a bad commit there and hide it. The run names the
+refused commit and the reason. Nothing after that commit can be released.
 
 To go on after a refusal, a maintainer reviews the named commit. If it is harmless, move `BASELINES` to it by a reviewed
-pull request. If not, revert it on `main` first, and then move `BASELINES` to the revert. Move it forward too before the
-range reaches 400 commits.
+pull request. If not, revert it on `main` first, and then move `BASELINES` to the revert. In normal operation nobody has to
+move it. The range may have 400 commits, so before the first promotion, or after a long pause, move it when a run says
+`is not a short way ahead`.
 
 What the check cannot see:
 
 - a listed person merges a pull request to which somebody added a commit after the review. The key of `vilnacrm-app` can do
   that in any open pull request, so look at the last commit before you merge;
-- somebody changes the check itself. `vilnacrm-app` may also merge to `main` of bootstrap-infrastructure without a
-  review, so its key can change this list and everything else in this repository. Limiting that key (#370) is the only
-  full answer;
+- somebody changes the check itself, see [the risk that remains](#the-risk-that-remains);
 - the account of a listed person is stolen, or an app acts in its name;
 - somebody with write access writes `release.yaml` without `release-pr.yml`. Such a record reaches **test** until the
   [shape check](#only-the-release-app-changes-releaseyaml) is required, but not prod: the promotion repeats this check and the signature check.
@@ -77,11 +78,14 @@ Only a run that finds no earlier artifact starts without observations. When the 
 or read, the run fails and stores nothing, and the next run tries again. If it fails for hours with `the observations of
 run ... cannot be used`, delete that artifact. Test must then serve one more release before one can go to prod.
 
+If the tenant catalog has `deploy.test: true` and test does not serve the current release 75 minutes after its merge, the
+run fails and says so. The cause is a canary that the cluster has aborted, or one that waits for metrics or load.
+
 The release passes when all of these are true:
 
 | Gate | Read from |
 | --- | --- |
-| No open issue with the label `hold-prod` | Issues of the service |
+| No issue with the label `hold-prod` that the owner has not lifted | Issues of the service |
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
 | Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
@@ -92,8 +96,14 @@ The release passes when all of these are true:
 A release that fails a check of the last row stops the run with an error. The other gates only wait.
 
 **Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
-however long it was healthy. The price: if a new release is merged at least every two hours, none of them reaches prod
-until there is a pause of a little over two hours.
+however long it was healthy. The price: **if a new release is merged at least every two hours, none of them reaches prod.**
+Prod moves only when no release was merged for a little over two hours. To get one out on a busy day, hold the merges of
+release pull requests until it is in prod:
+
+- without `RELEASE_AUTO_MERGE`, do not merge the next release pull request. It is safe to merge code;
+- with `RELEASE_AUTO_MERGE`, set that variable to `false`. The pull requests still open, and a person merges the last one;
+- to stop new release pull requests too, set `RELEASE_AUTOMATION_ENABLED` to `false`. The promotion has its own switch and
+  goes on.
 
 **The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
 can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.
@@ -109,7 +119,7 @@ The job `promote` takes the App token and refuses unless all of this is true rig
 - the plan is from the same attempt of the same run, and not older than 20 minutes. "Re-run failed jobs" is refused; start
   a new run instead;
 - `deploy/prod` is at the commit that the plan was made for, and `main` still names the planned release;
-- no `hold-prod` issue is open. An error or an unclear answer counts as a refusal.
+- the owner has lifted every `hold-prod` issue. An error or an unclear answer counts as a refusal.
 
 GitHub then accepts the commit only if it follows the current one.
 
@@ -120,7 +130,10 @@ GitHub then accepts the commit only if it follows the current one.
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
 | Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
-Use the issue in an emergency. Anybody who may label or close issues in the service can also lift it.
+Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
+lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads
+from the events of the issue who did it. Two gaps remain: an administrator can delete an issue, and a hold that somebody
+sets and takes away again between two runs (15 minutes) is not remembered.
 
 ### The state of a deployment
 
@@ -129,11 +142,10 @@ Every commit on `deploy/prod` has one state. It is read from the branch and its 
 | State | Recorded as | Next promotion |
 | --- | --- | --- |
 | Healthy | Tag `prod/healthy-<commit>` | Possible |
-| Rolled back | The commit repeats an earlier record | Possible |
-| Failed, and there was nothing older to go back to | Tag `prod/failed-<commit>` and an open `hold-prod` issue | Possible when a person has closed the issue |
+| Failed, and nothing was put back: there was nothing older, or it was a rollback itself | Tag `prod/failed-<commit>` and a `hold-prod` issue | Possible when the owner has lifted the hold |
 | Unknown: it is being watched, or nobody has watched it to the end | Nothing | **Refused**, however much time passes |
 
-A rollback is possible in every state.
+A rollback is possible in every state. It is a deployment too, so it is watched and gets a state like any other.
 
 In every run the job `watch` looks at the head of `deploy/prod`, also when the promotion failed or was cancelled. If its
 state is unknown and the tenant catalog has `deploy.prod: true`, it asks both prod hosts every 30 seconds which commit
@@ -142,7 +154,7 @@ they serve, for at most an hour. It holds no key. The job `settle` then acts:
 | Verdict | When | Action |
 | --- | --- | --- |
 | `healthy` | Only the new commit answered for 5 minutes | Records it |
-| `failed` | The new commit answered and has been gone for 5 minutes (the cluster aborted the canary), it never came within the hour, or the site gave no clear answer for 5 minutes | Writes the `hold-prod` issue, puts the release before back, and fails the run |
+| `failed` | The new commit answered and then not once for 5 minutes (the cluster aborted the canary, or the site is down), or it never came within the hour. The first deployment has the hour too, because there is no site before it | Writes the `hold-prod` issue, puts the release before back, and fails the run |
 | `unfinished` | The old commit still answers in some of the requests after the hour | The same |
 
 One look is 20 requests, each on a new connection, and `healthy` needs 10 looks in a row in which **every** answer is the
@@ -154,8 +166,11 @@ A watch that was cancelled or crashed gives no verdict, and the next run starts 
 canary, the old version already serves everything, and the rollback only makes Git agree. When the canary is paused, the
 rollback is what ends it.
 
-**The issue** names the commit, the version, the run and what to check. While one is open, it gets a comment instead of a
-second issue. **Close it when prod is healthy.** The release that was put back never returns; the next newer one can. **If
+**An unhealthy rollback is never rolled back.** The issue is written or gets a comment, the run fails, and prod needs a
+person. Otherwise two bad versions could replace each other for ever.
+
+**The issue** mentions the owner and names the commit, the version, the run and what to check. While a hold is active, it
+gets a comment instead of a second issue. **The owner closes it when prod is healthy.** The release that was put back never returns; the next newer one can. **If
 metrics or load are missing, repair them first,** or the next release will be put back too.
 
 **If a deployment never gets a verdict,** look at the summary of the job `watch`: it says what it waits for. Then fix the
@@ -164,6 +179,18 @@ site or start a rollback.
 An outage during the watch that the release did not cause also puts the old release back. Later failures are not watched
 here; they are the work of the alerts.
 
+### How fast a bad version is gone
+
+| Case | Who acts | Visitors get only the old version again after |
+| --- | --- | --- |
+| The analysis finds the canary bad | The cluster, alone | About a minute after the bad measurement |
+| The same, seen from outside | The watch puts `deploy/prod` back to the version that already serves everything | No effect on visitors. About 10 minutes: 5 minutes of answers, two jobs, and the sync |
+| The canary is paused, because metrics or load are missing | The watch | About 65 minutes: the hour, two jobs, and the sync. Until then the canary has at most 80 % of the requests |
+| A person starts **Service rollback** | The workflow | Under 3 minutes after its commit during a canary: 90 seconds until Argo CD sees it, and the sync. After a finished canary the old version runs all canary steps, unless the chart has a `rollbackWindow` |
+
+These are targets from the settings. **No number was measured yet;** owner step 14 measures them in test, see [How fast a
+release arrives](platform-tenancy.md#how-fast-a-release-arrives).
+
 ### Roll back
 
 Start the workflow **Service rollback** (`service-rollback.yml`) on `main`. Only maintainers may. No stop above blocks it.
@@ -171,7 +198,8 @@ Start the workflow **Service rollback** (`service-rollback.yml`) on `main`. Only
 - Without a tag it takes the newest tagged release that is older than the current one. Run it again to go back further.
 - With `tag`, for example `prod/20261222.1`, it takes exactly that deployment. The tag must be on `deploy/prod`.
 
-It writes the record of the tag and nothing else, so only something that was in prod before can come back. The commit that
+It writes the record of the tag and nothing else, so only something that was in prod before can come back. A release that
+failed in prod, or that a rollback has replaced, is refused as a target, by name too. The commit that
 was replaced, and every older one, is never promoted again. **A newer release still is.** Open a `hold-prod` issue first if
 that is not wanted. If a promotion writes at the same moment, one of the two fails; start the rollback again.
 
@@ -254,31 +282,46 @@ There is no input for a digest.
 
 ## Owner steps
 
-Do the steps in this order. Steps 1 to 3 change nothing that runs today. The exact settings and the reasons are in the
-design note, "Before the key exists".
+Everything is off until these steps are done. **Do them in this order.** "Claude" means a pull request or a command that
+Claude prepares; the owner merges it or approves the environment. The exact settings and the reasons are in the design
+note, "Before the key exists".
 
-1. **Signing environment: done.** `publish` in `VilnaCRM-Org/website`: deployment branches `main` only, administrators
-   may not bypass, no secret yet.
-2. **Release environment: done.** `release` in bootstrap-infrastructure, and `library-chart-publish` for the library
-   chart, with the same settings.
-3. **Signing key (O1).** Follow [service-publish.md](service-publish.md#owner-key-set-up-human-only). Store
-   `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as environment secrets of `publish` in `website`. The library chart uses the
-   same key in its own environment, see `docs/vilna-service-chart.md`.
-4. **Public packages.** After the first publish, make the packages `website`, `charts/website` and
-   `charts/vilna-service` public. The clusters and this workflow read them without a credential.
-5. **Release App, not yet.** Wait until steps 1 to 3 are done, `release / Release shape` is a required check of `main` in
-   `website` ([Proposed rules](#proposed-rules-for-main)), and the admission policies of S6.5
-   are in `Deny`. Then, in this order:
-   1. Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests
-      write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only.
-   2. Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app) in `website`.
-   3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
-      downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
-6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops every job that has not started yet. For merges without a person, set `RELEASE_AUTO_MERGE` to `true`
-   too; that needs the ruleset `main: review`. For prod, create the label `hold-prod` in `website` and set `PROMOTION_AUTOMATION_ENABLED` to `true`. The first promotion creates `deploy/prod`; set `deploy.prod: true` in the
-   tenant catalog only after that, because Argo CD stops the whole set when the branch is missing. The next promotion waits
-   until this first deployment is healthy.
+**Prepare**
+
+| # | Who | Step |
+| --- | --- | --- |
+| 1 | Done | Environments that admit only `main`: `publish` in `website`, `release` and `library-chart-publish` in bootstrap-infrastructure |
+| 2 | Owner | **Signing key (O1).** Follow [service-publish.md](service-publish.md#owner-key-set-up-human-only). Store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` in the environments `publish` and `library-chart-publish` |
+| 3 | Claude | Commit the public key `platform/signing/cosign.pub`. This publishes the library chart `vilna-service` |
+| 4 | Owner | Make the package `charts/vilna-service` public |
+| 5 | Claude | **Website work.** The chart `deploy/chart` with the published library chart, in test and in prod with the values that the [gates](#promotion-to-prod) ask for; the caller of `service-publish.yml` with `paths-ignore: [deploy/chart/release.yaml]` and the build argument `COMMIT_SHA=${{ github.sha }}`; `/version.json` with `Cache-Control: no-store`; the caller of `service-ci.yml` |
+| 6 | Owner | Set the variable `WEBSITE_PUBLISH_ENABLED` to `true` in `website`. After the first publish make the packages `website` and `charts/website` public. The clusters and the workflows read them without a credential |
+
+**Test**
+
+| # | Who | Step |
+| --- | --- | --- |
+| 7 | Claude, owner approves | Edge, holding page and public hosts of the test cluster, in the order of [edge.md](edge.md#enable) |
+| 8 | Claude | Monitoring with `website` in its `services` (`docs/observability.md`, which comes with #848 and #859), and what the synthetic load needs ([vilna-service-chart.md](vilna-service-chart.md)). Without metrics and load every canary pauses |
+| 9 | Claude | Admission policies of S6.5 in `Deny`. CI refuses step 11 before this |
+| 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and make `release / Release shape` a required check of `main` ([Proposed rules](#proposed-rules-for-main)). (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
+| 11 | Claude | `deploy.test: true` for `website` in the tenant catalog |
+| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. For merges without a person set `RELEASE_AUTO_MERGE` to `true` too; that needs the ruleset `main: review` |
+| 13 | Claude | When the website is healthy in test, give it the hosts of the holding page ([Hand over](holding-page.md#hand-over-to-the-website)) |
+| 14 | Claude, owner merges | Release a second version. Then measure in test: the canary with real metrics, a bad version that the cluster aborts, and a revert of `release.yaml` in under 3 minutes ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)) |
+
+**Prod**
+
+| # | Who | Step |
+| --- | --- | --- |
+| 15 | Claude, owner approves | Steps 7 to 9 for the prod cluster, except the public hosts |
+| 16 | Owner | **DNS cutover.** The apex, `www` and `app` of the prod zone point to the site of today. Pick the moment, delete the old records and approve the new ones ([Public hosts](cloudflare-access.md#public-hosts-s310)). From now until step 19 visitors see the holding page |
+| 17 | Owner | Create the label `hold-prod` in `website`. Set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. When a release has passed the gates, the first promotion creates the branch `deploy/prod` |
+| 18 | Claude | Only when `deploy/prod` exists: `deploy.prod: true` in the tenant catalog. Argo CD stops the whole set when the branch is missing. The watch starts now and gives the site **one hour** to serve the new version on the public hosts |
+| 19 | Claude, owner merges | **Within that hour,** when the website is healthy in prod, give it the hosts of the holding page. Prepare this pull request before step 18. If the hour is over, the deployment is `failed`: finish the step, close the `hold-prod` issue, and release the next version |
+
+The next promotion waits until this first deployment is healthy. After it, do
+[After the first release](#after-the-first-release).
 
 ### Rulesets for the App
 
@@ -299,6 +342,20 @@ create 5-prod-tags-history.json
 
 Check: `gh api repos/VilnaCRM-Org/website/rulesets --jq '.[].name'` lists the five names, and as a person
 `git push origin main:refs/heads/release/test` is refused.
+
+### The risk that remains
+
+**The key of `vilnacrm-app` can change these rules.** That App may merge to `main` of bootstrap-infrastructure without a
+review, and today a workflow on any branch of several repositories can read its key. Whoever has push access to one of them
+can therefore change the list of mergers, these workflows or the platform itself, and so bring any code to prod. No check
+in this repository can stop that, because it could be changed the same way. The owner accepts this risk for the first
+release and moves the key into environments that admit only `main` directly after it (#370, step 1 below).
+
+**The site reports its own health.** The soak and the verdict about prod read `/version.json`, which the released website
+serves. A malicious release could always answer with the expected commit. Two things stand against it: only code that a
+listed person merged and that our workflow signed is deployed, and the canary analysis of the cluster judges with the
+metrics of Traefik, which the website cannot write. A signal that the workload cannot write is planned after the first
+release (#870).
 
 ### After the first release
 
@@ -322,7 +379,7 @@ of `website`.** Such a build is signed like any other. Only the check in
 | Message | Meaning |
 | --- | --- |
 | `platform/signing/cosign.pub is missing` | Owner step 3 is not finished |
-| `a package is not published yet or is not public` | No publish yet, or owner step 4 is open |
+| `a package is not published yet or is not public` | No publish yet, or owner step 4 or 6 is open |
 | `cosign verify failed` | The build is not proven to come from `main` through `service-publish.yml`. Do not release it by hand |
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
 | `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
@@ -330,6 +387,9 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |
 | `main names several artifacts for it` | One commit was published twice. Release a newer commit |
+| `test does not serve ... after its merge` | The canary in test was aborted or is paused. Look at the Rollout and its AnalysisRun |
+| `the observations of run ... cannot be used` | A download failed. The next run tries again; see [Promotion to prod](#promotion-to-prod) |
+| `failed in prod or was rolled back` | Such a release never comes back. Name an older tag |
 | `on deploy/prod has no verdict` | See [The state of a deployment](#the-state-of-a-deployment) |
 | `the plan is of run`, `the plan is too old` | A job was started again alone, or waited too long. Start a new run |
 | `deploy/prod moved after the plan was made` | A rollback or another promotion came first. The next run plans again |

@@ -6,7 +6,7 @@ reads only that file. Every deployment is one new commit on it with a protected 
 not follow the current one, so two runs cannot overwrite each other. A rollback is a new
 commit too; it repeats the record of an earlier tag.
 
-An open ``hold-prod`` issue stops every promotion, up to the moment before the write. It
+A ``hold-prod`` issue stops every promotion, up to the moment before the write. It
 never stops a rollback.
 
 Every commit of the branch has one state, which can be read from the branch and its
@@ -14,9 +14,12 @@ protected tags alone (S8.8). Only a head with a known state may be replaced by a
 promotion; a rollback may replace any.
 
 * ``healthy``: the tag ``prod/healthy-<commit>`` exists;
-* ``failed``: the tag ``prod/failed-<commit>`` exists. There was nothing to go back to;
-* ``rolled back``: the commit repeats an earlier record;
-* unknown: anything else. ``prod_watch.py`` watches such a head until it has a verdict.
+* ``failed``: the tag ``prod/failed-<commit>`` exists. Nothing was put back, because
+  there was nothing older or because the commit was a rollback itself;
+* unknown: anything else, a rollback too. ``prod_watch.py`` watches such a head until it
+  has a verdict.
+
+A release that failed, or that a rollback has replaced, never comes back.
 
 Standard library only: the job that holds the App token installs nothing.
 """
@@ -33,31 +36,25 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from _holds import HOLD_LABEL, active_holds
 from _release_history import Releases
 from _release_http import GitHub, HttpError, default_opener
+from _release_origin import PROD_BRANCH
 from _run_plan import PlanError, unseal
 from release_pr import RefusedError, descends, main_commit
 from release_record import RELEASE_PATH, SERVICE_RE, RecordError, ReleaseRecord
 
-PROD_BRANCH = "deploy/prod"
-HOLD_LABEL = "hold-prod"
 TAG_RE = re.compile(r"refs/tags/prod/([0-9]{8})\.([1-9][0-9]*)")
 PAGE = 100
-HEALTHY, FAILED, ROLLED_BACK = "healthy", "failed", "rolled back"
+HEALTHY, FAILED = "healthy", "failed"
+
+
+# Commits of the branch and their releases, newest first.
+Line = Sequence[tuple[str, ReleaseRecord]]
 
 
 class NothingOlderError(RefusedError):
     """There is no release that a rollback could take."""
-
-
-def open_holds(github: GitHub, repo: str) -> list[int]:
-    """Return the open issues that stop promotions; refuse an unclear answer."""
-    issues = github.call(
-        "GET", f"repos/{repo}/issues?state=open&labels={HOLD_LABEL}&per_page={PAGE}"
-    )
-    if not isinstance(issues, list):
-        raise RefusedError(f"it is unclear whether a {HOLD_LABEL} issue is open")
-    return [item["number"] for item in issues]
 
 
 @dataclass(frozen=True)
@@ -117,8 +114,12 @@ class ProdBranch:
         for state in (HEALTHY, FAILED):
             if refs.get(f"refs/tags/prod/{state}-{commit}") == commit:
                 return state
+        return ""
+
+    def is_rollback(self, commit: str) -> bool:
+        """Return whether a commit repeats the record of an earlier deployment."""
         records = [item for _sha, item in self.releases.history(commit, strict=True)]
-        return ROLLED_BACK if records and records[0] in records[1:] else ""
+        return records[:1] != [] and records[0] in records[1:]
 
     def mark(self, commit: str, state: str) -> str:
         """Record the verdict about a commit for good."""
@@ -193,9 +194,9 @@ class ProdBranch:
             self.tag(head, day)
         commit = self._prepare(head, plan.record)
         # The last question before the write: an owner may have stopped it meanwhile.
-        holds = open_holds(self.github, self.releases.repo)
+        holds = active_holds(self.github, self.releases.repo)
         if holds:
-            raise RefusedError(f"open {HOLD_LABEL} issues: {holds}")
+            raise RefusedError(f"{HOLD_LABEL} issues: {holds}")
         tag = self._move(head, commit, day)
         return f"{plan.record.source_sha} goes to prod as {tag}"
 
@@ -213,30 +214,55 @@ class ProdBranch:
         if head is None or current is None:
             raise RefusedError(f"{PROD_BRANCH} holds no release")
         self.tag(head, day)
-        found = self._tagged(name, head) if name else self._previous(head, current)
+        found = self._target(name, head, current)
         if found is None or found == current:
             raise NothingOlderError("there is no other tagged release to go back to")
         tag = self._move(head, self._prepare(head, found), day)
         return f"{current.source_sha} is replaced by {found.source_sha} as {tag}"
 
-    def _tagged(self, name: str, head: str) -> ReleaseRecord | None:
+    def _target(
+        self, name: str, head: str, current: ReleaseRecord
+    ) -> ReleaseRecord | None:
+        """Return the release of the tag ``name``, or without it the one before."""
+        line = self.releases.history(head, strict=True)
+        withdrawn = self._withdrawn(line)
+        if not name:
+            usable = [item for item in line if item[1] not in withdrawn]
+            return self._previous(usable, current)
+        found = self._tagged(name, line)
+        if found in withdrawn:
+            raise RefusedError(f"{name} failed in prod or was rolled back")
+        return found
+
+    def _withdrawn(self, line: Line) -> list[ReleaseRecord]:
+        """Return the releases that failed or that a rollback has replaced.
+
+        A rollback that failed says nothing about its release, which was healthy before.
+        """
+        refs = self._refs()
+        seen: list[ReleaseRecord] = []
+        found = []
+        for commit, record in reversed(line):
+            if record in seen:
+                found.append(seen[-1])
+            elif refs.get(f"refs/tags/prod/{FAILED}-{commit}") == commit:
+                found.append(record)
+            seen.append(record)
+        return found
+
+    def _tagged(self, name: str, line: Line) -> ReleaseRecord:
         """Return the record of a ``prod/*`` tag on the branch."""
         commit = self.tags().get(f"refs/tags/{name}")
-        repo = self.releases.repo
-        if commit is None or not (
-            commit == head or descends(self.github, repo, commit, head)
-        ):
-            raise RefusedError(f"{PROD_BRANCH} has no such tag prod/<date>.<number>")
-        return self.releases.record(commit)
+        for sha, record in line:
+            if sha == commit:
+                return record
+        raise RefusedError(f"{PROD_BRANCH} has no such tag prod/<date>.<number>")
 
-    def _previous(self, head: str, current: ReleaseRecord) -> ReleaseRecord | None:
-        """Return the newest tagged release that is older than ``current``.
-
-        A release that an earlier rollback removed is newer, so it does not return.
-        """
+    def _previous(self, line: Line, current: ReleaseRecord) -> ReleaseRecord | None:
+        """Return the newest tagged release that is older than ``current``."""
         tagged = set(self.tags().values())
         repo, sha = self.releases.repo, current.source_sha
-        for commit, record in self.releases.history(head, strict=True):
+        for commit, record in line:
             if commit in tagged and descends(self.github, repo, record.source_sha, sha):
                 return record
         return None

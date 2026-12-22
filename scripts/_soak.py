@@ -71,27 +71,31 @@ def soaked(stretches: Sequence[Stretch], commit: str, seconds: int, now: int) ->
     return ""
 
 
-def dump(service: str, stretches: Sequence[Stretch]) -> str:
+def dump(service: str, stretches: Sequence[Stretch], holds: Sequence[int]) -> str:
     """Return the state file of a service."""
     items = [asdict(item) for item in stretches]
-    return json.dumps({"schema": SCHEMA, "service": service, "stretches": items})
+    document = {"schema": SCHEMA, "service": service, "stretches": items}
+    return json.dumps({**document, "holds": list(holds)})
 
 
-def load(text: str, service: str, now: int) -> list[Stretch]:
+def load(text: str, service: str, now: int) -> tuple[list[Stretch], list[int]]:
     """Read a state file; raise ``SoakError`` when any part of it is not plausible."""
     try:
         document = json.loads(text)
         if (document["schema"], document["service"]) != (SCHEMA, service):
             raise ValueError
         stretches = [Stretch(**item) for item in document["stretches"]]
+        holds = list(document["holds"])
     except (ValueError, KeyError, TypeError):
         raise SoakError("the stored state is malformed") from None
+    if not all(type(number) is int and number > 0 for number in holds):
+        raise SoakError("the stored holds are not plausible")
     previous = 0
     for item in stretches:
         if not _typed(item) or not previous <= item.since <= item.seen <= now:
             raise SoakError("the stored state is not plausible")
         previous = item.seen
-    return stretches
+    return stretches, holds
 
 
 def _typed(item: Stretch) -> bool:

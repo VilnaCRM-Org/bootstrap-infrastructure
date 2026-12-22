@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from _release_change import ChangeError, files
+from _release_history import Releases
 from _release_http import GitHub
 from release_record import RELEASE_PATH, SHA_RE, parse
 
@@ -34,9 +35,11 @@ VERSION_LINE_RE = re.compile(
     r'^  "version": "(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}"', re.MULTILINE
 )
 CONTROL_RE = re.compile(r"[^\t\n\r\x20-\x7e\xa0-\U0010ffff]")
-# The history of a service up to this commit of its main is accepted as it is. Move it
-# forward by a reviewed change before the range gets longer than MAX_COMMITS.
+# The history of a service up to this commit of its main is accepted as it is. The first
+# promotion to prod moves the start of the check forward by itself (``Origin._base``).
 BASELINES = {"website": "80f7d411dbc76690fb3a7e662a682472a8a968ba"}
+PROD_BRANCH = "deploy/prod"
+PROTECTED = {"creation", "update", "deletion", "non_fast_forward"}
 PAGE = 100
 MAX_COMMITS = 400
 
@@ -54,10 +57,7 @@ class Origin:
 
     def check(self, head: str) -> int:
         """Refuse an untrusted commit up to ``head``; return the number checked."""
-        base = BASELINES.get(self.repo.rpartition("/")[2])
-        if base is None:
-            raise OriginError(f"{self.repo} has no reviewed first commit in BASELINES")
-        parent = base
+        parent = base = self._base()
         commits = [] if base == head else self._range(base, head)
         for commit in commits:
             sha = commit["sha"]
@@ -70,6 +70,34 @@ class Origin:
         if parent != head:
             raise OriginError(f"the history between {base} and {head} is incomplete")
         return len(commits)
+
+    def _base(self) -> str:
+        """Return the newest commit up to which the history needs no check any more."""
+        base = BASELINES.get(self.repo.rpartition("/")[2])
+        if base is None:
+            raise OriginError(f"{self.repo} has no reviewed first commit in BASELINES")
+        proven = self._proven()
+        # A person may have moved BASELINES past it.
+        if proven and self._call(f"compare/{base}...{proven}")["status"] == "ahead":
+            return proven
+        return base
+
+    def _proven(self) -> str | None:
+        """Return the source commit of the release in prod, or ``None``.
+
+        Only the release App writes ``deploy/prod``, and only a release that has passed
+        this check. A checked commit never changes. Without the rulesets of the branch
+        anybody could write there, so then it does not count.
+        """
+        head = self.github.branch(self.repo, PROD_BRANCH)
+        if head is None:
+            return None
+        rules = {item["type"] for item in self._call(f"rules/branches/{PROD_BRANCH}")}
+        if not PROTECTED <= rules:
+            return None
+        service = self.repo.rpartition("/")[2]
+        record = Releases(self.github, service).record(head)
+        return record.source_sha if record else None
 
     def _call(self, path: str) -> Any:
         return self.github.call("GET", f"repos/{self.repo}/{path}")

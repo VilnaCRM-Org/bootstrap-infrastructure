@@ -74,9 +74,18 @@ def test_an_aborted_canary_failed_as_soon_as_the_new_commit_is_gone(
     assert site.seen == 3 + pw.WINDOW
 
 
-def test_a_site_that_is_down_failed_after_five_minutes(site: Site) -> None:
+def test_a_first_deployment_has_the_whole_hour_to_appear(site: Site) -> None:
+    # Prod has no site at all until Argo CD has deployed the first release.
+    assert site.watch(*[DOWN] * (ALL - pw.WINDOW), {NEW}) == "healthy"
     assert site.watch(DOWN) == "failed"
-    assert site.seen == pw.WINDOW and site.time <= 5 * 60
+    assert site.seen == ALL
+
+
+def test_a_site_that_the_new_version_breaks_failed_after_five_minutes(
+    site: Site,
+) -> None:
+    assert site.watch({OLD}, BOTH, DOWN) == "failed"
+    assert site.seen == 2 + pw.WINDOW
 
 
 def test_a_release_that_never_arrives_failed_after_an_hour(site: Site) -> None:
@@ -113,6 +122,10 @@ class GitHub:
         self.labels = [{"name": "hold-prod"}]
         self.error = ""
         self.lost = False
+        # Older deployments, newest first, and what release.yaml says at a commit.
+        self.line: list[str] = []
+        self.texts: dict[str, str] = {}
+        self.events: list[dict[str, Any]] = []
         self.issues: list[dict[str, Any]] = []
         self.comments: list[str] = []
 
@@ -121,8 +134,8 @@ class GitHub:
         return self.head
 
     def file(self, repo: str, path: str, commit: str) -> tuple[str, str]:
-        assert (path, commit) == (rr.RELEASE_PATH, HEAD)
-        return self.text, "blob"
+        assert path == rr.RELEASE_PATH
+        return self.text if commit == HEAD else self.texts[commit], "blob"
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:
         tail = path.removeprefix(f"repos/{REPO}/")
@@ -144,10 +157,13 @@ class GitHub:
         return {"number": 9, "labels": self.labels}
 
     def _get(self, tail: str) -> Any:
-        if tail == "issues?state=open&labels=hold-prod&per_page=100":
+        if tail == "issues?state=all&labels=hold-prod&per_page=100&page=1":
             return self.open
+        if tail.startswith("issues/"):
+            assert tail.endswith("/events?per_page=100&page=1")
+            return self.events
         if tail.startswith("commits?"):
-            return [{"sha": HEAD}]
+            return [{"sha": sha} for sha in (HEAD, *self.line)]
         assert tail.startswith("git/matching-refs/tags/prod/?per_page=100&page=")
         return [
             {"ref": name, "object": {"sha": sha}} for name, sha in self.tags.items()
@@ -244,8 +260,7 @@ def test_nothing_is_watched_before_a_cluster_follows_the_branch(
 
 
 def test_the_real_catalog_does_not_deploy_to_prod_yet() -> None:
-    text = (ROOT / "platform/tenancy/tenants/website.yaml").read_text()
-    assert pw.DEPLOYED_RE.search(text) is None
+    assert not pw.is_deployed(ROOT, "website", "prod")
 
 
 def test_an_unreadable_deployment_gets_no_verdict(
@@ -296,7 +311,10 @@ def test_an_unhealthy_deployment_is_reported_and_replaced(
     assert issue["labels"] == ["hold-prod"]
     assert issue["title"] == f"Prod deployment: {verdict}"
     run = "https://github.com/VilnaCRM-Org/x/actions/runs/77"
-    for part in (text, HEAD, NEW, record(NEW).image_digest, run, "What to check"):
+    image = record(NEW).image_digest
+    # The owner gets a mail from GitHub.
+    owner = "@Kravalg "
+    for part in (owner, text, HEAD, NEW, image, run, "What to check", "is put back"):
         assert part in issue["body"]
     assert rollbacks == [("", HEAD)] and github.tags == {}
 
@@ -349,7 +367,7 @@ def test_a_first_release_that_failed_waits_for_a_person(
     assert "no other tagged release" in capsys.readouterr().err and github.tags == {}
     github.error = ""
     assert settle("failed") == 1
-    assert "there is no older release" in capsys.readouterr().out
+    assert "there is no other tagged release" in capsys.readouterr().out
     assert github.tags == {f"refs/tags/prod/failed-{HEAD}": HEAD}
     assert len(github.issues) == 1
 
@@ -361,6 +379,41 @@ def test_an_unreadable_release_still_goes_back(
     assert settle("failed") == 1
     assert "holds no release" in capsys.readouterr().err
     assert github.issues == [] and rollbacks == [("", HEAD)]
+
+
+def test_a_rollback_is_watched_but_never_rolled_back(
+    site: Site, github: GitHub, tmp_path: Path, rollbacks: list[Any], capsys: Any
+) -> None:
+    github.line = ["c" * 40, "b" * 40]
+    github.texts = {"c" * 40: record(OLD).render(), "b" * 40: github.text}
+    site.looks = [{OLD}]
+    assert look(site, tmp_path) == 0
+    assert "verdict=failed" in (tmp_path / OUTPUT).read_text()
+    capsys.readouterr()
+    # Without the hold nothing is recorded, so the next run watches it once more.
+    github.error = "POST issues"
+    assert settle("failed") == 1 and github.tags == {}
+    github.error = ""
+    assert settle("failed") == 1
+    assert "a rollback is never rolled back" in capsys.readouterr().out
+    assert "prod needs a person now" in github.issues[0]["body"]
+    assert rollbacks == [] and github.tags == {f"refs/tags/prod/failed-{HEAD}": HEAD}
+    # A rollback that is served in time is an ordinary healthy deployment.
+    github.tags = {}
+    assert settle("healthy") == 0
+    assert github.tags == {f"refs/tags/prod/healthy-{HEAD}": HEAD}
+
+
+def test_a_hold_that_the_owner_lifted_is_followed_by_a_new_one(
+    github: GitHub, rollbacks: list[Any]
+) -> None:
+    github.open = [{"number": 5}]
+    github.events = [{"event": "closed", "actor": {"id": 1}}]
+    assert settle("failed") == 1
+    assert len(github.comments) == 1 and github.issues == []
+    github.events = [{"event": "closed", "actor": {"id": 9444106}}]
+    assert settle("failed") == 1
+    assert len(github.comments) == 1 and len(github.issues) == 1
 
 
 def test_a_failed_rollback_is_tried_again_by_the_next_run(
