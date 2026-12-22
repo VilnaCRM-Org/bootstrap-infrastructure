@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import http.server
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess  # nosec B404
+import threading
+import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +40,11 @@ UNGUARDED = {
 }
 BASE_IMAGE = (
     "FROM busybox:1.37.0@sha256:"
+    "5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+)
+
+PREDECESSOR = (
+    "docker-image://docker.io/library/busybox@sha256:"
     "5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 )
 
@@ -65,9 +77,13 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
         "target",
         "expect-build-failure",
         "chart",
+        "build-args",
+        "build-contexts",
         "signing-key",
         "expect-signing-key-failure",
     }
+    for name in ("build-args", "build-contexts"):
+        assert inputs[name]["default"] == "" and inputs[name]["type"] == "string"
     assert inputs["chart"]["default"] == "" and inputs["chart"]["type"] == "string"
     assert inputs["signing-key"]["default"] == "auto"
     assert inputs["expect-signing-key-failure"]["default"] is False
@@ -110,6 +126,13 @@ def test_permissions_are_read_only_except_on_the_publish_job() -> None:
     }
     assert job["runs-on"] == "ubuntu-24.04"
     assert job["timeout-minutes"] == 60
+    # The same condition as the ghcr gate of the resolve step.
+    assert job["environment"] == (
+        "${{ inputs.target == 'ghcr' && github.event_name == 'push' "
+        "&& github.ref == 'refs/heads/main' "
+        "&& github.repository_owner == 'VilnaCRM-Org' "
+        "&& github.event.repository.fork == false && 'publish' || '' }}"
+    )
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     assert "concurrency" not in workflow and "concurrency" not in job
     assert "id-token" not in str(workflow["permissions"])
@@ -149,6 +172,8 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
         "INPUT_CONTEXT": "${{ inputs.context }}",
         "INPUT_DOCKERFILE": "${{ inputs.dockerfile }}",
         "INPUT_CHART": "${{ inputs.chart }}",
+        "INPUT_BUILD_ARGS": "${{ inputs.build-args }}",
+        "INPUT_BUILD_CONTEXTS": "${{ inputs.build-contexts }}",
         "INPUT_SIGNING_KEY": "${{ inputs.signing-key }}",
         "INPUT_EXPECT_KEY_FAILURE": "${{ inputs.expect-signing-key-failure }}",
         "EVENT_NAME": "${{ github.event_name }}",
@@ -372,6 +397,8 @@ def test_image_refs_and_pins_come_only_from_env() -> None:
         "SYFT_SCANNER_IMAGE",
         "REGISTRY_IMAGE",
         "COSIGN_PUBLIC_KEY",
+        "LIBRARY_CHART",
+        "LIBRARY_SIGNER",
     }
     for value in env.values():
         assert isinstance(value, str) and "${{" not in value
@@ -415,6 +442,8 @@ def test_selftest_wiring() -> None:
             "${{ github.event.repository.name == 'bootstrap-infrastructure' "
             "&& 'tests/fixtures/service-publish/chart' || '' }}"
         ),
+        "build-args": "COMMIT_SHA=${{ github.sha }}\n",
+        "build-contexts": f"predecessor={PREDECESSOR}\n",
     }
     assert jobs["arm64-fails"]["with"] == {
         "context": "tests/fixtures/service-publish/arm64-fails",
@@ -457,7 +486,9 @@ def test_fixture_chart_is_named_like_the_repository_and_has_no_templates() -> No
 
 def test_fixtures_pin_the_base_image_and_only_arm64_can_fail() -> None:
     ok = (FIXTURES / "ok/Dockerfile").read_text(encoding="utf-8").splitlines()
-    assert ok[0] == BASE_IMAGE and "RUN uname -m > /arch" in ok
+    assert ok[0] == "FROM scratch AS predecessor"
+    assert ok[2] == BASE_IMAGE and "RUN uname -m > /arch" in ok
+    assert "COPY --from=predecessor /etc/passwd /predecessor-passwd" in ok
     failing = (FIXTURES / "arm64-fails/Dockerfile").read_text(encoding="utf-8")
     assert failing.splitlines()[0] == BASE_IMAGE
     run = 'RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi'
@@ -477,6 +508,8 @@ def run_resolve(tmp_path: Path, **overrides: str) -> tuple[int, dict[str, str]]:
         "INPUT_CONTEXT": ".",
         "INPUT_DOCKERFILE": "Dockerfile",
         "INPUT_CHART": "",
+        "INPUT_BUILD_ARGS": "",
+        "INPUT_BUILD_CONTEXTS": "",
         "INPUT_SIGNING_KEY": "auto",
         "INPUT_EXPECT_KEY_FAILURE": "false",
         "EVENT_NAME": "push",
@@ -612,6 +645,105 @@ def test_valid_contexts_are_accepted(tmp_path: Path, context: str) -> None:
 def test_expect_failure_is_accepted_with_the_local_target(tmp_path: Path) -> None:
     code, out = run_resolve(tmp_path, INPUT_TARGET="local", INPUT_EXPECT_FAILURE="true")
     assert code == 0 and out["expect_failure"] == "true" and out["target"] == "local"
+
+
+SHA = "a" * 40
+IMAGE_PIN = "ghcr.io/vilnacrm-org/website@sha256:" + "b" * 64
+
+
+def test_build_args_and_contexts_are_normalized_to_single_words(tmp_path: Path) -> None:
+    code, out = run_resolve(
+        tmp_path,
+        INPUT_BUILD_ARGS=f"\nCOMMIT_SHA={SHA}\nEMPTY=\nAT=2026-12-20T10:00:00Z\n",
+        INPUT_BUILD_CONTEXTS=(
+            f"predecessor=docker-image://{IMAGE_PIN}\n"
+            f"other=docker-image://localhost:5000/a/b@sha256:{'c' * 64}\n"
+        ),
+    )
+    assert code == 0
+    assert out["build_args"] == f"COMMIT_SHA={SHA} EMPTY= AT=2026-12-20T10:00:00Z"
+    assert out["build_contexts"] == (
+        f"predecessor=docker-image://{IMAGE_PIN} "
+        f"other=docker-image://localhost:5000/a/b@sha256:{'c' * 64}"
+    )
+
+
+def test_build_args_and_contexts_default_to_nothing(tmp_path: Path) -> None:
+    code, out = run_resolve(tmp_path)
+    assert code == 0 and out["build_args"] == "" and out["build_contexts"] == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "GITHUB_TOKEN",
+        "--push",
+        "--output=type=local",
+        "A=b c",
+        "A=b\tc",
+        "A=b\r",
+        "A=$(id)",
+        "A=`id`",
+        'A="b"',
+        "A=b;c",
+        "A=b,c",
+        "=b",
+        "1A=b",
+        "A-B=c",
+        " A=b",
+        "A=1\nA=2",
+        "A=1\n--load",
+        "BUILDKIT_SYNTAX=evil/frontend",
+        "buildkit_syntax=evil/frontend",
+        "BUILDKIT_INLINE_CACHE=1",
+        "HTTP_PROXY=http://evil",
+        "https_proxy=http://evil",
+        "ALL_PROXY=http://evil",
+    ],
+)
+def test_invalid_build_args_fail_before_any_output(tmp_path: Path, value: str) -> None:
+    code, out = run_resolve(tmp_path, INPUT_BUILD_ARGS=value)
+    assert code == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "predecessor",
+        "predecessor=.",
+        "predecessor=/etc",
+        "predecessor=https://example.com/x.git",
+        "predecessor=oci-layout:///tmp/x@sha256:" + "b" * 64,
+        "predecessor=docker-image://ghcr.io/vilnacrm-org/website:latest",
+        "predecessor=docker-image://ghcr.io/vilnacrm-org/website:1@sha256:" + "b" * 64,
+        "predecessor=docker-image://ghcr.io/x@sha256:" + "b" * 63,
+        "predecessor=docker-image://website@sha256:" + "b" * 64,
+        f"--build-arg=docker-image://{IMAGE_PIN}",
+        f"Pred=docker-image://{IMAGE_PIN}",
+        f"a/b=docker-image://{IMAGE_PIN}",
+        f"context=docker-image://{IMAGE_PIN}",
+        f"dockerfile=docker-image://{IMAGE_PIN}",
+        f"p=docker-image://{IMAGE_PIN} --push",
+        f"p=docker-image://{IMAGE_PIN}\np=docker-image://{IMAGE_PIN}",
+    ],
+)
+def test_invalid_build_contexts_fail_before_any_output(
+    tmp_path: Path, value: str
+) -> None:
+    code, out = run_resolve(tmp_path, INPUT_BUILD_CONTEXTS=value)
+    assert code == 1 and out == {}
+
+
+@pytest.mark.parametrize(
+    "name", ["contexts", "context-a", "my_dockerfile", "dockerfile2"]
+)
+def test_names_that_only_contain_a_reserved_word_are_accepted(
+    tmp_path: Path, name: str
+) -> None:
+    code, out = run_resolve(
+        tmp_path, INPUT_BUILD_CONTEXTS=f"{name}=docker-image://{IMAGE_PIN}"
+    )
+    assert code == 0 and out["build_contexts"] == f"{name}=docker-image://{IMAGE_PIN}"
 
 
 def run_confine(
@@ -785,6 +917,114 @@ def run_step(
     return result, {key: value for key, value in pairs}
 
 
+# Build arguments and named contexts
+
+
+def run_build(tmp_path: Path, build_args: str, contexts: str) -> list[str]:
+    calls = tmp_path / "docker-args"
+    write_stub(tmp_path / "bin", "docker", f"printf '%s\\n' \"$@\" > '{calls}'\n")
+    result, out = run_step(
+        tmp_path,
+        "Build and push by digest",
+        {
+            "IMAGE": "localhost:5000/vilnacrm-org/website",
+            "CONTEXT": ".",
+            "DOCKERFILE": "Dockerfile",
+            "EXPECT_FAILURE": "false",
+            "BUILD_ARGS": build_args,
+            "BUILD_CONTEXTS": contexts,
+            "SYFT_SCANNER_IMAGE": "scanner",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "VilnaCRM-Org/website",
+            "GITHUB_SHA": SHA,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert out["status"] == "0"
+    return calls.read_text(encoding="utf-8").splitlines()
+
+
+def test_build_step_passes_each_entry_as_one_argument(tmp_path: Path) -> None:
+    context = f"predecessor=docker-image://{IMAGE_PIN}"
+    calls = run_build(tmp_path, f"COMMIT_SHA={SHA} EMPTY=", context)
+    names = [calls[i + 1] for i, item in enumerate(calls) if item == "--build-arg"]
+    assert names == [f"COMMIT_SHA={SHA}", "EMPTY="]
+    assert calls[calls.index("--build-context") + 1] == context
+    assert calls[-1] == "."
+
+
+def test_build_step_adds_nothing_without_entries(tmp_path: Path) -> None:
+    calls = run_build(tmp_path, "", "")
+    assert "--build-arg" not in calls and "--build-context" not in calls
+    assert "" not in calls
+
+
+def run_platform_check(
+    tmp_path: Path, args: dict[str, str], *, arm_args: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    def slsa(values: dict[str, str]) -> dict[str, Any]:
+        request = {"externalParameters": {"request": {"args": values}}}
+        return {"SLSA": {"buildDefinition": request}}
+
+    platforms = [
+        {"platform": {"os": "linux", "architecture": arch}}
+        for arch in ("amd64", "arm64")
+    ]
+    documents = {
+        "index": {"manifest": {"manifests": platforms}},
+        "sbom": {f"linux/{arch}": {"SPDX": {}} for arch in ("amd64", "arm64")},
+        "provenance": {
+            "linux/amd64": slsa(args),
+            "linux/arm64": slsa(args if arm_args is None else arm_args),
+        },
+    }
+    for name, document in documents.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(document), encoding="utf-8")
+    write_stub(
+        tmp_path / "bin",
+        "docker",
+        f"""case "${{@: -1}}" in
+  *SBOM*) cat '{tmp_path}/sbom.json' ;;
+  *Provenance*) cat '{tmp_path}/provenance.json' ;;
+  *) cat '{tmp_path}/index.json' ;;
+esac
+""",
+    )
+    result, _ = run_step(
+        tmp_path,
+        "Verify platforms, SBOM and provenance",
+        {
+            "IMAGE": "localhost:5000/vilnacrm-org/website",
+            "DIGEST": "sha256:" + "d" * 64,
+            "BUILD_ARGS": f"COMMIT_SHA={SHA} QUERY=a:b",
+            "BUILD_CONTEXTS": f"predecessor=docker-image://{IMAGE_PIN}",
+        },
+    )
+    return result
+
+
+RECORDED = {
+    "build-arg:COMMIT_SHA": SHA,
+    "build-arg:QUERY": "a:b",
+    "context:predecessor": f"docker-image://{IMAGE_PIN}",
+}
+
+
+def test_provenance_that_records_every_entry_is_accepted(tmp_path: Path) -> None:
+    result = run_platform_check(tmp_path, RECORDED)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("key", sorted(RECORDED))
+def test_provenance_without_an_entry_fails(tmp_path: Path, key: str) -> None:
+    wrong = {**RECORDED, key: "other"}
+    missing = {name: value for name, value in RECORDED.items() if name != key}
+    for args, arm_args in ((wrong, None), (missing, None), (RECORDED, missing)):
+        result = run_platform_check(tmp_path, args, arm_args=arm_args)
+        assert result.returncode == 1
+        assert f"the provenance does not record {key}" in result.stdout
+
+
 # Interface, guards and secret handling
 
 
@@ -843,8 +1083,8 @@ def test_secrets_reach_only_the_signing_steps_and_only_in_secret_mode() -> None:
 
 def test_signing_steps_use_the_key_before_the_keyless_flow() -> None:
     for name, keyless_marker in (
-        ("Sign and attest the image", 'cosign sign --yes --recursive "$reference"'),
-        ("Sign and verify the chart", 'cosign sign --yes "$reference"'),
+        ("Sign and attest the image", 'sigstore sign --yes --recursive "$reference"'),
+        ("Sign and verify the chart", 'sigstore sign --yes "$reference"'),
     ):
         script = step(name)["run"]
         first_keyless = script.index(keyless_marker)
@@ -896,6 +1136,8 @@ def test_install_prepare_and_chart_steps_are_wired_in_order() -> None:
         "Require the signing key",
         "Install buildx, syft, cosign and helm",
         "Prepare the signing key",
+        "Log in to GHCR",
+        "Log helm in to the chart registry",
         "Package the chart",
         "Build and push by digest",
         "Sign and attest the image",
@@ -1259,6 +1501,11 @@ case "$cmd" in
     ;;
   *)
     echo "$cmd $* key=${COSIGN_PRIVATE_KEY:+set}" >> "$log"
+    count="$(grep -Ec '^(sign|attest) ' "$log" || true)"
+    if [[ -n "${STUB_DIR:-}" && -f "$STUB_DIR/fail-$count" ]]; then
+      cat "$STUB_DIR/fail-$count" >&2
+      exit 1
+    fi
     ;;
 esac
 """
@@ -1357,6 +1604,11 @@ case "$1" in
     ;;
   registry)
     ;;
+  pull)
+    [[ -z "${STUB_PULL_FAILS:-}" ]] || { echo "Error: not found" >&2; exit 1; }
+    printf 'library' > "${@: -1}/vilna-service-0.4.0.tgz"
+    printf 'Pulled: x\nDigest: %s\n' "$STUB_LIBRARY_DIGEST" >&2
+    ;;
 esac
 """
 CHART_YAML = (
@@ -1376,6 +1628,7 @@ def package_env(
         "IMAGE": IMAGE,
         "STUB_CHART_YAML": chart_yaml,
         "STUB_LOG": str(tmp_path / "calls.log"),
+        "LIBRARY_CHART": load(WORKFLOW)["env"]["LIBRARY_CHART"],
         **extra,
     }
 
@@ -1391,7 +1644,9 @@ def test_chart_is_packaged_with_name_and_version_outputs(tmp_path: Path) -> None
         tmp_path / "runner/chart/bootstrap-infrastructure-0.1.0.tgz"
     )
     calls = (tmp_path / "calls.log").read_text(encoding="utf-8")
-    assert "helm package tests/fixtures/service-publish/chart --destination" in calls
+    copy = tmp_path / "runner/chart-source"
+    assert f"helm package {copy} --destination" in calls and "helm pull" not in calls
+    assert (copy / "Chart.yaml").is_file() and not (copy / "charts").exists()
     assert "dependency" not in calls
 
 
@@ -1460,6 +1715,146 @@ def test_chart_step_fails_with_a_clear_error_when_pyyaml_is_missing(
     assert not (tmp_path / "calls.log").exists()
 
 
+LIBRARY_DIGEST = "sha256:" + "e" * 64
+LIBRARY = {
+    "name": "vilna-service",
+    "version": "0.4.0",
+    "repository": "oci://ghcr.io/vilnacrm-org/charts",
+}
+
+
+def run_with_library(
+    tmp_path: Path,
+    *,
+    declared: Any = None,
+    locked: Any = None,
+    digest: str | None = LIBRARY_DIGEST,
+    **extra: str,
+) -> subprocess.CompletedProcess[str]:
+    declared = [LIBRARY] if declared is None else declared
+    chart_yaml = f"{CHART_YAML}\n{yaml.safe_dump({'dependencies': declared})}"
+    env = package_env(tmp_path, chart_yaml)
+    write_stub(tmp_path / "bin", "cosign", COSIGN_STUB)
+    chart = tmp_path / env["CHART"]
+    lock = {"dependencies": declared if locked is None else locked}
+    (chart / "Chart.lock").write_text(yaml.safe_dump(lock), encoding="utf-8")
+    if digest is not None:
+        (chart / "vilna-service.digest").write_text(f"{digest}\n", encoding="utf-8")
+    workflow_env = load(WORKFLOW)["env"]
+    env |= {
+        "COSIGN_PUBLIC_KEY": PEM,
+        "LIBRARY_CHART": workflow_env["LIBRARY_CHART"],
+        "LIBRARY_SIGNER": workflow_env["LIBRARY_SIGNER"],
+        "STUB_LIBRARY_DIGEST": LIBRARY_DIGEST,
+        **extra,
+    }
+    return run_step(tmp_path, "Package the chart", env)[0]
+
+
+def test_the_library_is_verified_and_packaged_into_the_chart(tmp_path: Path) -> None:
+    result = run_with_library(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    runner = tmp_path / "runner"
+    library = "ghcr.io/vilnacrm-org/charts/vilna-service"
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    pulled, by_key, keyless, packaged = calls
+    assert pulled.startswith(f"helm pull oci://{library} --version 0.4.0 ")
+    assert by_key == (f"verify --key {runner}/library.pub {library}@{LIBRARY_DIGEST}")
+    assert keyless == (
+        "verify --certificate-oidc-issuer https://token.actions.githubusercontent.com "
+        "--certificate-identity https://github.com/VilnaCRM-Org/bootstrap-infrastructure"
+        "/.github/workflows/library-chart-publish.yml@refs/heads/main "
+        f"--certificate-github-workflow-trigger push {library}@{LIBRARY_DIGEST}"
+    )
+    assert packaged.startswith(f"helm package {runner}/chart-source ")
+    charts = runner / "chart-source/charts"
+    assert [item.name for item in charts.iterdir()] == ["vilna-service-0.4.0.tgz"]
+    # The workspace, which is the build context of the image, stays as it was.
+    assert not (tmp_path / "tests/fixtures/service-publish/chart/charts").exists()
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        [{**LIBRARY, "name": "other"}],
+        [{**LIBRARY, "repository": "oci://ghcr.io/someone/charts"}],
+        [{**LIBRARY, "repository": "file://../lib"}],
+        [{**LIBRARY, "version": "^0.4.0"}],
+        [{**LIBRARY, "version": "0.4"}],
+        [{**LIBRARY, "version": "0.4.0 || 9.9.9"}],
+        [{**LIBRARY, "alias": "evil"}],
+        [{**LIBRARY, "condition": "x.enabled"}],
+        [LIBRARY, {**LIBRARY, "name": "other"}],
+        ["vilna-service"],
+        {"vilna-service": "0.4.0"},
+    ],
+)
+def test_only_the_exact_library_dependency_is_accepted(
+    tmp_path: Path, declared: Any
+) -> None:
+    result = run_with_library(tmp_path, declared=declared)
+    assert result.returncode == 1
+    assert "the only allowed dependency is vilna-service" in result.stderr
+    assert not (tmp_path / "calls.log").exists()
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"locked": [{**LIBRARY, "version": "0.3.0"}]}, "Chart.lock does not match"),
+        ({"locked": []}, "Chart.lock does not match"),
+        ({"digest": None}, "vilna-service.digest must hold"),
+        ({"digest": "unpublished"}, "vilna-service.digest must hold"),
+        ({"digest": LIBRARY_DIGEST[:-1]}, "vilna-service.digest must hold"),
+        ({"COSIGN_PUBLIC_KEY": " \n"}, "without the committed public key"),
+        ({"STUB_LIBRARY_DIGEST": "sha256:" + "0" * 64}, "another digest"),
+        ({"STUB_PULL_FAILS": "1"}, "not found"),
+    ],
+)
+def test_an_unproven_library_stops_the_publish(
+    tmp_path: Path, options: dict[str, Any], message: str
+) -> None:
+    result = run_with_library(tmp_path, **options)
+    assert result.returncode == 1 and message in result.stdout + result.stderr
+    calls = tmp_path / "calls.log"
+    assert not calls.exists() or "helm package" not in calls.read_text()
+
+
+def test_a_library_that_does_not_verify_stops_the_publish(tmp_path: Path) -> None:
+    for needle in ("--key", "--certificate-identity"):
+        case = tmp_path / needle.strip("-")
+        case.mkdir()
+        env_path = f"{case / 'first'}:{case / 'bin'}:{os.environ['PATH']}"
+        stub = f'[[ "$*" != *"{needle}"* ]] || exit 1\n'
+        write_stub(case / "first", "cosign", stub)
+        result = run_with_library(case, PATH=env_path)
+        assert result.returncode == 1
+        assert "helm package" not in (case / "calls.log").read_text()
+
+
+def test_a_committed_charts_directory_or_a_missing_lock_is_refused(
+    tmp_path: Path,
+) -> None:
+    env = package_env(tmp_path)
+    env["LIBRARY_CHART"] = load(WORKFLOW)["env"]["LIBRARY_CHART"]
+    chart = tmp_path / env["CHART"]
+    (chart / "charts").mkdir()
+    result, _ = run_step(tmp_path, "Package the chart", env)
+    assert result.returncode == 1 and "charts directory" in result.stderr
+    other = tmp_path / "other"
+    other.mkdir()
+    result = run_with_library(other)
+    assert result.returncode == 0
+    (other / env["CHART"] / "Chart.lock").unlink()
+    shutil.rmtree(other / "runner")
+    env = package_env(
+        other, f"{CHART_YAML}\n{yaml.safe_dump({'dependencies': [LIBRARY]})}"
+    )
+    env["LIBRARY_CHART"] = load(WORKFLOW)["env"]["LIBRARY_CHART"]
+    result, _ = run_step(other, "Package the chart", env)
+    assert result.returncode == 1 and "Chart.lock is missing" in result.stderr
+
+
 def test_missing_package_file_fails(tmp_path: Path) -> None:
     result, _ = run_step(
         tmp_path, "Package the chart", package_env(tmp_path, STUB_NO_PACKAGE="1")
@@ -1524,6 +1919,198 @@ def test_chart_push_without_exactly_one_digest_line_fails(
         tmp_path, "Push the chart", push_env(tmp_path, "local", output)
     )
     assert result.returncode == 1 and out == {}
+
+
+# Tag the image and the chart with the source commit
+
+
+class TagRegistry(http.server.BaseHTTPRequestHandler):
+    """A registry that stores manifests by digest and by tag."""
+
+    manifests: dict[str, bytes] = {}
+    types: dict[str, str] = {}
+    corrupt = False
+
+    def do_GET(self) -> None:  # noqa: N802
+        body = self.manifests.get(self.path)
+        self.send_response(404 if body is None else 200)
+        self.end_headers()
+        self.wfile.write(b"" if body is None else body)
+
+    def do_PUT(self) -> None:  # noqa: N802
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.manifests[self.path] = body + (b" " if self.corrupt else b"")
+        self.types[self.path] = self.headers["Content-Type"]
+        self.send_response(201)
+        self.end_headers()
+
+    def log_message(self, *_args: Any) -> None:
+        return
+
+
+@pytest.fixture
+def tag_registry() -> Iterator[tuple[str, type[TagRegistry]]]:
+    handler = type("Handler", (TagRegistry,), {"manifests": {}, "types": {}})
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}", handler
+    server.shutdown()
+    server.server_close()
+
+
+INDEX_BYTES = b'{"schemaVersion": 2, "manifests": []}\n'
+CHART_BYTES = b'{"schemaVersion": 2, "config": {}, "layers": []}'
+TAG_STEP = "Tag the image and the chart with the source commit"
+
+
+def tag_env(host: str, **extra: str) -> dict[str, str]:
+    return {
+        "IMAGE": f"{host}/vilnacrm-org/website",
+        "DIGEST": f"sha256:{hashlib.sha256(INDEX_BYTES).hexdigest()}",
+        "CHART": f"{host}/vilnacrm-org/charts/website",
+        "CHART_DIGEST": f"sha256:{hashlib.sha256(CHART_BYTES).hexdigest()}",
+        "TARGET": "local",
+        "REGISTRY_TOKEN": "",
+        "GITHUB_ACTOR": "someone",
+        "GITHUB_SHA": SHA,
+        **extra,
+    }
+
+
+def seed_tags(handler: type[TagRegistry], env: dict[str, str]) -> None:
+    for name, digest, body in (
+        ("website", env["DIGEST"], INDEX_BYTES),
+        ("charts/website", env["CHART_DIGEST"], CHART_BYTES),
+    ):
+        handler.manifests[f"/v2/vilnacrm-org/{name}/manifests/{digest}"] = body
+
+
+def test_tags_point_at_the_exact_published_bytes(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    seed_tags(handler, env)
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 0, result.stderr
+    image = f"/v2/vilnacrm-org/website/manifests/source-{SHA}"
+    chart = f"/v2/vilnacrm-org/charts/website/manifests/source-{SHA}"
+    assert handler.manifests[image] == INDEX_BYTES
+    assert handler.manifests[chart] == CHART_BYTES
+    assert handler.types == {
+        image: "application/vnd.oci.image.index.v1+json",
+        chart: "application/vnd.oci.image.manifest.v1+json",
+    }
+
+
+def tag_failure(tmp_path: Path, env: dict[str, str]) -> str:
+    """Run the tag step, which must fail by itself, and return its error line."""
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr == ""
+    errors = [line for line in result.stdout.splitlines() if "::error::" in line]
+    assert len(errors) == 1
+    return errors[0].removeprefix("::error::")
+
+
+def test_tagging_fails_when_the_digest_does_not_exist(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    url = f"http://{env['IMAGE'].replace('/', '/v2/', 1)}/manifests/{env['DIGEST']}"
+    assert tag_failure(tmp_path, env) == f"GET {url} answered HTTP 404"
+    assert handler.manifests == {}
+
+
+def test_tagging_fails_when_the_registry_returns_other_bytes(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    wrong = "sha256:" + "0" * 64
+    env = tag_env(host, DIGEST=wrong)
+    seed_tags(handler, env)
+    message = f"does not have the digest {wrong}"
+    assert tag_failure(tmp_path, env) == f"vilnacrm-org/website:{wrong} {message}"
+    assert not any("source-" in path for path in handler.manifests)
+    env = tag_env(host)
+    seed_tags(handler, env)
+    handler.corrupt = True
+    message = f"does not have the digest {env['DIGEST']}"
+    assert tag_failure(tmp_path, env).endswith(f"website:source-{SHA} {message}")
+
+
+def test_tagging_fails_when_the_registry_is_unreachable(tmp_path: Path) -> None:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        env = tag_env(f"127.0.0.1:{probe.getsockname()[1]}")
+        assert tag_failure(tmp_path, env).endswith("failed: URLError")
+
+
+class Registry:
+    """A stand-in for ghcr.io behind the opener of the tag step."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str]] = []
+
+    def open(self, request: Any, timeout: float) -> io.BytesIO:
+        assert timeout == 60
+        url, header = request.full_url, request.get_header("Authorization")
+        self.calls.append((request.get_method(), url, header))
+        if "/token?" in url:
+            return io.BytesIO(b'{"token": "bearer-SENTINEL"}')
+        return io.BytesIO(CHART_BYTES if "/charts/" in url else INDEX_BYTES)
+
+
+def test_ghcr_gets_a_scoped_token_for_each_package(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    registry = Registry()
+    env = tag_env("ghcr.io", TARGET="ghcr", REGISTRY_TOKEN="registry-SENTINEL")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: registry)
+    script = step(TAG_STEP)["run"].split("<<'PY'\n")[1].split("\nPY")[0]
+    exec(compile(script, TAG_STEP, "exec"), {"__name__": "tag"})  # nosec B102
+    basic = base64.b64encode(b"someone:registry-SENTINEL").decode()
+    scope = "https://ghcr.io/token?service=ghcr.io&scope=repository:vilnacrm-org"
+    for package in ("website", "charts/website"):
+        base = f"https://ghcr.io/v2/vilnacrm-org/{package}/manifests"
+        token = ("GET", f"{scope}/{package}:pull,push", f"Basic {basic}")
+        assert registry.calls.count(token) == 1
+        tagged = f"{base}/source-{SHA}"
+        assert ("PUT", tagged, "Bearer bearer-SENTINEL") in registry.calls
+    assert all(url.startswith("https://ghcr.io/") for _m, url, _h in registry.calls)
+    out = capsys.readouterr()
+    assert "SENTINEL" not in out.out + out.err
+
+
+def test_the_tag_step_sends_the_token_to_no_redirect(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+
+    def redirect(self: TagRegistry) -> None:
+        self.send_response(302)
+        self.send_header("Location", f"http://{host}/elsewhere")
+        self.end_headers()
+
+    handler.do_GET = redirect  # type: ignore[method-assign]
+    assert tag_failure(tmp_path, tag_env(host)).endswith("answered HTTP 302")
+
+
+def test_tagging_is_the_last_registry_write_and_needs_a_chart() -> None:
+    names = [item.get("name", "") for item in publish_steps()]
+    tagging = step(TAG_STEP)
+    assert names.index("Sign and verify the chart") < names.index(tagging["name"])
+    assert names.index(tagging["name"]) < names.index("Write the job summary")
+    assert tagging["if"] == (
+        f"{GUARD} && steps.resolve.outputs.expect_failure != 'true' "
+        "&& steps.resolve.outputs.chart != ''"
+    )
+    assert tagging["env"]["REGISTRY_TOKEN"] == (
+        "${{ steps.resolve.outputs.target == 'ghcr' && github.token || '' }}"
+    )
 
 
 # Cleanup
@@ -1789,6 +2376,124 @@ def test_signing_accepts_identical_package_lists_on_both_platforms(
 
 
 # Verify the image signatures and attestations (stub cosign and docker)
+
+
+REKOR = "https://rekor.sigstore.dev/api/v1/log/entries"
+SIGNING = f"signing [{IMAGE}@{INDEX_DIGEST}]: recursively signing: signing digest"
+# The first two are the messages of the failed runs 51071662797 and 51072253278.
+OUTAGES = {
+    "502": f'signing bundle: error signing bundle: Post "{REKOR}": giving up after 2 '
+    "attempt(s): status 502: <html><head>\n<h1>Error: Server Error</h1>",
+    "conflict-timeout": "signing bundle: error signing bundle: failed to fetch "
+    f'conflicting entry: Get "{REKOR}/3f28": context deadline exceeded',
+    "conflict-502": "failed to fetch conflicting entry: "
+    "[GET /api/v1/log/entries/{entryUUID}][502] getLogEntryByUUID default {}",
+    "conflict-404": "failed to fetch conflicting entry: "
+    "[GET /api/v1/log/entries/{entryUUID}][404] getLogEntryByUuidNotFound",
+    "default-503": "[POST /api/v1/log/entries][503] createLogEntry default {}",
+    "429": f'Post "{REKOR}": giving up after 2 attempt(s): status 429: slow down',
+    "fulcio-timeout": 'Post "https://fulcio.sigstore.dev/api/v2/signingCert": '
+    "net/http: TLS handshake timeout",
+    "reset": f'Post "{REKOR}": read tcp 10.0.0.1:1->10.0.0.2:443: read: '
+    "connection reset by peer",
+    "eof": f'Post "{REKOR}": EOF',
+    # The line cosign v3.1.6 prints (checked against the pinned binary with a stub
+    # Fulcio): it names no URL.
+    "fulcio-503": "signing bundle: error signing bundle: Fulcio returned 503: "
+    '{"code": 503, "message": "synthetic outage"}',
+    "fulcio-500": "signing bundle: error signing bundle: Fulcio returned 500: oops",
+    "fulcio-429": "signing bundle: error signing bundle: Fulcio returned 429: "
+    "slow down",
+}
+PERMANENT = {
+    "bad-request": "[POST /api/v1/log/entries][400] createLogEntryBadRequest {}",
+    "conflict": "[POST /api/v1/log/entries][409] createLogEntryConflict {}",
+    "status-400": f'Post "{REKOR}": giving up after 2 attempt(s): status 400: no',
+    "tls": f'Post "{REKOR}": tls: failed to verify certificate: x509: unknown CA',
+    "registry": 'Put "http://localhost:5000/v2/x": context deadline exceeded',
+    "registry-502": 'Put "https://ghcr.io/v2/x": giving up after 2 attempt(s): '
+    "status 502",
+    "key": "getting signer: reading key: decrypt: encrypted: decryption failed",
+    "verification": "signing bundle: error signing bundle: failed to verify log "
+    "inclusion: not enough verified log entries from transparency log: 0 < 1",
+    "look-alike": 'Post "https://rekor.sigstore.dev.example.com/api": i/o timeout',
+    "fulcio-400": "signing bundle: error signing bundle: Fulcio returned 400: "
+    '{"code": 400, "message": "bad token"}',
+    "fulcio-401": "signing bundle: error signing bundle: Fulcio returned 401: no",
+    "fulcio-404": "signing bundle: error signing bundle: Fulcio returned 404: no",
+    "fulcio-four-digits": "signing bundle: error signing bundle: "
+    "Fulcio returned 5030: x",
+    "fulcio-prefix": "signing bundle: error signing bundle: Fulcio returned 1503: x",
+    "fulcio-no-colon": "signing bundle: error signing bundle: Fulcio returned 503",
+    "other-line": "wrong password\n"
+    f'note: Post "{REKOR}": giving up after 2 attempt(s): status 502',
+}
+
+
+def fail_calls(tmp_path: Path, message: str, *numbers: int) -> None:
+    """Make the given sign and attest calls (counted from 1) fail with ``message``."""
+    write_stub(tmp_path / "bin", "sleep", f"echo \"$1\" >> '{tmp_path}/sleeps'\n")
+    for number in numbers:
+        text = f"Signing artifact...\nError: {SIGNING}: {message}\n"
+        (tmp_path / f"stub/fail-{number}").write_text(text, encoding="utf-8")
+
+
+def sleeps(tmp_path: Path) -> list[str]:
+    path = tmp_path / "sleeps"
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+@pytest.mark.parametrize("name", sorted(OUTAGES))
+@pytest.mark.parametrize("number", [1, 2, 6, 10])
+def test_signing_repeats_the_same_call_after_a_sigstore_outage(
+    tmp_path: Path, name: str, number: int
+) -> None:
+    seed_image(tmp_path)
+    result, _ = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 0
+    expected = calls_of(tmp_path)
+    (tmp_path / "calls.log").unlink()
+    fail_calls(tmp_path, OUTAGES[name], number)
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out == {"signatures": "key+keyless"}
+    assert "attempt 1 of 4" in result.stdout and SIGNING in result.stderr
+    assert sleeps(tmp_path) == ["10"]
+    # Exactly the failed call runs again, with the same arguments and the same method.
+    expected.insert(number - 1, expected[number - 1])
+    assert calls_of(tmp_path) == expected
+
+
+def test_signing_fails_closed_after_four_attempts(tmp_path: Path) -> None:
+    seed_image(tmp_path)
+    fail_calls(tmp_path, OUTAGES["502"], *range(6, 30))
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 1 and out == {}
+    assert "did not answer in 4 attempts" in result.stdout
+    assert sleeps(tmp_path) == ["10", "40", "90"]
+    assert len(calls_of(tmp_path)) == 9
+
+
+@pytest.mark.parametrize("name", sorted(PERMANENT))
+def test_signing_never_repeats_another_failure(tmp_path: Path, name: str) -> None:
+    seed_image(tmp_path)
+    fail_calls(tmp_path, PERMANENT[name], 2)
+    result, out = run_step(tmp_path, "Sign and attest the image", sign_env(tmp_path))
+    assert result.returncode == 1 and out == {}
+    assert len(calls_of(tmp_path)) == 2 and sleeps(tmp_path) == []
+
+
+def test_only_signing_calls_are_repeated_and_both_steps_share_the_rule() -> None:
+    names = ("Sign and attest the image", "Sign and verify the chart")
+    blocks = [script for script in all_runs() if "sigstore() {" in script]
+    assert [step(name)["run"] for name in names] == blocks
+    bodies = [
+        script[script.index("sigstore() {") :].split("\n}\n")[0] for script in blocks
+    ]
+    assert bodies[0] == bodies[1]
+    for script in all_runs():
+        assert not re.search(r"^\s*cosign (sign|attest) ", script, re.MULTILINE)
+        assert "sigstore verify" not in script
 
 
 def envelope(predicate_type: str, predicate: Any, digest: str = INDEX_HEX) -> str:

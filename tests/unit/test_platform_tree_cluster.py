@@ -1566,10 +1566,61 @@ def test_rollouts_smoke_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
     assert flags["--timeout"] == "10"
 
 
+def test_admission_e2e_runs_between_tenancy_and_rollouts(
+    k3d: Harness, capsys: Any
+) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    order = [
+        next(i for i, call in enumerate(joined) if f"{name}.py e2e" in call)
+        for name in (
+            "platform_tenancy",
+            "platform_admission",
+            "platform_rollouts_smoke",
+        )
+    ]
+    assert order == sorted(order)
+    argv = k3d.fake.calls[order[1]]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--timeout"] == "10" and "--kubeconfig" in flags
+
+
+def test_admission_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_admission.py e2e"] = done("", 1, "policy boom")
+    assert k3d.run() == 1
+    assert "admission e2e exited 1: policy boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
 def test_rollouts_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_rollouts_smoke.py e2e"] = done("", 1, "rbac boom")
     assert k3d.run() == 1
     assert "rollouts smoke exited 1: rbac boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
+def test_edge_e2e_runs_last_with_its_arguments(k3d: Harness) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    smoke = next(i for i, c in enumerate(joined) if "platform_chart_smoke.py" in c)
+    edge = next(i for i, c in enumerate(joined) if "platform_edge.py" in c)
+    assert smoke < edge
+    argv = k3d.fake.calls[edge]
+    script = str(k3d.repo / "scripts/platform_edge.py")
+    assert argv[:3] == [sys.executable, script, "e2e"]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d"
+    assert flags["--root"] == str(k3d.work / "srv/platform.git")
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--repo"] == str(k3d.repo)
+    assert flags["--timeout"] == "10"
+
+
+def test_edge_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_edge.py e2e"] = done("", 1, "edge boom")
+    assert k3d.run() == 1
+    assert "edge e2e exited 1: edge boom" in capsys.readouterr().err
     assert_cleaned(k3d)
 
 
