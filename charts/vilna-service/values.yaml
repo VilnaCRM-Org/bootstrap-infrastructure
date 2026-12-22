@@ -85,3 +85,35 @@ httpRoute:
 # priorityClassName is absent by default (the pod gets priority 0). A service sets
 # one of vilna-prod, vilna-batch or vilna-test (S38.5); a test namespace admits
 # only vilna-test pods, so a test deploy that omits it is rejected.
+# Egress opt-in (S7.3). The platform NetworkPolicies of platform/tenancy select
+# pods by these labels; the library only sets them. `classes` becomes
+# `vilna.io/egress-<class>: "true"`, `external` becomes `vilna.io/egress:
+# external`. Both default to none: a pod then has DNS only.
+egress:
+  classes: []
+  external: false
+# Chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies (S7.3).
+# Off by default: on our clusters platform/tenancy owns them and the service
+# AppProject cannot write them. Set `enabled: true` only on a client cluster
+# that has no platform/tenancy.
+platformObjects:
+  enabled: false
+  env: prod
+  ingress:
+    from: edge
+    scrape: false
+  nodeCidrs: []
+  quota:
+    cpu: "1"
+    memory: 1Gi
+    memoryLimit: 2Gi
+    pods: 20
+  limitRange:
+    defaultCpu: 50m
+    defaultMemory: 64Mi
+    defaultMemoryLimit: 256Mi
+    maxMemory: 2Gi
+# A service that lists its peers through EndpointSlices gets a namespaced
+# read-only Role and mounts its ServiceAccount token (S7.3).
+peerDiscovery:
+  enabled: false

@@ -42,4 +42,17 @@ spec:
           port: 7844
         - protocol: TCP
           port: 443
+    # The only in-cluster origin (ADR-43): the Traefik pods of the edge add-on, on the
+    # pod port of the `web` entry point, not the Service port 80. It matches nothing
+    # while namespace `edge` does not exist.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: edge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8000
 {{- end }}
