@@ -2,6 +2,10 @@
 # with its namespace in platform/addons/namespaces. The controller starts without
 # the Gateway API CRDs: it runs the plugin only when a Rollout names it.
 enabled: false
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
 argo-rollouts:
   crdAnnotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false

@@ -373,6 +373,26 @@ Security labels of its own namespace.
 metrics-server is part of k3s (only `traefik` is disabled), so there is no
 add-on for it.
 
+## API server access of the add-ons
+
+An add-on that calls the Kubernetes API includes `platform.apiServerEgress` from
+`templates/_apiserver.tpl` in its NetworkPolicy. It allows kube-dns and TCP 6443 on
+`apiServer.cidrs`, which each `values-<env>.yaml` sets to the WireGuard address of
+every k3s server of that environment (`wireguardIp` in
+`pulumi/clusters/Pulumi.<stack>.yaml`, which first boot writes as
+`advertise-address`). The public node addresses in `platform/tenancy/values.yaml`
+are not API server endpoints. The render fails when the list is empty or holds a
+range wider than `/12`.
+
+The rule names the endpoints and not the Service address. k3s runs kube-proxy in
+iptables mode, which translates the Service address in the `nat` table before the
+`FORWARD` and `INPUT` chains of the `filter` table, where the embedded kube-router
+(v2.11.1-k3s2) checks the policy.
+
+Unit tests fail when the lists differ from the stack files, when the number of
+servers differs from `cluster.nodeCidrs`, when a copy of `_apiserver.tpl` differs
+or when another template opens port 6443.
+
 ## Argo Rollouts
 
 `platform/addons/argo-rollouts` runs the Argo Rollouts controller with the
@@ -391,8 +411,9 @@ add-on is Healthy before the Gateway API CRDs exist.
   ReplicaSets, Services and Jobs in every namespace; the chart has no switch for
   that. The rules of all other traffic providers are off, and Gateway API access
   is `get`, `list` and `update` of HTTPRoutes only.
-- The NetworkPolicy accepts no connection and allows only DNS and TCP 6443. An
-  AnalysisTemplate that queries a metrics store needs one more egress rule.
+- The NetworkPolicy accepts no connection and allows only DNS and the API server
+  (see below). An AnalysisTemplate that queries a metrics store needs one more
+  egress rule.
 - The CRDs carry `Prune=false,Delete=false`, so turning the add-on off never
   deletes a Rollout.
 

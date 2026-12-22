@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
 # The controller can read every Secret, so it reaches only DNS and the API server
-# (6443 on the node after Service translation) and accepts no connection. Kubelet
-# probes come from the node, which kube-router accepts.
+# and accepts no connection. Kubelet probes come from the node, which kube-router
+# accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,19 +12,5 @@ spec:
     - Ingress
     - Egress
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
-    - ports:
-        - protocol: TCP
-          port: 6443
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
 {{- end }}

@@ -2097,6 +2097,50 @@ def test_pt009_only_the_namespaces_addon_may_have_no_image(owner: Path) -> None:
     assert len(findings(owner, "PT009")) == 8
 
 
+# ------------------------------------- API server egress of the add-ons (issue 421)
+
+ENV_STACKS = {"test": "rehearsal", "prod": "main"}
+
+
+def server_cidrs(stack: str) -> list[str]:
+    """The k3s advertise-address of every server of a stack, as /32 ranges."""
+    config = load(ROOT, f"pulumi/clusters/Pulumi.{stack}.yaml")["config"]
+    return [f"{n['wireguardIp']}/32" for n in config["contabo-clusters:nodes"]]
+
+
+def api_server_addons() -> list[str]:
+    """Add-ons whose own templates mention the API server port or the helper."""
+    texts = {
+        path.parts[-3]: path.read_text(encoding="utf-8")
+        for path in sorted(
+            (ROOT / "platform/addons").glob("*/templates/_apiserver.tpl")
+        )
+    }
+    assert len(set(texts.values())) == 1, "every _apiserver.tpl must be the same"
+    return list(texts)
+
+
+def test_api_server_egress_names_the_committed_servers() -> None:
+    addons = api_server_addons()
+    assert "argo-rollouts" in addons
+    for env, stack in ENV_STACKS.items():
+        for name in addons:
+            values = load(ROOT, f"platform/addons/{name}/values-{env}.yaml")
+            assert values["apiServer"] == {"cidrs": server_cidrs(stack)}, (name, env)
+
+
+def test_api_server_endpoints_cover_every_tenancy_node() -> None:
+    nodes = load(ROOT, "platform/tenancy/values.yaml")["cluster"]["nodeCidrs"]
+    servers = [cidr for stack in ENV_STACKS.values() for cidr in server_cidrs(stack)]
+    assert len(set(servers)) == len(servers) == len(nodes)
+
+
+def test_api_server_port_is_opened_only_by_the_shared_template() -> None:
+    for path in sorted((ROOT / "platform/addons").glob("*/templates/**/*")):
+        if path.is_file() and path.name != "_apiserver.tpl":
+            assert "6443" not in path.read_text(encoding="utf-8"), path
+
+
 # ------------------------------------------------------------------- PT013
 
 CLASS_FILE = f"{ADDON}/templates/priorityclasses.yaml"

@@ -58,15 +58,50 @@ tests:
       - equal:
           path: metadata.annotations["argocd.argoproj.io/sync-options"]
           value: Prune=false,Delete=false
-  - it: the namespace accepts no connection and reaches only DNS and the API server
+  - it: the namespace accepts no connection and reaches only DNS and the test API server
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy.yaml
     asserts:
-      - equal: {path: spec.podSelector, value: {}}
-      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
-      - notExists: {path: spec.ingress}
-      - lengthEqual: {path: spec.egress, count: 2}
-      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 6443}]}
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
+                ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+              - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+                ports: [{protocol: TCP, port: 6443}]
+  - it: prod reaches the API server on its three servers
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 10.89.0.1/32}
+              - ipBlock: {cidr: 10.89.0.2/32}
+              - ipBlock: {cidr: 10.89.0.3/32}
+            ports: [{protocol: TCP, port: 6443}]
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: an open range does not render
+    values: [../values.yaml]
+    set: {enabled: true, apiServer.cidrs: [10.89.1.1/32, 0.0.0.0/0]}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: apiServer.cidrs entry "0.0.0.0/0" must be an IPv4 range of /12 or smaller
   - it: prod runs two replicas on different nodes with a PodDisruptionBudget
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
