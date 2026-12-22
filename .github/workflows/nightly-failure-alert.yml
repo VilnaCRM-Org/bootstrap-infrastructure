@@ -10,6 +10,7 @@ on:
   workflow_run:
     workflows:
       - Edge Spike (k3d)
+      - Canary E2E (k3d)
     types: [completed]
 
 concurrency:

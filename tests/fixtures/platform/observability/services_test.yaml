@@ -108,6 +108,11 @@ tests:
               job: kube-state-metrics
             exp_annotations:
               summary: No metrics from kube-state-metrics; canaries of all services are inconclusive.
+          - exp_labels:
+              severity: warning
+              job: argo-rollouts-metrics
+            exp_annotations:
+              summary: No metrics from argo-rollouts-metrics; nobody is told about a canary that waits.
 
   - name: a canary without a ready pod has no data, and the site shows the errors
     interval: 1m
@@ -132,7 +137,7 @@ tests:
     input_series:
       - series: up{namespace="observability",job="traefik-metrics"}
         values: 1x30
-      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-ep-load-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-synthetic-gw-edge-edge-load-ep-load-0-99887766554433221100-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+600x30
       - series: traefik_service_requests_total{namespace="observability",code="500",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
         values: 0+1x30
@@ -286,3 +291,73 @@ tests:
       - expr: service:http_requests:rate5m{source="synthetic"} > 0
         eval_time: 28m
         exp_samples: []
+
+  - name: a canary that waits for 15 minutes is reported, a short pause is not
+    interval: 1m
+    input_series:
+      - series: rollout_info{namespace="observability",exported_namespace="website-test",name="website",phase="Progressing"}
+        values: 1x4 stale
+      - series: rollout_info{namespace="observability",exported_namespace="website-test",name="website",phase="Paused"}
+        values: _x4 1x11 stale
+      - series: rollout_info{namespace="observability",exported_namespace="website-test",name="website",phase="Abort"}
+        values: _x16 1x20
+    alert_rule_test:
+      - eval_time: 18m
+        groupname: website
+        alertname: CanaryNeedsAttention
+        exp_alerts: []
+      - eval_time: 32m
+        groupname: website
+        alertname: CanaryNeedsAttention
+        exp_alerts:
+          - exp_labels:
+              service: website
+              severity: critical
+            exp_annotations:
+              summary: The canary of website is paused or failed for 15 minutes and waits for a person.
+
+  - name: a Rollout of another service or a forged series raises no alert
+    interval: 1m
+    input_series:
+      - series: rollout_info{namespace="observability",exported_namespace="website-test",name="other",phase="Paused"}
+        values: 1x40
+      - series: rollout_info{namespace="website-test",name="website",phase="Paused"}
+        values: 1x40
+      - series: rollout_info{namespace="observability",exported_namespace="website-test",name="website",phase="Completed"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 38m
+        groupname: website
+        alertname: CanaryNeedsAttention
+        exp_alerts: []
+
+  - name: a full volume and a full disk are reported apart
+    interval: 1m
+    input_series:
+      - series: vm_data_size_bytes{namespace="observability",type="storage/big"}
+        values: 9000000000x40
+      - series: vm_data_size_bytes{namespace="observability",type="indexdb/file"}
+        values: 1000x40
+      - series: vm_free_disk_space_bytes{namespace="observability",path="/victoria-metrics-data"}
+        values: 90000000000x20 1000000x20
+    alert_rule_test:
+      - eval_time: 18m
+        groupname: storage
+        alertname: MetricsVolumeFilling
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The metrics store uses more than 80 percent of its planned 2Gi.
+      - eval_time: 18m
+        groupname: storage
+        alertname: MetricsDiskLow
+        exp_alerts: []
+      - eval_time: 38m
+        groupname: storage
+        alertname: MetricsDiskLow
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The disk under the metrics store has less than 2Gi free. The store stops writing when it is full, and every canary then pauses.

@@ -2,8 +2,8 @@
 Synthetic load for the canary analysis (S9.9). A k6 Job sends GET requests for public
 pages straight to Traefik inside the cluster, while a canary is in progress. They go
 through their own HTTPRoute `<name>-synthetic`, which has the same Services and the
-same weights as the route of the visitors. It attaches only to the listener
-syntheticLoad.sectionName, whose port the Cloudflare Tunnel cannot reach, so no visitor
+same weights as the route of the visitors. It attaches only to the Gateway
+syntheticLoad.gateway, whose port the Cloudflare Tunnel cannot reach, so no visitor
 can be counted as load. Traefik puts the route name into its labels, so the recording
 rules count both sources apart and the analysis judges each of them.
 */}}
@@ -54,8 +54,8 @@ rules count both sources apart and the analysis judges each of them.
 {{- fail (printf "vilna-service: syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard" $host) -}}
 {{- end -}}
 {{- range $ref := $v.httpRoute.parentRefs -}}
-{{- if has ($ref.sectionName | default "") (list "" $load.sectionName) -}}
-{{- fail (printf "vilna-service: with syntheticLoad every httpRoute.parentRefs needs a sectionName other than %q; the route of the visitors would also attach to the listener of the load" $load.sectionName) -}}
+{{- if and (eq $ref.name $load.gateway.name) (eq (default $.root.Release.Namespace $ref.namespace) $load.gateway.namespace) -}}
+{{- fail (printf "vilna-service: httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load" $load.gateway.namespace $load.gateway.name) -}}
 {{- end -}}
 {{- end -}}
 {{- $rate := include "vilna-service.loadrate" . | int -}}
@@ -66,11 +66,12 @@ rules count both sources apart and the analysis judges each of them.
 {{- end -}}
 {{- end -}}
 
-{{/* The HTTPRoute of the load: the rules of the service, on the listener of the load. */}}
+{{/* The HTTPRoute of the load: the rules of the service, on the Gateway of the load. */}}
 {{- define "vilna-service.loadroute" -}}
 {{- if .v.syntheticLoad.enabled -}}
 {{- $route := include "vilna-service.httproute" . | fromYaml -}}
-{{- $parent := set (deepCopy (first $route.spec.parentRefs)) "sectionName" .v.syntheticLoad.sectionName -}}
+{{- $gateway := .v.syntheticLoad.gateway -}}
+{{- $parent := dict "group" "gateway.networking.k8s.io" "kind" "Gateway" "name" $gateway.name "namespace" $gateway.namespace -}}
 {{- $_ := set $route.spec "parentRefs" (list $parent) -}}
 {{- $_ := set $route.metadata "name" (printf "%s-synthetic" .v.name) -}}
 {{- toYaml $route -}}

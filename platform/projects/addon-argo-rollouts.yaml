@@ -30,6 +30,8 @@ spec:
     - group: ''
       kind: ConfigMap
     - group: ''
+      kind: Service
+    - group: ''
       kind: ServiceAccount
     - group: rbac.authorization.k8s.io
       kind: Role

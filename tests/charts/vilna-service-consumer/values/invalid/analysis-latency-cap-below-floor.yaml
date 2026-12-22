@@ -1,4 +1,4 @@
-# expect-error: vilna-service: with syntheticLoad every httpRoute.parentRefs needs a sectionName other than "load"
+# expect-error: vilna-service: analysis.latencyCapSeconds (0.07) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds
 vilna-service:
   name: website
   image:
@@ -19,7 +19,7 @@ vilna-service:
     trafficRouting:
       enabled: true
     steps:
-      - setWeight: 20
+      - setWeight: 5
       - analysis: &analysis
           templates:
             - templateName: error-rate
@@ -30,8 +30,4 @@ vilna-service:
   analysis:
     enabled: true
     minRequestRate: 0.5
-  syntheticLoad:
-    enabled: true
-    paths:
-      - /
-      - /swagger
+    latencyCapSeconds: 0.07

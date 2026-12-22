@@ -1,0 +1,9 @@
+# Turns on the entry point of the synthetic load, as docs/edge.md describes.
+traefik:
+  ports:
+    load:
+      enabled: true
+  service:
+    additionalServices:
+      load:
+        enabled: true

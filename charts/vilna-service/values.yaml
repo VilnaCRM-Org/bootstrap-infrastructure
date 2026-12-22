@@ -45,6 +45,13 @@ drainSeconds: 20
 terminationGracePeriodSeconds: 45
 canary:
   maxSurge: 1
+  # Keep it at 0: every change of the pods is then a full canary, a rollback too, and no
+  # version skips the analysis. More than 0 keeps the pods of the previous stable version
+  # for this long after a promotion, and going back to them skips the steps and the
+  # analysis. Argo Rollouts decides that by the age of the ReplicaSets and not by who was
+  # stable; docs/vilna-service-chart.md has the cases and the condition for using it.
+  # Needs trafficRouting; revisionHistoryLimit is then not used.
+  fastRollbackMinutes: 0
   # A second Service `<name>-canary`, a second backendRef and the Gateway API plugin
   # of Argo Rollouts (S7.4). setWeight is then a share of the requests and no longer
   # of the pods. Needs httpRoute.enabled.
@@ -66,10 +73,14 @@ analysis:
   prometheusAddress: http://vmsingle-metrics.observability.svc:8428
   # FR-48: the canary may have this share of 5xx, or twice the share of stable.
   maxErrorRatio: 0.005
+  # The most that a canary may have, however bad stable is. Stable above it makes the
+  # analysis inconclusive: the canary that repairs it pauses for a person.
+  errorRatioCap: 0.02
   # FR-48: the p95 of the canary against stable. Below latencyFloorSeconds stable
   # counts as this slow, so that noise of a few milliseconds fails nothing.
   maxLatencyFactor: 1.5
   latencyFloorSeconds: 0.05
+  latencyCapSeconds: 1
   # With syntheticLoad: more 5xx answers to visitors than this in 15 minutes fail the
   # canary when their share is too high as well.
   maxVisitorErrors: 1
@@ -85,10 +96,12 @@ syntheticLoad:
     repository: docker.io/grafana/k6
     # 1.8.3
     digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
-  # A Service and a Gateway listener of their own: the tunnel reaches neither, so no
-  # visitor can send requests that count as load.
+  # A Service and a Gateway of their own: the tunnel reaches neither, so no visitor can
+  # send requests that count as load.
   target: http://traefik-load.edge.svc.cluster.local:8001
-  sectionName: load
+  gateway:
+    name: edge-load
+    namespace: edge
   # `host` is absent by default: the first of httpRoute.hostnames.
   paths: [/]
   maxRequestsPerSecond: 10

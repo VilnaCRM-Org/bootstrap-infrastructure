@@ -84,7 +84,17 @@ spec:
   {{- if not $v.autoscaling.enabled }}
   replicas: {{ int $v.replicas }}
   {{- end }}
+  {{- $fast := int $v.canary.fastRollbackMinutes }}
+  {{- if $fast }}
+  # rollbackWindow only compares the ages of ReplicaSets, so a version that was never
+  # stable would pass too while its ReplicaSet exists. History 0 deletes it as soon as
+  # it has no pods.
+  revisionHistoryLimit: 0
+  rollbackWindow:
+    revisions: 1
+  {{- else }}
   revisionHistoryLimit: {{ int $v.revisionHistoryLimit }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "vilna-service.selectorLabels" . | nindent 6 }}
@@ -92,6 +102,11 @@ spec:
     canary:
       maxUnavailable: 0
       maxSurge: {{ int $v.canary.maxSurge }}
+      {{- if $fast }}
+      scaleDownDelaySeconds: {{ mul $fast 60 }}
+      # Only the newest of the old versions keeps its pods.
+      scaleDownDelayRevisionLimit: 1
+      {{- end }}
       {{- if $v.canary.trafficRouting.enabled }}
       stableService: {{ include "vilna-service.name" . | quote }}
       canaryService: {{ include "vilna-service.canaryname" . | quote }}

@@ -186,7 +186,8 @@ SERVICE_KEYS = frozenset(
     }
 )
 SERVICE_PORT_KEYS = frozenset({"name", "port", "targetPort", "protocol", "appProtocol"})
-GATEWAY = ("edge", "edge")  # (name, namespace) of the platform Gateway
+# (name, namespace) of the platform Gateways: the visitors, and the synthetic load.
+GATEWAYS = (("edge", "edge"), ("edge-load", "edge"))
 GATEWAY_GROUP = "gateway.networking.k8s.io"
 ROUTE_KEYS = frozenset({"parentRefs", "hostnames", "rules"})
 PARENT_KEYS = frozenset({"group", "kind", "name", "namespace", "sectionName"})
@@ -206,7 +207,7 @@ RULES = {
     "AD007": "RBAC allowlist: read endpointslices, bound to ServiceAccounts here",
     "AD008": "priorityClassName is one of the service classes",
     "AD009": "malformed or unrecognised structure, duplicate YAML keys",
-    "AD010": "Services are ClusterIP; HTTPRoutes use explicit hosts, the edge Gateway "
+    "AD010": "Services are ClusterIP; HTTPRoutes use explicit hosts, one edge Gateway "
     "and Services of the release namespace",
 }
 
@@ -608,13 +609,16 @@ def _parent_findings(target: str, refs: list[Any]) -> list[Finding]:
     found: list[Finding] = []
     if not refs:
         found.append(Finding("AD010", target, "parentRefs must name the edge Gateway"))
+    if len({str(_map(ref).get("name")) for ref in refs}) > 1:
+        # Visitors on the Gateway of the load would count as synthetic traffic.
+        found.append(Finding("AD010", target, "parentRefs must name one Gateway only"))
     for ref in refs:
         item = _map(ref)
         found.extend(_unknown_keys(target, "parentRef", item, PARENT_KEYS, "AD010"))
         gateway = item.get("group", GATEWAY_GROUP) == GATEWAY_GROUP
         gateway = gateway and item.get("kind", "Gateway") == "Gateway"
-        if (item.get("name"), item.get("namespace")) != GATEWAY or not gateway:
-            message = "parentRefs may only name Gateway {1}/{0}".format(*GATEWAY)
+        if (item.get("name"), item.get("namespace")) not in GATEWAYS or not gateway:
+            message = "parentRefs may only name Gateway edge/edge or edge/edge-load"
             found.append(Finding("AD010", target, message))
     return found
 

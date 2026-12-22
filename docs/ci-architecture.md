@@ -8,7 +8,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 - local/CI parity over bespoke workflow-only commands
 - short feedback loops for structural and unit checks
-- slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike runs nightly
+- slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike and the measured canary run nightly
 - safe defaults: least privilege, cancellable duplicates, bounded run time
 
 > **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
@@ -20,7 +20,8 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `pr-checks.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-integration`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the preview guardrails only) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)` run fails, times out or is cancelled |
+| `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)` or `Canary E2E (k3d)` run fails, times out or is cancelled |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |

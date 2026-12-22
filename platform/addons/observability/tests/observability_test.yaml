@@ -87,6 +87,13 @@ tests:
         documentIndex: 2
       - equal: {path: 'spec.endpoints[0].port', value: metrics}
         documentIndex: 2
+  - it: Argo Rollouts as a target brings the ServiceMonitor of its controller, with the phase only
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/servicemonitors.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: spec.namespaceSelector.matchNames, value: [argo-rollouts]}
+      - equal: {path: 'spec.endpoints[0].metricRelabelings[0].regex', value: rollout_info|process_.+}
   - it: no account gets a cluster-wide role
     values: [../values.yaml, ../values-local.yaml]
     set: {targets: [{namespace: edge, ports: [9100]}]}
@@ -226,10 +233,24 @@ tests:
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorMessage: services must name each service once}
-  - it: a service has four rules per source and revision, its restarts and two alerts
+  - it: a service has four rules per source and revision, its restarts and three alerts
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/rules.yaml
     asserts:
-      - lengthEqual: {path: 'spec.groups[0].rules', count: 27}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 28}
       - equal: {path: 'spec.groups[0].name', value: website}
+  - it: the disk alerts follow the planned size of the store
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rules.yaml
+    asserts:
+      - equal: {path: 'spec.groups[1].name', value: storage}
+      - equal: {path: 'spec.groups[1].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
+      - equal: {path: 'spec.groups[1].rules[1].expr', value: 'min(vm_free_disk_space_bytes{namespace="observability"}) < 10737418240'}
+  - it: a size in another unit does not render, because the alerts need it
+    values: [../values.yaml, ../values-local.yaml]
+    set: {metrics.storage: 10G}
+    template: templates/rules.yaml
+    asserts:
+      - failedTemplate: {errorMessage: metrics.storage must be a whole number of Gi such as 10Gi}

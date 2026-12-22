@@ -69,6 +69,14 @@ ROUTE_WEIGHTS = {
     "kind": "HTTPRoute",
     "jqPathExpressions": [".spec.rules[].backendRefs[].weight"],
 }
+# Argo Rollouts adds the pod hash to the selector of the stable and canary Service. A
+# selector is an atomic map, so with server-side apply Argo CD would see the added key
+# as drift and remove it, and both Services would select the pods of both versions.
+# Without "group": it is the core group, and Argo CD leaves the empty string out.
+SERVICE_SELECTOR = {
+    "kind": "Service",
+    "jqPathExpressions": ['.spec.selector["rollouts-pod-template-hash"]'],
+}
 SYNC_OPTIONS = ("ServerSideApply=true", "ApplyOutOfSyncOnly=true")
 
 Add = Callable[[str, str, str, str], None]
@@ -142,7 +150,7 @@ def expected_appset() -> dict[str, Any]:
                     "project": NAMESPACE,
                     "source": source,
                     "destination": {"server": pt.IN_CLUSTER, "namespace": NAMESPACE},
-                    "ignoreDifferences": [ROUTE_WEIGHTS],
+                    "ignoreDifferences": [ROUTE_WEIGHTS, SERVICE_SELECTOR],
                     "syncPolicy": {
                         "automated": {"prune": True, "selfHeal": True},
                         "syncOptions": list(SYNC_OPTIONS),
@@ -385,7 +393,7 @@ def _check_discovered(name: str, app: Any, record: Mapping[str, Any]) -> None:
         "project": name,
         "source": source,
         "destination": {"server": pt.IN_CLUSTER, "namespace": name},
-        "ignoreDifferences": [ROUTE_WEIGHTS],
+        "ignoreDifferences": [ROUTE_WEIGHTS, SERVICE_SELECTOR],
     }
     got = {key: pt._dig(app, "spec", key) for key in want}
     want["annotations"] = expected_annotations(record)

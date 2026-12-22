@@ -198,6 +198,7 @@ one cluster at a time on a workstation.
 ```bash
 make test-platform-cluster CLUSTER=k3d
 make test-platform-cluster CLUSTER=kind
+make test-platform-cluster CLUSTER=canary   # only the canary run, on k3d, about an hour
 uv run python scripts/platform_tree.py e2e --cluster k3d --keep   # keep it for debugging
 ```
 
@@ -265,7 +266,41 @@ that dir as the `platform-tree-<cluster>` artifact.
 The `Platform tree checks` job (`.github/workflows/pr-checks.yml`) runs
 `make test-platform-tree` for every pull request and every push to `main`. The
 `Argo CD e2e` matrix (`.github/workflows/pr-heavy.yml`) runs the e2e on both k3d
-and kind and skips draft pull requests.
+and kind. It skips draft pull requests.
+
+## Canary run
+
+`platform_tree.py e2e --cluster k3d --canary` does steps 1 to 5 and then only
+`scripts/platform_canary_e2e.py`: the canary of the website with real Traefik metrics. It
+turns on the edge with the entry point of the load, the scrape targets and `syntheticLoad`
+of the tenant through Argo CD. The website is the library chart with the project of
+`website-test`, the `ignoreDifferences` and the `syncPolicy` of the ApplicationSet
+`services`, and the pinned Traefik image as web server. A good release answers 200, a bad
+one 502. The run prints the seconds from the commit to the end of each case.
+
+It takes about an hour, so it does not run on pull requests. `.github/workflows/canary-e2e.yml`
+runs it every night on `main`, and a failed night opens an issue. **Run it by hand on the
+branch before a merge that changes the analysis, the Rollout templates or the load:**
+
+```bash
+gh workflow run canary-e2e.yml --ref <branch>
+```
+
+| Case | Must happen |
+| --- | --- |
+| First sync | The routes have the weights 100 and 0 |
+| Network | Only the load pods reach port 8001, and they reach nothing else |
+| Good release | The metrics promote it. The sync of another object leaves the weights and selectors alone. The recorded series have the label `namespace="observability"` |
+| The old release again, with the values of the website (`fastRollbackMinutes: 0`) | It is a full canary, promoted by the metrics. This case comes before every bad release, because a canary [soon after a bad one](vilna-service-chart.md#the-next-version-after-a-bad-one) counts its errors |
+| Bad release | The analysis fails, the canary is aborted, visitors stay on stable |
+| No metrics of Traefik | The canary pauses and is not promoted; `CanaryNeedsAttention` starts. A person promotes the bad release |
+| The aborted release again | It is measured again |
+| The old release again | With `fastRollbackMinutes: 30` its pods come back at once |
+| A canary that was left without an abort, another promotion, the same release again | It is measured again |
+| Another path, header and host of the route | They arrive during and after a canary, and the weights come back |
+
+It does not prove: DNS, TLS and the tunnel, the poll of the ApplicationSet (it asks Argo CD
+to refresh), a real website image, or the time that a release takes on the servers.
 
 ## Tenancy phase of the e2e
 
@@ -447,8 +482,9 @@ add-on is Healthy before the Gateway API CRDs exist.
 - The project may write no ClusterRole and no ClusterRoleBinding. PT015 pins the
   Roles and RoleBindings in `platform/rbac/argo-rollouts.yaml`, so any other RBAC
   object or rule fails CI in every environment, also while the add-on is off.
-- The NetworkPolicy accepts no connection and allows only DNS, the API server (see
-  below) and the metrics store of the add-on `observability` (TCP 8428), which the
+- The NetworkPolicy accepts only vmagent of the add-on `observability`, on the metrics
+  port 8090, for the alert about a canary that waits. It allows only DNS, the API server
+  (see below) and the metrics store of the add-on `observability` (TCP 8428), which the
   AnalysisTemplates of the chart `vilna-service` query.
 - The CRDs carry `Prune=false,Delete=false`, so turning the add-on off never
   deletes a Rollout.
@@ -462,7 +498,17 @@ for a canary with HTTPRoute weights and AnalysisRuns:
 | Services: read and `patch` | the stable and canary selectors |
 | HTTPRoutes: `get`, `update` | weights; a route found by label also needs `list` |
 | AnalysisTemplates: read; events: `create`, `patch` | analysis and progress events |
-| Pods, Jobs, Ingresses, Experiments: `list`, `watch` | the controller starts only after these caches are filled |
+| Jobs: `get`, `list`, `watch`, `create`, `delete` | the synthetic load of the chart `vilna-service` (S9.9) |
+| Pods, Ingresses, Experiments: `list`, `watch` | the controller starts only after these caches are filled |
+
+The rights on Jobs exist only for the synthetic load. Kubernetes then creates the pod of
+the Job, under the quota, the Pod Security level and the NetworkPolicies of the
+namespace. The controller still cannot change a Job, create a CronJob or a Pod, or do
+anything with Jobs in another namespace. Whoever can write an AnalysisTemplate in the
+website namespace can start a pod there; the same people can already do that with a
+Rollout. The alternative, a load Deployment of the platform that runs while it is switched
+on, needs no right, but somebody has to switch it on and off for each release, or it runs
+all the time.
 
 In its own namespace it uses the lock Lease and reads its two ConfigMaps by name. It
 may list one Secret by name, `argo-rollouts-notification-secret`, which does not
@@ -473,7 +519,6 @@ Features that need wider rights, each in its own review:
 | Feature | Would need |
 | --- | --- |
 | A second service | v1.10.2 watches one namespace or all of them: a second controller, or cluster-wide reads |
-| Job analysis, such as the in-cluster smoke of S37.4 | `create`, `get`, `delete` on Jobs |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |
@@ -484,10 +529,10 @@ Features that need wider rights, each in its own review:
 
 `scripts/platform_rollouts_smoke.py` runs in the k3d and kind e2e with exactly these
 Roles. SubjectAccessReviews confirm that the controller cannot read Secrets, create
-Jobs or Pods, or write in another namespace. The plugin then shifts an HTTPRoute to
+Pods or CronJobs, or write in another namespace. The plugin then shifts an HTTPRoute to
 75/25 and back to 100/0 for a promoted canary, and back to 100/0 for one that an
-AnalysisRun aborts. Not covered: real traffic through a Gateway, a metrics query that
-succeeds, header routes, and the features in the table above.
+AnalysisRun aborts. The [canary run](#canary-run) covers real traffic through the Gateway
+and queries that succeed. Not covered: header routes and the features in the table above.
 
 ### Turn it off
 
@@ -634,5 +679,6 @@ enable order and hostPort policy are in [edge](edge.md).
 | ED005 | A cluster-wide role can read Secrets, or a role can do more than read and update status. |
 | ED006 | A Gateway API CRD is missing its sync wave or its prune and delete protection. |
 | ED007 | The AppProject allows a kind that the prod render does not contain, or lacks one. |
-| ED008 | The listeners are not exactly `apex`, `www` and `app`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
+| ED008 | The listeners are not exactly `apex`, `www` and `app` of the Gateway `edge` and, with the load, `load` of the Gateway `edge-load`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
 | ED009 | A project that reaches `holding-page`, `website` or `website-test` has no list of allowed kinds, or the list has a wildcard, Secret, SealedSecret or Certificate. Or the holding-page chart renders one of these three. Traefik can read Secrets there (ADR-52). |
+| ED010 | With the load on, Traefik has no entry point 8001, or its Service `traefik-load` is not a ClusterIP with only that port. With the load off, one of them exists. Or Traefik does not serve exactly the Gateways `edge` and `edge-load`. |

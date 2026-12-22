@@ -8,11 +8,12 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.7.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.8.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
-PrometheusRule (S7.4), and 0.7.0 adds the synthetic load (S9.9).
+PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), and 0.8.0 adds
+absolute limits for a canary and `canary.fastRollbackMinutes`.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -70,7 +71,7 @@ must name the current library version.
 | `serviceAccount` | object | no | `create` is a boolean (default `true`). `annotations` is a map of strings; its keys follow the same qualified-name rule as `commonLabels` keys, and the identity-binding keys `eks.amazonaws.com/role-arn`, `iam.gke.io/gcp-service-account` and any key starting with `azure.workload.identity/` are rejected (case-sensitive). |
 | `global` | object | no | Injected by Helm. |
 | `replicas` | integer | yes | 1 to 10. Default `2`. The test profile sets `1`. |
-| `revisionHistoryLimit` | integer | yes | 1 to 10. Default `3`. |
+| `revisionHistoryLimit` | integer | yes | 1 to 10. Default `3`. Not used with `canary.fastRollbackMinutes`. |
 | `ports` | array | yes | 1 to 8 items. Default is one TCP port `http` on `8080`. A list replaces the default. See [Ports and metrics](#ports-and-metrics). |
 | `ports[].name` | string | yes | Up to 15 characters, `^[a-z](-?[a-z0-9])*$`. |
 | `ports[].port` | integer | yes | 1 to 65535. The Service port. |
@@ -85,6 +86,7 @@ must name the current library version.
 | `terminationGracePeriodSeconds` | integer | yes | 1 to 600. Default `45`. Rule VS08. |
 | `canary` | object | yes | `maxSurge` and `steps` are required. |
 | `canary.maxSurge` | integer | yes | 1 to 10. Default `1`. There is no `maxUnavailable` key; the chart fixes it at `0`. |
+| `canary.fastRollbackMinutes` | integer | yes | 0 to 60. Default `0`; keep it there, see [Going back to an older version](#going-back-to-an-older-version). Rule VS34. |
 | `canary.steps` | array | yes | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
 | `canary.trafficRouting.enabled` | boolean | yes | Default `false`. Weighted requests; see [Canary traffic and analysis](#canary-traffic-and-analysis-s74). Rules VS22 and VS23. |
 | `canary.analysis` | object | no | Background analysis, rendered only when set. |
@@ -94,15 +96,17 @@ must name the current library version.
 | `analysis.minRequestRate` | number | with `enabled` | More than 0. Requests per second that stable and canary must each have. No default. |
 | `analysis.prometheusAddress` | string | yes | `http://` address without a path. Default: the store of the add-on `observability`. |
 | `analysis.maxErrorRatio` | number | yes | More than 0, at most 0.1. Default `0.005`. |
+| `analysis.errorRatioCap` | number | yes | More than 0, at most 0.1, and at least `maxErrorRatio` (VS35). Default `0.02`. No canary may have more, however bad stable is. |
 | `analysis.maxLatencyFactor` | number | yes | 1 to 5. Default `1.5`. |
 | `analysis.latencyFloorSeconds` | number | yes | 0 to 1. Default `0.05`. |
+| `analysis.latencyCapSeconds` | number | yes | More than 0, at most 10, and at least `maxLatencyFactor` times `latencyFloorSeconds` (VS35). Default `1`. No canary may be slower at p95, however slow stable is. |
 | `analysis.maxVisitorErrors` | integer | yes | 0 to 10. Default `1`. Only with `syntheticLoad`. |
 | `syntheticLoad.enabled` | boolean | yes | Default `false`. See [Synthetic load](#synthetic-load-s99). Rules VS28 to VS33. |
 | `syntheticLoad.continuous` | boolean | yes | Default `false`. The same load every hour, in a `-test` namespace only. |
 | `syntheticLoad.host`, `.paths` | string, array | `paths` | The host is one of `httpRoute.hostnames` (default: the first). 1 to 20 paths, none under `/api` or `/graphql`. Default `/`. |
 | `syntheticLoad.maxRequestsPerSecond` | integer | yes | 1 to 20. Default `10`. The render fails when the analysis needs more. |
 | `syntheticLoad.maxDurationMinutes` | integer | yes | 10 to 120. Default `60`. |
-| `syntheticLoad.target`, `.sectionName` | string | yes | The Service and the Gateway listener that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and `load`. Rule VS33. |
+| `syntheticLoad.target`, `.gateway` | string, object | yes | The Service and the Gateway (`name`, `namespace`) that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and Gateway `edge-load` in `edge`. Rule VS33. |
 | `syntheticLoad.image`, `.resources` | | yes | k6 1.8.3 by digest, 64 MiB requested and at most 128 MiB. |
 | `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
 | `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
@@ -374,7 +378,9 @@ word. The effective container port is `containerPort`, or `port` when
 | VS30 | The rate that the analysis needs is within `syntheticLoad.maxRequestsPerSecond`. | `the analysis needs %d synthetic requests per minute, above the cap of %d (syntheticLoad.maxRequestsPerSecond); lower analysis.minRequestRate or raise the smallest setWeight` |
 | VS31 | `syntheticLoad.host` is one of `httpRoute.hostnames` and not a wildcard. | `syntheticLoad.host %q must be one of httpRoute.hostnames and not a wildcard` |
 | VS32 | `syntheticLoad.enabled` and `platformObjects.enabled` are not both true. | `syntheticLoad.enabled cannot be combined with platformObjects.enabled; the chart policies do not cover the load pods` |
-| VS33 | With `syntheticLoad.enabled` every `httpRoute.parentRefs` has a `sectionName` other than `syntheticLoad.sectionName`. | `with syntheticLoad every httpRoute.parentRefs needs a sectionName other than %q; the route of the visitors would also attach to the listener of the load` |
+| VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
+| VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
+| VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -458,7 +464,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.7.0
+    version: 0.8.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -648,7 +654,8 @@ HTTPRoute of the namespace.
 
 **Argo CD.** The weights in the chart are the state outside a canary. The Application of
 the service must therefore ignore the weights, or a sync in the middle of a canary puts
-them back to 100 and 0:
+them back to 100 and 0. The same holds for the pod hash that Argo Rollouts adds to the
+selectors of the two Services. The ApplicationSet `services` has both entries:
 
 ```yaml
 ignoreDifferences:
@@ -656,22 +663,51 @@ ignoreDifferences:
     kind: HTTPRoute
     jqPathExpressions:
       - .spec.rules[].backendRefs[].weight
+  - kind: Service
+    jqPathExpressions:
+      - .spec.selector["rollouts-pod-template-hash"]
 syncPolicy:
   syncOptions:
-    - RespectIgnoreDifferences=true
+    - ServerSideApply=true
+    - ApplyOutOfSyncOnly=true
 ```
+
+Do not add `RespectIgnoreDifferences=true`. The rules of an HTTPRoute are one atomic
+list. With that option Argo CD v3.6.3 copies the whole live list, so a changed path or
+header would never arrive from Git.
+
+A commit that changes the HTTPRoute itself in the middle of a canary is applied with the
+weights 100 and 0. Argo Rollouts sets its weights again when it next looks at the
+Rollout, at the latest with the next measurement. Until then the canary gets no
+requests, so the analysis can become inconclusive and the canary pauses. A change of a
+Service removes the pod hash for a moment in the same way. Change a route on its own,
+not during a canary.
 
 **Analysis.** One analysis step takes about 10 minutes. It fails, and the canary is
 rolled back, at the first bad measurement:
 
 | Template | Fails when | Measured |
 | --- | --- | --- |
-| `error-rate` | the 5xx ratio is above `maxErrorRatio` and above twice the ratio of stable | 6 times, from minute 5 |
-| `latency-p95` | the mean p95 of 10 minutes is above `maxLatencyFactor` times that of stable | once, after 10 minutes |
+| `error-rate` | the 5xx ratio is above `maxErrorRatio` and above twice the ratio of stable, or above `errorRatioCap` | 6 times, from minute 5 |
+| `latency-p95` | the mean p95 of 10 minutes is above `maxLatencyFactor` times that of stable, or above `latencyCapSeconds` | once, after 10 minutes |
 | `restarts` | a container of the canary has restarted | 6 times, from minute 5 |
 
 `latencyFloorSeconds` is an addition to FR-48. A static page takes a few milliseconds,
 so 1.5 times stable would be noise. A canary under 75 ms (0.05 times 1.5) always passes.
+
+**Stable can be bad, too.** The comparison with stable is relative, so a stable version
+with many errors would let a bad canary pass. The two caps prevent that: both the
+comparison and the cap must hold. When stable itself is above a cap, the comparison
+means nothing. The metrics `stable-errors` and `stable-latency` are then inconclusive
+and the canary pauses, although it may be the repair. A person looks at it and runs
+`kubectl argo rollouts promote <name> --full`, or aborts it. A canary that is above the
+cap itself is always aborted.
+
+**How many errors are tolerated.** Use `minRequestRate: 0.5`. The load then sends each
+version at least 1 request per second, which is 300 requests in the 5 minutes of one
+measurement. One 5xx is 0.33 percent and passes; two are 0.67 percent and abort the
+canary, unless stable has errors as well. With `0.2` there are only 120 requests, and
+one single 5xx aborts.
 
 **No data is never success.** A query returns nothing when stable or canary has fewer
 requests per second than `minRequestRate`, or when a series is missing. The measurement
@@ -679,12 +715,60 @@ is then inconclusive, and the Rollout pauses until somebody aborts it. If the st
 does not answer, the measurement is an error and the canary is aborted. A restart fails
 the canary even without traffic.
 
+**A paused canary waits for a person, without a time limit.** The alert
+`CanaryNeedsAttention` of the add-on `observability` fires after 15 minutes. The release
+workflow of the service also sees it from outside.
+
 An analysis in `canary.analysis` runs in the background and is not enough: Argo Rollouts
 calls it successful when it is stopped before its first measurement. VS26 therefore
 wants an analysis step after the last weight.
 
 The series come from the rules of `platform/addons/observability`, which needs an entry
 in its `services` for this service.
+
+### Going back to an older version
+
+During a canary nobody has to act: the analysis aborts a bad version at its first
+measurement, 5 minutes after the start, and all requests are back on stable within
+seconds, because its pods still run.
+
+After the promotion a rollback is a commit with the old version, and it is a canary like
+any other. With one weight and one analysis it takes about 11 minutes, with two about 22.
+
+`canary.fastRollbackMinutes` makes it seconds: the pods of the previous stable version
+keep running for that time, and going back to them skips the steps and the analysis
+(`rollbackWindow`). **It is 0 by default and stays 0 for the website.** Argo Rollouts
+v1.10.2 decides by the age of the ReplicaSets and not by who was stable. The chart
+therefore keeps no history, so that Argo Rollouts deletes the ReplicaSet of a version
+without pods, and with it the way back. That leaves these cases:
+
+| Applied again | Analysis |
+| --- | --- |
+| A version that was aborted, or left without an abort, before the present stable one | Runs, once its ReplicaSet is deleted: about 30 seconds after an abort |
+| The version that was stable before the present one, within the time | Skipped; intended |
+| A bad version that was promoted and rolled back, after another promotion within the time | **Skipped**, although it was bad |
+| An aborted version, when a person fully promotes the next one within those 30 seconds | **Skipped** |
+
+The release workflow never offers a version again that was rolled back, but a direct
+commit can. Turn the value on only when the owner accepts the two last rows, and only
+after the canary run of the [platform tree](platform-tree.md#canary-run) has passed: it
+tries the first row in both forms. The second set of pods also needs its place in the
+quota.
+
+### The next version after a bad one
+
+Traefik counts the requests of the canary Service, not of a version. A canary that starts
+soon after a bad one still has the errors of the bad one in its window, and is then
+aborted, although it is good. The error counts of a bad version are never made smaller by
+this, so it does not pass because of it.
+
+| The next canary starts | Counted wrongly |
+| --- | --- |
+| While the bad canary runs, or just after its end | The synthetic errors of the bad one: the first measurement looks back 5 minutes |
+| Less than about 20 minutes after its end, when visitors got errors from it | Those errors: `visitor-errors` looks back 15 minutes |
+
+So wait 20 minutes after a bad canary before the next release. When a good version was
+aborted for errors that it did not make, release again.
 
 ## Synthetic load (S9.9)
 
@@ -694,13 +778,14 @@ A quiet site never reaches `minRequestRate`, so its canary would always pause. W
 - **When.** Only while a canary is in progress. The Rollout starts the Job as a
   background analysis, and Argo Rollouts deletes it when the canary ends. It stops by
   itself after `maxDurationMinutes`. In test, `continuous` adds the same load every
-  hour, so that the soak has data too.
+  hour, so that the soak has data too. It renders a CronJob, which the project of the
+  website refuses: leave it off there.
 - **What.** GET requests for the public pages in `paths`, one after the other, with the
   User-Agent `VilnaCRM-Synthetic-Load/1.0`. Logs can leave it out by that name. k6 runs
   no JavaScript, so page analytics never sees it.
 - **How much.** The chart computes the rate: twice `minRequestRate` for the version
-  with the smallest share. With `minRequestRate: 0.2` and a first weight of 20 that is
-  2 requests per second.
+  with the smallest share. With `minRequestRate: 0.5` that is 5 requests per second for a
+  first weight of 20, 4 for 25 and 2 for 50.
 - **Priority.** `vilna-test`, the lowest class, in every environment.
 
 ### Inside the cluster, not through Cloudflare
@@ -720,9 +805,10 @@ watch them.
 
 Successes of the load must not dilute errors of visitors. The load therefore has its
 own HTTPRoute `<name>-synthetic`. The plugin sets the same weights on both routes, and
-Traefik counts each route apart. The route attaches only to the Gateway listener
-`load`. Its port admits only the load pods and the tunnel does not reach it, so no
-visitor can spoil or fake the numbers of the load.
+Traefik counts each route apart. The route attaches only to a Gateway of its own,
+`edge-load`. Its port admits only the load pods and the tunnel does not reach it, so no
+visitor can spoil or fake the numbers of the load. The route of the visitors names only
+the Gateway `edge`, without a `sectionName`, and never attaches to `edge-load`.
 
 | Metric | Judges | Without data |
 | --- | --- | --- |
@@ -737,22 +823,75 @@ A missing rule, a target that is down and an error count without a ratio are the
 inconclusive. `make test-library-chart` evaluates every query with vmalert-tool for these
 cases (`tests/fixtures/platform/analysis/analysis_test.yaml`).
 
+**Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. Whoever can
+start a pod in the website namespace can set it and send requests that count as
+synthetic. That cannot hide errors of visitors, because those are judged apart, but it
+can make up the traffic that `minRequestRate` asks for. Only Argo CD and Argo Rollouts
+start pods there, both from reviewed commits.
+
 ### Before it is enabled
 
-Each point widens rights or network access, so each needs its own review. Until then
-the load cannot run.
+Nothing of this is on. In this order, first in test:
 
-- The controller needs `create`, `get` and `delete` on Jobs in the website namespace.
-  Its Role in `platform/addons/argo-rollouts` only lists and watches them.
-- The edge needs an entry point `load` on TCP 8001, a ClusterIP Service `traefik-load`, a
-  Gateway listener `load` for the public host, and an ingress rule on 8001 for only the
-  pods labelled `vilna.io/egress-synthetic-load: "true"` of the website namespace.
-- The website namespace needs an egress policy that lets only those pods reach Traefik
-  on TCP 8001. It is no egress class, so that no other tenant can ask for it.
-- The rules of `platform/addons/observability` must be deployed with the website in
-  `services`. Until then every analysis is inconclusive.
-- The k6 image is signed by Grafana and not by us. Once the image policy of S6.4 checks
-  the website namespaces, it needs an exemption or a signed copy.
+1. The edge, the holding page and `observability` run, and `targets` of `observability`
+   names `edge` (9100) and `argo-rollouts` (8090)
+   ([Observability](observability.md#enable)).
+2. The [entry point of the load](edge.md#entry-point-of-the-synthetic-load) is on.
+3. The tenant `website` has `syntheticLoad` for the environment
+   ([Platform tenancy](platform-tenancy.md)). It lets only the load pods reach that entry
+   point, and takes the traffic inside the namespace from them.
+4. The website sets the values below.
+
+The controller may create and delete Jobs in the website namespace; see
+[Argo Rollouts](platform-tree.md#argo-rollouts). The class `vilna-test` exists in every
+environment, so the Job has the lowest priority in prod as well.
+
+The k6 image has no signature of ours. Once the image policy of S6.4 checks the website
+namespaces, it needs an exemption or a signed copy.
+
+### Values of the website
+
+They need version 0.8.0. In `values-test.yaml`:
+
+```yaml
+vilna-service:
+  httpRoute:
+    parentRefs:
+      # No sectionName: one route for the apex and for www.
+      - {name: edge, namespace: edge}
+  canary:
+    trafficRouting: {enabled: true}
+    steps:
+      - setWeight: 50
+      - analysis: &judge
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+  analysis:
+    enabled: true
+    minRequestRate: 0.5
+  syntheticLoad:
+    enabled: true
+    paths: [/]
+```
+
+`values-prod.yaml` is the same with these steps:
+
+```yaml
+    steps:
+      - setWeight: 25
+      - analysis: &judge
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+      - analysis: *judge
+```
+
+`paths` may name more public pages. Leave `fastRollbackMinutes`, `continuous`,
+`metrics.serviceMonitor` and `prometheusRule` at their defaults.
 
 If the load stops or cannot start, the analysis has no data and the canary pauses. A
 broken load never passes a canary and never rolls one back.
@@ -829,15 +968,33 @@ or `401`, both handled), that the job token may call the Packages API after a
 `401`, the keyless signature and its Rekor entry, and `docker login` reaching
 cosign on the runner.
 
-### First published version
+### Published versions
 
-The first version published is the one in `Chart.yaml` when the owner's key PR
-merges, and the workflow publishes only the version of the commit it runs on.
-If the S9.9 PR merges before that, the library starts at 0.7.0 and no earlier version
-is ever published, so the website must pin 0.7.0. An earlier version in the registry would do
-no harm: versions are immutable and independent. Until the owner has
-created the environment, the secrets and `platform/signing/cosign.pub`, every run
-fails closed and nothing is published.
+| Version | Digest | State |
+| --- | --- | --- |
+| 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
+| 0.8.0 | From the job summary of its publish run | Published when the change to `Chart.yaml` is on `main` |
+
+A published version never changes. A service moves to a newer one with a pull request of
+its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
+of the edge.
+
+### Upgrade from 0.7.0 to 0.8.0
+
+1. Pin the version and its digest, as in
+   [Consume it from a service chart](#consume-it-from-a-service-chart).
+2. Remove `syntheticLoad.sectionName`; the schema refuses it. The load has a Gateway of
+   its own, `syntheticLoad.gateway`, by default `edge-load` in the namespace `edge`. The
+   edge must run with its load on, see [edge](edge.md).
+3. An entry of `httpRoute.parentRefs` no longer needs a `sectionName`. With
+   `syntheticLoad.enabled` it must not name the Gateway of the load (VS33).
+4. With `analysis.enabled` two absolute limits now apply: `errorRatioCap` 0.02 and
+   `latencyCapSeconds` 1. A `maxErrorRatio` above 0.02 needs a higher `errorRatioCap`,
+   or the render fails (VS35). A service that is slower than 1 second at p95 needs a
+   higher `latencyCapSeconds`, or its canary fails or waits for a person.
+5. Leave `canary.fastRollbackMinutes` at 0.
+
+With the analysis and the load off, the manifests are the same as with 0.7.0.
 
 ### Deferred
 
@@ -881,7 +1038,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.7.0
+    version: 0.8.0
     repository: oci://ghcr.io/vilnacrm-org/charts
 ```
 
@@ -893,7 +1050,7 @@ build`:
 ```bash
 cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
 # helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
-helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.7.0 \
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.8.0 \
   --destination "$RUNNER_TEMP" > pull.log 2>&1
 grep -qx "Digest: $DIGEST" pull.log
 ```
@@ -925,7 +1082,7 @@ helm template website . --namespace website \
 | AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
 | AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec, a duplicate YAML key |
-| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` in namespace `edge`, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
+| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` or `edge-load` in namespace `edge`, or with both, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
 
 Anything the checker cannot parse or does not recognise is a denial, and bad
 input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four

@@ -71,7 +71,35 @@ spec:
           annotations:
             summary: {{ $service.name }} answers too many requests with 5xx; at this rate the monthly error budget lasts {{ ternary "2 days" "5 days" (eq $alert.name "Fast") }}.
         {{- end }}
+        # A canary without enough data pauses, and an aborted one leaves the Rollout
+        # degraded. Neither ends by itself, and Argo Rollouts has no time limit for them.
+        - alert: CanaryNeedsAttention
+          expr: {{ printf "max(rollout_info{namespace=\"observability\",exported_namespace=\"%s\",name=\"%s\",phase=~\"Paused|Timeout|Error|Abort|InvalidSpec\"}) > 0" $service.namespace $service.name | toJson }}
+          for: {{ $.Values.rules.stuckCanaryMinutes }}m
+          labels:
+            service: {{ $service.name }}
+            severity: critical
+          annotations:
+            summary: The canary of {{ $service.name }} is paused or failed for {{ $.Values.rules.stuckCanaryMinutes }} minutes and waits for a person.
     {{- end }}
+    # local-path does not enforce the size of the volume, so nothing else warns.
+    - name: storage
+      rules:
+        {{- $bytes := include "observability.storageBytes" . | int64 }}
+        - alert: MetricsVolumeFilling
+          expr: sum(vm_data_size_bytes{namespace="observability"}) > {{ divf (mulf $bytes 8) 10 | int64 }}
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: The metrics store uses more than 80 percent of its planned {{ .Values.metrics.storage }}.
+        - alert: MetricsDiskLow
+          expr: min(vm_free_disk_space_bytes{namespace="observability"}) < {{ $bytes }}
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: The disk under the metrics store has less than {{ .Values.metrics.storage }} free. The store stops writing when it is full, and every canary then pauses.
     # Without these targets every rule above is silent.
     - name: monitoring
       rules:
@@ -83,7 +111,7 @@ spec:
           annotations:
             summary: Alertmanager has no receiver, so nobody is notified of any alert.
         {{- end }}
-        {{- range $job := list "traefik-metrics" "kube-state-metrics" }}
+        {{- range $job := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         - alert: MetricsSourceMissing
           expr: absent(up{job="{{ $job }}"} == 1)
           for: 10m
@@ -91,6 +119,6 @@ spec:
             job: {{ $job }}
             severity: warning
           annotations:
-            summary: No metrics from {{ $job }}; canaries of all services are inconclusive.
+            summary: No metrics from {{ $job }}; {{ ternary "nobody is told about a canary that waits" "canaries of all services are inconclusive" (eq $job "argo-rollouts-metrics") }}.
         {{- end }}
 {{- end }}

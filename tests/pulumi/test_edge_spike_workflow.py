@@ -63,7 +63,10 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
     triggers = alert.get("on", alert.get(True))
     job = alert["jobs"]["alert"]
 
-    assert triggers["workflow_run"]["workflows"] == ["Edge Spike (k3d)"]
+    assert triggers["workflow_run"]["workflows"] == [
+        "Edge Spike (k3d)",
+        "Canary E2E (k3d)",
+    ]
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}
     for conclusion in ("failure", "timed_out", "cancelled"):

@@ -95,6 +95,67 @@ tests:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
                   podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
 
+  - it: the entry point of the load is off by default
+    template: charts/traefik/templates/deployment.yaml
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].ports", content: {name: load}, any: true}
+  - it: the load has its own ClusterIP Service
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: charts/traefik/templates/service.yaml
+    documentSelector: {path: metadata.name, value: traefik-load}
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal: {path: spec.ports, value: [{port: 8001, name: load, targetPort: load, protocol: TCP}]}
+  - it: the Service of the tunnel does not have the port of the load
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: charts/traefik/templates/service.yaml
+    documentSelector: {path: metadata.name, value: traefik}
+    asserts:
+      - lengthEqual: {path: spec.ports, count: 1}
+      - equal: {path: "spec.ports[0].port", value: 80}
+  - it: Traefik serves the Gateway of the load as well
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--providers.kubernetesgateway.gateways[1].name=edge-load"}
+  - it: the public Gateway has no listener for the load
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge}
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 3}
+      - notContains: {path: spec.listeners, content: {port: 8001}, any: true}
+  - it: the Gateway of the load admits only the website
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge-load}
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 1}
+      - equal:
+          path: "spec.listeners[0]"
+          value:
+            name: load
+            protocol: HTTP
+            port: 8001
+            allowedRoutes:
+              kinds: [{group: gateway.networking.k8s.io, kind: HTTPRoute}]
+              namespaces:
+                from: Selector
+                selector:
+                  matchExpressions:
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [website]}
+  - it: only the load pods of the website reach the port of the load
+    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 3}
+      - equal:
+          path: spec.ingress[2]
+          value:
+            ports: [{protocol: TCP, port: 8001}]
+            from:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
+                podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
+
   - it: the only cluster-wide binding does not reach Secrets
     template: templates/rbac.yaml
     documentSelector: {path: kind, value: ClusterRoleBinding}
