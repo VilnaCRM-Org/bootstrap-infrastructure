@@ -6,8 +6,11 @@ by digest, Pod Security ``restricted`` fields, a memory limit per container, no
 cluster-scoped or tenancy-owned kinds and namespaced objects in the release
 namespace. A consumer chart is checked with
 
-    helm template NAME CHART --namespace NS \
-        | python3 platform_chart_admission.py check - --namespace NS
+    helm template NAME CHART --namespace NS > render.yaml
+    python3 platform_chart_admission.py check render.yaml --namespace NS
+
+Anything the checker cannot parse or does not recognise is a denial: only the
+kinds in ALLOWED_KINDS pass, Lists are expanded, and RBAC is an allowlist.
 
 The script needs only Python and PyYAML.
 """
@@ -15,6 +18,7 @@ The script needs only Python and PyYAML.
 from __future__ import annotations
 
 import argparse
+import itertools
 import re
 import sys
 from collections.abc import Iterable, Sequence
@@ -25,41 +29,54 @@ from typing import Any
 import yaml
 
 IMAGE_DIGEST = re.compile(
-    r"[a-z0-9][a-z0-9._-]*(:[0-9]+)?(/[a-z0-9][a-z0-9._-]*)*@sha256:[0-9a-f]{64}"
+    r"[a-z0-9][a-z0-9._-]*(:\d+)?(/[a-z0-9][a-z0-9._-]*)*@sha256:[0-9a-f]{64}",
+    re.ASCII,  # \d must not match non-ASCII digits
 )
-EXPECT_DENY = re.compile(r"# expect-deny: (AD\d{3})")
 PRIORITY_CLASSES = frozenset({"vilna-prod", "vilna-batch", "vilna-test"})
-TENANCY_KINDS = frozenset({"Namespace", "ResourceQuota", "LimitRange", "NetworkPolicy"})
-DENIED_KINDS = frozenset(
+# (apiVersion, kind) pairs that pass. Anything else, including every
+# cluster-scoped kind such as RuntimeClass, is denied.
+APPS = "apps/v1"
+NETWORKING = "networking.k8s.io/v1"
+TENANCY_KINDS = frozenset(
     {
-        "ClusterRole",
-        "ClusterRoleBinding",
-        "CustomResourceDefinition",
-        "AppProject",
-        "Application",
-        "ApplicationSet",
-        "PersistentVolume",
-        "StorageClass",
-        "PriorityClass",
-        "IngressClass",
-        "ValidatingAdmissionPolicy",
-        "ValidatingAdmissionPolicyBinding",
-        "ValidatingWebhookConfiguration",
-        "MutatingWebhookConfiguration",
+        ("v1", "Namespace"),
+        ("v1", "ResourceQuota"),
+        ("v1", "LimitRange"),
+        (NETWORKING, "NetworkPolicy"),
     }
 )
-RBAC_KINDS = frozenset({"Role", "RoleBinding"})
-PROTECTED_RESOURCES = frozenset(
+WORKLOAD_KINDS = frozenset(
     {
-        "networkpolicies",
-        "resourcequotas",
-        "limitranges",
-        "roles",
-        "rolebindings",
-        "clusterroles",
-        "clusterrolebindings",
+        ("v1", "Pod"),
+        (APPS, "Deployment"),
+        (APPS, "StatefulSet"),
+        (APPS, "DaemonSet"),
+        ("batch/v1", "Job"),
+        ("batch/v1", "CronJob"),
+        ("argoproj.io/v1alpha1", "Rollout"),
     }
 )
+ALLOWED_KINDS = WORKLOAD_KINDS | frozenset(
+    {
+        ("v1", "ServiceAccount"),
+        ("v1", "ConfigMap"),
+        ("v1", "Service"),
+        ("gateway.networking.k8s.io/v1", "HTTPRoute"),
+        ("autoscaling/v2", "HorizontalPodAutoscaler"),
+        ("policy/v1", "PodDisruptionBudget"),
+        ("monitoring.coreos.com/v1", "ServiceMonitor"),
+        ("monitoring.coreos.com/v1", "PrometheusRule"),
+        ("argoproj.io/v1alpha1", "AnalysisTemplate"),
+        ("rbac.authorization.k8s.io/v1", "Role"),
+        ("rbac.authorization.k8s.io/v1", "RoleBinding"),
+    }
+)
+RBAC_GROUP = "rbac.authorization.k8s.io"
+# The only (apiGroup, resource, verb) tuples a Role may grant: peerDiscovery.
+ALLOWED_RULES = frozenset(
+    ("discovery.k8s.io", "endpointslices", verb) for verb in ("get", "list", "watch")
+)
+RULE_KEYS = ("apiGroups", "resources", "verbs")
 ALLOWED_VOLUMES = frozenset(
     {
         "name",
@@ -74,16 +91,18 @@ ALLOWED_VOLUMES = frozenset(
     }
 )
 HOST_FIELDS = ("hostNetwork", "hostPID", "hostIPC")
+CONTAINER_KEYS = ("initContainers", "containers", "ephemeralContainers")
 SECCOMP_TYPES = frozenset({"RuntimeDefault", "Localhost"})
 RULES = {
     "AD001": "image pinned by sha256 digest, never a tag or latest",
-    "AD002": "Pod Security restricted container and pod fields",
+    "AD002": "Pod Security restricted container and pod fields, effective values",
     "AD003": "no host namespaces, host ports or non-restricted volume types",
     "AD004": "memory limit on every container",
-    "AD005": "no cluster-scoped kind and no tenancy-owned kind",
+    "AD005": "only allowlisted kinds; no cluster-scoped or tenancy-owned kind",
     "AD006": "namespaced objects live in the release namespace",
-    "AD007": "no wildcard or protected-resource RBAC rule",
+    "AD007": "RBAC allowlist: read endpointslices, bound to ServiceAccounts here",
     "AD008": "priorityClassName is one of the service classes",
+    "AD009": "malformed or unrecognised structure",
 }
 
 
@@ -109,131 +128,279 @@ def load_documents(text: str) -> list[dict[str, Any]]:
     return documents
 
 
+def _map(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _label(doc: dict[str, Any]) -> str:
-    meta = doc.get("metadata") or {}
-    return f"{doc.get('kind', '?')}/{meta.get('name', '?')}"
+    return f"{doc.get('kind', '?')}/{_map(doc.get('metadata')).get('name', '?')}"
+
+
+def _expand_item(item: Any, found: list[Finding]) -> list[Any]:
+    if not isinstance(item, dict):
+        found.append(Finding("AD009", "document", "every item must be a mapping"))
+        return []
+    kind = item.get("kind")
+    if not (isinstance(kind, str) and kind.endswith("List") and "items" in item):
+        return [item]
+    if not isinstance(item["items"], list):
+        found.append(Finding("AD009", _label(item), "items must be a list"))
+        return []
+    return _expand(item["items"], found)
+
+
+def _expand(items: Iterable[Any], found: list[Finding]) -> list[Any]:
+    """Flatten ``*List`` documents recursively; a non-mapping item is a denial."""
+    return [doc for item in items for doc in _expand_item(item, found)]
+
+
+def _section(
+    value: Any, target: str, name: str, found: list[Finding]
+) -> dict[str, Any]:
+    """Return an optional mapping field; a present non-mapping is a denial."""
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    found.append(Finding("AD009", target, f"{name} must be a mapping"))
+    return {}
+
+
+def _dig(doc: dict[str, Any], *path: str) -> dict[str, Any] | None:
+    node: Any = doc
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, dict) else None
 
 
 def _pod_spec(doc: dict[str, Any]) -> dict[str, Any] | None:
     """Return the pod spec of a workload document, or None."""
-    spec = doc.get("spec") or {}
     kind = doc.get("kind")
     if kind == "Pod":
-        return spec
+        return _dig(doc, "spec")
     if kind == "CronJob":
-        spec = (spec.get("jobTemplate") or {}).get("spec") or {}
-    template = spec.get("template")
-    if isinstance(template, dict) and isinstance(template.get("spec"), dict):
-        return template["spec"]
-    return None
+        return _dig(doc, "spec", "jobTemplate", "spec", "template", "spec")
+    return _dig(doc, "spec", "template", "spec")
 
 
-def _containers(pod: dict[str, Any]) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = []
-    for key in ("initContainers", "containers"):
-        found.extend(pod.get(key) or [])
-    return found
-
-
-def _container_findings(
-    target: str, container: dict[str, Any], pod: dict[str, Any]
-) -> list[Finding]:
-    name = f"{target} container {container.get('name', '?')}"
-    context = container.get("securityContext") or {}
-    pod_context = pod.get("securityContext") or {}
-    image = str(container.get("image", ""))
-    findings = []
-    if not IMAGE_DIGEST.fullmatch(image):
-        findings.append(
-            Finding(
-                "AD001", name, f"image {image!r} must be repository@sha256:<64 hex>"
-            )
-        )
+def _security_problems(
+    context: dict[str, Any],
+    pod_context: dict[str, Any],
+    name: str,
+    found: list[Finding],
+) -> list[str]:
     problems = []
     if context.get("allowPrivilegeEscalation") is not False:
         problems.append("allowPrivilegeEscalation must be false")
     if context.get("privileged"):
         problems.append("privileged must not be set")
-    capabilities = context.get("capabilities") or {}
-    if "ALL" not in (capabilities.get("drop") or []):
+    capabilities = _section(context.get("capabilities"), name, "capabilities", found)
+    drop = capabilities.get("drop")
+    if not (isinstance(drop, list) and "ALL" in drop):
         problems.append("capabilities.drop must contain ALL")
     if capabilities.get("add"):
         problems.append("capabilities.add must be empty")
-    if not (context.get("runAsNonRoot") or pod_context.get("runAsNonRoot")):
-        problems.append("runAsNonRoot must be true")
-    seccomp = (context.get("seccompProfile") or pod_context.get("seccompProfile")) or {}
-    if seccomp.get("type") not in SECCOMP_TYPES:
-        problems.append("seccompProfile must be RuntimeDefault or Localhost")
-    findings.extend(Finding("AD002", name, problem) for problem in problems)
-    if any(port.get("hostPort") for port in container.get("ports") or []):
-        findings.append(Finding("AD003", name, "hostPort must not be set"))
-    limits = (container.get("resources") or {}).get("limits") or {}
+    # The effective value is the container's when it sets one, else the pod's.
+    effective = context if "runAsNonRoot" in context else pod_context
+    if effective.get("runAsNonRoot") is not True:
+        problems.append("the effective runAsNonRoot must be exactly true")
+    if _is_root_uid(context.get("runAsUser")):
+        problems.append("runAsUser must not be 0")
+    effective = context if "seccompProfile" in context else pod_context
+    seccomp_type = _map(effective.get("seccompProfile")).get("type")
+    if not (isinstance(seccomp_type, str) and seccomp_type in SECCOMP_TYPES):
+        problems.append(
+            "the effective seccompProfile must be RuntimeDefault or Localhost"
+        )
+    return problems
+
+
+def _container_findings(
+    target: str, container: dict[str, Any], pod_context: dict[str, Any]
+) -> list[Finding]:
+    name = f"{target} container {container.get('name', '?')}"
+    found: list[Finding] = []
+    context = _section(container.get("securityContext"), name, "securityContext", found)
+    image = str(container.get("image", ""))
+    if not IMAGE_DIGEST.fullmatch(image):
+        message = f"image {image!r} must be repository@sha256:<64 hex>"
+        found.append(Finding("AD001", name, message))
+    problems = _security_problems(context, pod_context, name, found)
+    found.extend(Finding("AD002", name, problem) for problem in problems)
+    ports = container.get("ports")
+    if isinstance(ports, list) and any(_map(port).get("hostPort") for port in ports):
+        found.append(Finding("AD003", name, "hostPort must not be set"))
+    resources = _section(container.get("resources"), name, "resources", found)
+    limits = _section(resources.get("limits"), name, "resources.limits", found)
     if "memory" not in limits:
-        findings.append(Finding("AD004", name, "resources.limits.memory is required"))
-    return findings
+        found.append(Finding("AD004", name, "resources.limits.memory is required"))
+    return found
+
+
+def _is_root_uid(value: Any) -> bool:
+    return type(value) is int and value == 0
+
+
+def _volume_findings(target: str, pod: dict[str, Any]) -> list[Finding]:
+    volumes = pod.get("volumes")
+    if volumes is None:
+        return []
+    if not _list_of_mappings(volumes):
+        return [Finding("AD009", target, "volumes must be a list of mappings")]
+    found = []
+    for volume in volumes:
+        extra = sorted(str(key) for key in set(volume) - ALLOWED_VOLUMES)
+        if extra:
+            message = f"volume {volume.get('name', '?')} uses {extra[0]}; not allowed"
+            found.append(Finding("AD003", target, message))
+    return found
+
+
+def _container_list_findings(
+    target: str, pod: dict[str, Any], context: dict[str, Any]
+) -> list[Finding]:
+    found: list[Finding] = []
+    for key in CONTAINER_KEYS:
+        containers = pod.get(key)
+        if containers is None:
+            continue
+        if not _list_of_mappings(containers):
+            found.append(Finding("AD009", target, f"{key} must be a list of mappings"))
+            continue
+        for container in containers:
+            found.extend(_container_findings(target, container, context))
+    return found
+
+
+def _list_of_mappings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
 
 
 def _pod_findings(target: str, pod: dict[str, Any]) -> list[Finding]:
-    findings = [
+    found = [
         Finding("AD003", target, f"{field} must not be true")
         for field in HOST_FIELDS
         if pod.get(field)
     ]
-    for volume in pod.get("volumes") or []:
-        extra = sorted(set(volume) - ALLOWED_VOLUMES)
-        if extra:
-            message = f"volume {volume.get('name', '?')} uses {extra[0]}; not allowed"
-            findings.append(Finding("AD003", target, message))
+    context = _section(pod.get("securityContext"), target, "securityContext", found)
+    if _is_root_uid(context.get("runAsUser")):
+        found.append(Finding("AD002", target, "pod runAsUser must not be 0"))
+    found.extend(_volume_findings(target, pod))
     priority = pod.get("priorityClassName")
-    if priority is not None and priority not in PRIORITY_CLASSES:
+    if priority is not None and not (
+        isinstance(priority, str) and priority in PRIORITY_CLASSES
+    ):
         message = (
             f"priorityClassName {priority!r} must be one of {sorted(PRIORITY_CLASSES)}"
         )
-        findings.append(Finding("AD008", target, message))
-    for container in _containers(pod):
-        findings.extend(_container_findings(target, container, pod))
-    return findings
+        found.append(Finding("AD008", target, message))
+    found.extend(_container_list_findings(target, pod, context))
+    return found
 
 
-def _rbac_findings(target: str, doc: dict[str, Any]) -> list[Finding]:
-    findings = []
-    for rule in doc.get("rules") or []:
-        used = [
-            value
-            for key in ("apiGroups", "resources", "verbs")
-            for value in rule.get(key) or []
-        ]
-        if "*" in used:
-            findings.append(Finding("AD007", target, "a rule must not use a wildcard"))
-        protected = sorted(PROTECTED_RESOURCES & set(rule.get("resources") or []))
-        if protected:
-            message = f"a rule must not grant {protected[0]}"
-            findings.append(Finding("AD007", target, message))
-    return findings
+def _rule_findings(target: str, rule: Any) -> list[Finding]:
+    if not isinstance(rule, dict):
+        return [Finding("AD009", target, "every rule must be a mapping")]
+    found = [
+        Finding("AD007", target, f"rule key {key!r} is not admitted")
+        for key in sorted(str(item) for item in set(rule) - set(RULE_KEYS))
+    ]
+    for key in RULE_KEYS:
+        values = rule.get(key)
+        if not (
+            isinstance(values, list)
+            and values
+            and all(isinstance(item, str) for item in values)
+        ):
+            message = f"rule {key} must be a non-empty list of strings"
+            found.append(Finding("AD007", target, message))
+    if found:
+        return found
+    for group, resource, verb in itertools.product(*(rule[key] for key in RULE_KEYS)):
+        if (group, resource, verb) not in ALLOWED_RULES:
+            message = (
+                f"grants {verb} on {group or 'core'}/{resource}; only read access "
+                "to discovery.k8s.io/endpointslices is admitted"
+            )
+            found.append(Finding("AD007", target, message))
+    return found
+
+
+def _role_findings(target: str, doc: dict[str, Any]) -> list[Finding]:
+    rules = doc.get("rules")
+    if rules is None:
+        return []
+    if not isinstance(rules, list):
+        return [Finding("AD009", target, "rules must be a list")]
+    return [item for rule in rules for item in _rule_findings(target, rule)]
+
+
+def _binding_findings(
+    target: str, doc: dict[str, Any], namespace: str, roles: set[Any]
+) -> list[Finding]:
+    found: list[Finding] = []
+    ref = _section(doc.get("roleRef"), target, "roleRef", found)
+    if ref.get("kind") != "Role" or ref.get("apiGroup") != RBAC_GROUP:
+        found.append(Finding("AD007", target, "roleRef must be a rbac Role"))
+    elif not (isinstance(ref.get("name"), str) and ref["name"] in roles):
+        name = ref.get("name")
+        message = f"Role {name!r} is not in this render, so its rules are unchecked"
+        found.append(Finding("AD007", target, message))
+    subjects = doc.get("subjects")
+    if not isinstance(subjects, list) or not subjects:
+        found.append(Finding("AD007", target, "subjects must be a non-empty list"))
+        return found
+    for subject in subjects:
+        item = _map(subject)
+        if item.get("kind") != "ServiceAccount" or item.get("namespace") != namespace:
+            message = f"subject must be a ServiceAccount in namespace {namespace!r}"
+            found.append(Finding("AD007", target, message))
+    return found
+
+
+def _identity(doc: dict[str, Any]) -> tuple[Any, Any]:
+    return doc.get("apiVersion"), doc.get("kind")
 
 
 def _document_findings(
-    doc: dict[str, Any], namespace: str, allow_tenancy_kinds: bool
+    doc: dict[str, Any], namespace: str, allow_tenancy_kinds: bool, roles: set[str]
 ) -> list[Finding]:
     target = _label(doc)
     kind = doc.get("kind")
-    findings = []
-    if kind in DENIED_KINDS or (kind in TENANCY_KINDS and not allow_tenancy_kinds):
-        findings.append(Finding("AD005", target, f"kind {kind} is not admitted"))
-    found = (doc.get("metadata") or {}).get("namespace")
-    if kind not in TENANCY_KINDS and found not in (None, namespace):
-        message = f"namespace {found!r} must be the release namespace {namespace!r}"
-        findings.append(Finding("AD006", target, message))
-    if kind in RBAC_KINDS:
-        findings.extend(_rbac_findings(target, doc))
-    pod = _pod_spec(doc)
-    if pod is not None:
-        findings.extend(_pod_findings(target, pod))
-    return findings
+    identity = _identity(doc)
+    if not _both_strings(identity) or not (
+        identity in ALLOWED_KINDS or (allow_tenancy_kinds and identity in TENANCY_KINDS)
+    ):
+        message = f"{doc.get('apiVersion')} {kind} is not an admitted kind"
+        return [Finding("AD005", target, message)]
+    found: list[Finding] = []
+    meta = _section(doc.get("metadata"), target, "metadata", found)
+    if kind == "Namespace":
+        if meta.get("name") != namespace:
+            message = f"Namespace must be the release namespace {namespace!r}"
+            found.append(Finding("AD006", target, message))
+    elif meta.get("namespace") not in (None, namespace):
+        message = f"namespace {meta['namespace']!r} must be {namespace!r}"
+        found.append(Finding("AD006", target, message))
+    if kind == "Role":
+        found.extend(_role_findings(target, doc))
+    if kind == "RoleBinding":
+        found.extend(_binding_findings(target, doc, namespace, roles))
+    if identity in WORKLOAD_KINDS:
+        pod = _pod_spec(doc)
+        if pod is None:
+            found.append(Finding("AD009", target, "no pod spec found"))
+        else:
+            found.extend(_pod_findings(target, pod))
+    return found
+
+
+def _both_strings(value: Any) -> bool:
+    return all(isinstance(item, str) for item in value)
 
 
 def check_documents(
-    documents: Iterable[dict[str, Any]],
+    documents: Iterable[Any],
     *,
     namespace: str,
     allow_tenancy_kinds: bool = False,
@@ -243,32 +410,18 @@ def check_documents(
     ``allow_tenancy_kinds`` admits Namespace, ResourceQuota, LimitRange and
     NetworkPolicy, as a client cluster without platform/tenancy renders them.
     """
-    return [
-        finding
-        for doc in documents
-        for finding in _document_findings(doc, namespace, allow_tenancy_kinds)
-    ]
-
-
-def check_fail_fixtures(directory: Path, *, namespace: str) -> list[Finding]:
-    """Check that each fixture under ``directory`` is denied by its expected rule."""
-    findings = []
-    for path in sorted(directory.glob("*.yaml")):
-        text = path.read_text(encoding="utf-8")
-        header = EXPECT_DENY.match(text.splitlines()[0] if text else "")
-        if header is None:
-            findings.append(
-                Finding("AD000", path.name, "line 1 must be '# expect-deny: ADnnn'")
-            )
-            continue
-        denied = {
-            item.rule
-            for item in check_documents(load_documents(text), namespace=namespace)
-        }
-        if header.group(1) not in denied:
-            message = f"expected {header.group(1)}, got {sorted(denied) or 'no denial'}"
-            findings.append(Finding("AD000", path.name, message))
-    return findings
+    found: list[Finding] = []
+    expanded = _expand(documents, found)
+    roles = {
+        name
+        for doc in expanded
+        if doc.get("kind") == "Role"
+        for name in [_map(doc.get("metadata")).get("name")]
+        if isinstance(name, str)
+    }
+    for doc in expanded:
+        found.extend(_document_findings(doc, namespace, allow_tenancy_kinds, roles))
+    return found
 
 
 def _read(source: str) -> str:
@@ -284,9 +437,6 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("source")
     check.add_argument("--namespace", required=True)
     check.add_argument("--allow-tenancy-kinds", action="store_true")
-    fixtures = sub.add_parser("fixtures", help="check the expect-deny fixtures")
-    fixtures.add_argument("directory")
-    fixtures.add_argument("--namespace", default="default")
     return parser
 
 
@@ -294,17 +444,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; return 1 on a denial, 2 on unreadable input."""
     args = _build_parser().parse_args(argv)
     try:
-        if args.command == "check":
-            documents = load_documents(_read(args.source))
-            found = check_documents(
-                documents,
-                namespace=args.namespace,
-                allow_tenancy_kinds=args.allow_tenancy_kinds,
-            )
-        else:
-            found = check_fail_fixtures(Path(args.directory), namespace=args.namespace)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        found = check_documents(
+            load_documents(_read(args.source)),
+            namespace=args.namespace,
+            allow_tenancy_kinds=args.allow_tenancy_kinds,
+        )
+    except (OSError, ValueError, yaml.YAMLError, TypeError, AttributeError) as exc:
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     for item in found:
         print(item.render(), file=sys.stderr)

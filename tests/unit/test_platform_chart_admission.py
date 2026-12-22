@@ -1,4 +1,4 @@
-"""Rules AD001-AD008 of the offline chart admission checker (S7.11)."""
+"""Rules AD001-AD009 of the offline chart admission checker (S7.11)."""
 
 from __future__ import annotations
 
@@ -15,29 +15,87 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 adm = importlib.import_module("platform_chart_admission")
-FIXTURES = ROOT / "tests/fixtures/chart-admission"
+cases = importlib.import_module("platform_chart_admission_cases")
 DIGEST = "sha256:" + "b" * 64
+RBAC = "rbac.authorization.k8s.io/v1"
 
 
 def base() -> dict[str, Any]:
-    return yaml.safe_load((FIXTURES / "pass/plain-deployment.yaml").read_text())
+    return cases.base()
+
+
+def write(path: Path, *docs: Any) -> Path:
+    path.write_text(yaml.safe_dump_all(docs), encoding="utf-8")
+    return path
 
 
 def pod(doc: dict[str, Any]) -> dict[str, Any]:
     return doc["spec"]["template"]["spec"]
 
 
-def rules(*docs: dict[str, Any], tenancy: bool = False) -> list[str]:
+def container(doc: dict[str, Any]) -> dict[str, Any]:
+    return pod(doc)["containers"][0]
+
+
+def rules(*docs: Any, tenancy: bool = False) -> list[str]:
     found = adm.check_documents(docs, namespace="default", allow_tenancy_kinds=tenancy)
     return sorted({item.rule for item in found})
+
+
+def role(*rule: dict[str, Any], name: str = "r") -> dict[str, Any]:
+    return {
+        "apiVersion": RBAC,
+        "kind": "Role",
+        "metadata": {"name": name, "namespace": "default"},
+        "rules": list(rule),
+    }
+
+
+READ = {
+    "apiGroups": ["discovery.k8s.io"],
+    "resources": ["endpointslices"],
+    "verbs": ["get", "list", "watch"],
+}
+
+
+def binding(**changes: Any) -> dict[str, Any]:
+    doc = {
+        "apiVersion": RBAC,
+        "kind": "RoleBinding",
+        "metadata": {"name": "b", "namespace": "default"},
+        "roleRef": {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "Role",
+            "name": "r",
+        },
+        "subjects": [{"kind": "ServiceAccount", "name": "w", "namespace": "default"}],
+    }
+    doc.update(changes)
+    return doc
 
 
 def test_the_pass_fixture_is_admitted() -> None:
     assert rules(base()) == []
 
 
-def test_every_fail_fixture_is_denied_by_its_expected_rule() -> None:
-    assert adm.check_fail_fixtures(FIXTURES / "fail", namespace="default") == []
+def test_the_case_table_is_consistent() -> None:
+    assert cases.check_cases() == []
+
+
+@pytest.mark.parametrize("name", sorted(cases.DENIED))
+def test_every_denied_case_hits_its_expected_rule(name: str) -> None:
+    rule = cases.DENIED[name][0]
+    found = adm.check_documents(cases.denied_documents(name), namespace="default")
+    assert rule in {item.rule for item in found}
+
+
+def test_a_denied_case_that_passes_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cases, "DENIED", {"fine": ("AD004", lambda doc: None)})
+    found = cases.check_cases()
+    assert [(item.rule, item.target) for item in found] == [("AD000", "fine")]
+    assert "expected AD004, got no denial" in found[0].message
+    monkeypatch.setattr(cases, "DENIED", {"fine": ("AD004", lambda doc: [{}])})
+    assert "got ['AD005']" in cases.check_cases()[0].message
 
 
 @pytest.mark.parametrize(
@@ -52,7 +110,7 @@ def test_every_fail_fixture_is_denied_by_its_expected_rule() -> None:
 )
 def test_images_without_a_pure_digest_are_denied(image: str) -> None:
     doc = base()
-    pod(doc)["containers"][0]["image"] = image
+    container(doc)["image"] = image
     assert rules(doc) == ["AD001"]
 
 
@@ -66,27 +124,101 @@ def test_images_without_a_pure_digest_are_denied(image: str) -> None:
 )
 def test_digest_pinned_images_are_admitted(image: str) -> None:
     doc = base()
-    pod(doc)["containers"][0]["image"] = image
+    container(doc)["image"] = image
     assert rules(doc) == []
 
 
-def test_init_containers_are_checked_too() -> None:
+@pytest.mark.parametrize("key", ["initContainers", "ephemeralContainers"])
+def test_init_and_ephemeral_containers_are_checked_too(key: str) -> None:
     doc = base()
-    init = copy.deepcopy(pod(doc)["containers"][0])
-    init["image"] = "x:latest"
-    pod(doc)["initContainers"] = [init]
+    extra = copy.deepcopy(container(doc))
+    extra["image"] = "x:latest"
+    pod(doc)[key] = [extra]
     found = adm.check_documents([doc], namespace="default")
     assert [item.rule for item in found] == ["AD001"]
     assert "container website" in found[0].target
 
 
+def test_a_container_runas_non_root_false_beats_a_pod_true() -> None:
+    doc = base()
+    container(doc)["securityContext"]["runAsNonRoot"] = False
+    assert rules(doc) == ["AD002"]
+
+
+def test_runas_non_root_must_be_exactly_true_in_the_effective_place() -> None:
+    doc = base()
+    container(doc)["securityContext"]["runAsNonRoot"] = "true"
+    assert rules(doc) == ["AD002"]
+    container(doc)["securityContext"]["runAsNonRoot"] = True
+    pod(doc)["securityContext"]["runAsNonRoot"] = False
+    assert rules(doc) == []
+    del container(doc)["securityContext"]["runAsNonRoot"]
+    assert rules(doc) == ["AD002"]
+    del pod(doc)["securityContext"]["runAsNonRoot"]
+    assert rules(doc) == ["AD002"]
+
+
+@pytest.mark.parametrize("level", ["pod", "container"])
+def test_runas_user_zero_is_denied_at_both_levels(level: str) -> None:
+    doc = base()
+    context = pod(doc)["securityContext"] if level == "pod" else None
+    context = context or container(doc)["securityContext"]
+    context["runAsUser"] = 0
+    assert rules(doc) == ["AD002"]
+    context["runAsUser"] = False
+    assert rules(doc) == []
+    context["runAsUser"] = 10001
+    assert rules(doc) == []
+
+
+def test_the_effective_seccomp_profile_is_the_containers_when_set() -> None:
+    doc = base()
+    container(doc)["securityContext"]["seccompProfile"] = {"type": "Unconfined"}
+    assert rules(doc) == ["AD002"]
+    container(doc)["securityContext"]["seccompProfile"] = {"type": "Localhost"}
+    pod(doc)["securityContext"]["seccompProfile"] = {"type": "Unconfined"}
+    assert rules(doc) == []
+    del container(doc)["securityContext"]["seccompProfile"]
+    assert rules(doc) == ["AD002"]
+    pod(doc)["securityContext"]["seccompProfile"] = {"type": ["RuntimeDefault"]}
+    assert rules(doc) == ["AD002"]
+    del pod(doc)["securityContext"]["seccompProfile"]
+    assert rules(doc) == ["AD002"]
+
+
 def test_container_level_settings_replace_the_pod_level_ones() -> None:
     doc = base()
-    context = pod(doc)["containers"][0]["securityContext"]
+    context = container(doc)["securityContext"]
     context["runAsNonRoot"] = True
     context["seccompProfile"] = {"type": "Localhost"}
     del pod(doc)["securityContext"]
     assert rules(doc) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("privileged", True),
+        ("allowPrivilegeEscalation", True),
+        ("allowPrivilegeEscalation", None),
+    ],
+)
+def test_privilege_fields_are_denied(field: str, value: Any) -> None:
+    doc = base()
+    container(doc)["securityContext"][field] = value
+    assert rules(doc) == ["AD002"]
+
+
+def test_capabilities_must_drop_all_as_a_list_and_add_nothing() -> None:
+    doc = base()
+    capabilities = container(doc)["securityContext"]["capabilities"]
+    capabilities["drop"] = "ALL"
+    assert rules(doc) == ["AD002"]
+    capabilities["drop"] = ["ALL"]
+    capabilities["add"] = ["NET_ADMIN"]
+    assert rules(doc) == ["AD002"]
+    container(doc)["securityContext"]["capabilities"] = "x"
+    assert rules(doc) == ["AD002", "AD009"]
 
 
 def test_cronjob_and_pod_workloads_are_found() -> None:
@@ -97,88 +229,236 @@ def test_cronjob_and_pod_workloads_are_found() -> None:
         "metadata": {"name": "c"},
         "spec": {"jobTemplate": {"spec": {"template": deployment["spec"]["template"]}}},
     }
-    single = {"kind": "Pod", "metadata": {"name": "p"}, "spec": pod(deployment)}
+    single = {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"name": "p"},
+        "spec": pod(deployment),
+    }
     assert rules(cron, single) == []
-    pod(deployment)["containers"][0]["image"] = "x"
+    container(deployment)["image"] = "x"
     cron["spec"]["jobTemplate"]["spec"]["template"] = deployment["spec"]["template"]
     single["spec"] = pod(deployment)
     assert rules(cron) == ["AD001"] and rules(single) == ["AD001"]
 
 
+@pytest.mark.parametrize("spec", [None, {}, {"template": "x"}, {"template": {}}])
+def test_a_workload_without_a_pod_spec_is_denied(spec: Any) -> None:
+    doc = {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {}, "spec": spec}
+    assert rules(doc) == ["AD009"]
+
+
 @pytest.mark.parametrize(
-    "spec",
-    [None, {}, {"template": "x"}, {"template": {}}],
+    ("api", "kind", "allowed"),
+    [
+        ("node.k8s.io/v1", "RuntimeClass", False),
+        ("v1", "Deployment", False),
+        ("apps/v1", "Service", False),
+        ("v1", ["x"], False),
+        (["v1"], "Service", False),
+        (None, None, False),
+        ("v1", "Service", True),
+        ("v1", "Namespace", False),
+        ("rbac.authorization.k8s.io/v1", "ClusterRole", False),
+    ],
 )
-def test_documents_without_a_pod_spec_have_no_workload_findings(
-    spec: dict[str, Any] | None,
+def test_only_allowlisted_api_version_and_kind_pairs_pass(
+    api: Any, kind: Any, allowed: bool
 ) -> None:
-    doc = {"kind": "Service", "metadata": {"name": "s"}, "spec": spec}
-    assert rules(doc) == []
+    doc = {"apiVersion": api, "kind": kind, "metadata": {"name": "x"}}
+    assert (rules(doc) == []) is allowed
 
 
 def test_documents_without_metadata_are_labelled_with_question_marks() -> None:
     found = adm.check_documents([{"kind": "ClusterRole"}], namespace="default")
-    assert found[0].render() == "AD005 ClusterRole/?: kind ClusterRole is not admitted"
-    assert adm.check_documents([{}], namespace="default") == []
+    assert (
+        found[0].render()
+        == "AD005 ClusterRole/?: None ClusterRole is not an admitted kind"
+    )
 
 
-def test_volume_without_a_name_is_still_checked() -> None:
+def test_metadata_must_be_a_mapping() -> None:
+    doc = {"apiVersion": "v1", "kind": "Service", "metadata": "x"}
+    assert rules(doc) == ["AD009"]
+
+
+def test_volumes_are_checked_for_shape_and_type() -> None:
     doc = base()
-    pod(doc)["volumes"] = [{"hostPath": {"path": "/"}}]
+    pod(doc)["volumes"] = [{"hostPath": {"path": "/"}, 5: 1}]
     found = adm.check_documents([doc], namespace="default")
-    assert "volume ? uses hostPath" in found[0].message
+    assert [item.rule for item in found] == ["AD003"]
+    assert "volume ? uses 5" in found[0].message
+    for bad in ("x", ["x"]):
+        pod(doc)["volumes"] = bad
+        assert rules(doc) == ["AD009"]
+    del pod(doc)["volumes"]
+    assert rules(doc) == []
 
 
-def test_tenancy_kinds_follow_the_switch_and_ignore_the_namespace() -> None:
-    quota = {"kind": "ResourceQuota", "metadata": {"name": "q", "namespace": "x"}}
+def test_host_ports_and_host_namespaces_are_denied() -> None:
+    doc = base()
+    container(doc)["ports"] = [{"containerPort": 8080}, "x"]
+    assert rules(doc) == []
+    container(doc)["ports"] = [{"containerPort": 8080, "hostPort": 80}]
+    assert rules(doc) == ["AD003"]
+    container(doc)["ports"] = "x"
+    assert rules(doc) == []
+    pod(doc)["hostPID"] = True
+    assert rules(doc) == ["AD003"]
+
+
+def test_memory_limits_and_nested_mappings_are_required() -> None:
+    doc = base()
+    container(doc)["resources"] = {"limits": {"cpu": "1"}}
+    assert rules(doc) == ["AD004"]
+    container(doc)["resources"] = {"limits": "x"}
+    assert rules(doc) == ["AD004", "AD009"]
+    container(doc)["resources"] = "x"
+    assert rules(doc) == ["AD004", "AD009"]
+
+
+@pytest.mark.parametrize("value", [["a"], "x"])
+def test_container_lists_must_hold_mappings(value: Any) -> None:
+    doc = base()
+    pod(doc)["containers"] = value
+    assert rules(doc) == ["AD009"]
+
+
+def test_security_context_must_be_a_mapping() -> None:
+    doc = base()
+    pod(doc)["securityContext"] = "x"
+    assert rules(doc) == ["AD002", "AD009"]
+    pod(doc)["securityContext"] = None
+    container(doc)["securityContext"] = None
+    assert rules(doc) == ["AD002"]
+
+
+def test_tenancy_kinds_follow_the_switch_and_need_the_release_namespace() -> None:
+    quota = {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "q"}}
     assert rules(quota) == ["AD005"]
     assert rules(quota, tenancy=True) == []
+    quota["metadata"]["namespace"] = "x"
+    assert rules(quota, tenancy=True) == ["AD006"]
+    space = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "default"}}
+    assert rules(space, tenancy=True) == []
+    space["metadata"]["name"] = "kube-system"
+    assert rules(space, tenancy=True) == ["AD006"]
 
 
-def test_other_namespaces_are_denied_for_namespaced_kinds() -> None:
-    service = {"kind": "Service", "metadata": {"name": "s", "namespace": "other"}}
+def test_other_namespaces_are_denied_for_every_namespaced_kind() -> None:
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "s", "namespace": "other"},
+    }
     assert rules(service) == ["AD006"]
     service["metadata"]["namespace"] = "default"
     assert rules(service) == []
 
 
-def test_read_only_endpointslice_role_is_admitted() -> None:
-    role = {
-        "kind": "Role",
-        "metadata": {"name": "r", "namespace": "default"},
-        "rules": [
-            {
-                "apiGroups": ["discovery.k8s.io"],
-                "resources": ["endpointslices"],
-                "verbs": ["get", "list", "watch"],
-            }
-        ],
-    }
-    assert rules(role) == []
-    del role["rules"]
-    assert rules(role) == []
+def test_lists_are_expanded_recursively() -> None:
+    quota = {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "q"}}
+    inner = {"apiVersion": "v1", "kind": "List", "items": [quota]}
+    outer = {"apiVersion": "v1", "kind": "ServiceList", "items": [inner]}
+    assert rules(outer) == ["AD005"]
+    assert rules(outer, tenancy=True) == []
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"kind": "List", "items": ["x"]},
+        {"kind": "List", "items": "x"},
+        {"kind": "List", "items": [{"kind": "List", "items": [1]}]},
+    ],
+)
+def test_malformed_lists_are_denied(document: dict[str, Any]) -> None:
+    assert rules(document) == ["AD009"]
+
+
+def test_a_list_without_items_is_an_unknown_kind() -> None:
+    assert rules({"apiVersion": "v1", "kind": "List"}) == ["AD005"]
+
+
+def test_non_mapping_top_level_items_are_denied() -> None:
+    assert rules("x", None) == ["AD009"]
+
+
+def test_the_read_only_endpointslice_role_and_its_binding_are_admitted() -> None:
+    assert rules(role(READ), binding()) == []
+    assert rules(role()) == []
+    no_rules = role()
+    del no_rules["rules"]
+    assert rules(no_rules) == []
 
 
 @pytest.mark.parametrize(
     ("rule", "message"),
     [
-        ({"apiGroups": [""], "resources": ["pods"], "verbs": ["*"]}, "wildcard"),
-        ({"resources": ["rolebindings"], "verbs": ["create"]}, "rolebindings"),
+        ({**READ, "verbs": ["get", "delete"]}, "grants delete on discovery.k8s.io"),
+        ({**READ, "verbs": ["*"]}, "grants * on"),
+        ({**READ, "resources": ["*"]}, "grants get on discovery.k8s.io/*"),
+        ({**READ, "apiGroups": [""]}, "grants get on core/endpointslices"),
+        ({**READ, "resourceNames": ["x"]}, "rule key 'resourceNames'"),
+        ({"nonResourceURLs": ["/x"], "verbs": ["get"]}, "rule key 'nonResourceURLs'"),
+        ({**READ, "verbs": "get"}, "rule verbs must be a non-empty list"),
+        ({**READ, "verbs": []}, "rule verbs must be a non-empty list"),
+        ({**READ, "verbs": [1]}, "rule verbs must be a non-empty list"),
+        ({**READ, 7: 1}, "rule key '7'"),
     ],
 )
-def test_wildcard_and_protected_rbac_rules_are_denied(
-    rule: dict[str, Any], message: str
+def test_role_rules_are_an_allowlist(rule: dict[str, Any], message: str) -> None:
+    found = adm.check_documents([role(rule)], namespace="default")
+    assert {item.rule for item in found} == {"AD007"}
+    assert any(message in item.message for item in found)
+
+
+def test_malformed_roles_are_denied() -> None:
+    assert rules(role("x")) == ["AD009"]
+    bad = role()
+    bad["rules"] = "x"
+    assert rules(bad) == ["AD009"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"roleRef": {"apiGroup": RBAC[:-3], "kind": "ClusterRole", "name": "admin"}},
+        {"roleRef": {"apiGroup": "x", "kind": "Role", "name": "r"}},
+        {"roleRef": {"apiGroup": RBAC[:-3], "kind": "Role", "name": "ghost"}},
+        {"roleRef": {"apiGroup": RBAC[:-3], "kind": "Role", "name": ["r"]}},
+        {"roleRef": "x"},
+        {"subjects": []},
+        {"subjects": "x"},
+        {"subjects": ["x"]},
+        {"subjects": [{"kind": "User", "name": "x"}]},
+        {
+            "subjects": [
+                {"kind": "ServiceAccount", "name": "x", "namespace": "kube-system"}
+            ]
+        },
+    ],
+)
+def test_role_bindings_are_bound_to_a_role_in_the_render_and_local_accounts(
+    changes: dict[str, Any],
 ) -> None:
-    role = {"kind": "Role", "metadata": {"name": "r"}, "rules": [rule]}
-    found = adm.check_documents([role], namespace="default")
-    assert [item.rule for item in found] == ["AD007"]
-    assert message in found[0].message
+    found = rules(role(READ), binding(**changes))
+    assert "AD007" in found
 
 
-def test_service_priority_classes_are_admitted() -> None:
+def test_a_role_with_an_unhashable_name_does_not_crash() -> None:
+    odd = role(READ)
+    odd["metadata"]["name"] = ["r"]
+    assert rules(odd, binding()) == ["AD007"]
+
+
+def test_service_priority_classes_are_admitted_and_others_denied() -> None:
     doc = base()
     pod(doc)["priorityClassName"] = "vilna-test"
     assert rules(doc) == []
+    for bad in ("vilna-platform", ["vilna-test"]):
+        pod(doc)["priorityClassName"] = bad
+        assert rules(doc) == ["AD008"]
 
 
 def test_load_documents_skips_empty_documents_and_rejects_non_mappings() -> None:
@@ -187,47 +467,84 @@ def test_load_documents_skips_empty_documents_and_rejects_non_mappings() -> None
         adm.load_documents("- a\n")
 
 
-def test_fail_fixture_header_and_expectation_are_enforced(tmp_path: Path) -> None:
-    (tmp_path / "a.yaml").write_text("kind: A\n", encoding="utf-8")
-    (tmp_path / "b.yaml").write_text("", encoding="utf-8")
-    (tmp_path / "c.yaml").write_text(
-        "# expect-deny: AD005\nkind: A\n", encoding="utf-8"
-    )
-    found = adm.check_fail_fixtures(tmp_path, namespace="default")
-    assert [(item.rule, item.target) for item in found] == [
-        ("AD000", "a.yaml"),
-        ("AD000", "b.yaml"),
-        ("AD000", "c.yaml"),
+WEIRD = [None, [], {}, "x", 7, True, [1], {"a": 1}]
+
+
+def paths(node: Any, prefix: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    found = [prefix] if prefix else []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            found += paths(value, (*prefix, key))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found += paths(value, (*prefix, index))
+    return found
+
+
+def set_path(doc: Any, path: tuple[Any, ...], value: Any) -> None:
+    for key in path[:-1]:
+        doc = doc[key]
+    doc[path[-1]] = value
+
+
+def corpus() -> list[dict[str, Any]]:
+    docs = [base(), role(READ), binding()]
+    docs += [
+        yaml.safe_load(text)
+        for text in (
+            "apiVersion: v1\nkind: List\nitems: []\n",
+            "apiVersion: v1\nkind: Service\nmetadata: {name: s}\nspec: {}\n",
+        )
     ]
-    assert "line 1 must be" in found[0].message
-    assert "got no denial" in found[2].message
+    return docs
 
 
-def test_cli_checks_a_file_stdin_and_fixtures(
+def test_badly_typed_fields_never_raise() -> None:
+    for original in corpus():
+        for path in paths(original):
+            for value in WEIRD:
+                doc = copy.deepcopy(original)
+                set_path(doc, path, value)
+                adm.check_documents(
+                    [doc], namespace="default", allow_tenancy_kinds=True
+                )
+
+
+def test_cli_checks_a_file_and_stdin(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    good = FIXTURES / "pass/plain-deployment.yaml"
+    good = write(tmp_path / "good.yaml", base())
     assert adm.main(["check", str(good), "--namespace", "default"]) == 0
-    bad = FIXTURES / "fail/latest-tag.yaml"
+    broken = base()
+    cases.first(broken)["image"] = "x:latest"
+    bad = write(tmp_path / "bad.yaml", broken)
     assert adm.main(["check", str(bad), "--namespace", "default"]) == 1
     assert "AD001 Deployment/website container website" in capsys.readouterr().err
     monkeypatch.setattr(sys, "stdin", io.StringIO(good.read_text()))
     assert adm.main(["check", "-", "--namespace", "default"]) == 0
-    quota = tmp_path / "q.yaml"
-    quota.write_text("kind: ResourceQuota\nmetadata:\n  name: q\n", encoding="utf-8")
-    flags = ["check", str(quota), "--namespace", "default"]
+    quota = {"apiVersion": "v1", "kind": "ResourceQuota", "metadata": {"name": "q"}}
+    flags = ["check", str(write(tmp_path / "q.yaml", quota)), "--namespace", "default"]
     assert adm.main(flags) == 1
     assert adm.main([*flags, "--allow-tenancy-kinds"]) == 0
-    assert adm.main(["fixtures", str(FIXTURES / "fail")]) == 0
 
 
-def test_cli_reports_unreadable_input_with_exit_two(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_cli_reports_unreadable_input_and_internal_errors_with_exit_two(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert adm.main(["check", str(tmp_path / "none.yaml"), "--namespace", "d"]) == 2
     assert capsys.readouterr().err.startswith("error: ")
     broken = tmp_path / "broken.yaml"
     broken.write_text("a: [unclosed\n", encoding="utf-8")
     assert adm.main(["check", str(broken), "--namespace", "d"]) == 2
+    good = write(tmp_path / "good.yaml", base())
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise TypeError("unexpected shape")
+
+    monkeypatch.setattr(adm, "check_documents", boom)
+    assert adm.main(["check", str(good), "--namespace", "d"]) == 2
+    assert "TypeError: unexpected shape" in capsys.readouterr().err

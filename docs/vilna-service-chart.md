@@ -642,27 +642,29 @@ helm template website . --namespace website \
 
 | Rule | Denies |
 | --- | --- |
-| AD001 | an image that is not `repository@sha256:<64 hex>`: `:latest`, a tag, or a tag with a digest |
-| AD002 | a container without `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `runAsNonRoot` and a `RuntimeDefault` or `Localhost` seccomp profile, or with `privileged` or added capabilities |
+| AD001 | an image that is not `repository@sha256:<64 hex>` in any container, init or ephemeral container: `:latest`, a tag, or a tag with a digest |
+| AD002 | an effective setting that is not restricted: `allowPrivilegeEscalation` not false, `capabilities.drop` without `ALL`, added capabilities, `privileged`, `runAsUser: 0`, `runAsNonRoot` not exactly true or a seccomp profile other than `RuntimeDefault` or `Localhost`. The container value wins when set, else the pod value counts |
 | AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostPort` or a volume type outside the restricted set |
 | AD004 | a container without a memory limit |
-| AD005 | a cluster-scoped kind, an Argo CD kind, or Namespace, ResourceQuota, LimitRange or NetworkPolicy (the platform owns them) |
-| AD006 | a namespaced object outside the release namespace |
-| AD007 | a Role with a wildcard or a rule on networkpolicies, resourcequotas, limitranges, roles or rolebindings |
+| AD005 | any (apiVersion, kind) pair outside an allowlist of the library's own kinds. Cluster-scoped kinds such as RuntimeClass and ClusterRole, Argo CD kinds and the tenancy kinds Namespace, ResourceQuota, LimitRange and NetworkPolicy are denied; `List` documents are expanded first |
+| AD006 | an object outside the release namespace (a namespaced object with another namespace) |
+| AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
+| AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec |
 
-`--allow-tenancy-kinds` admits AD005's four tenancy kinds for a client cluster
-that renders them with `platformObjects.enabled`. The library helper runs the
-rules as check LC012 over every valid fixture render, over
-`tests/fixtures/chart-admission/pass/` and over
-`tests/fixtures/chart-admission/fail/`, where each file starts with
-`# expect-deny: AD00n` and must be denied by that rule (for example
-`latest-tag.yaml`).
+Anything the checker cannot parse or does not recognise is a denial, and bad
+input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four
+tenancy kinds for a client cluster that renders them with
+`platformObjects.enabled`. The library helper runs the rules as check LC012 over
+every valid fixture render and over the built-in cases in
+`scripts/platform_chart_admission_cases.py`: one valid Deployment and one case
+per denial, each changing a single field. The cases are Python data, so no
+manifest scanner reads insecure samples.
 
 The cluster half of S7.11 (a minimal render admitted and a `:latest` render
 denied by the live policies in k3d) needs the S6.4 and S6.5 policies, which
-`platform/` does not carry yet. Add it to the k3d suite when they land; the pass
-and fail fixtures are the manifests to apply.
+`platform/` does not carry yet. Add it to the k3d suite when they land; the
+cases in `platform_chart_admission_cases.py` are the manifests to apply.
 
 ## Add a component
 

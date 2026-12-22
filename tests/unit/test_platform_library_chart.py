@@ -70,7 +70,7 @@ class FakeRunner:
             if values.parent.name == "invalid":
                 header = values.read_text(encoding="utf-8").splitlines()[0]
                 return result(1, stderr=f"Error: {header.split(': ', 1)[1]}\n")
-            return result(0, stdout="kind: ServiceAccount\n")
+            return result(0, stdout="apiVersion: v1\nkind: ServiceAccount\n")
         return result()
 
     def helm_calls(self, verb: str) -> list[list[str]]:
@@ -164,10 +164,6 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ROOT / "tests" / "charts",
         root / "tests" / "charts",
         ignore=shutil.ignore_patterns("vendor"),
-    )
-    shutil.copytree(
-        ROOT / "tests" / "fixtures" / "chart-admission",
-        root / "tests" / "fixtures" / "chart-admission",
     )
     (root / "platform").mkdir()
     shutil.copy(ROOT / "platform" / "versions.yaml", root / "platform")
@@ -1621,34 +1617,32 @@ def test_lc012_tenancy_kinds_are_denied_unless_the_fixture_enables_them(
     assert report_of(out)["findings"][0]["file"].endswith("/valid/minimal.yaml")
 
 
-def test_lc012_a_failing_pass_fixture_is_a_finding(
-    repo: Path, installs: list[tuple[Any, ...]]
+def test_lc012_a_failing_base_case_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    folder = repo / plc.ADMISSION / "pass"
-    (folder / "plain-deployment.yaml").write_text(LATEST_DEPLOYMENT, encoding="utf-8")
+    broken = yaml.safe_load(LATEST_DEPLOYMENT)
+    monkeypatch.setattr(plc.cases, "base", lambda: broken)
+    monkeypatch.setattr(plc.cases, "DENIED", {})
     code, out = run(repo, FakeRunner())
     assert code == 1 and set(only_rules(out)) == {"LC012"}
-    assert report_of(out)["findings"][0]["file"] == (
-        f"{plc.ADMISSION}/pass/plain-deployment.yaml"
-    )
+    assert report_of(out)["findings"][0]["file"].startswith("admission case ")
 
 
-def test_lc012_a_fail_fixture_that_is_not_denied_is_a_finding(
-    repo: Path, installs: list[tuple[Any, ...]]
+def test_lc012_a_case_that_is_not_denied_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fixture = repo / plc.ADMISSION / "fail" / "latest-tag.yaml"
-    fixture.write_text("# expect-deny: AD006\n" + LATEST_DEPLOYMENT, encoding="utf-8")
+    monkeypatch.setattr(plc.cases, "DENIED", {"never": ("AD004", lambda doc: None)})
     code, out = run(repo, FakeRunner())
     assert code == 1 and only_rules(out) == ["LC012"]
     finding = report_of(out)["findings"][0]
-    assert finding["file"] == f"{plc.ADMISSION}/fail/latest-tag.yaml"
-    assert "expected AD006" in finding["message"]
+    assert finding["file"] == "admission case never"
+    assert "expected AD004" in finding["message"]
 
 
-def test_lc012_a_missing_admission_folder_is_a_usage_error(
-    repo: Path, capsys: pytest.CaptureFixture[str]
+def test_lc012_a_render_with_a_non_mapping_document_is_a_finding(
+    repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
-    shutil.rmtree(repo / plc.ADMISSION)
-    code, _ = run(repo, FakeRunner())
-    assert code == 2
-    assert f"has no {plc.ADMISSION}" in capsys.readouterr().err
+    code, out = run(repo, render_minimal_as("- not a mapping\n"))
+    assert code == 1 and "LC012" in only_rules(out)
+    finding = next(f for f in report_of(out)["findings"] if f["rule"] == "LC012")
+    assert finding["message"] == "every YAML document must be a mapping"

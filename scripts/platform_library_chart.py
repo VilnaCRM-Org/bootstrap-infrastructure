@@ -20,6 +20,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import platform_chart_admission as admission  # noqa: E402
+import platform_chart_admission_cases as cases  # noqa: E402
 import platform_versions as pv  # noqa: E402
 from platform_library_chart_crd import (  # noqa: E402
     _crd_schemas,
@@ -30,7 +31,6 @@ DEFAULT_OUTPUT_DIR = ".artifacts/platform-library-chart"
 LIBRARY = "charts/vilna-service"
 CONSUMER = "tests/charts/vilna-service-consumer"
 ALIASED = "tests/charts/vilna-service-aliased-consumer"
-ADMISSION = "tests/fixtures/chart-admission"
 # helm template renders into the namespace "default" when none is given.
 RENDER_NAMESPACE = "default"
 # Fixtures that enable platformObjects render tenancy kinds on purpose.
@@ -497,13 +497,16 @@ def _check_aliased(ctx: Context) -> list[Finding]:
 
 
 def _admission(ctx: Context) -> list[Finding]:
-    """Run the offline admission rules on every render and on the fixtures."""
+    """Run the offline admission rules on every render and on the built-in cases."""
     found: list[Finding] = []
     for path in ctx.rendered:
         label = f"{CONSUMER}/values/valid/{path.name}"
         try:
             documents = admission.load_documents(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, yaml.YAMLError):
+        except ValueError as exc:
+            found.append(Finding("LC012", label, str(exc)))
+            continue
+        except (OSError, yaml.YAMLError):
             continue  # LC007 and LC011 report an unreadable or invalid render
         denials = admission.check_documents(
             documents,
@@ -511,17 +514,8 @@ def _admission(ctx: Context) -> list[Finding]:
             allow_tenancy_kinds=path.stem.startswith(TENANCY_FIXTURE_PREFIX),
         )
         found.extend(Finding("LC012", label, item.render()) for item in denials)
-    folder = ctx.root / ADMISSION
-    for path in sorted((folder / "pass").glob("*.yaml")):
-        documents = admission.load_documents(path.read_text(encoding="utf-8"))
-        denials = admission.check_documents(documents, namespace=RENDER_NAMESPACE)
-        label = f"{ADMISSION}/pass/{path.name}"
-        found.extend(Finding("LC012", label, item.render()) for item in denials)
-    misses = admission.check_fail_fixtures(folder / "fail", namespace=RENDER_NAMESPACE)
-    found.extend(
-        Finding("LC012", f"{ADMISSION}/fail/{item.target}", item.message)
-        for item in misses
-    )
+    for item in cases.check_cases(RENDER_NAMESPACE):
+        found.append(Finding("LC012", f"admission case {item.target}", item.message))
     return found
 
 
@@ -547,7 +541,7 @@ STEPS: tuple[tuple[str, Callable[[Context], list[Finding]]], ...] = (
 
 
 def _validate_root(root: Path) -> None:
-    for relative in (LIBRARY, CONSUMER, ALIASED, ADMISSION, pv.PINS_PATH):
+    for relative in (LIBRARY, CONSUMER, ALIASED, pv.PINS_PATH):
         if not (root / relative).exists():
             raise pv.UsageError(f"{root} has no {relative}")
 
@@ -562,7 +556,7 @@ CHECK_FILES = {
     "LC008": f"{CONSUMER}/values/invalid",
     "LC009": CONSUMER,
     "LC010": f"{ALIASED}/values/invalid",
-    "LC012": ADMISSION,
+    "LC012": f"{CONSUMER}/values/valid",
 }
 
 
