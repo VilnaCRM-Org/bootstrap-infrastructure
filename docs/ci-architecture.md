@@ -120,7 +120,12 @@ grouped by trigger profile:
   `packages: write` and `id-token: write`. `well-architected-evidence.yml`
   keeps its schedule, dispatch guard and concurrency. `codeql.yml` has no
   `Detect changes` job. `k8s-edge-spike.yml` uses workflow-level `paths` and
-  is informational.
+  is informational. `library-chart-publish.yml` runs only on a `main` push of
+  `charts/vilna-service/**`, holds `packages: write` and `id-token: write` in a
+  protected environment and fails closed without the cosign key
+  ([docs/vilna-service-chart.md](vilna-service-chart.md)).
+  `library-chart-publish-test.yml` runs the same helper for real on pull
+  requests against a throwaway registry with no secrets and `contents: read`.
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
 
