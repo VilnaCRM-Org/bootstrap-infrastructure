@@ -336,8 +336,10 @@ Use `--type slsaprovenance1` with `cosign verify-attestation` for the provenance
 
 ### Owner key set-up (human only)
 
-The key does not exist yet. Until the owner completes these steps nothing is
-published with it (every path fails closed) and the public key pin stays empty.
+The key exists since 2026-12-22: its public half is `platform/signing/cosign.pub`, and
+the private half is stored in the two environments of step 4 and in the owner's
+backup (step 5). The steps below stay as the procedure for a new key. Without the
+secrets or the public key every path fails closed.
 
 Store the key only as environment secrets of a protected environment limited to
 `main`, never as organisation secrets: an organisation secret that is visible to a
@@ -488,13 +490,15 @@ git switch -c chore/cosign-public-key origin/main
 cp "$KEYDIR/vilnacrm-publish.pub" platform/signing/cosign.pub
 python3 - <<'PY'
 import pathlib
+import re
 
 pub = pathlib.Path("platform/signing/cosign.pub").read_text(encoding="utf-8")
 workflow = pathlib.Path(".github/workflows/service-publish.yml")
 text = workflow.read_text(encoding="utf-8")
 block = "  COSIGN_PUBLIC_KEY: |\n" + "".join(f"    {line}\n" for line in pub.splitlines())
-assert '  COSIGN_PUBLIC_KEY: ""\n' in text, "COSIGN_PUBLIC_KEY is already set"
-workflow.write_text(text.replace('  COSIGN_PUBLIC_KEY: ""\n', block, 1), encoding="utf-8")
+text, count = re.subn(r"  COSIGN_PUBLIC_KEY: \|\n(?:    .*\n)+", lambda _: block, text)
+assert count == 1, "COSIGN_PUBLIC_KEY was not found exactly once"
+workflow.write_text(text, encoding="utf-8")
 PY
 uv run python scripts/platform_versions.py check --repo-root .
 git add platform/signing/cosign.pub .github/workflows/service-publish.yml

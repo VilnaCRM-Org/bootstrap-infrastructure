@@ -636,7 +636,8 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
         f"docker rm -f {RUN}-linklocal",
         f"docker network disconnect --force {NETWORK} k3d-{RUN}-server-0",
         f"docker network rm {NETWORK}",
-        f"delete pods,jobs,services --all-namespaces -l {tpt.RUN_LABEL}={RUN}",
+        "delete pods,jobs,services,networkpolicies --all-namespaces "
+        f"-l {tpt.RUN_LABEL}={RUN}",
         "delete applications.argoproj.io --namespace argocd fixture-t18",
         "delete namespace tenancy-open edge observability",
         "delete crd sealedsecrets.bitnami.com",
@@ -721,6 +722,19 @@ def test_unexpected_exec_output_is_an_error(env: Env, capsys: Any) -> None:
     env.lab.garbage = True
     assert env.run() == 1
     assert "unexpected probe output" in capsys.readouterr().err
+
+
+def test_the_monitoring_standin_is_open_only_for_its_own_pod() -> None:
+    policy = tpt._monitoring_standin_policy(RUN)
+    pod = tpt.pod_object(tpt.PODS["obs"], "image", RUN)
+    selector = policy["spec"]["podSelector"]["matchLabels"]
+    assert policy["metadata"]["namespace"] == pod["metadata"]["namespace"]
+    assert selector == {tpt.RUN_LABEL: RUN}
+    assert selector.items() <= pod["metadata"]["labels"].items()
+    assert policy["spec"]["policyTypes"] == ["Ingress"]
+    assert policy["spec"]["ingress"] == [{}]
+    # The cleanup deletes network policies by the same label.
+    assert policy["metadata"]["labels"] == {tpt.RUN_LABEL: RUN}
 
 
 def test_probe_pods_need_an_ip(env: Env, capsys: Any) -> None:

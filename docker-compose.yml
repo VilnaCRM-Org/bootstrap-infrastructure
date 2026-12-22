@@ -74,5 +74,9 @@ services:
         target: /workspace/tests/charts
         read_only: true
       - type: bind
+        source: ./tests/fixtures/platform/analysis
+        target: /workspace/tests/fixtures/platform/analysis
+        read_only: true
+      - type: bind
         source: ./.artifacts/platform-library-chart
         target: /workspace/.artifacts/platform-library-chart

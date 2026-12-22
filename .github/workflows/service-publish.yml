@@ -100,8 +100,12 @@ env:
   BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
   SYFT_SCANNER_IMAGE: docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
   REGISTRY_IMAGE: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
-  # Copy of platform/signing/cosign.pub (PV015); empty until the owner publishes the key (O1).
-  COSIGN_PUBLIC_KEY: ""
+  # Copy of platform/signing/cosign.pub (PV015).
+  COSIGN_PUBLIC_KEY: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAXe+cjiojqsDc0kpWwGTDFpaUU2d
+    cUyglzRLkncapLslspNYx7id8SzCmGmvXLw0NxzjHC5SO48EdvKhoMriKg==
+    -----END PUBLIC KEY-----
   # The only chart that a service chart may depend on, and the workflow that signs it.
   LIBRARY_CHART: ghcr.io/vilnacrm-org/charts/vilna-service
   LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
