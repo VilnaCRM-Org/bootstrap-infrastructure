@@ -1,5 +1,21 @@
 # Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20; cloudflared verified against the release notes checksums and the cloudflared add-on image digest against the registry on 2026-12-21.
 schema_version: 1
+# One-time exception to the 14-day age rule PV007; docs/platform-versions.md, "Age
+# waiver". It fits exactly this release. A new version needs no waiver after 14 days.
+age_waiver:
+  addon: edge
+  chart:
+    version: 43.3.1
+    archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
+  image:
+    name: docker.io/traefik
+    tag: v3.8.3
+    digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+  released: 2026-12-17
+  approved_by: Kravalg
+  approved: 2026-12-22
+  reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
+  expires: 2026-12-31
 tools:
   helm:
     version: 3.22.1
