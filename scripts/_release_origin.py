@@ -1,0 +1,167 @@
+"""Check that every commit of a release was merged by a trusted person (S6.3).
+
+Until the owner has tightened the rules of ``main``, the key of the App ``vilnacrm-app``
+can put unreviewed code there. So a release is refused unless every commit since the
+reviewed ``BASELINES`` commit is the merge of a pull request by a person in ``MERGERS``.
+Two Apps may add commits that hold no code: ``vilnacrm-app`` pushes the changelog and
+the version number, and ``vilna-release`` merges ``release.yaml``.
+
+The range does not start at the released commit, because ``release.yaml`` itself lies on
+``main``: whoever can write there could name a bad commit as released and so hide it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from _release_http import GitHub
+from release_record import RELEASE_PATH, SHA_RE
+
+# Who may merge code that is released: account id and login. The id decides, because a
+# login can be given up and registered again by somebody else.
+MERGERS = {9444106: "Kravalg"}
+VERSION_BOT = "vilnacrm-app[bot]"
+RELEASE_BOT = "vilna-release[bot]"
+CHANGELOG = "CHANGELOG.md"
+VERSION_FILE = "package.json"
+VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+# The history of a service up to this commit of its main is accepted as it is. Move it
+# forward by a reviewed change before the range gets longer than MAX_COMMITS.
+BASELINES = {"website": "80f7d411dbc76690fb3a7e662a682472a8a968ba"}
+PAGE = 100
+MAX_COMMITS = 400
+
+
+class OriginError(Exception):
+    """A commit of the release did not come from a trusted merge."""
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Reads the history of one service repository."""
+
+    github: GitHub
+    repo: str
+
+    def check(self, head: str) -> int:
+        """Refuse an untrusted commit up to ``head``; return the number checked."""
+        base = BASELINES.get(self.repo.rpartition("/")[2])
+        if base is None:
+            raise OriginError(f"{self.repo} has no reviewed first commit in BASELINES")
+        parent = base
+        commits = [] if base == head else self._range(base, head)
+        for commit in commits:
+            sha = commit["sha"]
+            if [item["sha"] for item in commit["parents"]] != [parent]:
+                raise OriginError(f"commit {sha} is not a single step after {parent}")
+            reason = self._untrusted(sha, parent)
+            if reason:
+                raise OriginError(f"commit {sha} {reason}")
+            parent = sha
+        if parent != head:
+            raise OriginError(f"the history between {base} and {head} is incomplete")
+        return len(commits)
+
+    def _call(self, path: str) -> Any:
+        return self.github.call("GET", f"repos/{self.repo}/{path}")
+
+    def _range(self, base: str, head: str) -> list[Any]:
+        """Return the commits after ``base`` up to ``head``, oldest first."""
+        if not SHA_RE.fullmatch(head):
+            raise OriginError("the released commit is not a full SHA")
+        commits: list[Any] = []
+        for page in range(1, MAX_COMMITS // PAGE + 1):
+            found = self._call(f"compare/{base}...{head}?per_page={PAGE}&page={page}")
+            if found["status"] != "ahead" or found["total_commits"] > MAX_COMMITS:
+                raise OriginError(f"{head} is not a short way ahead of {base}")
+            commits += found["commits"]
+            if len(commits) >= found["total_commits"]:
+                break
+        return commits
+
+    def _untrusted(self, sha: str, parent: str) -> str:
+        """Return why a commit is not trusted, or ``""``."""
+        numbers = [
+            item["number"]
+            for item in self._call(f"commits/{sha}/pulls")
+            if item["merge_commit_sha"] == sha and item["merged_at"]
+        ]
+        if len(numbers) > 1:
+            return f"belongs to several pull requests: {numbers}"
+        if numbers:
+            return self._untrusted_merge(numbers[0], sha, parent)
+        if not self._pushed_by_version_bot(sha, parent):
+            return "has no merged pull request"
+        return self._untrusted_change(sha, parent, {CHANGELOG, VERSION_FILE})
+
+    def _untrusted_merge(self, number: int, sha: str, parent: str) -> str:
+        pull = self._call(f"pulls/{number}")
+        what = f"was merged with pull request #{number}"
+        target = (pull["base"]["repo"]["full_name"], pull["base"]["ref"])
+        if not pull["merged"] or target != (self.repo, "main"):
+            return f"{what}, which did not go to main of {self.repo}"
+        # With auto-merge, commits that come after the click are merged in its name.
+        if pull["auto_merge"]:
+            return f"{what} by auto-merge"
+        merger = pull["merged_by"] or {}
+        if merger.get("type") == "User" and merger.get("id") in MERGERS:
+            return ""
+        if merger.get("type") == "Bot" and merger.get("login") == RELEASE_BOT:
+            return self._untrusted_change(sha, parent, {RELEASE_PATH})
+        return f"{what} by {merger.get('login')}, who is not on the list of mergers"
+
+    def _untrusted_change(self, sha: str, parent: str, allowed: Collection[str]) -> str:
+        """Return what an App changed besides the ``allowed`` files, or ``""``."""
+        before, after = self._files(parent), self._files(sha)
+        changed = {name for name, _ in before.items() ^ after.items()}
+        if not changed <= set(allowed):
+            return f"is by an App and changes {sorted(changed - set(allowed))[:5]}"
+        # Another mode would turn a file into a link or a program.
+        if any(after.get(name, ("", ""))[0] != "100644" for name in changed):
+            return "is by an App and changes the kind of a file"
+        if VERSION_FILE in changed and not self._only_version(parent, sha):
+            return f"is by an App and changes more of {VERSION_FILE} than the version"
+        return ""
+
+    def _pushed_by_version_bot(self, sha: str, parent: str) -> bool:
+        """Return whether the App pushed exactly this one commit to ``main``."""
+        actor = VERSION_BOT.replace("[", "%5B").replace("]", "%5D")
+        query = f"ref=refs/heads/main&activity_type=push&actor={actor}"
+        want = (sha, parent, "push", "refs/heads/main", VERSION_BOT)
+        fields = ("after", "before", "activity_type", "ref")
+        return any(
+            (*(item[key] for key in fields), (item["actor"] or {}).get("login")) == want
+            for item in self._call(f"activity?{query}&per_page={PAGE}")
+        )
+
+    def _files(self, sha: str) -> Mapping[str, tuple[str, str]]:
+        """Return mode and content id of every file of a commit."""
+        tree = self._call(f"git/trees/{sha}?recursive=1")
+        if tree["truncated"]:
+            raise OriginError(f"the file list of {sha} is incomplete")
+        return {
+            item["path"]: (item["mode"], item["sha"])
+            for item in tree["tree"]
+            if item["type"] != "tree"
+        }
+
+    def _only_version(self, parent: str, sha: str) -> bool:
+        documents = [self._package(ref) for ref in (parent, sha)]
+        versions = [str(document.pop("version", "")) for document in documents]
+        # As text, because Python calls 1 and true equal.
+        same = json.dumps(documents[0]) == json.dumps(documents[1])
+        return same and bool(VERSION_RE.fullmatch(versions[1]))
+
+    def _package(self, ref: str) -> dict[str, Any]:
+        found = self.github.file(self.repo, VERSION_FILE, ref)
+        try:
+            document = json.loads(found[0] if found else "")
+        except ValueError:
+            document = None
+        if not isinstance(document, dict):
+            raise OriginError(f"{VERSION_FILE} of {ref} is not a JSON object")
+        return document

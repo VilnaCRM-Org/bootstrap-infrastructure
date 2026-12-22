@@ -9,8 +9,8 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 
 1. `service-publish.yml` ends a publish by tagging the image and the chart with `source-<commit>`.
 2. Every 15 minutes the job `plan` reads the tenant catalog (`platform/tenancy/tenants/`). For each service it takes the
-   newest commit of `main` that has both tags and is newer than the released one, and verifies the signatures and
-   attestations. It has no write token.
+   newest commit of `main` that has both tags and is newer than the released one, checks who merged the history up to it
+   ([Who may merge](#who-may-merge-released-code)), and verifies the signatures and attestations. It has no write token.
 3. For each verified build the job `open` takes a token of the release App for that one repository, opens the pull
    request from the branch `release/<commit>` and closes the App's older release pull requests.
 
@@ -18,6 +18,35 @@ A build that fails a check opens nothing and fails the run; other services are n
 `release.yaml` on `main`, without a newer build or without public packages is skipped with a message.
 
 Closing a release pull request by hand rejects that build: it is not proposed again until a maintainer names it.
+
+## Who may merge released code
+
+A release is refused unless every commit of `main` up to it is one of these:
+
+| Commit | Accepted when |
+| --- | --- |
+| Merge of a pull request to `main` | A person in `MERGERS` of `scripts/_release_origin.py` merged it, and not through auto-merge. An approval is not required |
+| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only `CHANGELOG.md` and the `version` in `package.json` |
+| Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
+
+The check starts at the reviewed commit in `BASELINES`, not at the last released one: `release.yaml` lies on `main`
+itself, so whoever can write there could name a bad commit as released and hide it. The run names the refused commit and
+the reason. Nothing after that commit can be released.
+
+To go on after a refusal, a maintainer reviews the named commit. If it is harmless, move `BASELINES` to it by a reviewed
+pull request. If not, revert it on `main` first, and then move `BASELINES` to the revert. Move it forward too before the
+range reaches 400 commits.
+
+What the check cannot see:
+
+- a listed person merges a pull request to which somebody added a commit after the review. The key of `vilnacrm-app` can do
+  that in any open pull request, so look at the last commit before you merge;
+- somebody changes the check itself. `vilnacrm-app` may also merge to `main` of bootstrap-infrastructure without a
+  review, so its key can change this list and everything else in this repository. Limiting that key (#370) is the only
+  full answer;
+- the account of a listed person is stolen, or an app acts in its name;
+- somebody with write access writes `release.yaml` without `release-pr.yml`. Such a record reaches **test** until S8.3, but
+  not prod: the promotion repeats this check and the signature check.
 
 ## Manual run
 
@@ -63,7 +92,8 @@ The owner decided on 2026-12-22 to do these two steps after the first release.
    `bypass_actors` to an empty list.
 
 **Until both are done, anyone with push access to a repository that can read that key can get unreviewed code into `main`
-of `website`, and from there into a release.** Such a build is signed like any other, so no check here stops it.
+of `website`.** Such a build is signed like any other. Only the check in
+[Who may merge released code](#who-may-merge-released-code) keeps it out of a release.
 
 ## Checks when something is wrong
 
@@ -73,6 +103,7 @@ of `website`, and from there into a release.** Such a build is signed like any o
 | `a package is not published yet or is not public` | No publish yet, or owner step 4 is open |
 | `cosign verify failed` | The build is not proven to come from `main` through `service-publish.yml`. Do not release it by hand |
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
+| `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
 | `is not in a canonical form` | Someone edited `release.yaml`. Restore the last file that the App wrote |
 | `changed after the plan was made` | Another release was merged meanwhile. The next run plans again |
 

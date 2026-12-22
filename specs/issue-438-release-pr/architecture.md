@@ -97,10 +97,14 @@ technical condition of any workflow here.
 
 `vilnacrm-app` stays exempt until then, because the automatic version release pushes with it.
 
-**The risk that remains until A and B are done:** anyone with push access to a repository that can read that key can get
-unreviewed code into `main` of `website`, and from there into a release. The build is signed and attested like any other,
-because it does come from `main`. The checks of this design do not notice it, and with S8.5 it reaches prod without a
-person looking at it, if it passes the canaries.
+**The risk until A and B are done:** anyone with push access to a repository that can read that key can get unreviewed
+code into `main` of `website`. The build is signed and attested like any other, because it does come from `main`. So
+`release-pr.yml` also checks who merged each commit (`scripts/_release_origin.py`): only merges by a person on a reviewed
+list count, and the version commits of the App count only when they hold no code. `promote.yml` repeats the check, because
+a forged `release.yaml` would not pass through `release-pr.yml`.
+
+**What still remains:** the App can add a commit to an open pull request after its review, and a listed person then merges
+it. A forged record can bring such code to test, not to prod.
 
 Proposed correction for A in `website`: its `config/main-ruleset.json` pins the checks to GitHub Actions, but gives an App
 the bypass mode `always`. Set `bypass_actors` to an empty list before the file is applied. The live rulesets were not
@@ -233,7 +237,8 @@ service repository can move it. The release is refused unless, for the digests b
    `main` not older than `SIGNER_FLOOR`, the repository `VilnaCRM-Org/<service>`, a push to `refs/heads/main`, and
    exactly this source commit. This also binds the image and the chart to each other;
 3. the SBOM and provenance attestations exist with both methods, two statements each, and name this image and digest;
-4. the source commit is on `main` of the service and descends from the released one.
+4. the source commit is on `main` of the service and descends from the released one;
+5. every commit of `main` up to it was merged by a person on the reviewed list, or is a commit of an App without code.
 
 The plan job does this without any write token. The job with the App key installs nothing and takes a token for one
 repository and two permissions.
@@ -244,7 +249,7 @@ repository and two permissions.
 
 | Could | Could not |
 | --- | --- |
-| Today, read the `vilnacrm-app` key with a workflow on a branch and merge any change to `main` as that App, without a review. The change is then built, signed, released and promoted like any other. This is the largest gap. Steps A and B of "After the first release" close it | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
+| Today, read the `vilnacrm-app` key with a workflow on a branch and merge any change to `main` as that App, without a review. The change is then built and signed like any other, but the origin check refuses to release it and everything after it. Steps A and B of "After the first release" close the gap itself | Get a release for a branch, a fork or a local build: the certificate must show a push to `main` |
 | Merge without a passing check once three people approved: no check is required | Read the cosign key or the `vilna-release` key: both environments admit only `main`, and the second one is in another repository |
 | Move or delete `source-*` tags, which delays releases or makes the check refuse them | Release another service's artifact, or an older one |
 | Edit `release.yaml` in a pull request, until S8.3 checks the author. The file parser refuses other forms, but a well-formed record with a foreign digest would reach **test** | Reach prod that way: `promote.yml` verifies the signatures of the record again |

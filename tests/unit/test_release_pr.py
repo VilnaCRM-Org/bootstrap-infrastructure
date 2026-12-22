@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _release_http as web  # noqa: E402
+import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
 import release_pr as rp  # noqa: E402
 import release_record as rr  # noqa: E402
@@ -189,6 +190,20 @@ class FakeVerifier:
             raise sig.SignatureError(self.error)
 
 
+@pytest.fixture(autouse=True)
+def checked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The commits whose origin was checked; test_release_origin.py has the rules."""
+    seen: list[str] = []
+
+    def check(self: ro.Origin, head: str) -> int:
+        assert self.repo == REPO
+        seen.append(head)
+        return 1
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    return seen
+
+
 def planner(
     github: FakeGitHub, registry: FakeRegistry, verifier: FakeVerifier | None = None
 ) -> rp.Planner:
@@ -202,12 +217,15 @@ def released(sha: str = C1) -> FakeGitHub:
 # Plan
 
 
-def test_the_newest_finished_publish_is_verified_and_planned() -> None:
+def test_the_newest_finished_publish_is_verified_and_planned(
+    checked: list[str],
+) -> None:
     registry = FakeRegistry(C2, C3, C4)
     registry.chart.discard(f"source-{C4}")  # still publishing
     verifier = FakeVerifier()
     plan = planner(released(), registry, verifier).plan("website")
     assert plan == rp.Plan("website", "open", "verified", C1, asdict(record(C3)))
+    assert checked == [C3]
     assert verifier.calls == [
         (
             "website",
@@ -257,6 +275,19 @@ def test_an_artifact_that_is_not_proven_is_refused() -> None:
     with pytest.raises(sig.SignatureError, match="not proven"):
         verifier = FakeVerifier("not proven")
         planner(released(), FakeRegistry(C4), verifier).plan("website")
+
+
+def test_a_commit_of_an_untrusted_origin_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def check(_self: ro.Origin, head: str) -> int:
+        raise ro.OriginError(f"commit {head} has no merged pull request")
+
+    monkeypatch.setattr(ro.Origin, "check", check)
+    verifier = FakeVerifier()
+    with pytest.raises(ro.OriginError, match="has no merged pull request"):
+        planner(released(), FakeRegistry(C4), verifier).plan("website")
+    assert verifier.calls == []
 
 
 def test_a_release_that_does_not_descend_from_the_current_one_is_refused() -> None:

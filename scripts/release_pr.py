@@ -1,8 +1,9 @@
 """Find, verify and propose new releases of the services (S6.3, issue 438).
 
 * ``plan`` looks for the newest published commit of every service of the tenant
-  catalog, verifies its signatures and attestations and writes one plan per service.
-  It needs no write token. A refused service does not stop the others.
+  catalog, checks who merged its history, verifies its signatures and attestations and
+  writes one plan per service. It needs no write token. A refused service does not
+  stop the others.
 * ``open`` opens the release pull request of a plan with the App token and closes
   the older ones. The pull request changes only ``deploy/chart/release.yaml``.
 
@@ -25,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
+from _release_origin import Origin, OriginError
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from release_record import (
@@ -52,7 +54,7 @@ class RefusedError(Exception):
     """The run stops without a release; the message says why."""
 
 
-EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, HttpError)
+EXPECTED_ERRORS = (RefusedError, RecordError, SignatureError, OriginError, HttpError)
 
 
 @dataclass(frozen=True)
@@ -116,6 +118,7 @@ class Planner:
             raise RefusedError(
                 f"{record.source_sha} does not descend from the released {sha}"
             )
+        Origin(self.github, repo).check(record.source_sha)
         self.verifier.verify(
             service,
             record.source_sha,
