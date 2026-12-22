@@ -1,0 +1,14 @@
+# expect-error: vilna-service: configFiles[0].mountPath "/srv/runtime-config/x.js" overlaps runtimeConfig.mountPath "/srv/runtime-config"
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    A_FILE: a
+  configFiles:
+    - key: A_FILE
+      mountPath: /srv/runtime-config/x.js
+  runtimeConfig:
+    enabled: true
+    command: [node, render.mjs]

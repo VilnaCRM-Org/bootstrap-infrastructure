@@ -8,9 +8,10 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.4.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
-`runtimeConfig` and `httpRoute` (S7.8), and 0.4.0 adds `egress`,
-`platformObjects` and `peerDiscovery` (S7.3).
+version is 0.5.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+`runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
+`platformObjects` and `peerDiscovery` (S7.3), and 0.5.0 adds `configFiles`
+(S7.14).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -100,6 +101,7 @@ must name the current library version.
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
+| `configFiles` | array | yes | Default `[]`. Up to 16 entries `{key, mountPath}`, no other field. `key` follows the `config` key pattern and must be a key of `config` (VS18). `mountPath` follows the `runtimeConfig.mountPath` pattern: absolute, no `..` or `.` segment, and not under `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`. See [Config files](#config-files-s714). |
 | `runtimeConfig` | object | yes | `enabled`, `command`, `env`, `mountPath`, `sizeLimit` and `resources` are required once set (all defaulted). See [Web services](#web-services-runtime-config-and-httproute). |
 | `runtimeConfig.enabled` | boolean | yes | Default `false`. |
 | `runtimeConfig.command` | array of strings | yes | Up to 32 non-empty strings. At least 1 when `enabled` (schema `if`/`then`). Default empty. |
@@ -332,6 +334,10 @@ word. The effective container port is `containerPort`, or `port` when
 | VS15 | With `peerDiscovery.enabled`, `serviceAccount.create` is true: the Role binds the service's own ServiceAccount, never the namespace default. | `peerDiscovery.enabled needs serviceAccount.create true; the read-only Role binds the service's own ServiceAccount, never the namespace default` |
 | VS16 | `peerDiscovery.enabled` and `platformObjects.enabled` are not both true: the chart policies allow no egress to the API server or to peers, so the Role could not be used. | `peerDiscovery.enabled cannot be combined with platformObjects.enabled; the chart policies allow no egress to the API server or to peers, so the pod could not use its Role` |
 | VS17 | With `platformObjects.enabled` in a namespace ending in `-test`, `platformObjects.env` is `test`. | `platformObjects.env %q must be "test" in the namespace %q; a "-test" namespace must not open the production data namespaces` |
+| VS18 | Each `configFiles[].key` is a key of `config`. | `configFiles[%d].key %q is not a key of config` |
+| VS19 | `configFiles[].mountPath` is unique. | `configFiles[%d].mountPath %q is used more than once` |
+| VS20 | No `configFiles` path lies inside another one. | `configFiles[%d].mountPath %q lies inside configFiles[%d].mountPath %q` |
+| VS21 | With `runtimeConfig.enabled`, no `configFiles` path equals, contains or lies inside `runtimeConfig.mountPath`. | `configFiles[%d].mountPath %q overlaps runtimeConfig.mountPath %q` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -360,7 +366,7 @@ The library then also renders, for this service's pods only (selector labels):
 
 | Object | Rule |
 | --- | --- |
-| Namespace | The release namespace with Pod Security `restricted` labels. Helm cannot adopt an existing namespace, so install into a namespace that does not exist, or keep the switch off. |
+| Namespace | The release namespace with Pod Security `restricted` labels. It is kept when the switch is turned off, on a downgrade and on uninstall (`helm.sh/resource-policy: keep`, Argo CD `Prune=false,Delete=false`), so delete it by hand when it is really empty. See the install note below. |
 | ResourceQuota, LimitRange `tenancy` | From `quota` and `limitRange` (defaults: the `small` prod size of the tenancy chart, reduced to CPU, memory and pod count). |
 | `<name>-default-deny` | Ingress and Egress, no rules. |
 | `<name>-allow-dns` | Egress to CoreDNS in `kube-system`, 53 UDP and TCP. |
@@ -368,6 +374,13 @@ The library then also renders, for this service's pods only (selector labels):
 | `<name>-ingress-observability` | With `ingress.scrape` and `metrics.enabled`: from `observability` on the metrics port. |
 | `<name>-egress-<class>` | One per entry of `egress.classes`: that class namespace and ports only, for pods that carry the class label. |
 | `<name>-egress-external` | Only with `egress.external`: `0.0.0.0/0` on 443 and 587 except the reserved ranges and `nodeCidrs`, for pods that carry `vilna.io/egress: external`. |
+
+`helm install` cannot use this switch: Helm stores the release in the namespace
+before it creates the manifests, so a missing namespace fails the install, and
+`--create-namespace` makes the namespace first, which the chart then cannot
+create. Apply the render instead (`helm template ... | kubectl apply -f -`, or a
+GitOps tool), or keep the switch off and create the namespace and its limits
+yourself. Neither path has been tested on a client cluster yet.
 
 The class table in `templates/_networkpolicy.tpl` equals `classes` in
 `platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`
@@ -408,7 +421,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.4.0
+    version: 0.5.0
     repository: file://../../charts/vilna-service
 ```
 
@@ -566,6 +579,224 @@ The cluster smoke (D8) runs in the PR Heavy Suites disposable-cluster e2e
 Routing through a real Gateway (the `X-Robots-Tag` header on a response) is
 proven by the website rollout on the rehearsal cluster (S19.5, S19.6), because
 `platform/` has no Gateway yet.
+
+## Publish and consume the library chart (S7.11)
+
+`.github/workflows/library-chart-publish.yml` publishes the library to
+`oci://ghcr.io/vilnacrm-org/charts/vilna-service` on a push to `main` that
+changes `charts/vilna-service/**`, `platform/signing/cosign.pub` or the workflow.
+It has no `workflow_dispatch` trigger. Committing the public key starts the
+first run, so commit it last (see the owner steps); a failed run is re-run from
+the Actions UI on the same commit.
+
+The workflow is thin: it checks that the signing material exists, installs the
+pinned helm and cosign, logs Helm and Docker in to `ghcr.io` (cosign reads
+Docker's credentials, not Helm's), starts a scratch registry from the image
+pinned in `platform/versions.yaml` and calls `scripts/library_chart_publish.py`.
+It fails closed: without `COSIGN_PRIVATE_KEY`, `COSIGN_PASSWORD`,
+`platform/signing/cosign.pub` and the OIDC token endpoint nothing is pushed, and
+the secret key must derive exactly the committed public key.
+
+What the helper does, in order:
+
+1. **Deterministic package.** `helm package` stamps the build time, so the
+   archive is rebuilt with sorted entries, fixed owner, group, mode and mtime and
+   a gzip header without name or time; the file time is fixed (2000-01-01),
+   which Helm copies into the OCI `created` annotation. The same chart gives the
+   same bytes. That holds for the same Python (zlib) and Helm: an upgrade of
+   either, or of the gzip level, can change the bytes of an unchanged chart, and
+   then the next run for an already published version stops with `bump version`.
+   Bump the version in that case.
+2. **Expected manifest.** The package is pushed to the scratch registry with
+   `helm push`; the digest it reports is the manifest digest this commit must
+   have in the real registry (same config, layer and annotations).
+3. **Lookup.** The helper asks the registry for the manifest of the version. A
+   `404` with `MANIFEST_UNKNOWN` or `NAME_UNKNOWN` means absent. A `401` or `403`
+   (GHCR can answer so for an absent package) is ambiguous: only the GitHub
+   Packages API answering `404` then counts as absent. That cannot cause an
+   overwrite: a token that cannot see the package cannot push to it either, and
+   the lookup is repeated right before the push. Any other answer stops the run.
+4. **Push or resume.** An absent version is pushed and must equal the expected
+   digest. An existing version must have exactly the expected manifest digest,
+   otherwise the run fails with `bump version`; so a manifest with an extra
+   layer, another config or other annotations is never signed.
+5. **Sign what is missing, then verify.** For the key signature and the keyless
+   one it verifies, signs only when cosign reports no signature (`no signatures
+   found`, `no matching signatures` or `no matching attestations`), and verifies
+   again. Any other cosign error stops the run. A run that failed between push
+   and signing therefore finishes on re-run.
+
+Change `charts/vilna-service/Chart.yaml` `version` with every library change.
+GHCR has no tag immutability setting, so these checks and the digest are the
+control.
+
+### Tests
+
+`tests/unit/test_library_chart_publish.py` covers the helper offline.
+`.github/workflows/library-chart-publish-test.yml` runs it for real on pull
+requests: the pinned helm and cosign, the pinned registry image as a throwaway
+registry and a key generated in the job. Scenarios: first publish, a signing
+failure followed by a re-run, a re-run on the same commit, an unchanged chart in
+a later commit, a chart change without a version bump and a tampered manifest.
+The job has no secrets and no write permissions and never runs on the publish
+trigger. The keyless signature needs GitHub's OIDC token and cannot run there.
+
+Only the first real publish proves: GHCR's answer for an absent package (`404`
+or `401`, both handled), that the job token may call the Packages API after a
+`401`, the keyless signature and its Rekor entry, and `docker login` reaching
+cosign on the runner.
+
+### First published version
+
+The first version published is the one in `Chart.yaml` when the owner's key PR
+merges, and the workflow publishes only the version of the commit it runs on.
+The library therefore starts at 0.5.0 (S7.14), the version the website chart
+needs, as long as the `configFiles` PR merges before that. Publishing 0.4.0
+first would do no harm either: versions are immutable and independent, and the
+website pins 0.5.0; 0.4.0 would only be an unused version. Until the owner has
+created the environment, the secrets and `platform/signing/cosign.pub`, every run
+fails closed and nothing is published.
+
+### Deferred
+
+- The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
+  by the live admission policies) depends on S6.4 and S6.5, which are outside
+  M-WEB and not in `platform/`. The offline admission checker below stands in
+  until they land.
+- `vilna-platform` ("both charts" of the story) is published with S7.9, the
+  umbrella chart. This workflow publishes `vilna-service` only.
+
+### Owner steps (human only)
+
+The complete sequence, with the commands, is in
+[service-publish.md](service-publish.md#owner-key-set-up-human-only). In short,
+in this order:
+
+1. Create the GitHub environment `library-chart-publish` (deployment branches:
+   `main`) before the workflow PR is merged; a missing environment is created
+   without protection.
+2. Generate the cosign key, store `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as
+   secrets of that environment and keep the escrow copy.
+3. Open and merge the PR that adds `platform/signing/cosign.pub` together with the
+   same text in `COSIGN_PUBLIC_KEY` of `service-publish.yml` (PV015). The merge
+   starts the first publish.
+4. After the first successful run, open the package `charts/vilna-service` in the
+   organisation packages, set its visibility to public (a package that
+   `helm push` creates is private) and keep the repository linked with write
+   access for Actions. An organisation policy that forbids public packages
+   blocks this.
+5. Record the first digest from the job summary.
+
+### Consume it from a service chart
+
+`Chart.yaml` of the service chart (the `website` repository):
+
+```yaml
+apiVersion: v2
+name: website
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: vilna-service
+    version: 0.5.0
+    repository: oci://ghcr.io/vilnacrm-org/charts
+```
+
+Helm cannot pin a dependency by digest, so the service repository pins the
+version in `Chart.yaml` and the digest next to it (for example in a
+`vilna-service.digest` file), and its CI checks both before `helm dependency
+build`:
+
+```bash
+cosign verify --key cosign.pub ghcr.io/vilnacrm-org/charts/vilna-service@"$DIGEST"
+# helm pull prints "Pulled:" and "Digest:" on stderr, so capture both streams.
+helm pull oci://ghcr.io/vilnacrm-org/charts/vilna-service --version 0.5.0 \
+  --destination "$RUNNER_TEMP" > pull.log 2>&1
+grep -qx "Digest: $DIGEST" pull.log
+```
+
+Use the public key committed as `platform/signing/cosign.pub`; the keyless
+signature verifies with `--certificate-identity
+https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main`
+and `--certificate-oidc-issuer https://token.actions.githubusercontent.com`.
+
+### Admission fixtures
+
+`scripts/platform_chart_admission.py` applies the admission rules to rendered
+YAML offline. A service repository copies the one file (it needs only Python and
+PyYAML) and runs
+
+```bash
+helm template website . --namespace website \
+  | python3 platform_chart_admission.py check - --namespace website
+```
+
+| Rule | Denies |
+| --- | --- |
+| AD001 | an image that is not `repository@sha256:<64 hex>` in any container, init or ephemeral container: `:latest`, a tag, or a tag with a digest |
+| AD002 | pod or container keys outside the allowlist (`sysctls`, `seLinuxOptions`, `windowsOptions`, `runtimeClassName`, `shareProcessNamespace` and so on), or values that are not restricted: `allowPrivilegeEscalation` not false, `capabilities.drop` without `ALL`, added capabilities, `privileged`, `procMount` other than `Default`, `appArmorProfile` or an AppArmor annotation other than runtime default or localhost, `runAsUser: 0`, `runAsNonRoot` not exactly true or a seccomp profile other than `RuntimeDefault` or `Localhost`. The container value wins when set, else the pod value counts |
+| AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostUsers: true`, `hostPort`, a volume type outside `configMap`, `downwardAPI`, `emptyDir`, `persistentVolumeClaim`, `projected` and `secret`, or a projected source other than `configMap`, `downwardAPI` and `secret` (no service account token) |
+| AD004 | a container without a memory limit |
+| AD005 | any (apiVersion, kind) pair outside an allowlist of the library's own kinds. Cluster-scoped kinds such as RuntimeClass and ClusterRole, Argo CD kinds and the tenancy kinds Namespace, ResourceQuota, LimitRange and NetworkPolicy are denied; `List` documents are expanded first |
+| AD006 | an object outside the release namespace (a namespaced object with another namespace) |
+| AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
+| AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
+| AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec, a duplicate YAML key |
+| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` in namespace `edge`, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
+
+Anything the checker cannot parse or does not recognise is a denial, and bad
+input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four
+tenancy kinds for a client cluster that renders them with
+`platformObjects.enabled`. The library helper runs the rules as check LC012 over
+every valid fixture render and over the built-in cases in
+`scripts/platform_chart_admission_cases.py`: one valid Deployment and one case
+per denial, each changing a single field. The cases are Python data, so no
+manifest scanner reads insecure samples.
+
+The cluster half of S7.11 is deferred (see above). Add it to the k3d suite when
+the S6.4 and S6.5 policies land; the cases in
+`platform_chart_admission_cases.py` are the manifests to apply.
+
+### Config files (S7.14)
+
+S7.14 is a small addition of 2026-12-22 to the runtime config of S7.8, made for the
+website (S19.5). It has no entry in `epics.md` yet.
+
+`configFiles` mounts single keys of the chart's own ConfigMap as read-only files
+into the main container, with no init container. The website uses it for
+`/layout/runtime-config.js`: the image holds an empty file there, and the
+environment's version is mounted over it.
+
+```yaml
+vilna-service:
+  config:
+    RUNTIME_CONFIG_JS: 'window.__RUNTIME_CONFIG__ = JSON.parse("{...}");'  # the service chart fills this
+  configFiles:
+    - key: RUNTIME_CONFIG_JS                                  # a key of `config`
+      mountPath: /srv/website/site/layout/runtime-config.js
+```
+
+Per entry the main container gets `volumeMounts: {name: config-files, mountPath,
+subPath: <key>, readOnly: true}`. `subPath` is required because a plain
+ConfigMap mount is a set of symbolic links, which static servers often refuse.
+When the list is not empty the pod gets one volume `config-files` from the
+ConfigMap with `defaultMode: 292` (0444) and `items` for the listed keys only.
+The fixtures `values/valid/config-files.yaml` (the website's use) and
+`config-files-two.yaml` show both shapes.
+
+- A `subPath` mount does not follow ConfigMap updates. The pod template carries
+  `checksum/config`, a hash of the whole `config` map, so any change to a mounted
+  value changes the pod template and rolls the pods through the canary. The
+  helm-unittest suite asserts the annotation for two different values.
+- The ConfigMap is also the source of `envFrom`, so every key of `config`,
+  including the mounted one, is an environment variable of the container too.
+  Do not put a secret in `config`.
+- Output for a service that does not set `configFiles` is unchanged (all 12 valid
+  fixtures of 0.4.0 render byte for byte the same).
+- The offline admission checker (below) admits this mount: the volume is a
+  `configMap` and the mount is a read-only `subPath`. A `hostPath`, projected
+  token or `csi` volume under the same name is still refused.
 
 ## Add a component
 

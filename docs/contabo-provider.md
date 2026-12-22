@@ -581,7 +581,7 @@ edge token.
 
 The edge token's permission groups are the read twins of the admin token's
 edge groups: Cloudflare Tunnel Read and Access: Apps and Policies Read on the
-account, and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only
+account, and Zone Read, DNS Read, Zone Settings Read, Zone WAF Read and Cache Settings Read on only
 that environment's zone. It never holds Tunnel Write, which can read connector
 tokens, nor any R2 group. Tunnel Read and Access Read exist only at account
 scope, so the test edge token can also read prod tunnels and Access objects

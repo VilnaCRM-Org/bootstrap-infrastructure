@@ -168,23 +168,34 @@ including the secret-name check and the first `/pulumi` runs, is in
 The bootstrap project also creates two account-owned tokens,
 `contabo-clusters-test-admin` and `contabo-clusters-prod-admin`: Workers R2
 Storage Write, Cloudflare Tunnel Write and Access: Apps and Policies Write on
-the account, plus DNS Write, Zone Settings Write and Zone WAF Write (#691) on only that environment's zone. Each is stored as
+the account, plus DNS Write, Zone Settings Write, Zone WAF Write (#691) and Cache Settings Write (#694) on only that environment's zone. Each is stored as
 the environment secret `CLOUDFLARE_CLUSTERS_ADMIN_TOKEN` of `contabo-test` and
 `contabo-prod`. Existing tokens and secrets do not change, so the first
 preview must show only creates (two tokens, two environment secrets). Tokens
 created while `zoneIds` were placeholders are updated in place once the ids are
 committed.
 
+Adding a permission group to an existing token (Cache Settings Write and Read,
+#694) is an update in place, not a replacement: in the pinned provider
+(`pulumi-cloudflare` 6.15.0, bridging `cloudflare_account_token` of
+terraform-provider-cloudflare at commit b2277b8) only `account_id` forces a
+replacement; `policies` is a plain required list, and `Update` calls the
+token update API and writes the stored `value` back to the state. The token
+value, and so the environment secrets, stay valid. A preview that shows a
+replace or delete of a token is refused by `make state-backend-up`; stop and
+ask the owner in that case.
+
 - New config `contabo-state-backend:zoneIds` with `test` and `prod` in
   `pulumi/state-backend/Pulumi.state.yaml`, both `REPLACE_WITH_` placeholders
   until the Cloudflare zones exist (#763). While one is a placeholder, that
-  token is declared without its zone policy (DNS, Zone Settings and Zone WAF
-  Write) and the preview warns; commit the
+  token is declared without its zone policy (DNS, Zone Settings, Zone WAF and
+  Cache Settings Write) and the preview warns; commit the
   zone id and run `make state-backend-up` again to add it.
 - Permission groups are matched by name and scope
   (`com.cloudflare.api.account` or `com.cloudflare.api.account.zone`), exactly
-  once each; a missing or duplicate match fails the run, including the two
-  #691 groups (Zone Settings Write, Zone WAF Write), so a wrong name blocks the
+  once each; a missing or duplicate match fails the run, including the
+  #691 and #694 groups (Zone Settings Write, Zone WAF Write, Cache Settings
+  Write and Read), so a wrong name blocks the
   #751 token creates too. The exact names and scope strings are confirmed at
   the first preview.
 - Residual risk: R2 Storage Write, Tunnel Write and Access Write cannot be
@@ -206,8 +217,8 @@ The bootstrap project also creates, per environment (`test`, `prod`):
   `protected_branches: false`);
 - the account-owned, read-only token `contabo-clusters-<env>-edge-read`:
   Cloudflare Tunnel Read and Access: Apps and Policies Read on the account,
-  and Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on only that
-  environment's zone (the zone policy is left out, with a warning, while
+  and Zone Read, DNS Read, Zone Settings Read, Zone WAF Read and Cache Settings
+  Read on only that environment's zone (the zone policy is left out, with a warning, while
   `zoneIds.<env>` is a placeholder). It holds no write group and no R2 group,
   and never Tunnel Write, which can read connector tokens;
 - the environment secret `CLOUDFLARE_EDGE_READ_TOKEN` of
@@ -215,7 +226,7 @@ The bootstrap project also creates, per environment (`test`, `prod`):
   job of `contabo-drift.yml` (`docs/contabo-provider.md`, "Drift and
   idempotence").
 
-The six groups are matched by name and scope exactly once each, like the
+The seven groups are matched by name and scope exactly once each, like the
 admin groups; `Access: Apps and Policies Read` also exists at zone scope,
 which is why the scope is part of the match. The names come from the
 Cloudflare API token permissions reference (checked 2026-12-22); the scope
@@ -224,6 +235,9 @@ strings are confirmed at the first preview.
 Owner step: run `make state-backend-preview` from the PR head. It must show
 only creates: two environments, two deployment branch policies, two tokens
 and two environment secrets, and no change to any existing token or secret.
+When these resources exist and only a permission group is added (as for
+`Cache Settings`, #694), it must instead show an in-place update of exactly the
+four tokens (admin and edge read, test and prod) and nothing else.
 Then `make state-backend-up`, then the offline export (section 4). The
 nightly drift job fails closed (both legs `failed`, and a `test` failure
 blocks `/pulumi prod up`) until the environment, its branch policy and the
