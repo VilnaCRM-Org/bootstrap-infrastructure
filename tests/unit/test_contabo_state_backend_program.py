@@ -42,10 +42,17 @@ ACCESS_GROUP = "Access: Apps and Policies Write"
 DNS_GROUP = "DNS Write"
 SETTINGS_GROUP = "Zone Settings Write"
 WAF_GROUP = "Zone WAF Write"
-ZONE_GROUPS = (DNS_GROUP, SETTINGS_GROUP, WAF_GROUP)
+CACHE_GROUP = "Cache Settings Write"
+ZONE_GROUPS = (DNS_GROUP, SETTINGS_GROUP, WAF_GROUP, CACHE_GROUP)
 # Issue 751, edge drift read: the read-only groups of the edge tokens.
 EDGE_ACCOUNT_GROUPS = ("Cloudflare Tunnel Read", "Access: Apps and Policies Read")
-EDGE_ZONE_GROUPS = ("Zone Read", "DNS Read", "Zone Settings Read", "Zone WAF Read")
+EDGE_ZONE_GROUPS = (
+    "Zone Read",
+    "DNS Read",
+    "Zone Settings Read",
+    "Zone WAF Read",
+    "Cache Settings Read",
+)
 ACCOUNT_SCOPE = "com.cloudflare.api.account"
 ZONE_SCOPE = "com.cloudflare.api.account.zone"
 STATE_TOKEN = "pulumi-state-r2"
@@ -59,6 +66,7 @@ SCOPED = (
     (DNS_GROUP, [ZONE_SCOPE]),
     (SETTINGS_GROUP, [ZONE_SCOPE]),
     (WAF_GROUP, [ZONE_SCOPE]),
+    (CACHE_GROUP, [ZONE_SCOPE]),
     *((name, [ACCOUNT_SCOPE]) for name in EDGE_ACCOUNT_GROUPS),
     *((name, [ZONE_SCOPE]) for name in EDGE_ZONE_GROUPS),
 )
@@ -730,6 +738,8 @@ def test_clusters_admin_token_omits_dns_policy_for_a_placeholder_zone(
         (DNS_GROUP, [ACCOUNT_SCOPE]),
         ("Access: Apps and Policies Read", [ZONE_SCOPE]),
         ("DNS Read", [ACCOUNT_SCOPE]),
+        (CACHE_GROUP, [ACCOUNT_SCOPE]),
+        ("Cache Settings Read", []),
     ],
 )
 def test_scoped_group_with_the_wrong_scope_is_refused(
@@ -737,6 +747,16 @@ def test_scoped_group_with_the_wrong_scope_is_refused(
 ) -> None:
     """Issue 751: a group present only under another scope fails closed."""
     groups = tuple(g for g in SCOPED if g[0] != bad[0]) + (bad,)
+    with pytest.raises(FakeRunError, match="with scope"):
+        _run_program(monkeypatch, scoped_groups=groups)
+
+
+@pytest.mark.parametrize("name", [CACHE_GROUP, "Cache Settings Read"])
+def test_missing_cache_group_fails_in_the_program_not_at_up(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Issue 694: a name Cloudflare does not list stops the preview."""
+    groups = tuple(g for g in SCOPED if g[0] != name)
     with pytest.raises(FakeRunError, match="with scope"):
         _run_program(monkeypatch, scoped_groups=groups)
 
