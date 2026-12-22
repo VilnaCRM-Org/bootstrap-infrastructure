@@ -65,6 +65,9 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
 | LimitRange `tenancy` | container default requests (cpu, memory, ephemeral-storage), default limits (memory, ephemeral-storage) and a memory and ephemeral-storage maximum |
 
+**Follow-up:** the tenant catalog must know its cluster before anything runs in a
+`<name>-test` namespace of the prod cluster. Today every cluster renders the same objects.
+
 ### Size table (`sizes.small`)
 
 All keys are required for every size and env (TN010). CPU and memory are

@@ -339,7 +339,9 @@ tests:
       - series: vm_data_size_bytes{namespace="observability",type="indexdb/file"}
         values: 1000x40
       - series: vm_free_disk_space_bytes{namespace="observability",path="/victoria-metrics-data"}
-        values: 90000000000x20 1000000x20
+        values: 24000000000x20 21000000000x20
+      - series: vm_total_disk_space_bytes{namespace="observability",path="/victoria-metrics-data"}
+        values: 150000000000x40
     alert_rule_test:
       - eval_time: 18m
         groupname: storage
@@ -360,4 +362,4 @@ tests:
           - exp_labels:
               severity: critical
             exp_annotations:
-              summary: The disk under the metrics store has less than 2Gi free. The store stops writing when it is full, and every canary then pauses.
+              summary: The disk under the metrics store has less than 15 percent free. Below 5 percent the kubelet evicts pods of the node.
