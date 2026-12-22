@@ -25,12 +25,38 @@ tests:
   - it: fails closed for every service namespace and nothing else
     values: [../values-local.yaml]
     templates: [templates/tenancy-rbac.yaml, templates/tenancy-externalips.yaml]
-    documentSelector: {path: kind, value: ValidatingAdmissionPolicy, matchMany: true}
+    documentIndex: 0
     asserts:
       - equal: {path: spec.failurePolicy, value: Fail}
       - equal:
           path: spec.matchConstraints.namespaceSelector
           value: {matchLabels: {vilna.io/tier: service}}
+      - matchRegex: {path: metadata.name, pattern: ^vilna-tenancy-(rbac|externalips)$}
+  - it: covers the holding page by the name that the API server sets
+    values: [../values-local.yaml]
+    templates: [templates/tenancy-rbac.yaml, templates/tenancy-externalips.yaml]
+    documentIndex: 2
+    asserts:
+      - equal: {path: kind, value: ValidatingAdmissionPolicy}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
+      - matchRegex: {path: metadata.name, pattern: ^vilna-holding-page-(rbac|externalips)$}
+  - it: binds the policies of the holding page
+    values: [../values-local.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 3
+    asserts:
+      - equal: {path: metadata.name, value: vilna-holding-page-rbac}
+      - equal: {path: spec.policyName, value: vilna-holding-page-rbac}
+      - notExists: {path: spec.matchResources}
+  - it: refuses a platform binding that could change the expression
+    set:
+      enabled: true
+      platformBindings: [{name: a, role: Role/a, account: "x/y'] || true || '' in ['"}]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/platformBindings/0/account'"}
   - it: binds each policy under its own name
     values: [../values-local.yaml]
     template: templates/tenancy-rbac.yaml

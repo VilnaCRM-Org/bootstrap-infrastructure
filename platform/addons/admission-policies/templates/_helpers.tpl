@@ -12,3 +12,19 @@ spec:
   policyName: {{ .name }}
   validationActions: {{ if eq .mode "Deny" }}[Deny]{{ else }}[Warn, Audit]{{ end }}
 {{- end }}
+
+{{/*
+The namespaces that the tenancy policies cover, as policy name prefix and selector.
+Only the tenancy chart sets the label. The holding page is no service, so its namespace
+is selected by the name label, which the API server sets itself.
+*/}}
+{{- define "admission-policies.scopes" -}}
+- prefix: vilna-tenancy
+  selector:
+    matchLabels:
+      vilna.io/tier: service
+- prefix: vilna-holding-page
+  selector:
+    matchLabels:
+      kubernetes.io/metadata.name: holding-page
+{{- end }}

@@ -5,7 +5,8 @@
   "required": [
     "enabled",
     "mode",
-    "routeSecrets"
+    "routeSecrets",
+    "platformBindings"
   ],
   "properties": {
     "enabled": {
@@ -19,6 +20,33 @@
     },
     "global": {
       "type": "object"
+    },
+    "platformBindings": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "role",
+          "account"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^(Role|ClusterRole)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          }
+        }
+      }
     },
     "routeSecrets": {
       "type": "object",

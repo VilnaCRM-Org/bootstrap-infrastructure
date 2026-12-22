@@ -2,10 +2,10 @@
 """Prove and review the admission policies of the service namespaces (S6.5).
 
 ``review`` checks a live cluster before its policies change from Audit to Deny. It
-sends every Role, RoleBinding and Service of the service namespaces back to the API
-server as a server-side dry run, so the real policies judge the real objects and
-nothing changes. Secrets are only listed by name; their content is never requested.
-It fails when a policy is not active or an object breaks one.
+sends every Role, RoleBinding and Service of the service namespaces and of the holding
+page back to the API server as a server-side dry run, so the real policies judge the
+real objects and nothing changes. Secrets are only listed by name; their content is
+never requested. It fails when a policy is not active or an object breaks one.
 
 ``e2e`` is a phase of ``platform_tree.py e2e``: on the disposable k3d or kind cluster,
 where the policies are in Deny mode, it tries objects that must be refused and objects
@@ -19,6 +19,7 @@ import json
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,11 +28,14 @@ import platform_tree as pt
 RBAC_POLICY = "vilna-tenancy-rbac"
 IPS_POLICY = "vilna-tenancy-externalips"
 ROUTE_POLICY = "vilna-route-secrets"
+HOLDING_RBAC_POLICY = "vilna-holding-page-rbac"
+HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
 REVIEWED = ("roles", "rolebindings", "services")
 NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
+HOLDING_NAMESPACE = "holding-page"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
 PROTECTED = (
@@ -53,6 +57,16 @@ WRITE_VERBS = (
 )
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
+# The platform controllers with a Role in a service namespace: RoleBinding and Role have
+# the same name (platformBindings in the values of the add-on).
+CONTROLLERS = (
+    ("Argo Rollouts", "argo-rollouts-workloads", "argo-rollouts/argo-rollouts"),
+    (
+        "kube-state-metrics",
+        "kube-state-metrics",
+        "observability/kube-state-metrics",
+    ),
+)
 POLL_SECONDS = 2.0
 
 
@@ -78,13 +92,15 @@ def _meta(name: str, namespace: str) -> dict[str, Any]:
     return {"name": name, "namespace": namespace}
 
 
-def role(group: str, resource: str, *verbs: str) -> dict[str, Any]:
+def role(
+    group: str, resource: str, *verbs: str, namespace: str = NAMESPACE
+) -> dict[str, Any]:
     """Return a Role with one rule."""
     rule = {"apiGroups": [group], "resources": [resource], "verbs": list(verbs)}
     return {
         "apiVersion": f"{RBAC_GROUP}/v1",
         "kind": "Role",
-        "metadata": _meta(PROBE, NAMESPACE),
+        "metadata": _meta(PROBE, namespace),
         "rules": [rule],
     }
 
@@ -149,6 +165,32 @@ def _binding_cases() -> Iterator[Case]:
         yield Case(f"RoleBinding to {name}", RBAC_POLICY, item)
     outside = binding("ClusterRole/admin", where=f"{OTHER_NAMESPACE}/{PROBE}")
     yield Case("RoleBinding to admin outside the service namespaces", "", outside)
+    yield Case("RoleBinding without subjects", "", binding(f"Role/{PROBE}", []))
+    foreign = {**OWN, "namespace": OTHER_NAMESPACE}
+    everyone = _group("system:authenticated")
+    accounts = _group(f"system:serviceaccounts:{NAMESPACE}")
+    person = {"kind": "User", "name": "website", "apiGroup": RBAC_GROUP}
+    for what, subjects in (
+        ("every authenticated user", [everyone]),
+        ("the group of its own ServiceAccounts", [accounts]),
+        ("a user", [person]),
+        ("a ServiceAccount of another namespace", [foreign]),
+        ("its own and a foreign ServiceAccount", [OWN, foreign]),
+    ):
+        item = binding(f"Role/{PROBE}", subjects)
+        yield Case(f"RoleBinding to a Role for {what}", RBAC_POLICY, item)
+    yield Case(
+        "RoleBinding to view for every authenticated user",
+        RBAC_POLICY,
+        binding("ClusterRole/view", [everyone]),
+    )
+
+
+def _group(name: str) -> dict[str, str]:
+    return {"kind": "Group", "name": name, "apiGroup": RBAC_GROUP}
+
+
+def _traefik_cases() -> Iterator[Case]:
     edge = "ClusterRole/edge-traefik"
     place = f"{NAMESPACE}/edge-traefik"
     for env in ("test", "prod"):
@@ -169,22 +211,25 @@ def _binding_cases() -> Iterator[Case]:
         yield Case(f"RoleBinding of Traefik with {what}", RBAC_POLICY, item)
 
 
-def _rollouts_cases() -> Iterator[Case]:
-    """The Role that Argo Rollouts needs in a service namespace, and near misses."""
-    name = "argo-rollouts-workloads"
-    subject = {"kind": "ServiceAccount", "name": "argo-rollouts"}
-    item = binding(
-        f"Role/{name}",
-        [{**subject, "namespace": "argo-rollouts"}],
-        f"{NAMESPACE}/{name}",
-    )
-    yield Case("RoleBinding of Argo Rollouts", "", item)
-    near = binding(
-        f"ClusterRole/{name}",
-        [{**subject, "namespace": "argo-rollouts"}],
-        f"{NAMESPACE}/{name}",
-    )
-    yield Case("RoleBinding of Argo Rollouts to a ClusterRole", RBAC_POLICY, near)
+def _controller_cases() -> Iterator[Case]:
+    """The bindings of the other platform controllers, and near misses."""
+    for what, name, account in CONTROLLERS:
+        namespace, account_name = account.split("/")
+        subject = {"kind": "ServiceAccount", "name": account_name}
+        exact = [{**subject, "namespace": namespace}]
+        place = f"{NAMESPACE}/{name}"
+        yield Case(f"RoleBinding of {what}", "", binding(f"Role/{name}", exact, place))
+        for miss, item in (
+            ("to a ClusterRole", binding(f"ClusterRole/{name}", exact, place)),
+            ("to another Role", binding(f"Role/{PROBE}", exact, place)),
+            ("under another name", binding(f"Role/{name}", exact)),
+            ("and a second subject", binding(f"Role/{name}", [*exact, OWN], place)),
+        ):
+            yield Case(f"RoleBinding of {what} {miss}", RBAC_POLICY, item)
+
+
+def _workload_role_cases() -> Iterator[Case]:
+    """The Role that Argo Rollouts needs in a service namespace, and a wider one."""
     workloads = role("apps", "replicasets", "create", "update", "patch", "delete")
     routes = role("gateway.networking.k8s.io", "httproutes", "get", "update")
     workloads["rules"] += routes["rules"]
@@ -207,14 +252,38 @@ def _opaque_cases() -> Iterator[Case]:
     yield Case("Secret outside the route namespaces", "", outside)
 
 
+def _holding_cases() -> Iterator[Case]:
+    """The holding page is no service, but the same rules hold in its namespace."""
+    at = f"{HOLDING_NAMESPACE}/{PROBE}"
+    place = f"{HOLDING_NAMESPACE}/edge-traefik"
+    own = {**OWN, "namespace": HOLDING_NAMESPACE}
+    traefik = binding("ClusterRole/edge-traefik-test", [TRAEFIK], place)
+    yield Case("holding page: RoleBinding of Traefik", "", traefik)
+    yield Case("holding page: Service", "", service(namespace=HOLDING_NAMESPACE))
+    everyone = [_group("system:authenticated")]
+    for what, item in (
+        ("RoleBinding to admin", binding("ClusterRole/admin", [own], at)),
+        ("RoleBinding for a foreign account", binding(f"Role/{PROBE}", [OWN], at)),
+        ("RoleBinding for everyone", binding(f"Role/{PROBE}", everyone, at)),
+        ("Role on every resource", role("", "*", "get", namespace=HOLDING_NAMESPACE)),
+    ):
+        yield Case(f"holding page: {what}", HOLDING_RBAC_POLICY, item)
+    external = service("198.51.100.7", namespace=HOLDING_NAMESPACE)
+    yield Case("holding page: Service with externalIPs", HOLDING_IPS_POLICY, external)
+    yield Case("holding page: Secret", ROUTE_POLICY, opaque(HOLDING_NAMESPACE))
+
+
 def cases() -> list[Case]:
     """Return every case of the e2e."""
     kinds = (
         _role_cases,
         _binding_cases,
-        _rollouts_cases,
+        _traefik_cases,
+        _controller_cases,
+        _workload_role_cases,
         _service_cases,
         _opaque_cases,
+        _holding_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -252,9 +321,12 @@ def _label(item: Mapping[str, Any]) -> str:
 
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
+    rbac, ips = RBAC_POLICY, IPS_POLICY
+    if namespace == HOLDING_NAMESPACE:
+        rbac, ips = HOLDING_RBAC_POLICY, HOLDING_IPS_POLICY
     return [
-        (RBAC_POLICY, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
-        (IPS_POLICY, service("198.51.100.7", namespace=namespace)),
+        (rbac, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
+        (ips, service("198.51.100.7", namespace=namespace)),
     ]
 
 
@@ -276,9 +348,13 @@ def _route_namespaces(kube: pt.Kube) -> list[str]:
         for item in pt._dig(selector, "matchExpressions") or []
         for name in item.get("values") or []
     ]
-    listed = kube.json("get", "namespaces").get("items") or []
-    existing = {pt._dig(item, "metadata", "name") for item in listed}
+    existing = _existing_namespaces(kube)
     return [name for name in names if name in existing]
+
+
+def _existing_namespaces(kube: pt.Kube) -> set[str]:
+    listed = kube.json("get", "namespaces").get("items") or []
+    return {str(pt._dig(item, "metadata", "name")) for item in listed}
 
 
 def _object_names(kube: pt.Kube, namespace: str, resource: str) -> list[str]:
@@ -312,6 +388,8 @@ def _review_tenancy(kube: pt.Kube) -> list[str]:
     namespaces = [str(pt._dig(item, "metadata", "name")) for item in listed]
     if not namespaces:
         raise pt.E2EError("no namespace has the label vilna.io/tier=service")
+    if HOLDING_NAMESPACE in _existing_namespaces(kube):
+        namespaces.append(HOLDING_NAMESPACE)
     found = []
     for namespace in namespaces:
         _require_active(kube, namespace, _tenancy_probes(namespace))
@@ -326,7 +404,11 @@ def _review_tenancy(kube: pt.Kube) -> list[str]:
 
 def _wait_active(kube: pt.Kube) -> None:
     """A new policy needs a few seconds before it judges requests."""
-    probes = [*_tenancy_probes(NAMESPACE), (ROUTE_POLICY, opaque())]
+    probes = [
+        *_tenancy_probes(NAMESPACE),
+        *_tenancy_probes(HOLDING_NAMESPACE),
+        (ROUTE_POLICY, opaque()),
+    ]
     end = kube.monotonic() + kube.timeout
     while True:
         try:
@@ -362,8 +444,26 @@ def _check_update(kube: pt.Kube) -> None:
         kube.run("--namespace", NAMESPACE, "delete", "role", PROBE, "--wait=false")
 
 
+@contextmanager
+def _holding_namespace(kube: pt.Kube) -> Iterator[None]:
+    """Lend the holding page a namespace while its add-on is off in the cluster."""
+    if HOLDING_NAMESPACE in _existing_namespaces(kube):
+        yield
+        return
+    kube.run("create", "namespace", HOLDING_NAMESPACE)
+    try:
+        yield
+    finally:
+        kube.run("delete", "namespace", HOLDING_NAMESPACE)
+
+
 def run_e2e(kube: pt.Kube) -> list[str]:
     """Try every case, then review the objects that the platform itself created."""
+    with _holding_namespace(kube):
+        return _try_cases(kube)
+
+
+def _try_cases(kube: pt.Kube) -> list[str]:
     _wait_active(kube)
     for case in cases():
         _check_case(kube, case)

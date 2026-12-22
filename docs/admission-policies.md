@@ -1,24 +1,37 @@
 # Admission policies of the service namespaces
 
-The add-on `platform/addons/admission-policies` holds three ValidatingAdmissionPolicies
-(S6.5, issue 440). The API server checks each create and update in the namespaces of a
-policy, whoever sends it. The first two apply in every namespace with the label
-`vilna.io/tier=service`, which only the tenancy chart sets.
+The add-on `platform/addons/admission-policies` holds the ValidatingAdmissionPolicies
+of S6.5 (issue 440). The API server checks each create and update in the namespaces of a
+policy, whoever sends it.
 
 | Policy | Refuses |
 | --- | --- |
-| `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings` |
+| `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
+| `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
 
-**One exemption.** The tenancy chart binds Traefik of the edge add-on in each service
-namespace. The policy admits exactly that RoleBinding: name `edge-traefik`, ClusterRole
-`edge-traefik-test` or `edge-traefik-prod`, and the ServiceAccount `edge/traefik` as the only
-subject. A service that copies it gives Traefik what Traefik already has, and gives itself
-nothing.
+**Which namespaces.** The two `vilna-tenancy-*` policies apply where the label
+`vilna.io/tier` is `service`. Only the tenancy chart sets it, and a service project may not
+write Namespaces. The holding page is not a service and has no such label. Its own two
+policies select it by `kubernetes.io/metadata.name`, a label that the API server sets and
+nobody can change.
+
+**The bindings of the platform.** Platform controllers need rights in these namespaces, so
+the policy admits exactly the RoleBindings listed in `platformBindings`. The name, the role
+and the only subject must all match:
+
+| RoleBinding | Role | Only subject |
+| --- | --- | --- |
+| `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
+| `argo-rollouts-workloads` | Role of the same name | `argo-rollouts/argo-rollouts` |
+| `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
+
+A service that copies one of them gives rights to that controller only, and nothing to
+itself. A service never gets an entry.
 
 **No Secrets in route namespaces.** Traefik can list the Secrets of each namespace whose
 routes it serves. The owner accepted that on 2026-12-22 on condition that the namespaces of
@@ -46,9 +59,11 @@ add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #8
 
 | Object | Verdict |
 | --- | --- |
-| RoleBinding `edge-traefik` of the tenancy chart | Admitted by the exemption |
-| Role and RoleBinding `argo-rollouts-workloads` | Admitted by the rules: the binding names a Role, and the Role writes no protected kind |
-| Holding page, vmagent, cert-manager | Not in a service namespace, and no Secret in a route namespace |
+| RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
+| Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
+| Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
+| Service `holding-page` | Admitted: no `externalIPs` |
+| vmagent, cert-manager | In none of these namespaces |
 
 The e2e tries these bindings and near misses of each.
 
@@ -80,8 +95,8 @@ with the real policies.
    uv run python scripts/platform_admission.py review --kubeconfig <path>
    ```
 
-   It sends every Role, RoleBinding and Service of the service namespaces back to the API
-   server as a server-side dry run, so nothing changes. It lists the Secrets of the route
+   It sends every Role, RoleBinding and Service of the service namespaces and of
+   `holding-page` back to the API server as a server-side dry run, so nothing changes. It lists the Secrets of the route
    namespaces as a table without content and uses only the names. First it proves in each
    namespace that the policies react to an object that breaks them.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
@@ -109,7 +124,7 @@ stop a running workload, but it can stop a sync.
 
 - A Role may still read everything except through wildcards, for example the Secrets of its
   own namespace, and may still write other kinds.
-- The first two policies trust the namespace label. Only `platform-tenancy` may write Namespaces that
+- The `vilna-tenancy-*` policies trust the namespace label. Only `platform-tenancy` may write Namespaces that
   carry it.
 - Image digests, resource requests, non-root users and Secrets with data from any service
   repository are the other policies of S6.5. They are not built yet.

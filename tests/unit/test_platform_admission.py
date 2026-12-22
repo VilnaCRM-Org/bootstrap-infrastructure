@@ -44,8 +44,13 @@ class Cluster:
             self.verdicts[key(address)] = pa.IPS_POLICY
         changed = pa.role("networking.k8s.io", "networkpolicies", "update")
         self.verdicts[key(changed)] = pa.RBAC_POLICY
+        self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
+        for policy, item in pa._tenancy_probes("holding-page"):
+            self.verdicts[key(item)] = policy
         self.namespaces = ["website", "website-test"]
-        self.live: dict[str, list[Any]] = {"website": [], "website-test": []}
+        self.live: dict[str, list[Any]] = {
+            name: [] for name in (*self.namespaces, "holding-page")
+        }
         self.inactive_for = 0
         self.broken = ""
         self.calls: list[str] = []
@@ -57,8 +62,16 @@ class Cluster:
         code, out, err = 0, "", ""
         if self.broken and self.broken in joined:
             code, err = 1, "Unable to connect to the server"
+        elif "create namespace" in joined:
+            self.namespaces.append(argv[-1])
+        elif "delete namespace" in joined:
+            self.namespaces.remove(argv[-1])
         elif "get namespaces" in joined:
-            items = [{"metadata": {"name": name}} for name in self.namespaces]
+            # The holding page has no tier label.
+            names = [
+                n for n in self.namespaces if "-l" not in argv or n != "holding-page"
+            ]
+            items = [{"metadata": {"name": name}} for name in names]
             out = json.dumps({"items": items})
         elif "get validatingadmissionpolicies" in joined:
             names = self.route_namespaces["namespaces"]
@@ -115,6 +128,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     assert len({case.name for case in cases}) == len(cases)
     assert len({key(case.object) for case in cases}) == len(cases)
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
+    policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -127,6 +141,58 @@ def test_the_rollouts_cases_equal_the_reviewed_binding() -> None:
     cases = {case.name: case.object for case in pa.cases()}
     got = cases["RoleBinding of Argo Rollouts"]
     assert {key: got[key] for key in want} == want
+
+
+def test_the_admitted_foreign_bindings_are_the_reviewed_ones() -> None:
+    admitted = set()
+    for case in pa.cases():
+        item = case.object
+        if case.policy or item["kind"] != "RoleBinding":
+            continue
+        namespace = item["metadata"]["namespace"]
+        foreign = [s for s in item["subjects"] if s["namespace"] != namespace]
+        if foreign and namespace != pa.OTHER_NAMESPACE:
+            role = f"{item['roleRef']['kind']}/{item['roleRef']['name']}"
+            account = f"{foreign[0]['namespace']}/{foreign[0]['name']}"
+            admitted.add((item["metadata"]["name"], role, account))
+    values = load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+    assert admitted == {(b["name"], b["role"], b["account"]) for b in values}
+
+
+def test_the_e2e_lends_the_holding_page_a_namespace_only_when_it_has_none(
+    capsys: Any,
+) -> None:
+    cluster = Cluster()
+    assert cluster.main("e2e") == 0
+    assert cluster.namespaces == ["website", "website-test"]
+    assert "checked 0 objects in holding-page" in capsys.readouterr().out
+    cluster = Cluster()
+    cluster.namespaces.append("holding-page")
+    assert cluster.main("e2e") == 0
+    assert "holding-page" in cluster.namespaces
+    assert not [call for call in cluster.calls if "te namespace" in call]
+
+
+def test_the_lent_namespace_is_removed_after_a_failure(capsys: Any) -> None:
+    cluster = Cluster()
+    name = "holding page: RoleBinding for everyone"
+    case = next(item for item in pa.cases() if item.name == name)
+    cluster.verdicts[key(case.object)] = ""
+    assert cluster.main("e2e") == 1
+    want = f"error: {name}: expected a refusal by vilna-holding-page-rbac"
+    assert want in capsys.readouterr().err
+    assert cluster.namespaces == ["website", "website-test"]
+
+
+def test_the_review_covers_the_holding_page(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    cluster.namespaces.append("holding-page")
+    bad = pa.binding("ClusterRole/admin", where=f"holding-page/{pa.PROBE}")
+    cluster.live["holding-page"] = [bad]
+    assert cluster.main("review") == 1
+    err = capsys.readouterr().err
+    assert "violation: holding-page/RoleBinding/admission-probe: " in err
+    assert pa.HOLDING_RBAC_POLICY in err
 
 
 def test_the_cases_name_what_the_policy_text_names() -> None:
