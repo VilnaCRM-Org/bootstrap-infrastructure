@@ -30,7 +30,8 @@ Flag: not applicable until a pipeline time exists. If it exceeds 2 hours, write
 | First API (end of P2) | not set | not measured yet | not measured yet |
 | crm first serve (P4) | not set | not measured yet | not measured yet |
 
-Planned dates are set by the product owner. Human steps outside the pipeline
+**Open owner input:** the planned dates stay "not set" until the product
+owner gives them; no agent fills them in. Planned dates are set by the product owner. Human steps outside the pipeline
 (about one working day) and name-server delegation (up to 48 hours) are not part
 of the pipeline time.
 

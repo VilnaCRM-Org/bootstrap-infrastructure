@@ -17,7 +17,7 @@ app.kubernetes.io/name: holding-page
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* Explicit hosts of the zone: no wildcard, nothing outside the zone, never empty. */}}
+{{/* Explicit hosts of the zone: no wildcard, nothing outside the zone, at most one label before it, never empty. */}}
 {{- define "holding-page.hostnames" -}}
 {{- $zone := .Values.zone | default "" -}}
 {{- if not $zone -}}
@@ -29,6 +29,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- range .Values.hostnames -}}
 {{- if not (or (eq . $zone) (hasSuffix (printf ".%s" $zone) .)) -}}
 {{- fail (printf "hostname %q is not the zone %q or a name below it" . $zone) -}}
+{{- end -}}
+{{- if contains "." (trimSuffix (printf ".%s" $zone) .) -}}
+{{- if ne . $zone -}}
+{{- fail (printf "hostname %q must have at most one label before the zone %q (Universal SSL covers first-level names only)" . $zone) -}}
+{{- end -}}
 {{- end -}}
 {{- if contains "*" . -}}
 {{- fail (printf "hostname %q must not be a wildcard" .) -}}

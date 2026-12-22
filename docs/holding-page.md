@@ -28,9 +28,15 @@ to undo.
 The image digest was resolved at `ghcr.io` for tag `2.44.3` on 2026-12-22. The
 website (PR 577) pins 2.44.4, released 2026-12-15; the platform-versions rule
 PV007 requires 14 days between release and adoption, so 2.44.4 can be adopted
-from 2026-12-29 (a bump needs a new digest and dates). The configuration was run against that image
-read-only as 65532 with all capabilities dropped: `/` answers 200 with the
-headers above, `/health` answers 200.
+from 2026-12-29 (a bump needs a new digest and dates).
+
+Manual check on 2026-12-22 (not part of CI, no log kept beyond this): the
+chart's `files/static-web-server.toml` and `files/index.html` were mounted
+into the pinned image run with `--read-only --user 65532:65532 --cap-drop ALL
+--security-opt no-new-privileges:true` on a local Docker host. `GET /` gave
+`200` with `cache-control: no-store`, `x-robots-tag: noindex, nofollow` and the
+CSP; `GET /health` gave `200`. The image was run the same way for 2.44.4. This
+does not replace the cluster check under "Enable".
 
 ## Values that must match the edge (S3.1)
 
@@ -81,8 +87,22 @@ prod cluster.
 
 Gateway API breaks a tie between two routes with the same host and path in
 favour of the older route, so the holding route keeps a host while it lists it.
-The website route (S19.5) therefore cannot take a host by merely existing, and
-the order below leaves no gap:
+The website route (S19.5) therefore cannot take a host by merely existing. The
+order below leaves no gap, under these conditions:
+
+- The website route matches only `PathPrefix /` for the host. A more specific
+  match (a longer prefix, an exact path, a header or method match) wins at once,
+  while the holding route still lists the host, and would serve part of the
+  site early.
+- The holding HTTPRoute stays older than the website route and is never
+  deleted and recreated while the hand-over is open. A recreated holding route
+  is the newer one and would lose the tie, so a rollback (step 4) would not
+  bring the holding page back.
+- Traefik's tie-break for two equal routes (oldest wins, as the Gateway API
+  specification says) is not proven by this change. Prove it on a cluster before
+  relying on step 1.
+
+Steps:
 
 1. Merge the website route for apex and `www` while the holding route still
    lists them. It is accepted but shadowed, so nothing changes for users.
@@ -93,7 +113,46 @@ the order below leaves no gap:
    updates in place, the website route is the only match from that sync on,
    and there is no moment without a route. `app` stays on the holding page until
    crm (P4).
-4. Rollback is a Git revert of that change, which lists the hosts again.
+4. Rollback is a Git revert of that change, which lists the hosts again (under
+   the conditions above).
 
-Test first, then prod. When no host is left, remove the add-on directory and
-its pin in a later change.
+Test and prod are separate clusters with their own Argo CD, tunnel and zone, so
+each is handed over by its own change to its own `values-<env>.yaml`.
+
+Where to prove it: the k3d e2e of `make test-platform-cluster CLUSTER=k3d`
+(`scripts/platform_tree.py e2e`) is the right place, because it already
+installs the platform on a disposable cluster. It would additionally need
+Traefik and the Gateway API CRDs, which the k3d edge harness
+(`tests/k3d/edge-spike`) has. A cheap case there: two HTTPRoutes for one host
+(holding created first), check the holding page answers, remove the host from
+the holding route, check the other backend answers, restore it, check the
+holding page answers again. This is not built here; it needs the S3.1 edge.
+
+## Remove the add-on
+
+Emptying the host list fails the render, `enabled: false` renders nothing but
+Argo CD's automated prune does not empty an Application's whole live set
+(`allowEmpty` is unset), and deleting the add-on directory leaves the
+resources in place (`preserveResourcesOnDeletion: true`). So the route stays
+live unless the steps below are followed, in order, per environment:
+
+1. Set `enabled: false` in `platform/addons/holding-page/values-<env>.yaml`
+   (reviewed change) and let it reach `main`.
+2. Start a manual sync with prune. Argo CD runs in core mode, with no UI or API
+   server, so patch the Application with an explicit context:
+
+   ```bash
+   kubectl --context <cluster-context> -n argocd patch application holding-page \
+     --type merge \
+     -p '{"operation":{"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   ```
+
+   The "Withdraw" section of `docs/cloudflare-access.md` (PR 836, branch
+   `feat/751-ingress-connector-prod`) describes the same manual sync with prune
+   for `cloudflared`, but at the time of writing it names `argocd app sync
+   <app> --prune` and the UI, not this patch; link to it once it is on `main`.
+3. Verify: `kubectl --context <cluster-context> -n holding-page get all,httproute,networkpolicy`
+   shows no object of the add-on, and the hosts no longer answer with the
+   holding page.
+4. Only then delete `platform/addons/holding-page/` and its project and pin in a
+   later change.
