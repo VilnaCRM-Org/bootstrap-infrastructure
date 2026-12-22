@@ -1,0 +1,13 @@
+# Disabled; enable only after test is proven (docs/holding-page.md).
+enabled: false
+replicas: 2
+antiAffinity:
+  required: true
+podDisruptionBudget:
+  enabled: true
+edgeRole: edge-traefik-prod
+zone: vilnacrm.com
+hostnames:
+  - vilnacrm.com
+  - www.vilnacrm.com
+  - app.vilnacrm.com

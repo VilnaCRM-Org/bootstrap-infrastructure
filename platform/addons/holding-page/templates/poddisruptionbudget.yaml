@@ -1,0 +1,16 @@
+{{- if and .Values.enabled .Values.podDisruptionBudget.enabled }}
+{{- if lt (int .Values.replicas) 2 }}
+{{- fail "podDisruptionBudget.enabled requires replicas >= 2" }}
+{{- end }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: holding-page
+  labels:
+    {{- include "holding-page.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "holding-page.selector" . | nindent 6 }}
+{{- end }}

@@ -1,0 +1,28 @@
+# Project of the add-on Application `admission-policies` (S6.5, issue 440). It may
+# write only ValidatingAdmissionPolicies and their bindings. Such a policy can refuse
+# or admit requests, but it grants no access. The destination namespace does not
+# exist, so the add-on can write no namespaced object.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-admission-policies
+  namespace: argocd
+spec:
+  description: Add-on admission-policies (platform/addons/admission-policies)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: admission-policies
+  clusterResourceWhitelist:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicy
+    - group: admissionregistration.k8s.io
+      kind: ValidatingAdmissionPolicyBinding
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

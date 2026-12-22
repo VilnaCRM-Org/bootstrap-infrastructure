@@ -1,0 +1,17 @@
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: true
+  egress:
+    external: true
+    classes: [observability, valkey-history]
+  platformObjects:
+    enabled: true
+    env: test
+    ingress:
+      from: api-gateway
+      scrape: true
+    nodeCidrs: [85.190.234.133/32]

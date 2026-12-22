@@ -1,0 +1,14 @@
+# expect-error: vilna-service: configFiles[1].mountPath "/srv/app/a.txt/b" lies inside configFiles[0].mountPath "/srv/app/a.txt"
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    A_FILE: a
+    B_FILE: b
+  configFiles:
+    - key: A_FILE
+      mountPath: /srv/app/a.txt
+    - key: B_FILE
+      mountPath: /srv/app/a.txt/b

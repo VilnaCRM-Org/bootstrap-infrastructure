@@ -1,0 +1,36 @@
+{{- if .Values.enabled }}
+# Attaches to the edge Gateway named in `gateway`. For a host that another
+# HTTPRoute also lists with the same path, Gateway API resolves the tie in favour
+# of the oldest route, so this route keeps a host until it is removed from
+# `hostnames` (docs/holding-page.md, "Hand over to the website").
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: holding-page
+  labels:
+    {{- include "holding-page.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.gateway.name | quote }}
+      namespace: {{ .Values.gateway.namespace | quote }}
+      {{- if .Values.gateway.sectionName }}
+      sectionName: {{ .Values.gateway.sectionName | quote }}
+      {{- end }}
+  hostnames:
+    {{- include "holding-page.hostnames" . | nindent 4 }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        # group, kind and weight are the server defaults. They are set because Argo CD
+        # compares this list as a whole and would report a difference forever.
+        - group: ""
+          kind: Service
+          name: holding-page
+          port: 80
+          weight: 1
+{{- end }}

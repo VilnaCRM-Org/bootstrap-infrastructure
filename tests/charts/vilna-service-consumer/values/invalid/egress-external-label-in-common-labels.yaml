@@ -1,0 +1,8 @@
+# expect-error: invalid propertyName 'vilna.io/egress'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  commonLabels:
+    vilna.io/egress: external

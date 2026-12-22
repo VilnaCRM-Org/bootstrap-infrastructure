@@ -1,0 +1,14 @@
+# Client switch edge.mode=hostPort, on top of an environment's values.
+edge:
+  mode: hostPort
+traefik:
+  updateStrategy:
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  ports:
+    web:
+      hostPort: 80
+    websecure:
+      enabled: true
+      hostPort: 443

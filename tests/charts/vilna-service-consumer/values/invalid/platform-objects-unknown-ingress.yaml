@@ -1,0 +1,9 @@
+# expect-error: value must be one of 'edge', 'api-gateway'
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  platformObjects:
+    ingress:
+      from: internet
