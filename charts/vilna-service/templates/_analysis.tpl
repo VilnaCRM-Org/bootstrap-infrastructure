@@ -4,6 +4,10 @@ of platform/addons/observability. A query returns nothing when stable or canary 
 less than analysis.minRequestRate requests per second, or when a series is missing.
 Neither condition is then true, which Argo Rollouts calls Inconclusive: the Rollout
 pauses and is never promoted. An unreachable store is an Error, which aborts.
+
+The canary has a limit relative to stable and an absolute one, and both must hold. When
+stable is above the absolute limit, `stable-errors` or `stable-latency` is inconclusive:
+the release that repairs it pauses for a person, and one that does not repair it fails.
 */}}
 
 {{/* Names of the chart's own AnalysisTemplates, as a JSON list. */}}
@@ -33,7 +37,7 @@ Label selector of the recording rules. Receives the context with "revision" and
 {{- end -}}
 
 {{/*
-VS22 to VS26. The last one matters most: Argo Rollouts calls a background analysis
+VS22 to VS26 and VS35. VS26 matters most: Argo Rollouts calls a background analysis
 that was stopped before its first measurement Successful, so only an analysis step
 proves that somebody measured the canary.
 */}}
@@ -81,12 +85,22 @@ proves that somebody measured the canary.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- $analysis := $v.analysis -}}
+{{- if lt (float64 $analysis.errorRatioCap) (float64 $analysis.maxErrorRatio) -}}
+{{- fail (printf "vilna-service: analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)" $analysis.errorRatioCap $analysis.maxErrorRatio) -}}
+{{- end -}}
+{{- if lt (float64 $analysis.latencyCapSeconds) (mulf $analysis.maxLatencyFactor $analysis.latencyFloorSeconds) -}}
+{{- fail (printf "vilna-service: analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds" $analysis.latencyCapSeconds) -}}
+{{- end -}}
 {{- if and $v.analysis.enabled (not $judged) -}}
 {{- fail (printf "vilna-service: analysis.enabled needs a step in canary.steps after the last setWeight whose analysis has the templates %s; without it a canary could be promoted unmeasured" (join ", " $own)) -}}
 {{- end -}}
 {{- end -}}
 
-{{/* One metric. Receives a dict with "ctx", "name", "limit", "delay", "count" and "query". */}}
+{{/*
+One metric. Receives a dict with "ctx", "name", "limit", "delay", "count" and "query".
+With "pause" a value above the limit does not fail, it is inconclusive.
+*/}}
 {{- define "vilna-service.analysismetric" -}}
 - name: {{ .name }}
   initialDelay: {{ .delay }}
@@ -95,7 +109,7 @@ proves that somebody measured the canary.
   failureLimit: 0
   inconclusiveLimit: 0
   successCondition: {{ printf "len(result) == 1 && result[0] <= %v" .limit | quote }}
-  failureCondition: {{ printf "len(result) == 1 && result[0] > %v" .limit | quote }}
+  failureCondition: {{ ternary "false" (printf "len(result) == 1 && result[0] > %v" .limit) (.pause | default false) | quote }}
   provider:
     prometheus:
       address: {{ .ctx.v.analysis.prometheusAddress | quote }}
@@ -136,12 +150,19 @@ spec:
 {{- $stableBusy := printf $busy $stable $v.analysis.minRequestRate -}}
 {{- $ratio := "service:http_error_ratio:rate5m" -}}
 {{- $p95 := "service:http_server_request_duration_seconds:p95_5m" -}}
-{{- $errors := printf "(%s%s %s)\n/ on ()\nclamp_min(2 * (%s%s %s), %v)" $ratio $canary $canaryBusy $ratio $stable $stableBusy $v.analysis.maxErrorRatio -}}
-{{- $latency := printf "(avg_over_time(%s%s[10m]) %s)\n/ on ()\nclamp_min((avg_over_time(%s%s[10m]) %s), %v)" $p95 $canary $canaryBusy $p95 $stable $stableBusy $v.analysis.latencyFloorSeconds -}}
+{{- $errorCap := $v.analysis.errorRatioCap -}}
+{{- /* The result is compared with maxLatencyFactor, so the cap is divided by it. */ -}}
+{{- $latencyCap := divf $v.analysis.latencyCapSeconds $v.analysis.maxLatencyFactor -}}
+{{- $errors := printf "(%s%s %s)\n/ on ()\nclamp_max(clamp_min(2 * (%s%s %s), %v), %v)" $ratio $canary $canaryBusy $ratio $stable $stableBusy $v.analysis.maxErrorRatio $errorCap -}}
+{{- $latency := printf "(avg_over_time(%s%s[10m]) %s)\n/ on ()\nclamp_max(clamp_min((avg_over_time(%s%s[10m]) %s), %v), %v)" $p95 $canary $canaryBusy $p95 $stable $stableBusy $v.analysis.latencyFloorSeconds $latencyCap -}}
+{{- $stableErrors := printf "%s%s %s" $ratio $stable $stableBusy -}}
+{{- $stableLatency := printf "avg_over_time(%s%s[10m]) %s" $p95 $stable $stableBusy -}}
 {{- $count := printf "max(service:container_restarts:increase15m{namespace=\"observability\",service=\"%s\",pod_template_hash=\"{{args.canary-hash}}\"})" $v.name -}}
 {{- $restarts := printf "(%s > 0)\nor\n(%s %s)" $count $count $canaryBusy -}}
 {{- $errorMetrics := include "vilna-service.analysismetric" (dict "ctx" . "name" "error-rate" "limit" 1 "delay" "5m" "count" 6 "query" $errors) -}}
+{{- $errorMetrics = printf "%s\n%s" $errorMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "stable-errors" "limit" $errorCap "pause" true "delay" "5m" "count" 6 "query" $stableErrors)) -}}
 {{- $latencyMetrics := include "vilna-service.analysismetric" (dict "ctx" . "name" "latency-p95" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $latency) -}}
+{{- $latencyMetrics = printf "%s\n%s" $latencyMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "stable-latency" "limit" $v.analysis.latencyCapSeconds "pause" true "delay" "10m" "count" 1 "query" $stableLatency)) -}}
 {{- /*
 With synthetic load the metrics above judge the load, which must be there. These two
 judge the visitors on their own, however few they are. "No visitor saw a problem" is 0
@@ -156,8 +177,8 @@ absent when a scrape target is down or a rule is missing, which is inconclusive.
 {{- $rate := "service:http_requests:rate5m" -}}
 {{- $count := printf "service:http_errors:increase15m%s" $vc -}}
 {{- $seen := int $v.analysis.maxVisitorErrors -}}
-{{- $visitorErrors := printf "(\n  avg_over_time(%s%s[15m])\n  / on ()\n  clamp_min(2 * avg_over_time(%s%s[15m]) or on () vector(0), %v)\n  and on () (max_over_time(%s[5m]) > %d)\n  or on ()\n  0 * (max_over_time(%s[5m]) <= %d)\n)\nand on () %s\nand on () %s%s" $ratio $vc $ratio $vs $v.analysis.maxErrorRatio $count $seen $count $seen $count $rate $vc -}}
-{{- $visitorLatency := printf "(\n  (avg_over_time(%s%s[10m]) %s)\n  / on ()\n  clamp_min((avg_over_time(%s%s[10m]) %s), %v)\n  or on ()\n  0 * (%s%s < %v)\n  or on ()\n  0 * (%s%s < %v)\n)\nand on () %s%s\nand on () %s%s" $p95 $vc (printf $busy $vc $min) $p95 $vs (printf $busy $vs $min) $v.analysis.latencyFloorSeconds $rate $vc $min $rate $vs $min $rate $vc $rate $vs -}}
+{{- $visitorErrors := printf "(\n  avg_over_time(%s%s[15m])\n  / on ()\n  clamp_max(clamp_min(2 * avg_over_time(%s%s[15m]) or on () vector(0), %v), %v)\n  and on () (max_over_time(%s[5m]) > %d)\n  or on ()\n  0 * (max_over_time(%s[5m]) <= %d)\n)\nand on () %s\nand on () %s%s" $ratio $vc $ratio $vs $v.analysis.maxErrorRatio $errorCap $count $seen $count $seen $count $rate $vc -}}
+{{- $visitorLatency := printf "(\n  (avg_over_time(%s%s[10m]) %s)\n  / on ()\n  clamp_max(clamp_min((avg_over_time(%s%s[10m]) %s), %v), %v)\n  or on ()\n  0 * (%s%s < %v)\n  or on ()\n  0 * (%s%s < %v)\n)\nand on () %s%s\nand on () %s%s" $p95 $vc (printf $busy $vc $min) $p95 $vs (printf $busy $vs $min) $v.analysis.latencyFloorSeconds $latencyCap $rate $vc $min $rate $vs $min $rate $vc $rate $vs -}}
 {{- $errorMetrics = printf "%s\n%s" $errorMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-errors" "limit" 1 "delay" "5m" "count" 6 "query" $visitorErrors)) -}}
 {{- $latencyMetrics = printf "%s\n%s" $latencyMetrics (include "vilna-service.analysismetric" (dict "ctx" . "name" "visitor-latency" "limit" $v.analysis.maxLatencyFactor "delay" "10m" "count" 1 "query" $visitorLatency)) -}}
 {{- end -}}

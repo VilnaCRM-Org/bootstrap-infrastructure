@@ -58,7 +58,7 @@ tests:
       - matchRegex: {path: metadata.namespace, pattern: '^(argo-rollouts|website-test)$'}
       - equal: {path: metadata.namespace, value: website-test}
         documentIndex: 0
-  - it: the service namespace Role has no Secret, no Job creation and no Deployment
+  - it: the service namespace Role has no Secret and no Deployment, and Jobs without update
     values: [../values.yaml, ../values-test.yaml]
     template: templates/rbac.yaml
     documentIndex: 0
@@ -68,7 +68,7 @@ tests:
       - notContains: {path: rules, content: {resources: [deployments]}, any: true}
       - contains:
           path: rules
-          content: {apiGroups: [batch], resources: [jobs], verbs: [list, watch]}
+          content: {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, delete]}
       - contains:
           path: rules
           content: {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get, update]}
@@ -120,6 +120,13 @@ tests:
           value:
             podSelector: {}
             policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmagent}
+                ports: [{protocol: TCP, port: 8090}]
             egress:
               - to:
                   - namespaceSelector:

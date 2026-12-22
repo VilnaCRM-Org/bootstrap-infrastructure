@@ -123,14 +123,14 @@ tests:
       - ../values/valid/synthetic-load.yaml
     documentSelector: {path: metadata.name, value: error-rate}
     asserts:
-      - lengthEqual: {path: spec.metrics, count: 2}
+      - lengthEqual: {path: spec.metrics, count: 3}
       - equal: {path: 'spec.metrics[0].name', value: error-rate}
       - notMatchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'visitors|vector'}
-      - equal: {path: 'spec.metrics[1].name', value: visitor-errors}
-      - notMatchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: synthetic}
-      - equal: {path: 'spec.metrics[1].failureCondition', value: 'len(result) == 1 && result[0] > 1'}
+      - equal: {path: 'spec.metrics[2].name', value: visitor-errors}
+      - notMatchRegex: {path: 'spec.metrics[2].provider.prometheus.query', pattern: synthetic}
+      - equal: {path: 'spec.metrics[2].failureCondition', value: 'len(result) == 1 && result[0] > 1'}
       # Nothing else than a value of both rules may count as "no errors".
-      - matchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: 'and on \(\) service:http_errors:increase15m\{[^}]*\}\nand on \(\) service:http_requests:rate5m\{[^}]*\}\s*$'}
+      - matchRegex: {path: 'spec.metrics[2].provider.prometheus.query', pattern: 'and on \(\) service:http_errors:increase15m\{[^}]*\}\nand on \(\) service:http_requests:rate5m\{[^}]*\}\s*$'}
   - it: latency is judged for both as well
     values:
       - ../values/valid/synthetic-load.yaml
@@ -138,8 +138,8 @@ tests:
     asserts:
       - equal: {path: 'spec.metrics[0].name', value: latency-p95}
       - notMatchRegex: {path: 'spec.metrics[0].provider.prometheus.query', pattern: 'visitors|vector'}
-      - equal: {path: 'spec.metrics[1].name', value: visitor-latency}
-      - notMatchRegex: {path: 'spec.metrics[1].provider.prometheus.query', pattern: synthetic}
+      - equal: {path: 'spec.metrics[2].name', value: visitor-latency}
+      - notMatchRegex: {path: 'spec.metrics[2].provider.prometheus.query', pattern: synthetic}
   - it: test may have the load all the time, without a gap between two hours
     release: {namespace: website-test}
     values:

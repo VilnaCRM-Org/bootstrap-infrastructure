@@ -8,6 +8,7 @@
     "image",
     "replicas",
     "revisionHistoryLimit",
+    "rollbackWindow",
     "ports",
     "metrics",
     "probes",
@@ -120,6 +121,20 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 10
+    },
+    "rollbackWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revisions"
+      ],
+      "properties": {
+        "revisions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5
+        }
+      }
     },
     "ports": {
       "type": "array",
@@ -1023,8 +1038,10 @@
         "enabled",
         "prometheusAddress",
         "maxErrorRatio",
+        "errorRatioCap",
         "maxLatencyFactor",
         "latencyFloorSeconds",
+        "latencyCapSeconds",
         "maxVisitorErrors"
       ],
       "properties": {
@@ -1046,6 +1063,11 @@
           "exclusiveMinimum": 0,
           "maximum": 0.1
         },
+        "errorRatioCap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.1
+        },
         "maxLatencyFactor": {
           "type": "number",
           "minimum": 1,
@@ -1055,6 +1077,11 @@
           "type": "number",
           "minimum": 0,
           "maximum": 1
+        },
+        "latencyCapSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10
         },
         "maxVisitorErrors": {
           "type": "integer",

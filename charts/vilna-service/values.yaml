@@ -6,6 +6,11 @@ serviceAccount:
 commonLabels: {}
 replicas: 2
 revisionHistoryLimit: 3
+# Going back to one of the last releases skips the steps and the analysis: the old pods
+# start and get all requests as soon as they are available. 0 turns it off, and a
+# rollback is then a full canary. At most revisionHistoryLimit.
+rollbackWindow:
+  revisions: 3
 ports:
   - name: http
     port: 8080
@@ -66,10 +71,14 @@ analysis:
   prometheusAddress: http://vmsingle-metrics.observability.svc:8428
   # FR-48: the canary may have this share of 5xx, or twice the share of stable.
   maxErrorRatio: 0.005
+  # The most that a canary may have, however bad stable is. Stable above it makes the
+  # analysis inconclusive: the canary that repairs it pauses for a person.
+  errorRatioCap: 0.02
   # FR-48: the p95 of the canary against stable. Below latencyFloorSeconds stable
   # counts as this slow, so that noise of a few milliseconds fails nothing.
   maxLatencyFactor: 1.5
   latencyFloorSeconds: 0.05
+  latencyCapSeconds: 1
   # With syntheticLoad: more 5xx answers to visitors than this in 15 minutes fail the
   # canary when their share is too high as well.
   maxVisitorErrors: 1

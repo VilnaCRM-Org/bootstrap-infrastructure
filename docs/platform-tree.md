@@ -447,7 +447,8 @@ for a canary with HTTPRoute weights and AnalysisRuns:
 | Services: read and `patch` | the stable and canary selectors |
 | HTTPRoutes: `get`, `update` | weights; a route found by label also needs `list` |
 | AnalysisTemplates: read; events: `create`, `patch` | analysis and progress events |
-| Pods, Jobs, Ingresses, Experiments: `list`, `watch` | the controller starts only after these caches are filled |
+| Jobs: `get`, `list`, `watch`, `create`, `delete` | the synthetic load of the chart `vilna-service` (S9.9) |
+| Pods, Ingresses, Experiments: `list`, `watch` | the controller starts only after these caches are filled |
 
 In its own namespace it uses the lock Lease and reads its two ConfigMaps by name. It
 may list one Secret by name, `argo-rollouts-notification-secret`, which does not
@@ -458,7 +459,6 @@ Features that need wider rights, each in its own review:
 | Feature | Would need |
 | --- | --- |
 | A second service | v1.10.2 watches one namespace or all of them: a second controller, or cluster-wide reads |
-| Job analysis, such as the in-cluster smoke of S37.4 | `create`, `get`, `delete` on Jobs |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |
@@ -469,7 +469,7 @@ Features that need wider rights, each in its own review:
 
 `scripts/platform_rollouts_smoke.py` runs in the k3d and kind e2e with exactly these
 Roles. SubjectAccessReviews confirm that the controller cannot read Secrets, create
-Jobs or Pods, or write in another namespace. The plugin then shifts an HTTPRoute to
+Pods or CronJobs, or write in another namespace. The plugin then shifts an HTTPRoute to
 75/25 and back to 100/0 for a promoted canary, and back to 100/0 for one that an
 AnalysisRun aborts. Not covered: real traffic through a Gateway, a metrics query that
 succeeds, header routes, and the features in the table above.

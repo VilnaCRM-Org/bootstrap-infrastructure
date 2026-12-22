@@ -180,7 +180,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:135cc28ca27f4318ea65fc699f29358e5fbdd11595bbc548269e95dc43ee9b51
+      digest: sha256:c22463e8cd1fd5506f760d2db4831c3a0986badec6c262553bbc211ccb944df4
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -211,7 +211,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:b86cf39b2c3e699ed82861878de7677a1fc3362901151f1df489973a83ec05a0
+      digest: sha256:0f8a1ba16b5f17cbe86af7be78f333e8a0df16191f687e66ce123803102f2813
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -244,6 +244,13 @@ addons:
         # renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics addon=observability
         tag: v2.20.0
         digest: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+      # The load Job of the chart vilna-service (syntheticLoad.image, S9.9). It runs in
+      # the namespaces of the services and has no signature of ours: the signature check
+      # of S6.4 must exempt exactly this digest, or the load Job does not start.
+      - name: docker.io/grafana/k6
+        # renovate: datasource=docker depName=docker.io/grafana/k6 addon=observability
+        tag: 1.8.3
+        digest: sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
   cloudflared:
     chart:
       name: cloudflared

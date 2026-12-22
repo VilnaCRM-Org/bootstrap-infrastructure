@@ -85,6 +85,10 @@ spec:
   replicas: {{ int $v.replicas }}
   {{- end }}
   revisionHistoryLimit: {{ int $v.revisionHistoryLimit }}
+  {{- with int $v.rollbackWindow.revisions }}
+  rollbackWindow:
+    revisions: {{ . }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "vilna-service.selectorLabels" . | nindent 6 }}

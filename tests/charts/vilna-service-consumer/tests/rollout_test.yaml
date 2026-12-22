@@ -44,6 +44,9 @@ tests:
           path: spec.revisionHistoryLimit
           value: 3
       - equal:
+          path: spec.rollbackWindow
+          value: {revisions: 3}
+      - equal:
           path: spec.strategy.canary.maxUnavailable
           value: 0
       - equal:
@@ -384,3 +387,14 @@ tests:
       - equal:
           path: spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable
           value: DoNotSchedule
+  - it: a rollback is a full canary without a rollback window
+    documentSelector:
+      path: kind
+      value: Rollout
+    values:
+      - ../values/valid/minimal.yaml
+    set:
+      vilna-service.rollbackWindow.revisions: 0
+    asserts:
+      - notExists:
+          path: spec.rollbackWindow

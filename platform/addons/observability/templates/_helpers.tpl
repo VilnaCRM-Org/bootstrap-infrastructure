@@ -41,6 +41,15 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- end -}}
 {{- end -}}
 
+{{/* metrics.storage in bytes. */}}
+{{- define "observability.storageBytes" -}}
+{{- $size := toString .Values.metrics.storage -}}
+{{- if not (regexMatch "^[1-9][0-9]*Gi$" $size) -}}
+{{- fail "metrics.storage must be a whole number of Gi such as 10Gi" -}}
+{{- end -}}
+{{- mul (trimSuffix "Gi" $size | int64) 1073741824 -}}
+{{- end -}}
+
 {{/* Labels that the operator puts on the pods of one custom resource. */}}
 {{- define "observability.podLabels" -}}
 app.kubernetes.io/name: {{ . }}

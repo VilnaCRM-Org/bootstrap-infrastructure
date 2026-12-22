@@ -1,0 +1,9 @@
+# expect-error: vilna-service: analysis.errorRatioCap (0.004) must be at least analysis.maxErrorRatio (0.005)
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  analysis: {errorRatioCap: 0.004}

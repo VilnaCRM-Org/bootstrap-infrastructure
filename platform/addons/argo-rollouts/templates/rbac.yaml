@@ -43,9 +43,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list, watch]
+  # Also for the Job of the AnalysisTemplate synthetic-load (S9.9). It adds no new
+  # power: whoever creates ReplicaSets here can already start any pod.
   - apiGroups: [batch]
     resources: [jobs]
-    verbs: [list, watch]
+    verbs: [get, list, watch, create, delete]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [list, watch]
