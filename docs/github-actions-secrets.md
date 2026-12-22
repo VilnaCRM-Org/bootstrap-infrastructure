@@ -282,13 +282,18 @@ acting):
 4. Pull requests from forks do not receive secrets with `pull_request`, and
    that must stay true: never use `pull_request_target` or `workflow_run` in a
    job that has the key, and never check out untrusted code in such a job.
-5. Narrow the App itself afterwards: remove the installation permissions that
+5. Keep the App in the review-bypass lists (branch protection and rulesets)
+   of the repositories whose automatic release pushes the changelog commit and
+   the tag to `main` with it (owner decision, 2026-12-22). The protection then
+   comes from the key: only jobs on `main` can use it. Until step 4 has put
+   the key into `main`-only environments and removed the organisation
+   secret, **everyone with push access to a repository that can read the key
+   has that bypass as well**, because they can mint a token as the App.
+   Remove the bypass from repositories that have no automatic release. Also
+   narrow the App itself afterwards: remove the installation permissions that
    no use above needs (the list in #370, in particular secrets, organisation
    secrets, workflows and administration rights), and the repositories it is
-   installed on that have no use. Review the places where the App is allowed
-   to skip review or push protection in repository settings (branch
-   protection and rulesets) and remove those entries that the release path no
-   longer needs.
+   installed on that have no use.
 6. GitHub Free: environments with deployment-branch policies and repository
    rulesets work for **public** repositories only. All repositories above are
    public today. If one becomes private, the environment limit stops being
@@ -333,7 +338,9 @@ end. `ORG=VilnaCRM-Org`; repeat for each repository `REPO` that keeps a use.
    after merge: one run of each changed workflow on `main` ends green, and a
    run from a test branch is refused by the environment. If skipped or merged
    after step 4: those workflows break because the organisation secret is gone.
-4. **Remove the organisation secret** once no default-branch workflow reads it
+4. **Remove the organisation secret** (or take the repository off its
+   selected list, one repository at a time; an environment secret of the same
+   name wins over the organisation one, and a missing one falls back to it) once no default-branch workflow reads it
    from the organisation level:
 
    ```bash
@@ -355,10 +362,12 @@ end. `ORG=VilnaCRM-Org`; repeat for each repository `REPO` that keeps a use.
    green. If skipped: a copied old key keeps working until it is deleted. If the
    old key is deleted before step 2 is repeated, the jobs fail until the
    secrets are replaced (no data is lost).
-6. **Narrow the App** (item 5 of the target): edit the installation
+6. **Narrow the App** (item 5 of the target): remove the bypass entries
+   of repositories without an automatic release, then edit the installation
    permissions and repositories in the App settings, then check them with
    `gh api orgs/$ORG/installations --jq '.installations[]|select(.app_slug=="vilnacrm-app")|.permissions'`.
-   If skipped: whoever holds a key can still do more than any use needs.
+   If skipped: whoever holds a key can still do more than any use needs. Never remove the bypass of a repository
+   whose release pushes to `main` before that release works without it.
 
 Rollback of steps 1 to 3 is a revert of the workflow pull requests. Step 4 is
 reversed by setting the organisation secret again from the secure copy, with
