@@ -85,8 +85,8 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
       - name: Take the last observation
         if: steps.locate.outputs.run-id != ''
-        # Without it the soak starts again, which only delays a promotion.
-        continue-on-error: true
+        # A failed download fails the run and stores nothing, so the next run finds the
+        # same observations again. An empty start would hide a release for ever.
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
         with:
           name: promotion-state-${{ matrix.service }}
@@ -97,11 +97,12 @@ jobs:
         id: select
         env:
           GH_TOKEN: ${{ github.token }}
+          STATE_RUN: ${{ steps.locate.outputs.run-id }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/after"
           .venv/bin/python scripts/promote.py select --service "$SERVICE" \
-            --state-in "$RUNNER_TEMP/before/state.json" \
+            --state-run "$STATE_RUN" --state-in "$RUNNER_TEMP/before/state.json" \
             --state-out "$RUNNER_TEMP/after/state.json" \
             --plan "$RUNNER_TEMP/plan.json" --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"
@@ -112,4 +113,5 @@ jobs:
           name: promotion-state-${{ matrix.service }}
           path: ${{ runner.temp }}/after/state.json
           if-no-files-found: ignore
-          retention-days: 7
+          # Longer than the automation is ever switched off.
+          retention-days: 90
