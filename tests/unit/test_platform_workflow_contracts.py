@@ -280,6 +280,8 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
         if s.get("uses", "").startswith("actions/upload-artifact@")
     ]
     upload, evidence, smoke = uploads
+    # A stuck upload must not hide the result of the e2e until the job limit.
+    assert [s.get("timeout-minutes") for s in uploads] == [3, 3, 3]
     assert upload["if"] == "failure()"
     assert upload["with"]["path"] == ".artifacts/platform-tree/"
     assert upload["with"]["retention-days"] == 7

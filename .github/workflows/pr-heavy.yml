@@ -138,6 +138,7 @@ jobs:
 
       - name: Upload failure diagnostics
         if: failure()
+        timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: platform-tree-${{ matrix.cluster }}
@@ -147,6 +148,7 @@ jobs:
 
       - name: Upload netpol matrix evidence
         if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: platform-tenancy-netpol-${{ matrix.cluster }}
@@ -156,6 +158,7 @@ jobs:
 
       - name: Upload library chart smoke evidence
         if: always()
+        timeout-minutes: 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: platform-chart-smoke-${{ matrix.cluster }}
