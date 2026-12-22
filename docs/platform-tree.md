@@ -372,8 +372,16 @@ permission check in `gitops-engine/pkg/sync/sync_context.go`), so every add-on
 project would need the kind `Namespace`, and an add-on could then change the Pod
 Security labels of its own namespace.
 
-metrics-server is part of k3s (only `traefik` is disabled), so there is no
-add-on for it.
+## Core add-ons of S4.3 that are not here
+
+- **metrics-server** is part of k3s (only `traefik` is disabled), so there is no
+  add-on for it.
+- **Sealed Secrets and kubernetes-replicator** are postponed (decided on 2026-12-22).
+  The website, the first service, has no in-cluster Secret and needs neither. Issue
+  421 stays open for them. Sealed Secrets comes first, before the first story that
+  needs a sealed value, such as the solver token of S3.2. It must run in
+  `kube-system`, where first boot puts the sealing key, with `--key-renew-period=0`,
+  and it must pass the unseal test of S4.3.
 
 ## API server access of the add-ons
 
@@ -450,10 +458,39 @@ Features that need wider rights, each in its own review:
 | ClusterAnalysisTemplates | a cluster-wide controller |
 | Notifications | the Secret above and egress to the service |
 
-`scripts/platform_rollouts_smoke.py` proves the Roles in the e2e: a Rollout becomes
-Healthy, its canary is aborted by an AnalysisRun, and SubjectAccessReviews confirm
-that the controller cannot read Secrets, create Jobs or Pods, or write in another
-namespace.
+`scripts/platform_rollouts_smoke.py` runs in the k3d and kind e2e with exactly these
+Roles. SubjectAccessReviews confirm that the controller cannot read Secrets, create
+Jobs or Pods, or write in another namespace. The plugin then shifts an HTTPRoute to
+75/25 and back to 100/0 for a promoted canary, and back to 100/0 for one that an
+AnalysisRun aborts. Not covered: real traffic through a Gateway, a metrics query that
+succeeds, header routes, and the features in the table above.
+
+### Turn it off
+
+1. Set `enabled: false` in `platform/addons/argo-rollouts/values-<env>.yaml`
+   (reviewed PR). This alone does not stop the controller: the chart then renders no
+   objects, and Argo CD's automated prune refuses to empty an Application's whole
+   live set (`allowEmpty` is not set).
+2. Run a manual sync with prune for the `argo-rollouts` Application in the Argo CD
+   UI, or `argocd app sync argo-rollouts --prune`. Confirm that
+   `kubectl -n argo-rollouts get pods` shows none. The CRDs stay, and so do the
+   Rollouts and their ReplicaSets, but nothing reconciles them any more. The
+   Application stays OutOfSync because of the kept CRDs.
+3. Leave the entry in `platform/addons/namespaces` on, or accept that the
+   `namespaces` Application stays OutOfSync: the Namespace has `Prune=false`, so no
+   sync removes it. Delete it by hand when it is empty.
+
+### If the first sync fails
+
+The sync needs two namespaces that other Applications create: `argo-rollouts`
+(`namespaces`) and the website namespace (`tenancy-website`). Argo CD retries a failed
+automated sync five times, after 5, 10, 20, 40 and 80 seconds. If a namespace is still
+missing then, it does not try the same commit again, and the add-on stays out until
+the next commit on `main` or a manual `argocd app sync argo-rollouts`. A higher limit
+would have to be set in the shared ApplicationSet template and would change every
+add-on, so it is not set. Both website namespaces exist in both live clusters.
+
+### Bump it
 
 To bump it, replace `charts/*.tgz` (compare its sha256 with the asset of the
 argo-helm GitHub release), then set the `Chart.yaml` versions and annotation, the

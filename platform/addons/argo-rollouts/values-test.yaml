@@ -1,4 +1,5 @@
-# On before the Gateway API CRDs exist: no Rollout names the plugin yet.
+# On before the Gateway API CRDs exist: no Rollout names the plugin yet. Turning it
+# off needs a manual prune, see docs/platform-tree.md.
 enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:

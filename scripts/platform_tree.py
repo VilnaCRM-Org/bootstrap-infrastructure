@@ -2410,7 +2410,7 @@ def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
     argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
     argv += ["--timeout", str(cfg.timeout)]
-    _phase(deps, "rollouts smoke", argv, cfg.timeout * 4)
+    _phase(deps, "rollouts smoke", argv, cfg.timeout * 6)
 
 
 def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
