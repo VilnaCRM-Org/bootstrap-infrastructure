@@ -224,16 +224,24 @@ class World:
     now: Callable[[], float]
 
 
-def _stored(path: Path, service: str, now: int) -> list[Stretch]:
-    """Return the stored observations; start again when they cannot be used."""
-    if not path.is_file():
+def _stored(args: argparse.Namespace, now: int) -> list[Stretch]:
+    """Return the stored observations; only a run that has none starts empty.
+
+    An empty start costs more than a new soak: nothing would say any more which commit
+    test served before, and the current release could never be promoted.
+    """
+    if not args.state_run:
         print("no earlier observation; the soak starts now")
         return []
     try:
-        return load(path.read_text(encoding="utf-8"), service, now)
-    except (SoakError, UnicodeDecodeError) as error:
-        print(f"::warning::{type(error).__name__}: {error}; the soak starts again")
-        return []
+        text = args.state_in.read_text(encoding="utf-8")
+        return load(text, args.service, now)
+    except (SoakError, OSError, UnicodeDecodeError) as error:
+        raise RefusedError(
+            f"the observations of run {args.state_run} cannot be used"
+            f" ({type(error).__name__}: {error}); start the run again, and delete the"
+            f" artifact promotion-state-{args.service} of that run if this stays"
+        ) from None
 
 
 def _observed(world: World, service: str, known: Sequence[str]) -> str | None:
@@ -261,7 +269,7 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     commits = [item.source_sha for item in selector.history(main, strict=False)]
     commit = _observed(world, args.service, commits)
     now = int(world.now())
-    stretches = advance(_stored(args.state_in, args.service, now), commit, now)
+    stretches = advance(_stored(args, now), commit, now)
     # Stored before any gate, so that a refusal does not cost the soak.
     args.state_out.write_text(dump(args.service, stretches), encoding="utf-8")
     gap = selector.gap(Seen(main, release, commits, stretches, now))
@@ -286,6 +294,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--github-output", type=Path, required=True)
     for flag in ("--state-in", "--state-out", "--plan"):
         select.add_argument(flag, type=Path, required=True)
+    select.add_argument("--state-run", required=True)
     return parser
 
 

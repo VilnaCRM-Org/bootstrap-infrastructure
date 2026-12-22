@@ -73,6 +73,10 @@ Cloudflare cache (`CF-Cache-Status` is `DYNAMIC` or `BYPASS`, no `Age`) and name
 release on `main`. During a canary two commits answer, so a running rollout is not healthy. The run stores the
 observations in its artifact `promotion-state-<service>`, and accepts only an artifact of `promote.yml` on `main`.
 
+Only a run that finds no earlier artifact starts without observations. When the artifact exists but cannot be downloaded
+or read, the run fails and stores nothing, and the next run tries again. If it fails for hours with `the observations of
+run ... cannot be used`, delete that artifact. Test must then serve one more release before one can go to prod.
+
 The release passes when all of these are true:
 
 | Gate | Read from |
