@@ -37,6 +37,7 @@ RERUN = (
     "github.triggering_actor == github.actor)"
 )
 READ_TOKEN = "${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}"
+EDGE_TOKEN = "${{ secrets.CLOUDFLARE_EDGE_READ_TOKEN }}"
 CREDENTIALED_ENV = {
     "CNTB_OAUTH2_CLIENT_ID": "${{ secrets.CONTABO_CLIENT_ID }}",
     "CNTB_OAUTH2_CLIENT_SECRET": "${{ secrets.CONTABO_CLIENT_SECRET }}",
@@ -47,7 +48,9 @@ CREDENTIALED_ENV = {
     "PULUMI_CONFIG_PASSPHRASE": "${{ secrets.PULUMI_CONFIG_PASSPHRASE }}",
     "CLOUDFLARE_API_TOKEN": READ_TOKEN,
 }
+DRIFT_STEP_ENV = {**CREDENTIALED_ENV, "CLOUDFLARE_EDGE_READ_TOKEN": EDGE_TOKEN}
 DRIFT_STEP = "Log in, preview with refresh and analyse with credentials"
+ENVIRONMENT_CHECK = "Verify the drift environment admits only the default branch"
 IDEMPOTENCE_STEP = (
     "Preview again after the apply and require no changes with credentials"
 )
@@ -121,17 +124,54 @@ def test_drift_workflow_permissions_and_concurrency() -> None:
         assert job.get("secrets") is None, name
 
 
-def test_drift_has_no_github_environment() -> None:
-    """NFR-1: no environment is added or widened for drift."""
-    assert not re.search(r"^\s*environment:", DRIFT_TEXT, re.M)
+def test_drift_uses_only_its_own_default_branch_environment() -> None:
+    """NFR-1 as amended by issue 751: only the drift job, only contabo-<env>-drift.
+
+    `contabo-test`/`contabo-prod` are never used (their approval would hold
+    every nightly). The plain string form is the one actionlint accepts.
+    """
     for name, job in DRIFT_JOBS.items():
-        assert "environment" not in job, name
+        if name != "drift":
+            assert "environment" not in job, name
+    assert DRIFT_JOBS["drift"]["environment"] == (
+        "contabo-${{ matrix.environment }}-drift"
+    )
+    assert len(re.findall(r"^\s*environment:", DRIFT_TEXT, re.M)) == 1
+    code = "\n".join(
+        line for line in DRIFT_TEXT.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert not re.search(r"contabo-(test|prod)\b(?!-drift)", code)
+
+
+def test_drift_verifies_the_environment_branch_policy_before_any_secret() -> None:
+    """The leg fails unless its environment admits only the default branch."""
+    steps = _steps(DRIFT_JOBS, "drift")
+    check = _step(DRIFT_JOBS, "drift", ENVIRONMENT_CHECK)
+    assert check["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+    }
+    assert not _uses_secrets(check)
+    run = check["run"]
+    for fragment in (
+        'name="contabo-${TARGET_ENVIRONMENT}-drift"',
+        'environments/${name}"',
+        "environments/${name}/deployment-branch-policies",
+        '"protected_branches": false, "custom_branch_policies": true',
+        ".can_admins_bypass == false",
+        '[{name: $branch, type: "branch"}]',
+        "::error::",
+        "exit 1",
+    ):
+        assert fragment in run, fragment
+    secret_index = next(i for i, s in enumerate(steps) if _uses_secrets(s))
+    assert steps.index(check) < secret_index
 
 
 def test_drift_job_is_read_only_and_matrix_comes_from_the_scope_job() -> None:
     """The credentialed job holds contents: read and the scope map matrix."""
     job = DRIFT_JOBS["drift"]
-    assert job["permissions"] == {"contents": "read"}
+    assert job["permissions"] == {"actions": "read", "contents": "read"}
     assert job["strategy"]["fail-fast"] is False
     assert job["strategy"]["matrix"] == "${{ fromJSON(needs.scope.outputs.matrix) }}"
     assert DRIFT_JOBS["scope"]["outputs"]["matrix"] == (
@@ -146,7 +186,7 @@ def test_drift_job_is_read_only_and_matrix_comes_from_the_scope_job() -> None:
 def test_drift_secrets_are_on_one_step_and_the_cloudflare_token_is_the_read_one() -> (
     None
 ):
-    """Only the one credentialed step maps secrets; the token is the read token."""
+    """Only the one credentialed step maps secrets: the R2 read and edge read tokens."""
     owners = [
         (job, step.get("name"))
         for job, steps in ((n, j.get("steps", [])) for n, j in DRIFT_JOBS.items())
@@ -155,10 +195,12 @@ def test_drift_secrets_are_on_one_step_and_the_cloudflare_token_is_the_read_one(
     ]
     assert owners == [("drift", DRIFT_STEP)]
     step = _step(DRIFT_JOBS, "drift", DRIFT_STEP)
-    assert step["env"] == CREDENTIALED_ENV
+    assert step["env"] == DRIFT_STEP_ENV
     assert set(step) <= {"name", "id", "env", "run"}
     assert DRIFT_TEXT.count("CLOUDFLARE_R2_READ_TOKEN") == 1
+    assert DRIFT_TEXT.count("secrets.CLOUDFLARE_EDGE_READ_TOKEN") == 1
     assert "CLOUDFLARE_R2_ADMIN_TOKEN" not in DRIFT_TEXT
+    assert "CLOUDFLARE_CLUSTERS_ADMIN_TOKEN" not in DRIFT_TEXT
     for job in DRIFT_JOBS.values():
         assert "secrets." not in yaml.safe_dump(job.get("env", {}))
         assert "secrets." not in yaml.safe_dump(job.get("outputs", {}))
@@ -469,5 +511,61 @@ def test_drift_preview_excludes_unreadable_cloudflare_types() -> None:
     run = _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"]
     assert "scripts/contabo_drift.py refresh-excludes" in run
     assert '--show-sames "${excludes[@]}"' in run
-    assert 'if [ "${#excludes[@]}" -eq 0 ]; then' in run
+    assert 'if [ "${#excludes[@]}" -eq 0 ] || [ "${#targets[@]}" -eq 0 ]; then' in run
     assert run.index("refresh-excludes") < run.index("--refresh")
+
+
+def test_drift_edge_pass_targets_the_edge_types_with_only_the_edge_token() -> None:
+    """Issue 751: the edge pass refreshes and plans only the edge types.
+
+    Each Pulumi process sees one Cloudflare token: the edge token is unset
+    from the exported environment before any Pulumi command and passed only
+    to the edge pass and the scrubbing analysis. A missing token fails closed.
+    """
+    run = _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"]
+    assert "scripts/contabo_drift.py edge-targets" in run
+    assert 'targets+=(--target "${pattern}")' in run
+    missing = run.index('if [ -z "${CLOUDFLARE_EDGE_READ_TOKEN:-}" ]; then')
+    unset = run.index("unset CLOUDFLARE_EDGE_READ_TOKEN")
+    login = run.index("pulumi login")
+    assert missing < unset < login
+    r2_pass = run.index('--show-sames "${excludes[@]}"')
+    edge_pass = run.index('--show-sames "${targets[@]}"')
+    analyse = run.index("contabo_drift.py analyse")
+    assert r2_pass < edge_pass < analyse
+    edge_block = run[run.index('CLOUDFLARE_API_TOKEN="${edge_token}"') : analyse]
+    assert "--refresh --expect-no-changes --json" in edge_block
+    assert (
+        '> "${out}/edge.raw.json" 2> "${out}/edge.stderr" || edge_status=$?'
+        in edge_block
+    )
+    assert "--exclude" not in run[edge_pass - 200 : edge_pass + 40]
+    assert run.count('CLOUDFLARE_API_TOKEN="${edge_token}"') == 1
+    assert run.count('CLOUDFLARE_EDGE_READ_TOKEN="${edge_token}"') == 1
+    assert '--preview "${out}/preview.raw.json" --pulumi-status "${r2_status}"' in run
+    assert '--preview "${out}/edge.raw.json" --pulumi-status "${edge_status}"' in run
+    assert (
+        'shred -u "${out}/preview.raw.json" "${out}/edge.raw.json" \\\n'
+        '  "${out}/preview.stderr" "${out}/edge.stderr"'
+    ) in run
+
+
+def test_only_the_nightly_passes_the_equivalence_flag_and_stderr() -> None:
+    """The nightly proves its exits from stderr; idempotence stays strict."""
+    run = _step(DRIFT_JOBS, "drift", DRIFT_STEP)["run"]
+    assert "contabo_drift.py analyse --nightly-equivalence" in run
+    assert run.count("--nightly-equivalence") == 1
+    assert '> "${out}/preview.raw.json" 2> "${out}/preview.stderr"' in run
+    assert '--pulumi-stderr "${out}/preview.stderr"' in run
+    assert '--pulumi-stderr "${out}/edge.stderr"' in run
+    assert (
+        run.index('--pulumi-status "${r2_status}"')
+        < run.index('--pulumi-stderr "${out}/preview.stderr"')
+        < run.index('--pulumi-status "${edge_status}"')
+    )
+    assert 'cat "${out}/preview.stderr" >&2' in run
+    assert 'cat "${out}/edge.stderr" >&2' in run
+    idempotence = _step(PULUMI_JOBS, "idempotence", IDEMPOTENCE_STEP)["run"]
+    assert "contabo_drift.py analyse" in idempotence
+    assert "--nightly-equivalence" not in idempotence
+    assert "--nightly-equivalence" not in yaml.safe_dump(PULUMI_JOBS)

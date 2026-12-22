@@ -55,6 +55,22 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
 | --- | --- | --- | --- |
 | `contabo-clusters-r2-read` (`CLOUDFLARE_R2_READ_TOKEN`, org) | unchanged | R2 read | preview and plan; it has no Tunnel, Access or DNS permission, because preview runs PR-head code and Tunnel Write can read connector tokens |
 | `contabo-clusters-test-admin` / `-prod-admin` (`CLOUDFLARE_CLUSTERS_ADMIN_TOKEN`, env `contabo-test` / `contabo-prod`) | `pulumi/state-backend` | R2 write, Tunnel Write, Access Apps and Policies Write (account); DNS Write, Zone Settings Write and Zone WAF Write (#691) on that environment's zone only | `apply-run` `up --plan` and `reinstall-run` |
+| `contabo-clusters-test-edge-read` / `-prod-edge-read` (`CLOUDFLARE_EDGE_READ_TOKEN`, env `contabo-test-drift` / `contabo-prod-drift`) | `pulumi/state-backend` | read only: Cloudflare Tunnel Read and Access: Apps and Policies Read (account); Zone Read, DNS Read, Zone Settings Read and Zone WAF Read on that environment's zone only. No write group, no R2 group, never Tunnel Write (it can read connector tokens) | only the edge pass of the nightly `drift` job of `contabo-drift.yml`, on the default branch |
+
+The two `-drift` environments have no required reviewer, so the nightly runs
+unattended, and their only deployment branch policy is the default branch
+(`main`), with administrator bypass off. GitHub enforces that policy before a
+job starts, so a pull request branch, or a dispatch of `contabo-drift.yml` from
+any other ref, cannot read the edge token; that is the control. The drift job
+also checks both settings through the API before it reads the token, but that
+step runs from the workflow file of the run's own ref, so it only detects a
+misconfigured environment on a default-branch run. The
+`contabo-test`/`contabo-prod` environments are not used for it: their
+required reviewer would hold every nightly run. Tunnel Read and Access Read
+exist only at account scope, so the test edge token can also read (never
+change) prod tunnels and Access objects; it cannot fetch a connector token.
+Zone Read is held at the owner's request; no refreshed type is known to need
+it, so it may be dropped if the first live nightly passes without it.
 
 ### Test token reach and its mitigations
 
@@ -122,8 +138,17 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
   - CI checks the redacted preview, so redaction keeps a secret- or
     token-named key with the value `[redacted]` rather than dropping it.
   `same` steps are compared like the rest (inputs from the new state, else
-  the old state; none is refused) with literal ids, so an out-of-band change
-  shows in the next preview. R2 steps are limited to the stack's own
+  the old state; none is refused) with literal ids, so a value that differs
+  from the committed config in the Pulumi state shows in the next preview.
+  The PR preview and the post-apply idempotence preview do not refresh, so
+  they compare the program with the state only and never see an out-of-band
+  change of a live Cloudflare object. The live verification is the edge pass
+  of the nightly drift check (`contabo-drift.yml`, see
+  `docs/contabo-provider.md`, "Drift and idempotence"): it refreshes every
+  tunnel, tunnel config, Access policy and application, DNS record, WAF
+  ruleset and zone setting with the read-only edge token and opens the drift
+  issue on any difference (a `test` drift issue also blocks `/pulumi prod
+  up`). R2 steps are limited to the stack's own
   bucket (`R2_STACK_BUCKETS`), and every destructive Cloudflare step is
   refused.
 - What the guard trusts. `/pulumi test|prod up` dispatches
@@ -279,6 +304,99 @@ The drill passes when the VNC console reaches a root shell on the server and
 the node's disk is readable without any Cloudflare service. A console login
 on the running node itself (a reviewed `rootPassword` or user path) is a
 follow-up decision for the owner.
+
+## Withdrawal (reverting `zeroTrust`)
+
+Owner: Kravalg (the sole approver of `contabo-test` and `contabo-prod`, and
+the holder of the Cloudflare account and the Contabo panel). Nobody else runs
+these steps; the agent or maintainer who opened the revert PR prepares it and
+hands over. Record each step with date and outcome in the issue.
+
+A revert is never just `zeroTrust.enabled: false`. Every Zero Trust object and
+DNS record is `protect`ed and `retainOnDelete`, and the pre-apply guard
+refuses every Cloudflare delete, so with the objects still in the Pulumi state
+a preview of the revert fails on the protected deletes, and with them removed
+from the state the live objects stay as they are. Both sides below are
+explicit, ordered owner steps. Work on `test` (`rehearsal`) first, then
+`prod` (`main`).
+
+### Pause instead of withdraw
+
+If the goal is only to stop the admin path for a while, disable the host
+connectors and keep everything else: through the rescue system (step 2,
+second option) delete only the link
+`/mnt/etc/systemd/system/multi-user.target.wants/vilna-host-tunnel.service`
+and boot normally; the unit stays installed but does not start. The
+hostnames keep their Access applications, so nothing becomes reachable; they
+answer with a Cloudflare tunnel error. Connector state is not drift (the
+nightly ignores a tunnel's connection outputs). The same rule means the
+nightly does not notice a rogue connector run elsewhere with a leaked tunnel
+token; that residual risk is watched only in the dashboard (the tunnel's
+connector origins) and closed by rotating the tunnel secret. Re-create the link
+(pointing to `/etc/systemd/system/vilna-host-tunnel.service`) the same way
+to resume.
+
+### Withdraw
+
+1. **Freeze.** Make sure no `/pulumi <env> up` or reinstall is queued or
+   waiting for approval, and run `contabo-state-backup.yml` by hand so a fresh
+   encrypted export of the stack exists.
+2. **Connectors.** First the ingress connector, while the admin path still
+   works: set `enabled: false` in
+   `platform/addons/cloudflared/values-<env>.yaml` (reviewed PR), wait for
+   Argo CD to remove the pods, then delete the Secret
+   `cloudflared/tunnel-token`. Then the host connectors: each node runs the
+   systemd unit `vilna-host-tunnel.service`, installed by first boot
+   (`scripts/k3s_first_boot.py`, step `host_tunnel`), with the binary
+   `/usr/local/bin/cloudflared`, the unit file
+   `/etc/systemd/system/vilna-host-tunnel.service` and the token file
+   `/etc/vilna/cloudflared/host.token`. Remove them on every node, one node at
+   a time on `main` so etcd keeps quorum, either:
+   - through the rescue system of the break-glass drill (below): mount the
+     root filesystem and delete
+     `/mnt/etc/systemd/system/multi-user.target.wants/vilna-host-tunnel.service`,
+     `/mnt/etc/systemd/system/vilna-host-tunnel.service` and
+     `/mnt/etc/vilna/cloudflared/host.token`, then boot normally; or
+   - by a reinstall (`docs/k3s-node-bootstrap.md`) once steps 3 and 5 are
+     done: with `enabled: false` the reinstall fetches no tunnel token and
+     first boot skips `host_tunnel`, so the new system has no connector. On
+     this route, do step 4's tunnel deletions only after the reinstalls.
+
+   The admin path through Access ends here; from now on a node is reached
+   only through the Contabo console. In the dashboard (Zero Trust, Networks,
+   Tunnels) every `<stack>-host-<node>` and `<stack>-ingress` tunnel must
+   show no active connector before its deletion in step 4.
+3. **Pulumi state.** On the owner's workstation, in a shell prepared like the
+   manual session of `docs/state-backend.md` section 5 but for the stack
+   `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
+   environment variables, never typed on a command line), for each Zero
+   Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
+   first, then applications, the policy, the tunnel configs and the tunnels:
+   `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
+   change only the state; no Cloudflare API call is made and the live
+   objects stay.
+4. **Live Cloudflare objects.** In the Cloudflare dashboard, in this order,
+   delete each object that step 3 removed from the state: the proxied CNAME
+   records `kube-<node>.<zone>` (DNS), then the Access applications for those
+   hostnames, then the reusable Access policy `<stack>-admins`, then the
+   tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
+   deleted only without an active connector, hence step 2 first). Deleting
+   the DNS record first means no hostname resolves while Access is being
+   removed. To keep objects, keep a dependency-closed set and record it in the
+   issue: never delete an Access application while its DNS record is kept
+   (the hostname would route to the tunnel without the Access gate), and keep
+   a tunnel only after rotating its secret (Rotation, above), because the old
+   token still sits on node disks and in etcd snapshots. A kept object is
+   unmanaged and the nightly no longer watches it.
+5. **Revert PR.** Merge the reviewed PR that sets `zeroTrust.enabled: false`
+   in `pulumi/clusters/Pulumi.<stack>.yaml`. `/pulumi <env> preview` on it
+   must show no Cloudflare Zero Trust or DNS step. If the Pulumi state step
+   came first, the nightly between steps 3 and 5 reports at most pending
+   creates, which do not block prod; if the PR merges first, the nightly
+   fails on the protected deletes and a `test` failure blocks prod.
+6. **Verify.** The next nightly `contabo-drift.yml` (or a manual dispatch)
+   is clean for the environment, the dashboard lists none of the objects of
+   step 4, and `kube-<node>.<zone>` no longer resolves.
 
 ## Follow-ups
 

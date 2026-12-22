@@ -15,11 +15,18 @@ name: Contabo Drift
 #   to run default-branch code: a manual dispatch runs the workflow file of
 #   the chosen ref. The secrets are repository-level already, so that adds no
 #   exposure.
-# * The only credentialed job is `drift`: `contents: read`, no GitHub
-#   Environment, the same preview-only secrets as `preview-run` (the read
-#   Cloudflare token, never the admin token). It never runs `up`, a writing
-#   `refresh`, `import`, `stack init` or a reinstall, and it uploads only a
-#   names-only report; the raw preview is shredded.
+# * The only credentialed job is `drift`: `contents: read` and `actions:
+#   read`, the same preview-only secrets as `preview-run` (the R2 read
+#   Cloudflare token, never an admin token), plus the read-only Cloudflare
+#   edge token (issue 751) from the environment `contabo-<env>-drift`. That
+#   environment has no reviewer and admits only the default branch, so only
+#   default-branch code ever reads the edge token; it is never
+#   `contabo-test`/`contabo-prod`, whose approval would hold every nightly.
+#   Two passes: the R2 pass excludes the Cloudflare edge types, and the edge
+#   pass targets only them with the edge token; each Pulumi process sees one
+#   Cloudflare token. It never runs `up`, a writing `refresh`, `import`,
+#   `stack init` or a reinstall, and it uploads only a names-only report;
+#   the raw previews are shredded.
 # * `report` holds `issues: write` and no secret at all.
 # * `gap` (FR-7) looks at the previous scheduled run through the API with the
 #   workflow token and opens a gap issue when it was missing, late or ended
@@ -158,7 +165,14 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Issue 751: the edge read token is an environment secret of
+    # contabo-<env>-drift (no reviewer, default branch only, no admin
+    # bypass; created by pulumi/state-backend). GitHub enforces the branch
+    # policy before the job starts; the check step below only detects a
+    # misconfigured environment on a default-branch run.
+    environment: contabo-${{ matrix.environment }}-drift
     permissions:
+      actions: read
       contents: read
     strategy:
       fail-fast: false
@@ -200,6 +214,26 @@ jobs:
             echo "::error::vars.R2_ACCOUNT_ID is not set; the drift check needs the durable R2 backend"
             exit 1
           fi
+      - name: Verify the drift environment admits only the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          name="contabo-${TARGET_ENVIRONMENT}-drift"
+          gh api "repos/${GITHUB_REPOSITORY}/environments/${name}" \
+            > "${RUNNER_TEMP}/drift-environment.json"
+          gh api "repos/${GITHUB_REPOSITORY}/environments/${name}/deployment-branch-policies" \
+            > "${RUNNER_TEMP}/drift-branch-policies.json"
+          if ! jq -e '.can_admins_bypass == false
+              and .deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \
+            "${RUNNER_TEMP}/drift-environment.json" > /dev/null \
+            || ! jq -e --arg branch "${DEFAULT_BRANCH}" \
+              '[.branch_policies[] | {name, type: (.type // "branch")}] == [{name: $branch, type: "branch"}]' \
+              "${RUNNER_TEMP}/drift-branch-policies.json" > /dev/null; then
+            echo "::error::environment ${name} must admit only the default branch, without admin bypass (run make state-backend-up)"
+            exit 1
+          fi
       - name: Install pinned Pulumi CLI with checksum verification
         run: |
           set -euo pipefail
@@ -228,8 +262,19 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}
+          CLOUDFLARE_EDGE_READ_TOKEN: ${{ secrets.CLOUDFLARE_EDGE_READ_TOKEN }}
         run: |
           set -euo pipefail
+          # Fail closed: without the edge token the edge types go unwatched.
+          if [ -z "${CLOUDFLARE_EDGE_READ_TOKEN:-}" ]; then
+            echo "::error::CLOUDFLARE_EDGE_READ_TOKEN of contabo-${TARGET_ENVIRONMENT}-drift is not set (run make state-backend-up)"
+            exit 1
+          fi
+          # Each Pulumi process sees exactly one Cloudflare token: the edge
+          # token leaves the exported environment and is passed only to the
+          # edge pass (as CLOUDFLARE_API_TOKEN) and to the scrubbing analysis.
+          edge_token="${CLOUDFLARE_EDGE_READ_TOKEN}"
+          unset CLOUDFLARE_EDGE_READ_TOKEN
           out="${RUNNER_TEMP}/contabo-drift"
           mkdir -p "${out}"
           backend_url="$(.venv/bin/python scripts/contabo_stack.py \
@@ -237,29 +282,51 @@ jobs:
           pulumi login "${backend_url}"
           pulumi -C "${PROJECT_DIR}" --non-interactive \
             stack select "${TARGET_ENVIRONMENT}"
-          pulumi_status=0
-          # The read token cannot read Zone, DNS, Tunnel or Access objects;
-          # leave them out of the refresh (contabo_drift.py refresh-excludes).
+          # The R2 read token cannot read Zone, DNS, Tunnel or Access objects:
+          # the R2 pass leaves them out of the refresh and the plan
+          # (contabo_drift.py refresh-excludes), and the edge pass refreshes
+          # and plans only them (contabo_drift.py edge-targets).
           excludes=()
           while IFS= read -r pattern; do
             excludes+=(--exclude "${pattern}")
           done < <(.venv/bin/python scripts/contabo_drift.py refresh-excludes)
-          if [ "${#excludes[@]}" -eq 0 ]; then
-            echo "::error::the refresh exclude list is empty"
+          targets=()
+          while IFS= read -r pattern; do
+            targets+=(--target "${pattern}")
+          done < <(.venv/bin/python scripts/contabo_drift.py edge-targets)
+          if [ "${#excludes[@]}" -eq 0 ] || [ "${#targets[@]}" -eq 0 ]; then
+            echo "::error::the refresh exclude or edge target list is empty"
             exit 1
           fi
+          r2_status=0
           pulumi -C "${PROJECT_DIR}" --non-interactive preview \
             --stack "${TARGET_ENVIRONMENT}" \
             --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
             --refresh --expect-no-changes --json --show-sames "${excludes[@]}" \
-            > "${out}/preview.raw.json" || pulumi_status=$?
+            > "${out}/preview.raw.json" 2> "${out}/preview.stderr" || r2_status=$?
+          cat "${out}/preview.stderr" >&2
+          edge_status=0
+          CLOUDFLARE_API_TOKEN="${edge_token}" \
+            pulumi -C "${PROJECT_DIR}" --non-interactive preview \
+            --stack "${TARGET_ENVIRONMENT}" \
+            --config-file "${GITHUB_WORKSPACE}/${PROJECT_DIR}/Pulumi.${STACK}.yaml" \
+            --refresh --expect-no-changes --json --show-sames "${targets[@]}" \
+            > "${out}/edge.raw.json" 2> "${out}/edge.stderr" || edge_status=$?
+          cat "${out}/edge.stderr" >&2
+          # The stderr files let the analysis prove that a non-zero exit is
+          # the --expect-no-changes assertion (nightly equivalence only; the
+          # idempotence preview in contabo-pulumi.yml stays strict).
           analyse_status=0
-          .venv/bin/python scripts/contabo_drift.py analyse \
-            --preview "${out}/preview.raw.json" \
+          CLOUDFLARE_EDGE_READ_TOKEN="${edge_token}" \
+            .venv/bin/python scripts/contabo_drift.py analyse --nightly-equivalence \
+            --preview "${out}/preview.raw.json" --pulumi-status "${r2_status}" \
+            --pulumi-stderr "${out}/preview.stderr" \
+            --preview "${out}/edge.raw.json" --pulumi-status "${edge_status}" \
+            --pulumi-stderr "${out}/edge.stderr" \
             --environment "${TARGET_ENVIRONMENT}" \
-            --pulumi-status "${pulumi_status}" \
             --output "${out}/${TARGET_ENVIRONMENT}.report.json" || analyse_status=$?
-          shred -u "${out}/preview.raw.json"
+          shred -u "${out}/preview.raw.json" "${out}/edge.raw.json" \
+            "${out}/preview.stderr" "${out}/edge.stderr"
           exit "${analyse_status}"
       - name: Upload the names-only drift report
         if: always()

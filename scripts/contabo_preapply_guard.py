@@ -156,6 +156,9 @@ IMAGE_KEY = f"{CONFIG_NAMESPACE}:image"
 ETCD_BUCKET_KEY = f"{CONFIG_NAMESPACE}:etcdS3Bucket"
 SEALING_KEY = f"{CONFIG_NAMESPACE}:sealingCertSha256"
 SSH_KEYS_KEY = f"{CONFIG_NAMESPACE}:sshKeySecretIds"
+# One-shot rebuild of the main cluster (issue 751); see docs/k3s-node-bootstrap.md.
+REBUILD_KEY = f"{CONFIG_NAMESPACE}:clusterRebuild"
+REBUILD_STACK = "main"
 # Issue 389 (S1.8): the non-secret reinstall inputs of the stack files.
 WIREGUARD_NETWORK = ipaddress.ip_network("10.89.0.0/16")
 WIREGUARD_PUBLIC_KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
@@ -852,6 +855,7 @@ class StackConfig:
     access_idp_id: str | None = None
     zero_trust_enabled: bool = False
     edge_tls_enabled: bool = False
+    cluster_rebuild: int | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1058,6 +1062,31 @@ def _parse_ssh_key_ids(value: object, label: str) -> tuple[int, ...]:
     return ids
 
 
+def _parse_rebuild(config: Mapping[str, Any], stack: str, label: str) -> int | None:
+    """Return the optional one-shot ``clusterRebuild`` number of ``main``.
+
+    It is an integer from 1 to the last reinstall generation; only ``main``
+    may set it. The reinstall helper records it as ``rebuildMember``.
+    """
+    if REBUILD_KEY not in config:
+        return None
+    if stack != REBUILD_STACK:
+        raise GuardInputError(
+            f"{label} {REBUILD_KEY} is allowed only on {REBUILD_STACK}"
+        )
+    value = config[REBUILD_KEY]
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or value not in REINSTALL_GENERATIONS
+    ):
+        raise GuardInputError(
+            f"{label} {REBUILD_KEY} must be an integer from 1 to "
+            f"{REINSTALL_GENERATIONS.stop - 1}"
+        )
+    return value
+
+
 def parse_stack_config(text: str, stack: str) -> StackConfig:
     """Parse and validate the non-secret config of one stack file."""
     label = f"Pulumi.{stack}.yaml"
@@ -1087,6 +1116,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         access_idp_id=_zone_value(config, "accessIdentityProviderId"),
         zero_trust_enabled=_zero_trust_enabled(config),
         edge_tls_enabled=_edge_tls_enabled(config),
+        cluster_rebuild=_parse_rebuild(config, stack, label),
     )
 
 
