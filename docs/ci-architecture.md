@@ -8,7 +8,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 - local/CI parity over bespoke workflow-only commands
 - short feedback loops for structural and unit checks
-- explicit isolation for slower suites such as mutation testing
+- slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike runs nightly
 - safe defaults: least privilege, cancellable duplicates, bounded run time
 
 > **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
@@ -17,8 +17,10 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pr-checks.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
-| `pr-heavy.yml` | `make test-mutation`, `make test-integration`, `make ci-pr`, `make test-platform-cluster` | Mutation, Integration, Local Battery and the Argo CD e2e matrix with the draft semantics below; also runs on `ready_for_review` |
+| `pr-checks.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-integration`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the preview guardrails only) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
+| `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)` run fails |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
@@ -137,13 +139,11 @@ job that needs gating joins the matching workflow and adds `needs: changes`.
 Jobs that run `make start` first run the `./.github/actions/dev-image` local
 action in `restore` mode, which loads a zstd `docker save` tarball from
 `actions/cache/restore` (pinned to a full SHA) so `docker compose up -d` finds
-the image and skips the build. Three jobs are excluded because they build
+the image and skips the build. Two jobs are excluded because they build
 images themselves, and a loaded image gives BuildKit no layer cache:
-`Run Bats Tests` (`COMPOSE_TARGET=test` with `run --build`), `Local Battery`
-(`make ci-pr` runs `make build`) and `Lint and test library chart` (builds the
-separate `charts` image). `Mutation` is excluded too: it is the one required
-Docker check that Local Battery's fresh build does not repeat, so it always
-builds its own image. `make start` and
+`Run Bats Tests` (`COMPOSE_TARGET=test` with `run --build`) and
+`Lint and test library chart` (builds the separate `charts` image).
+`make start` and
 the Makefile are unchanged, so local runs use the developer's Docker cache.
 
 - Key: `dev-image-v2-<os>-<arch>-<target>-u<uid>-g<gid>-<base digest>-<ISO week>-<hashFiles(Dockerfile, .dockerignore, pyproject.toml, uv.lock, docker-compose*.yml, .env.empty, scripts/prepare_docker_context.py)>`.
@@ -208,18 +208,18 @@ Draft pull requests do not run the heavy suites (issue #257). They live in
 `pr-heavy.yml`, which also listens for `ready_for_review`, so marking the PR ready runs the full set
 on the same head SHA. To get the full run, mark the PR ready for review.
 
-- The required `Mutation`, `Integration` and `Local Battery` jobs run only a
+- The required `Local Battery` job runs only a
   stub step on a draft. The step fails at once with "Draft PR: ... runs when
   the PR is marked ready for review". A skipped job would report as passing,
   and after `ready` that stale result would satisfy branch protection until
   the real job is created, which can take minutes under runner contention. A
   failed check cannot let a merge through, and the real run replaces it. The
   `Detect changes` job in `pr-heavy.yml` is skipped on drafts.
-- The informational `Argo CD e2e (k3d)`, `Argo CD e2e (kind)` and `Edge Spike`
+- The informational `Argo CD e2e (k3d)` and `Argo CD e2e (kind)`
   jobs are not required checks, so drafts skip them with
   `!github.event.pull_request.draft` in their `if:`.
-- On a draft PR, CI is "green" when every check passes except those three
-  stubs. A PR-finishing flow therefore runs to fast-check green on the draft,
+- On a draft PR, CI is "green" when every check passes except that
+  stub. A PR-finishing flow therefore runs to fast-check green on the draft,
   marks the PR ready, and then waits for the full required set on the same
   head before its final review gate.
 - "Re-run jobs" replays the original event, so re-running a stub that ran for
@@ -234,8 +234,9 @@ The repository intentionally avoids workflow-only logic for the core validation
 battery.
 
 - `make test` is the fast inner-loop command for the prerequisite sanity check, Pulumi structural tests, repository catalog validation, policy, quality, repo hygiene, unit, integration, coverage, and CLI checks.
-- `make ci-pr` matches the non-mutation GitHub pull-request battery, including preview and security guardrails.
-- `make ci` is the full local superset, including the dedicated mutation suite.
+- `make ci-pr` runs the whole non-mutation pull-request battery locally in one go. GitHub runs the same targets as separate jobs; `Local Battery` runs only `make ci-guardrails` (`make ci-guardrails-unprivileged` without AWS-backed variables), because every other target of `make ci-pr` is a required job of its own: Structural, Policy, Ruff, Ty, Maintainability, Architecture, Dependency Hygiene, Actionlint, Yamllint, Hadolint, Unit, Integration, Coverage, Run Bats Tests, Secrets Scan, Dependency Audit and Bandit.
+- `make ci` is the full local superset, including the mutation suite. Mutation runs only locally; no GitHub workflow runs it.
+- `Coverage` does not re-run the suites: it downloads the coverage data the `Unit`, `Policy` and `Integration` jobs uploaded and runs `make test-coverage` (the 100% gates of each suite stay in those jobs and in the combined gate).
 - `make report-quality` mirrors the scheduled quality-report workflow locally.
 - `make start` prepares the Docker-backed workspace before CI-style checks or manual Docker sessions.
 - `make doctor` provides a quick prerequisite check before developers start

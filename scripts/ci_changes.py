@@ -54,9 +54,20 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "tests/charts/**",
         "tests/k3d/**",
         "tests/**/test_platform*",
+        "tests/fixtures/platform/**",
         "tests/conftest.py",
         "tests/unit/fixtures/**",
         ".coveragerc",
+    ),
+    # Inputs of ``make test-platform-cluster`` (scripts/platform_tree.py e2e on
+    # the runner host with uv). Narrower than ``platform`` on the run-all side:
+    # see CLUSTER_RUN_ALL_PATTERNS.
+    "cluster": (
+        "platform/**",
+        "charts/**",
+        "scripts/platform_*.py",
+        "scripts/_script_support.py",
+        "tests/fixtures/platform/**",
     ),
     "bats": (
         "tests/bats/**",
@@ -102,6 +113,20 @@ RUN_ALL_PATTERNS: tuple[str, ...] = (
     ".env.empty",
 )
 
+# The disposable-cluster e2e runs on the runner host, not in the dev image. A
+# change to an unrelated workflow, the dev image inputs or the Docker Compose
+# files cannot change its result, so besides its own inputs only its own job
+# definition, the Make target, the uv environment and the Dockerfile that pins
+# uv enable it.
+CLUSTER_RUN_ALL_PATTERNS: tuple[str, ...] = (
+    ".github/workflows/pr-heavy.yml",
+    "Makefile",
+    "Dockerfile*",
+    "pyproject.toml",
+    "uv.lock",
+    "scripts/ci_changes.py",
+)
+
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 Runner = Callable[..., "subprocess.CompletedProcess[bytes]"]
@@ -120,7 +145,12 @@ def classify(paths: Iterable[str]) -> dict[str, bool]:
     """Map changed paths to boolean groups."""
     changed = list(paths)
     if any(_matches(path, RUN_ALL_PATTERNS) for path in changed):
-        return all_groups(True)
+        return {
+            name: name != "cluster"
+            or any(_matches(path, CLUSTER_RUN_ALL_PATTERNS) for path in changed)
+            or any(_matches(path, GROUPS["cluster"]) for path in changed)
+            for name in GROUPS
+        }
     return {
         name: any(_matches(path, patterns) for path in changed)
         for name, patterns in GROUPS.items()

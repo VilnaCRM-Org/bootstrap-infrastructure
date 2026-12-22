@@ -112,8 +112,8 @@ Use the local batteries that match the scope of your change:
 
 - `make test` runs the faster structural, repository-catalog, policy, quality, repo-hygiene, unit, integration, coverage, and CLI battery.
 - `make test-security`, `make test-repository-fanout`, and `make test-guardrails` focus on infrastructure safety controls.
-- `make ci-pr` mirrors the non-mutation GitHub pull-request battery before merge.
-- `make ci` runs the full local superset, including the prerequisite check, image build, preview guardrails, security scans, and mutation suite.
+- `make ci-pr` runs the whole non-mutation pull-request battery locally before merge; GitHub runs it as separate jobs.
+- `make ci` runs the full local superset, including the prerequisite check, image build, preview guardrails, security scans, and mutation suite. Mutation runs only locally, never in GitHub CI.
 - `make report-quality` generates the scheduled Wily, Vulture, docstring-coverage, and SBOM reports locally.
 
 If Pulumi provider plugin downloads hit GitHub rate limits during local preview

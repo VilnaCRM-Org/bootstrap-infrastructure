@@ -3,24 +3,20 @@ name: Edge Spike (k3d)
 # S26.1 k3d edge harness (issue #623). This job is informational and is
 # intentionally NOT a required check: it creates an ephemeral k3d cluster on the
 # runner, uses no cloud account, no AWS variable and no secret, and is not part
-# of `make test`, `make ci-pr` or `make ci`. See docs/edge-spike.md.
+# of `make test`, `make ci-pr` or `make ci`. It runs nightly and by
+# workflow_dispatch only (CI speed-up: it is a load-style suite). See
+# docs/edge-spike.md.
 
 on:
-  pull_request:
-    # Issue #257: draft PRs skip this informational job (not a required
-    # check; drafts cannot merge). `ready_for_review` runs it on the same head SHA.
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - tests/k3d/edge-spike/**
-      - scripts/k8s_edge_spike.py
-      - scripts/_k8s_edge_spike_*.py
-      - .github/workflows/k8s-edge-spike.yml
-      - Makefile
-      - pyproject.toml
-      - uv.lock
+  # Load-style suite: it creates a k3d cluster and runs about ten minutes of
+  # runner time, so it runs nightly and on demand, never per pull request.
+  # The Nightly Failure Alert workflow opens an issue when a scheduled run fails.
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -31,22 +27,28 @@ permissions:
   contents: read
 
 jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
   k8s_edge_spike:
     name: Edge Spike
-    if: ${{ !github.event.pull_request.draft }}
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       UV_LOCKED: "1"
-      # The report records the PR head, not the synthetic merge commit.
-      EDGE_SPIKE_COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+      EDGE_SPIKE_COMMIT_SHA: ${{ github.sha }}
       # kubectl/helm must match tools.* in versions.json (exit 2 otherwise).
       EDGE_SPIKE_STRICT_TOOLS: "1"
     steps:
-      # Test the PR head itself so the tree equals the recorded commit SHA.
+      # The default checkout is github.sha, the SHA the report records.
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Set up uv

@@ -31,7 +31,8 @@ PULL_REQUEST_WORKFLOW_TIMEOUTS = {
         "maintainability": 15,
         "architecture": 15,
         "dependency_hygiene": 15,
-        "coverage": 30,
+        "integration": 20,
+        "coverage": 15,
         "secrets": 10,
         "dependency_audit": 15,
         "bandit": 10,
@@ -40,9 +41,7 @@ PULL_REQUEST_WORKFLOW_TIMEOUTS = {
         "hadolint": 10,
     },
     "pr-heavy.yml": {
-        "integration": 20,
-        "local_battery": 30,
-        "mutation": 45,
+        "local_battery": 20,
     },
 }
 DOCS_INDEX = PROJECT_ROOT / "docs" / "README.md"
@@ -564,8 +563,8 @@ def test_bats_suite_covers_every_public_make_target() -> None:
         assert invocation in bats_text
 
 
-def test_local_battery_workflow_avoids_duplicate_mutation_runs() -> None:
-    """Ensure GitHub Actions keeps mutation isolated to the dedicated workflow."""
+def test_local_battery_workflow_runs_only_the_guardrails() -> None:
+    """Mutation is local only and Local Battery repeats no other required job."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-heavy.yml").read_text(encoding="utf-8")
     )
@@ -576,10 +575,11 @@ def test_local_battery_workflow_avoids_duplicate_mutation_runs() -> None:
 
     assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
-    assert workflow["jobs"]["local_battery"]["timeout-minutes"] == 30
+    assert workflow["jobs"]["local_battery"]["timeout-minutes"] == 20
     assert "Start development environment" in step_names
-    assert "Run non-mutation PR battery inside Docker" in step_names
-    assert any("make ci-pr" in line for line in run_lines)
+    assert "Run preview guardrails inside Docker" in step_names
+    assert any("make ci-guardrails" in line for line in run_lines)
+    assert not any("make ci-pr" in line for line in run_lines)
     assert not any("make ci" == line for line in run_lines)
     assert not any("make test-mutation" in line for line in run_lines)
 
@@ -617,6 +617,7 @@ def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
             "maintainability": ["make test-maintainability"],
             "architecture": ["make test-architecture"],
             "dependency_hygiene": ["make test-dependency-hygiene"],
+            "integration": ["make test-integration"],
             "coverage": ["make test-coverage"],
             "secrets": ["make test-secrets"],
             "dependency_audit": ["make test-deps-security"],
@@ -626,9 +627,7 @@ def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
             "hadolint": ["make test-dockerfile"],
         },
         "pr-heavy.yml": {
-            "integration": ["make test-integration"],
-            "local_battery": ["make ci-pr"],
-            "mutation": ["make test-mutation"],
+            "local_battery": ["make ci-guardrails"],
         },
     }
 
@@ -1028,7 +1027,9 @@ def test_sre_docs_map_blocking_ci_checks_back_to_local_commands() -> None:
         "make test-policy && make test-coverage`" in operations_doc
     )
     assert "`Integration` -> `make test-integration-unprivileged`" in operations_doc  # nosec B101
-    assert "`Local Battery` -> `make ci-pr-unprivileged`" in operations_doc  # nosec B101
+    assert (  # nosec B101
+        "`Local Battery` -> `make ci-guardrails-unprivileged`" in operations_doc
+    )
     assert "`Bandit` -> `make test-bandit`" in operations_doc
     assert "`Yamllint` -> `make test-yaml`" in operations_doc
     assert "`Hadolint` -> `make test-dockerfile`" in operations_doc
