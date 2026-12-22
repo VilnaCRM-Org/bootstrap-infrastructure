@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import _release_http as web  # noqa: E402
 
 TOKEN = "token-SENTINEL"
+SHA = "a" * 40
 
 
 class FakeOpener:
@@ -89,12 +90,42 @@ def test_an_oversized_body_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_file_returns_text_and_blob_or_none() -> None:
     document = {"content": base64.b64encode(b"hello").decode(), "sha": "blob"}
     opener = FakeOpener(json.dumps(document).encode())
-    assert web.GitHub(TOKEN, opener).file("o/r", "a/b", "x/y") == ("hello", "blob")
+    assert web.GitHub(TOKEN, opener).file("o/r", "a/b", SHA) == ("hello", "blob")
     assert opener.request is not None
-    assert opener.request.full_url.endswith("/repos/o/r/contents/a/b?ref=x%2Fy")
-    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).file("o/r", "a", "m") is None
+    assert opener.request.full_url.endswith(f"/repos/o/r/contents/a/b?ref={SHA}")
+    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).file("o/r", "a", SHA) is None
     with pytest.raises(web.HttpError):
-        web.GitHub(TOKEN, FakeOpener(http_error(403))).file("o/r", "a", "m")
+        web.GitHub(TOKEN, FakeOpener(http_error(403))).file("o/r", "a", SHA)
+
+
+@pytest.mark.parametrize("name", ["main", "refs/heads/main", "deploy/prod", SHA[:12]])
+def test_a_file_is_never_read_at_a_name(name: str) -> None:
+    opener = FakeOpener(b"{}")
+    with pytest.raises(ValueError, match="never at a branch or tag"):
+        web.GitHub(TOKEN, opener).file("o/r", "a", name)
+    assert opener.request is None
+
+
+def ref(name: str = "refs/heads/main", kind: str = "commit", sha: str = SHA) -> bytes:
+    return json.dumps({"ref": name, "object": {"type": kind, "sha": sha}}).encode()
+
+
+def test_a_branch_is_resolved_by_its_full_name() -> None:
+    opener = FakeOpener(ref())
+    assert web.GitHub(TOKEN, opener).branch("o/r", "main") == SHA
+    assert opener.request is not None
+    assert opener.request.full_url.endswith("/repos/o/r/git/ref/heads/main")
+    assert web.GitHub(TOKEN, FakeOpener(http_error(404))).branch("o/r", "main") is None
+    with pytest.raises(web.HttpError):
+        web.GitHub(TOKEN, FakeOpener(http_error(403))).branch("o/r", "main")
+
+
+@pytest.mark.parametrize(
+    "answer", [ref("refs/tags/main"), ref(kind="tag"), ref(sha="main")]
+)
+def test_a_tag_named_main_is_not_the_branch(answer: bytes) -> None:
+    with pytest.raises(web.HttpError, match="refs/heads/main names no commit"):
+        web.GitHub(TOKEN, FakeOpener(answer)).branch("o/r", "main")
 
 
 def test_registry_token_is_none_for_an_unreadable_package() -> None:

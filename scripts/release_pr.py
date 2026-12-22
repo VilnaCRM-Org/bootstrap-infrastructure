@@ -77,6 +77,14 @@ def catalog_services(root: Path) -> list[str]:
     return names
 
 
+def main_commit(github: GitHub, repo: str) -> str:
+    """Return the commit of the branch ``main``."""
+    head = github.branch(repo, "main")
+    if head is None:
+        raise RefusedError(f"{repo} has no branch main")
+    return head
+
+
 def _descends(github: GitHub, repo: str, base: str, head: str) -> bool:
     """Return whether ``head`` is a strict descendant of ``base``."""
     try:
@@ -99,14 +107,15 @@ class Planner:
     def plan(self, service: str, source_sha: str | None = None) -> Plan:
         """Return the plan of ``service``; raise when a candidate is refused."""
         repo = f"{ORG}/{service}"
-        found = self.github.file(repo, RELEASE_PATH, "main")
+        head = main_commit(self.github, repo)
+        found = self.github.file(repo, RELEASE_PATH, head)
         if found is None:
             return Plan(service, "none", f"{RELEASE_PATH} does not exist on main")
         current = parse(found[0], service)
         sha = current.source_sha if current else None
         if source_sha is not None:
-            self._require_on_main(repo, source_sha)
-        commits = [source_sha] if source_sha else self._newer_commits(repo, sha)
+            self._require_on_main(repo, head, source_sha)
+        commits = [source_sha] if source_sha else self._newer_commits(repo, head, sha)
         tokens = self._tokens(service)
         if tokens is None:
             reason = "a package is not published yet or is not public"
@@ -138,17 +147,16 @@ class Planner:
         compared = self.github.call("GET", f"repos/{repo}/compare/{base}...{head}")
         return [item["filename"] for item in compared["files"]] != [RELEASE_PATH]
 
-    def _require_on_main(self, repo: str, source_sha: str) -> None:
+    def _require_on_main(self, repo: str, head: str, source_sha: str) -> None:
         if not SHA_RE.fullmatch(source_sha):
             raise RefusedError("the source commit must be a full lowercase SHA")
-        head = self.github.call("GET", f"repos/{repo}/commits/main")["sha"]
         if head != source_sha and not _descends(self.github, repo, source_sha, head):
             raise RefusedError(f"{source_sha} is not a commit of main")
 
-    def _newer_commits(self, repo: str, current: str | None) -> list[str]:
+    def _newer_commits(self, repo: str, head: str, current: str | None) -> list[str]:
         """Return the commits of ``main``, newest first, down to the released one."""
         listed = self.github.call(
-            "GET", f"repos/{repo}/commits?sha=main&per_page={SEARCH_DEPTH}"
+            "GET", f"repos/{repo}/commits?sha={head}&per_page={SEARCH_DEPTH}"
         )
         commits = [item["sha"] for item in listed]
         return commits[: commits.index(current)] if current in commits else commits
@@ -206,7 +214,8 @@ class Publisher:
             raise RefusedError("the plan holds no release")
         record = ReleaseRecord(**plan.record)
         repo = f"{ORG}/{record.service}"
-        found = self.github.file(repo, RELEASE_PATH, "main")
+        head = main_commit(self.github, repo)
+        found = self.github.file(repo, RELEASE_PATH, head)
         current = parse(found[0], record.service) if found else None
         if found is None or (current.source_sha if current else None) != plan.current:
             raise RefusedError("the released commit changed after the plan was made")
@@ -215,7 +224,7 @@ class Publisher:
         if state == "closed" and not plan.forced:
             return f"pull request #{number} for this commit was closed; nothing to do"
         if state != "open":
-            number = self._create(repo, branch, record, found[1])
+            number = self._create(repo, head, record, found[1])
         self._verify(repo, number, branch, record)
         self._supersede(repo, number, record.source_sha)
         return f"release pull request #{number} is open"
@@ -245,14 +254,14 @@ class Publisher:
             if error.status not in {404, 422}:
                 raise
 
-    def _create(self, repo: str, branch: str, record: ReleaseRecord, blob: str) -> int:
-        base = self.github.call("GET", f"repos/{repo}/git/ref/heads/main")
+    def _create(self, repo: str, base: str, record: ReleaseRecord, blob: str) -> int:
+        branch = f"{BRANCH_PREFIX}{record.source_sha}"
         # A branch without an open pull request is left over from a stopped run.
         self._delete_branch(repo, branch)
         self.github.call(
             "POST",
             f"repos/{repo}/git/refs",
-            {"ref": f"refs/heads/{branch}", "sha": base["object"]["sha"]},
+            {"ref": f"refs/heads/{branch}", "sha": base},
         )
         title = f"chore(#{ISSUE}): release {record.source_sha[:12]}"
         self.github.call(
@@ -284,7 +293,7 @@ class Publisher:
         """Close the pull request unless it is one App commit to one file."""
         pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
         files = self.github.call("GET", f"repos/{repo}/pulls/{number}/files")
-        written = self.github.file(repo, RELEASE_PATH, branch)
+        written = self.github.file(repo, RELEASE_PATH, pull["head"]["sha"])
         valid = (
             pull["commits"] == 1
             and [item["filename"] for item in files] == [RELEASE_PATH]
